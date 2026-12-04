@@ -738,6 +738,10 @@ describe('SessionTestLines', () => {
     // A function may only name the fixture, to call it under another name.
     expect(drafted("await expect(async () => { const api = request; await api.get('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
     expect(drafted("await expect(async () => { const [api] = [request]; await api.get('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
+    expect(drafted("await expect(async () => { await request?.get('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
+    expect(drafted("await expect(async () => { const {api} = {api:request}; await api.get('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
+    // A query in a URL is not an optional chain.
+    expect(drafted("await app.open('/api/request?page=2');")).toBe('app, screen');
     expect(drafted("await screen.getByLabel('Search').fill('request.get');")).toBe('app, screen');
   });
 

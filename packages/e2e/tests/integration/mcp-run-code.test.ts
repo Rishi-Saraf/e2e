@@ -556,12 +556,13 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     // The call itself succeeds: only the line drafted for it throws.
     expect(bytes8.isError, bytes8.text).toBe(false);
     expect(bytes8.text).toMatch(/^Returned: 200\n/);
-    expect(bytes8.text).toContain("run_code passed a Uint8Array here");
+    expect(bytes8.text).toContain("{ body: (() => { throw new Error('run_code passed a Uint8Array here: build it in the test'); })() })");
     const multipart = await runCode(`const form = new FormData();
 form.append('todo', 'multipart');
 const sent = await request.post('/api/todos', { body: form });
 return sent.status;`);
     expect(multipart.isError, multipart.text).toBe(false);
+    expect(multipart.text).toMatch(/^Returned: 200\n/);
     // Written as undefined, the line would post no body from a test and pass.
     expect(multipart.text).toContain("{ body: (() => { throw new Error('run_code passed a FormData here: build it in the test'); })() });\n");
     const bytes = await runCode("return (await request.post('/api/todos', { body: Buffer.from('bytes'), signal: new AbortController().signal })).status;");
