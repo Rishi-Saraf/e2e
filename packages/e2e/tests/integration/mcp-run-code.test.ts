@@ -553,6 +553,9 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     expect(secret.text).toContain('POLICY_DENIED: request: params must not contain a Secret');
 
     const bytes8 = await runCode("return (await request.post('/api/todos', { body: new Uint8Array([65]) })).status;");
+    // The call itself succeeds: only the line drafted for it throws.
+    expect(bytes8.isError, bytes8.text).toBe(false);
+    expect(bytes8.text).toMatch(/^Returned: 200\n/);
     expect(bytes8.text).toContain("run_code passed a Uint8Array here");
     const multipart = await runCode(`const form = new FormData();
 form.append('todo', 'multipart');
@@ -562,6 +565,8 @@ return sent.status;`);
     // Written as undefined, the line would post no body from a test and pass.
     expect(multipart.text).toContain("{ body: (() => { throw new Error('run_code passed a FormData here: build it in the test'); })() });\n");
     const bytes = await runCode("return (await request.post('/api/todos', { body: Buffer.from('bytes'), signal: new AbortController().signal })).status;");
+    expect(bytes.isError, bytes.text).toBe(false);
+    expect(bytes.text).toMatch(/^Returned: 200\n/);
     expect(bytes.text).toContain("{ body: (() => { throw new Error('run_code passed a Buffer here: build it in the test'); })(), signal: (() => { throw new Error('run_code passed an AbortSignal here: build it in the test'); })() });\n");
   });
 

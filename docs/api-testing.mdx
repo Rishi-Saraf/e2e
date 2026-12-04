@@ -51,7 +51,8 @@ matcher passes.
 ## Query parameters, forms, and uploads
 
 `params` adds query parameters to the URL. `body` takes a multipart form, a
-form, or bytes, and sets the content type for you:
+form, a `Blob`, or bytes. A form sets its own content type; bytes are sent
+with none unless `headers` sets one:
 
 ```ts title="tests/reports-api.e2e.ts"
 import { test, expect } from 'e2e';
