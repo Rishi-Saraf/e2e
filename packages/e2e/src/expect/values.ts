@@ -4,6 +4,7 @@ import { types } from 'node:util';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { currentAttempt } from './attempt.ts';
 import { errorMessage, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { isOkStatus } from '@e2e-dev/core/lib/internal/http-status';
 import { abortError, cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import { describeIssue, requireStandardSchema } from '@e2e-dev/core/lib/internal/standard-schema';
@@ -389,7 +390,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
     if (fields === undefined) this.fail(`toBeOK requires a response, got ${kindOf(this.actual)}`);
     const { status, url } = fields;
     this.check(
-      status >= 200 && status <= 299,
+      isOkStatus(status),
       () => `expected a 2xx status, got ${status}${responseSource(url)}`,
       () => `expected a status outside 2xx, got ${status}${responseSource(url)}`,
     );

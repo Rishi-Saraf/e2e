@@ -3,6 +3,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import net from 'node:net';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -731,8 +733,38 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain('gadget.poke');
   });
 
-  it("gives a step on the test's time in attached run_code the same deadline on the code's first line as after an await", async () => {
-    const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  gadget: true,'));
+  it("gives attached run_code the request fixture, whose calls are the session's and not the held test's steps", async () => {
+    const api = createServer((incoming, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ asked: incoming.url }));
+    });
+    await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${String((api.address() as AddressInfo).port)}`;
+    try {
+      const dir = project(`await screen.pause(); ${STEP}`);
+      const held = await pause(dir);
+      const { client } = await mcp(dir);
+      await openSession(client, { attach: held.id });
+
+      const ran = await invoke(client, 'call', {
+        tool: 'run_code',
+        args: { code: `const found = await request.get('${url}/api/orders', { params: { id: 7 } });\nreturn { ok: found.ok, body: await found.json() };` },
+      });
+      expect(ran.isError, ran.text).toBe(false);
+      expect(ran.text).toContain('Returned: {"ok":true,"body":{"asked":"/api/orders?id=7"}}');
+      expect((await invoke(client, 'call', { tool: 'test_lines' })).text).toMatch(new RegExp(`const get\\d+ = await request\\.get\\('${url}/api/orders', \\{ params: \\{ id: 7 \\} \\}\\);`));
+
+      expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+      expect(await held.exited).toBe(0);
+      expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain('request.get');
+    } finally {
+      api.closeAllConnections();
+      await new Promise((resolve) => api.close(resolve));
+    }
+  });
+
+  it('keeps one set of engine fixtures for the whole attachment, so what a fixture holds carries to the next call', async () => {
+    const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  fixtures: true,'));
     const held = await pause(dir);
     const { client } = await mcp(dir);
     await openSession(client, { attach: held.id });

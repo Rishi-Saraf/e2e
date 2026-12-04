@@ -730,8 +730,12 @@ describe('SessionTestLines', () => {
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
-    expect(drafted('await services["my-mail"].createInbox();')).toBe('screen, services');
-    expect(drafted('await context.setViewport(services.layout.size);')).toBe('screen, context, services');
+    expect(drafted('await services["my-mail"].createInbox();')).toBe('app, screen, services');
+    expect(drafted('await browser.setViewport(services.layout.size);')).toBe('app, screen, browser, services');
+    // A call inside a function a line passes is that line's text and starts no line of its own.
+    expect(drafted("await expect(async () => { expect(await request.get('/api/jobs/7')).toBeOK(); }).toPass();")).toBe('app, screen, request');
+    expect(drafted("await expect(async () => { await request['get']('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
+    expect(drafted("await screen.getByLabel('Search').fill('request.get');")).toBe('app, screen');
   });
 
   it('hands the caller the observation it asked for, tree or not, and keeps the context live', async () => {

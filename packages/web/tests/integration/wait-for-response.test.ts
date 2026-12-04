@@ -196,6 +196,7 @@ describe('context.waitForResponse and waitForRequest', () => {
   it('reads a full body as text and JSON', async () => {
     const response = await observe('/api/full');
     expect(response.status).toBe(200);
+    expect([response.ok, response.statusText]).toEqual([true, 'OK']);
     await expect(response.text()).resolves.toBe('{"ok":true}');
     await expect(response.json()).resolves.toEqual({ ok: true });
   });
@@ -453,6 +454,7 @@ describe('context.waitForResponse and waitForRequest', () => {
   it('keeps the status of a redirect and rejects reading its body', async () => {
     const response = await observe('/api/redirect');
     expect(response.status).toBe(302);
+    expect([response.ok, response.statusText]).toEqual([false, 'Found']);
     await expect(response.text()).rejects.toMatchObject({
       code: 'ACTION_FAILED',
       message: expect.stringContaining('Response body is unavailable for redirect responses'),

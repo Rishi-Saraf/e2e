@@ -133,6 +133,13 @@ const RESPONDERS: Record<string, Responder> = {
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ betaBoard: false }));
   },
+  // Answers after 400 ms: a call bound by a shorter timeout never sees it.
+  '/api/slow': (_request, response) => {
+    setTimeout(() => {
+      response.writeHead(200, { 'content-type': 'text/plain' });
+      response.end('slow');
+    }, 400);
+  },
   // Never responds: exercises operation timeouts on a page that never
   // settles. The socket stays open until the client gives up.
   '/hang': (_request, _response, state) => {

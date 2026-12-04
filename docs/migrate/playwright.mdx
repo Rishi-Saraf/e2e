@@ -192,21 +192,19 @@ calls on `context` run only in a browser, so a test that uses them declares
 | --- | --- |
 | `page.route(pattern, handler)`, `unroute()`, `unrouteAll()` | the same on `context`; a pattern is a `RegExp`, a URL glob resolved against the app URL, or `{ method, url }` for one HTTP method |
 | `route.fulfill()`, `continue()`, `fallback()`, `abort()`, `fetch()` | the same, see [`route`](/reference/web#route) for the options each takes |
-| `page.waitForResponse(urlOrPredicate)`, `page.waitForRequest(urlOrPredicate)` | `context.waitForResponse` and `context.waitForRequest` with a URL glob, `RegExp`, `{ method, url }`, or predicate. Only `body()`, `text()`, and `json()` are methods; `response.status`, `response.request.method`, and `request.postData` are properties. `timeout` is the only option |
-| `page.on('dialog')`, `page.waitForEvent('download')` | `context.onDialog('accept')` or a handler; `context.waitForDownload(() => trigger)` |
-| `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)`, then `popup.getByRole(...)`. `screen` stays on the first tab, see [Tabs](/reference/web#tabs) |
-| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`, `context.newScreen()`, `popup.activate()`; no `context.on('page')` event. Cookies and routes are on `context` too |
-| `browser.newContext()` for a second user | `await launch({ name: 'reviewer', session: 'reviewer' })` with `sessions: ['reviewer']` on the test. See [Two users in one test](/authentication#two-users-in-one-test) |
-| `page.evaluate(fn, arg)` | `screen.evaluate(fn, arg)`, JSON in and out |
-| `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | the same on `screen.webMcp`, with `web({ webMcp: true })` in place of the launch argument or preferences; the tab's main frame, even when in the background, see [WebMCP](/reference/web#webmcp) |
-| `page.consoleMessages()`, `page.pageErrors()`, `page.on('console')`, `page.on('pageerror')` | [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) for every tab, or [`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors) for a single tab. `.snapshot()` reads entries captured so far, `.watch()` narrows to new entries, and `.subscribe(listener)` calls `listener` for existing entries first and then each new one, like `page.on('console')`. |
-| `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `context.addInitScript()` or `web({ initScripts })`; `context.emulateMedia()` |
-| `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `context.clock`, the same methods and arguments; it covers every tab, like Playwright's `context.clock` |
-| `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `context.setCookies()`, `context.cookies(urls)`, `context.clearCookies()` |
-| The `browserName` fixture, `browser.browserType().name()`, `browser.version()` | [`context.metadata.browser`](/reference/web#metadata), `context.metadata.version`; `test.skip(context.metadata.browser === 'firefox', reason)` in the body |
-| `context.setOffline(true)` | [`context.setNetwork('offline')`](/reference/web#setnetwork), `'online'` to go back |
-| The `request` fixture: `get()`, `post()`, `put()`, `patch()`, `delete()`, `head()`, `fetch()` | the same on [`request`](/reference/request): `{ json }` for `data` (it refuses an `undefined` value or a `Date`), the query in the URL for `params`, `{ redirect: 'manual' }` for `maxRedirects: 0`, `status` and `headers` as properties. It keeps no cookies between calls: pass a token or session cookie in `headers` |
-| `page.request`, which shares the page's cookies | `request` with a `cookie` header from `context.cookies(url)`, see [Signed-in requests](/api-testing#signed-in-requests) |
+| `page.waitForResponse(urlOrPredicate)`, `page.waitForRequest(urlOrPredicate)` | `browser.waitForResponse` and `browser.waitForRequest` with a URL glob, `RegExp`, `{ method, url }`, or predicate. Only `body()`, `text()`, and `json()` are methods; `response.status`, `response.request.method`, and `request.postData` are properties. `timeout` is the only option |
+| `page.on('dialog')`, `page.waitForEvent('download')` | `browser.onDialog('accept')` or a handler; `browser.waitForDownload(() => trigger)` |
+| `page.waitForEvent('popup')` | `browser.waitForPopup(() => trigger)`, which makes the new tab active, see [Tabs](/reference/web#tabs) |
+| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `browser.tabs()`, `browser.newTab()`, `tab.activate()`; no `context.on('page')` event |
+| `page.evaluate(fn, arg)` | `browser.evaluate(fn, arg)`, JSON in and out |
+| `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | the same on `browser.webmcp`, with `web({ webmcp: true })` in place of the launch argument or preferences; the main frame only, see [WebMCP](/reference/web#webmcp) |
+| `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `browser.addInitScript()` or `web({ initScripts })`; `browser.emulateMedia()` |
+| `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `browser.clock`, the same methods and arguments; it covers every tab, like `context.clock` |
+| `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `browser.setCookies()`, `browser.cookies(urls)`, `browser.clearCookies()` |
+| The `browserName` fixture, `browser.browserType().name()`, `browser.version()` | [`browser.name`](/reference/web#name-version), `browser.version`; `test.skip(browser.name === 'firefox', reason)` in the body |
+| `context.setOffline(true)` | [`browser.setNetwork('offline')`](/reference/web#setnetwork), `'online'` to go back |
+| The `request` fixture: `get()`, `post()`, `put()`, `patch()`, `delete()`, `head()`, `fetch()` | the same on [`request`](/reference/request): `{ json }` for `data` (it refuses an `undefined` value or a `Date`), `{ params }` the same, `{ body: new URLSearchParams(...) }` for `form`, `{ body: formData }` for `multipart`, `{ body: buffer }` for a `Buffer` in `data`, `{ redirect: 'manual' }` for `maxRedirects: 0`, `failOnStatusCode` the same, `status`, `ok`, `statusText`, and `headers` as properties. It keeps no cookies between calls: pass a token or session cookie in `headers` |
+| `page.request`, which shares the page's cookies | `request` with a `cookie` header from `browser.cookies(url)`, see [Signed-in requests](/api-testing#signed-in-requests) |
 
 </Accordion>
 <Accordion title="Test structure">
@@ -316,8 +314,8 @@ purpose. Use the workaround, or keep the test in Playwright.
 | Playwright | Use today |
 | --- | --- |
 | `devices['iPhone 15']`, `isMobile`, `hasTouch` | `web({ viewport, userAgent, deviceScaleFactor })`; a mobile target for real touch |
-| `waitForFunction()` | `expect.poll` over `screen.evaluate` |
-| `page.on('request')`, `response.ok()` | Wait for one request with `context.waitForRequest` or `context.waitForResponse`. To observe every request, record `route.request` in a `context.route` handler and call `route.fallback()`. For `response.ok()`, use `expect(response).toBeOK()` or check `response.status` |
+| `waitForFunction()` | `expect.poll` over `browser.evaluate` |
+| `page.on('request')`, `response.ok()` | Wait for one request with `browser.waitForRequest` or `browser.waitForResponse`. To observe every request, record `route.request` in a `browser.route` handler and call `route.fallback()`. `response.ok()` is the `ok` property, or use `expect(response).toBeOK()` |
 | `route.fulfill({ response })`, `route.abort(code)`, `route.fetch(options)`, `request.postDataJSON()` | Pass `status`, `headers`, and `body` from `route.fetch()` to `route.fulfill()`. For `postDataJSON()`, read `postData` on the `WebRequest`: `undefined` with no body, where Playwright returns `null`; `JSON.parse` it for JSON, `Object.fromEntries(new URLSearchParams(postData))` for a form |
 | `page.addLocatorHandler()` | Dismiss the overlay in `beforeEach`, or set its consent cookie with `context.setCookies` |
 | `setGeolocation()`, `grantPermissions()` | A `context.addInitScript` stub; `app.permissions` on the target |

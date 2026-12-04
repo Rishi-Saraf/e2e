@@ -963,16 +963,29 @@ export interface APIRequest {
 
 /** What one `request` call sends beside its URL. */
 export interface APIRequestOptions {
-  /** Request headers. */
-  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * Request headers: an object of names to values, a `Headers`, or `[name, value]` entries.
+   * An object names each header once, whatever its case. A `Headers` and entries may repeat
+   * a name: fetch sends its values as one header, joined with `, ` (`; ` for `cookie`).
+   */
+  readonly headers?: Readonly<Record<string, string>> | Headers | readonly (readonly [string, string])[];
+  /** Query parameters, added after the query the URL already has: an object, a `URLSearchParams`, or a query string, which is sent as written. A step label never shows a query. */
+  readonly params?: Readonly<Record<string, string | number | boolean>> | URLSearchParams | string;
   /** A body sent as JSON, with `content-type: application/json` unless `headers` sets one. Not with `body`. */
   readonly json?: unknown;
-  /** A body sent as is. Not with `json`. */
-  readonly body?: string;
+  /**
+   * A body sent as is: text, a form (`URLSearchParams`), a multipart form (`FormData`), or
+   * bytes (a `Blob`, an `ArrayBuffer`, or a typed array such as a `Buffer`). Not with `json`.
+   */
+  readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;
   /** Timeout in milliseconds; defaults to `actionTimeout`. 0 sets none of its own, so only the running test's or hook's budget bounds the call. */
   readonly timeout?: number;
   /** How redirects are handled; `'follow'` by default. `'manual'` returns the 3xx response as is; `'error'` fails the call with `ACTION_FAILED`. */
   readonly redirect?: 'follow' | 'manual' | 'error';
+  /** Ends the call when it aborts: the call fails with `ACTION_FAILED`. The timeout and the running test's or hook's budget still bound the call. */
+  readonly signal?: AbortSignal;
+  /** Fails the call with `ACTION_FAILED` on a 4xx or 5xx answer, for a call that only sets state up. Off by default. */
+  readonly failOnStatusCode?: boolean;
 }
 
 /** `request.fetch` options: the method beside the rest. */
@@ -996,6 +1009,13 @@ export interface WebResponse {
   readonly url: string;
   /** HTTP status. */
   readonly status: number;
+  /**
+   * Whether the status is 2xx (200 to 299), the statuses `toBeOK` passes on. `request` always sets it.
+   * Optional in the type because an `@e2e-dev/web` from before this field sets none on what it returns.
+   */
+  readonly ok?: boolean;
+  /** The status text the server sent, such as `Not Found`; empty when it sent none, as over HTTP/2. Set where `ok` is. */
+  readonly statusText?: string;
   /** Response headers, lower-cased names; `request` and `route.fetch()` join several `set-cookie` values with `\n`, `waitForResponse` leaves cookie headers out. */
   readonly headers: Readonly<Record<string, string>>;
   /**

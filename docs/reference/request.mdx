@@ -58,26 +58,60 @@ A `GET` or `HEAD` request takes no body.
 
 | Option | Type | Default |
 | --- | --- | --- |
-| `headers` | `Record<string, string>` | - |
+| `headers` | object, `Headers`, or entries | - |
+| `params` | object, `URLSearchParams`, or string | - |
 | `json` | `unknown` | - |
-| `body` | `string` | - |
+| `body` | text, a form, or bytes | - |
 | `timeout` | `number` | `actionTimeout` |
 | `redirect` | `'follow' \| 'manual' \| 'error'` | `'follow'` |
+| `signal` | `AbortSignal` | - |
+| `failOnStatusCode` | `boolean` | `false` |
 | `method` | `string` | `'GET'` |
 
+- `headers` is an object of names to values, a `Headers`, or an array of
+  `[name, value]` entries. An object names each header once: two keys that
+  differ only in case, such as `Accept` and `accept`, are refused. A
+  `Headers` and entries can repeat a name. Fetch sends its values as one
+  header, joined with `, `, or with `; ` for `cookie`.
+- `params` adds query parameters after the query the URL already has, which
+  is sent as written. It's an object of string, finite number, or boolean
+  values, a `URLSearchParams` when a name repeats, or a query string such as
+  `'page=2&q=shoes'`, which is sent as written.
 - `json` is sent as JSON, with `content-type: application/json` unless
   `headers` sets a content type. It takes JSON-safe values only: plain
   objects, arrays, strings, finite numbers, booleans, and `null`. A key whose
   value is `undefined`, a `Date`, and a `secrets.get()` handle are refused.
-- `body` is sent as is, with `content-type: text/plain;charset=UTF-8` unless
-  `headers` sets one. Pass `json` or `body`, not both. Form, multipart,
-  and binary bodies are not supported yet.
+- `body` is sent as is. Pass `json` or `body`, not both. Its type sets the
+  content type, unless `headers` sets one:
+
+  | `body` | `content-type` |
+  | --- | --- |
+  | A string | `text/plain;charset=UTF-8` |
+  | `URLSearchParams` | `application/x-www-form-urlencoded;charset=UTF-8` |
+  | `FormData` | `multipart/form-data` with its boundary |
+  | `Blob` | Its `type`, or none |
+  | `ArrayBuffer`, or a typed array such as a `Buffer` | None |
+
+  With a `FormData` body, a `content-type` in `headers` is refused: only
+  fetch knows the boundary. A form or bytes are sent as they were when you
+  made the call, so a later change to them changes nothing. A stream is not
+  supported.
 - `timeout` is in milliseconds, at most 2147483647. `0` sets no timeout of
   its own, so only the running test's or hook's budget bounds the call.
 - `redirect` sets how redirects are handled. `'follow'` follows them;
   `'manual'` returns the 3xx response as is, with its `location` and
   `set-cookie` headers; `'error'` fails the call with `ACTION_FAILED` when
   the server redirects.
+- `signal` ends the call when it aborts. e2e drops the connection, and the
+  call fails with `ACTION_FAILED`. A signal that has already aborted sends
+  nothing. The call's `timeout` and the budget of the test or hook still
+  apply.
+- `failOnStatusCode` fails the call with `ACTION_FAILED` when the server
+  answers 4xx or 5xx, so a call that only sets state up needs no assertion.
+  The error names the status and never the body. A 3xx answer that
+  `redirect: 'manual'` returns passes. Leave it off for a read inside
+  [`expect.poll`](/reference/expect#polling-a-value), which retries a read
+  that throws until the poll times out.
 - `method` is an option of `fetch` only.
 
 ### `WebResponse`
@@ -90,12 +124,21 @@ returns the same type.
 | Member | Type |
 | --- | --- |
 | `status` | `number` |
+| `ok` | `boolean`, optional |
+| `statusText` | `string`, optional |
 | `url` | `string` |
 | `headers` | `Record<string, string>` |
 | `body()` | `Promise<Buffer>` |
 | `text()` | `Promise<string>` |
 | `json<T>()` | `Promise<T>` |
 
+- `ok` is `true` for a 2xx status, from 200 to 299: the statuses
+  [`toBeOK`](/reference/expect#tobeok) passes on.
+- `statusText` is the text the server sent with the status, such as
+  `Not Found`. It's empty when the server sent none, as over HTTP/2.
+- `request` always sets `ok` and `statusText`. They are optional in the
+  type because an `@e2e-dev/web` release from before them sets neither on
+  what `route.fetch()` and `browser.waitForResponse` return.
 - `url` is the URL after redirects when `redirect` is `'follow'`, or the
   requested URL when `redirect` is `'manual'`.
 - `headers` has lower-cased names. Several `set-cookie` values are joined
@@ -132,14 +175,14 @@ URL goes where it names, on any target.
 | Throws | When |
 | --- | --- |
 | `APP_URL_REQUIRED` | The URL is a path and the target declares no `app.url`. |
-| `POLICY_DENIED` | The URL is malformed, or has a scheme other than `http` or `https`, `about:blank` included. Also a `Secret` in `json`. |
-| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `params`, say), `headers` is not a plain object, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, `json` and `body` are both set, `json` is not JSON-safe, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
+| `POLICY_DENIED` | The URL is malformed, or has a scheme other than `http` or `https`, `about:blank` included. Also a `Secret` in `json` or `params`, as the `body`, or passed as the whole `params` or `headers`. |
+| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an array of `[name, value]` entries, a `headers` object names one header twice in different case, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, `failOnStatusCode` is not a boolean, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
 
 ## Steps and timeouts
 
 Each call is a step of kind `resource`, labeled with the method and the
-path: `POST /api/orders`. The label leaves out the query string. A path on
-another origin shows the origin too.
+path: `POST /api/orders`. The label leaves out the query string, `params`
+included. A path on another origin shows the origin too.
 
 A call these checks refuse is still a failed step, and its promise rejects;
 the method never throws. When the method or the URL is what was refused, the
@@ -152,7 +195,7 @@ test that runs out of time fails with its usual timeout error.
 
 | Throws | When |
 | --- | --- |
-| `ACTION_FAILED` | The call ran past its `timeout`, the server redirected with `redirect: 'error'`, or the network failed, including when the server refused the connection, the host did not resolve, or the response body could not be read. |
+| `ACTION_FAILED` | The call ran past its `timeout`, its `signal` aborted, the server answered 4xx or 5xx with `failOnStatusCode`, the server redirected with `redirect: 'error'`, or the network failed, including when the server refused the connection, the host did not resolve, or the response body could not be read. |
 
 e2e does not retry a call. To retry a read, wrap it in
 [`expect.poll`](/reference/expect#polling-a-value).
@@ -180,11 +223,14 @@ export interface APIRequest {
 }
 
 export interface APIRequestOptions {
-  readonly headers?: Readonly<Record<string, string>>;
+  readonly headers?: Readonly<Record<string, string>> | Headers | readonly (readonly [string, string])[];
+  readonly params?: Readonly<Record<string, string | number | boolean>> | URLSearchParams | string;
   readonly json?: unknown;
-  readonly body?: string;
+  readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;
   readonly timeout?: number;
   readonly redirect?: 'follow' | 'manual' | 'error';
+  readonly signal?: AbortSignal;
+  readonly failOnStatusCode?: boolean;
 }
 
 export interface APIRequestFetchOptions extends APIRequestOptions {
@@ -194,6 +240,8 @@ export interface APIRequestFetchOptions extends APIRequestOptions {
 export interface WebResponse {
   readonly url: string;
   readonly status: number;
+  readonly ok?: boolean;
+  readonly statusText?: string;
   readonly headers: Readonly<Record<string, string>>;
   body(): Promise<Buffer>;
   json<T = unknown>(): Promise<T>;

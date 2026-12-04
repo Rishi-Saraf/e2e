@@ -281,8 +281,8 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. |
-| `timeout` | Optional. How long each action, matcher, `screen.navigate()`, and `screen.back()` waits by default, in ms, 1 through 120000. |
+| `code` | The body of an async function. `screen`, `app`, `request`, `expect`, `credentials`, `secrets`, `services`, `console`, and the engine's fixture (`browser`, `device`, `desktop`, or `electron`) are in scope, in a session attached to a held test too. |
+| `timeout` | Optional. How long each action or matcher on `screen` waits by default, in ms, 1 through 120000. |
 
 ```txt
 Returned: [12.5,18,24]
@@ -324,26 +324,21 @@ Test lines: 2, 1 failed.
   code returns nothing and logs nothing. Otherwise `return` the value.
 - The lines that pass, except reads, join the [`test_lines`](#test_lines)
   draft in the order they ran. A read is a call on `screen` or a locator
-  that resolves with a value, or `snapshot()` on `app.logs`, `app.errors`,
-  a screen's `logs` or `errors`, or a stream from `watch()`. Every other call on `app` or an engine member
-  of `context` joins the draft regardless of what it returns. A call that
-  returns without a promise, such as `app.logs.subscribe()`, leaves no line, so
-  add it to the test yourself. A subscription the code makes ends when the
-  call returns. An object a call
-  resolves with, such as a new tab, gets a `const` line that names it. A
-  line that passes a function the server calls, such as a route handler, is
+  that resolves with a value. A call on `app` or the engine's fixture is
+  drafted whatever it returns. An object a call
+  resolves with, such as a new tab or a `request` call's response, gets a
+  `const` line that names it, and that response's `json()`, `text()`, and
+  `body()` are reads. An argument a line can't write, such as a `FormData`
+  or bytes, is drafted as an expression that throws when the test runs and
+  names what to build. A line that passes a function the server calls, such as a route handler, is
   drafted with the function's text and a comment: declare the variables it
   uses in the test. A passing `expect(value)` leaves no line.
-- Each action or matcher on `screen`, `screen.navigate()`, and
-  `screen.back()` waits `timeout` by default. A `timeout` in a line's own
-  options replaces it. Without `timeout`, each waits 5000 ms,
-  or the config's [`actionTimeout`](/reference/config#actiontimeout),
-  [`expect.timeout`](/reference/config#expect-timeout), or (for a
-  navigation) [`timeout`](/reference/config#timeout) when that is
-  shorter. Engine members with an `action`, `assertion`, or `navigation` budget
-  follow the same rule. Members with a `lifecycle` budget keep their test
-  timeouts, as do `app.open()`, `app.close()`, and `context.storage`. Members
-  with a `test` budget share the call's 5-minute limit.
+- Each action or matcher on `screen` waits `timeout` by default. A `timeout`
+  in a line's own options replaces it. Without `timeout`, each waits 5000 ms,
+  or the config's [`actionTimeout`](/reference/config#actiontimeout) or
+  [`assertionTimeout`](/reference/config#assertiontimeout) when that is
+  shorter. `app`, `request`, and the engine's fixture wait as they do in a
+  test: a `request` call waits `actionTimeout`, or its own `timeout`.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
