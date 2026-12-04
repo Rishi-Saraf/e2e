@@ -735,6 +735,9 @@ describe('SessionTestLines', () => {
     // A call inside a function a line passes is that line's text and starts no line of its own.
     expect(drafted("await expect(async () => { expect(await request.get('/api/jobs/7')).toBeOK(); }).toPass();")).toBe('app, screen, request');
     expect(drafted("await expect(async () => { await request['get']('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
+    // A function may only name the fixture, to call it under another name.
+    expect(drafted("await expect(async () => { const api = request; await api.get('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
+    expect(drafted("await expect(async () => { const [api] = [request]; await api.get('/api/jobs/7'); }).toPass();")).toBe('app, screen, request');
     expect(drafted("await screen.getByLabel('Search').fill('request.get');")).toBe('app, screen');
   });
 
