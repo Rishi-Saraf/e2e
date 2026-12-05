@@ -73,10 +73,13 @@ A `GET` or `HEAD` request takes no body.
   differ only in case, such as `Accept` and `accept`, are refused. A
   `Headers` and entries can repeat a name. Fetch sends its values as one
   header, joined with `, `, or with `; ` for `cookie`.
-- `params` adds query parameters after the query the URL already has, which
-  is sent as written. It's an object of string, finite number, or boolean
-  values, a `URLSearchParams` when a name repeats, or a query string such as
-  `'page=2&q=shoes'`, which is sent as written.
+- `params` adds query parameters after the query the URL already has. That
+  query is not encoded again. `params` takes an object of string, finite
+  number, or boolean values, a `URLSearchParams` when a name repeats, or a
+  query string such as `'page=2&q=shoes'`. `params` encodes an object or a
+  `URLSearchParams` and adds a query string as text. In a query string, `%20`
+  and `+` stay as they are. A space, a `#`, or a non-ASCII character is still
+  percent-encoded.
 - `json` is sent as JSON, with `content-type: application/json` unless
   `headers` sets a content type. It takes JSON-safe values only: plain
   objects, arrays, strings, finite numbers, booleans, and `null`. A key whose
