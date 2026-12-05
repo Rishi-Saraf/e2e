@@ -540,6 +540,10 @@ test('bodies', async ({ request }) => {
   const pendingBytes = sent(bytes);
   bytes.fill(7);
   expect(bytesOf(await pendingBytes)).toEqual([1, 2, 3]);
+  const whole = new Uint8Array([4, 5, 6]);
+  const pendingBuffer = sent(whole.buffer);
+  whole.fill(7);
+  expect(bytesOf(await pendingBuffer)).toEqual([4, 5, 6]);
   const growing = new FormData();
   growing.append('first', '1');
   const pendingForm = sent(growing);
