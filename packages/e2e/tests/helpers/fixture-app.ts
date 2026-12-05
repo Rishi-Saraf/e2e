@@ -89,7 +89,9 @@ const RESPONDERS: Record<string, Responder> = {
     request.on('end', () => {
       const todo = Buffer.concat(chunks).toString('utf8').trim();
       if (todo !== '') state.todos.add(todo);
-      response.writeHead(200, { 'content-type': 'application/json' });
+      // `?status=` answers with that status after the todo is saved: a write that landed and still failed.
+      const status = Number(new URL(request.url ?? '/', 'http://localhost').searchParams.get('status') ?? 200);
+      response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify([...state.todos]));
     });
   },

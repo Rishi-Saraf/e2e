@@ -416,7 +416,8 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
   const lines: string[] = [];
   if (result.error !== undefined) {
     const { code, message } = result.error;
-    lines.push(`Failed: ${code === undefined || message.startsWith(code) ? message : `${code}: ${message}`}`, 'The app is where the lines that passed left it.');
+    // A line that failed is not one that did nothing: a `request` the server answered, or got before the timeout, was sent.
+    lines.push(`Failed: ${code === undefined || message.startsWith(code) ? message : `${code}: ${message}`}`, 'The app is where the lines that ran left it; a line listed as failed may have acted before it failed.');
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);
   }

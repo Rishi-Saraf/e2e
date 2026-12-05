@@ -129,7 +129,7 @@ await screen.getByRole('button', 'Increment').tap();`,
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(missing.isError).toBe(true);
     expect(missing.text).toMatch(
-      /^Failed: LOCATOR_NOT_FOUND: locator matched no nodes within getByLabel\("Emial"\)\nThe app is where the lines that passed left it\.\nTest lines: 1, 1 failed\.\n1\. failed: await screen\.getByLabel\('Emial'\)\.fill\('ada@example\.test'\);\n {3}LOCATOR_NOT_FOUND: locator matched no nodes within getByLabel\("Emial"\)\n\nScreen unchanged since revision/,
+      /^Failed: LOCATOR_NOT_FOUND: locator matched no nodes within getByLabel\("Emial"\)\nThe app is where the lines that ran left it; a line listed as failed may have acted before it failed\.\nTest lines: 1, 1 failed\.\n1\. failed: await screen\.getByLabel\('Emial'\)\.fill\('ada@example\.test'\);\n {3}LOCATOR_NOT_FOUND: locator matched no nodes within getByLabel\("Emial"\)\n\nScreen unchanged since revision/,
     );
     expect(missing.text).not.toContain('Increment');
 
@@ -569,6 +569,19 @@ return sent.status;`);
     expect(bytes.isError, bytes.text).toBe(false);
     expect(bytes.text).toMatch(/^Returned: 200\n/);
     expect(bytes.text).toContain("{ body: (() => { throw new Error('run_code passed a Buffer here: build it in the test'); })(), signal: (() => { throw new Error('run_code passed an AbortSignal here: build it in the test'); })() });\n");
+  });
+
+  it('says a failed line may have acted, after a write the server saved and then refused', async () => {
+    const failed = await runCode("await request.post('/api/todos', { params: { status: 500 }, body: 'saved, then refused', failOnStatusCode: true });");
+    expect(failed.isError).toBe(true);
+    expect(failed.text).toMatch(
+      /^Failed: ACTION_FAILED: POST \/api\/todos answered 500, and failOnStatusCode is on\nThe app is where the lines that ran left it; a line listed as failed may have acted before it failed\.\nTest lines: 1, 1 failed\.\n1\. failed: await request\.post\('\/api\/todos', /,
+    );
+    // The server holds the todo of the line that failed: asked from here, outside the session, with a body that adds none.
+    const saved = (await (await fetch(`${app.url}/api/todos`, { method: 'POST' })).json()) as string[];
+    expect(saved).toContain('saved, then refused');
+    // A failed line stays out of the draft: the result is where it shows.
+    expect((await call('test_lines')).text).not.toContain('saved, then refused');
   });
 
   it("bounds a request by the config's action timeout and not the call's timeout, and ends one a cancel cut", async () => {
