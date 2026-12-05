@@ -201,6 +201,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   let value: unknown;
   let thrown: { readonly cause: unknown } | undefined;
   let end = (): void => undefined;
+  // A promise the code left rejected in its last turn is reported once that turn is over.
+  let draining: ReturnType<Recorder['end']> | undefined;
+  const drain = (): ReturnType<Recorder['end']> =>
+    (draining ??= new Promise((resolve) => setImmediate(resolve)).then(() => recorder.end(cut)));
   // The limit holds for the lines the code left running too, which the call waits for after the code returned.
   const deadline = setTimeout(() => stop.abort(new TestError('ACTION_FAILED', `run_code: the code did not finish within ${String(PROGRAM_TIMEOUT_MS)} ms`)), PROGRAM_TIMEOUT_MS);
   const { engine, config } = attempt.agentRuntime;
@@ -226,19 +230,24 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
       stop.abort();
       return new TestError('ACTION_FAILED', `run_code: the code did not finish within ${String(PROGRAM_TIMEOUT_MS)} ms`);
     };
-    // The cap ends with the race, so the session's budget is its own again whatever the code does.
-    // Its deadline falls a margin after the limit: a step on the code's time then fails only once the limit has
-    // stopped the call, so the code cannot catch that step's timeout and return as if it had finished.
-    value = await attempt.budget.capped(PROGRAM_TIMEOUT_MS + PROGRAM_DEADLINE_MARGIN_MS, () => withAbort(run, cut, cancelledError), cut);
+    // The cap holds while the call waits for the lines the code left running, so a call one of them starts after the code returned is still ended by a cancel or the limit. It ends at once at either, as it ends with a left-behind race: a line a cancelled loop retries then waits on the session's own budget instead of failing at once.
+    await attempt.budget.capped(
+      PROGRAM_TIMEOUT_MS,
+      async () => {
+        try {
+          value = await withTimeout(run(), PROGRAM_TIMEOUT_MS, timedOut);
+        } catch (cause) {
+          thrown = { cause };
+          if (stray.length > 0 && stray[0]?.cause === cause) stop.abort();
+        }
+        if (!cut.aborted) await Promise.race([drain(), new Promise((resolve) => cut.addEventListener('abort', resolve, { once: true }))]);
+      },
+      cut,
+    );
   } catch (cause) {
     thrown = { cause };
-    if (stray.length > 0 && stray[0]?.cause === cause) stop.abort();
-  } finally {
-    restore();
   }
-  // A promise the code left rejected in its last turn is reported once that turn is over.
-  await new Promise((resolve) => setImmediate(resolve));
-  const { unawaited, lost } = await recorder.end(cut);
+  const { unawaited, lost } = await drain();
   clearTimeout(deadline);
   end();
   const notes = unawaited === 0 ? [] : [`Note: ${String(unawaited)} call(s) on the app were not awaited when the code ended. Lines without await start together and do not run in order; await each one.`];

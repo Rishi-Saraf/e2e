@@ -611,6 +611,23 @@ return sent.status;`);
     await runCode('delete globalThis.__cancelled;');
   });
 
+  it('ends a request the code started after it returned when the call is cancelled', async () => {
+    // The request starts in the turn after the code's last line, while the call waits for what the code left running.
+    const stop = new AbortController();
+    const cancelled = client
+      .callTool(
+        { name: 'call', arguments: { tool: 'run_code', args: { code: "setImmediate(() => { globalThis.__late = request.get('/hang', { timeout: 0 }).then(() => 'sent', (error) => error.code); });\nreturn 'returned';" } } },
+        { signal: stop.signal, timeout: 110_000 },
+      )
+      .catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    stop.abort();
+    await cancelled;
+    const next = await runCode("return await Promise.race([globalThis.__late, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 3000))]);");
+    expect(next.text).toMatch(/^Returned: "CANCELLED"\n/);
+    await runCode('delete globalThis.__late;');
+  });
+
   describe('secrets', () => {
     it('keeps a secret a request sent or received out of the result and the draft', async () => {
       const echoed = await runCode(`const exported = await request.get('/echo.csv', { params: { value: ${JSON.stringify(API_KEY)} } });
