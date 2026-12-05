@@ -231,15 +231,18 @@ function shownUrl(url: URL, base: NormalizedBaseUrl | undefined): string {
 /**
  * `url` with `params` after the query it already has. The query is joined as
  * text: `URL.searchParams` would write the existing one again, `%20` as `+`
- * and a bare `flag` as `flag=`. A query string is joined as written too, as
- * Playwright joins one. No refusal quotes a value.
+ * and a bare `flag` as `flag=`. A query string is joined as text too, as
+ * Playwright joins one, after one leading `?` is dropped: `%20` and `+` stay,
+ * while `URL` still percent-encodes a space, a `#`, a quote, an angle bracket,
+ * or a non-ASCII character and drops a tab or a newline. No refusal quotes a value.
  */
 function withParams(url: URL, params: unknown): URL {
   if (params === undefined) return url;
   const query = typeof params === 'string' ? params.replace(/^\?/, '') : encodedParams(params);
   if (query === '') return url;
   const sent = new URL(url);
-  sent.search = url.search === '' ? query : `${url.search}&${query}`;
+  // The `?` is written out: the `search` setter drops one leading `?`, which would otherwise eat one the params begin with only when the URL had no query.
+  sent.search = url.search === '' ? `?${query}` : `${url.search}&${query}`;
   return sent;
 }
 

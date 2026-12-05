@@ -584,11 +584,14 @@ test('params', async ({ request }) => {
   expect((await asked('/api/raw?a=%20b&flag&c=1+2', { z: 'x y', n: 3, on: true, 'k&': '=' })).sent).toBe('/api/raw?a=%20b&flag&c=1+2&z=x+y&n=3&on=true&k%26=%3D');
   expect((await asked('/api/raw', new URLSearchParams([['id', '1'], ['id', '2']]))).sent).toBe('/api/raw?id=1&id=2');
   expect((await asked('/api/raw', {})).sent).toBe('/api/raw');
-  // A query string goes out as written, as Playwright sends one: no "flag=" and no "+" for "%20".
+  // A query string is added as text, as Playwright adds one: no "flag=" and no "+" for "%20"; only what a URL cannot hold is encoded.
   expect((await asked('/api/raw?kept=%20', '?flag&q=a%20b&plus=1+1')).sent).toBe('/api/raw?kept=%20&flag&q=a%20b&plus=1+1');
   expect((await asked('/api/raw', 'page=2')).sent).toBe('/api/raw?page=2');
   expect((await asked('/api/raw', '')).sent).toBe('/api/raw');
   expect((await asked('/api/raw', '?')).sent).toBe('/api/raw');
+  // One leading "?" is dropped, whether or not the URL has a query, so a name that begins with "?" keeps it.
+  expect((await asked('/api/raw', '??field=1')).sent).toBe('/api/raw??field=1');
+  expect((await asked('/api/raw?p=0', '??field=1')).sent).toBe('/api/raw?p=0&?field=1');
   expect((await asked('/api/raw?', { a: '' })).sent).toBe('/api/raw?a=');
   expect((await asked('${api.url}/api/raw#top', { token: '${PLACEHOLDER}' })).url).toBe('${api.url}/api/raw?token=${PLACEHOLDER}');
   expect((await (await request.post('/api/raw', { params: { dry: true }, json: { a: 1 } })).json<Raw>()).url).toBe('/api/raw?dry=true');
@@ -629,7 +632,7 @@ test('ok and statusText', async ({ request }) => {
     }
     // No label shows a query, the one `params` adds included.
     expect(resultByTitle(outcome, 'params').attempts[0]!.steps.map((step) => step.label)).toEqual([
-      'GET /api/raw', 'GET /api/raw', 'GET /api/raw', 'GET /api/raw', 'GET /api/raw', 'GET /api/raw', 'GET /api/raw', 'GET /api/raw', 'GET /api/raw', 'POST /api/raw',
+      ...Array.from({ length: 11 }, () => 'GET /api/raw'), 'POST /api/raw',
     ]);
     expect(JSON.stringify(outcome.report)).not.toContain(PLACEHOLDER);
   });

@@ -969,7 +969,7 @@ export interface APIRequestOptions {
    * a name: fetch sends its values as one header, joined with `, ` (`; ` for `cookie`).
    */
   readonly headers?: Readonly<Record<string, string>> | Headers | readonly (readonly [string, string])[];
-  /** Query parameters, added after the query the URL already has: an object, a `URLSearchParams`, or a query string, which is sent as written. A step label never shows a query. */
+  /** Query parameters, added after the query the URL already has: an object, a `URLSearchParams`, or a query string, added as text after one leading `?` is dropped: `%20` and `+` stay, while a space, a `#`, or a non-ASCII character is percent-encoded. A step label never shows a query. */
   readonly params?: Readonly<Record<string, string | number | boolean>> | URLSearchParams | string;
   /** A body sent as JSON, with `content-type: application/json` unless `headers` sets one. Not with `body`. */
   readonly json?: unknown;
