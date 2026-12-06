@@ -1173,6 +1173,7 @@ const popup = await browser.waitForPopup(() =>
 );
 const code = await screen.getByText(/^TAB-/).textContent();
 await popup.close(); // the opener is active again
+if (code === null) throw new Error('Verification code not found in the popup');
 await screen.getByRole('textbox', 'Verification code').fill(code);
 ```
 
