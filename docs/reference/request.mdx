@@ -75,7 +75,8 @@ A `GET` or `HEAD` request takes no body.
 - `params` adds query parameters after the query the URL already has. That
   query is not encoded again. `params` takes an object of string, finite
   number, or boolean values, a `URLSearchParams` when a name repeats, or a
-  query string such as `'page=2&q=shoes'`. `params` encodes an object or a
+  query string such as `'page=2&q=shoes'`, whose one leading `?` is dropped.
+  `params` encodes an object or a
   `URLSearchParams` and adds a query string as text. In a query string, `%20`
   and `+` stay as they are. A space, a `#`, or a non-ASCII character is still
   percent-encoded.
@@ -92,7 +93,7 @@ A `GET` or `HEAD` request takes no body.
   | `URLSearchParams` | `application/x-www-form-urlencoded;charset=UTF-8` |
   | `FormData` | `multipart/form-data` with its boundary |
   | `Blob` | Its `type`, or none |
-  | `ArrayBuffer`, or a typed array such as a `Buffer` | None |
+  | `ArrayBuffer`, a typed array such as a `Buffer`, or a `DataView` | None |
 
   With a `FormData` body, a `content-type` in `headers` is refused: only
   fetch knows the boundary. A form or bytes are sent as they were when you
