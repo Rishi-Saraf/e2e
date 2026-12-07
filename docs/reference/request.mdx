@@ -65,7 +65,6 @@ A `GET` or `HEAD` request takes no body.
 | `timeout` | `number` | `actionTimeout` |
 | `redirect` | `'follow' \| 'manual' \| 'error'` | `'follow'` |
 | `signal` | `AbortSignal` | - |
-| `failOnStatusCode` | `boolean` | `false` |
 | `method` | `string` | `'GET'` |
 
 - `headers` is an object of names to values, a `Headers`, or an array of
@@ -109,12 +108,6 @@ A `GET` or `HEAD` request takes no body.
   call fails with `ACTION_FAILED`. A signal that has already aborted sends
   nothing. The call's `timeout` and the budget of the test or hook still
   apply.
-- `failOnStatusCode` fails the call with `ACTION_FAILED` when the server
-  answers 4xx or 5xx, so a call that only sets state up needs no assertion.
-  The error names the status and never the body. A 3xx answer that
-  `redirect: 'manual'` returns passes. Leave it off for a read inside
-  [`expect.poll`](/reference/expect#polling-a-value), which retries a read
-  that throws until the poll times out.
 - `method` is an option of `fetch` only.
 
 ### `WebResponse`
@@ -179,7 +172,7 @@ URL goes where it names, on any target.
 | --- | --- |
 | `APP_URL_REQUIRED` | The URL is a path and the target declares no `app.url`. |
 | `POLICY_DENIED` | The URL is malformed, or has a scheme other than `http` or `https`, `about:blank` included. Also a `Secret` in `json` or `params`, as the `body`, or passed as the whole `params` or `headers`. |
-| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an array of `[name, value]` entries, a `headers` object names one header twice in different case, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, `failOnStatusCode` is not a boolean, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
+| `INVALID_ARGUMENT` | The URL is not a non-empty string or has credentials (`https://user:pass@...`), an option has the wrong type or is one `request` does not take (Playwright's `data` or `multipart`, say), `headers` is not a plain object, a `Headers`, or an array of `[name, value]` entries, a `headers` object names one header twice in different case, a header name or value is invalid, the header is `content-length`, `host`, `sec-fetch-mode`, `expect`, `keep-alive`, `transfer-encoding`, or `upgrade`, a `connection` header other than `close` or `keep-alive`, `accept-encoding` combined with `range`, a `content-type` header with a `FormData` body, `params` is not a plain object, a `URLSearchParams`, or a string, a param is not a string, a finite number, or a boolean, `json` and `body` are both set, `json` is not JSON-safe, `body` is not one of its types or its buffer is detached, a `GET` or `HEAD` request has a body, `timeout` is negative or over 2147483647, `redirect` is not `'follow'`, `'manual'`, or `'error'`, `signal` is not an `AbortSignal`, or the method is not an HTTP method name or is `CONNECT`, `TRACE`, or `TRACK`. |
 
 ## Steps and timeouts
 
@@ -198,7 +191,7 @@ test that runs out of time fails with its usual timeout error.
 
 | Throws | When |
 | --- | --- |
-| `ACTION_FAILED` | The call ran past its `timeout`, its `signal` aborted, the server answered 4xx or 5xx with `failOnStatusCode`, the server redirected with `redirect: 'error'`, or the network failed, including when the server refused the connection, the host did not resolve, or the response body could not be read. |
+| `ACTION_FAILED` | The call ran past its `timeout`, its `signal` aborted, the server redirected with `redirect: 'error'`, or the network failed, including when the server refused the connection, the host did not resolve, or the response body could not be read. |
 
 e2e does not retry a call. To retry a read, wrap it in
 [`expect.poll`](/reference/expect#polling-a-value).
@@ -233,7 +226,6 @@ export interface APIRequestOptions {
   readonly timeout?: number;
   readonly redirect?: 'follow' | 'manual' | 'error';
   readonly signal?: AbortSignal;
-  readonly failOnStatusCode?: boolean;
 }
 
 export interface APIRequestFetchOptions extends APIRequestOptions {

@@ -136,7 +136,7 @@ const RUN_CODE_API: readonly string[] = [
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
   'app: open(path?), restart(), clearState(), back().',
-  "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with the options headers, params, json, body, timeout, redirect, signal, and failOnStatusCode. It sends no cookie of the browser's. The response has status, ok, statusText, url, headers, and the reads json(), text(), body(): const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). A call waits the config's actionTimeout, or its own timeout option.",
+  "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with the options headers, params, json, body, timeout, redirect, and signal. It sends no cookie of the browser's. The response has status, ok, statusText, url, headers, and the reads json(), text(), body(): const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). A call waits the config's actionTimeout, or its own timeout option.",
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
@@ -425,7 +425,7 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
   const lines: string[] = [];
   if (result.error !== undefined) {
     const { code, message } = result.error;
-    // A line that failed is not one that did nothing: a `request` the server answered, or got before the timeout, was sent.
+    // A line that failed is not one that did nothing: a `request` that timed out may have reached the server.
     lines.push(`Failed: ${code === undefined || message.startsWith(code) ? message : `${code}: ${message}`}`, 'The app is where the lines that ran left it; a line listed as failed may have acted before it failed.');
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);

@@ -36,7 +36,7 @@ export function createRequest(wiring: RequestWiring): APIRequest {
 
 /** One call, checked before it is sent: its step label, and what goes out or why it cannot. */
 type Prepared = { readonly label: string } & (
-  | { readonly url: URL; readonly init: RequestInit; readonly timeoutMs: number | undefined; readonly signal: AbortSignal | undefined; readonly failOnStatus: boolean }
+  | { readonly url: URL; readonly init: RequestInit; readonly timeoutMs: number | undefined; readonly signal: AbortSignal | undefined }
   | { readonly refused: unknown }
 );
 
@@ -57,7 +57,7 @@ function send(
   const prepared = prepare(api, readMethod, input, options, environment.target.app.base);
   return environment.steps.run('resource', api, prepared.label, () => {
     if ('refused' in prepared) return Promise.reject(prepared.refused);
-    const { url, init, label, signal: caller, failOnStatus } = prepared;
+    const { url, init, label, signal: caller } = prepared;
     const timeoutMs = prepared.timeoutMs ?? wiring.actionTimeout();
     const { signal } = environment.budget;
     return withAbort(
@@ -65,7 +65,7 @@ function send(
         timeoutMs,
         signal,
         () => new TestError('ACTION_FAILED', `${label} exceeded its timeout of ${timeoutMs}ms`),
-        (scoped) => exchange(url, init, label, scoped, caller, failOnStatus),
+        (scoped) => exchange(url, init, label, scoped, caller),
       ),
       signal,
       () => new TestError('CANCELLED', `${label} cancelled`),
@@ -98,7 +98,6 @@ function prepare(
       init,
       timeoutMs: requestTimeout(options?.timeout, api),
       signal: requestSignal(options?.signal),
-      failOnStatus: requestFailOnStatus(options?.failOnStatusCode),
     };
   } catch (refused) {
     return { label, refused };
@@ -121,38 +120,23 @@ function requestSignal(signal: unknown): AbortSignal | undefined {
   return signal;
 }
 
-/** A call's own `failOnStatusCode`: off unless the call turns it on. */
-function requestFailOnStatus(failOnStatusCode: unknown): boolean {
-  if (failOnStatusCode === undefined) return false;
-  if (typeof failOnStatusCode !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'request: failOnStatusCode must be a boolean');
-  return failOnStatusCode;
-}
-
 /**
  * The fetch and the body read, both under `scoped`, the timeout's and the
  * budget's signal, and under the caller's own when the call has one. A
  * network failure is `ACTION_FAILED` naming the call, and so is the caller's
- * abort, whose reason is the caller's own and is carried nowhere. With
- * `failOnStatus`, so is a 4xx or 5xx answer, whose body is left unread and
- * unquoted: a 3xx one that `redirect: 'manual'` returned is no failure.
+ * abort, whose reason is the caller's own and is carried nowhere.
  */
-async function exchange(url: URL, init: RequestInit, label: string, scoped: AbortSignal, caller: AbortSignal | undefined, failOnStatus: boolean): Promise<WebResponse> {
-  let refused: number | undefined;
+async function exchange(url: URL, init: RequestInit, label: string, scoped: AbortSignal, caller: AbortSignal | undefined): Promise<WebResponse> {
   try {
     const response = await fetch(url, { ...init, signal: caller === undefined ? scoped : AbortSignal.any([scoped, caller]) });
-    if (!failOnStatus || response.status < 400) {
-      const body = new Uint8Array(await response.arrayBuffer());
-      return webResponse(response, body, label);
-    }
-    // The body is not read: the scope is aborted as this call fails, which drops the connection with it.
-    refused = response.status;
+    const body = new Uint8Array(await response.arrayBuffer());
+    return webResponse(response, body, label);
   } catch (cause) {
     // An abort of the scope is the budget's or the timeout's: the wrappers above report it, also when the caller aborted too.
     if (scoped.aborted) throw cause;
     if (caller?.aborted === true) throw new TestError('ACTION_FAILED', `${label} was aborted by its signal`);
     throw new TestError('ACTION_FAILED', `${label} failed: ${networkReason(cause)}`, { cause });
   }
-  throw new TestError('ACTION_FAILED', `${label} answered ${refused}, and failOnStatusCode is on`);
 }
 
 /** Why fetch failed: undici's `fetch failed` and its causes, an `AggregateError`'s per-address failures included. */
@@ -264,7 +248,7 @@ function encodedParams(params: unknown): string {
 }
 
 /** The options every method takes; `request.fetch` takes `method` too. */
-const OPTION_KEYS = ['headers', 'params', 'json', 'body', 'timeout', 'redirect', 'signal', 'failOnStatusCode'] as const;
+const OPTION_KEYS = ['headers', 'params', 'json', 'body', 'timeout', 'redirect', 'signal'] as const;
 
 /** What `headers` takes, for the refusal of anything else. */
 const HEADERS_SHAPE = 'request: headers must be an object of header names to string values, a Headers, or an array of [name, value] entries';

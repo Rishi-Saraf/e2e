@@ -73,8 +73,13 @@ For a form post, pass a `URLSearchParams` as `body`. A step's label never
 shows the query, so a token in `params` stays out of the report. See
 [`request` options](/reference/request#options) for every body type.
 
-For a call that only sets state up, pass `failOnStatusCode: true`. A 4xx or
-5xx answer then fails the call, so the setup needs no assertion.
+For a call that only sets state up, check it with
+[`toBeOK`](/reference/expect#tobeok), so a setup the server refused fails
+there and not at a later step:
+
+```ts
+expect(await request.post('/api/orders', { json: order })).toBeOK();
+```
 
 ## Signed-in requests
 

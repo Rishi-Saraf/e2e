@@ -984,8 +984,6 @@ export interface APIRequestOptions {
   readonly redirect?: 'follow' | 'manual' | 'error';
   /** Ends the call when it aborts: the call fails with `ACTION_FAILED`. The timeout and the running test's or hook's budget still bound the call. */
   readonly signal?: AbortSignal;
-  /** Fails the call with `ACTION_FAILED` on a 4xx or 5xx answer, for a call that only sets state up. Off by default. */
-  readonly failOnStatusCode?: boolean;
 }
 
 /** `request.fetch` options: the method beside the rest. */

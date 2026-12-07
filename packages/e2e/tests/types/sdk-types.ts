@@ -2794,9 +2794,6 @@ test('request', async ({ request }) => {
   await request.get('/api/orders', { headers: new Headers({ accept: 'application/json' }) });
   await request.get('/api/orders', { headers: [['accept', 'text/a'], ['accept', 'text/b']] });
   await request.get('/api/orders', { signal: new AbortController().signal });
-  await request.post('/api/orders', { json: { sku: 'A1' }, failOnStatusCode: true });
-  // @ts-expect-error failOnStatusCode is a boolean
-  await request.post('/api/orders', { failOnStatusCode: 'yes' });
   // @ts-expect-error a param is a string, a number, or a boolean
   await request.get('/api/orders', { params: { page: null } });
   // @ts-expect-error a header entry is a [name, value] pair

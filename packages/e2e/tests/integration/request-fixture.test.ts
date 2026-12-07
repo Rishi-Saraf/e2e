@@ -64,25 +64,6 @@ async function startApi(): Promise<Api> {
       });
       return;
     }
-    if (url.pathname === '/api/status-open') {
-      // The status and the start of a body that never ends: the connection closes only when the client drops it.
-      request.resume();
-      response.writeHead(Number(url.searchParams.get('code')), { 'content-type': 'text/plain' });
-      response.write('partial');
-      response.on('close', () => closed.push(url.searchParams.get('who') ?? 'status-open'));
-      return;
-    }
-    if (url.pathname === '/api/closed') {
-      response.setHeader('content-type', 'application/json');
-      response.end(JSON.stringify(closed));
-      return;
-    }
-    if (url.pathname === '/api/status') {
-      request.resume();
-      response.writeHead(Number(url.searchParams.get('code')), { 'content-type': 'text/plain' });
-      response.end(url.searchParams.get('body') ?? 'status');
-      return;
-    }
     if (url.pathname === '/api/redirect-post') {
       request.resume();
       response.writeHead(307, { location: '/api/raw' });
@@ -357,7 +338,7 @@ test('a refused connection on localhost', async ({ request }) => {
 });
 
 test('an option request does not take', async ({ request }) => {
-  await request.post('/api/refused-options', { data: { sku: 'A1' }, multipart: { id: '17' } } as never);
+  await request.post('/api/refused-options', { data: { sku: 'A1' }, multipart: { id: '17' }, failOnStatusCode: true } as never);
 });
 
 test('a content-length header', async ({ request }) => {
@@ -454,7 +435,7 @@ test('a bigint in json', async ({ request }) => {
     expect(errorOf('a refused connection on localhost')?.message).toMatch(new RegExp(`^GET http://localhost:${closed}/api/ok failed: fetch failed: .*ECONNREFUSED`));
     expect(errorOf('an option request does not take')).toMatchObject({
       code: 'INVALID_ARGUMENT',
-      message: 'request.post options has no keys "data", "multipart"; it takes headers, params, json, body, timeout, redirect, signal, failOnStatusCode',
+      message: 'request.post options has no keys "data", "multipart", "failOnStatusCode"; it takes headers, params, json, body, timeout, redirect, signal',
     });
     // V8's own message would quote the start of the body ("ok"), which can be part of a secret.
     expect(errorOf('a body that is not JSON')?.message).toBe('the response body of GET /api/ok is not valid JSON');
@@ -635,60 +616,6 @@ test('ok and statusText', async ({ request }) => {
       ...Array.from({ length: 11 }, () => 'GET /api/raw'), 'POST /api/raw',
     ]);
     expect(JSON.stringify(outcome.report)).not.toContain(PLACEHOLDER);
-  });
-
-  it('fails a call on a 4xx or 5xx answer with failOnStatusCode, and only then', async () => {
-    const file = `import { test, expect } from 'e2e';
-
-test('answers that pass', async ({ request }) => {
-  const created = await request.post('/api/orders', { json: { sku: 'A1' }, failOnStatusCode: true });
-  expect([created.status, await created.json<{ received: unknown }>()]).toEqual([201, expect.objectContaining({ received: { sku: 'A1' } })]);
-  // A 3xx answer the call asked to see is no failure, as in Playwright.
-  expect((await request.get('/api/redirect', { redirect: 'manual', failOnStatusCode: true })).status).toBe(302);
-  expect((await request.get('/api/redirect', { failOnStatusCode: true })).status).toBe(200);
-  // Off by default, and off when the call says so: the answer comes back to be read.
-  expect((await request.get('/api/missing')).status).toBe(404);
-  const missing = await request.get('/api/missing', { failOnStatusCode: false });
-  expect([missing.status, missing.ok, await missing.text()]).toEqual([404, false, 'GET']);
-  expect((await request.get('/api/status?code=399', { failOnStatusCode: true })).status).toBe(399);
-  // A refused answer's body is left unread, so the call drops it: the server sees the connection close while the test still runs.
-  const refused = await request.get('/api/status-open?code=500&who=refused-status', { failOnStatusCode: true, timeout: 0 }).then(() => 'answered', (error: { code?: string; message?: string }) => error.code + ': ' + error.message);
-  expect(refused).toBe('ACTION_FAILED: GET /api/status-open answered 500, and failOnStatusCode is on');
-  await expect.poll(async () => (await request.get('/api/closed')).json<string[]>(), { timeout: 3_000 }).toContain('refused-status');
-});
-
-test('a 404 in a setup call', async ({ request }) => {
-  await request.delete('/api/missing?token=status-placeholder-2291', { failOnStatusCode: true });
-});
-
-test('a 400, the first status that fails', async ({ request }) => {
-  await request.get('/api/status?code=400', { failOnStatusCode: true });
-});
-
-test('a 503', async ({ request }) => {
-  // The server answers with this text as its body.
-  await request.post('/api/status?code=503', { body: 'x', params: { body: 'status-body-5507' }, failOnStatusCode: true });
-});
-
-test('a failOnStatusCode that is not a boolean', async ({ request }) => {
-  await request.get('/api/never-asked-status', { failOnStatusCode: 'yes' as never });
-});
-`;
-    const { outcome } = await runFixture({ 'tests/status.e2e.ts': file }, { config: onApi() });
-    const errorOf = (title: string) => resultByTitle(outcome, title).attempts[0]!.error;
-    const passing = resultByTitle(outcome, 'answers that pass');
-    expect(passing.status, JSON.stringify(passing.attempts[0]?.error)).toBe('passed');
-    // The message names the call and the status, and quotes neither the query nor the body the server sent.
-    expect(errorOf('a 404 in a setup call')).toMatchObject({ code: 'ACTION_FAILED', message: 'DELETE /api/missing answered 404, and failOnStatusCode is on' });
-    expect(errorOf('a 400, the first status that fails')).toMatchObject({ code: 'ACTION_FAILED', message: 'GET /api/status answered 400, and failOnStatusCode is on' });
-    expect(errorOf('a 503')).toMatchObject({ code: 'ACTION_FAILED', message: 'POST /api/status answered 503, and failOnStatusCode is on' });
-    expect(resultByTitle(outcome, 'a 404 in a setup call').attempts[0]!.steps.map(({ label, status, error }) => ({ label, status, code: error?.code }))).toEqual([
-      { label: 'DELETE /api/missing', status: 'failed', code: 'ACTION_FAILED' },
-    ]);
-    expect(errorOf('a failOnStatusCode that is not a boolean')).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'request: failOnStatusCode must be a boolean' });
-    expect(api.paths).not.toContain('/api/never-asked-status');
-    expect(JSON.stringify(outcome.report)).not.toContain('status-placeholder-2291');
-    expect(JSON.stringify(outcome.report)).not.toContain('status-body-5507');
   });
 
   it("ends a call at the caller's signal, and lets the timeout and the budget still bound it", async () => {

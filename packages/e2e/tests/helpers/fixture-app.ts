@@ -89,10 +89,15 @@ const RESPONDERS: Record<string, Responder> = {
     request.on('end', () => {
       const todo = Buffer.concat(chunks).toString('utf8').trim();
       if (todo !== '') state.todos.add(todo);
-      // `?status=` answers with that status after the todo is saved: a write that landed and still failed.
-      const status = Number(new URL(request.url ?? '/', 'http://localhost').searchParams.get('status') ?? 200);
-      response.writeHead(status, { 'content-type': 'application/json' });
-      response.end(JSON.stringify([...state.todos]));
+      const answer = (): void => {
+        if (response.destroyed) return;
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify([...state.todos]));
+      };
+      // `?delay=` answers that many milliseconds after the todo is saved: a write that landed while the caller timed out.
+      const delay = Number(new URL(request.url ?? '/', 'http://localhost').searchParams.get('delay') ?? 0);
+      if (delay > 0) setTimeout(answer, delay);
+      else answer();
     });
   },
   '/report.csv': (_request, response) => {
