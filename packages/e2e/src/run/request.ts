@@ -128,6 +128,8 @@ function requestSignal(signal: unknown): AbortSignal | undefined {
  */
 async function exchange(url: URL, init: RequestInit, label: string, scoped: AbortSignal, caller: AbortSignal | undefined): Promise<WebResponse> {
   try {
+    // A call aborted before it starts is refused before a form is encoded for it.
+    caller?.throwIfAborted();
     const sent = init.body instanceof FormData ? await encodedForm(init, init.body) : init;
     const response = await fetch(url, { ...sent, signal: caller === undefined ? scoped : AbortSignal.any([scoped, caller]) });
     const body = new Uint8Array(await response.arrayBuffer());
