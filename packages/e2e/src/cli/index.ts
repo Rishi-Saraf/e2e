@@ -680,7 +680,7 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
     .option('--cache-dir <dir>', CACHE_DIR_DESCRIPTION)
     .option('--timings <file>', 'the timings history file a run updates when it ends, and with more than one worker starts files longest first by (default: <output>/timings.json)')
     .option('--debug', 'print phase timings and the agent step table to stderr')
-    .option('--ai-trace', 'record every model call to <output>/ai-trace.json (unbox-ai)')
+    .option('--ai-trace', 'record every model call to <output>/ai-trace.json (OpenTelemetry)')
     .option('--trace [mode]', `which attempts keep a trace page (<output>/results/<test>/trace.md): ${RECORDING_MODES.join(', ')} (bare: on), over the config and every target`, parseRecordingMode('--trace'))
     .option('--video [mode]', `which attempts record a video: ${RECORDING_MODES.join(', ')} (bare: on), over the config and every target`, parseRecordingMode('--video'))
     .addHelpText(
@@ -900,7 +900,7 @@ async function createProgram(version: string, telemetry: Telemetry, updateCheck:
     .option('--reporter <ids>', `comma-separated reporters: ${BUILTIN_REPORTERS.join(', ')}`, parseReporters)
     .option('--output <dir>', 'results directory: report, artifacts, sessions (default: output in the config, else .e2e)')
     .option('--debug', 'print phase timings and the agent step table to stderr')
-    .option('--ai-trace', 'record every model call to <output>/ai-trace.json (unbox-ai)')
+    .option('--ai-trace', 'record every model call to <output>/ai-trace.json (OpenTelemetry)')
     .option('--trace [mode]', 'keep a trace page of the exploration (bare: on); one attempt, so retry modes keep none', parseRecordingMode('--trace'))
     .option('--video [mode]', 'record a video of the exploration (bare: on), when the engine supports it; one attempt, so retry modes record none', parseRecordingMode('--video'))
     .addHelpText(
