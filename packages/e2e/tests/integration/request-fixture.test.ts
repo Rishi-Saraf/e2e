@@ -541,7 +541,9 @@ test('bodies', async ({ request }) => {
   again.append('kept', 'yes');
   const redirected = await (await request.post('/api/redirect-post', { body: again })).json<Raw>();
   expect(redirected.url).toBe('/api/raw');
-  expect(textOf(redirected)).toContain('name="kept"');
+  // The boundary the content type names is the one the parts are cut with, as Node 22 and 24's fetch on its own does not keep after a redirect.
+  const keptAgain = await new Response(Buffer.from(redirected.body, 'base64'), { headers: { 'content-type': redirected.contentType! } }).formData();
+  expect(keptAgain.get('kept')).toBe('yes');
 });
 `;
     const { outcome } = await runFixture({ 'tests/api.e2e.ts': file }, { config: onApi() });

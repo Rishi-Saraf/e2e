@@ -128,7 +128,8 @@ function requestSignal(signal: unknown): AbortSignal | undefined {
  */
 async function exchange(url: URL, init: RequestInit, label: string, scoped: AbortSignal, caller: AbortSignal | undefined): Promise<WebResponse> {
   try {
-    const response = await fetch(url, { ...init, signal: caller === undefined ? scoped : AbortSignal.any([scoped, caller]) });
+    const sent = init.body instanceof FormData ? await encodedForm(init, init.body) : init;
+    const response = await fetch(url, { ...sent, signal: caller === undefined ? scoped : AbortSignal.any([scoped, caller]) });
     const body = new Uint8Array(await response.arrayBuffer());
     return webResponse(response, body, label);
   } catch (cause) {
@@ -137,6 +138,20 @@ async function exchange(url: URL, init: RequestInit, label: string, scoped: Abor
     if (caller?.aborted === true) throw new TestError('ACTION_FAILED', `${label} was aborted by its signal`);
     throw new TestError('ACTION_FAILED', `${label} failed: ${networkReason(cause)}`, { cause });
   }
+}
+
+/**
+ * `init` with its multipart form encoded once, as bytes under the content type
+ * that names their boundary. Node 22 and 24's fetch encodes a `FormData` again
+ * to follow a 307 or 308, with a new boundary under the first one's content
+ * type, so the server could not read the parts.
+ */
+async function encodedForm(init: RequestInit, form: FormData): Promise<RequestInit> {
+  const encoded = new Response(form);
+  const headers = new Headers(init.headers);
+  const type = encoded.headers.get('content-type');
+  if (type !== null) headers.set('content-type', type);
+  return { ...init, headers, body: await encoded.blob() };
 }
 
 /** Why fetch failed: undici's `fetch failed` and its causes, an `AggregateError`'s per-address failures included. */
