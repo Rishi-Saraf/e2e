@@ -299,6 +299,16 @@ describe('run_code recorder', () => {
     expect(sources(recorder.outcomes)).toEqual(['await services["my-mail"].createInbox();', 'await page.use(services["my-mail"].regions["eu-west"]);']);
   });
 
+  it('spells a key named __proto__ as a computed key, so the drafted object still has it as its own', async () => {
+    const recorder = recording();
+    const page = recorder.wrap({ use: (_value: object) => Promise.resolve() }, 'page');
+    await page.use(Object.fromEntries([['__proto__', 'first']]));
+    const [source] = sources(recorder.outcomes);
+    expect(source).toBe("await page.use({ ['__proto__']: 'first' });");
+    const drafted = new Function(`return ${source!.slice('await page.use('.length, -');'.length)};`)() as object;
+    expect(Object.hasOwn(drafted, '__proto__')).toBe(true);
+  });
+
   it("writes a credential's username by its name", async () => {
     const recorder = new Recorder((text) => text, () => 1, (text) => (text === 'ada@example.com' ? "credentials.user('admin').username" : undefined));
     await recorder.wrap(fakeScreen(), 'screen', true).getByRole('textbox').fill('ada@example.com');

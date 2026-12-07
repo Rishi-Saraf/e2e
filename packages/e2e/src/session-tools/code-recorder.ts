@@ -358,7 +358,9 @@ export class Recorder {
     // An object only its maker can write, such as a FormData or bytes. Written as `undefined`, the line would run in a test and act without it, so it throws there instead.
     if (!isPlainObject(value)) return `(() => { throw new Error('run_code passed ${describeClass(value)} here: build it in the test'); })()`;
     const entries = Object.entries(value).filter(([, item]) => item !== undefined);
-    return `{ ${entries.map(([key, item]) => `${IDENTIFIER.test(key) ? key : JSON.stringify(key)}: ${this.spell(item, depth + 1, byName)}`).join(', ')} }`;
+    // `__proto__: x`, quoted or not, sets the prototype of a literal; only a computed key makes it an own property.
+    const keyOf = (key: string): string => (key === '__proto__' ? "['__proto__']" : IDENTIFIER.test(key) ? key : JSON.stringify(key));
+    return `{ ${entries.map(([key, item]) => `${keyOf(key)}: ${this.spell(item, depth + 1, byName)}`).join(', ')} }`;
   }
 }
 
