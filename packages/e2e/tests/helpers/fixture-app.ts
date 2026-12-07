@@ -95,8 +95,9 @@ const RESPONDERS: Record<string, Responder> = {
         response.end(JSON.stringify([...state.todos]));
       };
       // `?delay=` answers that many milliseconds after the todo is saved: a write that landed while the caller timed out.
+      // Up to 5 seconds, so no request holds a timer open longer; a larger delay answers at once.
       const delay = Number(new URL(request.url ?? '/', 'http://localhost').searchParams.get('delay') ?? 0);
-      if (delay > 0) setTimeout(answer, delay);
+      if (delay > 0 && delay <= 5_000) setTimeout(answer, delay);
       else answer();
     });
   },
