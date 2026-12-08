@@ -14,7 +14,7 @@ pnpm --filter e2e exec vitest run <file>      # single test file against built d
 ```
 
 - Run `pnpm test`, `pnpm test:testbed`, `pnpm test:web-benchmark`, `pnpm test:dom`, `pnpm bench:ab`, `pnpm record:terminal`, and `pnpm microbench` as needed (see `package.json` and script/test headers for flags and golden update env vars).
-- Inspect `e2e run --ai-trace` (`.e2e/ai-trace.json`) with `npx unbox-ai` (`.claude/skills/unbox-ai/SKILL.md`), never raw JSON.
+- Inspect `e2e run --ai-trace` (`.e2e/ai-trace.json`) with the OTLP queries in `skills/e2e/references/agent.md`, never raw JSON.
 
 ## Non-obvious rules
 

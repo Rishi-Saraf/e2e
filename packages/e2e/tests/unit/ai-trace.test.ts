@@ -11,10 +11,9 @@ import {
   withAiTraceScope,
   withAiTraceStep,
 } from '@e2e-dev/core/lib/internal/ai-trace';
-import type { OtlpSpan } from '@e2e-dev/core/lib/internal/ai-trace-otlp';
 import { redactedContent, stringify } from '@e2e-dev/core/lib/internal/ai-trace-content';
 import { gate } from '../helpers/gate.ts';
-import { attributesOf, jsonAttribute } from '../helpers/otlp.ts';
+import { attributesOf, jsonAttribute, spansOf, type OtlpSpan } from '../helpers/otlp.ts';
 
 const SCOPE = { test: 'todos › adds one', testId: 't1', target: 'web', agent: 'default', attempt: 0 };
 const MODEL = 'google/gemini-3-flash';
@@ -82,7 +81,7 @@ describe('AiTraceRecorder', () => {
   it('records one trace per attempt: the attempt, the step under it, and the SDK\'s spans of the generation under that', async () => {
     const { recorder, generate } = await recording();
     await withAiTraceScope(SCOPE, () => withAiTraceStep('agent.act', 'add a todo', () => generate()));
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     expect(spans.map((span) => span.name).toSorted()).toEqual([
       'agent.act "add a todo"',
       `chat ${MODEL}`,
@@ -120,13 +119,13 @@ describe('AiTraceRecorder', () => {
     // OTLP's CLIENT, one above the API's.
     expect(chat.kind).toBe(3);
     expect(attempt.kind).toBe(1);
-    expect(chat.status).toEqual({ code: 0 });
+    expect(chat.status).toEqual({});
   });
 
   it('writes the prompt as sent and the response: instructions, messages, tool schemas, usage, provider metadata', async () => {
     const { recorder, generate } = await recording();
     await generate({ turns: [{ call: 'tap', input: { target: 'n1' } }], tools: { tap } });
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const [first, second] = chats(spans).toSorted((a, b) => (attributesOf(a)['gen_ai.response.id'] === 'r1' ? -1 : 1) - (attributesOf(b)['gen_ai.response.id'] === 'r1' ? -1 : 1));
     expect(jsonAttribute(first!, 'gen_ai.system_instructions')).toEqual([{ type: 'text', content: 'You are a testing agent.' }]);
     expect(jsonAttribute(first!, 'gen_ai.input.messages')).toEqual([
@@ -158,7 +157,7 @@ describe('AiTraceRecorder', () => {
     const { recorder, generate } = await recording();
     const fill = tool({ inputSchema: z.object({}), execute: async (): Promise<string> => { throw new TypeError('no such node'); } });
     await generate({ turns: [{ calls: [{ call: 'tap', input: { target: 'n1' } }, { call: 'fill', input: {} }] }], tools: { tap, fill } });
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const ran = named(spans, 'execute_tool tap');
     expect(parentOf(spans, ran).name).toBe('step 1');
     expect(ran.kind).toBe(1);
@@ -180,7 +179,7 @@ describe('AiTraceRecorder', () => {
     const { recorder, generate } = await recording();
     const fail = new APICallError({ message: 'Unsupported service_tier', url: 'https://provider.test', requestBodyValues: {}, statusCode: 400, responseBody: '{}' });
     await expect(generate({ turns: [fail] })).rejects.toThrow('Unsupported service_tier');
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     for (const name of [`chat ${MODEL}`, 'step 1', `invoke_agent ${MODEL}`]) {
       expect(named(spans, name).status).toEqual({ code: 2, message: 'Unsupported service_tier' });
     }
@@ -191,7 +190,7 @@ describe('AiTraceRecorder', () => {
   it('fails the model call and the generation when the model finishes with an error, keeping the output and usage', async () => {
     const { recorder, generate } = await recording();
     await generate({ turns: [{ text: 'cut off', finish: 'error' }] });
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const chat = named(spans, `chat ${MODEL}`);
     for (const span of [chat, named(spans, 'step 1'), named(spans, `invoke_agent ${MODEL}`)]) {
       expect(span.status).toEqual({ code: 2 });
@@ -210,7 +209,7 @@ describe('AiTraceRecorder', () => {
     await withAiTraceScope({ ...SCOPE, agent: 'admin', attempt: 1 }, () =>
       withAiTraceStep('agent.assert', 'a'.repeat(200), () => generate()),
     );
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const loose = named(spans, 'invoke_agent my-agent');
     expect(loose.parentSpanId).toBeUndefined();
     expect(attributesOf(loose)).toMatchObject({ 'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.name': 'my-agent' });
@@ -232,7 +231,7 @@ describe('AiTraceRecorder', () => {
       await withAiTraceStep('agent.assert', 'saved', () => generate());
       await generate();
     });
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const under = (name: string) => spans.filter((span) => span.name.startsWith('invoke_agent ') && span.parentSpanId === named(spans, name).spanId);
     expect(under('agent.waitFor "users appear"')).toHaveLength(3);
     expect(under('agent.assert "saved"')).toHaveLength(1);
@@ -262,7 +261,7 @@ describe('AiTraceRecorder', () => {
     for await (const part of stream.fullStream) {
       if (part.type === 'text-delta') abort.abort();
     }
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     expect(spans.map((span) => span.name)).toContain(`chat ${MODEL}`);
     for (const span of spans.filter((candidate) => candidate.name !== `invoke_agent ${MODEL}`)) {
       expect(span.status).toEqual({ code: 2, message: 'the generation was aborted' });
@@ -275,8 +274,8 @@ describe('AiTraceRecorder', () => {
     const release = gate();
     const running = withAiTraceScope(SCOPE, () => withAiTraceStep('agent.act', 'cut', () => generate({ turns: [release.promise] })));
     await new Promise((resolve) => setImmediate(resolve));
-    expect(recorder.drain().spans).toEqual([]);
-    const { spans } = recorder.drain({ all: true });
+    expect(spansOf(recorder.drain())).toEqual([]);
+    const spans = spansOf(recorder.drain({ all: true }));
     expect(spans.map((span) => [span.name, attributesOf(span)['error.type']]).toSorted()).toEqual([
       ['agent.act "cut"', 'aborted'],
       [`chat ${MODEL}`, 'aborted'],
@@ -287,7 +286,7 @@ describe('AiTraceRecorder', () => {
     expect(named(spans, `chat ${MODEL}`).status.message).toMatch(/run ended/);
     release.open();
     await running;
-    expect(recorder.drain({ all: true }).spans).toEqual([]);
+    expect(spansOf(recorder.drain({ all: true }))).toEqual([]);
   });
 
   it('writes a step span once the step is over, however many drains it spans', async () => {
@@ -300,11 +299,11 @@ describe('AiTraceRecorder', () => {
       }),
     );
     await new Promise((resolve) => setImmediate(resolve));
-    expect(recorder.drain().spans.map((span) => span.name).toSorted()).toEqual([`chat ${MODEL}`, `invoke_agent ${MODEL}`, 'step 1']);
+    expect(spansOf(recorder.drain()).map((span) => span.name).toSorted()).toEqual([`chat ${MODEL}`, `invoke_agent ${MODEL}`, 'step 1']);
     release.open();
     await running;
-    expect(recorder.drain().spans.map((span) => span.name)).toEqual(['agent.act "slow"', 'todos › adds one']);
-    expect(recorder.drain().spans).toEqual([]);
+    expect(spansOf(recorder.drain()).map((span) => span.name).toSorted()).toEqual(['agent.act "slow"', 'todos › adds one']);
+    expect(spansOf(recorder.drain())).toEqual([]);
   });
 
   it('writes a scope span once, though work that outlives the scope makes a model call later', async () => {
@@ -317,10 +316,10 @@ describe('AiTraceRecorder', () => {
         late = release.promise.then(() => generate());
       }),
     );
-    const first = recorder.drain().spans;
+    const first = spansOf(recorder.drain());
     release.open();
     await late;
-    const second = recorder.drain().spans;
+    const second = spansOf(recorder.drain());
     expect(second.map((span) => span.name).toSorted()).toEqual([`chat ${MODEL}`, `invoke_agent ${MODEL}`, 'step 1']);
     expect(named(second, `invoke_agent ${MODEL}`).parentSpanId).toBe(named(first, 'agent.act "abandoned"').spanId);
   });
@@ -330,8 +329,8 @@ describe('AiTraceRecorder', () => {
     const verdict = (failed: boolean) => failed ? { type: 'ASSERTION_FAILED', message: 'expected 1\n+ diff' } : undefined;
     await withAiTraceScope(SCOPE, async () => { await generate(); return true; }, verdict);
     await withAiTraceScope(SCOPE, async () => { await generate(); return false; }, verdict);
-    const roots = recorder.drain().spans.filter((span) => span.parentSpanId === undefined);
-    expect(roots.map((span) => span.status)).toEqual([{ code: 2, message: 'expected 1' }, { code: 0 }]);
+    const roots = spansOf(recorder.drain()).filter((span) => span.parentSpanId === undefined);
+    expect(roots.map((span) => span.status)).toEqual([{ code: 2, message: 'expected 1' }, {}]);
     expect(roots[0]!.attributes).toContainEqual({ key: 'error.type', value: { stringValue: 'ASSERTION_FAILED' } });
   });
 
@@ -341,7 +340,7 @@ describe('AiTraceRecorder', () => {
       await generate();
       throw new Error('bad key line one\nline two');
     })).rejects.toThrow('bad key');
-    expect(recorder.drain().spans.find((span) => span.parentSpanId === undefined)!.status.message).toBe('bad key [secret]');
+    expect(spansOf(recorder.drain()).find((span) => span.parentSpanId === undefined)!.status.message).toBe('bad key [secret]');
   });
 
   it('marks the step and the attempt failed with the first line of what they threw', async () => {
@@ -352,7 +351,7 @@ describe('AiTraceRecorder', () => {
         throw new RangeError('no such node\n- expected\n+ received');
       }),
     )).rejects.toThrow('no such node');
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     for (const name of ['agent.act "fails"', 'todos › adds one']) {
       expect(named(spans, name).status).toEqual({ code: 2, message: 'no such node' });
       expect(attributesOf(named(spans, name))['error.type']).toBe('RangeError');
@@ -371,7 +370,7 @@ describe('AiTraceRecorder', () => {
         generate({ turns: [{ calls: [{ call: 'toolA', input: {} }, { call: 'toolB', input: {} }] }], tools: { toolA, toolB } }),
       ),
     );
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     for (const id of ['A', 'B']) {
       const inner = named(spans, `invoke_agent inner${id}`);
       expect(parentOf(spans, inner).name).toBe(`execute_tool tool${id}`);
@@ -386,14 +385,14 @@ describe('AiTraceRecorder', () => {
     circular['self'] = circular;
     const loop = tool({ inputSchema: z.object({}), execute: async () => circular, toModelOutput: () => ({ type: 'text', value: 'ok' }) });
     await generate({ turns: [{ call: 'loop', input: {} }], tools: { loop } });
-    expect(attributesOf(named(recorder.drain().spans, 'execute_tool loop'))['gen_ai.tool.call.result']).toBe('"[not serializable]"');
+    expect(attributesOf(named(spansOf(recorder.drain()), 'execute_tool loop'))['gen_ai.tool.call.result']).toBe('"[not serializable]"');
   });
 
   it('records nothing once disposed', async () => {
     const { recorder, generate } = await recording();
     recorder.dispose();
     await generate();
-    expect(recorder.drain({ all: true })).toEqual({ spans: [] });
+    expect(recorder.drain({ all: true })).toEqual({ resourceSpans: [] });
   });
 
   it('registers through the SDK loader, tolerates a missing SDK, and refuses a missing integration', async () => {
@@ -409,26 +408,13 @@ describe('AiTraceRecorder', () => {
 });
 
 describe('AiTraceCollector', () => {
-  it('merges snapshots into one OTLP document with spans in start order', () => {
+  it('merges snapshots into one OTLP document, in arrival order', () => {
     const collector = new AiTraceCollector();
-    const span = (spanId: string, startTimeUnixNano: string): OtlpSpan => ({
-      traceId: 'a'.repeat(32),
-      spanId,
-      name: spanId,
-      kind: 1,
-      startTimeUnixNano,
-      endTimeUnixNano: startTimeUnixNano,
-      attributes: [],
-      status: { code: 0 },
-    });
-    collector.merge({ spans: [span('late', '1767225602000000000')] });
-    collector.merge({ spans: [span('early', '999000000')] });
-    const document = collector.document();
-    expect(document.resourceSpans).toHaveLength(1);
-    const [resource] = document.resourceSpans;
-    expect(resource.resource.attributes).toEqual([{ key: 'service.name', value: { stringValue: 'e2e' } }]);
-    expect(resource.scopeSpans[0].scope.name).toBe('@e2e-dev/core');
-    expect(resource.scopeSpans[0].spans.map((entry) => entry.spanId)).toEqual(['early', 'late']);
+    expect(collector.document()).toEqual({ resourceSpans: [] });
+    collector.merge({ resourceSpans: [{ scopeSpans: 'first' }] });
+    collector.merge({ resourceSpans: [] });
+    collector.merge({ resourceSpans: [{ scopeSpans: 'second' }, { scopeSpans: 'third' }] });
+    expect(collector.document()).toEqual({ resourceSpans: [{ scopeSpans: 'first' }, { scopeSpans: 'second' }, { scopeSpans: 'third' }] });
   });
 });
 
@@ -468,7 +454,7 @@ describe('redaction and media', () => {
     const { recorder, generate } = await recording((text) => known ? text.replaceAll(token, '<secret:key>') : text);
     const read = tool({ inputSchema: z.object({ key: z.string() }), execute: async () => { known = true; return { [token]: `custom ${token}` }; } });
     await generate({ turns: [{ call: 'read', input: { key: token } }, { text: `saw ${token}` }], tools: { read } });
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const toolSpan = attributesOf(named(spans, 'execute_tool read'));
     expect(toolSpan['gen_ai.tool.call.arguments']).toBe('{"key":"<secret:key>"}');
     expect(toolSpan['gen_ai.tool.call.result']).toBe('{"<secret:key>":"custom <secret:key>"}');
@@ -479,7 +465,7 @@ describe('redaction and media', () => {
     const { recorder, generate } = await recording((text) => text.replaceAll('pass"word\nx', '<secret:pw>').replaceAll('424242', '<secret:PIN>'));
     const fill = tool({ inputSchema: z.object({ pin: z.number(), note: z.string() }), execute: async () => ({ total: 1424242 }) });
     await generate({ turns: [{ call: 'fill', input: { pin: 424242, note: 'typed pass"word\nx' } }], tools: { fill } });
-    const toolSpan = named(recorder.drain().spans, 'execute_tool fill');
+    const toolSpan = named(spansOf(recorder.drain()), 'execute_tool fill');
     expect(jsonAttribute(toolSpan, 'gen_ai.tool.call.arguments')).toEqual({ pin: '<secret:PIN>', note: 'typed <secret:pw>' });
     expect(jsonAttribute(toolSpan, 'gen_ai.tool.call.result')).toEqual({ total: '1<secret:PIN>' });
   });
@@ -488,7 +474,7 @@ describe('redaction and media', () => {
     const { recorder, generate } = await recording((text) => text.replaceAll('424242', '<secret:PIN>'));
     const read = tool({ inputSchema: z.object({}), execute: async () => 424242 });
     await generate({ turns: [{ call: 'read', input: {} }], tools: { read } });
-    const spans = recorder.drain().spans;
+    const spans = spansOf(recorder.drain());
     expect(attributesOf(named(spans, 'execute_tool read'))['gen_ai.tool.call.result']).toBe('"<secret:PIN>"');
     expect(JSON.stringify(spans)).not.toContain('424242');
   });
@@ -499,7 +485,7 @@ describe('redaction and media', () => {
     const scope = { ...SCOPE, test: `test ${token}`, testId: `id-${token}`, target: token, agent: token };
     await withAiTraceScope(scope, () => withAiTraceStep(token, 'x'.repeat(75) + token, () => generate()));
     await generate({ telemetry: { ...telemetry, functionId: `function ${token}` } });
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const step = spans.find((span) => span.name.startsWith('<secret:key> "'))!;
     expect(attributesOf(step)).toMatchObject({
       'gen_ai.agent.name': '<secret:key>',
@@ -530,7 +516,7 @@ describe('redaction and media', () => {
       turns: [{ calls: [{ call: 'download', input: {} }, { call: 'shot', input: {} }] }],
       tools: { download, shot },
     });
-    const { spans } = recorder.drain();
+    const spans = spansOf(recorder.drain());
     const trace = JSON.stringify(spans);
     expect(trace).not.toContain('\\"Buffer\\"');
     expect(trace).not.toContain(bytes.toString('base64'));
@@ -551,15 +537,15 @@ describe('redaction and media', () => {
     const redact = (text: string): string => text.replaceAll('hunter2', '<secret>');
     expect(redactedContent('gen_ai.request.model', 'gpt hunter2', redact)).toBeUndefined();
     expect(redactedContent('gen_ai.tool.call.result', '{"type":"blob","content":"aGVsbG8=","pw":"hunter2"}', redact))
-      .toEqual({ json: '{"type":"blob","content":"aGVsbG8=","pw":"<secret>"}' });
+      .toBe('{"type":"blob","content":"aGVsbG8=","pw":"<secret>"}');
     expect(redactedContent('toString', '{broken', redact)).toBeUndefined();
     expect(redactedContent('ai.decision.state', JSON.stringify([
       { type: 'file', data: 'aGVsbG8=', mediaType: 'image/png' },
       { type: 'file', data: 'notes hunter2', mediaType: 'text/plain' },
-    ]), redact)).toEqual({ json: JSON.stringify([
+    ]), redact)).toBe(JSON.stringify([
       { type: 'file', data: '[binary 5 bytes omitted]', mediaType: 'image/png' },
       { type: 'file', data: 'notes <secret>', mediaType: 'text/plain' },
-    ]) });
+    ]));
   });
 });
 

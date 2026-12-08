@@ -18,8 +18,8 @@ import {
   type FixtureProject,
   type RunOutcome,
 } from '../helpers/run-project.ts';
-import type { AiTraceDocument, OtlpSpan } from '@e2e-dev/core/lib/internal/ai-trace-otlp';
-import { attributesOf, jsonAttribute } from '../helpers/otlp.ts';
+import type { AiTraceDocument } from '@e2e-dev/core/lib/internal/ai-trace';
+import { attributesOf, jsonAttribute, spansOf, type OtlpResourceSpans, type OtlpSpan } from '../helpers/otlp.ts';
 
 const SUITE = `import { test, expect } from 'e2e';
 
@@ -49,8 +49,11 @@ function readSpans(project: FixtureProject): OtlpSpan[] {
   const text = readFileSync(file, 'utf8');
   expect(text.trimEnd().split('\n')).toHaveLength(1);
   const document = JSON.parse(text) as AiTraceDocument;
-  expect(document.resourceSpans).toHaveLength(1);
-  const spans = document.resourceSpans[0].scopeSpans[0].spans;
+  for (const { resource, scopeSpans } of document.resourceSpans as OtlpResourceSpans[]) {
+    expect(attributesOf(resource)['service.name']).toBe('e2e');
+    expect(scopeSpans.map(({ scope }) => scope.name)).toEqual(['@e2e-dev/core']);
+  }
+  const spans = spansOf(document);
   for (const span of spans) {
     expect(span.traceId).toMatch(/^[0-9a-f]{32}$/);
     expect(span.spanId).toMatch(/^[0-9a-f]{16}$/);
@@ -182,8 +185,5 @@ export default {
       expect(step!.name).toBe(STEP);
       expect(within(spans, step!, 'chat ')).toHaveLength(2);
     }
-    // File order is time order, whichever worker finished first.
-    const starts = spans.map((span) => BigInt(span.startTimeUnixNano));
-    expect(starts).toEqual(starts.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   });
 });

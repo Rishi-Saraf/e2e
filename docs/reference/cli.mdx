@@ -1018,10 +1018,25 @@ attributed by the
 The OpenTelemetry format is available from `e2e` 0.27.0: earlier releases
 write an AI SDK devtools database.
 
-The spans of a model call come from the AI SDK's OpenTelemetry integration,
-so `--ai-trace` needs [`@ai-sdk/otel`](https://www.npmjs.com/package/@ai-sdk/otel)
-installed next to `ai`. Each release of it is built for one `ai` release:
-update the two together.
+`--ai-trace` records through the AI SDK's OpenTelemetry integration and the
+OpenTelemetry SDK. Install them next to `ai`:
+
+<CodeGroup>
+```bash npm
+npm install -D @ai-sdk/otel @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+```
+
+```bash pnpm
+pnpm add -D @ai-sdk/otel @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+```
+
+```bash bun
+bun add -d @ai-sdk/otel @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+```
+</CodeGroup>
+
+Each release of `@ai-sdk/otel` is built for one `ai` release: update the two
+together.
 
 Each test attempt that calls the model is one trace:
 

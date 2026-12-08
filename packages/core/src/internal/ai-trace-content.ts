@@ -5,8 +5,6 @@
  * omits inline media, and redacts it value by value.
  */
 
-import type { RedactedJson } from './ai-trace-otlp.ts';
-
 /**
  * A tool result's output with encoded media omitted from its content parts.
  * The output keeps the SDK's shape: the convention leaves a tool response
@@ -164,7 +162,7 @@ const ALWAYS_JSON: ReadonlySet<string> = new Set(['gen_ai.tool.call.arguments', 
  * a secret with a quote or a line break in it is escaped in the text, where
  * the ledger would not match it.
  */
-export function redactedContent(key: string, text: string, redact: (text: string) => string): RedactedJson | undefined {
+export function redactedContent(key: string, text: string, redact: (text: string) => string): string | undefined {
   if (!ALWAYS_JSON.has(key) && !/^\s*[[{"]/.test(text)) return undefined;
   let value: unknown;
   try {
@@ -172,7 +170,7 @@ export function redactedContent(key: string, text: string, redact: (text: string
   } catch {
     return undefined;
   }
-  return { json: stringify(WITHOUT_MEDIA.get(key)?.(value) ?? value, redact) };
+  return stringify(WITHOUT_MEDIA.get(key)?.(value) ?? value, redact);
 }
 
 /**

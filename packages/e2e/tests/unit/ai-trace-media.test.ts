@@ -3,7 +3,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { AiTraceRecorder, loadAiTraceSdk } from '@e2e-dev/core/lib/internal/ai-trace';
-import { jsonAttribute } from '../helpers/otlp.ts';
+import { jsonAttribute, spansOf } from '../helpers/otlp.ts';
 
 type Content = Awaited<ReturnType<MockLanguageModelV4['doGenerate']>>['content'];
 
@@ -28,7 +28,7 @@ async function record(messages: ModelMessage[], content: Content = [{ type: 'tex
     tools: { inspect: tool({ inputSchema: z.unknown(), execute: async () => rawOutput }) },
     telemetry: { integrations: [recorder.telemetry(await loadAiTraceSdk())] },
   });
-  const { spans } = recorder.drain();
+  const spans = spansOf(recorder.drain());
   const chat = spans.find((span) => span.name === 'chat media')!;
   return {
     chat,

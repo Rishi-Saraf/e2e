@@ -1,4 +1,35 @@
-import type { OtlpAnyValue, OtlpSpan } from '@e2e-dev/core/lib/internal/ai-trace-otlp';
+import type { AiTraceDocument } from '@e2e-dev/core/lib/internal/ai-trace';
+
+/** The OTLP JSON encoding as the tests read it back from a trace. */
+type OtlpAnyValue =
+  | { readonly stringValue: string }
+  | { readonly intValue: string | number }
+  | { readonly doubleValue: number }
+  | { readonly boolValue: boolean }
+  | { readonly arrayValue: { readonly values: OtlpAnyValue[] } };
+
+interface OtlpKeyValue {
+  readonly key: string;
+  readonly value: OtlpAnyValue;
+}
+
+export interface OtlpSpan {
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId?: string;
+  readonly name: string;
+  readonly kind: number;
+  readonly startTimeUnixNano: string;
+  readonly endTimeUnixNano: string;
+  readonly attributes: OtlpKeyValue[];
+  readonly events?: Array<{ readonly name: string; readonly attributes: OtlpKeyValue[] }>;
+  readonly status: { readonly code?: number; readonly message?: string };
+}
+
+export interface OtlpResourceSpans {
+  readonly resource: { readonly attributes: OtlpKeyValue[] };
+  readonly scopeSpans: Array<{ readonly scope: { readonly name: string; readonly version?: string }; readonly spans: OtlpSpan[] }>;
+}
 
 function plain(value: OtlpAnyValue): unknown {
   if ('stringValue' in value) return value.stringValue;
@@ -8,8 +39,13 @@ function plain(value: OtlpAnyValue): unknown {
   return value.arrayValue.values.map(plain);
 }
 
+/** Every span of a trace document or of a drained snapshot. */
+export function spansOf(document: AiTraceDocument): OtlpSpan[] {
+  return (document.resourceSpans as OtlpResourceSpans[]).flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans));
+}
+
 /** A span's OTLP attributes as a plain object. */
-export function attributesOf(span: OtlpSpan): Record<string, unknown> {
+export function attributesOf(span: { readonly attributes: OtlpKeyValue[] }): Record<string, unknown> {
   return Object.fromEntries(span.attributes.map(({ key, value }) => [key, plain(value)]));
 }
 
