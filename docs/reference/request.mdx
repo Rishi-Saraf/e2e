@@ -69,7 +69,8 @@ A `GET` or `HEAD` request takes no body.
 
 - `headers` is an object of names to values, a `Headers`, or an array of
   `[name, value]` entries. An object names each header once: two keys that
-  differ only in case, such as `Accept` and `accept`, are refused. A
+  differ only in case, such as `Accept` and `accept`, are refused from `e2e`
+  0.27.0, where earlier releases sent the last of them. A
   `Headers` and entries can repeat a name. Fetch sends its values as one
   header, joined with `, `, or with `; ` for `cookie`. A `Headers` and
   entries are available from `e2e` 0.27.0: earlier releases take an object only.
@@ -138,7 +139,7 @@ returns the same type.
 - `request` always sets `ok` and `statusText`. They are optional in the
   type because an `@e2e-dev/web` release from before them sets neither on
   what `route.fetch()` and `browser.waitForResponse` return. Both are
-  available from `e2e` 0.27.0 on `request`, and from `@e2e-dev/web` 0.17.3
+  available from `e2e` 0.27.0 on `request`, and from `@e2e-dev/web` 0.18.0
   on `route.fetch()` and `browser.waitForResponse`.
 - `url` is the URL after redirects when `redirect` is `'follow'`, or the
   requested URL when `redirect` is `'manual'`.
