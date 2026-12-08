@@ -39,7 +39,7 @@ function scripted(turns: Turn[], modelId = MODEL): MockLanguageModelV4 {
           : [{ type: 'text' as const, text: turn instanceof Promise || !('text' in turn) ? 'done' : turn.text }],
         finishReason: { unified: calls.length > 0 ? ('tool-calls' as const) : !(turn instanceof Promise) && 'finish' in turn && turn.finish !== undefined ? turn.finish : ('stop' as const), raw: undefined },
         usage: {
-          inputTokens: { total: 100, noCache: 60, cacheRead: 40, cacheWrite: 0 },
+          inputTokens: { total: 100, noCache: 55, cacheRead: 40, cacheWrite: 5 },
           outputTokens: { total: 20, text: 20, reasoning: 0 },
         },
         warnings: [],
@@ -141,6 +141,7 @@ describe('AiTraceRecorder', () => {
       'gen_ai.usage.input_tokens': 100,
       'gen_ai.usage.output_tokens': 20,
       'gen_ai.usage.cache_read.input_tokens': 40,
+      'gen_ai.usage.cache_write.input_tokens': 5,
     });
     expect(jsonAttribute(first!, 'gen_ai.output.messages')).toEqual([
       { role: 'assistant', parts: [{ type: 'tool_call', id: 'c1-0', name: 'tap', arguments: { target: 'n1' } }], finish_reason: 'tool_call' },

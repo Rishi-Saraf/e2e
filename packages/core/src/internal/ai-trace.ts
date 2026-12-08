@@ -299,7 +299,7 @@ export class AiTraceRecorder {
 
   private attributes(entries: Iterable<readonly [string, SpanAttribute[1] | null]>): SpanAttribute[] {
     return Array.from(entries, ([key, value]): SpanAttribute => [
-      key,
+      CURRENT_NAMES.get(key) ?? key,
       typeof value === 'string' ? redactedContent(key, value, this.redact) ?? value : value ?? undefined,
     ]);
   }
@@ -401,6 +401,11 @@ export class AiTraceCollector {
     return traceDocument(this.spans);
   }
 }
+
+/** Attributes the integration still writes under a name the GenAI conventions have since replaced. */
+const CURRENT_NAMES: ReadonlyMap<string, string> = new Map([
+  ['gen_ai.usage.cache_creation.input_tokens', 'gen_ai.usage.cache_write.input_tokens'],
+]);
 
 /** Redacts attribution before a span name truncates its label. */
 function redactScope(scope: AiTraceScope, redact: (text: string) => string): AiTraceScope {
