@@ -1,13 +1,13 @@
 /**
  * The OTLP JSON encoding of an AI trace: hex ids, nanosecond times as decimal
  * strings, enums as numbers, typed attribute values. Hand-encoded because the
- * document is small and fixed, and an exporter dependency would buy nothing.
+ * document is small and fixed, and the OpenTelemetry exporter that produces it
+ * needs the OpenTelemetry SDK's own span objects.
  */
 
 import { packageVersion } from './package-version.ts';
 
 export const SPAN_KIND_INTERNAL = 1;
-export const SPAN_KIND_CLIENT = 3;
 const STATUS_UNSET = 0;
 const STATUS_ERROR = 2;
 
@@ -32,7 +32,14 @@ export interface OtlpSpan {
   readonly startTimeUnixNano: string;
   readonly endTimeUnixNano: string;
   readonly attributes: OtlpKeyValue[];
+  readonly events?: OtlpEvent[];
   readonly status: { readonly code: number; readonly message?: string };
+}
+
+interface OtlpEvent {
+  readonly timeUnixNano: string;
+  readonly name: string;
+  readonly attributes: OtlpKeyValue[];
 }
 
 /** The on-disk document: an OTLP `TracesData`, which is also the body of an OTLP/HTTP trace export. */
@@ -57,10 +64,15 @@ export interface RedactedJson {
 }
 
 /** An attribute to record; an absent value records nothing. */
-export type SpanAttribute = readonly [
-  key: string,
-  value: string | number | boolean | readonly string[] | RedactedJson | undefined,
-];
+export type SpanAttribute = readonly [key: string, value: SpanAttributeValue | undefined];
+
+type SpanAttributeValue = string | number | boolean | RedactedJson | ReadonlyArray<string | number | boolean | null | undefined>;
+
+export interface SpanEvent {
+  readonly name: string;
+  readonly timeMs: number;
+  readonly attributes: readonly SpanAttribute[];
+}
 
 export interface SpanFailure {
   /** A low-cardinality error class, the convention's `error.type`. */
@@ -77,6 +89,7 @@ export interface SpanInput {
   readonly startMs: number;
   readonly endMs: number;
   readonly attributes: readonly SpanAttribute[];
+  readonly events?: readonly SpanEvent[];
   readonly failure: SpanFailure | undefined;
 }
 
@@ -91,12 +104,24 @@ export function encodeSpan(input: SpanInput, redact: (text: string) => string): 
     kind: input.kind,
     startTimeUnixNano: unixNano(input.startMs),
     endTimeUnixNano: unixNano(Math.max(input.startMs, input.endMs)),
-    attributes: attributes.flatMap(([key, value]) =>
-      value === undefined ? [] : [{ key, value: encodeValue(value, redact) }]),
+    attributes: encodeAttributes(attributes, redact),
+    ...(input.events === undefined || input.events.length === 0
+      ? {}
+      : {
+          events: input.events.map((event) => ({
+            timeUnixNano: unixNano(event.timeMs),
+            name: event.name,
+            attributes: encodeAttributes(event.attributes, redact),
+          })),
+        }),
     status: input.failure === undefined
       ? { code: STATUS_UNSET }
-      : { code: STATUS_ERROR, message: redact(input.failure.message) },
+      : { code: STATUS_ERROR, ...(input.failure.message === '' ? {} : { message: redact(input.failure.message) }) },
   };
+}
+
+function encodeAttributes(attributes: readonly SpanAttribute[], redact: (text: string) => string): OtlpKeyValue[] {
+  return attributes.flatMap(([key, value]) => (value === undefined ? [] : [{ key, value: encodeValue(value, redact) }]));
 }
 
 /** The document to write, spans in start order whatever order they finished in. */
@@ -117,13 +142,13 @@ export function traceDocument(spans: readonly OtlpSpan[]): AiTraceDocument {
   };
 }
 
-function encodeValue(value: NonNullable<SpanAttribute[1]>, redact: (text: string) => string): OtlpAnyValue {
+function encodeValue(value: SpanAttributeValue, redact: (text: string) => string): OtlpAnyValue {
   if (typeof value === 'string') return { stringValue: redact(value) };
   if (typeof value === 'boolean') return { boolValue: value };
   // `intValue` is an int64; a larger count goes as a double.
   if (typeof value === 'number') return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
   if ('json' in value) return { stringValue: value.json };
-  return { arrayValue: { values: value.map((entry) => ({ stringValue: redact(entry) })) } };
+  return { arrayValue: { values: value.flatMap((entry) => (entry === null || entry === undefined ? [] : [encodeValue(entry, redact)])) } };
 }
 
 function unixNano(ms: number): string {

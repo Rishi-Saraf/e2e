@@ -41,6 +41,7 @@ const SCOPES: readonly Scope[] = [
     dir: 'e2e',
     optionalPeerHomes: {
       ai: [],
+      '@ai-sdk/otel': [],
       '@ai-sdk/anthropic': ['oauth/opencode-console.ts'],
       '@ai-sdk/google': ['oauth/opencode-console.ts'],
       '@ai-sdk/openai': ['oauth/chatgpt.ts', 'oauth/copilot.ts', 'oauth/opencode-console.ts'],
@@ -52,7 +53,7 @@ const SCOPES: readonly Scope[] = [
   { dir: 'web', optionalPeerHomes: { e2e: ['runner-test.ts'] } },
   { dir: 'mobile', optionalPeerHomes: { ai: [], e2e: ['runner-test.ts'] } },
   { dir: 'github', optionalPeerHomes: {} },
-  { dir: 'core', optionalPeerHomes: { ai: ['agent/ai-sdk.ts'] } },
+  { dir: 'core', optionalPeerHomes: { ai: ['agent/ai-sdk.ts'], '@ai-sdk/otel': ['internal/ai-trace.ts'] } },
 ];
 
 /** A block comment, a template literal, or a line comment: where an import statement is only quoted. */

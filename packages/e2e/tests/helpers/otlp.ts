@@ -19,7 +19,3 @@ export function jsonAttribute(span: OtlpSpan, key: string): unknown {
   if (typeof value !== 'string') throw new Error(`span ${span.name} has no ${key}`);
   return JSON.parse(value) as unknown;
 }
-
-export function spanMs(span: OtlpSpan): number {
-  return Number((BigInt(span.endTimeUnixNano) - BigInt(span.startTimeUnixNano)) / 1_000_000n);
-}

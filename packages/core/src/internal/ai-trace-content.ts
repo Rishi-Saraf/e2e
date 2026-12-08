@@ -1,9 +1,11 @@
 /**
- * What an AI trace says about a model call's content: SDK messages and tool
- * values turned into the OpenTelemetry GenAI message shapes
- * (`gen_ai.input.messages`, `gen_ai.output.messages`), with inline media
- * omitted and text redacted on the way to JSON.
+ * What an AI trace keeps of a model call's content. The AI SDK's
+ * OpenTelemetry integration writes content as JSON text (messages in the
+ * GenAI shapes, tool arguments and results); this reads that JSON back,
+ * omits inline media, and redacts it value by value.
  */
+
+import type { RedactedJson } from './ai-trace-otlp.ts';
 
 /**
  * A tool result's output with encoded media omitted from its content parts.
@@ -49,8 +51,6 @@ function traceObject(value: unknown): Record<string, unknown> | undefined {
 
 /** Keeps remote URLs and references while omitting inline binary data without decoding it. */
 function omitInlineData(value: unknown): unknown {
-  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return binaryNote(value.byteLength);
-  if (value instanceof URL) return omitDataUrl(value);
   if (typeof value !== 'string') return value;
   const prefix = /^data:[^,]*;base64,/i.exec(value);
   if (prefix === null && /^[a-z][a-z\d+.-]*:/i.test(value)) return value;
@@ -60,8 +60,7 @@ function omitInlineData(value: unknown): unknown {
 
 /** A base64 data URL contains inline bytes; other URL forms remain useful diagnostics. */
 function omitDataUrl(value: unknown): unknown {
-  const url = value instanceof URL ? value.href : value;
-  return typeof url === 'string' && /^data:[^,]*;base64,/i.test(url) ? omitInlineData(url) : value;
+  return typeof value === 'string' && /^data:[^,]*;base64,/i.test(value) ? omitInlineData(value) : value;
 }
 
 /** The marker that stands for omitted media. */
@@ -119,111 +118,70 @@ export function stringify(value: unknown, redact: (text: string) => string = tex
   });
 }
 
-/** The system prompt as `gen_ai.system_instructions` parts. */
-export function genAiInstructions(instructions: unknown): unknown[] | undefined {
-  if (instructions === undefined || instructions === null) return undefined;
-  const list: unknown[] = Array.isArray(instructions) ? instructions : [instructions];
-  return list.map((entry: unknown) => {
-    const text = typeof entry === 'string' ? entry : traceObject(entry)?.['content'];
-    return typeof text === 'string' ? { type: 'text', content: text } : entry;
+/** A content part of the GenAI message shapes, inline media omitted. */
+function messagePart(part: unknown): unknown {
+  const record = traceObject(part);
+  if (record?.['type'] === 'blob') return { ...record, content: omitInlineData(record['content']) };
+  if (record?.['type'] === 'tool_call_response') return { ...record, response: toolOutput(record['response']) };
+  return part;
+}
+
+function messages(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((message: unknown) => {
+    const record = traceObject(message);
+    return record === undefined || !Array.isArray(record['parts'])
+      ? message
+      : { ...record, parts: record['parts'].map(messagePart) };
   });
 }
 
-/** SDK prompt messages as `gen_ai.input.messages`. */
-export function genAiMessages(messages: readonly unknown[]): unknown[] {
-  return messages.map((message) => {
-    const record = traceObject(message);
-    return record === undefined ? message : { role: record['role'], parts: genAiParts(record['content']) };
+/** Decision state carries its files as prompt file parts; a text file's data is its text. */
+function decisionState(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((part: unknown) => {
+    const record = traceObject(part);
+    const mediaType = record?.['mediaType'];
+    if (record?.['type'] !== 'file' || (typeof mediaType === 'string' && mediaType.startsWith('text/'))) return part;
+    return { ...record, data: omitInlineData(record['data']) };
   });
+}
+
+/** The attributes whose JSON has media at known places. Other JSON is user data and is not inspected. */
+const WITHOUT_MEDIA: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
+  ['gen_ai.input.messages', messages],
+  ['gen_ai.output.messages', messages],
+  ['ai.decision.state', decisionState],
+]);
+
+/**
+ * A string attribute that holds JSON, with media omitted and every value
+ * redacted; undefined for plain text. JSON is redacted value by value because
+ * a secret with a quote or a line break in it is escaped in the text, where
+ * the ledger would not match it.
+ */
+export function redactedContent(key: string, text: string, redact: (text: string) => string): RedactedJson | undefined {
+  if (!/^\s*[[{"]/.test(text)) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  return { json: stringify(WITHOUT_MEDIA.get(key)?.(value) ?? value, redact) };
 }
 
 /**
- * A step's content as the one assistant message of `gen_ai.output.messages`.
- * The result of a tool the SDK ran is no model output: it is on the tool's
- * own span, and in the next call's input.
+ * A tool's raw result as plain JSON data, binary omitted while it still has
+ * its type: the integration serializes the result itself, and a typed array
+ * comes out of `JSON.stringify` as an object of indexed bytes.
  */
-export function genAiOutput(content: unknown): unknown[] {
-  const produced = Array.isArray(content)
-    ? content.filter((part: unknown) => {
-      const record = traceObject(part);
-      const type = record?.['type'];
-      return (type !== 'tool-result' && type !== 'tool-error') || record?.['providerExecuted'] === true;
-    })
-    : content;
-  return [{ role: 'assistant', parts: genAiParts(produced) }];
-}
-
-/** Prepared tool definitions as `gen_ai.tool.definitions`. */
-export function genAiTools(tools: ReadonlyArray<Record<string, unknown>>): unknown[] {
-  return tools.map((tool) => ({
-    type: tool['type'] ?? 'function',
-    name: tool['name'],
-    ...(tool['description'] === undefined ? {} : { description: tool['description'] }),
-    ...(tool['inputSchema'] === undefined ? {} : { parameters: tool['inputSchema'] }),
-  }));
-}
-
-/** The finish reason in the convention's spelling. */
-export function genAiFinishReason(reason: string): string {
-  if (reason === 'tool-calls') return 'tool_call';
-  return reason === 'content-filter' ? 'content_filter' : reason;
-}
-
-function genAiParts(content: unknown): unknown[] {
-  if (typeof content === 'string') return [{ type: 'text', content }];
-  return Array.isArray(content) ? content.map(genAiPart) : [];
-}
-
-/** One SDK content part, inline media omitted. A part the convention has no name for stays as it is. */
-function genAiPart(part: unknown): unknown {
-  const record = traceObject(part);
-  if (record === undefined) return part;
-  switch (record['type']) {
-    case 'text':
-      return { type: 'text', content: record['text'] };
-    case 'reasoning':
-      return { type: 'reasoning', content: record['text'] };
-    case 'tool-call':
-      return { type: 'tool_call', id: record['toolCallId'], name: record['toolName'], arguments: record['input'] };
-    case 'tool-result':
-      return { type: 'tool_call_response', id: record['toolCallId'], response: toolOutput(record['output']) };
-    case 'tool-error':
-      return { type: 'tool_call_response', id: record['toolCallId'], response: errorText(record['error']) };
-    case 'image':
-      return genAiMedia(part, record['image'], record['mediaType'], 'image');
-    case 'file':
-    case 'reasoning-file': {
-      // A file the model generated is the SDK's file object, not prompt-shaped data.
-      const generated = traceObject(record['file']);
-      return generated === undefined
-        ? genAiMedia(part, record['data'], record['mediaType'])
-        : genAiMedia({ type: record['type'] }, generated['base64'], generated['mediaType']);
-    }
-    default:
-      return part;
+export function jsonData(value: unknown): unknown {
+  if (value === undefined) return undefined;
+  try {
+    return JSON.parse(stringify(value)) as unknown;
+  } catch {
+    // A circular result has no JSON; the span is still worth writing.
+    return '[not serializable]';
   }
-}
-
-function genAiMedia(part: unknown, source: unknown, mediaType: unknown, kind?: string): unknown {
-  const tagged = traceObject(source);
-  if (tagged?.['type'] === 'text') return { type: 'text', content: tagged['text'] };
-  const url = tagged?.['type'] === 'url';
-  const value = tagged?.['type'] === 'data' ? tagged['data'] : url ? tagged['url'] : source;
-  const described = typeof mediaType === 'string'
-    ? { mime_type: mediaType, modality: kind ?? modality(mediaType) }
-    : kind === undefined ? {} : { modality: kind };
-  const kept = url ? omitDataUrl(value) : omitInlineData(value);
-  if (kept !== value) return { type: 'blob', ...described, content: kept };
-  if (value instanceof URL) return { type: 'uri', ...described, uri: value.href };
-  return typeof value === 'string' ? { type: 'uri', ...described, uri: value } : part;
-}
-
-/** An `Error` serializes to `{}`; its message is what a reader needs. */
-export function errorText(error: unknown): unknown {
-  return error instanceof Error ? error.message : error;
-}
-
-function modality(mediaType: string): string {
-  const kind = mediaType.slice(0, mediaType.indexOf('/'));
-  return kind === 'image' || kind === 'video' || kind === 'audio' ? kind : 'document';
 }

@@ -1018,13 +1018,20 @@ attributed by the
 The OpenTelemetry format is available from `e2e` 0.27.0: earlier releases
 write an AI SDK devtools database.
 
+The spans of a model call come from the AI SDK's OpenTelemetry integration,
+so `--ai-trace` needs [`@ai-sdk/otel`](https://www.npmjs.com/package/@ai-sdk/otel)
+installed next to `ai`. Each release of it is built for one `ai` release:
+update the two together.
+
 Each test attempt that calls the model is one trace:
 
 | Span | Holds |
 | --- | --- |
 | `<test title>` | The attempt. |
-| `agent.act "<label>"` and other agent steps | One step (`invoke_agent`). |
-| `chat <model>` | One model round trip: system instructions, input and output messages, tool definitions, token usage, finish reason, and provider metadata. |
+| `agent.act "<label>"` and other agent steps | One step. |
+| `invoke_agent <model>` | One generation of a step: its first prompt, final output, and total token usage. |
+| `step <n>` | One round of a generation: a model call and the tools it asked for. |
+| `chat <model>` | One model call: system instructions, input and output messages, tool definitions, token usage, finish reason, and provider metadata. |
 | `execute_tool <tool>` | One tool the agent ran, with its arguments and result. |
 
 Every span of a test carries `e2e.test.title`, `e2e.test.id`, `e2e.test.attempt`

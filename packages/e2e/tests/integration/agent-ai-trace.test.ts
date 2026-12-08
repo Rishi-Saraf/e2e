@@ -62,6 +62,10 @@ function readSpans(project: FixtureProject): OtlpSpan[] {
 const childrenOf = (spans: OtlpSpan[], parent: OtlpSpan, prefix: string): OtlpSpan[] =>
   spans.filter((span) => span.parentSpanId === parent.spanId && span.name.startsWith(prefix));
 
+/** Every span below `ancestor` whose name starts with `prefix`, in start order. */
+const within = (spans: OtlpSpan[], ancestor: OtlpSpan, prefix: string): OtlpSpan[] =>
+  childrenOf(spans, ancestor, '').flatMap((child) => [...(child.name.startsWith(prefix) ? [child] : []), ...within(spans, child, prefix)]);
+
 describe('--ai-trace on the in-process transport', () => {
   let app: FixtureApp;
   let outcome: RunOutcome;
@@ -102,7 +106,7 @@ describe('--ai-trace on the in-process transport', () => {
     expect(outcome.aiTracePath).toBe(path.join(project.dir, '.e2e', 'ai-trace.json'));
   });
 
-  it('records one trace for the attempt: the act step, a chat span per model turn, and the tools it ran', () => {
+  it('records one trace for the attempt: the act step, and under it the generation with a chat span per model turn and the tools it ran', () => {
     const spans = readSpans(project);
     expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
     const roots = spans.filter((span) => span.parentSpanId === undefined);
@@ -112,21 +116,22 @@ describe('--ai-trace on the in-process transport', () => {
     expect(others).toEqual([]);
     expect(step!.name).toBe(STEP);
     expect(attributesOf(step!)).toMatchObject({
-      'gen_ai.operation.name': 'invoke_agent',
       'gen_ai.agent.name': 'default',
       'e2e.test.title': 'default agent increments the counter',
       'e2e.target': 'web',
       'e2e.test.attempt': 0,
       'e2e.step.api': 'agent.act',
     });
-    const turns = childrenOf(spans, step!, 'chat ');
+    expect(childrenOf(spans, step!, '').map((span) => attributesOf(span)['gen_ai.operation.name'])).toEqual(['invoke_agent']);
+    expect(within(spans, step!, 'step ').map((span) => span.name)).toEqual(['step 1', 'step 2']);
+    const turns = within(spans, step!, 'chat ');
     expect(turns.map((span) => span.name)).toEqual(['chat scripted-loop', 'chat scripted-loop']);
     for (const turn of turns) {
       expect(attributesOf(turn)).toMatchObject({ 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'fake-loop', 'gen_ai.request.model': 'scripted-loop' });
     }
     expect(jsonAttribute(turns[0]!, 'gen_ai.output.messages')).toMatchObject([{ role: 'assistant', parts: [{ type: 'tool_call', name: 'tap' }] }]);
     expect(jsonAttribute(turns[1]!, 'gen_ai.input.messages')).toMatchObject(expect.arrayContaining([{ role: 'tool', parts: [expect.objectContaining({ type: 'tool_call_response' })] }]));
-    expect(childrenOf(spans, step!, 'execute_tool ').map((span) => span.name)).toEqual(['execute_tool tap', 'execute_tool complete_step']);
+    expect(within(spans, step!, 'execute_tool ').map((span) => span.name)).toEqual(['execute_tool tap', 'execute_tool complete_step']);
   });
 });
 
@@ -175,7 +180,7 @@ export default {
     for (const attempt of attempts) {
       const [step] = childrenOf(spans, attempt, '');
       expect(step!.name).toBe(STEP);
-      expect(childrenOf(spans, step!, 'chat ')).toHaveLength(2);
+      expect(within(spans, step!, 'chat ')).toHaveLength(2);
     }
     // File order is time order, whichever worker finished first.
     const starts = spans.map((span) => BigInt(span.startTimeUnixNano));

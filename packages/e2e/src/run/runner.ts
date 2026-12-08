@@ -29,8 +29,8 @@ import {
   serializeError,
   type ErrorPhase,
 } from '@e2e-dev/core/lib/internal/errors';
-import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { AiTraceCollector, AiTraceRecorder, registerAiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace';
+import { loadAiSdk, loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
+import { AiTraceCollector, AiTraceRecorder, loadAiTraceSdk, registerAiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import { resultId, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
@@ -947,6 +947,15 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       'config',
     );
     return finish();
+  }
+  // Checked here so a missing package fails the run once, not every worker's bootstrap.
+  if (aiTrace !== undefined && (await loadAiSdkIfInstalled()) !== undefined) {
+    try {
+      await loadAiTraceSdk();
+    } catch (cause) {
+      recordFailure(cause, 'config');
+      return finish();
+    }
   }
   const config = loaded.config;
   git = redactGit(await (gitPending ?? detectGit(config.projectRoot, env)), redactStaticSecrets(config.allSecrets));
