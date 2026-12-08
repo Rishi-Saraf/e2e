@@ -479,6 +479,21 @@ describe('redaction and media', () => {
     expect(JSON.stringify(spans)).not.toContain('424242');
   });
 
+  it('redacts what a provider or a tool threw: the status message and the exception event', async () => {
+    const token = 'synthetic-error-secret-271828';
+    const { recorder, generate } = await recording((text) => text.replaceAll(token, '<secret:key>'));
+    const refuse = tool({ inputSchema: z.object({}), execute: async (): Promise<string> => { throw new Error(`refused ${token}`); } });
+    await generate({ turns: [{ call: 'refuse', input: {} }], tools: { refuse } });
+    const denied = new APICallError({ message: `bad key ${token}`, url: 'https://provider.test', requestBodyValues: {}, statusCode: 401, responseBody: token });
+    await expect(generate({ turns: [denied] })).rejects.toThrow('bad key');
+    const spans = spansOf(recorder.drain());
+    expect(named(spans, 'execute_tool refuse').status).toEqual({ code: 2, message: 'refused <secret:key>' });
+    const thrown = spans.flatMap((span) => span.events ?? []).filter((event) => event.name === 'exception').map((event) => attributesOf(event)['exception.message']);
+    expect(thrown).toContain('refused <secret:key>');
+    expect(thrown).toContain('bad key <secret:key>');
+    expect(JSON.stringify(spans)).not.toContain(token);
+  });
+
   it('redacts span names and scope attributes before label truncation', async () => {
     const token = 'synthetic-metadata-secret-314159';
     const { recorder, generate, telemetry } = await recording((text) => text.replaceAll(token, '<secret:key>'));
