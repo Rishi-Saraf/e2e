@@ -474,7 +474,7 @@ export class AiTraceRecorder {
       ['gen_ai.usage.output_tokens', count(usage.outputTokens)],
       // The convention records these three only when non-zero.
       ['gen_ai.usage.cache_read.input_tokens', count(usage.inputTokenDetails?.cacheReadTokens) || undefined],
-      ['gen_ai.usage.cache_write.input_tokens', count(usage.inputTokenDetails?.cacheWriteTokens) || undefined],
+      ['gen_ai.usage.cache_creation.input_tokens', count(usage.inputTokenDetails?.cacheWriteTokens) || undefined],
       ['gen_ai.usage.reasoning.output_tokens', count(usage.outputTokenDetails?.reasoningTokens) || undefined],
       ['gen_ai.output.messages', this.json(genAiOutput(event.content))],
       ['e2e.response.provider_metadata', this.json(event.providerMetadata)],
