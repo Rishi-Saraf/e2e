@@ -1,6 +1,7 @@
 /** The `request` fixture: HTTP calls from a test, each one a step bounded by the test's budget. */
 
 import { validateHeaderName, validateHeaderValue } from 'node:http';
+import { isArrayBuffer } from 'node:util/types';
 import { ConfigurationError, errorMessage, messageWithCauses, TestError } from '../internal/errors.ts';
 import { isOkStatus } from '../internal/http-status.ts';
 import { validateJsonValue } from '../internal/json-value.ts';
@@ -401,12 +402,12 @@ function rawBody(raw: unknown, headers: Headers): SentBody {
     return form;
   }
   if (raw instanceof Blob) return raw;
-  if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
-    try {
-      return raw instanceof ArrayBuffer ? new Uint8Array(raw.slice(0)) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice();
-    } catch {
-      throw new TestError('INVALID_ARGUMENT', 'request: body bytes cannot be read; their buffer was detached');
-    }
+  try {
+    // Not `instanceof`: an ArrayBuffer made in another realm, such as a vm context, is bytes too.
+    if (isArrayBuffer(raw)) return new Uint8Array(raw.slice(0));
+    if (ArrayBuffer.isView(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice();
+  } catch {
+    throw new TestError('INVALID_ARGUMENT', 'request: body bytes cannot be read; their buffer was detached');
   }
   throw new TestError('INVALID_ARGUMENT', 'request: body must be a string, a URLSearchParams, a FormData, a Blob, an ArrayBuffer, or a typed array');
 }

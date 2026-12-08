@@ -476,7 +476,8 @@ test('a bigint in json', async ({ request }) => {
   });
 
   it('sends a form, a multipart form, and bytes as fetch does, each as it was when the call was made', async () => {
-    const file = `import { test, expect } from 'e2e';
+    const file = `import { runInNewContext } from 'node:vm';
+import { test, expect } from 'e2e';
 
 interface Raw { url: string; rawHeaders: string[]; contentType: string | null; body: string }
 
@@ -511,6 +512,11 @@ test('bodies', async ({ request }) => {
   expect(bytesOf(await sent(new Uint16Array([0x0201]).buffer))).toEqual([1, 2]);
   expect(bytesOf(await sent(new DataView(new Uint8Array([7, 8, 9]).buffer, 1)))).toEqual([8, 9]);
   expect(bytesOf(await sent(new Uint8Array(0)))).toEqual([]);
+  // An ArrayBuffer made in another realm, such as a vm context, is bytes too.
+  expect(bytesOf(await sent(runInNewContext('new Uint8Array([3, 4]).buffer') as ArrayBuffer))).toEqual([3, 4]);
+  // A tag alone does not make bytes.
+  const tagged = await sent({ [Symbol.toStringTag]: 'ArrayBuffer', slice: () => new Uint8Array([1]).buffer } as never).then(() => 'sent', (error: Error) => error.message);
+  expect(tagged).toBe('request: body must be a string, a URLSearchParams, a FormData, a Blob, an ArrayBuffer, or a typed array');
   const blob = await sent(new Blob(['png'], { type: 'image/png' }));
   expect([textOf(blob), blob.contentType]).toEqual(['png', 'image/png']);
   expect((await sent(new Blob(['x']))).contentType).toBeNull();
