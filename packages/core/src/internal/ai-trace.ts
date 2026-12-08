@@ -206,6 +206,11 @@ export class AiTraceRecorder {
         );
       }
 
+      /** The integration ends an aborted generation's open spans with no status. */
+      override onAbort(event: Parameters<Integration['onAbort']>[0]): void {
+        tracer.interrupted({ type: 'aborted', message: 'the generation was aborted' }, () => super.onAbort(event));
+      }
+
       override executeTool<T>(options: { callId: string; toolCallId: string; execute: () => PromiseLike<T> }): PromiseLike<T> {
         const tool = tools.get(toolKey(options.callId, options.toolCallId));
         return tool === undefined ? super.executeTool(options) : toolAncestry.run(tool, () => super.executeTool(options));

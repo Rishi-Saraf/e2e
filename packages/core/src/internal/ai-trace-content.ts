@@ -122,6 +122,7 @@ export function stringify(value: unknown, redact: (text: string) => string = tex
 function messagePart(part: unknown): unknown {
   const record = traceObject(part);
   if (record?.['type'] === 'blob') return { ...record, content: omitInlineData(record['content']) };
+  if (record?.['type'] === 'uri') return { ...record, uri: omitDataUrl(record['uri']) };
   if (record?.['type'] === 'tool_call_response') return { ...record, response: toolOutput(record['response']) };
   return part;
 }

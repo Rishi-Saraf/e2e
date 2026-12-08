@@ -47,6 +47,19 @@ describe('AI trace inline media', () => {
     ]);
   });
 
+  it('omits a base64 data URL the prompt or the model gives as a file URL', async () => {
+    const encoded = Buffer.alloc(3_000, 165).toString('base64');
+    const data = { type: 'url' as const, url: new URL(`data:image/png;base64,${encoded}`) };
+    const recorded = await record(
+      [{ role: 'user', content: [{ type: 'file', mediaType: 'image/png', data }] }],
+      [{ type: 'file', mediaType: 'image/png', data }],
+    );
+    const note = '[binary 3000 bytes omitted]';
+    expect(recorded.input).toMatchObject([{ role: 'user', parts: [{ type: 'uri', mime_type: 'image/png', uri: note }] }]);
+    expect(recorded.output).toMatchObject([{ role: 'assistant', parts: [{ type: 'blob', mime_type: 'image/png', content: note }] }]);
+    expect(JSON.stringify(recorded.chat)).not.toContain(encoded);
+  });
+
   it.each([0, 1, 102_400])('records the decoded byte count for %i bytes in SDK content parts', async (size) => {
     const encoded = Buffer.alloc(size, 165).toString('base64');
     const note = `[binary ${size} bytes omitted]`;

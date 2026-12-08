@@ -1,5 +1,5 @@
 import { APICallError } from '@ai-sdk/provider';
-import { generateText, stepCountIs, tool } from 'ai';
+import { generateText, stepCountIs, streamText, tool } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -240,6 +240,34 @@ describe('AiTraceRecorder', () => {
     expect(chats(spans)).toHaveLength(5);
     expect(new Set(chats(spans).map((span) => span.parentSpanId)).size).toBe(5);
     expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
+  });
+
+  it('fails the spans a stream still has open when it is aborted', async () => {
+    const { recorder, telemetry } = await recording();
+    const abort = new AbortController();
+    const model = new MockLanguageModelV4({
+      provider: 'gateway',
+      modelId: MODEL,
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+            controller.enqueue({ type: 'text-start', id: 't' });
+            controller.enqueue({ type: 'text-delta', id: 't', delta: 'partial' });
+          },
+        }),
+      }),
+    });
+    const stream = streamText({ model, prompt: 'go', abortSignal: abort.signal, telemetry });
+    for await (const part of stream.fullStream) {
+      if (part.type === 'text-delta') abort.abort();
+    }
+    const { spans } = recorder.drain();
+    expect(spans.map((span) => span.name)).toContain(`chat ${MODEL}`);
+    for (const span of spans.filter((candidate) => candidate.name !== `invoke_agent ${MODEL}`)) {
+      expect(span.status).toEqual({ code: 2, message: 'the generation was aborted' });
+      expect(attributesOf(span)['error.type']).toBe('aborted');
+    }
   });
 
   it('marks what a final drain cuts short as aborted, from the model call up to the attempt', async () => {

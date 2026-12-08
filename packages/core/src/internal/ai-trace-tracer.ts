@@ -190,6 +190,7 @@ export class RecordingTracer<Owner> implements Tracer {
   private readonly open = new Set<RecordedSpan<Owner>>();
   /** The span the latest `startSpan` returned. */
   latest: RecordedSpan<Owner> | undefined;
+  private interruption: SpanFailure | undefined;
 
   constructor(private readonly options: RecordingTracerOptions<Owner>) {}
 
@@ -207,7 +208,7 @@ export class RecordingTracer<Owner> implements Tracer {
       parent?.owner,
       (ended) => {
         this.open.delete(span);
-        this.options.finished(ended);
+        this.options.finished(ended.failure === undefined && this.interruption !== undefined ? { ...ended, failure: this.interruption } : ended);
       },
     );
     if (options.attributes !== undefined) span.setAttributes(options.attributes);
@@ -229,6 +230,16 @@ export class RecordingTracer<Owner> implements Tracer {
     const parent = rest.length === 3 ? rest[1] : context.active();
     const span = this.startSpan(name, options, parent);
     return context.with(trace.setSpan(parent, span), () => fn(span) as ReturnType<F>);
+  }
+
+  /** Runs `end`, failing with `failure` each span it ends without a status of its own. */
+  interrupted(failure: SpanFailure, end: () => void): void {
+    this.interruption = failure;
+    try {
+      end();
+    } finally {
+      this.interruption = undefined;
+    }
   }
 
   /** Ends every span still open with `failure`. */
