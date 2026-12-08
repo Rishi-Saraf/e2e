@@ -1,4 +1,4 @@
-import { generateText, tool, type ModelMessage } from 'ai';
+import { generateText, tool, type ModelMessage, type ToolResultPart } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -78,6 +78,30 @@ describe('AI trace inline media', () => {
     expect(JSON.stringify(messages)).toBe(before);
     expect(Buffer.byteLength(JSON.stringify(recorded.chat))).toBeLessThan(4_000);
     if (size > 3) expect(JSON.stringify(recorded.chat)).not.toContain(encoded);
+  });
+
+  it('omits inline bytes from every media shape a tool result carries', async () => {
+    const encoded = Buffer.alloc(3_000, 165).toString('base64');
+    const note = '[binary 3000 bytes omitted]';
+    const shapes = (data: string) => [
+      { type: 'image-data', mediaType: 'image/png', data },
+      { type: 'image-url', url: data === note ? note : `data:image/png;base64,${data}` },
+      { type: 'image', image: data },
+      { type: 'reasoning-file', mediaType: 'image/png', data: { type: 'data', data } },
+    ];
+    // The message part shapes are not in the tool output type, but tools return them.
+    const output = { type: 'content', value: shapes(encoded) } as ToolResultPart['output'];
+    const recorded = await record([
+      { role: 'user', content: 'look' },
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 't', toolName: 'inspect', input: {} }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't', toolName: 'inspect', output }] },
+    ]);
+    expect(recorded.input).toMatchObject([
+      { role: 'user' },
+      { role: 'assistant' },
+      { role: 'tool', parts: [{ type: 'tool_call_response', id: 't', response: { type: 'content', value: shapes(note) } }] },
+    ]);
+    expect(JSON.stringify(recorded.chat)).not.toContain(encoded);
   });
 
   it('counts unpadded and whitespace-separated base64, binary views, and base64 data URLs', async () => {

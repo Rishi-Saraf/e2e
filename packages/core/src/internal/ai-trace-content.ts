@@ -154,6 +154,9 @@ const WITHOUT_MEDIA: ReadonlyMap<string, (value: unknown) => unknown> = new Map(
   ['ai.decision.state', decisionState],
 ]);
 
+/** The attributes the integration always writes as JSON, a bare number or `null` included. */
+const ALWAYS_JSON: ReadonlySet<string> = new Set(['gen_ai.tool.call.arguments', 'gen_ai.tool.call.result']);
+
 /**
  * A string attribute that holds JSON, with media omitted and every value
  * redacted; undefined for plain text. JSON is redacted value by value because
@@ -161,7 +164,7 @@ const WITHOUT_MEDIA: ReadonlyMap<string, (value: unknown) => unknown> = new Map(
  * the ledger would not match it.
  */
 export function redactedContent(key: string, text: string, redact: (text: string) => string): RedactedJson | undefined {
-  if (!/^\s*[[{"]/.test(text)) return undefined;
+  if (!ALWAYS_JSON.has(key) && !/^\s*[[{"]/.test(text)) return undefined;
   let value: unknown;
   try {
     value = JSON.parse(text);

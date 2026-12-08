@@ -19,7 +19,7 @@ import { attributesOf, jsonAttribute } from '../helpers/otlp.ts';
 const SCOPE = { test: 'todos › adds one', testId: 't1', target: 'web', agent: 'default', attempt: 0 };
 const MODEL = 'google/gemini-3-flash';
 
-type Turn = { text: string } | { call: string; input: unknown } | { calls: Array<{ call: string; input: unknown }> } | Error | Promise<void>;
+type Turn = { text: string; finish?: 'error' } | { call: string; input: unknown } | { calls: Array<{ call: string; input: unknown }> } | Error | Promise<void>;
 
 /** A model that answers one scripted turn per call: text, tool calls, a thrown error, or a wait. */
 function scripted(turns: Turn[], modelId = MODEL): MockLanguageModelV4 {
@@ -37,7 +37,7 @@ function scripted(turns: Turn[], modelId = MODEL): MockLanguageModelV4 {
         content: calls.length > 0
           ? calls.map((call, at) => ({ type: 'tool-call' as const, toolCallId: `c${index}-${at}`, toolName: call.call, input: JSON.stringify(call.input) }))
           : [{ type: 'text' as const, text: turn instanceof Promise || !('text' in turn) ? 'done' : turn.text }],
-        finishReason: { unified: calls.length > 0 ? ('tool-calls' as const) : ('stop' as const), raw: undefined },
+        finishReason: { unified: calls.length > 0 ? ('tool-calls' as const) : !(turn instanceof Promise) && 'finish' in turn && turn.finish !== undefined ? turn.finish : ('stop' as const), raw: undefined },
         usage: {
           inputTokens: { total: 100, noCache: 60, cacheRead: 40, cacheWrite: 0 },
           outputTokens: { total: 20, text: 20, reasoning: 0 },
@@ -185,6 +185,22 @@ describe('AiTraceRecorder', () => {
     }
     expect(attributesOf(named(spans, `chat ${MODEL}`))['error.type']).toBe('400');
     expect(attributesOf(named(spans, `chat ${MODEL}`))).not.toHaveProperty('gen_ai.output.messages');
+  });
+
+  it('fails the model call and the generation when the model finishes with an error, keeping the output and usage', async () => {
+    const { recorder, generate } = await recording();
+    await generate({ turns: [{ text: 'cut off', finish: 'error' }] });
+    const { spans } = recorder.drain();
+    const chat = named(spans, `chat ${MODEL}`);
+    for (const span of [chat, named(spans, 'step 1'), named(spans, `invoke_agent ${MODEL}`)]) {
+      expect(span.status).toEqual({ code: 2 });
+      expect(attributesOf(span)['error.type']).toBe('_OTHER');
+    }
+    expect(attributesOf(chat)['gen_ai.response.finish_reasons']).toEqual(['error']);
+    expect(attributesOf(chat)['gen_ai.usage.output_tokens']).toBe(20);
+    expect(jsonAttribute(chat, 'gen_ai.output.messages')).toEqual([
+      { role: 'assistant', parts: [{ type: 'text', content: 'cut off' }], finish_reason: 'error' },
+    ]);
   });
 
   it('names a step after its API and label; outside a scope a generation is its own trace under the SDK function id', async () => {
@@ -437,6 +453,15 @@ describe('redaction and media', () => {
     const toolSpan = named(recorder.drain().spans, 'execute_tool fill');
     expect(jsonAttribute(toolSpan, 'gen_ai.tool.call.arguments')).toEqual({ pin: '<secret:PIN>', note: 'typed <secret:pw>' });
     expect(jsonAttribute(toolSpan, 'gen_ai.tool.call.result')).toEqual({ total: '1<secret:PIN>' });
+  });
+
+  it('keeps a bare numeric tool result valid JSON when it is redacted', async () => {
+    const { recorder, generate } = await recording((text) => text.replaceAll('424242', '<secret:PIN>'));
+    const read = tool({ inputSchema: z.object({}), execute: async () => 424242 });
+    await generate({ turns: [{ call: 'read', input: {} }], tools: { read } });
+    const spans = recorder.drain().spans;
+    expect(attributesOf(named(spans, 'execute_tool read'))['gen_ai.tool.call.result']).toBe('"<secret:PIN>"');
+    expect(JSON.stringify(spans)).not.toContain('424242');
   });
 
   it('redacts span names and scope attributes before label truncation', async () => {
