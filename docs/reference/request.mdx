@@ -71,7 +71,8 @@ A `GET` or `HEAD` request takes no body.
   `[name, value]` entries. An object names each header once: two keys that
   differ only in case, such as `Accept` and `accept`, are refused. A
   `Headers` and entries can repeat a name. Fetch sends its values as one
-  header, joined with `, `, or with `; ` for `cookie`.
+  header, joined with `, `, or with `; ` for `cookie`. A `Headers` and
+  entries are available from `e2e` 0.27.0: earlier releases take an object only.
 - `params` adds query parameters after the query the URL already has. That
   query is not encoded again. `params` takes an object of string, finite
   number, or boolean values, a `URLSearchParams` when a name repeats, or a
@@ -79,7 +80,7 @@ A `GET` or `HEAD` request takes no body.
   `params` encodes an object or a
   `URLSearchParams` and adds a query string as text. In a query string, `%20`
   and `+` stay as they are. A space, a `#`, or a non-ASCII character is still
-  percent-encoded.
+  percent-encoded. Available from `e2e` 0.27.0.
 - `json` is sent as JSON, with `content-type: application/json` unless
   `headers` sets a content type. It takes JSON-safe values only: plain
   objects, arrays, strings, finite numbers, booleans, and `null`. A key whose
@@ -98,7 +99,8 @@ A `GET` or `HEAD` request takes no body.
   With a `FormData` body, a `content-type` in `headers` is refused: only
   fetch knows the boundary. A form or bytes are sent as they were when you
   made the call, so a later change to them changes nothing. A stream is not
-  supported.
+  supported. A body other than a string is available from `e2e` 0.27.0:
+  earlier releases take a string only.
 - `timeout` is in milliseconds, at most 2147483647. `0` sets no timeout of
   its own, so only the running test's or hook's budget bounds the call.
 - `redirect` sets how redirects are handled. `'follow'` follows them;
@@ -108,7 +110,7 @@ A `GET` or `HEAD` request takes no body.
 - `signal` ends the call when it aborts. e2e drops the connection, and the
   call fails with `ACTION_FAILED`. A signal that has already aborted sends
   nothing. The call's `timeout` and the budget of the test or hook still
-  apply.
+  apply. Available from `e2e` 0.27.0.
 - `method` is an option of `fetch` only.
 
 ### `WebResponse`
@@ -135,7 +137,9 @@ returns the same type.
   `Not Found`. It's empty when the server sent none, as over HTTP/2.
 - `request` always sets `ok` and `statusText`. They are optional in the
   type because an `@e2e-dev/web` release from before them sets neither on
-  what `route.fetch()` and `browser.waitForResponse` return.
+  what `route.fetch()` and `browser.waitForResponse` return. Both are
+  available from `e2e` 0.27.0 on `request`, and from `@e2e-dev/web` 0.17.3
+  on `route.fetch()` and `browser.waitForResponse`.
 - `url` is the URL after redirects when `redirect` is `'follow'`, or the
   requested URL when `redirect` is `'manual'`.
 - `headers` has lower-cased names. Several `set-cookie` values are joined

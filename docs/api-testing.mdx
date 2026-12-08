@@ -51,7 +51,8 @@ matcher passes.
 ## Query parameters, forms, and uploads
 
 `params` adds query parameters to the URL. `body` takes text, a multipart
-form, a form, a `Blob`, or bytes. Text and a form set their own content type,
+form, a form, a `Blob`, or bytes. Both are available from `e2e` 0.27.0, where
+earlier releases take text only. Text and a form set their own content type,
 a `Blob` sends its `type`, and bytes are sent with none unless `headers` sets
 one:
 

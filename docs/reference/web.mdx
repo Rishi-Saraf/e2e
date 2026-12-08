@@ -1221,8 +1221,8 @@ export interface PageResponse extends WebResponse {
 
 | `WebResponse` field | Description |
 | --- | --- |
-| `ok` | `true` for a 2xx status, from 200 to 299. Needs the `@e2e-dev/web` release that added it: an older engine sets none. |
-| `statusText` | The text the server sent with the status. Empty over HTTP/2. Set where `ok` is. |
+| `ok` | `true` for a 2xx status, from 200 to 299. Available from `@e2e-dev/web` 0.17.3: an older engine sets none. |
+| `statusText` | The text the server sent with the status. Empty over HTTP/2. Available from `@e2e-dev/web` 0.17.3, like `ok`. |
 | `headers` | Lower-cased names. `waitForResponse` leaves cookie headers out. |
 
 #### `waitForRequest`
