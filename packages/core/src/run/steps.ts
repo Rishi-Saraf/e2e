@@ -973,9 +973,12 @@ export class StepRecorder {
     const reading = readSignal();
     const signal = this.cutSignal(reading);
     try {
-      // Model calls made inside the body are attributed to this step.
-      const work = this.inside({ record }, () => withAiTraceStep(record.api, record.label, body));
-      const result = await (signal === undefined ? work : withAbort(work, signal, () => new TestError('CANCELLED', `${record.api} cancelled`)));
+      // Model calls made inside the body are attributed to this step. The trace step wraps
+      // the race, so a step cut while its body runs on is a failed span, as it is a failed step.
+      const result = await withAiTraceStep(record.api, record.label, () => {
+        const work = this.inside({ record }, body);
+        return signal === undefined ? work : withAbort(work, signal, () => new TestError('CANCELLED', `${record.api} cancelled`));
+      });
       if (step.abandoned) return result;
       record.durationMs = Date.now() - startedMs;
       if (step.completion !== undefined) {
