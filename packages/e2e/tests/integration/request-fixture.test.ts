@@ -576,6 +576,9 @@ test('params', async ({ request }) => {
   expect((await asked('/api/raw', '??field=1')).sent).toBe('/api/raw??field=1');
   expect((await asked('/api/raw?p=0', '??field=1')).sent).toBe('/api/raw?p=0&?field=1');
   expect((await asked('/api/raw?', { a: '' })).sent).toBe('/api/raw?a=');
+  // A query that already ends in "&" gets no second one.
+  expect((await asked('/api/raw?a=1&', { b: 2 })).sent).toBe('/api/raw?a=1&b=2');
+  expect((await asked('/api/raw?a=1&', 'b=2')).sent).toBe('/api/raw?a=1&b=2');
   expect((await asked('${api.url}/api/raw#top', { token: '${PLACEHOLDER}' })).url).toBe('${api.url}/api/raw?token=${PLACEHOLDER}');
   expect((await (await request.post('/api/raw', { params: { dry: true }, json: { a: 1 } })).json<Raw>()).url).toBe('/api/raw?dry=true');
 });
@@ -615,7 +618,7 @@ test('ok and statusText', async ({ request }) => {
     }
     // No label shows a query, the one `params` adds included.
     expect(resultByTitle(outcome, 'params').attempts[0]!.steps.map((step) => step.label)).toEqual([
-      ...Array.from({ length: 11 }, () => 'GET /api/raw'), 'POST /api/raw',
+      ...Array.from({ length: 13 }, () => 'GET /api/raw'), 'POST /api/raw',
     ]);
     expect(JSON.stringify(outcome.report)).not.toContain(PLACEHOLDER);
   });
