@@ -1358,6 +1358,36 @@
       }
     },
     {
+      "slug": "resend",
+      "title": "Testing email verification with Resend and e2e",
+      "shortTitle": "Resend",
+      "description": "A Next.js app that sends a 6 digit code with Resend, tested end to end by reading each code from a real inbox with Resend's receiving API.",
+      "icon": "resend.svg",
+      "invertIcon": true,
+      "source": "partner",
+      "repository": "https://github.com/resend/resend-examples/tree/main/e2e-resend-examples/typescript",
+      "author": {
+        "name": "Resend",
+        "github": "resend",
+        "website": "https://resend.com"
+      },
+      "license": "MIT",
+      "licenseUrl": "https://github.com/resend/resend-examples/blob/main/LICENSE.md",
+      "tags": {
+        "framework": [
+          "nextjs",
+          "react"
+        ],
+        "useCase": [
+          "email",
+          "authentication"
+        ],
+        "platform": [
+          "web"
+        ]
+      }
+    },
+    {
       "slug": "pipedash",
       "title": "Testing Pipedash's App Store screenshot editor with e2e",
       "shortTitle": "Pipedash",
