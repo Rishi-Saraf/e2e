@@ -543,12 +543,13 @@ linkBase: 'shopapp://', // app.open('/orders/42') opens shopapp://orders/42
 The stable identity keying replay cache and session entries.
 
 ```ts
-identity: 'checkout-web', // default: the URL's origin and base path, else bundleId, else appPath
+identity: 'checkout-web', // default: the URL's origin and base path (a file: URL whole), else bundleId, else appPath
 ```
 
-Set a stable value to reuse entries across preview URLs or versioned build
-paths. With a [free port](#free-ports), the default derives from the declared
-`:0`, not the port the run picks.
+A `file:` URL has no origin, so its default is the whole URL. Set a stable
+value to reuse entries across preview URLs or versioned build paths. With a
+[free port](#free-ports), the default derives from the declared `:0`, not the
+port the run picks.
 
 <Note>
 Different apps must have different identities. A shared identity replays
