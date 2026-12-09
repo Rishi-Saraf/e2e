@@ -1059,6 +1059,32 @@
       }
     },
     {
+      "slug": "software-factory",
+      "title": "Building a software factory with e2e",
+      "shortTitle": "Software factory",
+      "description": "Label a GitHub issue and four coding agents plan, build, review, and merge the change to a Vite todo app, each pull request proved by e2e tests, screenshots, and recordings.",
+      "source": "official",
+      "repository": "https://github.com/e2e-inc/e2e-software-factory",
+      "author": {
+        "name": "e2e",
+        "github": "e2e-inc"
+      },
+      "license": "MIT",
+      "licenseUrl": "https://github.com/e2e-inc/e2e-software-factory/blob/main/LICENSE",
+      "tags": {
+        "framework": [
+          "vite"
+        ],
+        "useCase": [
+          "ci",
+          "automation"
+        ],
+        "platform": [
+          "web"
+        ]
+      }
+    },
+    {
       "slug": "electron",
       "title": "Testing an Electron app with e2e",
       "shortTitle": "Electron app",
