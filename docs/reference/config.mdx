@@ -658,6 +658,12 @@ command: {
 | `reuseExisting` | `true` | `false` |
 
 - `executable` is resolved with `PATH` and never shell-interpreted.
+  On native Windows, that usually rules out `npm`, `npx`, and `pnpm`: they
+  are installed as `.cmd` command shims, which start only through a shell.
+  `executable: 'npm'` fails with `spawn npm ENOENT`, and `'npm.cmd'` with
+  `spawn EINVAL`. Start the server with `node` and its script, such as
+  `executable: 'node', args: ['server.mjs']`, or run inside WSL as the
+  [quickstart](/quickstart) suggests.
 - `args` pass verbatim. `{port}` in `args` and `env` values expands to the
   port of `url`.
 - `cwd` resolves from the project root.
