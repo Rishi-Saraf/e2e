@@ -23,10 +23,12 @@ import {
   declaredContentLength,
   isAttachmentDisposition,
   isHttpUrl,
+  isTextLikeMediaType,
   mediaTypeOf,
   NO_BODY_STATUSES,
   raceTimeout,
   timingOf,
+  waitTransfer,
 } from './network.ts';
 import { callTimedOut, timeoutOption, waitDeadline } from './page-members.ts';
 import { patternLabel, routeMethodMatches, toWaitPattern } from './route-pattern.ts';
@@ -290,10 +292,24 @@ function parseWaitArgs(
   return { predicate, stage, options };
 }
 
+/** Masks query and fragment values in diagnostic URLs so unregistered signed tokens never enter failure logs. */
+function diagnosticUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    const base = `${parsed.origin}${parsed.pathname}`;
+    const query = parsed.search === '' ? '' : '?…';
+    const hash = parsed.hash === '' ? '' : '#…';
+    return `${base}${query}${hash}`;
+  } catch {
+    return raw.split(/[?#]/, 1)[0] ?? raw;
+  }
+}
+
 /**
  * Formats recorded requests for assertion and timeout failure messages.
- * Includes only method, URL, and status/state/error — never headers, `postData`,
- * or response bodies — and caps the list length.
+ * Includes only method, redacted URL (origin + path, query/fragment values
+ * masked), and status/state/error — never headers, `postData`, or response
+ * bodies — and caps the list length.
  */
 function formatObserved(entries: readonly InternalEntry[]): string {
   const n = entries.length;
@@ -308,7 +324,7 @@ function formatObserved(entries: readonly InternalEntry[]): string {
         : entry.state === 'failed'
           ? `failed: ${entry.error ?? 'failed'}`
           : 'pending';
-    return `  ${offset + idx + 1}. ${entry.request.method} ${entry.request.url} (${outcome})`;
+    return `  ${offset + idx + 1}. ${entry.request.method} ${diagnosticUrl(entry.request.url)} (${outcome})`;
   });
   const omitted = offset > 0 ? [`  ... ${offset} earlier ${offset === 1 ? 'request' : 'requests'} omitted`] : [];
   return [heading, ...omitted, ...lines].join('\n');
@@ -348,7 +364,7 @@ export function createRequestTracker(
   let pendingCount = 0;
   let stopped = false;
   let disposed = false;
-  let remainingBodyBytes = MAX_TRACKER_BODY_BYTES;
+  let bodyBudget = { remaining: MAX_TRACKER_BODY_BYTES };
 
   const notify = (): void => {
     for (const wake of Array.from(listeners)) wake();
@@ -478,36 +494,47 @@ export function createRequestTracker(
 
       let eagerPromise: Promise<{ readonly bytes: Buffer | undefined; readonly failure: string | undefined }> | undefined;
       if (trackerOptions.captureBodies && !immediateEmpty && !isRedirect && !isAttachment && !isStream && isHttpUrl(url)) {
-        // Check wire size against the per-body cap (not divided by a compression factor, so compressed
-        // payloads whose decoded size fits within 512 KiB are still captured); decoded size and the
-        // tracker-wide 16 MiB budget are enforced atomically once bytes arrive.
-        if (remainingBodyBytes > 0 && (declaredBytes === undefined || declaredBytes <= MAX_CAPTURE_BODY_BYTES)) {
+        // Capture this generation's budget object so an in-flight read completing after
+        // `clear()` never spends the post-clear tracker's budget.
+        const activeBudget = bodyBudget;
+        if (activeBudget.remaining > 0 && (declaredBytes === undefined || declaredBytes <= MAX_CAPTURE_BODY_BYTES)) {
           const failed = new Promise<string>((resolve) => {
             entry.wakeFailure = resolve;
           });
           const deadlineMs = Date.now() + EAGER_BODY_TIMEOUT_MS;
-          // Start `response.body()` immediately in one IPC round-trip so fast navigations
-          // right after `fetch()` have the best chance of buffering before eviction.
-          const read = response.body().then(
-            (bytes) => ({ ok: true as const, bytes }),
-            (cause: unknown) => ({ ok: false as const, failure: request.failure()?.errorText ?? causeMessage(cause) }),
-          );
-          eagerPromise = raceTimeout(
-            Promise.race([read, failed.then((failure) => ({ ok: false as const, failure }))]),
-            deadlineMs,
-          )
-            .then((outcome) => {
-              if (outcome === undefined) return { bytes: undefined, failure: undefined };
-              if (!outcome.ok) {
-                const failure = request.failure()?.errorText;
-                return { bytes: undefined, failure: failure ?? outcome.failure };
-              }
-              if (outcome.bytes.byteLength > MAX_CAPTURE_BODY_BYTES || outcome.bytes.byteLength > remainingBodyBytes) {
+          const capture = async (): Promise<{ readonly bytes: Buffer | undefined; readonly failure: string | undefined }> => {
+            // For chunked non-text/non-JSON payloads (e.g. inline binary/media downloads) with no
+            // Content-Length, check `request.sizes()` before calling `response.body()` so oversized
+            // binary streams are never materialized over Playwright IPC.
+            if (declaredBytes === undefined && !isTextLikeMediaType(contentType)) {
+              const transfer = await waitTransfer(response, failed, deadlineMs);
+              if (typeof transfer === 'string') return { bytes: undefined, failure: transfer };
+              if (transfer !== null) return { bytes: undefined, failure: undefined };
+              const sizes = await raceTimeout(request.sizes(), deadlineMs);
+              if (sizes === undefined || sizes.responseBodySize < 0 || sizes.responseBodySize > MAX_CAPTURE_BODY_BYTES) {
                 return { bytes: undefined, failure: undefined };
               }
-              remainingBodyBytes -= outcome.bytes.byteLength;
-              return { bytes: outcome.bytes, failure: undefined };
-            })
+            }
+            const read = response.body().then(
+              (bytes) => ({ ok: true as const, bytes }),
+              (cause: unknown) => ({ ok: false as const, failure: request.failure()?.errorText ?? causeMessage(cause) }),
+            );
+            const outcome = await raceTimeout(
+              Promise.race([read, failed.then((failure) => ({ ok: false as const, failure }))]),
+              deadlineMs,
+            );
+            if (outcome === undefined) return { bytes: undefined, failure: undefined };
+            if (!outcome.ok) {
+              const failure = request.failure()?.errorText;
+              return { bytes: undefined, failure: failure ?? outcome.failure };
+            }
+            if (outcome.bytes.byteLength > MAX_CAPTURE_BODY_BYTES || outcome.bytes.byteLength > activeBudget.remaining) {
+              return { bytes: undefined, failure: undefined };
+            }
+            activeBudget.remaining -= outcome.bytes.byteLength;
+            return { bytes: outcome.bytes, failure: undefined };
+          };
+          eagerPromise = capture()
             .catch(() => ({ bytes: undefined, failure: undefined }))
             .finally(() => {
               entry.wakeFailure = undefined;
@@ -595,8 +622,15 @@ export function createRequestTracker(
         );
 
       const evaluated = new WeakSet<InternalEntry>();
-      const evaluating = new Set<InternalEntry>();
+      const evaluating = new Map<InternalEntry, number>();
       let cancelWait = (): void => {};
+
+      const hasCurrentEvaluation = (): boolean => {
+        for (const gen of evaluating.values()) {
+          if (gen === generation) return true;
+        }
+        return false;
+      };
 
       try {
         return await withTimeout(
@@ -621,15 +655,15 @@ export function createRequestTracker(
               finish({ error: callTimedOut(call) ? timedOut() : call.signal.reason ?? timedOut() });
             };
 
-            const claim = (entry: InternalEntry): void => {
+            const claim = (entry: InternalEntry, view: TrackedRequest = snapshot(entry)): void => {
               entry.consumed = true;
               advanceCursor();
-              finish({ value: snapshot(entry) });
+              finish({ value: view });
             };
 
             const checkStopped = (): void => {
               if (settled) return;
-              if (!canStillArrive(stage) && evaluating.size === 0) {
+              if (!canStillArrive(stage) && !hasCurrentEvaluation()) {
                 finish({
                   error: new TestError(
                     'ACTION_FAILED',
@@ -656,7 +690,7 @@ export function createRequestTracker(
                   claim(entry);
                   return;
                 }
-                evaluating.add(entry);
+                evaluating.set(entry, scanGeneration);
                 const view = snapshot(entry);
                 void Promise.resolve()
                   .then(() => predicate(view))
@@ -670,10 +704,10 @@ export function createRequestTracker(
                         return;
                       }
                       if (Boolean(matched) && !entry.consumed) {
-                        claim(entry);
+                        claim(entry, view);
                         return;
                       }
-                      scan();
+                      checkStopped();
                     },
                     (cause: unknown) => {
                       evaluating.delete(entry);
@@ -810,7 +844,7 @@ export function createRequestTracker(
       cursor = 0;
       generation += 1;
       pendingCount = 0;
-      remainingBodyBytes = MAX_TRACKER_BODY_BYTES;
+      bodyBudget = { remaining: MAX_TRACKER_BODY_BYTES };
       if (stopped) detach();
       notify();
     },

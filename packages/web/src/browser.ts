@@ -778,13 +778,13 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     });
   };
 
-  /** Unregisters the stored routes `match` selects, newest first. */
+  /** Unregisters the stored routes `match` selects, newest first, resilient to concurrent one-shot detachment. */
   const removeRoutes = async (match: (stored: StoredRoute) => boolean): Promise<void> => {
-    for (let i = routes.length - 1; i >= 0; i -= 1) {
-      const stored = routes[i]!;
-      if (!match(stored)) continue;
+    const selected = routes.filter(match).toReversed();
+    for (const stored of selected) {
       await surface.unroute(stored.predicate, stored.pwHandler);
-      routes.splice(i, 1);
+      const index = routes.indexOf(stored);
+      if (index !== -1) routes.splice(index, 1);
     }
   };
 

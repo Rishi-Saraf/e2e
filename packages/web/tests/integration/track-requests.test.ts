@@ -20,7 +20,22 @@ import { urlResolver } from '../../src/page-members.ts';
 import { appAt, call, openHandle, startWorker, testStep, type OpenedHandle, type RecordedStep } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
-const held: ServerResponse[] = [];
+/** Deterministic high-entropy JSON payload (> 64 KiB gzipped, < 512 KiB decoded). */
+function buildLargeGzipJson(): { readonly decoded: string; readonly compressed: Buffer } {
+  // Deterministic xorshift32 bytes encoded as base64 so gzip cannot collapse it below 64 KiB.
+  let state = 0x12345678;
+  const raw = Buffer.alloc(120 * 1024);
+  for (let i = 0; i < raw.length; i += 1) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    raw[i] = state & 0xff;
+  }
+  const decoded = JSON.stringify({ blob: raw.toString('base64') });
+  return { decoded, compressed: gzipSync(Buffer.from(decoded)) };
+}
+
+const LARGE_GZIP_JSON = buildLargeGzipJson();
 
 function releaseHeld(): void {
   for (const response of held.splice(0)) {
@@ -49,6 +64,8 @@ self.addEventListener('fetch', (event) => {
   }));
 });
 `;
+
+const held: ServerResponse[] = [];
 
 function startTestServer(hits: Map<string, number>): Promise<{ server: Server; url: string }> {
   const server = createServer((request, response) => {
@@ -100,18 +117,12 @@ function startTestServer(hits: Map<string, number>): Promise<{ server: Server; u
       return;
     }
     if (pathname === '/api/gzip-large') {
-      // ~384 KiB JSON that compresses to ~100 KiB (< 512 KiB decoded, > 64 KiB on wire).
-      const payload = JSON.stringify({ data: 'a1b2c3d4e5f6g7h8'.repeat(24 * 1024) });
-      // Add slight entropy so gzip is ~100 KiB on wire rather than < 64 KiB.
-      const mixed = Buffer.alloc(384 * 1024);
-      for (let i = 0; i < mixed.length; i += 1) mixed[i] = 65 + ((i * 31 + (i >> 4)) % 26);
-      const body = gzipSync(Buffer.from(JSON.stringify({ size: payload.length, blob: mixed.toString('ascii') })));
       response.writeHead(200, {
         'content-type': 'application/json',
         'content-encoding': 'gzip',
-        'content-length': String(body.byteLength),
+        'content-length': String(LARGE_GZIP_JSON.compressed.byteLength),
       });
-      response.end(body);
+      response.end(LARGE_GZIP_JSON.compressed);
       return;
     }
     if (pathname === '/api/half-meg') {
@@ -501,7 +512,8 @@ describe('context.trackRequests and route times', () => {
     expect(Date.now() - failStart).toBeLessThan(500);
     expect(countFailure).toMatchObject({ code: 'ASSERTION_FAILED' });
     const message = (countFailure as Error).message;
-    expect(message).toContain('/api/orders?seq=a');
+    expect(message).toContain('/api/orders?…');
+    expect(message).not.toContain('seq=a');
     expect(message).not.toContain('super-secret-token');
     expect(message).not.toContain('never-print-body');
 
@@ -688,6 +700,26 @@ describe('context.trackRequests and route times', () => {
     expect(settledEntry.state).toBe('responded');
     expect(settledEntry.response?.status).toBe(200);
 
+    // clear() + stop() fails fast even when a pre-clear async predicate is still running.
+    const hangingTracker = await browser.trackRequests('**/api/orders*');
+    await browser.evaluate(async () => {
+      await (await fetch('/api/orders?seq=pre-clear-hang')).text();
+      return null;
+    });
+    let startedHang!: () => void;
+    const hangStarted = new Promise<void>((resolve) => { startedHang = resolve; });
+    const hangWait = hangingTracker.waitFor(async () => {
+      startedHang();
+      await new Promise((r) => setTimeout(r, 1_000));
+      return false;
+    }, { timeout: 1_500 });
+    await hangStarted;
+    const hangStopStart = Date.now();
+    hangingTracker.clear();
+    await hangingTracker.stop();
+    await expect(hangWait).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(Date.now() - hangStopStart).toBeLessThan(500);
+
     // Throwing sync filter predicate surfaces ACTION_FAILED naming trackRequests.
     await browser.trackRequests(() => {
       throw new Error('filter boom');
@@ -716,9 +748,11 @@ describe('context.trackRequests and route times', () => {
     await new Promise((r) => setTimeout(r, 100));
     await browser.goto('/other');
 
+    expect(LARGE_GZIP_JSON.compressed.byteLength).toBeGreaterThan(64 * 1024);
+    expect(Buffer.byteLength(LARGE_GZIP_JSON.decoded)).toBeLessThan(512 * 1024);
     await expect(inlineEntry.response!.text()).resolves.toBe('inline-body');
     const decoded = await gzipEntry.response!.json<{ blob: string }>();
-    expect(decoded.blob).toHaveLength(384 * 1024);
+    expect(decoded.blob).toBe(JSON.parse(LARGE_GZIP_JSON.decoded).blob);
 
     // 40 concurrent 512 KiB responses (20 MiB total) must cap buffered bodies at <= 16 MiB (<= 32 bodies).
     await browser.goto('/');

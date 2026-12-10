@@ -297,7 +297,14 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         this.requestTrackers.attach(target);
         await installConfiguredHeaders(target, worker.credentialScope, settings.headers);
         if (granted.length > 0) await grantPermissions(target, granted, permissions === 'all');
-        for (const stored of routes) await target.route(stored.predicate, stored.handler);
+        // Snapshot `routes` so a one-shot route finishing during replay cannot shift indices
+        // and skip the next route; unroute any entry that detached while its replay was in flight.
+        for (const stored of Array.from(routes)) {
+          await target.route(stored.predicate, stored.handler);
+          if (!routes.includes(stored)) {
+            await target.unroute(stored.predicate, stored.handler).catch(() => undefined);
+          }
+        }
       },
       clockUsed: () => clockState.used,
       ...(persistent === undefined ? {} : { persistent }),

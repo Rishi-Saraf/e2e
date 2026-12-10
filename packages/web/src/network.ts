@@ -66,7 +66,8 @@ export function isAttachmentDisposition(contentDisposition: string | undefined):
   if (contentDisposition === undefined) return false;
   return contentDisposition.split(';', 1)[0]?.trim().toLowerCase() === 'attachment';
 }
-function isTextLikeMediaType(mediaType: string | undefined): boolean {
+
+export function isTextLikeMediaType(mediaType: string | undefined): boolean {
   return (
     mediaType === 'application/json' ||
     mediaType?.endsWith('+json') === true ||
@@ -128,6 +129,25 @@ export async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): P
   }
 }
 
+/** Awaits `response.finished()` or an early `requestfailed` signal within `deadlineMs`. */
+export function waitTransfer(
+  response: Response,
+  failed: Promise<string>,
+  deadlineMs: number,
+): Promise<string | null | undefined> {
+  return raceTimeout(
+    Promise.race<string | null | undefined>([
+      response.finished().then(
+        (err) => (err instanceof Error ? response.request().failure()?.errorText : null),
+        // `finished()` rejects when a page/tab closes before transfer ends; only treat as a
+        // network failure when Playwright itself recorded `request.failure()`, else unknown.
+        () => response.request().failure()?.errorText,
+      ),
+      failed,
+    ]),
+    deadlineMs,
+  );
+}
 /**
  * Starts reading `response.body()` within `BODY_READ_TIMEOUT_MS` and `maxBytes` after the transfer has finished;
  * swallows rejections (such as a tab closing during IPC) and timeouts.

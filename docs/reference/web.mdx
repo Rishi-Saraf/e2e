@@ -1185,13 +1185,15 @@ await expect(analytics).not.toHaveBeenCalled();
   assets when they match the pattern.
 - Works before the first `context.goto` or `app.open`, covers every tab, and
   survives `app.restart()`, `app.clearState()`, and session restore.
-- `tracker.waitFor(predicate?, options?)` advances an internal cursor,
-  returning unconsumed requests in request-start order among those already
-  ready for `stage` (or in settlement order as in-flight requests finish), so a
-  slow request does not block a later one that already finished. By default
-  (`stage: 'settled'`) it waits until response headers arrive or the request
-  fails; pass `{ stage: 'request' }` to resolve as soon as the page sends the
-  request.
+- `tracker.waitFor(predicate?, options?)` advances an internal cursor. Without
+  a predicate, it returns unconsumed requests in request-start order among
+  those already ready for `stage` (or in settlement order as in-flight requests
+  finish), so a slow request does not block a later one that already finished.
+  With an async predicate, ready candidates are evaluated concurrently and the
+  first truthy resolution wins (returning the snapshot the predicate saw). By
+  default (`stage: 'settled'`) it waits until response headers arrive or the
+  request fails; pass `{ stage: 'request' }` to resolve as soon as the page
+  sends the request.
 - `captureBodies` defaults to `true`: bounded `http(s)` response bodies (up to
   512 KiB per body and 16 MiB per tracker, skipping streams, `attachment`
   dispositions, and redirects) are buffered eagerly as responses arrive so
