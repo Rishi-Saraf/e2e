@@ -888,6 +888,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     /** `route.fetch`, bounded by the action timeout of the step that registered the route, as no step awaits a handler. */
     const fetchMs = call.timeoutMs;
     let remaining = times ?? Infinity;
+    let activeHandlers = 0;
     let storedEntry: StoredRoute | undefined;
     // Playwright never surfaces a throwing route handler to the test, so a
     // contract violation (no decision, two decisions) or a failing handler
@@ -989,12 +990,14 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
         return pwRoute.fallback().catch(() => undefined);
       }
       remaining -= 1;
-      const exhausted = remaining === 0 ? storedEntry : undefined;
-      if (exhausted !== undefined) storedEntry = undefined;
+      activeHandlers += 1;
       const work = handleRoute(pwRoute).finally(() => {
-        if (exhausted === undefined) return;
-        // Unregister only after this final invocation settles (calling context.unroute()
-        // while the route is still open causes Playwright to continue it immediately),
+        activeHandlers -= 1;
+        if (remaining !== 0 || activeHandlers !== 0 || storedEntry === undefined) return;
+        const exhausted = storedEntry;
+        storedEntry = undefined;
+        // Unregister only once every admitted invocation settles (calling context.unroute()
+        // while any admitted route is still open causes Playwright to continue it immediately),
         // and use `detachRoute` so we never consume an error `handleRoute` just reported.
         const idx = routes.indexOf(exhausted);
         if (idx !== -1) routes.splice(idx, 1);

@@ -632,6 +632,31 @@ describe('context.trackRequests and route times', () => {
 
     // Follow-up request hits the network because the exhausted route was detached.
     await expect(browser.evaluate(() => fetch('/api/echo').then((r) => r.text()))).resolves.toBe('network:1');
+
+    // When a { times: 2 } route's second handler finishes before its first handler,
+    // detaching must wait until the first handler also settles so Playwright does not
+    // continue the still-open first request to the network.
+    let callNum = 0;
+    await browser.route(
+      '**/api/echo*',
+      async (route) => {
+        callNum += 1;
+        const current = callNum;
+        if (current === 1) await new Promise((r) => setTimeout(r, 120));
+        await route.fulfill({ body: `mocked:${current}` });
+      },
+      { times: 2 },
+    );
+    const concurrent = await browser.evaluate(async () =>
+      Promise.all([
+        fetch('/api/echo?first=1').then((r) => r.text()),
+        fetch('/api/echo?second=2').then((r) => r.text()),
+      ]),
+    );
+    expect(concurrent).toEqual(['mocked:1', 'mocked:2']);
+    await expect(browser.evaluate(() => fetch('/api/echo?third=3').then((r) => r.text()))).resolves.toBe('network:2');
+    // No latched handler error from premature detachment.
+    await expect(browser.title()).resolves.toBe('Home');
   });
 
   it('does not let a timed-out predicate consume entries, invalidates pre-clear predicates, lets pending entries settle after stop(), and labels throwing filter predicates', async () => {
