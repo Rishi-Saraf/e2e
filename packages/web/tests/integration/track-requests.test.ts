@@ -667,14 +667,24 @@ describe('context.trackRequests and route times', () => {
     });
     expect((await waitAfterClear).url).toContain('seq=after-clear');
 
-    // stop() lets an already-recorded in-flight request settle instead of stranding it in pending.
-    const heldTracker = await browser.trackRequests('**/api/held');
-    void browser.evaluate(() => fetch('/api/held').then((r) => r.text())).catch(() => undefined);
+    // stop() lets an already-recorded in-flight request settle instead of stranding it in pending,
+    // even if a pre-clear in-flight request settles before the post-clear one.
+    const heldTracker = await browser.trackRequests('**/api/held*');
+    void browser.evaluate(() => fetch('/api/held?old=1').then((r) => r.text())).catch(() => undefined);
+    await vi.waitFor(() => expect(heldTracker.count).toBe(1));
+    heldTracker.clear();
+    void browser.evaluate(() => fetch('/api/held?new=1').then((r) => r.text())).catch(() => undefined);
     await vi.waitFor(() => expect(heldTracker.count).toBe(1));
     const waitSettled = heldTracker.waitFor({ timeout: 1_500 });
     await heldTracker.stop();
-    setTimeout(() => releaseHeld(), 60);
+    // Release the cleared first request before the active second request.
+    const firstHeld = held.shift();
+    firstHeld?.writeHead(200, { 'content-type': 'application/json' });
+    firstHeld?.end(JSON.stringify({ released: 'old' }));
+    await new Promise((r) => setTimeout(r, 40));
+    releaseHeld();
     const settledEntry = await waitSettled;
+    expect(settledEntry.url).toContain('new=1');
     expect(settledEntry.state).toBe('responded');
     expect(settledEntry.response?.status).toBe(200);
 

@@ -1197,8 +1197,10 @@ await expect(analytics).not.toHaveBeenCalled();
   dispositions, and redirects) are buffered eagerly as responses arrive so
   `response.body()`, `response.text()`, and `response.json()` keep working
   after navigation. If a page navigates away in the same microtask as `fetch()`
-  completes, Chromium can evict the resource before Playwright reads the body;
-  pass `{ captureBodies: false }` to read bodies lazily on demand.
+  completes, Chromium can evict the resource before Playwright reads the body.
+  Pass `{ captureBodies: false }` to disable eager buffering and read bodies
+  lazily on demand (bodies are then only readable while the page still retains
+  them).
 - One tracker retains up to 2,000 matching requests; call `tracker.clear()` to
   empty the recorded list and reset the `waitFor` cursor (and body budget)
   without stopping tracking. `tracker.stop()` (also exposed as

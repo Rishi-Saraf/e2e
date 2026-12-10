@@ -341,7 +341,7 @@ export function createRequestTracker(
   trackerOptions: { readonly captureBodies: boolean },
 ): RequestTracker {
   const entries: InternalEntry[] = [];
-  const byRequest = new WeakMap<Request, InternalEntry>();
+  let byRequest = new WeakMap<Request, InternalEntry>();
   const listeners = new Set<() => void>();
   let cursor = 0;
   let generation = 0;
@@ -806,6 +806,7 @@ export function createRequestTracker(
     waitFor: waitForStep as RequestTracker['waitFor'],
     clear: () => {
       entries.length = 0;
+      byRequest = new WeakMap<Request, InternalEntry>();
       cursor = 0;
       generation += 1;
       pendingCount = 0;
