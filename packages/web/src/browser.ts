@@ -68,6 +68,14 @@ import { urlPattern } from '@e2e-dev/dom';
 import { pageExpectation, readUrl, waitForUrlStep } from './expectation.ts';
 import type { BrowserName } from './browser-connection.ts';
 import type { PlaywrightSurface } from './surface.ts';
+import {
+  compileTrackPattern,
+  createRequestTracker,
+  parseTrackRequestsOptions,
+  type RequestTracker,
+  type TrackRequestsOptions,
+  type TrackRequestsPattern,
+} from './request-tracker.ts';
 import { createWebMcp, type WebMcp } from './webmcp.ts';
 
 /**
@@ -135,6 +143,12 @@ export interface WebRoute {
   fallback(): Promise<void>;
   /** Aborts the intercepted request once. */
   abort(): Promise<void>;
+}
+
+/** Options for `context.route`. */
+export interface RouteOptions {
+  /** Maximum number of matching requests this route handles before automatically unregistering. */
+  readonly times?: number;
 }
 
 /** A URL pattern narrowed to one HTTP method. */
@@ -373,11 +387,21 @@ export interface Browser extends Expectable<BrowserExpectation> {
   addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
   /** Adds an init script function called with one JSON argument. */
   addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
-  /** Adds an attempt-scoped network route, optionally narrowed to one HTTP method. */
+  /** Adds an attempt-scoped network route, optionally narrowed to one HTTP method and/or a call limit (`times`). */
   route(
     pattern: string | RegExp | RouteMatcher,
     handler: (route: WebRoute) => void | Promise<void>,
+    options?: RouteOptions,
   ): Promise<void>;
+  /**
+   * Passively records matching page requests across every tab of the browser
+   * without intercepting them, so tests can wait after an action, inspect
+   * history, and assert counts with `expect(tracker)`.
+   */
+  trackRequests(
+    pattern?: TrackRequestsPattern,
+    options?: TrackRequestsOptions,
+  ): Promise<RequestTracker>;
   /**
    * Removes the routes registered with the same pattern: the same string or
    * `RegExp` source and flags, and the same method for a `{ method, url }`
@@ -847,12 +871,24 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
 
   const expectation = pageExpectation(step, { url: (call) => readUrl(surface, call), title: currentTitle, baseHref });
 
-  const route = (pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>, call: EngineCall): Promise<void> => {
+  const route = (
+    pattern: string | RegExp | RouteMatcher,
+    handler: (route: WebRoute) => void | Promise<void>,
+    options: RouteOptions | undefined,
+    call: EngineCall,
+  ): Promise<void> => {
     const wirePattern = toRoutePattern('context.route', pattern);
+    rejectUnknownOptions('context.route', options, ['times']);
+    const times = options?.times;
+    if (times !== undefined && (!Number.isSafeInteger(times) || times < 1)) {
+      throw new TestError('INVALID_ARGUMENT', 'context.route option times must be a positive safe integer');
+    }
     const { matches } = urlPattern(wirePattern.url, baseHref);
     const predicate = (url: URL) => matches(url.href);
     /** `route.fetch`, bounded by the action timeout of the step that registered the route, as no step awaits a handler. */
     const fetchMs = call.timeoutMs;
+    let remaining = times ?? Infinity;
+    let storedEntry: StoredRoute | undefined;
     // Playwright never surfaces a throwing route handler to the test, so a
     // contract violation (no decision, two decisions) or a failing handler
     // goes out as the handle's error event, which fails the next step with its real cause.
@@ -946,18 +982,30 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       // A route narrowed to another method steps aside for the routes
       // registered before it, exactly as if its URL predicate had not
       // matched: the request still reaches an older route, or the network.
-      if (!routeMethodMatches(wirePattern, pwRoute.request().method())) {
+      if (!routeMethodMatches(wirePattern, pwRoute.request().method()) || remaining <= 0) {
         // Nothing awaits a route handler; a fallback that fails because the
         // page closed under the request is dropped, as the configured
         // headers route drops its own.
         return pwRoute.fallback().catch(() => undefined);
       }
-      const work = handleRoute(pwRoute);
+      remaining -= 1;
+      const exhausted = remaining === 0 ? storedEntry : undefined;
+      if (exhausted !== undefined) storedEntry = undefined;
+      const work = handleRoute(pwRoute).finally(() => {
+        if (exhausted === undefined) return;
+        // Unregister only after this final invocation settles (calling context.unroute()
+        // while the route is still open causes Playwright to continue it immediately),
+        // and use `detachRoute` so we never consume an error `handleRoute` just reported.
+        const idx = routes.indexOf(exhausted);
+        if (idx !== -1) routes.splice(idx, 1);
+        void surface.detachRoute(exhausted.predicate, exhausted.pwHandler).catch(() => undefined);
+      });
       handlers.track('route', work);
       return work;
     };
     return surface.guard(call, 'route', async () => {
-      routes.push({ pattern: wirePattern, pwHandler, predicate });
+      storedEntry = { pattern: wirePattern, pwHandler, predicate };
+      routes.push(storedEntry);
       await surface.route(predicate, pwHandler);
     });
   };
@@ -979,7 +1027,22 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       const source = await testInitScriptSource(script, rest.length === 0 ? undefined : { arg: rest[0] }, (file) => surface.projectPath(file));
       await surface.guard(call, 'addInitScript', () => surface.addInitScript(source));
     }) as Browser['addInitScript'],
-    route: step<[pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>], void>({ name: 'context.route', label: (pattern) => patternLabel(pattern) }, (call, pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>) => route(pattern, handler, call)),
+    route: step<[pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>, options?: RouteOptions], void>(
+      { name: 'context.route', label: (pattern) => patternLabel(pattern) },
+      (call, pattern, handler, options) => route(pattern, handler, options, call),
+    ),
+    trackRequests: step<[pattern?: TrackRequestsPattern, options?: TrackRequestsOptions], RequestTracker>(
+      { name: 'context.trackRequests', label: (pattern) => (pattern === undefined ? '"**/*"' : patternLabel(pattern)) },
+      (call, pattern, options) => {
+        const parsed = parseTrackRequestsOptions(options);
+        const compiled = compileTrackPattern(pattern, baseHref);
+        return surface.guard(call, 'trackRequests', async () => {
+          // Ensure the handle is still open before attaching a new tracker.
+          surface.requireContext();
+          return createRequestTracker(surface.requestTrackers, step, () => latch.throwPending(), compiled, parsed);
+        });
+      },
+    ),
     unroute: step({ name: 'context.unroute', label: (pattern) => patternLabel(pattern) }, (call, pattern: string | RegExp | RouteMatcher) => {
       const wirePattern = toRoutePattern('context.unroute', pattern);
       return surface.guard(call, 'unroute', () => removeRoutes((stored) => routePatternsEqual(stored.pattern, wirePattern)));

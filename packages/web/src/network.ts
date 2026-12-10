@@ -15,7 +15,7 @@ import type { EngineEvent } from '@e2e-dev/core/engine';
 /** Resource types included for 2xx/3xx responses when tracing; static subresources are skipped unless they fail. */
 const TRACED_RESOURCE_TYPES: ReadonlySet<string> = new Set(['fetch', 'xhr', 'document', 'eventsource', 'ping']);
 /** HTTP statuses that never carry a response body. */
-const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
+export const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 /** Max milliseconds to wait for an async response body read before emitting metadata alone. */
 const BODY_READ_TIMEOUT_MS = 250;
 /** Max milliseconds `flush()` waits to drain already in-flight reads before giving up. */
@@ -35,7 +35,7 @@ function isCancelled(errorText: string): boolean {
 }
 
 /** Whether `url` uses `http:` or `https:` (response bodies are never read from `file:` or other local schemes). */
-function isHttpUrl(url: string): boolean {
+export function isHttpUrl(url: string): boolean {
   try {
     const { protocol } = new URL(url);
     return protocol === 'http:' || protocol === 'https:';
@@ -55,12 +55,17 @@ function isMissingFavicon(response: Response): boolean {
 }
 
 /** Extracts the lowercased media type without parameters (e.g. `application/json`). */
-function mediaTypeOf(contentType: string | undefined): string | undefined {
+export function mediaTypeOf(contentType: string | undefined): string | undefined {
   if (contentType === undefined) return undefined;
   const media = contentType.split(';', 1)[0]?.trim().toLowerCase();
   return media === undefined || media === '' ? undefined : media;
 }
 
+/** Whether a `Content-Disposition` header declares the `attachment` disposition type (ignoring filename parameters). */
+export function isAttachmentDisposition(contentDisposition: string | undefined): boolean {
+  if (contentDisposition === undefined) return false;
+  return contentDisposition.split(';', 1)[0]?.trim().toLowerCase() === 'attachment';
+}
 function isTextLikeMediaType(mediaType: string | undefined): boolean {
   return (
     mediaType === 'application/json' ||
@@ -73,7 +78,7 @@ function isTextLikeMediaType(mediaType: string | undefined): boolean {
 }
 
 /** Parses a non-negative integer `Content-Length` header value, if present. */
-function declaredContentLength(header: string | undefined): number | undefined {
+export function declaredContentLength(header: string | undefined): number | undefined {
   if (header === undefined) return undefined;
   const trimmed = header.trim();
   if (!/^\d+$/.test(trimmed)) return undefined;
@@ -82,7 +87,7 @@ function declaredContentLength(header: string | undefined): number | undefined {
 }
 
 /** Computes request start timestamp (preferring runner clock `observedStartMs` for step attribution) and elapsed duration. */
-function timingOf(request: Request, observedStartMs?: number): { readonly startedAt: string; readonly durationMs: number } {
+export function timingOf(request: Request, observedStartMs?: number): { readonly startedAt: string; readonly durationMs: number } {
   const timing = request.timing();
   const hasTimingStart = Number.isFinite(timing.startTime) && timing.startTime > 0;
   const startMs = observedStartMs ?? (hasTimingStart ? timing.startTime : undefined);
@@ -104,7 +109,7 @@ function timingOf(request: Request, observedStartMs?: number): { readonly starte
 }
 
 /** Races `promise` against a deadline; swallows rejections and returns `undefined` on failure or timeout. */
-async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): Promise<T | undefined> {
+export async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): Promise<T | undefined> {
   // Attach `.catch` before any early return or race so a late rejection never surfaces as unhandled.
   const safe = promise.catch(() => undefined);
   const remaining = deadlineMs - Date.now();
@@ -358,8 +363,7 @@ export function installNetworkTrace(
     const declaredBytes = declaredContentLength(headers['content-length']);
     const encoding = headers['content-encoding']?.trim().toLowerCase();
     const isCompressed = encoding !== undefined && encoding !== '' && encoding !== 'identity';
-    const disposition = headers['content-disposition']?.toLowerCase() ?? '';
-    const isAttachment = disposition.includes('attachment');
+    const isAttachment = isAttachmentDisposition(headers['content-disposition']);
     const isStream = contentType === 'text/event-stream' || resourceType === 'eventsource';
     const method = request.method();
     const timing = timingOf(request, requestStartMs.get(request));

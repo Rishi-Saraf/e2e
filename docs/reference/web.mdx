@@ -812,7 +812,7 @@ still works, deprecated, with the same members and `name` and `version`.
 - `screen` does not follow the active tab. They stay on the first
   tab, and every other tab is a [screen of its own](#tabs).
 - What belongs to the browser covers every tab: `cookies`, `setCookies`,
-  `clearCookies`, `route`, `unroute`, `unrouteAll`, `onDialog`,
+  `clearCookies`, `route`, `unroute`, `unrouteAll`, `trackRequests`, `onDialog`,
   `addInitScript`, and [`clock`](#clock).
 - `setViewport` sizes the active tab and every tab opened after it.
 - [`emulateMedia`](#media-emulation) changes media on all open and future tabs.
@@ -835,6 +835,7 @@ still works, deprecated, with the same members and `name` and `version`.
 | [`unrouteAll`](#unrouteall) | `Promise<void>` |
 | [`waitForResponse`](#waitforresponse) | `Promise<PageResponse>` |
 | [`waitForRequest`](#waitforrequest) | `Promise<WebRequest>` |
+| [`trackRequests`](#trackrequests) | `Promise<RequestTracker>` |
 | [`cookies`](#cookies) | `Promise<Cookie[]>` |
 | [`setCookies`](#setcookies) | `Promise<void>` |
 | [`clearCookies`](#clearcookies) | `Promise<void>` |
@@ -918,7 +919,10 @@ It does not follow redirects.
   reads one, so a string with no wildcard is an exact URL.
 - `{ method, url }` narrows the pattern to one HTTP method too. `method` is
   case-insensitive.
-- `unroute`, `waitForResponse`, and `waitForRequest` take the same patterns.
+- `unroute`, `waitForResponse`, `waitForRequest`, and `trackRequests` take the same patterns.
+- Pass `{ times: n }` as a third argument to handle at most `n` matching
+  requests before the route unregisters itself. Available from
+  `@e2e-dev/web` 0.18.0.
 - A route whose method does not match steps aside for the routes registered
   before it, then the network, as if its URL had not matched.
 - A method pattern matches that method exactly: a `GET` route does not answer
@@ -955,7 +959,7 @@ It does not follow redirects.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | A pattern that is not a string, `RegExp`, or `{ method, url }`; a glob that nests a `{` or leaves a `{` or `}` unmatched; a `{ method, url }` pattern with a missing or extra key, a method that is not an HTTP method, or a `url` that is not a string or `RegExp`. Separately, an option a decision does not take (Playwright's `abort(errorCode)`, a misspelled key such as `bodyy`) aborts the request and fails the next step. |
+| `INVALID_ARGUMENT` | A pattern that is not a string, `RegExp`, or `{ method, url }`; a glob that nests a `{` or leaves a `{` or `}` unmatched; a `{ method, url }` pattern with a missing or extra key, a method that is not an HTTP method, or a `url` that is not a string or `RegExp`; an option other than `times`, or a `times` that is not a positive integer. Separately, an option a decision does not take (Playwright's `abort(errorCode)`, a misspelled key such as `bodyy`) aborts the request and fails the next step. |
 | `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
 | `ACTION_FAILED` | The handler decided twice or not at all. |
 | `POLICY_DENIED` | A `continue` URL with a forbidden scheme. |
@@ -978,6 +982,10 @@ export interface RouteContinueOverrides {
   method?: string;
   headers?: Record<string, string | undefined>;
   postData?: string;
+}
+
+export interface RouteOptions {
+  readonly times?: number;
 }
 
 export interface RouteMatcher {
@@ -1006,7 +1014,7 @@ export interface WebRoute {
 | --- | --- |
 | `method` | As the page sent it. |
 | `headers` | Lower-cased names. The cookie headers the browser adds on its own are there only when a route intercepts the request, so always in `route.request`. |
-| `postData` | The body as text. Absent when the request has none. |
+| `postData` | The body as text. Absent when the request has no body, or when the browser does not expose a binary/multipart/`Blob` payload as text. |
 
 #### `unroute`
 
@@ -1142,6 +1150,117 @@ expect(search.method).toBe('GET');
 | `INVALID_ARGUMENT` | Any pattern shape or option [`waitForResponse`](#waitforresponse) refuses, including any option other than `timeout`. |
 | `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
 | `ACTION_FAILED` | No request matches before the timeout. |
+
+#### `trackRequests`
+
+Available from `@e2e-dev/web` 0.18.0.
+
+Passively records page requests across every tab of the browser without
+intercepting them, so tests can wait *after* the action that triggered a
+request, inspect call history, and assert request counts with
+`expect(tracker)`.
+
+```ts
+const orders = await context.trackRequests({ method: 'POST', url: '**/api/orders' });
+await screen.getByRole('button', 'Place order').tap();
+
+const created = await orders.waitFor();
+expect(created.response).toBeOK();
+expect(JSON.parse(created.postData ?? '{}')).toEqual({ sku: 'A-1', qty: 2 });
+expect(await created.response!.json()).toMatchObject({ status: 'created' });
+await expect(orders).toHaveCount(1);
+
+const analytics = await context.trackRequests('**/api/analytics');
+await screen.getByRole('button', 'Opt out').tap();
+await expect(screen.getByText('Preferences saved')).toBeVisible();
+await expect(analytics).not.toHaveBeenCalled();
+```
+
+- Takes the same pattern shapes as [`waitForRequest`](#waitforrequest), or no
+  pattern to record every page request. A filter predicate passed to
+  `trackRequests` must be synchronous; use an async predicate on
+  `tracker.waitFor()` when you need to read response bodies while matching.
+- Ignores a service worker's own fetches, matching `waitForRequest` and
+  `waitForResponse`. Unlike trace capture, keeps cancelled requests and static
+  assets when they match the pattern.
+- Works before the first `context.goto` or `app.open`, covers every tab, and
+  survives `app.restart()`, `app.clearState()`, and session restore.
+- `tracker.waitFor(predicate?, options?)` advances an internal cursor,
+  returning unconsumed requests in request-start order among those already
+  ready for `stage` (or in settlement order as in-flight requests finish), so a
+  slow request does not block a later one that already finished. By default
+  (`stage: 'settled'`) it waits until response headers arrive or the request
+  fails; pass `{ stage: 'request' }` to resolve as soon as the page sends the
+  request.
+- `captureBodies` defaults to `true`: bounded `http(s)` response bodies (up to
+  512 KiB per body and 16 MiB per tracker, skipping streams, `attachment`
+  dispositions, and redirects) are buffered eagerly as responses arrive so
+  `response.body()`, `response.text()`, and `response.json()` keep working
+  after navigation. If a page navigates away in the same microtask as `fetch()`
+  completes, Chromium can evict the resource before Playwright reads the body;
+  pass `{ captureBodies: false }` to read bodies lazily on demand.
+- One tracker retains up to 2,000 matching requests; call `tracker.clear()` to
+  empty the recorded list and reset the `waitFor` cursor (and body budget)
+  without stopping tracking. `tracker.stop()` (also exposed as
+  `Symbol.asyncDispose` for `await using`) stops recording new requests while
+  letting already-recorded in-flight requests settle and keeping recorded
+  entries readable.
+- `expect(tracker)` provides auto-retrying `toHaveCount(n, { timeout? })` and
+  `toHaveBeenCalled({ timeout? })` (with `.not` and `expect.soft`). Because the
+  recorded count only increases until `clear()`, `toHaveCount(0)` and
+  `not.toHaveBeenCalled()` pass immediately when the count is `0`, and fail
+  immediately once a matching request is recorded; `toHaveCount(n)` fails
+  immediately if the count already exceeds `n`. Failure diagnostics list only
+  method, URL, and status/error (never headers, `postData`, or bodies).
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | An invalid pattern or option; an async filter predicate passed to `trackRequests` (latched on the next step); a `waitFor` `stage` other than `'request'` or `'settled'`; a negative or non-integer count passed to `toHaveCount`. |
+| `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
+| `ACTION_FAILED` | `tracker.waitFor()` times out or the tracker was stopped with no matching request left; `response.body()` / `text()` / `json()` cannot read the body. |
+| `ASSERTION_FAILED` | `expect(tracker).toHaveCount()` or `expect(tracker).toHaveBeenCalled()` fails. |
+
+```ts
+export interface TrackRequestsOptions {
+  readonly captureBodies?: boolean;
+}
+
+export interface TrackedRequestWaitOptions {
+  readonly timeout?: number;
+  readonly stage?: 'request' | 'settled';
+}
+
+export interface TrackedRequest extends WebRequest {
+  readonly resourceType: string;
+  readonly startedAt: string;
+  readonly durationMs?: number;
+  readonly state: 'pending' | 'responded' | 'failed';
+  readonly response?: WebResponse;
+  readonly error?: string;
+}
+
+export interface RequestTrackerExpectation {
+  readonly not: RequestTrackerExpectation;
+  toHaveCount(expected: number, options?: { timeout?: number }): Promise<void>;
+  toHaveBeenCalled(options?: { timeout?: number }): Promise<void>;
+}
+
+export interface RequestTracker extends Expectable<RequestTrackerExpectation> {
+  requests(): readonly TrackedRequest[];
+  readonly count: number;
+  first(): TrackedRequest | undefined;
+  last(): TrackedRequest | undefined;
+  at(index: number): TrackedRequest | undefined;
+  waitFor(options?: TrackedRequestWaitOptions): Promise<TrackedRequest>;
+  waitFor(
+    predicate: (entry: TrackedRequest) => boolean | Promise<boolean>,
+    options?: TrackedRequestWaitOptions,
+  ): Promise<TrackedRequest>;
+  clear(): void;
+  stop(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+```
 
 #### `cookies`
 
@@ -2139,6 +2258,7 @@ export interface Browser extends Expectable<BrowserExpectation> {
   route(
     pattern: string | RegExp | RouteMatcher,
     handler: (route: WebRoute) => void | Promise<void>,
+    options?: RouteOptions,
   ): Promise<void>;
   unroute(pattern: string | RegExp | RouteMatcher): Promise<void>;
   unrouteAll(): Promise<void>;
@@ -2150,6 +2270,10 @@ export interface Browser extends Expectable<BrowserExpectation> {
     pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>),
     options?: { timeout?: number },
   ): Promise<WebRequest>;
+  trackRequests(
+    pattern?: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean),
+    options?: TrackRequestsOptions,
+  ): Promise<RequestTracker>;
   cookies(urls?: string | readonly string[]): Promise<Cookie[]>;
   setCookies(cookies: readonly Cookie[]): Promise<void>;
   clearCookies(options?: CookieFilter): Promise<void>;

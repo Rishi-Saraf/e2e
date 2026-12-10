@@ -1,6 +1,21 @@
 /** Compile-time assertions for route decisions: the options each one takes, and the ones it refuses at runtime too. */
 import type { WebResponse as CoreWebResponse } from '@e2e-dev/core/engine';
-import type { Browser, Dialog, PageResponse, RouteContinueOverrides, RouteFulfillResponse, RouteMatcher, WebRequest, WebResponse, WebRoute } from '../../src/index.ts';
+import type {
+  Browser,
+  Dialog,
+  PageResponse,
+  RequestTracker,
+  RequestTrackerExpectation,
+  RouteContinueOverrides,
+  RouteFulfillResponse,
+  RouteMatcher,
+  RouteOptions,
+  TrackedRequest,
+  WebRequest,
+  WebResponse,
+  WebRoute,
+} from '../../src/index.ts';
+import type { expect as E2EExpect } from 'e2e';
 
 ({ json: { ok: true }, contentType: 'application/vnd.quote+json' }) satisfies RouteFulfillResponse;
 ({ path: 'fixtures/quote.json', status: 201 }) satisfies RouteFulfillResponse;
@@ -34,6 +49,37 @@ declare const browser: Browser;
 void (browser.waitForDownload(async () => {}).then(file => file.path) satisfies Promise<string>);
 void (browser.unrouteAll() satisfies Promise<void>);
 void (browser.route({ method: 'POST', url: '**/api/orders' }, () => {}) satisfies Promise<void>);
+void (browser.route({ method: 'POST', url: '**/api/orders' }, () => {}, { times: 2 }) satisfies Promise<void>);
+({ times: 1 }) satisfies RouteOptions;
+// @ts-expect-error route options only accepts `times`
+void browser.route('**/api/orders', () => {}, { timeout: 100 });
+void (browser.trackRequests() satisfies Promise<RequestTracker>);
+void (browser.trackRequests('**/api/orders', { captureBodies: false }) satisfies Promise<RequestTracker>);
+void (browser.trackRequests({ method: 'POST', url: '**/api/orders' }) satisfies Promise<RequestTracker>);
+void (browser.trackRequests((request) => request.method === 'POST') satisfies Promise<RequestTracker>);
+// @ts-expect-error trackRequests filter predicate must be synchronous
+void browser.trackRequests(async (request) => request.method === 'POST');
+// @ts-expect-error trackRequests options only accepts `captureBodies`
+void browser.trackRequests('**/api/orders', { timeout: 100 });
+
+declare const tracker: RequestTracker;
+declare const e2eExpect: typeof E2EExpect;
+void (tracker.requests() satisfies readonly TrackedRequest[]);
+void (tracker.count satisfies number);
+void (tracker.first() satisfies TrackedRequest | undefined);
+void (tracker.last() satisfies TrackedRequest | undefined);
+void (tracker.at(0) satisfies TrackedRequest | undefined);
+void (tracker.waitFor() satisfies Promise<TrackedRequest>);
+void (tracker.waitFor({ stage: 'request', timeout: 500 }) satisfies Promise<TrackedRequest>);
+void (tracker.waitFor(async (entry) => entry.response?.status === 201, { stage: 'settled' }) satisfies Promise<TrackedRequest>);
+void (tracker.stop() satisfies Promise<void>);
+void (e2eExpect(tracker) satisfies RequestTrackerExpectation);
+void (e2eExpect(tracker).toHaveCount(2) satisfies Promise<void>);
+void (e2eExpect(tracker).not.toHaveBeenCalled({ timeout: 500 }) satisfies Promise<void>);
+// @ts-expect-error `stage` only accepts 'request' or 'settled'
+void tracker.waitFor({ stage: 'response' });
+// @ts-expect-error TrackedRequest fields are read-only
+(tracker.first()!).state = 'failed';
 void (browser.unroute({ method: 'POST', url: '**/api/orders' }) satisfies Promise<void>);
 void (browser.waitForResponse({ method: 'POST', url: '**/api/orders' }) satisfies Promise<WebResponse>);
 // The web engine's response type is core's, the one the request fixture returns.
