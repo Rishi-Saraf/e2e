@@ -1,0 +1,684 @@
+---
+title: emulate से थर्ड-पार्टी API एम्युलेट करें
+sidebarTitle: emulate
+description: थर्ड-पार्टी API के लिए लोकल एम्युलेटर e2e सर्विस के तौर पर चलाएँ, और असली API की जगह अपने ऐप को उन पर पॉइंट करें।
+---
+
+[emulate](https://emulate.dev) थर्ड-पार्टी API के लिए लोकल एम्युलेटर चलाता है,
+जिनमें Resend, GitHub, Stripe, Google, Twilio, Slack, और AI प्रोवाइडर शामिल हैं।
+हर एम्युलेटर असली API की तरह स्टेट रखता है, और उसे न किसी अकाउंट की ज़रूरत होती है
+न नेटवर्क ऐक्सेस की। अपना ऐप शुरू होने से पहले एक एम्युलेटर को
+[सर्विस](/services) के तौर पर शुरू करें, फिर असली API की जगह अपने ऐप को उस पर
+पॉइंट कर दें।
+
+## इंस्टॉलेशन
+
+emulate को डेव डिपेंडेंसी के तौर पर इंस्टॉल करें:
+
+<CodeGroup>
+```bash npm
+npm install --save-dev emulate
+```
+
+```bash pnpm
+pnpm add -D emulate
+```
+
+```bash bun
+bun add -d emulate
+```
+</CodeGroup>
+
+## एम्युलेटर शुरू करें
+
+एक सर्विस में `createEmulator` से एम्युलेटर शुरू करें, और वही चीज़ें yield करें जो
+आपके टेस्ट को चाहिए, जैसे उसका `url`:
+
+<Tabs dropdown label="सर्विस">
+  <Tab title="Resend">
+
+ईमेल भेजना, डोमेन, API keys, ऑडियंस, और कॉन्टैक्ट्स एम्युलेट करता है, और भेजे गए हर ईमेल का इनबॉक्स रखता है।
+
+```ts title="services/resend.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const resend = defineService({
+  async *start() {
+    const emulator = await createEmulator({ service: 'resend', port: 0 });
+
+    yield { url: emulator.url };
+
+    await emulator.close();
+  },
+});
+```
+
+emulate के डॉक्स में [Resend](https://emulate.dev/docs/resend) देखें।
+
+  </Tab>
+  <Tab title="GitHub">
+
+REST API (रिपॉज़िटरी, इश्यू, पुल रिक्वेस्ट, Actions, चेक, और वेबहुक), OAuth ऐप्स, और GitHub Apps एम्युलेट करता है। सीड एक यूज़र, एक रिपॉज़िटरी, और उस यूज़र के लिए एक टोकन जोड़ता है।
+
+```ts title="services/github.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const github = defineService({
+  async *start() {
+    const emulator = await createEmulator({
+      service: 'github',
+      port: 0,
+      seed: {
+        tokens: { gh_test: { login: 'octocat', scopes: ['repo'] } },
+        github: {
+          users: [{ login: 'octocat' }],
+          repos: [{ owner: 'octocat', name: 'hello-world' }],
+        },
+      },
+    });
+
+    yield { url: emulator.url, token: 'gh_test' };
+
+    await emulator.close();
+  },
+});
+```
+
+emulate के डॉक्स में [GitHub](https://emulate.dev/docs/github) देखें।
+
+  </Tab>
+  <Tab title="Stripe">
+
+कस्टमर, पेमेंट मेथड, पेमेंट इंटेंट, चार्ज, प्रोडक्ट, प्राइस, होस्टेड पेज वाले Checkout सेशन, और साइन्ड वेबहुक एम्युलेट करता है।
+
+```ts title="services/stripe.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const stripe = defineService({
+  async *start() {
+    const emulator = await createEmulator({ service: 'stripe', port: 0 });
+
+    yield { url: emulator.url };
+
+    await emulator.close();
+  },
+});
+```
+
+emulate के डॉक्स में [Stripe](https://emulate.dev/docs/stripe) देखें।
+
+  </Tab>
+  <Tab title="Google">
+
+Google साइन इन (OAuth 2.0 और OpenID Connect) और Gmail, Calendar, और Drive API एम्युलेट करता है। सीड एक यूज़र जोड़ता है, जो एम्युलेटर के साइन इन पेज पर दिखता है।
+
+```ts title="services/google.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const google = defineService({
+  async *start() {
+    const emulator = await createEmulator({
+      service: 'google',
+      port: 0,
+      seed: { google: { users: [{ email: 'ada@example.com', name: 'Ada Lovelace' }] } },
+    });
+
+    yield { url: emulator.url };
+
+    await emulator.close();
+  },
+});
+```
+
+emulate के डॉक्स में [Google](https://emulate.dev/docs/google) देखें।
+
+  </Tab>
+  <Tab title="Twilio">
+
+Programmable Messaging, Verify, Voice कॉल, Conversations, और साइन्ड वेबहुक एम्युलेट करता है। यह एक टेस्ट अकाउंट और एक Verify सर्विस के साथ आता है, इसलिए इसे सीड की ज़रूरत नहीं होती, और सर्विस उनके क्रेडेंशियल yield करती है।
+
+```ts title="services/twilio.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const twilio = defineService({
+  async *start() {
+    const emulator = await createEmulator({ service: 'twilio', port: 0 });
+
+    yield {
+      url: emulator.url,
+      accountSid: 'AC00000000000000000000000000000000',
+      authToken: 'twilio_test_auth_token',
+      verifyServiceSid: 'VA00000000000000000000000000000000',
+    };
+
+    await emulator.close();
+  },
+});
+```
+
+emulate के डॉक्स में [Twilio](https://emulate.dev/docs/twilio) देखें।
+
+  </Tab>
+  <Tab title="Slack">
+
+Web API, OAuth, इनकमिंग वेबहुक, इंटरैक्टिविटी, और Events API कॉलबैक एम्युलेट करता है। सीड एक `#feedback` चैनल जोड़ता है।
+
+```ts title="services/slack.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const slack = defineService({
+  async *start() {
+    const emulator = await createEmulator({
+      service: 'slack',
+      port: 0,
+      seed: { slack: { channels: [{ name: 'feedback' }] } },
+    });
+
+    yield { url: emulator.url };
+
+    await emulator.close();
+  },
+});
+```
+
+emulate के डॉक्स में [Slack](https://emulate.dev/docs/slack) देखें।
+
+  </Tab>
+  <Tab title="AI प्रोवाइडर">
+
+OpenAI, Anthropic, और Gemini API के साथ Vercel AI Gateway एम्युलेट करता है। जवाब नियमों से आते हैं, इसलिए हर रन में एक ही आउटपुट मिलता है। सीड एक नियम जोड़ता है जो हर रिक्वेस्ट का जवाब देता है।
+
+```ts title="services/ai.ts"
+import { createEmulator } from 'emulate';
+import { defineService } from 'e2e';
+
+export const ai = defineService({
+  async *start() {
+    const emulator = await createEmulator({
+      service: 'ai',
+      port: 0,
+      seed: {
+        ai: {
+          rules: [{ id: 'summary', reply: [{ type: 'text', text: 'A short summary of the article.' }] }],
+        },
+      },
+    });
+
+    yield { url: emulator.url };
+
+    await emulator.close();
+  },
+});
+```
+
+emulate के डॉक्स में [AI प्रोवाइडर](https://emulate.dev/docs/ai) देखें।
+
+  </Tab>
+</Tabs>
+
+पूरा एम्युलेटर ऑब्जेक्ट yield न करें। वरना कोई भी टेस्ट उसका `close()` कॉल करके
+उसे हर वर्कर के लिए बंद कर सकता है।
+
+## e2e कॉन्फ़िगर करें
+
+अपने कॉन्फ़िग में `services` के अंदर यह सर्विस जोड़ें, फिर `env` फ़ंक्शन से
+एम्युलेटर का URL अपने ऐप को पास करें:
+
+<Tabs follow label="सर्विस">
+  <Tab title="Resend">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { resend } from './services/resend.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.signup',
+  services: { resend },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            RESEND_API_KEY: 're_test',
+            RESEND_BASE_URL: services.resend.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+अपने ऐप के Resend क्लाइंट को `https://api.resend.com` की जगह `RESEND_BASE_URL` पर पॉइंट करें। कोई भी API key चलती है।
+
+  </Tab>
+  <Tab title="GitHub">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { github } from './services/github.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.bugs',
+  services: { github },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            GITHUB_TOKEN: services.github.token,
+            GITHUB_API_URL: services.github.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+अपने ऐप के GitHub क्लाइंट को `https://api.github.com` की जगह `GITHUB_API_URL` पर पॉइंट करें, और उसे `GITHUB_TOKEN` से सीड किया गया टोकन दें।
+
+  </Tab>
+  <Tab title="Stripe">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { stripe } from './services/stripe.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.billing',
+  services: { stripe },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            STRIPE_SECRET_KEY: 'sk_test_123',
+            STRIPE_API_URL: services.stripe.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+अपने ऐप के Stripe क्लाइंट को `https://api.stripe.com` की जगह `STRIPE_API_URL` पर पॉइंट करें। कोई भी सीक्रेट key चलती है।
+
+  </Tab>
+  <Tab title="Google">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { google } from './services/google.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.accounts',
+  services: { google },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            GOOGLE_CLIENT_ID: 'test-client-id',
+            GOOGLE_CLIENT_SECRET: 'test-client-secret',
+            GOOGLE_ISSUER: services.google.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+अपने ऐप के साइन इन क्लाइंट को `https://accounts.google.com` की जगह `GOOGLE_ISSUER` पर पॉइंट करें। वह एम्युलेटर के `/.well-known/openid-configuration` डॉक्यूमेंट में एंडपॉइंट ढूँढ लेता है। सीड कोई OAuth क्लाइंट नहीं जोड़ता, इसलिए कोई भी क्लाइंट ID और सीक्रेट चलते हैं।
+
+  </Tab>
+  <Tab title="Twilio">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { twilio } from './services/twilio.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.phone',
+  services: { twilio },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            TWILIO_ACCOUNT_SID: services.twilio.accountSid,
+            TWILIO_AUTH_TOKEN: services.twilio.authToken,
+            TWILIO_VERIFY_SERVICE_SID: services.twilio.verifyServiceSid,
+            TWILIO_API_URL: services.twilio.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+अपने ऐप के Twilio क्लाइंट को `https://api.twilio.com` की जगह `TWILIO_API_URL` पर पॉइंट करें। एम्युलेटर Verify को `/verify` के तहत सर्व करता है, इसलिए Verify की रिक्वेस्ट `https://verify.twilio.com` की जगह `${TWILIO_API_URL}/verify` पर भेजें।
+
+  </Tab>
+  <Tab title="Slack">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { slack } from './services/slack.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.feedback',
+  services: { slack },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            SLACK_BOT_TOKEN: 'xoxb-test',
+            SLACK_API_URL: `${services.slack.url}/api`,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+अपने ऐप के Slack क्लाइंट को `https://slack.com/api` की जगह `SLACK_API_URL` पर पॉइंट करें। कोई भी टोकन चलता है। एम्युलेटर किसी चैनल को `#` के बिना उसके नाम से, जैसे `feedback`, या उसके ID से ढूँढ लेता है।
+
+  </Tab>
+  <Tab title="AI प्रोवाइडर">
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { ai } from './services/ai.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.summaries',
+  services: { ai },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: ({ services }) => ({
+            PORT: '{port}',
+            OPENAI_API_KEY: 'test',
+            OPENAI_BASE_URL: `${services.ai.url}/v1`,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+OpenAI SDK `OPENAI_BASE_URL` और `OPENAI_API_KEY` खुद पढ़ लेता है। कोई भी API key चलती है।
+
+  </Tab>
+</Tabs>
+
+अपने कॉन्फ़िग का टाइप `test.extend` को पास करें, ताकि आपके टेस्ट में `services`
+फ़िक्स्चर टाइप्ड रहे:
+
+```ts title="tests/fixtures.ts"
+import { test as base } from 'e2e';
+import type config from '../e2e.config.ts';
+
+export const test = base.extend<{}, {}, typeof config>({});
+```
+
+## टेस्ट लिखें
+
+<Tabs follow label="सर्विस">
+  <Tab title="Resend">
+
+एक यूनीक ईमेल एड्रेस से साइन अप करें, फिर एम्युलेटर के Resend API में वेलकम ईमेल चेक करें:
+
+```ts title="tests/signup.e2e.ts"
+import { randomUUID } from 'node:crypto';
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('signing up sends a welcome email through Resend', async ({ app, screen, services }) => {
+  const address = `ada+${randomUUID()}@example.com`;
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Email' }).fill(address);
+  await screen.getByRole('button', { name: 'Sign up' }).click();
+  await expect(screen.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
+
+  const response = await fetch(`${services.resend.url}/emails`);
+  const { data } = await response.json();
+
+  expect(data.filter((email: { to: string[] }) => email.to.includes(address))).toEqual([
+    expect.objectContaining({ to: [address], subject: 'Welcome' }),
+  ]);
+});
+```
+
+  </Tab>
+  <Tab title="GitHub">
+
+एक बग रिपोर्ट करें, फिर एम्युलेटर के GitHub API में नया इश्यू चेक करें:
+
+```ts title="tests/report-bug.e2e.ts"
+import { randomUUID } from 'node:crypto';
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('reporting a bug opens a GitHub issue', async ({ app, screen, services }) => {
+  const title = `Checkout fails ${randomUUID()}`;
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Title' }).fill(title);
+  await screen.getByRole('button', { name: 'Report bug' }).click();
+  await expect(screen.getByRole('heading', { name: 'Thanks for the report' })).toBeVisible();
+
+  const response = await fetch(`${services.github.url}/repos/octocat/hello-world/issues`, {
+    headers: { authorization: `Bearer ${services.github.token}` },
+  });
+
+  const issues = await response.json();
+
+  expect(issues.map((issue: { title: string }) => issue.title)).toContain(title);
+});
+```
+
+  </Tab>
+  <Tab title="Stripe">
+
+एक यूनीक ईमेल एड्रेस से सब्सक्राइब करें, फिर एम्युलेटर के Stripe API में कस्टमर ढूँढें:
+
+```ts title="tests/subscribe.e2e.ts"
+import { randomUUID } from 'node:crypto';
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('subscribing creates a Stripe customer', async ({ app, screen, services }) => {
+  const email = `ada+${randomUUID()}@example.com`;
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Email' }).fill(email);
+  await screen.getByRole('button', { name: 'Subscribe' }).click();
+  await expect(screen.getByRole('heading', { name: 'You are subscribed' })).toBeVisible();
+
+  const response = await fetch(`${services.stripe.url}/v1/customers?email=${encodeURIComponent(email)}`, {
+    headers: { authorization: 'Bearer sk_test_123' },
+  });
+  const { data } = await response.json();
+
+  expect(data).toEqual([expect.objectContaining({ email })]);
+});
+```
+
+  </Tab>
+  <Tab title="Google">
+
+एम्युलेटर के साइन इन पेज पर सीड किए गए यूज़र के तौर पर साइन इन करें, फिर चेक करें कि ऐप उनका नाम दिखाता है:
+
+```ts title="tests/sign-in.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('signing in with Google shows the account name', async ({ app, screen }) => {
+  await app.open('/');
+  await screen.getByRole('link', { name: 'Sign in with Google' }).click();
+  await screen.getByRole('button', { name: /ada@example\.com/ }).click();
+
+  await expect(screen.getByRole('heading', { name: 'Signed in as Ada Lovelace' })).toBeVisible();
+});
+```
+
+  </Tab>
+  <Tab title="Twilio">
+
+किसी फ़ोन नंबर के लिए कोड मँगाएँ, उसे एम्युलेटर से पढ़ें, फिर ऐप में डालें:
+
+```ts title="tests/verify-phone.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('verifying a phone number checks the code Twilio sent', async ({ app, screen, services }) => {
+  const phone = '+15550002222';
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Phone number' }).fill(phone);
+  await screen.getByRole('button', { name: 'Send code' }).click();
+  await expect(screen.getByRole('textbox', { name: 'Code' })).toBeVisible();
+
+  const { url, accountSid, authToken } = services.twilio;
+  const response = await fetch(`${url}/_twilio/simulate/verification-code?To=${encodeURIComponent(phone)}`, {
+    headers: { authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}` },
+  });
+  const { code } = await response.json();
+
+  await screen.getByRole('textbox', { name: 'Code' }).fill(code);
+  await screen.getByRole('button', { name: 'Verify' }).click();
+  await expect(screen.getByRole('heading', { name: 'Phone verified' })).toBeVisible();
+});
+```
+
+  </Tab>
+  <Tab title="Slack">
+
+फ़ीडबैक भेजें, फिर एम्युलेटर के Slack API में `#feedback` के अंदर वह मैसेज चेक करें:
+
+```ts title="tests/send-feedback.e2e.ts"
+import { randomUUID } from 'node:crypto';
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('sending feedback posts it to #feedback', async ({ app, screen, services }) => {
+  const feedback = `The new search is great ${randomUUID()}`;
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Feedback' }).fill(feedback);
+  await screen.getByRole('button', { name: 'Send' }).click();
+  await expect(screen.getByRole('heading', { name: 'Thanks for your feedback' })).toBeVisible();
+
+  const slack = async (method: string, body: object = {}) => {
+    const response = await fetch(`${services.slack.url}/api/${method}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer xoxb-test', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    return response.json();
+  };
+
+  const { channels } = await slack('conversations.list');
+  const channel = channels.find((entry: { name: string }) => entry.name === 'feedback');
+  const { messages } = await slack('conversations.history', { channel: channel.id });
+
+  expect(messages.map((message: { text: string }) => message.text)).toContain(feedback);
+});
+```
+
+  </Tab>
+  <Tab title="AI प्रोवाइडर">
+
+एक आर्टिकल की समरी बनाएँ, फिर चेक करें कि पेज पर सीड किए गए नियम का जवाब दिखता है:
+
+```ts title="tests/summarize.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test("summarizing an article shows the model's reply", async ({ app, screen }) => {
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Article' }).fill('A long article about local testing.');
+  await screen.getByRole('button', { name: 'Summarize' }).click();
+
+  await expect(screen.getByText('A short summary of the article.')).toBeVisible();
+});
+```
+
+  </Tab>
+</Tabs>
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="सर्विसें" icon="server" href="/services">
+    ऐप चलने से पहले उसकी डिपेंडेंसी शुरू करें, और उन्हें टेस्ट में इस्तेमाल करें।
+  </Card>
+  <Card title="कॉन्फ़िग रेफ़रेंस" icon="code" href="/reference/config#services">
+    `services` key और `env` फ़ंक्शन।
+  </Card>
+</CardGroup>

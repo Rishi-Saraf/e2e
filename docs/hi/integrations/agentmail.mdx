@@ -1,0 +1,156 @@
+---
+title: AgentMail से ईमेल टेस्ट करें
+sidebarTitle: AgentMail
+description: हर टेस्ट को उसका अपना AgentMail इनबॉक्स दें, और आपका ऐप जो ईमेल उस पर भेजता है उन्हें पढ़ें।
+---
+
+आप अपने टेस्ट में [AgentMail SDK](https://docs.agentmail.to/quickstart) का
+इस्तेमाल करके हर टेस्ट के लिए एक इनबॉक्स बना सकते हैं, और आपका ऐप जो ईमेल उस
+पर भेजता है उन्हें पढ़ सकते हैं। आपका ऐप अपने कॉन्फ़िगर किए हुए प्रोवाइडर से
+असली ईमेल भेजता है, इसलिए आप ईमेल के कंटेंट के साथ उसकी डिलीवरी भी टेस्ट कर
+लेते हैं।
+
+इस गाइड में हम एक टेस्ट के लिए टेम्परेरी इनबॉक्स बनाते हैं और AgentMail SDK से
+ईमेल चेक करते हैं।
+
+## अपना अकाउंट कनेक्ट करें
+
+टेस्ट चलाने से पहले हमें [AgentMail कंसोल](https://console.agentmail.to) से एक
+API key चाहिए, जिसे `AGENTMAIL_API_KEY` एनवायरनमेंट वेरिएबल में सेट करना है।
+
+## इंस्टॉलेशन
+
+SDK इंस्टॉल करने के लिए चलाएँ:
+
+<CodeGroup>
+```bash npm
+npm install --save-dev agentmail
+```
+
+```bash pnpm
+pnpm add -D agentmail
+```
+
+```bash bun
+bun add -d agentmail
+```
+
+</CodeGroup>
+
+## e2e कॉन्फ़िगर करें
+
+इसके बाद हम `registerProviderKey` से API key रजिस्टर करते हैं, ताकि e2e उसे
+रिपोर्ट, ट्रेस और मॉडल इनपुट से छिपा दे:
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { registerProviderKey } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+
+registerProviderKey('agentmail', process.env.AGENTMAIL_API_KEY);
+
+export default defineConfig({
+  projectId: 'dev.example.signup',
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: { PORT: '{port}' },
+        },
+      },
+    },
+  ],
+});
+```
+
+हमारा ऐप ईमेल अभी भी अपने प्रोवाइडर से ही भेजता है। अगर वह उस प्रोवाइडर की
+key एनवायरनमेंट से पढ़ता है, तो हम `app.command` के
+[`inheritEnv`](/reference/config#command) से वह key ऐप को पास करते हैं, और उसे भी
+`registerProviderKey` से रजिस्टर करते हैं।
+
+## इनबॉक्स बनाएँ और ईमेल पढ़ें
+
+अपनी टेस्ट फ़ाइल के ऊपर हम एक `createInbox()` हेल्पर जोड़ते हैं, जो इनबॉक्स
+बनाता है और उसका क्लीनअप भी करता है।
+
+इनबॉक्स मिलने के बाद हम उसके एड्रेस से साइन अप करते हैं,
+[`toPass()`](/reference/expect#retrying-a-block) से ईमेल का इंतज़ार करते हैं,
+और उसे `messages.get()` से पढ़ते हैं:
+
+```ts title="tests/signup.e2e.ts"
+import { randomUUID } from 'node:crypto';
+import { expect, test } from 'e2e';
+import { AgentMailClient } from 'agentmail';
+
+const agentmail = new AgentMailClient();
+
+async function createInbox() {
+  const inbox = await agentmail.inboxes.create({ clientId: randomUUID() });
+
+  return {
+    ...inbox,
+    [Symbol.asyncDispose]: () => agentmail.inboxes.delete(inbox.inboxId),
+  };
+}
+
+test('signing up sends a welcome email', async ({ app, screen }) => {
+  await using inbox = await createInbox();
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Email' }).fill(inbox.email);
+  await screen.getByRole('button', { name: 'Sign up' }).click();
+
+  let id = '';
+
+  await expect(async () => {
+    const { messages } = await agentmail.inboxes.messages.list(inbox.inboxId);
+
+    expect(messages).toHaveLength(1);
+    id = messages[0]?.messageId ?? '';
+  }).toPass({ timeout: 60_000 });
+
+  const email = await agentmail.inboxes.messages.get(inbox.inboxId, id);
+
+  expect(email.subject).toMatch(/welcome/i);
+  expect(email.html).toContain('Confirm your email');
+});
+```
+
+हमने इस टेस्ट के लिए एक नया इनबॉक्स बनाया है, इसलिए उसमें सिर्फ़ वही ईमेल
+आता है जो हमारे ऐप ने भेजा है।
+
+हम `toPass()` को टेस्ट टाइमआउट से कम टाइमआउट देते हैं। अगर ईमेल कभी न आए, तो
+टेस्ट असर्शन पर फ़ेल होता है और फिर भी इनबॉक्स डिलीट कर देता है। जो टेस्ट अपने
+टाइमआउट तक पहुँच जाता है, उसे इनबॉक्स डिलीट होने का इंतज़ार किए बिना रोक दिया
+जाता है, इसलिए हो सकता है कि डिलीट पूरा न हो। `clientId` होने से जब SDK किसी फ़ेल हुई create कॉल को
+रीट्राई करता है, तो AgentMail वही इनबॉक्स लौटा देता है। इससे रीट्राई के बाद कोई
+दूसरा इनबॉक्स पीछे नहीं छूटता।
+
+## सीमाएँ
+
+- एक समय में हम कितने इनबॉक्स रख सकते हैं, इसकी एक लिमिट होती है, जो हमारे
+  प्लान पर निर्भर करती है। फ़्री प्लान पर हमें 3 इनबॉक्स मिलते हैं, और पहले से मौजूद कोई भी
+  इनबॉक्स उसी लिमिट में गिना जाता है। इनबॉक्स डिलीट करने से एक स्लॉट खाली हो
+  जाता है। हमें `workers` को खाली स्लॉट की संख्या के बराबर या उससे कम रखना
+  होगा, वरना `inboxes.create()` 403 एरर के साथ फ़ेल हो जाता है।
+- रोज़ाना और महीने की ईमेल लिमिट हमारे प्लान पर निर्भर करती हैं। हम मौजूदा
+  संख्या [AgentMail प्राइसिंग](https://www.agentmail.to/pricing) पर देख सकते
+  हैं।
+- हमारा ऐप असली ईमेल भेजता है, इसलिए हर टेस्ट हमारे ईमेल प्रोवाइडर के कोटा में
+  गिना जाता है।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="फ़िक्स्चर लिखना" href="/fixtures">
+    फ़िक्स्चर से इनबॉक्स का सेटअप कई टेस्ट में कैसे शेयर करें।
+  </Card>
+  <Card title="ब्लॉक रीट्राई करना" href="/reference/expect#retrying-a-block">
+    `toPass()` असर्शन को पास होने या टेस्ट के टाइमआउट होने तक कैसे रीट्राई करता है।
+  </Card>
+</CardGroup>
