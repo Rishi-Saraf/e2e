@@ -1,12 +1,12 @@
 /**
  * One page target of the app: a window's or a view's web contents, its
  * DevTools session, the isolated world the engine's page-side code runs in,
- * and its keyboard and mouse.
+ * and its keyboard, mouse, and touchscreen.
  */
 
 import type { Deadline } from '@e2e-dev/core/engine';
 import type { Session } from './cdp/connection.ts';
-import { HeldInput, Keyboard, Mouse, type InputTarget } from './cdp/input.ts';
+import { HeldInput, Keyboard, Mouse, Touchscreen, type InputTarget } from './cdp/input.ts';
 import { callForPlainData } from './evaluate.ts';
 
 /** How long past its operation's end a gesture may still hold the page's input, to release what it pressed. */
@@ -31,6 +31,7 @@ export function thrown(details: { readonly text: string; readonly exception?: { 
 export class PageTarget implements InputTarget {
   readonly keyboard: Keyboard;
   readonly mouse: Mouse;
+  readonly touchscreen: Touchscreen;
   readonly held: HeldInput;
   private address: string;
   private closed = false;
@@ -57,6 +58,7 @@ export class PageTarget implements InputTarget {
     this.held = held;
     this.keyboard = new Keyboard(this, held);
     this.mouse = new Mouse(this, this.keyboard, held);
+    this.touchscreen = new Touchscreen(this, this.keyboard);
   }
 
   url(): string {

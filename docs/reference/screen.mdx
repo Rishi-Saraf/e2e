@@ -1048,9 +1048,10 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-With touchscreen emulation on ([`web()`](/reference/web#touchscreen), Chromium
-only), `tap` sends touch input and `click` sends a mouse click. Otherwise both send a mouse
-click in a browser and a tap on a device. The options are [`TapOptions`](#types):
+With touchscreen emulation on ([`web()`](/reference/web#touchscreen) on
+Chromium, or [`electron()`](/reference/electron#touchscreen)), `tap` sends
+touch input and `click` sends a mouse click. Otherwise both send a mouse click
+in a browser and a tap on a device. The options are [`TapOptions`](#types):
 
 - `count`: how many taps in a row, a positive safe integer, default 1. In a
   browser the clicks arrive as one multi-click, so a triple click selects a

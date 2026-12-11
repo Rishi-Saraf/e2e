@@ -376,6 +376,7 @@ export class ElectronSurface {
       windows: this.windowList,
       projectRoot: this.setup.projectRoot,
       screen: operation.screenId,
+      touchscreen: this.options.touchscreen,
     };
   }
 

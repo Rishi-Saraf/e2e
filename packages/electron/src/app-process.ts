@@ -9,9 +9,9 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
 import { Deadline, EngineError, OperationQueue, raceAbort, TestError, type EngineCall, type EngineEvent, type LogLocation } from '@e2e-dev/core/engine';
-import { holdNewWindows, startWithReaderScripts } from './devtools.ts';
+import { emulateTouch, followOtherRenderers, holdNewWindows, startWithReaderScripts } from './devtools.ts';
 import { answerWithin, Budget } from './budget.ts';
-import type { Connection, Session } from './cdp/connection.ts';
+import type { Connection } from './cdp/connection.ts';
 import { HeldInput } from './cdp/input.ts';
 import { consoleText, exceptionEvent, levelOf, locationOf } from './console-text.ts';
 import type { DialogRouter } from './dialogs.ts';
@@ -321,7 +321,16 @@ export class AppProcess {
    */
   private start(setup: LaunchSetup): { readonly app: RunningApp; readonly launched: () => void } {
     const { appPath, launchArguments } = setup.app;
-    const args = [`--user-data-dir=${setup.userDataDir}`, ...(appPath === undefined ? [] : [path.resolve(setup.projectRoot, appPath)]), ...(launchArguments ?? []), ...(setup.extra?.args ?? [])];
+    const args = [
+      `--user-data-dir=${setup.userDataDir}`,
+      // The app makes its first window in its ready handler, before the browser reads the engine's first command: that
+      // window is never held, and its first document can start before it emulates a touchscreen. Every renderer reads
+      // this switch as it starts, so every document has touch events from its first script.
+      ...(this.options.touchscreen ? ['--touch-events=enabled'] : []),
+      ...(appPath === undefined ? [] : [path.resolve(setup.projectRoot, appPath)]),
+      ...(launchArguments ?? []),
+      ...(setup.extra?.args ?? []),
+    ];
     const process = new ElectronProcess({ executable: setup.executable, args, cwd: path.resolve(setup.projectRoot, setup.extra?.cwd ?? this.options.cwd ?? '.'), env: launchEnv(setup.env, [this.options.env, setup.extra?.env ?? {}]) });
     let withoutMain: () => void = () => undefined;
     const none = new Promise<undefined>((resolve) => {
@@ -527,7 +536,17 @@ export class AppProcess {
       page.navigatedWithinDocument();
       navigatedTo(url);
     });
-    followOtherRenderers(page, session, browser);
+    const { touchscreen } = this.options;
+    followOtherRenderers(page, session, browser, touchscreen, (cause) => {
+      log(page, { type: 'system', level: 'error', text: `a frame of another site does not emulate a touchscreen: ${cause instanceof Error ? cause.message : String(cause)}` });
+    });
+    // Sent before the window is let go, so the first document of a window the engine held already reads as one on a touchscreen.
+    // A window that fails to emulate one is still the app's: it is registered, and the failure reported, as a frame's is.
+    const touch = touchscreen
+      ? emulateTouch(session).catch((cause: unknown) => {
+          if (!closedWindow(cause)) log(page, { type: 'system', level: 'error', text: `a window does not emulate a touchscreen: ${cause instanceof Error ? cause.message : String(cause)}` });
+        })
+      : undefined;
     // The window was held for the scripts (`watch`).
     startWithReaderScripts(session);
     const enabled = session.send('Page.enable');
@@ -542,7 +561,7 @@ export class AppProcess {
     ]) {
       start.catch(() => undefined);
     }
-    await enabled;
+    await Promise.all([enabled, touch]);
   }
 
   /** The running app's main process, or why a function cannot run there. */
@@ -973,22 +992,3 @@ const INHERITED_ENV: ReadonlySet<string> = new Set([
   // What Windows processes read to find the system and the user's profile.
   'SYSTEMROOT', 'SYSTEMDRIVE', 'WINDIR', 'COMSPEC', 'PATHEXT', 'USERPROFILE', 'USERNAME', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)',
 ]);
-
-
-/**
- * Counts the navigations of the page's frames that run in renderers of their
- * own (a frame of another site), which the page's session never reports: each
- * such frame is attached on a session of its own as it appears, and so are
- * the frames of other sites inside it.
- */
-function followOtherRenderers(page: PageTarget, parent: Session, browser: Connection): void {
-  parent.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
-    if (targetInfo.type !== 'iframe') return;
-    const frame = browser.session(sessionId);
-    frame.on('Page.frameNavigated', () => page.navigatedInChildFrame());
-    frame.on('Page.navigatedWithinDocument', () => page.navigatedInChildFrame());
-    followOtherRenderers(page, frame, browser);
-    frame.send('Page.enable').catch(() => undefined);
-  });
-  parent.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: 'iframe' }] }).catch(() => undefined);
-}

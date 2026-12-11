@@ -63,6 +63,7 @@ electron({ executablePath: 'dist/mac/MyApp.app/Contents/MacOS/MyApp', env: { APP
 | [`cwd`](#cwd) | `string` | the project root |
 | [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
 | [`settle`](#settle) | `number \| false` | `100` |
+| [`touchscreen`](#touchscreen) | `boolean` | `false` |
 
 Every optional value also accepts `undefined`, so an unset `process.env`
 value needs no conditional spread. Parse a set one for `settle` first: a
@@ -76,6 +77,7 @@ string there is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `cwd` is not a non-empty string, or, when the worker starts, names a path that is not a directory. |
 | `INVALID_CONFIG` | `testIdAttribute` is not an attribute name such as `data-testid`. |
 | `INVALID_CONFIG` | `settle` is not a non-negative whole number of milliseconds or `false`. |
+| `INVALID_CONFIG` | `touchscreen` is not `true` or `false`. |
 
 #### `executablePath`
 
@@ -161,6 +163,56 @@ electron({ settle: 250 }); // default: 100
 How long the engine waits, in milliseconds, after an action the agent took
 before the agent observes again. `false` skips the wait. A test's own steps
 never wait: `expect` polls their outcome.
+
+#### `touchscreen`
+
+```ts
+readonly touchscreen?: boolean | undefined;
+```
+
+```ts
+electron({ touchscreen: true }); // default: false
+```
+
+Emulates a touchscreen in every window the app opens, for testing touch
+handlers. Every document has touch events (`'ontouchstart' in window`) from
+its first script, the first window's too. On Electron 45 and newer, pages
+also read `navigator.maxTouchPoints` as `1`.
+
+- `tap()` (any `count` or `position`), `doubleTap()`, `check()`, `uncheck()`,
+  `longPress()`, `dragTo()`, `swipe()`, `screen.tapAt()`,
+  `screen.doubleTapAt()`, `screen.swipe()`, the tap on a button that opens
+  a file chooser in `setInputFiles()`, and the agent's taps and swipes send
+  touch input.
+- `click()` (any `count` or `position`), `dblclick()`, `hover()`,
+  `secondaryTap()`, and [`screen.mouse`](#mouse) stay mouse input, so one
+  test can use both.
+- Every touch reports the keys the test holds with `screen.keyboard.down()`,
+  as a device does, and a tap's `modifiers` add to them. A tap presses only
+  the modifiers the test doesn't hold already, and releases only those.
+- Touch input on an element waits until the element stops moving, its box
+  the same in two animation frames in a row, as an animated drawer or
+  carousel settles. For a checkbox or radio with no box of its own, that is
+  the label that draws it. A `tap()` with a `position`, the taps and swipes
+  at a point, and mouse input don't wait for that.
+- A touch that closes its own window (a button that closes it on
+  `touchstart`, or on a tap's modifier) succeeds once the app confirms it
+  isn't quitting. One whose app quits or whose DevTools connection drops
+  once the finger or a modifier is down fails with `ACTION_FAILED`, and the
+  runner doesn't repeat it. In an app whose main process opened no
+  inspector, it fails with `ACTION_FAILED`. A touch `check()` or
+  `uncheck()` also needs the page to report the box changing, as with the
+  mouse.
+- Swipe lengths account for the page's zoom: at 75%, a swipe needs a third
+  more CSS pixels to read as a pan.
+- A touch `dragTo()` doesn't start HTML drag and drop
+  (`draggable="true"`). Drag with `screen.mouse` for that.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | A value that is not `true` or `false`. |
+| `ACTION_FAILED` | A touch swipe is too short to read as a pan, or another element covers where the swipe starts, even with the element scrolled to the window's centre. |
+| `ACTION_FAILED` | A touch `dragTo()` whose target is off screen or covered once the source is in view. A finger holding the source can't scroll, so the target is never scrolled to. |
 
 #### The app under test
 

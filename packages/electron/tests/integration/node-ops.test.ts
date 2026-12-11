@@ -288,11 +288,11 @@ describe('nodeOp', () => {
   it('points a checkbox with no box at the label that draws it, and takes a click inside that label', async () => {
     await window.setContent(`<label id="label" style="display:block;margin:40px"><input id="drawn" type="checkbox" style="position:absolute;width:0;height:0;margin:0;border:0;padding:0"> <span id="words">Drawn</span> <a id="link" href="#">terms</a></label><input id="plain" type="checkbox"><button id="other">Other</button>`);
     const drawn = await element('#drawn');
-    const point = await run(drawn, 'labelPoint');
+    const point = await run(drawn, 'labelPoint', true);
     const label = await window.box('#label');
     expect(point).toEqual({ x: Math.round(label.x + label.width / 2), y: Math.round(label.y + label.height / 2) });
-    expect(await run(await element('#plain'), 'labelPoint')).toBeNull();
-    expect(await run(await element('#other'), 'labelPoint')).toBeNull();
+    expect(await run(await element('#plain'), 'labelPoint', true)).toBeNull();
+    expect(await run(await element('#other'), 'labelPoint', true)).toBeNull();
     const centre = async (selector: string): Promise<[number, number]> => {
       const box = await window.box(selector);
       return [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];

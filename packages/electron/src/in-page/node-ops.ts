@@ -26,13 +26,20 @@ export interface NodeOps {
   checkEnabled(enabled: boolean): Readiness;
   /** Whether a click at the viewport point lands on the element, a node inside it, or a label for it. */
   hitTest(x: number, y: number): Readiness;
+  /**
+   * Whether the box a pointer reaches the element through is the same in
+   * two animation frames in a row, as Playwright's `stable` check reads it:
+   * not while it slides or resizes. That box is the element's, or for a
+   * checkbox or radio with no box, the label of its own that draws it.
+   */
+  checkStable(): Promise<Readiness>;
   scrollIntoView(): void;
   /**
    * For a checkbox or radio with no box that a label of its own draws: the
-   * viewport point at that label's centre, scrolled into view, which a click
-   * reaches the control through. Null for any other node.
+   * viewport point at that label's centre, scrolled into view when `scroll`
+   * asks, which a click reaches the control through. Null for any other node.
    */
-  labelPoint(): { readonly x: number; readonly y: number } | null;
+  labelPoint(scroll: boolean): { readonly x: number; readonly y: number } | null;
   /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `none` when it cannot take focus and focus stayed where it was. */
   focus(): 'held' | 'moved' | 'none';
   blur(): void;
@@ -91,6 +98,8 @@ export interface NodeOps {
   takesText(): boolean;
   /** How much of the element's box is inside the window, past what its scrolling ancestors clip. */
   viewportIntersection(): { readonly intersects: boolean; readonly ratio: number };
+  /** The part of the element's box its overflow-clipping ancestors and the window leave in view, in viewport CSS pixels; null when none of it is. */
+  visibleBox(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
 }
 
 /** Runs one of `NodeOps` on `node`. */
@@ -118,6 +127,25 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const live = (): Element => {
     if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
     return owner;
+  };
+  /** The box an element is drawn in: its own, or for one that lays out no box of its own (`display: contents`), the box around what it holds. */
+  const drawnBox = (element: Element): DOMRect => {
+    if (getComputedStyle(element).display !== 'contents') return element.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getBoundingClientRect();
+  };
+  /** The visible label of its own that draws a checkbox or radio with no box; null for any other element. */
+  const drawingLabel = (element: Element): HTMLLabelElement | null => {
+    if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
+    const own = element.getBoundingClientRect();
+    if (own.width > 0 && own.height > 0) return null;
+    for (const label of element.labels ?? []) {
+      if (!label.checkVisibility({ visibilityProperty: true })) continue;
+      const box = label.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) return label;
+    }
+    return null;
   };
   /**
    * The element a field action works on: the node, or, for a node inside a
@@ -223,8 +251,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     return { index };
   };
   /**
-   * The element's box, and the area of the part of it its overflow-clipping
-   * ancestors and the viewport leave in view, as the page renders them. An ancestor
+   * The element's box, or `box` when given, the part of it its
+   * overflow-clipping ancestors and the viewport leave in view, and the
+   * area of that part, as the page renders them. An ancestor
    * clips the box only when it contains it: any ancestor for a box in the
    * flow, a positioned one for an absolute box, and for a fixed box only one
    * a transform, a filter, or containment makes its containing block. Paint
@@ -242,8 +271,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    * turns, or mirrors clips at its padding box as drawn. One a 3D transform
    * draws clips at the box around it as drawn.
    */
-  const inView = (target: Element): { readonly box: DOMRect; readonly area: number } => {
-    const box = target.getBoundingClientRect();
+  const inView = (
+    target: Element,
+    box = target.getBoundingClientRect(),
+  ): { readonly box: DOMRect; readonly shown: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null; readonly area: number } => {
     let { left, top, right, bottom } = box;
     // FIXME: a browser can compute two edges that meet through different 32-bit float math (Firefox does for SVG),
     // so they differ by a step of a 32-bit float, as an svg's clip edge at 100.0000076 does from the edge at 100 of the
@@ -534,7 +565,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const around = (right - left) * (bottom - top);
     // The polygon's area within the float steps of its box's is its box's: cut and drawn back, a box no strip cuts
     // comes back a hair smaller.
-    return { box, area: !wide || !tall ? 0 : polygon === null || same(polygon, around) ? around : polygon };
+    return {
+      box,
+      shown: wide && tall ? { x: left, y: top, width: right - left, height: bottom - top } : null,
+      area: !wide || !tall ? 0 : polygon === null || same(polygon, around) ? around : polygon,
+    };
   };
   const fire = (target: Element): void => {
     target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -568,18 +603,25 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (label !== null && label.control === element && !label.contains(hit.closest(INTERACTIVE))) return { ok: true };
       return { ok: false, reason: `another element (${hit.tagName.toLowerCase()}${hit.id === '' ? '' : `#${hit.id}`}) would receive the click` };
     },
-    labelPoint() {
-      const element = live();
-      if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
-      const own = element.getBoundingClientRect();
-      if (own.width > 0 && own.height > 0) return null;
-      for (const label of element.labels ?? []) {
-        if (!label.checkVisibility({ visibilityProperty: true })) continue;
-        label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const box = label.getBoundingClientRect();
-        if (box.width > 0 && box.height > 0) return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
-      }
-      return null;
+    async checkStable() {
+      const target = live();
+      const element = drawingLabel(target) ?? target;
+      const box = (): string => {
+        const { x, y, width, height } = drawnBox(element);
+        return `${x} ${y} ${width} ${height}`;
+      };
+      // A hidden document renders no frames: its animations still advance, so a frame's time stands in for one.
+      const frame = (): Promise<string> =>
+        new Promise((resolve) => (document.visibilityState === 'hidden' ? setTimeout(() => resolve(box()), 16) : requestAnimationFrame(() => resolve(box()))));
+      const before = await frame();
+      return (await frame()) === before ? { ok: true } : { ok: false, reason: 'it is not stable (it is still moving)' };
+    },
+    labelPoint(scroll) {
+      const label = drawingLabel(live());
+      if (label === null) return null;
+      if (scroll) label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const box = label.getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
     },
     scrollIntoView() {
       live().scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -791,6 +833,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (box.width <= 0 || box.height <= 0) return { intersects: false, ratio: 0 };
       const ratio = Math.min(1, area / (box.width * box.height));
       return { intersects: area > 0, ratio };
+    },
+    visibleBox() {
+      const element = live();
+      return inView(element, drawnBox(element)).shown;
     },
     takesText() {
       const active = live();
