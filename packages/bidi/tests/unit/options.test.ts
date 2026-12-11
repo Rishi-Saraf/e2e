@@ -4,25 +4,31 @@ import { resolveOptions, type BidiOptions } from '../../src/options.ts';
 
 describe('resolveOptions', () => {
   it('applies the defaults', () => {
-    expect(resolveOptions({})).toEqual({ browser: 'chromium', args: [], viewport: { width: 1280, height: 720 }, testIdAttribute: 'data-testid', settleMs: 100 });
+    expect(resolveOptions({})).toEqual({ browser: 'chromium', args: [], viewport: { width: 1280, height: 720 }, testIdAttribute: 'data-testid', settleMs: 100, touchscreen: false });
   });
 
   it('keeps given values, and reads settle: false as no wait', () => {
-    expect(resolveOptions({ browser: 'firefox', executablePath: '/opt/firefox', args: ['--lang=pl'], viewport: { width: 800, height: 600 }, settle: false, testIdAttribute: 'data-test' })).toEqual({
+    expect(resolveOptions({ browser: 'firefox', executablePath: '/opt/firefox', args: ['--lang=pl'], viewport: { width: 800, height: 600 }, settle: false, testIdAttribute: 'data-test', touchscreen: false })).toEqual({
       browser: 'firefox',
       executablePath: '/opt/firefox',
       args: ['--lang=pl'],
       viewport: { width: 800, height: 600 },
       testIdAttribute: 'data-test',
       settleMs: 0,
+      touchscreen: false,
     });
   });
 
-  it('accepts undefined for every option, as read from the environment', () => {
-    expect(resolveOptions({ browser: undefined, executablePath: undefined, args: undefined, viewport: undefined, testIdAttribute: undefined, settle: undefined })).toEqual(resolveOptions({}));
+  it('refuses touchscreen: true on Firefox, which cannot emulate a touchscreen over WebDriver BiDi, and accepts it on Chromium', () => {
+    expect(() => resolveOptions({ browser: 'firefox', touchscreen: true })).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining("Use browser: 'chromium'") }));
+    expect(resolveOptions({ touchscreen: true })).toMatchObject({ browser: 'chromium', touchscreen: true });
   });
 
-  it.each(['browser', 'executablePath', 'args', 'viewport', 'testIdAttribute', 'settle'])('refuses %s: null rather than taking the default', (key) => {
+  it('accepts undefined for every option, as read from the environment', () => {
+    expect(resolveOptions({ browser: undefined, executablePath: undefined, args: undefined, viewport: undefined, testIdAttribute: undefined, settle: undefined, touchscreen: undefined })).toEqual(resolveOptions({}));
+  });
+
+  it.each(['browser', 'executablePath', 'args', 'viewport', 'testIdAttribute', 'settle', 'touchscreen'])('refuses %s: null rather than taking the default', (key) => {
     expect(() => resolveOptions({ [key]: null } as unknown as BidiOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
@@ -54,6 +60,7 @@ describe('resolveOptions', () => {
     [{ viewport: { width: 0, height: 10 } }, /viewport/],
     [{ testIdAttribute: 'data test' }, /attribute name/],
     [{ settle: -1 }, /settle/],
+    [{ touchscreen: 'yes' }, /touchscreen/],
     [{ unknownOption: true }, /unknownOption/],
   ])('refuses %j', (options, message) => {
     expect(() => resolveOptions(options as unknown as BidiOptions)).toThrow(message);

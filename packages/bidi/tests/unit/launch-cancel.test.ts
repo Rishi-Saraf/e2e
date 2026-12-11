@@ -27,7 +27,7 @@ describe.skipIf(process.platform === 'win32')('a launch whose signal has already
       const controller = new AbortController();
       controller.abort();
       await expect(
-        launchBrowser({ browser: 'firefox', executable, headed: false, args: [], env: { PATH: process.env.PATH }, timeoutMs: 10_000, signal: controller.signal }),
+        launchBrowser({ browser: 'firefox', executable, headed: false, touchscreen: false, args: [], env: { PATH: process.env.PATH }, timeoutMs: 10_000, signal: controller.signal }),
       ).rejects.toMatchObject({ code: 'CANCELLED' });
       const child = vi.mocked(childProcess.spawn).mock.results.at(-1)?.value as ChildProcess;
       if (child.exitCode === null && child.signalCode === null) await new Promise((resolve) => child.once('exit', resolve));

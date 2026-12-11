@@ -7,10 +7,30 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+/** The Chromium features an automated run launches with disabled. */
+const DISABLED_FEATURES = [
+  'AvoidUnnecessaryBeforeUnloadCheckSync',
+  'DestroyProfileOnBrowserClose',
+  'DialMediaRouteProvider',
+  'GlobalMediaControls',
+  'HttpsUpgrades',
+  'LensOverlay',
+  'MediaRouter',
+  'PaintHolding',
+  'ThirdPartyStoragePartitioning',
+  'BlockOriginHeaderModificationOnRedirect',
+  'AvoidCorsURLLoaderRestartOnRedirect',
+  'Translate',
+  'AutoDeElevate',
+  'OptimizationHints',
+  'NetworkTimeServiceQuerying',
+  'AimEnabled',
+];
+
 /**
- * The Chromium switches and disabled features an automated run launches
- * with: no background throttling, no first-run UI, nothing the browser
- * fetches or shows on its own.
+ * The Chromium switches an automated run launches with, beside the
+ * disabled features above: no background throttling, no first-run UI,
+ * nothing the browser fetches or shows on its own.
  */
 const CHROMIUM_ARGS = [
   '--disable-field-trial-config',
@@ -40,24 +60,6 @@ const CHROMIUM_ARGS = [
   '--no-service-autorun',
   '--disable-search-engine-choice-screen',
   '--disable-infobars',
-  `--disable-features=${[
-    'AvoidUnnecessaryBeforeUnloadCheckSync',
-    'DestroyProfileOnBrowserClose',
-    'DialMediaRouteProvider',
-    'GlobalMediaControls',
-    'HttpsUpgrades',
-    'LensOverlay',
-    'MediaRouter',
-    'PaintHolding',
-    'ThirdPartyStoragePartitioning',
-    'BlockOriginHeaderModificationOnRedirect',
-    'AvoidCorsURLLoaderRestartOnRedirect',
-    'Translate',
-    'AutoDeElevate',
-    'OptimizationHints',
-    'NetworkTimeServiceQuerying',
-    'AimEnabled',
-  ].join(',')}`,
   '--enable-features=CDPScreenshotNewSurface',
   '--enable-unsafe-swiftshader',
   // As @e2e-dev/web defaults it: the sandbox stays on, except on Linux, where containers and CI runners often cannot start it.
@@ -169,10 +171,20 @@ const FIREFOX_PREFS: Readonly<Record<string, string | number | boolean>> = {
   'browser.sessionhistory.max_total_viewers': 0,
 };
 
-/** The arguments Chromium launches with on `profile`: the switches above, and its DevTools endpoint on a free port. */
-export function chromiumArgs(profile: string, headed: boolean, extra: readonly string[]): string[] {
+/**
+ * The arguments Chromium launches with on `profile`: the switches and
+ * disabled features above, and its DevTools endpoint on a free port. With
+ * `touchscreen`, scroll resampling is disabled too.
+ */
+export function chromiumArgs(profile: string, headed: boolean, touchscreen: boolean, extra: readonly string[]): string[] {
+  // FIXME: A scrolling finger's moves are each answered before the next goes out (chromium-bidi awaits every touch move),
+  // so each lands in its own frame, and this feature predicts where the finger goes next. The prediction is never
+  // taken back when the finger stops: a touch swipe scrolled half a move further than a wheel swipe of the same size.
+  // Only touch input is resampled, so a run with no touchscreen keeps the browser's default.
+  const features = touchscreen ? [...DISABLED_FEATURES, 'ResamplingScrollEvents'] : DISABLED_FEATURES;
   return [
     ...CHROMIUM_ARGS,
+    `--disable-features=${features.join(',')}`,
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
     ...(headed ? [] : ['--headless', '--hide-scrollbars', '--mute-audio', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']),

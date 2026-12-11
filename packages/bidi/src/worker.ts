@@ -113,7 +113,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
         ? path.resolve(start.projectRoot, options.executablePath)
         : (installedExecutable(options.browser, start.headed, process.env) ?? (await ensureBrowser(options.browser, start.headed, { env: process.env, log: (message) => start.onEvent({ type: 'notice', message }), signal: start.signal })));
     const launch = (signal: AbortSignal): Promise<LaunchedBrowser> =>
-      launchBrowser({ browser: options.browser, executable, headed: start.headed, args: options.args, env: process.env, timeoutMs: LAUNCH_TIMEOUT_MS, signal });
+      launchBrowser({ browser: options.browser, executable, headed: start.headed, touchscreen: options.touchscreen, args: options.args, env: process.env, timeoutMs: LAUNCH_TIMEOUT_MS, signal });
     const worker = new BidiWorker(options, start.app, start.projectRoot, start.headed, launch);
     const browser = await worker.run(launch, start.signal);
     if (options.executablePath === undefined && !browser.version.startsWith(pinnedVersion(options.browser).split('.')[0]!)) {

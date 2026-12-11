@@ -37,6 +37,21 @@ export interface BidiOptions {
    * own steps never wait: `expect` polls their outcome. Default 100.
    */
   readonly settle?: number | false | undefined;
+  /**
+   * Emulates a touchscreen in every attempt's tabs. Default `false`.
+   *
+   * The page reports touch support (`navigator.maxTouchPoints`, touch
+   * events, `(pointer: coarse)`), and touch operations (`tap()`,
+   * `doubleTap()`, `longPress()`, `check()`, `uncheck()`, `dragTo()`,
+   * `swipe()`, `screen.tapAt()`, `screen.doubleTapAt()`, and file-chooser
+   * taps) send touch input. `click()`, `dblclick()`, `hover()`,
+   * `secondaryTap()`, and `screen.mouse` stay mouse input.
+   *
+   * Chromium only: with `browser: 'firefox'` the config fails to load with
+   * `UNSUPPORTED_CAPABILITY`, since Firefox cannot emulate a touchscreen over
+   * WebDriver BiDi.
+   */
+  readonly touchscreen?: boolean | undefined;
 }
 
 const OPTION_KEYS = Object.keys({
@@ -46,6 +61,7 @@ const OPTION_KEYS = Object.keys({
   viewport: true,
   testIdAttribute: true,
   settle: true,
+  touchscreen: true,
 } satisfies Record<keyof BidiOptions, true>);
 
 /** The options with defaults applied. */
@@ -56,6 +72,7 @@ export interface ResolvedBidiOptions {
   readonly viewport: ViewportSize;
   readonly testIdAttribute: string;
   readonly settleMs: number;
+  readonly touchscreen: boolean;
 }
 
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1280, height: 720 };
@@ -106,6 +123,11 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
   if (typeof testIdAttribute !== 'string' || !/^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(testIdAttribute)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ testIdAttribute }) takes an attribute name, such as "data-testid"');
   const settle = options.settle === undefined ? DEFAULT_SETTLE_MS : options.settle;
   if (settle !== false && (typeof settle !== 'number' || !Number.isFinite(settle) || settle < 0)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ settle }) takes milliseconds, or false');
+  const touchscreen = options.touchscreen === undefined ? false : options.touchscreen;
+  if (typeof touchscreen !== 'boolean') throw new ConfigurationError('INVALID_CONFIG', 'bidi({ touchscreen }) takes true or false');
+  if (touchscreen && browser === 'firefox') {
+    throw new ConfigurationError('UNSUPPORTED_CAPABILITY', "bidi({ touchscreen: true }) needs Chromium: Firefox cannot emulate a touchscreen over WebDriver BiDi. Use browser: 'chromium'");
+  }
   return {
     browser,
     ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
@@ -113,6 +135,7 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
     viewport: { width: viewport.width, height: viewport.height },
     testIdAttribute,
     settleMs: settle === false ? 0 : settle,
+    touchscreen,
   };
 }
 

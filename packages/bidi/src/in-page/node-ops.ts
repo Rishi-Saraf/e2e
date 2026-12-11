@@ -91,6 +91,8 @@ export interface NodeOps {
   viewportIntersection(): { readonly intersects: boolean; readonly ratio: number };
   /** The element's first box with an area, in its document's viewport; null when it lays out none. */
   box(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
+  /** The part of the element's box its overflow-clipping ancestors and the viewport leave in view, in viewport CSS pixels; null when none of it is. */
+  visibleBox(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
   /**
    * The box a pointer action aims at: the element's `box`, else, for a
    * checkbox or radio with no box that a label of its own draws, the
@@ -120,8 +122,8 @@ export interface NodeOps {
   scrollBy(dx: number, dy: number): { readonly moved: boolean };
   /** Scrolls the element's container to an edge, as far as it goes; whether it is there now. */
   scrollToEdge(edge: 'top' | 'bottom' | 'left' | 'right'): { readonly atEdge: boolean };
-  /** Checks enabled/visible, scrolls into view, waits for a stable box, re-checks enabled, clips to the document viewport, and hit-tests in one call. */
-  probeActionable(enabled: boolean, center: boolean): Promise<ActionableProbe>;
+  /** Checks enabled/visible, scrolls into view (to the centre with `center`, not at all without `scroll`), waits for a stable box, re-checks enabled, clips to the document viewport, and hit-tests in one call. */
+  probeActionable(enabled: boolean, center: boolean, scroll?: boolean): Promise<ActionableProbe>;
   /** Runs `setValue`, else `selectContents` + `insertText`, in one call. */
   fillValue(value: string): FillOutcome;
   /** Reads checked state and native-radio refusal for `check`/`uncheck` in one call. */
@@ -371,8 +373,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     return host;
   };
   /**
-   * The element's box, and the area of the part of it its overflow-clipping
-   * ancestors and the viewport leave in view, as the page renders them. An ancestor
+   * The element's box, the part of it its overflow-clipping ancestors and
+   * the viewport leave in view, and the area of that part, as the page
+   * renders them. An ancestor
    * clips the box only when it contains it: any ancestor for a box in the
    * flow, a positioned one for an absolute box, and for a fixed box only one
    * a transform, a filter, or containment makes its containing block. Paint
@@ -389,7 +392,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    * turns, or mirrors clips at its padding box as drawn. One a 3D transform
    * draws clips at the box around it as drawn.
    */
-  const inView = (target: Element): { readonly box: DOMRect; readonly area: number } => {
+  const inView = (target: Element): { readonly box: DOMRect; readonly shown: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null; readonly area: number } => {
     const box = target.getBoundingClientRect();
     let { left, top, right, bottom } = box;
     // FIXME: a browser can compute two edges that meet through different 32-bit float math (Firefox does for SVG),
@@ -657,7 +660,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const around = (right - left) * (bottom - top);
     // The polygon's area within the float steps of its box's is its box's: cut and drawn back, a box no strip cuts
     // comes back a hair smaller.
-    return { box, area: !wide || !tall ? 0 : polygon === null || same(polygon, around) ? around : polygon };
+    return {
+      box,
+      shown: wide && tall ? { x: left, y: top, width: right - left, height: bottom - top } : null,
+      area: !wide || !tall ? 0 : polygon === null || same(polygon, around) ? around : polygon,
+    };
   };
   const fire = (target: Element): void => {
     target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -943,6 +950,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     viewportIntersection() {
       return intersection(live());
     },
+    visibleBox() {
+      return inView(live()).shown;
+    },
     box() {
       const element = live();
       for (const rect of Array.from(element.getClientRects())) {
@@ -1097,11 +1107,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (active === active.ownerDocument.body || active === active.ownerDocument.documentElement) return false;
       return !(active instanceof HTMLSelectElement || active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement || active instanceof SVGAElement);
     },
-    async probeActionable(enabled, center) {
+    async probeActionable(enabled, center, scroll = true) {
       const ready = ops.checkEnabled(enabled);
       if (!ready.ok) return { ok: false, reason: ready.reason };
-      if (center) ops.scrollIntoView();
-      else ops.scrollIntoViewIfNeeded(true);
+      if (scroll && center) ops.scrollIntoView();
+      else if (scroll) ops.scrollIntoViewIfNeeded(true);
       const { box, moving } = await ops.stableBox();
       if (box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
       if (moving) return { ok: false, reason: 'it is still moving' };

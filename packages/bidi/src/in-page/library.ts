@@ -392,10 +392,15 @@ export function createPageLibrary(deps: PageLibraryDeps) {
       const active = activeUnder(document, closedRoots);
       return active !== null && (active.localName === 'iframe' || active.localName === 'frame') ? (active as HTMLIFrameElement).contentWindow : null;
     },
-    frameBox(selector: string, x?: number, y?: number): { readonly x: number; readonly y: number; readonly scaleX: number; readonly scaleY: number; readonly exact: boolean; readonly hit: boolean } | null {
+    frameBox(
+      selector: string,
+      x?: number,
+      y?: number,
+      withVisible?: boolean,
+    ): { readonly x: number; readonly y: number; readonly scaleX: number; readonly scaleY: number; readonly exact: boolean; readonly hit: boolean; readonly visible: ReturnType<NodeOps['visibleBox']> } | null {
       const frame = frameAt(selector);
       if (frame === null) return null;
-      const mapped = drawnFrame(frame);
+      const mapped = { ...drawnFrame(frame), visible: withVisible === true ? nodeOp(frame, 'visibleBox', []) : null };
       if (typeof x !== 'number' || typeof y !== 'number') return { ...mapped, hit: true };
       if (!frame.checkVisibility({ visibilityProperty: true })) return { ...mapped, hit: false };
       const atX = mapped.x + x * mapped.scaleX;
@@ -409,6 +414,21 @@ export function createPageLibrary(deps: PageLibraryDeps) {
         at = inner;
       }
       return { ...mapped, hit: at === frame };
+    },
+    drawn(id: string, vertical: boolean): ReturnType<typeof drawnFrame> {
+      const node = element(id);
+      // A swipe moves the content of the box that scrolls, so that box's transform and its ancestors' decide which way
+      // it moves on screen. A transform on the node, or on a box between it and that box, turns only what it draws.
+      let at: Element | null = node instanceof Element ? node : node.parentElement;
+      while (at !== null) {
+        const overflow = getComputedStyle(at)[vertical ? 'overflowY' : 'overflowX'];
+        const room = vertical ? at.scrollHeight > at.clientHeight : at.scrollWidth > at.clientWidth;
+        if (room && (overflow === 'auto' || overflow === 'scroll')) break;
+        // Up the tree as drawn, as `drawnFrame` walks it: a slotted node is drawn inside its slot's box, a scroller's too.
+        const parent: Node | null = at.parentNode;
+        at = at.assignedSlot ?? closedSlot(at) ?? (parent instanceof ShadowRoot ? parent.host : at.parentElement);
+      }
+      return drawnFrame(at ?? document.documentElement);
     },
     farBorders(ids: readonly string[]): Readonly<Record<string, { readonly right: number; readonly bottom: number }>> {
       const far: Record<string, { readonly right: number; readonly bottom: number }> = {};

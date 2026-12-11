@@ -45,7 +45,7 @@ export function bidiIntake(browser: BrowserName, executable?: () => Promise<stri
     name: `bidi-${browser}`,
     async open(site) {
       const path = await (executable ?? (() => install(browser)))();
-      const launched = await launchBrowser({ browser, executable: path, headed: false, args: [], env: process.env, timeoutMs: LAUNCH_TIMEOUT_MS, signal: new AbortController().signal });
+      const launched = await launchBrowser({ browser, executable: path, headed: false, touchscreen: false, args: [], env: process.env, timeoutMs: LAUNCH_TIMEOUT_MS, signal: new AbortController().signal });
       const { connection } = launched;
       let documents: RawNode[][] = [];
       const listened = new Proxy(connection, {

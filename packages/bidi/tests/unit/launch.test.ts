@@ -26,7 +26,7 @@ async function listen(onConnection: (socket: Socket) => void): Promise<{ server:
 }
 
 const launch = (executable: string, timeoutMs: number) =>
-  launchBrowser({ browser: 'firefox', executable, headed: false, args: [], env: { PATH: process.env.PATH }, timeoutMs, signal: new AbortController().signal });
+  launchBrowser({ browser: 'firefox', executable, headed: false, touchscreen: false, args: [], env: { PATH: process.env.PATH }, timeoutMs, signal: new AbortController().signal });
 
 describe.skipIf(process.platform === 'win32')("Firefox's BiDi handshake", () => {
   it('fails the launch with BROWSER_LAUNCH_FAILED when the endpoint refuses the connection', async () => {

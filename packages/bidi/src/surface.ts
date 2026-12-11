@@ -334,6 +334,8 @@ export class BidiSurface implements EngineDisposable {
     this.pendingUserContext = userContext;
     try {
       await this.sizeUserContext(userContext, this.viewport);
+      // Before the handle takes it: a navigation in a context that reports no touchscreen would run without touch.
+      if (this.worker.options.touchscreen) await this.emulateTouch(userContext);
       if (generation !== this.generation || this.closed) throw superseded();
     } catch (cause) {
       if (this.pendingUserContext === userContext) {
@@ -345,6 +347,11 @@ export class BidiSurface implements EngineDisposable {
     this.pendingUserContext = undefined;
     // From here the context is sized and owned by the surface: whoever takes over removes it.
     this.userContext = userContext;
+  }
+
+  /** Makes every tab of the user context report a touchscreen. */
+  private async emulateTouch(userContext: string): Promise<void> {
+    await this.connection().send('emulation.setTouchOverride', { maxTouchPoints: 1, userContexts: [userContext] });
   }
 
   /**
@@ -548,6 +555,7 @@ export class BidiSurface implements EngineDisposable {
         }
         tab.keyboard.reset();
         tab.mouse.reset();
+        tab.touchscreen.reset();
       }),
     );
   }
@@ -653,7 +661,7 @@ export class BidiSurface implements EngineDisposable {
   // --- acting ---
 
   private actions(call: EngineCall): ActionContext {
-    return { projectRoot: this.worker.projectRoot, home: (ref) => this.home(ref, call) };
+    return { projectRoot: this.worker.projectRoot, touch: this.worker.options.touchscreen, home: (ref) => this.home(ref, call) };
   }
 
   /**
@@ -712,7 +720,7 @@ export class BidiSurface implements EngineDisposable {
     if (ref.id === ROOT_ID) {
       const tab = this.tabFor(call);
       if (action.kind === 'scrollIntoView') return;
-      if (action.kind === 'swipe') return await this.act(call, 'swipe', tab, (budget) => swipeTab(tab, action, budget));
+      if (action.kind === 'swipe') return await this.act(call, 'swipe', tab, (budget) => swipeTab(tab, action, budget, this.worker.options.touchscreen));
       if (action.kind === 'scrollTo') return await this.act(call, 'scrollTo', tab, (budget) => scrollTabTo(tab, action.edge, budget));
       throw notActionable(`the page takes swipe, scrollTo, and scrollIntoView only, not ${action.kind}; act on a node`);
     }
@@ -723,7 +731,7 @@ export class BidiSurface implements EngineDisposable {
   /** Runs one pointer action at a point of the viewport of the call's tab. */
   async performAt(point: ViewportPoint, action: PointerAction, call: EngineCall): Promise<void> {
     const tab = this.tabFor(call);
-    await this.act(call, action.kind, tab, (budget) => performAtPoint(tab, point, action, budget));
+    await this.act(call, action.kind, tab, (budget) => performAtPoint(tab, point, action, budget, this.worker.options.touchscreen));
   }
 
   /** Types text into the focused element of the call's tab. */

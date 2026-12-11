@@ -386,3 +386,60 @@ export class Mouse {
     });
   }
 }
+
+/** The touchscreen of one tab: one finger, sent as a `touch` pointer, which the page reads as touch events. */
+export class Touchscreen {
+  private pressed = false;
+
+  constructor(
+    private readonly connection: BidiConnection,
+    private readonly context: () => string,
+  ) {}
+
+  /** Taps the point once, in one call. The finger counts as down until the call answers, as for `down()`. */
+  async tap(x: number, y: number): Promise<void> {
+    this.pressed = true;
+    await this.pointer([
+      { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport' },
+      { type: 'pointerDown', button: 0 },
+      { type: 'pointerUp', button: 0 },
+    ]);
+    this.pressed = false;
+  }
+
+  /**
+   * Puts the finger down at the point. The finger counts as down before the
+   * call goes out: a call that times out or loses the connection after the
+   * browser took it still leaves the finger down, and `up()` must lift it.
+   */
+  async down(x: number, y: number): Promise<void> {
+    this.pressed = true;
+    await this.pointer([
+      { type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport' },
+      { type: 'pointerDown', button: 0 },
+    ]);
+  }
+
+  async move(x: number, y: number): Promise<void> {
+    await this.pointer([{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), origin: 'viewport' }]);
+  }
+
+  /** Lifts the finger, when it is down. It counts as down until the lift is answered, so a lift that failed can be sent again. */
+  async up(): Promise<void> {
+    if (!this.pressed) return;
+    await this.pointer([{ type: 'pointerUp', button: 0 }]);
+    this.pressed = false;
+  }
+
+  /** Forgets the finger: the protocol forgets it too when the tab's document is replaced. */
+  reset(): void {
+    this.pressed = false;
+  }
+
+  private async pointer(actions: PointerStep[]): Promise<void> {
+    await this.connection.send('input.performActions', {
+      context: this.context(),
+      actions: [{ type: 'pointer', id: 'e2e-touch', parameters: { pointerType: 'touch' }, actions }],
+    });
+  }
+}

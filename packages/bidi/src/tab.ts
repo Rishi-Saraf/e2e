@@ -1,15 +1,15 @@
 /**
- * One tab of an attempt: a top-level browsing context with its keyboard and
- * mouse, and the node ids reads minted in it and in its frames. Ids live in
- * the page (the reader in `@e2e-dev/dom` stamps each element and keeps it in a
- * registry); the tab only remembers which browsing context, the tab's own
- * document or a frame's, holds each one.
+ * One tab of an attempt: a top-level browsing context with its keyboard,
+ * mouse, and touchscreen, and the node ids reads minted in it and in its
+ * frames. Ids live in the page (the reader in `@e2e-dev/dom` stamps each
+ * element and keeps it in a registry); the tab only remembers which browsing
+ * context, the tab's own document or a frame's, holds each one.
  */
 
 import type { ViewportPoint } from '@e2e-dev/core/engine';
 import { answerWithin, type Budget } from './budget.ts';
 import { frameGone, stale } from './errors.ts';
-import { Keyboard, Mouse } from './input.ts';
+import { Keyboard, Mouse, Touchscreen } from './input.ts';
 import type { NodeOps } from './in-page/node-ops.ts';
 import { focusedFrame, pageCall, type PageLibrary } from './page-lib.ts';
 import type { BidiConnection } from './protocol/connection.ts';
@@ -42,11 +42,26 @@ export interface FrameMap {
   readonly scaleY: number;
   readonly exact: boolean;
   readonly hit: boolean;
+  /** The part of the frame's viewport that the frames around it and their ancestors leave in view, by its edges in the frame's own viewport; unbounded unless asked for. */
+  readonly clip: Edges;
+}
+
+/** A rectangle by its edges, any of them infinite. */
+export interface Edges {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
 }
 
 /** A point of a frame's viewport in the tab's. */
 export function toTab(map: FrameMap, point: ViewportPoint): ViewportPoint {
   return { x: map.x + point.x * map.scaleX, y: map.y + point.y * map.scaleY };
+}
+
+/** A point of the tab's viewport in a frame's. */
+export function fromTab(map: FrameMap, point: ViewportPoint): ViewportPoint {
+  return { x: (point.x - map.x) / map.scaleX, y: (point.y - map.y) / map.scaleY };
 }
 
 /** A frame's browsing context: the context its iframe element is in, and the selector that finds the element there. */
@@ -60,6 +75,7 @@ export class Tab {
   needsNavigation = false;
   readonly keyboard: Keyboard;
   readonly mouse: Mouse;
+  readonly touchscreen: Touchscreen;
   /** Set once the browser says the tab closed. */
   closed = false;
   /**
@@ -89,6 +105,7 @@ export class Tab {
   ) {
     this.keyboard = new Keyboard(connection, () => this.context);
     this.mouse = new Mouse(connection, () => this.context, onPointerMove);
+    this.touchscreen = new Touchscreen(connection, () => this.context);
     this.whenDestroyed = new Promise((resolve) => {
       this.confirmDestroyed = resolve;
     });
@@ -236,25 +253,43 @@ export class Tab {
    * `(x, y)` plus p times the scale in the tab's viewport. `exact` is false
    * when a frame on the way is rotated, skewed, or tilted. With `point` (in
    * the context's own viewport), `hit` says whether a click there reaches
-   * every iframe on the way: each shown and uncovered. Undefined when a
+   * every iframe on the way: each shown and uncovered. With `withClip`,
+   * `clip` holds what the frames on the way leave in view. Undefined when a
    * frame on the way is gone.
    */
-  async frameMap(context: string, point?: ViewportPoint): Promise<FrameMap | undefined> {
-    let map: FrameMap = { x: 0, y: 0, scaleX: 1, scaleY: 1, exact: true, hit: true };
+  async frameMap(context: string, point?: ViewportPoint, withClip = false): Promise<FrameMap | undefined> {
+    let map: FrameMap = { x: 0, y: 0, scaleX: 1, scaleY: 1, exact: true, hit: true, clip: { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity } };
     for (let at = context; at !== this.context; ) {
       const link = this.frames.get(at);
       if (link === undefined) return undefined;
       // The point in the viewport of `at`'s parent, so far.
       const inner = point === undefined ? undefined : toTab(map, point);
-      const box = await pageCall(this.connection, link.parent, 'frameBox', link.selector, ...(inner === undefined ? [] : [inner.x, inner.y]));
+      const box = await pageCall(this.connection, link.parent, 'frameBox', link.selector, inner?.x, inner?.y, withClip);
       if (box === null) return undefined;
-      map = {
+      const next = {
         x: box.x + map.x * box.scaleX,
         y: box.y + map.y * box.scaleY,
         scaleX: map.scaleX * box.scaleX,
         scaleY: map.scaleY * box.scaleY,
         exact: map.exact && box.exact,
         hit: map.hit && box.hit,
+        clip: map.clip,
+      };
+      // What the parent leaves of the frame in view, in the innermost frame's viewport: nothing when none of it is, or a frame on the way is drawn with no width or height.
+      const shown = box.visible === null || next.scaleX === 0 || next.scaleY === 0 ? undefined : [fromTab(next, box.visible), fromTab(next, { x: box.visible.x + box.visible.width, y: box.visible.y + box.visible.height })];
+      const [near, far] = shown ?? [];
+      map = {
+        ...next,
+        clip: !withClip
+          ? map.clip
+          : near === undefined || far === undefined
+            ? { left: 0, top: 0, right: 0, bottom: 0 }
+            : {
+                left: Math.max(map.clip.left, Math.min(near.x, far.x)),
+                top: Math.max(map.clip.top, Math.min(near.y, far.y)),
+                right: Math.min(map.clip.right, Math.max(near.x, far.x)),
+                bottom: Math.min(map.clip.bottom, Math.max(near.y, far.y)),
+              },
       };
       at = link.parent;
     }
