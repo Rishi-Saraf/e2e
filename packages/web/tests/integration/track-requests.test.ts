@@ -16,6 +16,7 @@ import { expect as e2eExpect } from 'e2e';
 import { TestError } from '@e2e-dev/core/engine';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { createBrowser, type Browser } from '../../src/browser.ts';
+import type { RequestTracker } from '../../src/request-tracker.ts';
 import { urlResolver } from '../../src/page-members.ts';
 import { appAt, call, openHandle, startWorker, testStep, type OpenedHandle, type RecordedStep } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
@@ -564,15 +565,16 @@ describe('context.trackRequests and route times', () => {
     await expect(orders.waitFor({ timeout: 1_500 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     expect(Date.now() - stopWaitStart).toBeLessThan(500);
 
-    // await using stops the tracker when leaving scope.
-    let scopedCount = 0;
+    // await using stops the tracker when leaving scope, so later requests are ignored.
+    let scopedRef: RequestTracker | undefined;
     {
       await using scoped = await browser.trackRequests('**/api/orders*');
+      scopedRef = scoped;
       await browser.evaluate(() => fetch('/api/orders?seq=in-scope').then((r) => r.text()));
       await e2eExpect(scoped).toHaveCount(1);
-      scopedCount = scoped.count;
     }
-    expect(scopedCount).toBe(1);
+    await browser.evaluate(() => fetch('/api/orders?seq=after-using').then((r) => r.text()));
+    expect(scopedRef?.count).toBe(1);
   });
 
   it('validates arguments and latches async filter predicates', async () => {
@@ -796,5 +798,37 @@ describe('context.trackRequests and route times', () => {
     const survived = results.filter((r) => r.status === 'fulfilled').length;
     expect(survived).toBeGreaterThan(0);
     expect(survived).toBeLessThanOrEqual(32);
+  });
+
+  it('rejects a waitFor with an in-flight async predicate immediately when the handle is disposed', async () => {
+    await browser.goto('/');
+    const tracker = await browser.trackRequests('**/api/orders*');
+    await browser.evaluate(() => fetch('/api/orders?seq=dispose-pred').then((r) => r.text()));
+    await e2eExpect(tracker).toHaveCount(1);
+
+    let entered!: () => void;
+    let release!: () => void;
+    const predicateEntered = new Promise<void>((resolve) => { entered = resolve; });
+    const predicateGate = new Promise<void>((resolve) => { release = resolve; });
+
+    const waiting = tracker.waitFor(async () => {
+      entered();
+      await predicateGate;
+      return true;
+    }, { timeout: 2_000 });
+
+    await predicateEntered;
+    const rejection = expect(waiting).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('browser context was closed'),
+    });
+    const startedAt = Date.now();
+    await surface.dispose(call());
+    await rejection;
+    expect(Date.now() - startedAt).toBeLessThan(500);
+
+    // Resolving the predicate truthy after disposal must remain a no-op.
+    release();
+    await Promise.resolve();
   });
 });

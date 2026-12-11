@@ -21,14 +21,13 @@ import {
 import type { RouteMatcher, WebRequest } from './browser.ts';
 import {
   declaredContentLength,
-  isAttachmentDisposition,
   isHttpUrl,
   isTextLikeMediaType,
   mediaTypeOf,
   NO_BODY_STATUSES,
   raceTimeout,
   timingOf,
-  waitTransfer,
+  webRequest,
 } from './network.ts';
 import { callTimedOut, timeoutOption, waitDeadline } from './page-members.ts';
 import { patternLabel, routeMethodMatches, toWaitPattern } from './route-pattern.ts';
@@ -82,7 +81,7 @@ export interface TrackedRequest extends WebRequest {
   readonly durationMs?: number;
   /** Lifecycle state of this request at the moment the snapshot was read. */
   readonly state: 'pending' | 'responded' | 'failed';
-  /** The response once headers arrived (`expect(entry.response).toBeOK()` works directly). */
+  /** The response once headers arrived (narrowed from `undefined`, `expect(entry.response).toBeOK()` works directly). */
   readonly response?: WebResponse;
   /** Browser failure text (e.g. `'net::ERR_CONNECTION_REFUSED'`, `'net::ERR_ABORTED'`) when `state === 'failed'`. */
   readonly error?: string;
@@ -143,22 +142,33 @@ interface TrackerSink {
 }
 
 /**
- * Per-handle hub that binds Playwright `BrowserContext` network listeners once
- * per context (including replacement contexts after `app.clearState()` or
- * `storage.set()`) and fans events out to active `RequestTracker`s.
- * Short-circuits immediately when no tracker is active.
+ * Per-handle hub that binds Playwright `BrowserContext` network listeners
+ * lazily once a tracker is active (including replacement contexts after
+ * `app.clearState()` or `storage.set()`) and fans events out to active
+ * `RequestTracker`s. Untracked tests bind no listeners at all.
  */
 export class RequestTrackerHub {
   private readonly sinks = new Set<TrackerSink>();
+  private context: BrowserContext | undefined;
+  private boundContext: BrowserContext | undefined;
   private disposed = false;
 
   constructor(private readonly latch: ErrorLatch) {}
 
-  /** Attaches passive network listeners to `context` for every tracker on this handle. */
+  /** Records the active `BrowserContext` and binds listeners immediately only if a tracker is already active. */
   attach(context: BrowserContext): void {
+    this.context = context;
+    if (this.sinks.size > 0) this.ensureBound();
+  }
+
+  /** Binds passive listeners to the current `BrowserContext` at most once. */
+  private ensureBound(): void {
+    const context = this.context;
+    if (context === undefined || this.boundContext === context) return;
+    this.boundContext = context;
     context.on('request', (request) => {
       if (this.sinks.size === 0 || request.serviceWorker() !== null) return;
-      const view = toWebRequest(request);
+      const view = webRequest(request);
       for (const sink of Array.from(this.sinks)) sink.onRequest(request, view);
     });
     context.on('response', (response) => {
@@ -178,6 +188,7 @@ export class RequestTrackerHub {
       return () => undefined;
     }
     this.sinks.add(sink);
+    this.ensureBound();
     return () => {
       this.sinks.delete(sink);
     };
@@ -196,21 +207,38 @@ export class RequestTrackerHub {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.context = undefined;
+    this.boundContext = undefined;
     const active = [...this.sinks];
     this.sinks.clear();
     for (const sink of active) sink.onDispose();
   }
 }
 
-/** Shared `WebRequest` snapshot over a Playwright `Request` (matches `route.request` and `waitForRequest`). */
-function toWebRequest(request: Request): WebRequest {
-  const postData = request.postData();
-  return {
-    url: request.url(),
-    method: request.method(),
-    headers: request.headers(),
-    ...(postData === null ? {} : { postData }),
-  };
+/** Whether a `Content-Disposition` header declares the `attachment` disposition type (ignoring filename parameters). */
+function isAttachmentDisposition(contentDisposition: string | undefined): boolean {
+  if (contentDisposition === undefined) return false;
+  return contentDisposition.split(';', 1)[0]?.trim().toLowerCase() === 'attachment';
+}
+
+/** Awaits `response.finished()` or an early `requestfailed` signal within `deadlineMs`. */
+function waitTransfer(
+  response: Response,
+  failed: Promise<string>,
+  deadlineMs: number,
+): Promise<string | null | undefined> {
+  return raceTimeout(
+    Promise.race<string | null | undefined>([
+      response.finished().then(
+        (err) => (err instanceof Error ? response.request().failure()?.errorText : null),
+        // `finished()` rejects when a page/tab closes before transfer ends; only treat as a
+        // network failure when Playwright itself recorded `request.failure()`, else unknown.
+        () => response.request().failure()?.errorText,
+      ),
+      failed,
+    ]),
+    deadlineMs,
+  );
 }
 
 /** Whether `value` is a Promise/thenable (used to catch async filter predicates passed to `trackRequests`). */
@@ -311,12 +339,16 @@ function diagnosticUrl(raw: string): string {
  * masked), and status/state/error — never headers, `postData`, or response
  * bodies — and caps the list length.
  */
-function formatObserved(entries: readonly InternalEntry[]): string {
-  const n = entries.length;
-  const heading = `${n} ${n === 1 ? 'request' : 'requests'}`;
-  if (n === 0) return heading;
+function formatObserved(entries: readonly InternalEntry[], totalMatched: number): string {
+  const retained = entries.length;
+  const dropped = totalMatched - retained;
+  const heading =
+    dropped > 0
+      ? `${totalMatched} requests (${retained} retained; ${dropped} dropped after the ${MAX_TRACKED_REQUESTS}-request retention cap)`
+      : `${retained} ${retained === 1 ? 'request' : 'requests'}`;
+  if (retained === 0) return heading;
   const shown = entries.slice(-MAX_DIAGNOSTIC_REQUESTS);
-  const offset = n - shown.length;
+  const offset = retained - shown.length;
   const lines = shown.map((entry, idx) => {
     const outcome =
       entry.state === 'responded'
@@ -332,7 +364,6 @@ function formatObserved(entries: readonly InternalEntry[]): string {
 
 /** Mutable internal record for one tracked request; exposed only via immutable `TrackedRequest` snapshots. */
 interface InternalEntry {
-  readonly pwRequest: Request;
   readonly request: WebRequest;
   readonly resourceType: string;
   readonly startedAt: string;
@@ -359,6 +390,7 @@ export function createRequestTracker(
   const entries: InternalEntry[] = [];
   let byRequest = new WeakMap<Request, InternalEntry>();
   const listeners = new Set<() => void>();
+  let totalMatched = 0;
   let cursor = 0;
   let generation = 0;
   let pendingCount = 0;
@@ -447,7 +479,7 @@ export function createRequestTracker(
 
   const sink: TrackerSink = {
     onRequest(request, view) {
-      if (stopped || entries.length >= MAX_TRACKED_REQUESTS) return;
+      if (stopped) return;
       let matched: boolean;
       try {
         matched = pattern.matches(view);
@@ -457,9 +489,13 @@ export function createRequestTracker(
         return;
       }
       if (!matched) return;
+      totalMatched += 1;
+      if (entries.length >= MAX_TRACKED_REQUESTS) {
+        notify();
+        return;
+      }
       const timing = timingOf(request);
       const entry: InternalEntry = {
-        pwRequest: request,
         request: view,
         resourceType: request.resourceType(),
         startedAt: timing.startedAt,
@@ -618,7 +654,7 @@ export function createRequestTracker(
       const timedOut = (): TestError =>
         new TestError(
           'ACTION_FAILED',
-          `tracker.waitFor exceeded its timeout of ${waitMs}ms waiting for ${stage === 'request' ? 'a request' : 'a settled request'} matching ${pattern.label}\nobserved: ${formatObserved(entries)}`,
+          `tracker.waitFor exceeded its timeout of ${waitMs}ms waiting for ${stage === 'request' ? 'a request' : 'a settled request'} matching ${pattern.label}\nobserved: ${formatObserved(entries, totalMatched)}`,
         );
 
       const evaluated = new WeakSet<InternalEntry>();
@@ -628,6 +664,19 @@ export function createRequestTracker(
       const hasCurrentEvaluation = (): boolean => {
         for (const gen of evaluating.values()) {
           if (gen === generation) return true;
+        }
+        return false;
+      };
+
+      const hasPendingCandidate = (): boolean =>
+        stage === 'settled' && entries.some((entry, idx) => idx >= cursor && !entry.consumed && entry.state === 'pending');
+
+      const hasUncheckedCandidate = (): boolean => {
+        for (let i = cursor; i < entries.length; i += 1) {
+          const entry = entries[i]!;
+          if (entry.consumed || evaluated.has(entry) || evaluating.has(entry)) continue;
+          if (stage === 'settled' && entry.state === 'pending') continue;
+          return true;
         }
         return false;
       };
@@ -663,11 +712,29 @@ export function createRequestTracker(
 
             const checkStopped = (): void => {
               if (settled) return;
+              if (disposed) {
+                finish({
+                  error: new TestError(
+                    'ACTION_FAILED',
+                    `tracker.waitFor: browser context was closed before a matching ${stage === 'request' ? 'request' : 'settled request'} arrived for ${pattern.label}\nobserved: ${formatObserved(entries, totalMatched)}`,
+                  ),
+                });
+                return;
+              }
               if (!canStillArrive(stage) && !hasCurrentEvaluation()) {
                 finish({
                   error: new TestError(
                     'ACTION_FAILED',
-                    `tracker.waitFor: tracker was stopped before a matching ${stage === 'request' ? 'request' : 'settled request'} arrived for ${pattern.label}\nobserved: ${formatObserved(entries)}`,
+                    `tracker.waitFor: tracker was stopped before a matching ${stage === 'request' ? 'request' : 'settled request'} arrived for ${pattern.label}\nobserved: ${formatObserved(entries, totalMatched)}`,
+                  ),
+                });
+                return;
+              }
+              if (totalMatched > entries.length && !hasCurrentEvaluation() && !hasPendingCandidate() && !hasUncheckedCandidate()) {
+                finish({
+                  error: new TestError(
+                    'ACTION_FAILED',
+                    `tracker.waitFor: retained history reached its ${MAX_TRACKED_REQUESTS}-request limit (${totalMatched} matched); call tracker.clear() before waiting for later requests\nobserved: ${formatObserved(entries, totalMatched)}`,
                   ),
                 });
               }
@@ -675,6 +742,10 @@ export function createRequestTracker(
 
             const scan = (): void => {
               if (settled) return;
+              if (disposed) {
+                checkStopped();
+                return;
+              }
               try {
                 throwPending();
               } catch (cause) {
@@ -698,7 +769,7 @@ export function createRequestTracker(
                     (matched) => {
                       evaluating.delete(entry);
                       evaluated.add(entry);
-                      if (settled) return;
+                      if (settled || disposed) return;
                       if (scanGeneration !== generation) {
                         scan();
                         return;
@@ -712,7 +783,7 @@ export function createRequestTracker(
                     (cause: unknown) => {
                       evaluating.delete(entry);
                       evaluated.add(entry);
-                      if (settled) return;
+                      if (settled || disposed) return;
                       if (scanGeneration !== generation) {
                         scan();
                         return;
@@ -748,7 +819,7 @@ export function createRequestTracker(
     const fail = (api: string, expectedText: string): TestError =>
       new TestError(
         'ASSERTION_FAILED',
-        `${prefix}${api} failed\nexpected: ${negated ? 'not ' : ''}${expectedText}\nobserved: ${formatObserved(entries)}`,
+        `${prefix}${api} failed\nexpected: ${negated ? 'not ' : ''}${expectedText}\nobserved: ${formatObserved(entries, totalMatched)}`,
       );
 
     return {
@@ -776,7 +847,7 @@ export function createRequestTracker(
             negated,
             evaluate: () => {
               throwPending();
-              const count = entries.length;
+              const count = totalMatched;
               // Count is monotonic until `clear()`: fail fast when the target is unreachable.
               if (!negated && (count > expected || (stopped && count < expected))) {
                 throw fail('toHaveCount', expectedText);
@@ -808,7 +879,7 @@ export function createRequestTracker(
             negated,
             evaluate: () => {
               throwPending();
-              const count = entries.length;
+              const count = totalMatched;
               // Monotonic count: once > 0, `.not.toHaveBeenCalled()` can never become true.
               if (negated && count > 0) throw fail('toHaveBeenCalled', expectedText);
               if (!negated && stopped && count === 0) throw fail('toHaveBeenCalled', expectedText);
@@ -828,7 +899,7 @@ export function createRequestTracker(
   const tracker: Omit<RequestTracker, keyof Expectable<RequestTrackerExpectation>> = {
     requests: () => entries.map(snapshot),
     get count() {
-      return entries.length;
+      return totalMatched;
     },
     first: () => (entries.length === 0 ? undefined : snapshot(entries[0]!)),
     last: () => (entries.length === 0 ? undefined : snapshot(entries.at(-1)!)),
@@ -841,6 +912,7 @@ export function createRequestTracker(
     clear: () => {
       entries.length = 0;
       byRequest = new WeakMap<Request, InternalEntry>();
+      totalMatched = 0;
       cursor = 0;
       generation += 1;
       pendingCount = 0;

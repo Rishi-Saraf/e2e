@@ -11,6 +11,7 @@
 
 import type { BrowserContext, Request, Response } from 'playwright-core';
 import type { EngineEvent } from '@e2e-dev/core/engine';
+import type { WebRequest } from './browser.ts';
 
 /** Resource types included for 2xx/3xx responses when tracing; static subresources are skipped unless they fail. */
 const TRACED_RESOURCE_TYPES: ReadonlySet<string> = new Set(['fetch', 'xhr', 'document', 'eventsource', 'ping']);
@@ -61,10 +62,15 @@ export function mediaTypeOf(contentType: string | undefined): string | undefined
   return media === undefined || media === '' ? undefined : media;
 }
 
-/** Whether a `Content-Disposition` header declares the `attachment` disposition type (ignoring filename parameters). */
-export function isAttachmentDisposition(contentDisposition: string | undefined): boolean {
-  if (contentDisposition === undefined) return false;
-  return contentDisposition.split(';', 1)[0]?.trim().toLowerCase() === 'attachment';
+/** The `WebRequest` over a Playwright request: one reading for routes, `waitForRequest`, and `trackRequests`. */
+export function webRequest(request: Request): WebRequest {
+  const postData = request.postData();
+  return {
+    url: request.url(),
+    method: request.method(),
+    headers: request.headers(),
+    ...(postData === null ? {} : { postData }),
+  };
 }
 
 export function isTextLikeMediaType(mediaType: string | undefined): boolean {
@@ -129,25 +135,6 @@ export async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): P
   }
 }
 
-/** Awaits `response.finished()` or an early `requestfailed` signal within `deadlineMs`. */
-export function waitTransfer(
-  response: Response,
-  failed: Promise<string>,
-  deadlineMs: number,
-): Promise<string | null | undefined> {
-  return raceTimeout(
-    Promise.race<string | null | undefined>([
-      response.finished().then(
-        (err) => (err instanceof Error ? response.request().failure()?.errorText : null),
-        // `finished()` rejects when a page/tab closes before transfer ends; only treat as a
-        // network failure when Playwright itself recorded `request.failure()`, else unknown.
-        () => response.request().failure()?.errorText,
-      ),
-      failed,
-    ]),
-    deadlineMs,
-  );
-}
 /**
  * Starts reading `response.body()` within `BODY_READ_TIMEOUT_MS` and `maxBytes` after the transfer has finished;
  * swallows rejections (such as a tab closing during IPC) and timeouts.
@@ -383,7 +370,8 @@ export function installNetworkTrace(
     const declaredBytes = declaredContentLength(headers['content-length']);
     const encoding = headers['content-encoding']?.trim().toLowerCase();
     const isCompressed = encoding !== undefined && encoding !== '' && encoding !== 'identity';
-    const isAttachment = isAttachmentDisposition(headers['content-disposition']);
+    const disposition = headers['content-disposition']?.toLowerCase() ?? '';
+    const isAttachment = disposition.includes('attachment');
     const isStream = contentType === 'text/event-stream' || resourceType === 'eventsource';
     const method = request.method();
     const timing = timingOf(request, requestStartMs.get(request));

@@ -42,7 +42,9 @@ test('checkout summary', async ({ app, screen }) => {
 - `screen` gets the screenshot matchers and the ones its engine attaches,
   such as `expect(screen).toHaveURL()` on a browser, through
   [`expectable`](/reference/engine#expectations). Web also supports the
-  deprecated `expect(browser)` on the active tab.
+  deprecated `expect(browser)` on the active tab, and engine objects such as a
+  web [`RequestTracker`](/reference/web#trackrequests) get the matchers their
+  engine attaches (such as `expect(tracker).toHaveCount()`).
 - Every other argument gets the value matchers, a promise included. Await a
   promise before passing its result to `expect`, or check what it settles
   with through [`resolves` and `rejects`](#resolves-and-rejects).

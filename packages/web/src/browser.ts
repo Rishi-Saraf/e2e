@@ -68,6 +68,7 @@ import { urlPattern } from '@e2e-dev/dom';
 import { pageExpectation, readUrl, waitForUrlStep } from './expectation.ts';
 import type { BrowserName } from './browser-connection.ts';
 import type { PlaywrightSurface } from './surface.ts';
+import { webRequest } from './network.ts';
 import {
   compileTrackPattern,
   createRequestTracker,
@@ -192,17 +193,6 @@ async function readResponseBody(
     );
     return () => Promise.reject(error);
   }
-}
-
-/** The `WebRequest` over a Playwright request: one reading for route handlers and `waitForRequest`, so the two cannot drift. */
-function webRequest(request: Request): WebRequest {
-  const postData = request.postData();
-  return {
-    url: request.url(),
-    method: request.method(),
-    headers: request.headers(),
-    ...(postData === null ? {} : { postData }),
-  };
 }
 
 /**

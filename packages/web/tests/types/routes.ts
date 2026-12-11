@@ -76,6 +76,10 @@ void (tracker.stop() satisfies Promise<void>);
 void (e2eExpect(tracker) satisfies RequestTrackerExpectation);
 void (e2eExpect(tracker).toHaveCount(2) satisfies Promise<void>);
 void (e2eExpect(tracker).not.toHaveBeenCalled({ timeout: 500 }) satisfies Promise<void>);
+declare const trackedEntry: TrackedRequest;
+// @ts-expect-error TrackedRequest.response is optional and must be narrowed before toBeOK()
+e2eExpect(trackedEntry.response).toBeOK();
+if (trackedEntry.response) e2eExpect(trackedEntry.response).toBeOK();
 // @ts-expect-error `stage` only accepts 'request' or 'settled'
 void tracker.waitFor({ stage: 'response' });
 // @ts-expect-error TrackedRequest fields are read-only
