@@ -297,12 +297,20 @@ describe('RequestTrackerHub & createRequestTracker', () => {
   it('masks query and fragment values in tracker pattern labels while preserving exact matching', async () => {
     expect(trackPatternLabel('https://app.test/download?sig=super-secret#frag')).toBe('"https://app.test/download?…#…"');
     expect(trackPatternLabel({ method: 'post', url: '**/api/auth?token=abc123' })).toBe('POST "**/api/auth?…"');
+    expect(trackPatternLabel(/\/api\/auth\?token=super-secret/)).toBe('RegExp');
+    expect(trackPatternLabel({ method: 'post', url: /\/api\/auth\?token=super-secret/ })).toBe('POST RegExp');
 
     const compiled = compileTrackPattern('**/api/auth?token=signed-secret', () => 'http://localhost/');
     expect(compiled.label).toBe('"**/api/auth?…"');
     expect(compiled.label).not.toContain('signed-secret');
     expect(compiled.matches({ url: 'http://localhost/api/auth?token=signed-secret', method: 'GET', headers: {} })).toBe(true);
     expect(compiled.matches({ url: 'http://localhost/api/auth?token=other', method: 'GET', headers: {} })).toBe(false);
+
+    const compiledRegex = compileTrackPattern({ method: 'POST', url: /token=regex-secret/ }, () => 'http://localhost/');
+    expect(compiledRegex.label).toBe('POST RegExp');
+    expect(compiledRegex.label).not.toContain('regex-secret');
+    expect(compiledRegex.matches({ url: 'http://localhost/api?token=regex-secret', method: 'POST', headers: {} })).toBe(true);
+    expect(compiledRegex.matches({ url: 'http://localhost/api?token=other', method: 'POST', headers: {} })).toBe(false);
 
     const latch = new ErrorLatch();
     const hub = new RequestTrackerHub(latch);
@@ -315,5 +323,120 @@ describe('RequestTrackerHub & createRequestTracker', () => {
       code: 'ASSERTION_FAILED',
       message: expect.not.stringContaining('signed-secret'),
     });
+  });
+
+  it('rejects a waitFor predicate on hub disposal even after tracker.stop() detached the sink', async () => {
+    const latch = new ErrorLatch();
+    const hub = new RequestTrackerHub(latch);
+    const step = testStep();
+    const fake = makeFakeContext();
+    hub.attach(fake.context);
+
+    const tracker = createRequestTracker(
+      hub,
+      step,
+      () => latch.throwPending(),
+      { matches: () => true, label: '"**/*"' },
+      { captureBodies: false },
+    );
+
+    // Emit and settle one request so pendingCount === 0 before stop().
+    const req = fakeRequest('http://localhost/api/stopped-then-disposed');
+    fake.emitter.emit('request', req);
+    fake.emitter.emit('response', fakeResponse(req, 200));
+
+    let entered!: () => void;
+    let release!: () => void;
+    const predicateEntered = new Promise<void>((resolve) => { entered = resolve; });
+    const predicateGate = new Promise<void>((resolve) => { release = resolve; });
+
+    const waiting = tracker.waitFor(async () => {
+      entered();
+      await predicateGate;
+      return true;
+    }, { timeout: 2_000 });
+
+    await predicateEntered;
+    // stop() detaches sink because pendingCount === 0, while the wait predicate is still running.
+    await tracker.stop();
+
+    const rejection = expect(waiting).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('browser context was closed'),
+    });
+    const startedAt = Date.now();
+    hub.dispose();
+    await rejection;
+    expect(Date.now() - startedAt).toBeLessThan(500);
+
+    release();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  it('does not invoke response.body() when a losing predicate resumes after waitFor settled', async () => {
+    const latch = new ErrorLatch();
+    const hub = new RequestTrackerHub(latch);
+    const step = testStep();
+    const fake = makeFakeContext();
+    hub.attach(fake.context);
+
+    const tracker = createRequestTracker(
+      hub,
+      step,
+      () => latch.throwPending(),
+      { matches: () => true, label: '"**/*"' },
+      { captureBodies: false },
+    );
+
+    let loserBodyCalls = 0;
+    const loserReq = fakeRequest('http://localhost/api/loser');
+    const winnerReq = fakeRequest('http://localhost/api/winner');
+    fake.emitter.emit('request', loserReq);
+    fake.emitter.emit('request', winnerReq);
+    fake.emitter.emit(
+      'response',
+      fakeResponse(loserReq, 200, {
+        headers: { 'content-type': 'text/plain' },
+        body: async () => {
+          loserBodyCalls += 1;
+          return Buffer.from('loser');
+        },
+      }),
+    );
+    fake.emitter.emit(
+      'response',
+      fakeResponse(winnerReq, 200, {
+        headers: { 'content-type': 'text/plain' },
+        body: async () => Buffer.from('winner'),
+      }),
+    );
+
+    let releaseLoser!: () => void;
+    const loserGate = new Promise<void>((resolve) => { releaseLoser = resolve; });
+    let loserReadError: unknown;
+    let loserFinished!: () => void;
+    const loserDone = new Promise<void>((resolve) => { loserFinished = resolve; });
+
+    const matched = await tracker.waitFor(async (entry) => {
+      if (entry.url.endsWith('/loser')) {
+        await loserGate;
+        try {
+          await entry.response?.text();
+        } catch (cause) {
+          loserReadError = cause;
+        } finally {
+          loserFinished();
+        }
+        return false;
+      }
+      return (await entry.response?.text()) === 'winner';
+    }, { timeout: 1_000 });
+
+    expect(matched.url).toBe('http://localhost/api/winner');
+    releaseLoser();
+    await loserDone;
+    expect(loserBodyCalls).toBe(0);
+    expect(loserReadError).toMatchObject({ code: 'CANCELLED' });
   });
 });

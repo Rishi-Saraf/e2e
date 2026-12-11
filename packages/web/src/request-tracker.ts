@@ -5,6 +5,7 @@
  * intercepting traffic through `context.route`.
  */
 
+import { types } from 'node:util';
 import type { BrowserContext, Request, Response } from 'playwright-core';
 import {
   expectable,
@@ -81,7 +82,7 @@ export interface TrackedRequest extends WebRequest {
   readonly durationMs?: number;
   /** Lifecycle state of this request at the moment the snapshot was read. */
   readonly state: 'pending' | 'responded' | 'failed';
-  /** The response once headers arrived (narrowed from `undefined`, `expect(entry.response).toBeOK()` works directly). */
+  /** The response once headers arrived; `undefined` while pending or when the request failed first, so narrow it before `expect(entry.response).toBeOK()`. */
   readonly response?: WebResponse;
   /** Browser failure text (e.g. `'net::ERR_CONNECTION_REFUSED'`, `'net::ERR_ABORTED'`) when `state === 'failed'`. */
   readonly error?: string;
@@ -101,7 +102,7 @@ export interface RequestTrackerExpectation {
 export interface RequestTracker extends Expectable<RequestTrackerExpectation> {
   /** Immutable snapshot of all recorded matching requests, in request-start order. */
   requests(): readonly TrackedRequest[];
-  /** Number of matching requests recorded so far. */
+  /** Number of matching requests seen so far; keeps counting past the 2,000 entries `requests()` retains. */
   readonly count: number;
   /** First recorded matching request, or `undefined` if none yet. */
   first(): TrackedRequest | undefined;
@@ -149,11 +150,29 @@ interface TrackerSink {
  */
 export class RequestTrackerHub {
   private readonly sinks = new Set<TrackerSink>();
+  private readonly disposers = new Set<() => void>();
   private context: BrowserContext | undefined;
   private boundContext: BrowserContext | undefined;
   private disposed = false;
 
   constructor(private readonly latch: ErrorLatch) {}
+
+  /** Whether the owning browser handle has been disposed. */
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Subscribes `listener` to handle disposal independently of network tracking; returns an unsubscribe function. */
+  onDispose(listener: () => void): () => void {
+    if (this.disposed) {
+      listener();
+      return () => undefined;
+    }
+    this.disposers.add(listener);
+    return () => {
+      this.disposers.delete(listener);
+    };
+  }
 
   /** Records the active `BrowserContext` and binds listeners immediately only if a tracker is already active. */
   attach(context: BrowserContext): void {
@@ -209,9 +228,12 @@ export class RequestTrackerHub {
     this.disposed = true;
     this.context = undefined;
     this.boundContext = undefined;
-    const active = [...this.sinks];
+    const activeSinks = [...this.sinks];
     this.sinks.clear();
-    for (const sink of active) sink.onDispose();
+    const activeDisposers = [...this.disposers];
+    this.disposers.clear();
+    for (const sink of activeSinks) sink.onDispose();
+    for (const notify of activeDisposers) notify();
   }
 }
 
@@ -272,10 +294,16 @@ function maskPatternString(raw: string): string {
 export function trackPatternLabel(pattern: unknown): string {
   if (pattern === undefined) return '"**/*"';
   if (typeof pattern === 'string') return JSON.stringify(maskPatternString(pattern));
+  if (types.isRegExp(pattern)) return 'RegExp';
   if (typeof pattern === 'object' && pattern !== null && 'method' in pattern && 'url' in pattern) {
     const { method, url } = pattern as { method?: unknown; url?: unknown };
-    if (typeof method === 'string' && typeof url === 'string') {
-      return `${method.toUpperCase()} ${JSON.stringify(maskPatternString(url))}`;
+    if (typeof method === 'string') {
+      if (typeof url === 'string') {
+        return `${method.toUpperCase()} ${JSON.stringify(maskPatternString(url))}`;
+      }
+      if (types.isRegExp(url)) {
+        return `${method.toUpperCase()} RegExp`;
+      }
     }
   }
   return patternLabel(pattern);
@@ -434,7 +462,6 @@ export function createRequestTracker(
   let generation = 0;
   let pendingCount = 0;
   let stopped = false;
-  let disposed = false;
   let bodyBudget = { remaining: MAX_TRACKER_BODY_BYTES };
 
   const notify = (): void => {
@@ -653,7 +680,6 @@ export function createRequestTracker(
     },
 
     onDispose() {
-      disposed = true;
       stopped = true;
       pendingCount = 0;
       notify();
@@ -673,7 +699,7 @@ export function createRequestTracker(
 
   /** Whether any future entry (or pending entry settling) can still satisfy a wait for `stage`. */
   const canStillArrive = (stage: 'request' | 'settled'): boolean => {
-    if (disposed) return false;
+    if (hub.isDisposed) return false;
     if (!stopped) return true;
     if (stage === 'request') return false;
     return entries.some((entry, idx) => idx >= cursor && !entry.consumed && entry.state === 'pending');
@@ -730,11 +756,13 @@ export function createRequestTracker(
         return await withTimeout(
           new Promise<TrackedRequest>((resolve, reject) => {
             let settled = false;
+            let offDispose = (): void => {};
             const predicateAbort = new AbortController();
             const cleanup = (): void => {
               if (settled) return;
               settled = true;
               predicateAbort.abort();
+              offDispose();
               listeners.delete(scan);
               call.signal.removeEventListener('abort', onAbort);
             };
@@ -767,7 +795,7 @@ export function createRequestTracker(
 
             const checkStopped = (): void => {
               if (settled) return;
-              if (disposed) {
+              if (hub.isDisposed) {
                 finish({
                   error: new TestError(
                     'ACTION_FAILED',
@@ -797,7 +825,7 @@ export function createRequestTracker(
 
             const scan = (): void => {
               if (settled) return;
-              if (disposed) {
+              if (hub.isDisposed) {
                 checkStopped();
                 return;
               }
@@ -819,13 +847,13 @@ export function createRequestTracker(
                 evaluating.set(entry, scanGeneration);
                 const returnedView = snapshot(entry);
                 // Keep predicate body reads inside this `waitFor()` lifecycle (no independent recorded step)
-                // so a slow non-matching candidate's body read is aborted when another candidate wins.
+                // and pass the lazy thunk so an already-aborted losing predicate never starts a Playwright read.
                 const predicateView: TrackedRequest =
                   returnedView.response !== undefined && entry.loadBody !== undefined
                     ? {
                         ...returnedView,
                         response: wrapResponse(returnedView.response, () =>
-                          raceAbort(entry.loadBody!(), predicateAbort.signal, 'trackRequests body'),
+                          raceAbort(entry.loadBody!, predicateAbort.signal, 'trackRequests body'),
                         ),
                       }
                     : returnedView;
@@ -835,7 +863,7 @@ export function createRequestTracker(
                     (matched) => {
                       evaluating.delete(entry);
                       evaluated.add(entry);
-                      if (settled || disposed) return;
+                      if (settled || hub.isDisposed) return;
                       if (scanGeneration !== generation) {
                         scan();
                         return;
@@ -849,7 +877,7 @@ export function createRequestTracker(
                     (cause: unknown) => {
                       evaluating.delete(entry);
                       evaluated.add(entry);
-                      if (settled || disposed) return;
+                      if (settled || hub.isDisposed) return;
                       if (scanGeneration !== generation) {
                         scan();
                         return;
@@ -867,7 +895,10 @@ export function createRequestTracker(
             }
             call.signal.addEventListener('abort', onAbort, { once: true });
             listeners.add(scan);
-            scan();
+            offDispose = hub.onDispose(() => {
+              scan();
+            });
+            if (!settled) scan();
           }),
           deadline.remaining(),
           timedOut,
