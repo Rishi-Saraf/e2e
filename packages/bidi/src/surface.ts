@@ -217,6 +217,7 @@ export class BidiSurface implements EngineDisposable {
       this.topLevelOf(context)?.dropFrame(context);
       return;
     }
+    tab.destroyed();
     this.tabs.drop(tab);
   }
 

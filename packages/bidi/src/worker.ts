@@ -45,6 +45,8 @@ const EVENTS: [string, ...string[]] = [
   'browsingContext.userPromptOpened',
   'browsingContext.navigationStarted',
   'browsingContext.load',
+  // What a watch in the page reports, as on an input that closes its own tab.
+  'script.message',
 ];
 
 /**

@@ -24,9 +24,10 @@ import {
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
 import { REGISTRY_KEY } from '@e2e-dev/dom';
+import type { BrowsingContext, Script } from 'webdriver-bidi-protocol';
 import { answerOr, type Budget } from './budget.ts';
 import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
-import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
+import { closedTab, invalidState, isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
 import { pageCall } from './page-lib.ts';
@@ -38,10 +39,34 @@ const LONG_PRESS_MS = 800;
 const RELEASE_MARGIN_MS = 100;
 /** How long a paced drag (`swipeTo`) takes by default. */
 const SWIPE_TO_MS = 300;
+/** How long an input whose tab closed under it waits for the browser to confirm that it destroyed that tab. */
+const CLOSE_CONFIRM_MS = 1_000;
+/** How long an input at a point waits for the frames of its tab to start watching it: a frame still loading answers late. */
+const FRAME_WATCH_MS = 100;
+
 /** The time between two moves of a paced drag: one frame at 60 Hz. */
 const FRAME_MS = 16;
 /** The share of a box one wheel scroll covers, by momentum, as the web engine scrolls. */
 const WHEEL_SHARE: Readonly<Record<Momentum, number>> = { none: 0.5, slow: 0.75, fast: 1.5 };
+
+/**
+ * Watches a document for an input's own press: it reports the first trusted
+ * `type` event after the first `skip`, which a modifier's keydown before the
+ * key takes, then stops watching, as it does after `ms`.
+ */
+const WATCH_PRESS = `(report, type, skip, ms) => { let seen = 0; const stop = () => removeEventListener(type, heard, true); const heard = (event) => { if (!event.isTrusted || ++seen <= skip) return; report(true); stop(); }; addEventListener(type, heard, true); setTimeout(stop, ms); }`;
+
+/**
+ * Watches the node with page id `id` for its checked state to become `want`:
+ * a native box's on its change event, which a click the app cancels never
+ * fires and which leaves no shadow root, and a custom control's when its app
+ * sets `aria-checked`. It reports
+ * each time, until `ms` passes.
+ */
+const WATCH_CHECKED = `(report, id, key, want, ms) => { const node = globalThis[Symbol.for(key)]?.get(id)?.deref(); if (!(node instanceof Element)) return; const observer = new MutationObserver(() => check()); const stop = () => { observer.disconnect(); node.removeEventListener('change', check, true); }; const check = () => { const now = node instanceof HTMLInputElement && (node.type === 'checkbox' || node.type === 'radio') ? node.checked : node.getAttribute('aria-checked')?.toLowerCase() === 'true'; if (now === want) report(true); }; observer.observe(node, { attributes: true, attributeFilter: ['aria-checked'] }); node.addEventListener('change', check, true); setTimeout(stop, ms); }`;
+
+/** How many page watches this process started: each reports on a channel of its own. */
+let watches = 0;
 
 /** What every action reads beside its tab. */
 export interface ActionContext {
@@ -64,6 +89,26 @@ interface Step extends WaitTarget {
 }
 
 type ActionOf<K extends LocatorAction['kind']> = Extract<LocatorAction, { readonly kind: K }>;
+
+/**
+ * An input's own press, which `WATCH_PRESS` watches for: in the document of
+ * `context`, and with `frames` in the frames inside it too, the first `type`
+ * event after the first `skip`.
+ */
+interface Press {
+  readonly context: string;
+  readonly frames: boolean;
+  readonly type: 'pointerdown' | 'keydown';
+  readonly skip: number;
+}
+
+/** A watch in the page: whether it reported, and the end of listening for it. */
+interface PageWatch {
+  readonly reported: () => boolean;
+  /** Drops the reports so far, as a read that finds the page back in its old state does: a report the page sends later still counts. */
+  readonly undo: () => void;
+  readonly stop: () => void;
+}
 
 interface Box {
   readonly x: number;
@@ -152,11 +197,11 @@ export async function performAtPoint(tab: Tab, point: ViewportPoint, action: Poi
   const at = whole(point);
   switch (action.kind) {
     case 'tap':
-      return click(budget, tab, at, {});
+      return click(budget, tab, tab.context, at, { frames: true });
     case 'doubleTap':
-      return click(budget, tab, at, { clickCount: 2 });
+      return click(budget, tab, tab.context, at, { clickCount: 2, frames: true });
     case 'secondaryTap':
-      return click(budget, tab, at, { button: 'right' });
+      return click(budget, tab, tab.context, at, { button: 'right', frames: true });
     case 'hover':
       return hover(budget, tab, at);
     case 'longPress':
@@ -331,7 +376,7 @@ function whole(point: ViewportPoint): ViewportPoint {
 
 async function tap(step: Step, action: ActionOf<'tap' | 'doubleTap' | 'secondaryTap' | 'multiTap'>): Promise<void> {
   const point = await actionablePoint(step, true);
-  await click(step.budget, step.home.tab, point, {
+  await click(step.budget, step.home.tab, step.home.context, point, {
     clickCount: action.kind === 'doubleTap' ? 2 : action.kind === 'multiTap' ? action.count : 1,
     button: action.kind === 'secondaryTap' ? 'right' : 'left',
     modifiers: action.modifiers ?? [],
@@ -382,29 +427,48 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
   if (initial.kind === 'none') throw notActionable(`Not a checkbox or radio button: the element has no checked state to ${kind}`);
   if (initial.kind === 'already') return;
   if (initial.kind === 'radio') throw notActionable('uncheck cannot clear a radio button; select another radio in its group');
-  await click(step.budget, step.home.tab, await actionablePoint(step, true), {});
+  const point = await actionablePoint(step, true);
+  const { tab, context, pageId } = step.home;
+  const changed = await watchPage(tab, context, WATCH_CHECKED, [
+    { type: 'string', value: pageId },
+    { type: 'string', value: REGISTRY_KEY },
+    { type: 'boolean', value: want },
+    { type: 'number', value: step.budget.deadline.remaining() },
+  ]);
   let read = false;
-  await pollCondition({
-    deadline: step.deadline,
-    signal: step.call.signal,
-    negated: false,
-    evaluate: async () => {
-      let state: boolean | null;
-      try {
-        state = await op(step, 'readChecked');
-      } catch (cause) {
-        // The control left the page before its state was read: a todo list removes a row once its box is checked, but an
-        // app can also cancel the click and render an unchecked copy. A native box is read as it left the page; a custom
-        // control, whose state no detached node keeps, is taken to have done its work, as the Electron engine does.
-        if (read || !isGone(cause)) throw cause;
-        if ((await leftChecked(step)) !== !want) return true;
-        throw notActionable(`clicking the element did not ${kind} it: it left the page ${want ? 'unchecked' : 'checked'}`);
-      }
-      read = true;
-      return state === want;
-    },
-    onTimeout: () => notActionable(`clicking the element did not ${kind} it`),
-  });
+  try {
+    await click(step.budget, tab, context, point, {});
+    await pollCondition({
+      deadline: step.deadline,
+      signal: step.call.signal,
+      negated: false,
+      evaluate: async () => {
+        let state: boolean | null;
+        try {
+          state = await op(step, 'readChecked');
+        } catch (cause) {
+          // A box whose change closes its popup, as a consent dialog's does, did its work once the browser destroyed that tab,
+          // when the page reported the change before it closed. Firefox drops what a page reports once it called `window.close()`,
+          // as an app that saves the box and then closes in one callback does: with no report, the input fails as it did.
+          if ((tab.closed || closedTab(cause)) && (await tabDestroyed(tab, step.budget, context)) && changed.reported()) return true;
+          // The control left the page before its state was read: a todo list removes a row once its box is checked, but an
+          // app can also cancel the click and render an unchecked copy. A native box is read as it left the page; a custom
+          // control, whose state no detached node keeps, is taken to have done its work, as the Electron engine does.
+          if (read || !isGone(cause)) throw cause;
+          if ((await leftChecked(step)) !== !want) return true;
+          throw notActionable(`clicking the element did not ${kind} it: it left the page ${want ? 'unchecked' : 'checked'}`);
+        }
+        read = true;
+        // A report arrives before a read the page answers after it, so this read is the newer: an app can take the change
+        // back after its box reported it.
+        if (state !== want) changed.undo();
+        return state === want;
+      },
+      onTimeout: () => notActionable(`clicking the element did not ${kind} it`),
+    });
+  } finally {
+    changed.stop();
+  }
 }
 
 /**
@@ -434,7 +498,11 @@ async function press(step: Step, action: ActionOf<'press'>): Promise<void> {
   const chord = keyChord(action.key);
   await waitReady(step, 'checkConnected');
   await step.budget.send(() => op(step, 'focus'));
-  await step.budget.send(() => step.home.tab.keyboard.pressChord(chord.key, chord.modifiers));
+  const { budget, home } = step;
+  const { keyboard } = home.tab;
+  // The key's own keydown follows one for each modifier that goes down before it.
+  const ownPress: Press = { context: home.context, frames: false, type: 'keydown', skip: keyboard.unheldValues(chord.modifiers).length };
+  await closingOwnTab(budget, home.tab, ownPress, () => budget.send(() => keyboard.pressChord(chord.key, chord.modifiers)));
 }
 
 async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promise<void> {
@@ -515,7 +583,7 @@ async function chooseFiles(step: Step, files: readonly string[]): Promise<void> 
   });
   try {
     const point = await actionablePoint(step, true);
-    await click(step.budget, tab, point, {});
+    await click(step.budget, tab, step.home.context, point, {});
     const waitMs = Math.max(1, step.deadline.remaining());
     const info = await withTimeout(chooser, waitMs, () => new TestError('ACTION_FAILED', `the control opened no file chooser within ${waitMs}ms of the tap`));
     if (info.element === undefined) throw unsupported('the file chooser the control opened names no file input to take the files');
@@ -588,9 +656,113 @@ async function scrollTo(step: Step, action: ActionOf<'scrollTo'>): Promise<void>
 
 // --- pointer gestures at a point, which node and point actions share ---
 
-async function click(budget: Budget, tab: Tab, at: ViewportPoint, options: { readonly clickCount?: number; readonly button?: MouseButton; readonly modifiers?: readonly string[] }): Promise<void> {
-  const { clickCount = 1, button = 'left', modifiers = [] } = options;
-  await budget.send(() => tab.mouse.click(at.x, at.y, button, clickCount, tab.keyboard.unheldValues(modifiers)));
+/** Clicks at a point of the tab's viewport, which lands in the document of `context`, or with `frames` in a frame inside it. */
+async function click(budget: Budget, tab: Tab, context: string, at: ViewportPoint, options: { readonly clickCount?: number; readonly button?: MouseButton; readonly modifiers?: readonly string[]; readonly frames?: boolean }): Promise<void> {
+  const { clickCount = 1, button = 'left', modifiers = [], frames = false } = options;
+  await closingOwnTab(budget, tab, { context, frames, type: 'pointerdown', skip: 0 }, () => budget.send(() => tab.mouse.click(at.x, at.y, button, clickCount, tab.keyboard.unheldValues(modifiers))));
+}
+
+/**
+ * Runs a click or a key press, which reads nothing before it sends: one that
+ * fails because its tab closed, as a click or a key that closes a popup does
+ * before the rest of its input lands, succeeded once the browser confirms
+ * it destroyed that tab, when the page reported the input's own press first.
+ * One whose tab closed before that press reached the page, as on a
+ * pointerenter, a modifier's keydown, or an earlier input in the queue,
+ * fails as it did, and so does one whose tab the browser or its connection
+ * going away closes unconfirmed: it may have committed. A tab that closed
+ * before the input started fails the input: nothing of it reached the app.
+ */
+async function closingOwnTab(budget: Budget, tab: Tab, ownPress: Press, input: () => Promise<void>): Promise<void> {
+  if (tab.closed) throw invalidState('the tab closed before the input was sent');
+  const pressed = await watchPage(
+    tab,
+    ownPress.context,
+    WATCH_PRESS,
+    [
+      { type: 'string', value: ownPress.type },
+      { type: 'number', value: ownPress.skip },
+      { type: 'number', value: budget.deadline.remaining() },
+    ],
+    ownPress.frames,
+  );
+  try {
+    await input();
+  } catch (cause) {
+    if ((tab.closed || closedTab(cause)) && (await tabDestroyed(tab, budget)) && pressed.reported()) return;
+    throw cause;
+  } finally {
+    pressed.stop();
+  }
+}
+
+/**
+ * Runs `watcher` in the document of `context` with a function that reports
+ * through a channel of its own, then `args`. A report goes out as the page
+ * makes it, so it arrives even from a tab the input it watches then closes,
+ * before the browser says the tab closed. With `frames`, for an input at a
+ * point, which lands in whatever document is drawn there, the watcher runs
+ * in every frame inside that document too: each it starts in within
+ * `FRAME_WATCH_MS`, since a frame still loading answers only once it loads.
+ */
+async function watchPage(tab: Tab, context: string, watcher: string, args: readonly Script.LocalValue[], frames = false): Promise<PageWatch> {
+  watches += 1;
+  const channel = `e2e-watch-${watches}`;
+  let reported = false;
+  const stop = tab.connection.on('script.message', (message) => {
+    if (message.channel === channel) reported = true;
+  });
+  const start = (document: string): Promise<unknown> =>
+    tab.connection.send('script.callFunction', {
+      functionDeclaration: watcher,
+      target: { context: document },
+      arguments: [{ type: 'channel', value: { channel } }, ...args],
+      awaitPromise: false,
+      resultOwnership: 'none',
+    });
+  try {
+    const within = (info: BrowsingContext.Info): string[] => (info.children ?? []).flatMap((child) => [child.context, ...within(child)]);
+    const inside = frames ? (await tab.connection.send('browsingContext.getTree', { root: context })).contexts.flatMap(within) : [];
+    // A frame that went away since the tree was read, or that cannot run the watcher yet, reports nothing: an input
+    // that closes the tab from it fails as it did.
+    const framesWatching = Promise.all(inside.map((frame) => start(frame).catch(() => undefined)));
+    await Promise.all([start(context), answerOr(framesWatching, FRAME_WATCH_MS, undefined)]);
+  } catch (cause) {
+    stop();
+    throw cause;
+  }
+  return {
+    reported: () => reported,
+    undo: () => {
+      reported = false;
+    },
+    stop,
+  };
+}
+
+/**
+ * Whether the browser destroyed the tab, which it reports a moment after a
+ * call to the closing tab fails: waited for up to `CLOSE_CONFIRM_MS`, never
+ * past the operation's end. `context` is the document the call went to: a
+ * frame's fails the same way when the app removed only that frame, so a tab
+ * the browser still lists is not waited on. Nor is any once the connection
+ * closed.
+ */
+async function tabDestroyed(tab: Tab, budget: Budget, context = tab.context): Promise<boolean> {
+  if (tab.connection.closed) return false;
+  if (context !== tab.context && !tab.closed) {
+    const listed = await tab.connection.send('browsingContext.getTree', { root: tab.context, maxDepth: 0 }).then(
+      () => true,
+      () => false,
+    );
+    if (listed) return false;
+  }
+  const waitMs = Math.max(1, Math.min(CLOSE_CONFIRM_MS, budget.deadline.remaining()));
+  return await withTimeout(
+    tab.whenDestroyed.then(() => true),
+    waitMs,
+    () => new Error('the browser did not confirm that the tab closed'),
+  ).catch(() => false);
 }
 
 async function hover(budget: Budget, tab: Tab, at: ViewportPoint): Promise<void> {

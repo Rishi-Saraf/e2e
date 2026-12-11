@@ -62,6 +62,13 @@ export class Tab {
   readonly mouse: Mouse;
   /** Set once the browser says the tab closed. */
   closed = false;
+  /**
+   * Settles once the browser destroys the tab's browsing context: the tab
+   * itself closed, where the browser or its connection going away closes it
+   * unconfirmed.
+   */
+  readonly whenDestroyed: Promise<void>;
+  private confirmDestroyed: () => void = () => undefined;
   /** The page id of the document element the root id stands for, from the newest read. */
   rootPageId: string | undefined;
   private readonly homes = new Map<string, string>();
@@ -82,6 +89,14 @@ export class Tab {
   ) {
     this.keyboard = new Keyboard(connection, () => this.context);
     this.mouse = new Mouse(connection, () => this.context, onPointerMove);
+    this.whenDestroyed = new Promise((resolve) => {
+      this.confirmDestroyed = resolve;
+    });
+  }
+
+  /** The browser destroyed the tab's browsing context. */
+  destroyed(): void {
+    this.confirmDestroyed();
   }
 
   /**

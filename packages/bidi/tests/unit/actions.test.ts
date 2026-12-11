@@ -31,8 +31,9 @@ type PageAnswer = { readonly value: unknown } | { readonly exception: string };
  * name and arguments (a node op as `op` with the op's name first), and every
  * other script with `script`. Input goes through and is recorded in `inputs`.
  */
-function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Promise<PageAnswer>, script: () => unknown, syncFrameBeforeWheel = false): { tab: Tab; inputs: unknown[] } {
+function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Promise<PageAnswer>, script: () => unknown, syncFrameBeforeWheel = false): { tab: Tab; inputs: unknown[]; drop: () => void } {
   let receive: (message: string) => void = () => undefined;
+  let drop: () => void = () => undefined;
   const inputs: unknown[] = [];
   const reply = (id: number, result: unknown): void => queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result })));
   const transport: BidiTransport = {
@@ -56,10 +57,12 @@ function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Pro
     onMessage: (handler) => {
       receive = handler;
     },
-    onClose: () => undefined,
+    onClose: (handler) => {
+      drop = () => handler('the browser went away');
+    },
     close: () => undefined,
   };
-  return { tab: new Tab(new BidiConnection(transport), 'top', undefined, syncFrameBeforeWheel), inputs };
+  return { tab: new Tab(new BidiConnection(transport), 'top', undefined, syncFrameBeforeWheel), inputs, drop: () => drop() };
 }
 
 /** A budget of one second for an action named `label`. */
@@ -115,6 +118,26 @@ describe('check', () => {
     const { tab } = scriptedTab(replacedCheckbox(), () => ({ type: 'boolean', value: true }));
     const context = { projectRoot: '.', home: () => home(tab) };
     await expect(performOnNode(context, home(tab), { kind: 'check' }, budgetFor('check'))).resolves.toBeUndefined();
+  });
+
+  it('fails as an input that may have committed when the connection drops after a read found the box unchanged', async () => {
+    let reads = 0;
+    const page = scriptedTab(
+      (name) => {
+        if (name === 'checkState') return { value: { kind: 'toggle' } };
+        if (name === 'probeActionable') return { value: { ok: true, point: { x: 20, y: 20 }, ownBox: { x: 10, y: 10, width: 20, height: 20 } } };
+        if (name !== 'readChecked') return { value: null };
+        reads += 1;
+        if (reads === 1) return { value: false };
+        page.drop();
+        return new Promise<PageAnswer>(() => undefined);
+      },
+      () => ({ type: 'null' }),
+    );
+    const { tab } = page;
+    const context = { projectRoot: '.', home: () => home(tab) };
+    const budget = budgetFor('check');
+    await expect(budget.run(() => performOnNode(context, home(tab), { kind: 'check' }, budget))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
   });
 });
 
