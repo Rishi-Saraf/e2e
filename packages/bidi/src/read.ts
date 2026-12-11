@@ -20,10 +20,11 @@ import {
   type EngineSnapshot,
   type LocatorExpression,
   type SemanticNode,
+  type ViewportPoint,
 } from '@e2e-dev/core/engine';
 import { frameGone, stale, unsupported } from './errors.ts';
 import { assembleTree, SECURE_FIELD_SELECTOR, type AllCandidateFilter, type FrameChild } from '@e2e-dev/dom';
-import { pageRead, type ReadAnswer, type ReadOptions } from './page-lib.ts';
+import { pageCall, pageRead, type DrawnFrame, type ReadAnswer, type ReadOptions } from './page-lib.ts';
 import { MAX_FRAME_DEPTH, ROOT_ID, type Tab } from './tab.ts';
 import { BidiClosedError, BidiError } from './protocol/connection.ts';
 
@@ -60,6 +61,12 @@ interface Captured {
   readonly documentOf: Map<string, string>;
   /** The browsing context of the document each entered iframe node shows. */
   readonly frameContexts: Map<string, string>;
+  /**
+   * Under a frame drawn mirrored, the far corner of each node's padding box in
+   * this read's viewport, as no frame has clipped it: the right and bottom
+   * edges inside its borders, which the mirrored frame draws first.
+   */
+  readonly farCorners: Map<string, ViewportPoint>;
 }
 
 interface WalkStep {
@@ -85,8 +92,70 @@ interface Walk {
   readonly deadline: number;
 }
 
-/** Reads the tab's document and the frames the walk enters. */
-async function capture(walk: Walk, browsingContext: string, framePath: readonly string[], budget: number): Promise<Captured> {
+/**
+ * A child document's tree as the frame draws it when a transform scales or
+ * mirrors the frame: every box scaled about the frame's content box, and the
+ * content box's inset inside `border` (the frame's drawn box) where the
+ * transform puts it, so the projection's shift and clip place each node
+ * where it shows. An offset into a node still counts drawn pixels from its
+ * drawn top-left corner, inside the border drawn there: on a mirrored axis
+ * the corner `farCorners` holds for the node, whatever clipped it since. The
+ * far corners come back as the frame draws them, for a frame above that
+ * mirrors this one in turn. In a frame a transform rotates, skews, or tilts,
+ * no box says where a node shows, so its nodes keep none: an offset into
+ * one has no point to land on.
+ */
+function drawnChild(child: FrameChild, border: NonNullable<SemanticNode['rect']>, drawn: DrawnFrame, farCorners: ReadonlyMap<string, ViewportPoint>): { readonly child: FrameChild; readonly farCorners: ReadonlyMap<string, ViewportPoint> } {
+  const { scaleX, scaleY } = drawn;
+  if (!drawn.exact) {
+    const boxless = ({ rect: _rect, origin: _origin, children, ...rest }: SemanticNode): SemanticNode => ({ ...rest, ...(children === undefined ? {} : { children: children.map(boxless) }) });
+    return { child: { ...child, tree: boxless(child.tree) }, farCorners: new Map() };
+  }
+  if (scaleX === 1 && scaleY === 1) return { child, farCorners };
+  const { width, height } = drawn;
+  // Where a point of the frame's viewport lands, from the drawn content box's top-left corner.
+  const alongX = (x: number): number => (scaleX < 0 ? (x - width) * scaleX : x * scaleX);
+  const alongY = (y: number): number => (scaleY < 0 ? (y - height) * scaleY : y * scaleY);
+  const drawnCorners = new Map<string, ViewportPoint>();
+  const place = (node: SemanticNode): SemanticNode => {
+    const { rect, origin, children, ...rest } = node;
+    const placed = rect === undefined ? undefined : {
+      x: Math.min(alongX(rect.x), alongX(rect.x + rect.width)),
+      y: Math.min(alongY(rect.y), alongY(rect.y + rect.height)),
+      width: rect.width * Math.abs(scaleX),
+      height: rect.height * Math.abs(scaleY),
+    };
+    // The padding box's two corners, as no frame clipped them: a mirrored axis draws the far one first.
+    const near = origin ?? rect;
+    const far = farCorners.get(node.ref.id);
+    const corner =
+      placed === undefined || near === undefined
+        ? undefined
+        : {
+            x: scaleX < 0 ? (far === undefined ? placed.x : alongX(far.x)) : alongX(near.x),
+            y: scaleY < 0 ? (far === undefined ? placed.y : alongY(far.y)) : alongY(near.y),
+          };
+    if (near !== undefined && far !== undefined) {
+      drawnCorners.set(node.ref.id, { x: alongX(scaleX < 0 ? near.x : far.x), y: alongY(scaleY < 0 ? near.y : far.y) });
+    }
+    return {
+      ...rest,
+      ...(placed === undefined ? {} : { rect: placed }),
+      ...(corner === undefined || placed === undefined || (corner.x === placed.x && corner.y === placed.y) ? {} : { origin: corner }),
+      ...(children === undefined ? {} : { children: children.map(place) }),
+    };
+  };
+  const left = scaleX < 0 ? drawn.x + width * scaleX : drawn.x;
+  const top = scaleY < 0 ? drawn.y + height * scaleY : drawn.y;
+  return { child: { tree: place(child.tree), inset: { x: left - border.x, y: top - border.y, width: width * Math.abs(scaleX), height: height * Math.abs(scaleY) } }, farCorners: drawnCorners };
+}
+
+/**
+ * Reads the tab's document and the frames the walk enters. `mirrored` says a
+ * frame above draws the document mirrored, so the read keeps each node's far
+ * corner for that frame to place the node by.
+ */
+async function capture(walk: Walk, browsingContext: string, framePath: readonly string[], budget: number, mirrored: boolean): Promise<Captured> {
   const step = walk.steps?.[framePath.length];
   const selectors = step === undefined ? walk.selectors : step.selectors;
   const filter = step === undefined ? walk.filter : step.filter;
@@ -121,6 +190,19 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
   }
   const documentOf = new Map<string, string>(ids.map((id) => [id, browsingContext]));
   const frameContexts = new Map<string, string>();
+  // A frame above that draws this document mirrored counts an offset from each node's far corner, read here, where no
+  // frame has clipped the node yet. A node with no border is not listed.
+  const farCorners = new Map<string, ViewportPoint>();
+  if (mirrored) {
+    const borders = await pageCall(walk.tab.connection, browsingContext, 'farBorders', ids.filter((_, index) => nodes[index]?.rect !== null));
+    for (const [index, { rect, origin }] of nodes.entries()) {
+      const id = ids[index];
+      if (rect === null || id === undefined) continue;
+      const right = borders[id]?.right ?? (origin?.x ?? rect.x) - rect.x;
+      const bottom = borders[id]?.bottom ?? (origin?.y ?? rect.y) - rect.y;
+      farCorners.set(id, { x: rect.x + rect.width - right, y: rect.y + rect.height - bottom });
+    }
+  }
   let nodeCount = nodes.length;
   let truncated = answer.truncated;
   const children = new Map<number, FrameChild>();
@@ -151,9 +233,12 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
       truncated = true;
       continue;
     }
+    const rect = nodes[index]?.rect ?? null;
+    const drawn = rect === null ? null : (answer.drawnFrames[index] ?? null);
+    const flipped = drawn !== null && drawn.exact && (drawn.scaleX < 0 || drawn.scaleY < 0);
     let read: Captured;
     try {
-      read = await capture(walk, child, [...framePath, selector], budget - nodeCount);
+      read = await capture(walk, child, [...framePath, selector], budget - nodeCount, mirrored || flipped);
     } catch (cause) {
       // Only a frame that navigated or closed under the read leaves the tree incomplete, not wrong; a lost connection or any other failure fails the read at any depth.
       if (cause instanceof BidiClosedError || !frameGone(cause)) throw cause;
@@ -162,7 +247,12 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
     }
     // The frame can navigate between the URL check and the read, and a read answers for the document it found: an off-site one stays a boundary.
     if (walk.mode === 'tree' && !isOnSiteFrame(read.answer.href, walk.context.site)) continue;
-    children.set(index, { tree: read.tree, inset });
+    const shown = rect === null || drawn === null ? { child: { tree: read.tree, inset }, farCorners: read.farCorners } : drawnChild({ tree: read.tree, inset }, rect, drawn, read.farCorners);
+    children.set(index, shown.child);
+    // The frame's document is placed from its content box, so the corners move with it, unclipped.
+    if (mirrored && rect !== null) {
+      for (const [id, corner] of shown.farCorners) farCorners.set(id, { x: corner.x + rect.x + shown.child.inset.x, y: corner.y + rect.y + shown.child.inset.y });
+    }
     frameContexts.set(ids[index]!, child);
     for (const [id, document] of read.documentOf) documentOf.set(id, document);
     for (const [id, document] of read.frameContexts) frameContexts.set(id, document);
@@ -177,7 +267,7 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
       selected.set(matchedSelector, into);
     }
   }
-  return { tree: assembleTree(nodes, ids, framePath, children), nodeCount, truncated, answer, selected, ariaHidden, labels, documentOf, frameContexts };
+  return { tree: assembleTree(nodes, ids, framePath, children), nodeCount, truncated, answer, selected, ariaHidden, labels, documentOf, frameContexts, farCorners };
 }
 
 /** The URL a frame's browsing context shows, as the browser reports it. */
@@ -226,7 +316,7 @@ function isOnSiteFrame(url: string, site: string | undefined): boolean {
 
 /** Reads the tab for an observation. */
 export async function observeTab(tab: Tab, context: ReadContext, deadline: number): Promise<EngineSnapshot> {
-  const read = await capture({ tab, context, mode: 'tree', enterFrames: true, selectors: [], deadline }, tab.context, [], MAX_OBSERVED_NODES);
+  const read = await capture({ tab, context, mode: 'tree', enterFrames: true, selectors: [], deadline }, tab.context, [], MAX_OBSERVED_NODES, false);
   return {
     location: read.answer.href,
     root: read.tree,
@@ -429,6 +519,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
     tab.context,
     [],
     MAX_LOCATE_NODES,
+    false,
   );
   const order = new Map<string, number>();
   const byId = new Map<string, SemanticNode>();

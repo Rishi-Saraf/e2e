@@ -56,11 +56,20 @@ export interface PageLibrary {
   /** The window of the iframe that holds this document's focus, which answers as that frame's browsing context; null when focus is in this document. */
   focusedFrame(): Window | null;
   /**
-   * Where the frame's content starts in this document's viewport, and, for a
-   * point of the frame's own viewport, whether the frame is what a click at
-   * that point reaches here: shown, and not covered.
+   * How the frame's viewport maps into this document's as rendered: a point
+   * p of it is at the start plus p times the scale here, a negative scale
+   * for a frame a transform mirrors. `exact` is false for a frame a
+   * transform rotates, skews, or tilts, which no start and scale describe.
+   * For a point of the frame's own viewport, `hit` says whether the frame is
+   * what a click there reaches here: shown, and not covered.
    */
-  frameBox(selector: string, x?: number, y?: number): { readonly x: number; readonly y: number; readonly hit: boolean } | null;
+  frameBox(selector: string, x?: number, y?: number): FrameBox | null;
+  /**
+   * The widths of the borders drawn at the right and bottom of the elements
+   * with these ids, scaled and mirrored with each one's box, for each one
+   * with a border.
+   */
+  farBorders(ids: readonly string[]): Readonly<Record<string, FarBorders>>;
   placeMasks(selector: string): MaskState;
   removeMasks(selector: string): MaskState;
   /** The viewport, the page's size, and where it is scrolled to, in CSS pixels. */
@@ -86,6 +95,27 @@ export interface PageLibrary {
    * no drop.
    */
   htmlDrag(fromX: number, fromY: number, toX: number, toY: number, sourceId?: string): 'none' | 'cancelled' | 'dropped' | 'refused';
+}
+
+/** How a frame's viewport maps into its parent document's as rendered (`PageLib.frameBox`). */
+export interface DrawnFrame {
+  readonly x: number;
+  readonly y: number;
+  /** The frame's viewport size in its own pixels, with the fractions `clientWidth` and `clientHeight` round away. */
+  readonly width: number;
+  readonly height: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly exact: boolean;
+}
+
+export interface FrameBox extends DrawnFrame {
+  readonly hit: boolean;
+}
+
+export interface FarBorders {
+  readonly right: number;
+  readonly bottom: number;
 }
 
 export interface PageMetrics {
@@ -119,6 +149,8 @@ export interface ReadAnswer {
   readonly invalid: Record<string, string>;
   /** Each listed iframe's browsing context, by `RawObservedNode.frame`; null for a frame with no window. */
   readonly frames: (string | null)[];
+  /** How each listed iframe with a box is drawn, by its index in `nodes`. */
+  readonly drawnFrames: Readonly<Record<number, DrawnFrame>>;
 }
 
 /** The library as one expression, built from the self-contained functions under `in-page/`. */
@@ -333,6 +365,7 @@ export async function pageRead(connection: BidiConnection, context: string, opti
     selected: meta.selected,
     invalid: meta.invalid,
     frames,
+    drawnFrames: meta.drawnFrames,
   };
 }
 

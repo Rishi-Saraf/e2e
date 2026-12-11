@@ -271,7 +271,7 @@ describe('dragTo', () => {
             args[0] === 'n1'
               ? { ok: true, point: { x: 20, y: 30 }, ownBox: { x: 10, y: 20, width: 20, height: 20 } }
               : { ok: true, point: { x: 70, y: 30 }, ownBox: { x: 60, y: 20, width: 20, height: 20 } };
-        } else if (opName === 'frameBox') value = { x: 100, y: 200, hit: true };
+        } else if (opName === 'frameBox') value = { x: 100, y: 200, scaleX: 1, scaleY: 1, exact: true, hit: true };
         else if (opName === 'prepareHtmlDrag') value = 'e2e-drag:1';
         else if (opName === 'htmlDrag') value = 'dropped';
         reply({ type: 'success', result: { type: 'string', value: JSON.stringify(value) }, realm: 'r' });
@@ -375,7 +375,7 @@ describe('dragTo', () => {
           value = { ok: true, point: { x: 100, y: 50 }, ownBox: { x: 0, y: 0, width: 200, height: 420 } };
         } else if (opName === 'frameBox') {
           frameChecks.push(args);
-          value = { x: 10, y: 20, hit: true };
+          value = { x: 10, y: 20, scaleX: 1, scaleY: 1, exact: true, hit: true };
         }
         reply({ type: 'success', result: { type: 'string', value: JSON.stringify(value) }, realm: 'r' });
       },

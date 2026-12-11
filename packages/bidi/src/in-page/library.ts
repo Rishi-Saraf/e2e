@@ -34,10 +34,14 @@ interface PageLibraryDeps {
 export function createPageLibrary(deps: PageLibraryDeps) {
   const { readSemantics, encodeJsonTransfer, nodeOp, activeUnder, placeMasks, removeMasks, nextFrame, closedShadowRootsKey, registryKey } = deps;
   const closedRoots = Reflect.get(globalThis, Symbol.for(closedShadowRootsKey)) as WeakMap<Element, ShadowRoot> | undefined;
-  const element = (id: string): Node => {
+  const registered = (id: string): Node | undefined => {
     const registry = Reflect.get(globalThis, Symbol.for(registryKey)) as Map<string, WeakRef<Node>> | undefined;
     const found = registry === undefined ? undefined : registry.get(id)?.deref();
-    if (found === undefined || !found.isConnected) throw new Error('Node is detached: it is no longer in the document');
+    return found?.isConnected === true ? found : undefined;
+  };
+  const element = (id: string): Node => {
+    const found = registered(id);
+    if (found === undefined) throw new Error('Node is detached: it is no longer in the document');
     return found;
   };
   const shadowOf = (el: Element): ShadowRoot | null => el.shadowRoot ?? closedRoots?.get(el) ?? null;
@@ -45,6 +49,11 @@ export function createPageLibrary(deps: PageLibraryDeps) {
   const elementChildren = typeof Element === 'function' ? Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get : undefined;
   const childrenOf = (parent: Element | ShadowRoot): HTMLCollection =>
     elementChildren !== undefined && parent instanceof Element ? (elementChildren.call(parent) as HTMLCollection) : parent.children;
+  // The slot a closed shadow root assigns an element to, which assignedSlot hides outside the root: its slots still list it.
+  const closedSlot = (el: Element): HTMLSlotElement | null => {
+    const shadow = el.parentElement === null ? null : (closedRoots?.get(el.parentElement) ?? null);
+    return shadow === null ? null : (Array.from(shadow.querySelectorAll('slot')).find((slot) => slot.assignedElements().includes(el)) ?? null);
+  };
   const collectRoots = (): (Document | ShadowRoot)[] => {
     const roots: (Document | ShadowRoot)[] = [document];
     const visit = (root: Document | ShadowRoot): void => {
@@ -95,6 +104,86 @@ export function createPageLibrary(deps: PageLibraryDeps) {
       found = at instanceof Element ? at : null;
     }
     return found;
+  };
+  /** The HTML elements whose box is replaced content, which draw a transform even when inline. */
+  const REPLACED = new Set(['iframe', 'frame', 'object', 'embed', 'img', 'video', 'canvas']);
+  /**
+   * How a frame element's viewport maps into this document's as rendered:
+   * a point p of it is at the start plus p times the scale, a negative scale
+   * for a frame a transform mirrors, and the viewport is `width` by `height`
+   * of its own pixels. `exact` is false for a frame a transform rotates,
+   * skews, or tilts, which no start and scale describe.
+   */
+  const drawnFrame = (frame: Element): { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly scaleX: number; readonly scaleY: number; readonly exact: boolean } => {
+    const box = frame.getBoundingClientRect();
+    const style = getComputedStyle(frame);
+    // The transforms of the frame and of every element above it in the tree as drawn (a slotted frame's slot, a closed
+    // root's too, and the shadow tree around it), as one map: whether they only scale each axis, and which axes they mirror. The scale itself is the rendered box against the laid-out size, zoom included.
+    // An element in the top layer (a modal dialog, an open popover, a fullscreen element) is drawn by its own transform only: the walk stops there.
+    const near = (value: number): boolean => Math.abs(value) < 1e-6;
+    let linear = new DOMMatrix();
+    // Under a box that keeps its children in 3D (preserve-3d), the boxes it keeps are drawn as one 3D scene, which
+    // overflow, opacity, and other grouping properties can still flatten: the walk does not read that, so a frame in such
+    // a run that any box of it tilts has no mapping. A motion path turns a box along the path's direction, which only
+    // the path's geometry gives, so a frame on one has no mapping either.
+    let deepTilt = false;
+    // Whether the box the walk came from, or a box of the 3D run it keeps, tilts.
+    let tiltBelow = false;
+    let onPath = false;
+    const axes: Readonly<Record<string, string>> = { x: '1,0,0', y: '0,1,0', z: '0,0,1' };
+    for (let node: Element | null = frame, top = false; node !== null && !top; node = node.assignedSlot ?? closedSlot(node) ?? node.parentElement ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : null)) {
+      // The prototype's method: a form's named control, such as <input name="matches">, shadows the form's own.
+      top = Element.prototype.matches.call(node, ':modal, :popover-open, :fullscreen');
+      const own = getComputedStyle(node);
+      // A box that is not laid out, or an inline box that is not replaced, draws no transform of its own: the browser ignores it.
+      if (own.display === 'contents' || (own.display === 'inline' && !REPLACED.has(node.localName) && !(node instanceof SVGElement))) continue;
+      if (node !== frame) {
+        // A box draws its children under its perspective, then flat in its own plane unless it keeps them in 3D.
+        if (own.perspective !== 'none') linear = new DOMMatrix('perspective(' + own.perspective + ')').multiply(linear);
+        if (own.transformStyle === 'preserve-3d') {
+          if (tiltBelow) deepTilt = true;
+        } else {
+          linear.m13 = linear.m23 = linear.m43 = 0;
+          tiltBelow = false;
+        }
+      }
+      if (own.offsetPath !== 'none') onPath = true;
+      let local = new DOMMatrix();
+      if (own.rotate !== 'none') {
+        // Serialized with its axis when it turns about another than z: "y 180deg", "1 0 0 0deg".
+        const parts = own.rotate.split(' ');
+        const axis = parts.length === 1 ? '0,0,1' : parts.length === 2 ? axes[parts[0] ?? ''] : parts.slice(0, 3).join(',');
+        local = local.multiply(new DOMMatrix('rotate3d(' + (axis ?? '0,0,1') + ',' + (parts.at(-1) ?? '0deg') + ')'));
+      }
+      if (own.scale !== 'none') {
+        const [scaleX = 1, scaleY = scaleX] = own.scale.split(' ').map(Number);
+        local = local.scale(scaleX, scaleY);
+      }
+      if (own.transform !== 'none') local = local.multiply(new DOMMatrix(own.transform));
+      tiltBelow ||= [local.m13, local.m23, local.m31, local.m32].some((value) => !near(value));
+      linear = local.multiply(linear);
+    }
+    // The frame lies in the plane z = 0, which the z column (m31, m32, m33, m34) never touches: a perspective alone
+    // leaves it flat. A tilt moves x or y into z (m13, m23), which the screen drops, so a turn about x or y with no
+    // perspective draws the frame flat and narrower. Under a perspective it also moves them into w (m14, m24).
+    const exact = !onPath && !deepTilt && [linear.m12, linear.m21, linear.m14, linear.m24].every(near);
+    // The laid-out border box from the computed size, which keeps the fractions offsetWidth rounds away: a frame 100.5 pixels wide is not scaled.
+    const sides = (start: 'Left' | 'Top', end: 'Right' | 'Bottom'): number =>
+      (parseFloat(style[`padding${start}`]) || 0) + (parseFloat(style[`padding${end}`]) || 0) + (parseFloat(style[`border${start}Width`]) || 0) + (parseFloat(style[`border${end}Width`]) || 0);
+    const laidWidth = (parseFloat(style.width) || 0) + (style.boxSizing === 'border-box' ? 0 : sides('Left', 'Right'));
+    const laidHeight = (parseFloat(style.height) || 0) + (style.boxSizing === 'border-box' ? 0 : sides('Top', 'Bottom'));
+    // The computed size keeps three decimals and the drawn box is in layout units, 1/64 px in Chromium and 1/60 px in
+    // Firefox, so a frame no transform scales, such as one 33.3333% wide, reads as drawn larger or smaller by under a
+    // hundredth of a pixel: a size that close is not scaled. A scale of 1.0005 on a frame 2000 pixels wide draws it a
+    // pixel wider, which is.
+    const ratio = (drawn: number, laid: number): number => (laid > 0 && Math.abs(drawn - laid) >= 0.01 ? drawn / laid : 1);
+    const scaleX = ratio(box.width, laidWidth) * (linear.m11 < 0 ? -1 : 1);
+    const scaleY = ratio(box.height, laidHeight) * (linear.m22 < 0 ? -1 : 1);
+    // A mirrored axis draws the frame's start at the far edge of its box.
+    const left = (scaleX < 0 ? box.right : box.left) + (frame.clientLeft + (parseFloat(style.paddingLeft) || 0)) * scaleX;
+    const top = (scaleY < 0 ? box.bottom : box.top) + (frame.clientTop + (parseFloat(style.paddingTop) || 0)) * scaleY;
+    // The viewport's size with the same fractions, which clientWidth and clientHeight round away.
+    return { x: left, y: top, width: laidWidth - sides('Left', 'Right'), height: laidHeight - sides('Top', 'Bottom'), scaleX, scaleY, exact };
   };
   const packNode = (node: RawObservedNode, all: readonly RawObservedNode[]): Record<string, unknown> => {
     const states = node.states;
@@ -269,6 +358,13 @@ export function createPageLibrary(deps: PageLibraryDeps) {
       }
       const packedNodes: Record<string, unknown>[] = [];
       for (let index = 0; index < read.nodes.length; index += 1) packedNodes.push(packNode(read.nodes[index]!, read.nodes));
+      // How each listed frame with a box is drawn, by node index, measured with the read so entering it takes no call of its own.
+      const drawnFrames: Record<number, ReturnType<typeof drawnFrame>> = {};
+      for (const [index, node] of read.nodes.entries()) {
+        const id = read.ids[index];
+        const frame = node.frameSelector === undefined || node.rect === null || id === undefined ? undefined : registered(id);
+        if (frame instanceof Element) drawnFrames[index] = drawnFrame(frame);
+      }
       const meta = {
         packed: packedNodes,
         ...(idBase === undefined ? { ids: read.ids } : { idBase }),
@@ -279,6 +375,7 @@ export function createPageLibrary(deps: PageLibraryDeps) {
         viewport: { width: innerWidth, height: innerHeight },
         selected,
         invalid,
+        drawnFrames,
       };
       const sent = encodeJsonTransfer(meta, base64);
       // The engine takes no structured read here: a page that replaced the serializer answers through its own.
@@ -295,24 +392,46 @@ export function createPageLibrary(deps: PageLibraryDeps) {
       const active = activeUnder(document, closedRoots);
       return active !== null && (active.localName === 'iframe' || active.localName === 'frame') ? (active as HTMLIFrameElement).contentWindow : null;
     },
-    frameBox(selector: string, x?: number, y?: number): { readonly x: number; readonly y: number; readonly hit: boolean } | null {
+    frameBox(selector: string, x?: number, y?: number): { readonly x: number; readonly y: number; readonly scaleX: number; readonly scaleY: number; readonly exact: boolean; readonly hit: boolean } | null {
       const frame = frameAt(selector);
       if (frame === null) return null;
-      const box = frame.getBoundingClientRect();
-      const style = getComputedStyle(frame);
-      const left = box.left + frame.clientLeft + (parseFloat(style.paddingLeft) || 0);
-      const top = box.top + frame.clientTop + (parseFloat(style.paddingTop) || 0);
-      if (typeof x !== 'number' || typeof y !== 'number') return { x: left, y: top, hit: true };
-      if (!frame.checkVisibility({ visibilityProperty: true })) return { x: left, y: top, hit: false };
-      let at: Element | null = document.elementFromPoint(left + x, top + y);
+      const mapped = drawnFrame(frame);
+      if (typeof x !== 'number' || typeof y !== 'number') return { ...mapped, hit: true };
+      if (!frame.checkVisibility({ visibilityProperty: true })) return { ...mapped, hit: false };
+      const atX = mapped.x + x * mapped.scaleX;
+      const atY = mapped.y + y * mapped.scaleY;
+      let at: Element | null = document.elementFromPoint(atX, atY);
       // Into open and closed shadow roots, where an iframe can sit inside a component.
       for (let depth = 0; at !== null && depth < 32; depth += 1) {
         const shadow = at.shadowRoot ?? closedRoots?.get(at);
-        const inner = shadow?.elementFromPoint(left + x, top + y) ?? null;
+        const inner = shadow?.elementFromPoint(atX, atY) ?? null;
         if (inner === null || inner === at) break;
         at = inner;
       }
-      return { x: left, y: top, hit: at === frame };
+      return { ...mapped, hit: at === frame };
+    },
+    farBorders(ids: readonly string[]): Readonly<Record<string, { readonly right: number; readonly bottom: number }>> {
+      const far: Record<string, { readonly right: number; readonly bottom: number }> = {};
+      for (const id of ids) {
+        // A node removed since the read keeps the borders the read found.
+        const node = registered(id);
+        if (!(node instanceof Element)) continue;
+        const style = getComputedStyle(node);
+        const width = (side: 'Left' | 'Top' | 'Right' | 'Bottom'): number => Number.parseFloat(style[`border${side}Width`]) || 0;
+        const [right, bottom] = [width('Right'), width('Bottom')];
+        if (right === 0 && bottom === 0 && width('Left') === 0 && width('Top') === 0) continue;
+        // A border is drawn scaled with its box, by the element's own transform or an ancestor's: the scale is the drawn
+        // size over the laid-out one, which `offsetWidth` and `offsetHeight` round to whole pixels, so a difference
+        // within that rounding is no scale.
+        const drawn = node.getBoundingClientRect();
+        const scaleOf = (size: number, laid: number): number => (laid > 0 && Math.abs(size - laid) > 1 ? size / laid : 1);
+        const [scaleX, scaleY] = node instanceof HTMLElement ? [scaleOf(drawn.width, node.offsetWidth), scaleOf(drawn.height, node.offsetHeight)] : [1, 1];
+        // A mirrored axis draws the border across from it at the far edge: the left border on the right, the top one at
+        // the bottom.
+        const mirrored = drawnFrame(node);
+        far[id] = { right: (mirrored.scaleX < 0 ? width('Left') : right) * scaleX, bottom: (mirrored.scaleY < 0 ? width('Top') : bottom) * scaleY };
+      }
+      return far;
     },
     placeMasks,
     removeMasks,

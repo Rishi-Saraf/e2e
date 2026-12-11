@@ -765,24 +765,61 @@ describe('shadow root selector queries', () => {
       get children(): Element[] {
         return this.childNodes;
       }
+
+      matches(): boolean {
+        return false;
+      }
+    }
+    class DOMMatrix {
+      m11 = 1;
+      m12 = 0;
+      m13 = 0;
+      m14 = 0;
+      m21 = 0;
+      m22 = 1;
+      m23 = 0;
+      m24 = 0;
+      m31 = 0;
+      m32 = 0;
+
+      // The frame draws no transform, so every matrix its walk multiplies is the identity.
+      multiply(other: DOMMatrix): DOMMatrix {
+        return other;
+      }
+    }
+    class ShadowRoot {
+      constructor(readonly children: Element[]) {}
     }
     const input = Object.assign(new Element('INPUT'), { name: 'children' });
     const frame = Object.assign(new Element('IFRAME'), {
       clientLeft: 0,
       clientTop: 0,
+      parentElement: null,
       getBoundingClientRect: () => ({ left: 12, top: 34 }),
     });
     const form = new Element('FORM', [input, frame]);
     Object.defineProperty(form, input.name, { value: input });
-    const host = { shadowRoot: { children: [form] } };
+    const host = { shadowRoot: new ShadowRoot([form]) };
     const page = vm.createContext({
       Element,
+      DOMMatrix,
+      ShadowRoot,
       document: { querySelector: (selector: string) => selector === '#host' ? host : null },
-      getComputedStyle: () => ({ paddingLeft: '0px', paddingTop: '0px' }),
+      getComputedStyle: () => ({
+        display: 'block',
+        paddingLeft: '0px',
+        paddingTop: '0px',
+        perspective: 'none',
+        transformStyle: 'flat',
+        offsetPath: 'none',
+        rotate: 'none',
+        scale: 'none',
+        transform: 'none',
+      }),
     });
     const call = vm.runInContext(`(${LIBRARY_CALL})`, page) as (name: string, json: string) => Promise<string>;
     const box = await call('frameBox', JSON.stringify(['#host >>> form:nth-child(1) > iframe:nth-child(2)']));
-    expect(JSON.parse(box)).toEqual({ x: 12, y: 34, hit: true });
+    expect(JSON.parse(box)).toMatchObject({ x: 12, y: 34, scaleX: 1, scaleY: 1, exact: true, hit: true });
   });
 
   it('collects nested shadow roots when ShadowRoot lacks getElementsByTagName', async () => {
@@ -891,6 +928,7 @@ describe('compact read payload', () => {
     const page = vm.createContext({
       Symbol,
       Reflect,
+      Element: EventTarget,
       document: { documentElement: {}, title: 'Home', baseURI: 'http://app/' },
       location: { href: 'http://app/' },
       innerWidth: 1280,
@@ -981,6 +1019,7 @@ describe('compact read payload', () => {
     const page = vm.createContext({
       Symbol,
       Reflect,
+      Element: EventTarget,
       document: { documentElement: {}, title: 'Home', baseURI: 'http://app/' },
       location: { href: 'http://app/' },
       innerWidth: 1280,

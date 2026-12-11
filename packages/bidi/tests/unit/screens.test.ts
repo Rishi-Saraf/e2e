@@ -58,6 +58,7 @@ function withPages(fake: Fake): void {
         viewport: { width: 800, height: 600 },
         selected: { button: [`${context}-button`] },
         invalid: {},
+        drawnFrames: {},
       };
       return success({ type: 'array', value: [{ type: 'string', value: JSON.stringify(meta) }] });
     }

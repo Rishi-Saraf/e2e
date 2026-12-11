@@ -6,6 +6,7 @@
  * document or a frame's, holds each one.
  */
 
+import type { ViewportPoint } from '@e2e-dev/core/engine';
 import { answerWithin, type Budget } from './budget.ts';
 import { frameGone, stale } from './errors.ts';
 import { Keyboard, Mouse } from './input.ts';
@@ -31,6 +32,21 @@ export interface NodeHome {
   readonly tab: Tab;
   readonly context: string;
   readonly pageId: string;
+}
+
+/** How a frame's viewport maps into the tab's (`Tab.frameMap`). */
+export interface FrameMap {
+  readonly x: number;
+  readonly y: number;
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly exact: boolean;
+  readonly hit: boolean;
+}
+
+/** A point of a frame's viewport in the tab's. */
+export function toTab(map: FrameMap, point: ViewportPoint): ViewportPoint {
+  return { x: map.x + point.x * map.scaleX, y: map.y + point.y * map.scaleY };
 }
 
 /** A frame's browsing context: the context its iframe element is in, and the selector that finds the element there. */
@@ -200,27 +216,34 @@ export class Tab {
   }
 
   /**
-   * Where a browsing context's viewport sits in the tab's: the sum of the
-   * content boxes of the iframes between them, measured now. With `point`
-   * (in the context's own viewport), `hit` says whether a click there reaches
-   * every iframe on the way: each shown and uncovered. Undefined when a frame
-   * on the way is gone.
+   * How a browsing context's viewport maps into the tab's, through the
+   * iframes between them as they render now: a point p of it is at
+   * `(x, y)` plus p times the scale in the tab's viewport. `exact` is false
+   * when a frame on the way is rotated, skewed, or tilted. With `point` (in
+   * the context's own viewport), `hit` says whether a click there reaches
+   * every iframe on the way: each shown and uncovered. Undefined when a
+   * frame on the way is gone.
    */
-  async offsetOf(context: string, point?: { readonly x: number; readonly y: number }): Promise<{ x: number; y: number; hit: boolean } | undefined> {
-    let x = 0;
-    let y = 0;
-    let hit = true;
+  async frameMap(context: string, point?: ViewportPoint): Promise<FrameMap | undefined> {
+    let map: FrameMap = { x: 0, y: 0, scaleX: 1, scaleY: 1, exact: true, hit: true };
     for (let at = context; at !== this.context; ) {
       const link = this.frames.get(at);
       if (link === undefined) return undefined;
-      const box = await pageCall(this.connection, link.parent, 'frameBox', link.selector, ...(point === undefined ? [] : [point.x + x, point.y + y]));
+      // The point in the viewport of `at`'s parent, so far.
+      const inner = point === undefined ? undefined : toTab(map, point);
+      const box = await pageCall(this.connection, link.parent, 'frameBox', link.selector, ...(inner === undefined ? [] : [inner.x, inner.y]));
       if (box === null) return undefined;
-      hit &&= box.hit;
-      x += box.x;
-      y += box.y;
+      map = {
+        x: box.x + map.x * box.scaleX,
+        y: box.y + map.y * box.scaleY,
+        scaleX: map.scaleX * box.scaleX,
+        scaleY: map.scaleY * box.scaleY,
+        exact: map.exact && box.exact,
+        hit: map.hit && box.hit,
+      };
       at = link.parent;
     }
-    return { x, y, hit };
+    return map;
   }
 
   /** Forgets every id: the tab's documents were replaced, or the tab closed. */

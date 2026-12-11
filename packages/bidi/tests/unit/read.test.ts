@@ -36,6 +36,7 @@ function pageWithVanishedFrame(): BidiTransport {
     viewport: { width: 800, height: 600 },
     selected: {},
     invalid: {},
+    drawnFrames: {},
   };
   return {
     send: (message) => {
@@ -120,6 +121,7 @@ describe('observeTab', () => {
           viewport: { width: 800, height: 600 },
           selected: {},
           invalid: {},
+          drawnFrames: {},
         };
         const windows = (doc.frames ?? []).map((context) => ({ type: 'window', value: { context } }));
         queueMicrotask(() =>
@@ -183,6 +185,7 @@ function fakePage(documents: Readonly<Record<string, FakeDocument>>, urls: Reado
           // Only what the read asked for: a selector the engine left out of the request answers nothing.
           selected: Object.fromEntries(Object.entries(document.selected ?? {}).filter(([selector]) => requested(params.arguments).includes(selector))),
           invalid: {},
+          drawnFrames: {},
         };
         const windows = (document.frames ?? []).map((context) => ({ type: 'window', value: { context } }));
         answer = { type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'array', value: [{ type: 'string', value: JSON.stringify(meta) }, ...windows] } } };
@@ -491,6 +494,7 @@ describe('locateInTab', () => {
           viewport: { width: 800, height: 600 },
           selected: {},
           invalid,
+          drawnFrames: {},
         };
         queueMicrotask(() =>
           receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'array', value: [{ type: 'string', value: JSON.stringify(meta) }] } } })),

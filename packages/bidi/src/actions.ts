@@ -30,7 +30,7 @@ import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.t
 import { parseChord, type MouseButton } from './input.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
 import { pageCall } from './page-lib.ts';
-import type { NodeHome, Tab } from './tab.ts';
+import { toTab, type NodeHome, type Tab } from './tab.ts';
 
 /** How long a long press holds by default. */
 const LONG_PRESS_MS = 800;
@@ -273,13 +273,31 @@ async function actionableTarget(target: WaitTarget, enabled: boolean): Promise<{
       return checked.reason;
     }
     if (topLevel) return { point: checked.point, ownBox: checked.ownBox };
-    const offset = await target.home.tab.offsetOf(target.home.context, checked.point);
-    if (offset === undefined) throw stale('the frame the element is in went away');
-    if (!offset.hit) {
+    const map = await target.home.tab.frameMap(target.home.context, checked.point);
+    if (map === undefined) throw stale('the frame the element is in went away');
+    // A transform can settle: the frame is read again until the deadline, as an element that moves is.
+    if (!map.exact) return 'a transform rotates, skews, or tilts the frame it is in, so no point of the frame maps to one point of the screen';
+    if (!map.hit) {
       covered = true;
       return 'the frame it is in is hidden, or something covers the frame there';
     }
-    return { point: whole({ x: checked.point.x + offset.x, y: checked.point.y + offset.y }), ownBox: checked.ownBox };
+    // Input goes out in whole pixels: where a scaled frame draws the centre at a fraction, the whole point is hit-tested
+    // again, in the element's document and in every frame around it, so the click lands where the checks looked.
+    const point = whole(toTab(map, checked.point));
+    const inFrame = { x: (point.x - map.x) / map.scaleX, y: (point.y - map.y) / map.scaleY };
+    if (inFrame.x === checked.point.x && inFrame.y === checked.point.y) return { point, ownBox: checked.ownBox };
+    const hit = await op(target, 'hitTest', inFrame.x, inFrame.y);
+    if (!hit.ok) {
+      covered = true;
+      return hit.reason;
+    }
+    const landed = await target.home.tab.frameMap(target.home.context, inFrame);
+    if (landed === undefined) throw stale('the frame the element is in went away');
+    if (!landed.hit) {
+      covered = true;
+      return 'the frame it is in is hidden, or something covers the frame there';
+    }
+    return { point, ownBox: checked.ownBox };
   };
   await pollCondition({
     deadline: target.deadline,
@@ -616,10 +634,10 @@ async function drag(
   let start = from;
   await budget.send(() => mouse.move(start.x, start.y));
   if (htmlContext !== undefined) {
-    const fromOffset = htmlContext === tab.context ? { x: 0, y: 0 } : await tab.offsetOf(htmlContext);
-    if (fromOffset === undefined) throw stale('the frame the element is in went away');
-    const localFromX = start.x - fromOffset.x;
-    const localFromY = start.y - fromOffset.y;
+    const fromMap = await tab.frameMap(htmlContext);
+    if (fromMap === undefined) throw stale('the frame the element is in went away');
+    const localFromX = (start.x - fromMap.x) / fromMap.scaleX;
+    const localFromY = (start.y - fromMap.y) / fromMap.scaleY;
     // Capture the actual draggable source element before `target()` can scroll a located wrapper offscreen.
     const prepared = await budget.send(() =>
       htmlSourceId === undefined
@@ -628,13 +646,14 @@ async function drag(
     );
     if (prepared !== 'none') {
       const to = await target();
-      const toOffset = htmlContext === tab.context ? { x: 0, y: 0 } : await tab.offsetOf(htmlContext);
-      if (toOffset === undefined) throw stale('the frame the element is in went away');
+      const toMap = await tab.frameMap(htmlContext);
+      if (toMap === undefined) throw stale('the frame the element is in went away');
+      const [localToX, localToY] = [(to.x - toMap.x) / toMap.scaleX, (to.y - toMap.y) / toMap.scaleY];
       const dragSource = typeof prepared === 'string' ? prepared : htmlSourceId;
       const dragged = await budget.send(() =>
         dragSource === undefined
-          ? pageCall(tab.connection, htmlContext, 'htmlDrag', localFromX, localFromY, to.x - toOffset.x, to.y - toOffset.y)
-          : pageCall(tab.connection, htmlContext, 'htmlDrag', localFromX, localFromY, to.x - toOffset.x, to.y - toOffset.y, dragSource),
+          ? pageCall(tab.connection, htmlContext, 'htmlDrag', localFromX, localFromY, localToX, localToY)
+          : pageCall(tab.connection, htmlContext, 'htmlDrag', localFromX, localFromY, localToX, localToY, dragSource),
       );
       if (dragged === 'dropped' || dragged === 'refused') {
         await budget.send(() => mouse.move(to.x, to.y));
