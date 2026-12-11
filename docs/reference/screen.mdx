@@ -618,6 +618,8 @@ await screen.tapAt({ x: '50%', y: '50%' });
   the layout. For a point inside a node, `tap({ position })` reads the node's
   box for you.
 
+With [touchscreen emulation](#tap) on in the web engine, this sends a touch tap and fails with `ACTION_FAILED` if the point lies inside a frame that isn't drawn upright.
+
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | A negative or non-finite coordinate, or a string that is not a percentage from `'0%'` through `'100%'`. |
@@ -641,7 +643,7 @@ await screen.doubleTapAt({ x: 120, y: 240 }, { timeout: 1_000 });
 ```
 
 - Takes a `ScreenPoint`, pixels or percentages, as [`tapAt`](#screen-tapat) does.
-- The page or device decides what receives the gesture. On web, this sends a primary-button double-click.
+- The page or device decides what receives the gesture. In a browser, this sends two touch taps with [touchscreen emulation](#tap) on and a primary-button double-click otherwise. With touchscreen emulation on in the web engine, it fails with `ACTION_FAILED` if the point lies inside a frame that isn't drawn upright.
 - On a device, this sends two presses at the point, as `doubleTap()` does on a node. See [Known device limitations](/mobile#known-device-limitations) for their timing on iOS.
 - Defaults to `config.actionTimeout`.
 
@@ -683,7 +685,8 @@ await screen.swipe({ from: { x: '50%', y: '80%' }, to: { x: '50%', y: '20%' } })
 
 `{ from, to, duration? }` is a swipe along a path between two viewport
 points: a touch swipe on a device, a pointer drag on a document platform.
-Use it to reveal a row action, dismiss a sheet, or drag a card between
+With [touchscreen emulation](#tap) on, it's a touch swipe in the browser
+too, and a path shorter than about 16 px fails with `ACTION_FAILED`. Use it to reveal a row action, dismiss a sheet, or drag a card between
 columns.
 
 - `from` and `to` are `ScreenPoint`s, pixels or percentages, as
@@ -1048,11 +1051,16 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-`click` is an alias of `tap`. The options are [`TapOptions`](#types):
+With touchscreen emulation on in Chromium via
+[`web({ touchscreen: true })`](/reference/web#touchscreen), `tap` sends touch
+input and `click` sends a mouse click. Otherwise both send a mouse click in a
+browser and a tap on a device. The options are [`TapOptions`](#types):
 
 - `count`: how many taps in a row, a positive safe integer, default 1. In a
   browser the clicks arrive as one multi-click, so a triple click selects a
-  paragraph. On a device they are `count` presses at the `doubleTap` cadence.
+  paragraph. Touch taps under touchscreen emulation arrive one after another
+  and don't select text. On a device they are `count` presses at the
+  `doubleTap` cadence.
   `count: 2` is the same action as [`doubleTap()`](#doubletap). Three or more
   need an engine that lists the `multiTap` action; the browser and mobile
   engines both do.
@@ -1085,8 +1093,10 @@ dblclick(options?: ClickOptions): Promise<void>;
 await screen.getByRole('cell', 'Q3 budget').doubleTap();
 ```
 
-`dblclick` is an alias of `doubleTap`. Takes `timeout` and `modifiers`, with the same rules and errors as
-[`tap`](#tap).
+With [touchscreen emulation](#tap) on, `doubleTap` sends two touch taps and
+`dblclick` sends a mouse double-click. Otherwise both send a mouse double-click
+in a browser and two taps on a device. Takes `timeout` and `modifiers`, with
+the same rules and errors as [`tap`](#tap).
 
 #### `secondaryTap`
 
@@ -1330,6 +1340,9 @@ dragTo(target: Locator, options?: ActionOptions): Promise<void>;
 ```ts
 await screen.getByText('Design review').dragTo(screen.getByRole('region', 'Done'));
 ```
+
+With [touchscreen emulation](#tap) on, `dragTo` sends touch events and doesn't
+start HTML drag and drop (`draggable="true"`).
 
 | Throws | When |
 | --- | --- |

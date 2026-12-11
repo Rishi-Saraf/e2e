@@ -112,8 +112,11 @@ export async function waitReady<K extends ReadinessCheck>(target: NodeTarget, ch
   });
 }
 
+/** Why a touch refuses a node in a frame the browser does not draw as an upright rectangle. */
+export const NOT_UPRIGHT = 'a frame it is in is not drawn upright, as when the page rotates, skews, mirrors, or tilts it';
+
 /** Where a pointer action scrolls a covered element on each retry, in turn. */
-const RETRY_ALIGNS: readonly ScrollAlign[] = ['end', 'center', 'start'];
+export const RETRY_ALIGNS: readonly ScrollAlign[] = ['end', 'center', 'start'];
 
 /** Rounds a point to whole CSS pixels: Chromium truncates fractional pointer coordinates. */
 export function whole(point: ViewportPoint): ViewportPoint {
@@ -173,11 +176,19 @@ async function waitFrames(page: CdpPage, frameIds: readonly string[]): Promise<v
  * covered it, it is scrolled to the end, the centre, then the start of the
  * view in turn, as Playwright retries, to clear sticky chrome at an edge.
  * A swipe uses the current box without waiting for stability. With
- * `explainClose`, which only a caller that sent no input yet may ask for, a
- * tab that closes after the element was found waiting fails as
- * `INVALID_STATE` that says what it waited for.
+ * `scroll` false nothing is scrolled, a covered element included: a finger
+ * that holds a drag's source cannot scroll to its target. With `drawn` the
+ * point is placed through the corners the browser draws each frame on the
+ * way at (`drawnPoint`), and a frame on the way that is not drawn upright
+ * refuses the action at once. With `explainClose`, which only a caller that
+ * sent no input yet may ask for, a tab that closes after the element was
+ * found waiting fails as `INVALID_STATE` that says what it waited for.
  */
-export async function actionableTarget(target: NodeTarget, enabled: boolean | 'swipe', { explainClose = false }: { readonly explainClose?: boolean } = {}): Promise<ActionableTarget> {
+export async function actionableTarget(
+  target: NodeTarget,
+  enabled: boolean | 'swipe',
+  { scroll = true, drawn = false, explainClose = false }: { readonly scroll?: boolean; readonly drawn?: boolean; readonly explainClose?: boolean } = {},
+): Promise<ActionableTarget> {
   let reason = 'it never became actionable';
   let waited = false;
   let found: ActionableTarget | undefined;
@@ -185,11 +196,18 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
   let retries = 0;
   let frameRetries = 0;
   let frameScrolled = false;
+  const place = async (point: ViewportPoint): Promise<PlacedPoint> => {
+    if (!drawn) return toPage(target.page, target.frameId, point);
+    const placed = await target.page.drawnPoint(target.frameId, point);
+    if (placed === undefined) throw stale('the frame the element is in went away');
+    if (placed === null) throw notActionable(`the element cannot take the action: ${NOT_UPRIGHT}`);
+    return { ...placed, boxes: [], animated: false };
+  };
   const probe = async (): Promise<ActionableTarget | string> => {
-    const align = covered ? RETRY_ALIGNS[retries++ % RETRY_ALIGNS.length] : undefined;
+    const align = covered && scroll ? RETRY_ALIGNS[retries++ % RETRY_ALIGNS.length] : undefined;
     covered = false;
     const alignment = align === undefined ? [] as const : [align] as const;
-    const check = enabled === 'swipe' ? op(target, 'swipeBox', ...alignment) : op(target, 'probeActionable', enabled, ...alignment);
+    const check = enabled === 'swipe' ? op(target, 'swipeBox', ...alignment) : op(target, 'probeActionable', enabled, scroll, ...alignment);
     const checked = await beforeDeadline(target, check);
     if (checked === ENDED || target.call.signal.aborted) return reason;
     if (!checked.ok) {
@@ -201,6 +219,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
       return { point: whole(checked.point), local: checked.point, ownBox: checked.ownBox };
     }
     const scrollUncoveredFrame = async (): Promise<string> => {
+      if (!scroll) return 'the frame it is in is hidden, or something covers the frame there';
       const frameAlign: ScrollAlign = frameRetries === 0 ? 'center' : RETRY_ALIGNS[(frameRetries - 1) % RETRY_ALIGNS.length]!;
       frameRetries += 1;
       await beforeDeadline(target, toPage(target.page, target.frameId, checked.point, frameAlign));
@@ -208,7 +227,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
       return 'the frame it is in is hidden, or something covers the frame there';
     };
     // The frames on the way are measured over the protocol: one that does not answer must not outlast the wait.
-    const first = await beforeDeadline(target, toPage(target.page, target.frameId, checked.point));
+    const first = await beforeDeadline(target, place(checked.point));
     if (first === ENDED || target.call.signal.aborted) return reason;
     if (!first.hit) return scrollUncoveredFrame();
     if (enabled === 'swipe') {
@@ -217,7 +236,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
     const framesToTick = [...first.ancestorFrameIds, target.frameId];
     const ticked = await beforeDeadline(target, waitFrames(target.page, framesToTick));
     if (ticked === ENDED || target.call.signal.aborted) return reason;
-    const second = await beforeDeadline(target, toPage(target.page, target.frameId, checked.point));
+    const second = await beforeDeadline(target, place(checked.point));
     if (second === ENDED || target.call.signal.aborted) return reason;
     if (!second.hit) return scrollUncoveredFrame();
     const justScrolled = frameScrolled;
@@ -227,7 +246,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
     if (justScrolled || first.animated || second.animated) {
       const tickedAgain = await beforeDeadline(target, waitFrames(target.page, framesToTick));
       if (tickedAgain === ENDED || target.call.signal.aborted) return reason;
-      const third = await beforeDeadline(target, toPage(target.page, target.frameId, checked.point));
+      const third = await beforeDeadline(target, place(checked.point));
       if (third === ENDED || target.call.signal.aborted) return reason;
       if (!third.hit) return scrollUncoveredFrame();
       if (frameMoved(second, third)) return 'the frame it is in is still moving';

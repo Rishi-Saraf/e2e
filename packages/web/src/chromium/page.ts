@@ -14,7 +14,7 @@ import { drawnRatio, readFrame, type FrameScale } from '../frame-transform.ts';
 import type { WebMedia } from '../media.ts';
 import { invalidState } from '../support.ts';
 import type { Connection, Session } from './cdp/connection.ts';
-import { HeldInput, Keyboard, Mouse, type DragProbe } from './cdp/input.ts';
+import { HeldInput, Keyboard, Mouse, Touchscreen, type DragProbe } from './cdp/input.ts';
 import { isNavigationRaceError, PageScriptError, PRE_MUTATION_DETACHED, stale } from './errors.ts';
 import { CLOCK_INIT_SCRIPT, clockControl } from './in-page/clock.ts';
 import { nodeOp, type NodeOps, type Readiness, type ScrollAlign } from './in-page/node-ops.ts';
@@ -122,6 +122,38 @@ const CALL_FOLLOW_LABEL = `function (id) {
 }`;
 
 /**
+ * Page-side, as source text: whether a point of the document's viewport
+ * reaches `frame`, an iframe there: it is shown, and it is the topmost
+ * element at the point, through open and recorded closed shadow roots.
+ */
+const FRAME_HIT_TEST = `(frame, point) => {
+  if (!frame.checkVisibility({ visibilityProperty: true })) return false;
+  const closed = globalThis[Symbol.for('e2e.closedShadowRoots')];
+  let at = document.elementFromPoint(point.x, point.y);
+  for (let depth = 0; at !== null && depth < 32; depth += 1) {
+    const shadow = at.shadowRoot ?? closed?.get(at);
+    const found = shadow?.elementFromPoint(point.x, point.y) ?? null;
+    if (found === null || found === at) break;
+    at = found;
+  }
+  return at === frame;
+}`;
+
+/** Page-side: whether a point of the document's viewport reaches the iframe a handle names (`FRAME_HIT_TEST`). */
+const FRAME_HIT = `function (x, y) { return (${FRAME_HIT_TEST})(this, { x, y }); }`;
+
+/** Page-side: the size the iframe a handle names lays its document out at: its content box, before any transform draws it. */
+const FRAME_CONTENT_SIZE = `function () {
+  const style = getComputedStyle(this);
+  const px = (value) => parseFloat(value) || 0;
+  const border = style.boxSizing === 'border-box';
+  return {
+    width: px(style.width) - (border ? px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth) : 0),
+    height: px(style.height) - (border ? px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth) : 0),
+  };
+}`;
+
+/**
  * Page-side: where a point of an iframe's viewport is in its document's
  * viewport, through the iframe's own transform and those of every element
  * around it, and with `hitTest` whether a click there reaches the iframe (it
@@ -194,18 +226,7 @@ const FRAME_BOX = `function (x, y, hitTest, scrollAlign) {
       animated,
     };
   };
-  const checkHit = (point) => {
-    if (!this.checkVisibility({ visibilityProperty: true })) return false;
-    const closed = globalThis[Symbol.for('e2e.closedShadowRoots')];
-    let at = document.elementFromPoint(point.x, point.y);
-    for (let depth = 0; at !== null && depth < 32; depth += 1) {
-      const shadow = at.shadowRoot ?? closed?.get(at);
-      const found = shadow?.elementFromPoint(point.x, point.y) ?? null;
-      if (found === null || found === at) break;
-      at = found;
-    }
-    return at === this;
-  };
+  const checkHit = (point) => (${FRAME_HIT_TEST})(this, point);
   let measured = measure();
   if (scrollAlign !== undefined && scrollAlign !== null && !checkHit(measured.point)) {
     this.scrollIntoView({ block: scrollAlign, inline: scrollAlign, behavior: 'instant' });
@@ -313,6 +334,8 @@ export interface PageEmulation {
   readonly userAgent?: string;
   readonly locale?: string;
   readonly timezoneId?: string;
+  /** Whether the page and its frames report a touchscreen (`web({ touchscreen: true })`). */
+  readonly touchscreen?: boolean;
 }
 
 export interface CdpPageOptions extends PageEmulation {
@@ -535,6 +558,7 @@ export class CdpPage {
   readonly session: Session;
   readonly keyboard: Keyboard;
   readonly mouse: Mouse;
+  readonly touchscreen: Touchscreen;
   readonly held: HeldInput;
   private mainFrameId: string;
   private readonly frameStates = new Map<string, FrameState>();
@@ -585,6 +609,7 @@ export class CdpPage {
     this.held = options.held ?? new HeldInput();
     this.keyboard = new Keyboard(session, this.held, browserIsMac);
     this.mouse = new Mouse(session, this.keyboard, this.held, this.createDragProbe());
+    this.touchscreen = new Touchscreen(session, this.keyboard);
     this.mainFrameId = options.targetId;
     this.initScripts = [...(options.initScripts ?? [])];
     this.runInitScriptsNow = options.runInitScriptsNow === true;
@@ -595,6 +620,7 @@ export class CdpPage {
       ...(options.userAgent === undefined ? {} : { userAgent: options.userAgent }),
       ...(options.locale === undefined ? {} : { locale: options.locale }),
       ...(options.timezoneId === undefined ? {} : { timezoneId: options.timezoneId }),
+      ...(options.touchscreen === true ? { touchscreen: true } : {}),
     };
     this.onDialog = options.onDialog;
     if (options.onSession !== undefined) this.hooks.add(options.onSession);
@@ -1234,6 +1260,75 @@ export class CdpPage {
     }
   }
 
+  /**
+   * Where a point of a frame's viewport shows in the page's viewport, placed
+   * through the corners the browser draws each frame on the way at, and
+   * whether a touch there reaches each of those frames in the document
+   * around it (`FRAME_HIT_TEST`). The corners place a frame whatever the
+   * transforms around it do, perspective, 3D composition, and transforms
+   * that do not apply to it included, where `frameOffset` composes the CSS
+   * transforms it reads. Null when a frame on the way is not drawn as an
+   * upright rectangle (turned, mirrored, skewed, or tilted), so a spot of
+   * its document maps to no spot of the screen a direction can be read in;
+   * undefined when a frame on the way went away.
+   */
+  async drawnPoint(frameId: string, point: { readonly x: number; readonly y: number }): Promise<{
+    readonly point: { readonly x: number; readonly y: number };
+    readonly hit: boolean;
+    readonly ancestorFrameIds: readonly string[];
+  } | null | undefined> {
+    const chain: { readonly frame: FrameState; readonly holder: FrameState }[] = [];
+    let frame = this.frameStates.get(frameId);
+    while (frame?.parentId !== undefined) {
+      const holder = this.frameStates.get(frame.parentId);
+      if (holder === undefined) return undefined;
+      chain.push({ frame, holder });
+      frame = holder;
+    }
+    if (frame?.frameId !== this.mainFrameId) return undefined;
+    const objectGroup = newObjectGroup();
+    try {
+      // Each frame's element, and where the session of the document around it draws the element's content box: in the
+      // viewport of that session's root frame, the page's for the page's own session and an out-of-process frame's own
+      // for its session, every frame between them drawn in.
+      const placed = await Promise.all(chain.map(async ({ frame: child, holder }) => {
+        const { backendNodeId } = await holder.session.send('DOM.getFrameOwner', { frameId: child.frameId });
+        const owner = await this.resolveBackendNode(holder.frameId, backendNodeId, objectGroup);
+        const laid = await this.callOn<{ width: number; height: number }>(holder.frameId, owner, FRAME_CONTENT_SIZE);
+        const quads = await holder.session.send('DOM.getContentQuads', { backendNodeId }).then((answer) => answer.quads, () => []);
+        // The corners start at the element's own top left and go clockwise as laid out, so a turn or a mirror moves them.
+        const [x1 = Number.NaN, y1 = Number.NaN, x2 = Number.NaN, y2 = Number.NaN, x3 = Number.NaN, y3 = Number.NaN, x4 = Number.NaN, y4 = Number.NaN] = quads[0] ?? [];
+        const near = (value: number): boolean => Math.abs(value) < 0.01;
+        const upright = quads.length === 1 && near(y2 - y1) && near(x4 - x1) && near(x3 - x2 - x4 + x1) && near(y3 - y2 - y4 + y1) && x2 > x1 && y4 > y1 && laid.width > 0 && laid.height > 0;
+        return { holder, owner, drawn: quads.length > 0, origin: { x: x1, y: y1 }, scale: upright ? { x: (x2 - x1) / laid.width, y: (y4 - y1) / laid.height } : null };
+      }));
+      let at = point;
+      let hit = true;
+      for (const [index, { holder, owner, drawn, origin, scale }] of placed.entries()) {
+        // A frame the browser draws no box for shows nothing of its document: there is no point of it to touch.
+        if (!drawn) return { point: at, hit: false, ancestorFrameIds: chain.map((link) => link.holder.frameId) };
+        if (scale === null) return null;
+        const inRoot = { x: origin.x + at.x * scale.x, y: origin.y + at.y * scale.y };
+        // A document around the frame that shares its session with the one around it is drawn into that session's root
+        // too: its own corners bring the point back into its viewport.
+        const outer = placed[index + 1];
+        if (outer !== undefined && outer.holder.session === holder.session) {
+          if (outer.scale === null) return null;
+          at = { x: (inRoot.x - outer.origin.x) / outer.scale.x, y: (inRoot.y - outer.origin.y) / outer.scale.y };
+        } else {
+          at = inRoot;
+        }
+        if (hit) hit = await this.callOn<boolean>(holder.frameId, owner, FRAME_HIT, [at.x, at.y]);
+      }
+      return { point: at, hit, ancestorFrameIds: chain.map((link) => link.holder.frameId) };
+    } catch (cause) {
+      if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause)) return undefined;
+      throw cause;
+    } finally {
+      for (const { holder } of chain) this.releaseGroup(holder.frameId, objectGroup);
+    }
+  }
+
   // --- navigation ---
 
   /** Waits for the main frame's current document to reach `waitUntil`, once a document other than `before` (and at least `expectedLoaderId`, when given) committed. */
@@ -1492,7 +1587,7 @@ export class CdpPage {
 
   /** The emulation commands for one session; `main` includes the viewport, which belongs to the page alone. */
   private emulationCommands(session: Session, main: boolean, only?: keyof PageEmulation): Promise<unknown>[] {
-    const { viewport, deviceScaleFactor, media, userAgent, locale, timezoneId } = this.emulation;
+    const { viewport, deviceScaleFactor, media, userAgent, locale, timezoneId, touchscreen } = this.emulation;
     const sends: Promise<unknown>[] = [];
     const wants = (key: keyof PageEmulation): boolean => only === undefined || only === key || (only === 'viewport' && key === 'deviceScaleFactor');
     if (main && wants('viewport') && viewport !== undefined) {
@@ -1525,6 +1620,8 @@ export class CdpPage {
       );
     }
     if (wants('timezoneId') && timezoneId !== undefined) sends.push(session.send('Emulation.setTimezoneOverride', { timezoneId }));
+    // Every frame of its own renderer reports the touchscreen too: `navigator.maxTouchPoints` and touch handlers are per document.
+    if (wants('touchscreen') && touchscreen === true) sends.push(session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }));
     return sends;
   }
 

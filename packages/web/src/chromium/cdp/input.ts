@@ -66,6 +66,8 @@ export class HeldInput {
 export class Keyboard {
   /** Keys currently held on this tab, in press order (`id -> name`). */
   private readonly heldKeys = new Map<string, string>();
+  /** How many times each held key went down (`id -> count`): one pressed again while held is no longer only its first presser's. */
+  private readonly presses = new Map<string, number>();
 
   constructor(
     private readonly session: Session,
@@ -93,6 +95,7 @@ export class Keyboard {
   /** Drops the keys a closed or crashed tab held. */
   reset(): void {
     this.heldKeys.clear();
+    this.presses.clear();
     this.held.keyboards.delete(this);
   }
 
@@ -107,7 +110,9 @@ export class Keyboard {
     const key = this.describe(name);
     const id = key.code || key.key;
     const previous = this.heldKeys.get(id);
+    const pressed = this.presses.get(id) ?? 0;
     this.heldKeys.set(id, name);
+    this.presses.set(id, pressed + 1);
     this.held.keyboards.add(this);
     const modifiers = this.modifiers();
     const chord = [...(['Shift', 'Control', 'Alt', 'Meta'] as const).filter((mod) => modifiers.has(mod)), key.code].join('+');
@@ -123,6 +128,8 @@ export class Keyboard {
       if (this.heldKeys.get(id) === name) {
         if (previous === undefined) this.heldKeys.delete(id);
         else this.heldKeys.set(id, previous);
+        if (pressed === 0) this.presses.delete(id);
+        else this.presses.set(id, pressed);
       }
       if (this.heldKeys.size === 0) this.held.keyboards.delete(this);
       throw cause;
@@ -133,8 +140,13 @@ export class Keyboard {
   async up(name: string): Promise<void> {
     const key = this.describe(name);
     this.heldKeys.delete(key.code || key.key);
+    this.presses.delete(key.code || key.key);
     if (platformKey(name) === modifierOf(name)) {
-      for (const [id, heldName] of this.heldKeys) if (modifierOf(heldName) === key.key) this.heldKeys.delete(id);
+      for (const [id, heldName] of this.heldKeys) {
+        if (modifierOf(heldName) !== key.key) continue;
+        this.heldKeys.delete(id);
+        this.presses.delete(id);
+      }
     }
     if (this.heldKeys.size === 0) this.held.keyboards.delete(this);
     await this.session.send('Input.dispatchKeyEvent', {
@@ -147,6 +159,8 @@ export class Keyboard {
    * Applies `modifiers` for `action` and unwinds changes afterward. With
    * `replace`, any currently-held modifiers not in `modifiers` are temporarily
    * released for `action` and re-pressed on exit, matching Playwright `click({ modifiers })`.
+   * A modifier it pressed that went down again while `action` ran (the test
+   * pressed it) stays down: it is the test's to release.
    */
   async withModifiers(modifiers: readonly string[], gesture: Gesture, action: () => Promise<void>, replace = false): Promise<void> {
     // Validate the full modifier list before dispatching any input so an unknown modifier fails as INVALID_ARGUMENT.
@@ -157,7 +171,7 @@ export class Keyboard {
       wanted.add(modifier);
     }
     const paused: string[] = [];
-    const added: string[] = [];
+    const added: { readonly name: string; readonly id: string; readonly presses: number | undefined }[] = [];
     const failures: unknown[] = [];
     try {
       if (replace) {
@@ -175,14 +189,18 @@ export class Keyboard {
         const modifier = modifierOf(name)!;
         if (this.modifiers().has(modifier)) continue;
         await this.down(name);
-        added.push(name);
+        const key = this.describe(name);
+        const id = key.code || key.key;
+        added.push({ name, id, presses: this.presses.get(id) });
       }
       proceed(gesture);
       await action();
     } catch (cause) {
       failures.push(cause);
     } finally {
-      for (const name of added.toReversed()) await this.up(name).catch((error: unknown) => failures.push(error));
+      for (const { name, id, presses } of added.toReversed()) {
+        if (this.presses.get(id) === presses) await this.up(name).catch((error: unknown) => failures.push(error));
+      }
       for (const name of paused.toReversed()) await this.down(name).catch((error: unknown) => failures.push(error));
     }
     if (failures.length > 0) throw failures[0];
@@ -531,5 +549,42 @@ export class Mouse {
   /** Scrolls at the pointer's current position. */
   async wheel(deltaX: number, deltaY: number): Promise<void> {
     await this.session.send('Input.dispatchMouseEvent', { type: 'mouseWheel', deltaX, deltaY, ...this.state() });
+  }
+}
+
+/**
+ * The tab's touchscreen, one finger, in viewport CSS pixels. Each event
+ * carries the modifiers the keyboard holds when it goes out, as the mouse's
+ * do. A finger that is down is lifted with `end`, or `cancel` when the
+ * gesture fails, so the app never reads the failed gesture as a tap.
+ */
+export class Touchscreen {
+  constructor(
+    private readonly session: Session,
+    private readonly keyboard: Keyboard,
+  ) {}
+
+  /** Puts the finger down at a point. */
+  async start(x: number, y: number): Promise<void> {
+    await this.send('touchStart', [{ x, y }]);
+  }
+
+  /** Moves the finger that is down to a point. */
+  async move(x: number, y: number): Promise<void> {
+    await this.send('touchMove', [{ x, y }]);
+  }
+
+  /** Lifts the finger. */
+  async end(): Promise<void> {
+    await this.send('touchEnd', []);
+  }
+
+  /** Cancels the touch, as the system does when it takes a gesture over. */
+  async cancel(): Promise<void> {
+    await this.send('touchCancel', []);
+  }
+
+  private async send(type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', touchPoints: Protocol.Input.TouchPoint[]): Promise<void> {
+    await this.session.send('Input.dispatchTouchEvent', { type, touchPoints, modifiers: this.keyboard.mask() });
   }
 }

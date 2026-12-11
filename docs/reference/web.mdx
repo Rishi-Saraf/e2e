@@ -59,6 +59,7 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`headers`](#headers) | `Record<string, string>` | - |
 | [`credentialOrigins`](#credentialorigins) | `string[]` | - |
 | [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
+| [`touchscreen`](#touchscreen) | `boolean` | `false` |
 | [`userAgent`](#useragent) | `string` | the browser's own |
 | [`locale`](#locale) | `string` | the browser's own |
 | [`timezoneId`](#timezoneid) | `string` | the machine's |
@@ -77,7 +78,7 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | --- | --- |
 | `INVALID_CONFIG` | An option `web()` does not take (`url`, `basicAuth`, or any other app key included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
 | `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `app.basicAuth` on a target whose [`app.url` is a file](/reference/config#a-file-as-the-app). |
-| `INVALID_CONFIG` | `headers`, `app.basicAuth`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
+| `INVALID_CONFIG` | `headers`, `app.basicAuth`, `touchscreen: true`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
 
 #### Per-context options
 
@@ -330,10 +331,10 @@ To reuse one sign-in across files, keep isolated contexts (no
 [sign in once in a setup test](/authentication#reuse-authenticated-sessions).
 
 <Note>
-A persistent context does not support `headers`, `basicAuth`, `userAgent`,
-`locale`, `timezoneId`, `deviceScaleFactor` (see [Options](#options)),
-`context.storage`, or session state capture and restore.
-`context.storage.clear()` fails with `UNSUPPORTED_CAPABILITY`. With
+A persistent context does not support `headers`, `basicAuth`,
+`touchscreen: true`, `userAgent`, `locale`, `timezoneId`, `deviceScaleFactor`
+(see [Options](#options)), `context.storage`, or session state capture and
+restore. `context.storage.clear()` fails with `UNSUPPORTED_CAPABILITY`. With
 `reconnectEndpoint`, [`launch({ name })`](/reference/context#launch) does
 too; a provider with `scope: 'attempt'` leases a fresh browser for each
 context instead. `app.open({ restart: true })` remains available.
@@ -435,6 +436,54 @@ The attribute that carries an element's test id: what the `testId` query
 ```ts
 web({ testIdAttribute: 'data-test' }); // default: 'data-testid'
 ```
+
+#### `touchscreen`
+
+Emulates a touchscreen in every attempt's context so pages see a touch device,
+with `navigator.maxTouchPoints > 0`, and you can test touch handlers. This turns
+on touch only; it doesn't emulate a phone's viewport, user agent, or scale
+factor.
+
+```ts
+web({ touchscreen: true }); // default: false
+```
+
+- Chromium only. Setting `touchscreen: true` with `browser: 'firefox'` or
+  `'webkit'` fails when the config loads with `UNSUPPORTED_CAPABILITY`.
+- `tap()`, `doubleTap()`, `check()`, `uncheck()`, `longPress()`, `dragTo()`,
+  `swipe()`, `screen.tapAt()`, `screen.doubleTapAt()`, `screen.swipe()`,
+  file-chooser button taps in `setInputFiles()`, and agent or MCP taps, long
+  presses, drags, and scrolls send touch input.
+- `click()`, `dblclick()`, `hover()`, `secondaryTap()`, and `screen.mouse`
+  stay mouse input, so one test can mix both.
+- Touch events include any modifier keys held with `screen.keyboard.down()`,
+  plus a tap's own `modifiers`. Keys you hold with `screen.keyboard.down()`
+  stay down after a tap.
+- Touch actions on an element, including `tap()`, `doubleTap()`, `longPress()`,
+  `check()`, `uncheck()`, `dragTo()`, and `swipe()`, wait for the element and
+  any containing frame to stop moving on screen, and fail if another element
+  covers the target or its frame. `tap({ position })` still waits for its
+  element to appear and scrolls it into view, but `tap({ position })`,
+  `screen.tapAt()`, and `screen.doubleTapAt()` don't wait for movement to stop
+  or check for covering elements.
+- Touch taps don't wait for navigations they trigger; wait with
+  [`toHaveURL`](/reference/expect#tohaveurl). `click()` without `position`
+  still waits for navigation, while `click({ position })` doesn't.
+- A touch `dragTo()` sends touch events and doesn't trigger HTML drag-and-drop
+  on `draggable="true"` elements.
+- Taps, `longPress()`, `dragTo()`, swipes, `screen.tapAt()`, and
+  `screen.doubleTapAt()` that close their own popup tab count as done.
+  `check()` and `uncheck()` follow the
+  [closing-tab rules](/reference/screen#check).
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | `touchscreen` isn't a boolean, or `touchscreen: true` is set on a persistent context such as `connect.reconnectEndpoint` or a `scope: 'attempt'` provider. |
+| `UNSUPPORTED_CAPABILITY` | `touchscreen: true` with `browser: 'firefox'` or `'webkit'`, when the config loads. |
+| `ACTION_FAILED` | A touch swipe is shorter than 16 px, lacks visible room, or, for a swipe on an element, starts under another element. A swipe between two points checks distance only. |
+| `ACTION_FAILED` | An element touch, `screen.tapAt()`, or `screen.doubleTapAt()` in a frame that isn't drawn upright, such as one rotated, skewed, mirrored, tilted by perspective, or turned by a motion path. Transforms that cancel out to an upright rectangle still work. `tap({ position })` in such a frame fails with `LOCATOR_NOT_FOUND` instead, and `screen.swipe()` doesn't check frame orientation. |
+| `ACTION_FAILED` | A touch `dragTo()` whose target is off screen or covered once the source is in view, since `dragTo()` doesn't scroll to the target, or whose source moves before the drag starts. |
+| `ACTION_FAILED` | A long press, drag, or swipe cut short by the action's `timeout`. The active touch is cancelled before the action fails. |
 
 #### `userAgent`
 
@@ -680,11 +729,13 @@ outside the browser rules below, elements inside have no box: `boundingBox()`
 returns `null` right away, the agent's semantic tree lists elements in same-site
 frames without bounding boxes, and `tap({ position })`, `click({ position })`,
 and `locator.screenshot()` wait until the action timeout and fail with
-`LOCATOR_NOT_FOUND`. Plain locator actions like `tap()`, `click()`, and `fill()`
-still act on elements in mirrored, rotated, and 3D frames. A plain tap can
-miss inside a frame turned by a motion path, and on Chromium a plain tap or
-click in a frame turned inside a transformed `transform-style: preserve-3d`
-element can fail with `ACTION_FAILED`.
+`LOCATOR_NOT_FOUND`. With mouse input, plain locator actions like `tap()`,
+`click()`, and `fill()` still act on elements in mirrored, rotated, and 3D
+frames. A plain mouse tap can miss inside a frame turned by a motion path, and
+on Chromium a plain mouse tap or click in a frame turned inside a transformed
+`transform-style: preserve-3d` element can fail with `ACTION_FAILED`. With
+[`touchscreen`](#touchscreen) on, element touches inside non-upright frames
+fail with `ACTION_FAILED`.
 
 - On Chromium, elements have boxes whenever the frame renders as an upright,
   unmirrored rectangle, including 3D transforms that only shrink or enlarge it
@@ -2091,6 +2142,7 @@ export interface WebOptions {
   readonly headers?: Readonly<Record<string, string>>;
   readonly credentialOrigins?: readonly string[];
   readonly testIdAttribute?: string;
+  readonly touchscreen?: boolean;
   readonly userAgent?: string;
   readonly locale?: string;
   readonly timezoneId?: string;

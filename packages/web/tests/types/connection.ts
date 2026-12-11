@@ -99,3 +99,6 @@ void launch(web(), { overrides: { viewport: { width: 390 } } });
 ({ chromiumSandbox: false }) satisfies WebOptions;
 // @ts-expect-error chromiumSandbox is a boolean.
 ({ chromiumSandbox: 'yes' }) satisfies WebOptions;
+({ touchscreen: true }) satisfies WebOptions;
+// @ts-expect-error touchscreen is a boolean.
+({ touchscreen: 'false' }) satisfies WebOptions;
