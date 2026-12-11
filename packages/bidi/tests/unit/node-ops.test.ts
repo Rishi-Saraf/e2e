@@ -36,6 +36,7 @@ class FakeShadowRoot {
 
 class FakeElement {
   parentElement: FakeElement | null = null;
+  assignedSlot: FakeElement | null = null;
   isConnected = true;
   shadowRoot: FakeShadowRoot | null = null;
   readonly attributes = new Map<string, string>();
@@ -51,6 +52,10 @@ class FakeElement {
   }
   dispatchEvent(): boolean {
     return true;
+  }
+  /** Whether the element matches a selector: none here is in the top layer. */
+  matches(_selector: string): boolean {
+    return false;
   }
 }
 
@@ -99,9 +104,28 @@ class FakeSelect extends FakeHTMLElement {
   }
 }
 
+/** The computed style of an untransformed block that clips nothing. */
+const PLAIN_STYLE = {
+  position: 'static',
+  display: 'block',
+  overflowX: 'visible',
+  overflowY: 'visible',
+  overflowClipMargin: '0px',
+  transform: 'none',
+  translate: 'none',
+  rotate: 'none',
+  scale: 'none',
+  perspective: 'none',
+  filter: 'none',
+  backdropFilter: 'none',
+  contain: 'none',
+  willChange: 'auto',
+  contentVisibility: 'visible',
+};
+
 /** An element with a box, its computed style, and a scroll range of `[min, min + max]` on each axis. */
 class FakeBox extends FakeHTMLElement {
-  computed = { position: 'static', overflowX: 'visible', overflowY: 'visible' };
+  computed = PLAIN_STYLE;
   rect = { left: 0, top: 0, width: 0, height: 0 };
   clientLeft = 0;
   clientTop = 0;
@@ -127,6 +151,14 @@ class FakeBox extends FakeHTMLElement {
   }
   getClientRects(): { left: number; top: number; right: number; bottom: number; width: number; height: number }[] {
     return this.rendered ? [this.getBoundingClientRect()] : [];
+  }
+  /** The laid-out width, which an untransformed box draws at. */
+  get offsetWidth(): number {
+    return this.rect.width;
+  }
+  /** The laid-out height, which an untransformed box draws at. */
+  get offsetHeight(): number {
+    return this.rect.height;
   }
   get scrollLeft(): number {
     return this.left;
@@ -170,6 +202,8 @@ class FakeSlotElement extends FakeBox {
     return this.assigned;
   }
 }
+class FakeSVGSVGElement extends FakeSVGElement {}
+class FakeSVGForeignObjectElement extends FakeSVGElement {}
 
 /** A fake handed to the page function as the DOM node it stands for. */
 function asNode(fake: FakeElement): Node {
@@ -190,10 +224,12 @@ beforeEach(() => {
   vi.stubGlobal('HTMLLabelElement', FakeLabelElement);
   vi.stubGlobal('HTMLSlotElement', FakeSlotElement);
   vi.stubGlobal('SVGElement', FakeSVGElement);
+  vi.stubGlobal('SVGSVGElement', FakeSVGSVGElement);
+  vi.stubGlobal('SVGForeignObjectElement', FakeSVGForeignObjectElement);
   vi.stubGlobal('document', doc);
   vi.stubGlobal('innerWidth', 800);
   vi.stubGlobal('innerHeight', 600);
-  vi.stubGlobal('getComputedStyle', (element: FakeElement) => (element instanceof FakeBox ? element.computed : { position: 'static', overflowX: 'visible', overflowY: 'visible' }));
+  vi.stubGlobal('getComputedStyle', (element: FakeElement) => (element instanceof FakeBox ? element.computed : PLAIN_STYLE));
 });
 
 afterEach(() => {
@@ -298,6 +334,40 @@ describe('scrolling', () => {
     row.rect = { left: 0, top: 50, width: 100, height: 20 };
     nodeOp(asNode(row), 'scrollIntoViewIfNeeded', []);
     expect(row.scrolledIntoView).toBe(false);
+  });
+
+  /** A row in a 400 by 200 container that clips it, whose bottom edge is `bottom`. */
+  function rowEndingAt(bottom: number): FakeBox {
+    const clipper = new FakeBox(doc);
+    clipper.computed = { ...clipper.computed, overflowX: 'hidden', overflowY: 'hidden' };
+    Object.assign(clipper, { rect: { left: 0, top: 0, width: 400, height: 200 }, clientWidth: 400, clientHeight: 200 });
+    const row = new FakeBox(doc);
+    row.parentElement = clipper;
+    row.rect = { left: 0, top: bottom - 20, width: 100, height: 20 };
+    return row;
+  }
+
+  it('counts a box whole that a clip edge cuts only by a step of a 32-bit float, as Firefox reads SVG', () => {
+    // 2 ** -16 is one step of a 32-bit float at 200.
+    expect(nodeOp(asNode(rowEndingAt(200 + 2 ** -16)), 'viewportIntersection', [])).toEqual({ intersects: true, ratio: 1 });
+  });
+
+  it('counts a box a transform draws thinner than a 128th of a pixel whole when all of it shows', () => {
+    const row = rowEndingAt(100);
+    row.rect = { ...row.rect, width: 0.005 };
+    expect(nodeOp(asNode(row), 'viewportIntersection', [])).toEqual({ intersects: true, ratio: 1 });
+  });
+
+  it('counts a box just past a clip edge as outside when the edges meet but for a step of a 32-bit float', () => {
+    // 2 ** -16 is one step of a 32-bit float at 200.
+    const row = rowEndingAt(220 - 2 ** -16);
+    expect(nodeOp(asNode(row), 'viewportIntersection', [])).toEqual({ intersects: false, ratio: 0 });
+  });
+
+  it('counts a box cut by one layout unit as not whole', () => {
+    const { ratio } = nodeOp(asNode(rowEndingAt(200 + 1 / 64)), 'viewportIntersection', []);
+    expect(ratio).toBeLessThan(1);
+    expect(ratio).toBeCloseTo(1 - 1 / 64 / 20, 6);
   });
 
   it('scrolls an element of no size into view, which counts as laid out', () => {
@@ -730,7 +800,7 @@ describe('slotted Shadow DOM intersection and scrolling', () => {
     scroller.clientHeight = 100;
     scroller.scrollWidth = 300;
     scroller.scrollHeight = 500;
-    scroller.computed = { position: 'static', overflowX: 'visible', overflowY: 'auto' };
+    scroller.computed = { ...PLAIN_STYLE, overflowY: 'auto' };
     const slot = new FakeBox(doc);
     slot.rect = { left: 0, top: 0, width: 300, height: 100 };
     slot.parentElement = scroller;
@@ -753,11 +823,11 @@ describe('slotted Shadow DOM intersection and scrolling', () => {
     scroller.clientHeight = 100;
     scroller.scrollWidth = 300;
     scroller.scrollHeight = 500;
-    scroller.computed = { position: 'static', overflowX: 'visible', overflowY: 'auto' };
+    scroller.computed = { ...PLAIN_STYLE, overflowY: 'auto' };
     const svgSlot = new FakeSVGElement('slot', doc);
     const realSlot = new FakeSlotElement(doc);
     realSlot.rect = { left: 0, top: 0, width: 0, height: 0 };
-    realSlot.computed = { position: 'static', overflowX: 'hidden', overflowY: 'hidden', display: 'contents' } as FakeBox['computed'];
+    realSlot.computed = { ...PLAIN_STYLE, overflowX: 'hidden', overflowY: 'hidden', display: 'contents' };
     realSlot.parentElement = scroller;
     const slottedItem = new FakeBox(doc);
     slottedItem.rect = { left: 10, top: 10, width: 100, height: 30 };
@@ -773,7 +843,7 @@ describe('slotted Shadow DOM intersection and scrolling', () => {
       expect(nodeOp(asNode(slottedItem), 'viewportIntersection', [])).toEqual({ intersects: true, ratio: 1 });
 
       // A `display: contents; position: fixed` slot generates no box, so it must not stop clipping at the outer scroller.
-      realSlot.computed = { position: 'fixed', overflowX: 'hidden', overflowY: 'hidden', display: 'contents' } as FakeBox['computed'];
+      realSlot.computed = { ...PLAIN_STYLE, position: 'fixed', overflowX: 'hidden', overflowY: 'hidden', display: 'contents' };
       slottedItem.rect = { left: 10, top: 250, width: 100, height: 30 };
       expect(nodeOp(asNode(slottedItem), 'viewportIntersection', [])).toEqual({ intersects: false, ratio: 0 });
     } finally {

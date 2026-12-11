@@ -127,6 +127,7 @@ on the engine:
 | Engine | Measures | `ratio` |
 | --- | --- | --- |
 | `@e2e-dev/web` | The viewport, scrolling or `overflow` ancestors, and frames clip the box, as in Playwright | Supported |
+| `@e2e-dev/electron` | The viewport and each `overflow` or `contain: paint` ancestor that contains the box clip it, at the ancestor's edges as the page draws them. An inline ancestor, or one with no box of its own (`display: contents`), clips nothing, a nested `<svg>` or a `<foreignObject>` clips at its viewport, an ancestor with `overflow: clip` on both axes or `contain: paint` at its `overflow-clip-margin`, an ancestor rotated by other than a right angle clips at the box around its padding box, or at the strip it leaves when it clips one axis only, and an ancestor with a 3D transform at the box around it as drawn. A `position: fixed` box is clipped by the ancestor that becomes its containing block, such as one with a transform, a filter, containment, or `will-change: transform`, and by the ancestors above that one, but not by those in between. An element in a modal dialog, an open popover, or a fullscreen element is clipped only from that element down. A slotted element is clipped by the shadow tree it is drawn in, though not by a closed shadow root's | Supported |
 | `@e2e-dev/mobile` | Scroll containers clip the device-reported bounds, and offscreen nodes leave the tree | `ratio > 0` fails with `UNSUPPORTED_CAPABILITY` once the node is on screen |
 
 It fails at once with `UNSUPPORTED_CAPABILITY`, `.not` included, if the target's
