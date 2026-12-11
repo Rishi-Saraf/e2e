@@ -36,6 +36,7 @@ import type { BrowserExpectation } from './browser.ts';
 import type { FrameScreen, WebExtension, WebKeyboard, WebMouse, WebScreenMembers, WebTypeOptions } from './fixtures.ts';
 import { frameNode, selectorNode } from './locators.ts';
 import { pageScriptFailure, traverseHistory } from './support.ts';
+import { noteChordDown, noteKeyDown, noteKeyPress, noteKeyUp } from './held-keys.ts';
 import { pressCharacter, requireCharacterPress } from './press-character.ts';
 import type { PlaywrightSurface } from './surface.ts';
 import type { TabTarget } from './tab-target.ts';
@@ -194,14 +195,22 @@ export function tabKeyboard(surface: PlaywrightSurface, step: EngineStepFactory,
         plainText(key, 'press');
         rejectUnknownOptions(`${owner}.keyboard.press`, options, ['timeout']);
       },
-      send: (tab, signal, key) => {
+      send: async (tab, signal, key) => {
+        noteChordDown(tab.page, key);
         const character = requireCharacterPress(key, surface.browserName);
-        if (character !== undefined) return pressCharacter(tab.page, character, tab.checkpoint(signal, 'keyboard.press'));
-        return sendKey(`${owner}.keyboard.press`, () => tab.page.keyboard.press(key));
+        if (character === undefined) await sendKey(`${owner}.keyboard.press`, () => tab.page.keyboard.press(key));
+        else await pressCharacter(tab.page, character, tab.checkpoint(signal, 'keyboard.press'));
+        noteKeyPress(tab.page, key);
       },
     }),
-    down: input<[key: string]>('keyboard.down', { label: keyLabel, check: (key) => plainText(key, 'down'), send: ({ page }, _signal, key) => sendKey(`${owner}.keyboard.down`, () => page.keyboard.down(key)) }),
-    up: input<[key: string]>('keyboard.up', { label: keyLabel, check: (key) => plainText(key, 'up'), send: ({ page }, _signal, key) => sendKey(`${owner}.keyboard.up`, () => page.keyboard.up(key)) }),
+    down: input<[key: string]>('keyboard.down', { label: keyLabel, check: (key) => plainText(key, 'down'), send: ({ page }, _signal, key) => {
+        noteKeyDown(page, key);
+        return sendKey(`${owner}.keyboard.down`, () => page.keyboard.down(key));
+      } }),
+    up: input<[key: string]>('keyboard.up', { label: keyLabel, check: (key) => plainText(key, 'up'), send: ({ page }, _signal, key) => {
+        noteKeyUp(page, key);
+        return sendKey(`${owner}.keyboard.up`, () => page.keyboard.up(key));
+      } }),
     type: input<[text: string, options?: WebTypeOptions]>('keyboard.type', {
       label: charsLabel,
       // A delay per character can outlast the action timeout: paced typing gets the test's.

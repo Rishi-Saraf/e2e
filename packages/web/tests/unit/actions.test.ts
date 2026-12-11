@@ -457,6 +457,8 @@ describe('dispatchLocatorAction', () => {
 });
 
 describe('dispatchPointerAction', () => {
+  const OPERATION = { timeoutMs: 30_000, signal: new AbortController().signal };
+
   /** A page stub whose mouse records every call in order. */
   function stubPage() {
     const calls: string[] = [];
@@ -475,14 +477,14 @@ describe('dispatchPointerAction', () => {
 
   it('rounds a fractional point to the nearest CSS pixel: the browser would truncate it a pixel early', async () => {
     const { page, calls } = stubPage();
-    await dispatchPointerAction(page, { x: 332, y: 158.875 }, { kind: 'tap' });
-    await dispatchPointerAction(page, { x: 10.4, y: 20.5 }, { kind: 'swipeTo', target: { x: 110.6, y: 20.5 } });
+    await dispatchPointerAction(page, { x: 332, y: 158.875 }, { kind: 'tap' }, OPERATION);
+    await dispatchPointerAction(page, { x: 10.4, y: 20.5 }, { kind: 'swipeTo', target: { x: 110.6, y: 20.5 } }, OPERATION);
     expect(calls).toEqual(['click 332,159', 'move 10,21', 'down', 'move 61,21', 'move 111,21', 'up']);
   });
 
   it('swipes along a path as a pointer drag: down at the point, through the midpoint, up at the end', async () => {
     const { page, calls } = stubPage();
-    await dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipeTo', target: { x: 110, y: 20 } });
+    await dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipeTo', target: { x: 110, y: 20 } }, OPERATION);
     expect(calls).toEqual(['move 10,20', 'down', 'move 60,20', 'move 110,20', 'up']);
   });
 
@@ -490,7 +492,7 @@ describe('dispatchPointerAction', () => {
     vi.useFakeTimers();
     try {
       const { page, calls } = stubPage();
-      const promise = dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipeTo', target: { x: 70, y: 20 }, durationMs: 48 });
+      const promise = dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipeTo', target: { x: 70, y: 20 }, durationMs: 48 }, OPERATION);
       await vi.advanceTimersByTimeAsync(0);
       expect(calls).toEqual(['move 10,20', 'down']);
       await vi.advanceTimersByTimeAsync(16);
@@ -514,7 +516,7 @@ describe('dispatchPointerAction', () => {
         page,
         { x: 10, y: 20 },
         { kind: 'swipeTo', target: { x: 70, y: 20 }, durationMs: 48 },
-        controller.signal,
+        { timeoutMs: 30_000, signal: controller.signal },
       );
       await vi.advanceTimersByTimeAsync(16);
       expect(calls).toEqual(['move 10,20', 'down', 'move 30,20']);
@@ -528,7 +530,7 @@ describe('dispatchPointerAction', () => {
 
   it('swipes in a direction as a wheel gesture over the point, sized by the viewport', async () => {
     const { page, calls } = stubPage();
-    await dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipe', direction: 'down' });
+    await dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipe', direction: 'down' }, OPERATION);
     expect(calls).toEqual(['move 10,20', 'wheel 0,300', 'frame']);
   });
 
@@ -537,11 +539,101 @@ describe('dispatchPointerAction', () => {
     let render!: () => void;
     (page as unknown as { evaluate: () => Promise<void> }).evaluate = () => new Promise((resolve) => (render = resolve));
     let done = false;
-    const swipe = dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipe', direction: 'down' }).then(() => (done = true));
+    const swipe = dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'swipe', direction: 'down' }, OPERATION).then(() => (done = true));
     await vi.waitFor(() => expect(render).toBeDefined());
     expect(done).toBe(false);
     render();
     await swipe;
     expect(done).toBe(true);
+  });
+
+  it('classifies a second-tap failure as non-retryable ACTION_MAY_HAVE_COMMITTED on touchscreen doubleTap', async () => {
+    let taps = 0;
+    const page = {
+      mouse: {},
+      isClosed: () => false,
+      mainFrame: () => ({ evaluateHandle: async () => ({ asElement: () => null, dispose: async () => undefined }) }),
+      touchscreen: {
+        tap: vi.fn(async () => {
+          taps += 1;
+          if (taps === 2) throw new Error('Target page, context or browser has been closed');
+        }),
+      },
+    } as unknown as Page;
+
+    await expect(dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'doubleTap' }, OPERATION, true)).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+    });
+    expect(taps).toBe(2);
+  });
+
+  it('refuses a touchscreen doubleTap on a tab that closed before the first tap: nothing was sent', async () => {
+    const tap = vi.fn(async () => undefined);
+    const page = { mouse: {}, isClosed: () => true, touchscreen: { tap } } as unknown as Page;
+
+    await expect(dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'doubleTap' }, OPERATION, true)).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+    });
+    expect(tap).not.toHaveBeenCalled();
+  });
+
+  it('cancels a touch whose touchStart was rejected, since it may have reached the page', async () => {
+    const sent: string[] = [];
+    const page = {
+      mouse: {},
+      isClosed: () => false,
+      context: () => ({
+        newCDPSession: async () => ({
+          send: async (_method: string, params: { type: string }) => {
+            sent.push(params.type);
+            if (params.type === 'touchStart') throw new Error('Target closed');
+          },
+          detach: async () => undefined,
+        }),
+      }),
+    } as unknown as Page;
+
+    await expect(dispatchPointerAction(page, { x: 10, y: 20 }, { kind: 'longPress', durationMs: 50 }, OPERATION, true)).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+    });
+    expect(sent).toEqual(['touchStart', 'touchCancel']);
+  });
+
+  it('sends touchCancel when a paced touch swipeTo is aborted mid-gesture', async () => {
+    vi.useFakeTimers();
+    try {
+      const sent: string[] = [];
+      const detach = vi.fn(async () => undefined);
+      const page = {
+        mouse: {},
+        isClosed: () => false,
+        context: () => ({
+          newCDPSession: async () => ({
+            send: async (_method: string, params: { type: string }) => {
+              sent.push(params.type);
+            },
+            detach,
+          }),
+        }),
+      } as unknown as Page;
+      const controller = new AbortController();
+      const promise = dispatchPointerAction(
+        page,
+        { x: 10, y: 20 },
+        { kind: 'swipeTo', target: { x: 110, y: 20 }, durationMs: 80 },
+        { timeoutMs: 30_000, signal: controller.signal },
+        true,
+      );
+      await vi.advanceTimersByTimeAsync(16);
+      controller.abort();
+      await expect(promise).rejects.toThrow();
+      expect(sent[0]).toBe('touchStart');
+      expect(sent.at(-1)).toBe('touchCancel');
+      expect(detach).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

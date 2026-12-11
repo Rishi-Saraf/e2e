@@ -23,6 +23,18 @@ import {
 } from './support.ts';
 import type { ConnectionBudget } from './operation-budget.ts';
 import { scrollToEdge } from './scroll-to.ts';
+import {
+  actionablePoint,
+  performTouchElementDrag,
+  performTouchElementSwipe,
+  performTouchLongPress,
+  performTouchPathSwipe,
+  performTouchPointDrag,
+  performTouchPointSwipe,
+  requireUprightFramesAt,
+  tapTouchPoints,
+  withModifiers,
+} from './touch.ts';
 
 /** How long a long press holds the button when the action names no duration. */
 const DEFAULT_LONG_PRESS_MS = 500;
@@ -47,11 +59,14 @@ const DETACHED_PATTERN = /element (is |was )?(detached|not attached)/i;
  * goes later, still in its old state, may have been replaced for any reason,
  * so it fails rather than passing on a click the app rejected. Whatever took
  * its place is not read: the next observation or assertion shows it, as it
- * does after a tap.
+ * does after a tap. A page that closes once the click went out, as a popup
+ * whose Done checkbox closes it does, fails the reads as an input that may
+ * have committed, which the surface takes as done when the tab closed as a
+ * tab does.
  * The reads and the click share one element, so the state before and after
  * the click is one control's.
  */
-async function setChecked(target: ActionTarget, checked: boolean, operation: ConnectionBudget): Promise<void> {
+async function setChecked(target: ActionTarget, checked: boolean, operation: ConnectionBudget, touchscreen?: Page): Promise<void> {
   const deadline = new Deadline(operation.timeoutMs);
   // Playwright reads a timeout of 0 as no timeout at all.
   const remaining = (): number => Math.max(1, deadline.remaining());
@@ -61,12 +76,14 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
   try {
     if ((await element.isChecked()) === checked) return;
     const radio = checked ? undefined : await radioKind(element);
+    const page = await targetPage({ kind: 'element', element });
     if (radio === 'native') {
       throw new EngineError('NOT_ACTIONABLE', 'uncheck cannot clear a radio button; select another radio in its group', {
         retryable: false,
       });
     }
-    await clickControl({ kind: 'element', element }, verb, { timeout: remaining(), signal: operation.signal });
+    if (touchscreen === undefined) await clickControl({ kind: 'element', element }, verb, { timeout: remaining(), signal: operation.signal });
+    else await touchTapControlCount(touchscreen, { kind: 'element', element }, verb, 1, { timeout: remaining(), signal: operation.signal });
     const hint = radio === 'aria' ? '; a radio usually clears only when another radio in its group is selected' : '';
     const unchanged = (detail = ''): EngineError =>
       new EngineError('NOT_ACTIONABLE', `${verb} clicked the control but its checked state did not change${detail}${hint}`, {
@@ -83,6 +100,11 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
         try {
           return (await element.isChecked()) === checked;
         } catch (cause) {
+          if (page.isClosed()) {
+            // A control an earlier read found unchanged refused the click: a page that closes after that closed for another reason.
+            if (!first) throw unchanged(' before its page closed');
+            throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `${verb} clicked the control, and its page closed before its state was read`, { retryable: false, cause });
+          }
           if (!DETACHED_PATTERN.test(message(cause)) && !isNavigationRace(cause)) throw cause;
           if (first) return true;
           throw unchanged(' before the control was replaced');
@@ -159,20 +181,13 @@ function controlPoint(label: HTMLLabelElement): { x: number; y: number } | null 
   return { x: box.left + box.width / 2 - outer.left, y: box.top + box.height / 2 - outer.top };
 }
 
-/**
- * Clicks a control with Playwright's actionability checks, through its own
- * label when `pickStandIn` names one. The checks then run on the label, so
- * anything else on top, such as a modal, still fails NOT_ACTIONABLE. The
- * choice is read again until the control or a label renders, within the
- * deadline.
- */
-async function clickControl(
+/** Polls `pickStandIn` until the control or a visible stand-in label renders, within `deadline`. */
+async function resolveControlStandIn(
   target: ActionTarget,
-  verb: 'tap' | 'check' | 'uncheck',
-  options: { timeout: number; signal: AbortSignal; modifiers?: KeyModifier[] },
-): Promise<void> {
-  const { signal, ...click } = options;
-  const deadline = new Deadline(options.timeout);
+  verb: string,
+  deadline: Deadline,
+  signal: AbortSignal,
+): Promise<ElementHandle<HTMLLabelElement> | undefined> {
   const remaining = (): number => Math.max(1, deadline.remaining());
   let label: ElementHandle<HTMLLabelElement> | undefined;
   let firstRead = true;
@@ -201,19 +216,70 @@ async function clickControl(
     onTimeout: () =>
       new EngineError('NOT_ACTIONABLE', `${verb} did not become actionable in time: ${UNRENDERED}`, { retryable: false }),
   });
+  return label;
+}
+
+/**
+ * Clicks a control with Playwright's actionability checks, through its own
+ * label when `pickStandIn` names one. The checks then run on the label, so
+ * anything else on top, such as a modal, still fails NOT_ACTIONABLE. The
+ * choice is read again until the control or a label renders, within the
+ * deadline.
+ */
+async function clickControl(
+  target: ActionTarget,
+  verb: 'tap' | 'check' | 'uncheck',
+  options: { timeout: number; signal: AbortSignal; modifiers?: KeyModifier[] },
+): Promise<void> {
+  const { signal, ...click } = options;
+  const deadline = new Deadline(options.timeout);
+  const remaining = (): number => Math.max(1, deadline.remaining());
+  const label = await resolveControlStandIn(target, verb, deadline, signal);
   // The operation abandons this call when cancelled; a read still in flight then must not lead to a click.
-  if (label === undefined) {
-    signal.throwIfAborted();
-    await asActionable(target).click({ ...click, timeout: remaining() });
-    return;
-  }
   try {
-    const position = await label.evaluate(controlPoint);
+    const receiver = label ?? asActionable(target);
+    const position = label === undefined ? null : await label.evaluate(controlPoint);
     signal.throwIfAborted();
-    await label.click({ ...click, timeout: remaining(), ...(position === null ? {} : { position }) });
+    await receiver.click({ ...click, timeout: remaining(), ...(position === null ? {} : { position }) });
   } finally {
-    void label.dispose().catch(() => undefined);
+    void label?.dispose().catch(() => undefined);
   }
+}
+
+/**
+ * Checks actionability once on `target`, or its stand-in label, as `tap()`
+ * does, and sends `count` touchscreen taps at the point it checked,
+ * `modifiers` held.
+ */
+async function touchTapControlCount(
+  page: Page,
+  target: ActionTarget,
+  verb: 'tap' | 'doubleTap' | 'multiTap' | 'check' | 'uncheck',
+  count: number,
+  options: { timeout: number; signal: AbortSignal; modifiers?: KeyModifier[] },
+): Promise<void> {
+  const { signal } = options;
+  const deadline = new Deadline(options.timeout);
+  // Pressed before the label and the point are resolved: a page that moves its controls, or points a label at another
+  // control, when a modifier goes down is tapped as it is then.
+  await withModifiers(page, options.modifiers, verb, signal, async () => {
+    const label = await resolveControlStandIn(target, verb, deadline, signal);
+    try {
+      const position = label === undefined ? null : await label.evaluate(controlPoint);
+      const receiver: ActionTarget = label === undefined ? target : { kind: 'element', element: label };
+      const { point } = await actionablePoint(receiver, verb, page, deadline, signal, { enabled: true, scroll: true, ...(position === null ? {} : { position }) });
+      await tapTouchPoints(page, point, count, verb, signal);
+    } finally {
+      void label?.dispose().catch(() => undefined);
+    }
+  });
+}
+
+/** Checks actionability on `target` as `tap()` does, then holds a touch point where it checked. */
+async function touchLongPressControl(page: Page, target: ActionTarget, durationMs: number, operation: ConnectionBudget): Promise<void> {
+  const deadline = new Deadline(operation.timeoutMs);
+  const { point } = await actionablePoint(target, 'longPress', page, deadline, operation.signal, { enabled: true, scroll: true });
+  await performTouchLongPress(page, point, durationMs, deadline, operation.signal);
 }
 
 /**
@@ -232,14 +298,20 @@ function radioKind(element: ElementHandle<Element>): Promise<'native' | 'aria' |
  * Attaches files to a file input, or to a control that opens a native file
  * chooser when clicked, such as a button over a hidden input. A file input,
  * or a node inside a `<label>` for one, takes the files directly, as
- * Playwright retargets a label to its control. Anything else is clicked
- * with the chooser already awaited, and fails if no chooser opens. Every
+ * Playwright retargets a label to its control. Anything else is clicked,
+ * or on a touchscreen tapped after the checks `tap()` makes, with the
+ * chooser already awaited, and fails if no chooser opens. Every
  * step shares the operation's deadline, and a cancelled operation sets no
  * files, even when its chooser opens after the cancel. A path that does not
  * exist or sits under a directory the runner cannot search fails before
  * anything is clicked.
  */
-async function uploadFiles(target: ActionTarget, files: Parameters<ElementHandle['setInputFiles']>[0], operation: ConnectionBudget): Promise<void> {
+async function uploadFiles(
+  target: ActionTarget,
+  files: Parameters<ElementHandle['setInputFiles']>[0],
+  operation: ConnectionBudget,
+  touchscreen?: Page,
+): Promise<void> {
   const deadline = new Deadline(operation.timeoutMs);
   const remaining = (): number => Math.max(1, deadline.remaining());
   const element =
@@ -254,7 +326,12 @@ async function uploadFiles(target: ActionTarget, files: Parameters<ElementHandle
     operation.signal.throwIfAborted();
     const opened = page.waitForEvent('filechooser', { timeout: remaining() });
     opened.catch(() => undefined);
-    await element.click({ timeout: remaining() });
+    if (touchscreen === undefined) {
+      await element.click({ timeout: remaining() });
+    } else {
+      const { point } = await actionablePoint({ kind: 'element', element }, 'setInputFiles', touchscreen, deadline, operation.signal, { enabled: true, scroll: true });
+      await tapTouchPoints(touchscreen, point, 1, 'setInputFiles', operation.signal);
+    }
     const chooser = await opened.catch((cause: unknown) => {
       if (!isPwTimeout(cause)) throw cause;
       throw new EngineError('NOT_ACTIONABLE', 'upload clicked the control but it opened no file chooser', {
@@ -280,32 +357,49 @@ function isFileInput(element: ElementHandle<Element>): Promise<boolean> {
 /**
  * Dispatches one deterministic locator action onto a Playwright target with the
  * platform's own actionability checks. `lookup` resolves the second ref of a
- * drag; everything else needs only the target.
+ * drag; everything else needs only the target. `touchscreen` is the tab's
+ * page when the target emulates a touchscreen: touch gestures then use
+ * touchscreen input there unless `pointer: 'mouse'` was set (`click()`,
+ * `dblclick()`).
  */
 export async function dispatchLocatorAction(
   target: ActionTarget,
   action: LocatorAction,
   operation: ConnectionBudget,
   lookup: (ref: NodeRef) => Promise<ActionTarget>,
+  touchscreen?: Page,
 ): Promise<void> {
   const timeout = operation.timeoutMs;
   const locator = asActionable(target);
   switch (action.kind) {
     case 'tap':
-      await clickControl(target, 'tap', { timeout, signal: operation.signal, ...heldKeys(action) });
+      if (touchscreen !== undefined && action.pointer !== 'mouse') {
+        await touchTapControlCount(touchscreen, target, 'tap', 1, { timeout, signal: operation.signal, ...heldKeys(action) });
+      } else {
+        await clickControl(target, 'tap', { timeout, signal: operation.signal, ...heldKeys(action) });
+      }
       return;
     case 'doubleTap':
-      await locator.dblclick({ timeout, ...heldKeys(action) });
+      if (touchscreen !== undefined && action.pointer !== 'mouse') {
+        await touchTapControlCount(touchscreen, target, 'doubleTap', 2, { timeout, signal: operation.signal, ...heldKeys(action) });
+      } else {
+        await locator.dblclick({ timeout, ...heldKeys(action) });
+      }
       return;
     case 'multiTap':
-      // One click sequence with a rising `detail`, as a person's triple click is.
-      await locator.click({ clickCount: action.count, timeout, ...heldKeys(action) });
+      if (touchscreen !== undefined && action.pointer !== 'mouse') {
+        await touchTapControlCount(touchscreen, target, 'multiTap', action.count, { timeout, signal: operation.signal, ...heldKeys(action) });
+      } else {
+        // One click sequence with a rising `detail`, as a person's triple click is.
+        await locator.click({ clickCount: action.count, timeout, ...heldKeys(action) });
+      }
       return;
     case 'secondaryTap':
       await locator.click({ button: 'right', timeout, ...heldKeys(action) });
       return;
     case 'longPress':
-      await locator.click({ timeout, delay: action.durationMs ?? DEFAULT_LONG_PRESS_MS });
+      if (touchscreen !== undefined) await touchLongPressControl(touchscreen, target, action.durationMs ?? DEFAULT_LONG_PRESS_MS, operation);
+      else await locator.click({ timeout, delay: action.durationMs ?? DEFAULT_LONG_PRESS_MS });
       return;
     case 'fill':
       await locator.fill(action.value, { timeout });
@@ -320,7 +414,7 @@ export async function dispatchLocatorAction(
       return;
     case 'check':
     case 'uncheck':
-      await setChecked(target, action.kind === 'check', operation);
+      await setChecked(target, action.kind === 'check', operation, touchscreen);
       return;
     case 'focus':
       // ElementHandle.focus takes no timeout: the element is already resolved.
@@ -368,18 +462,22 @@ export async function dispatchLocatorAction(
         const stats = statPath(file);
         if (stats instanceof Error) throw new TestError('INVALID_ARGUMENT', `setInputFiles path does not exist or is under a directory the runner cannot search: ${stats.message}`);
       }
-      await uploadFiles(target, [...action.paths], operation);
+      await uploadFiles(target, [...action.paths], operation, touchscreen);
       return;
     case 'setInputFilePayloads': {
       const files = action.files.map((file) => ({
         ...file, buffer: Buffer.from(file.buffer.buffer, file.buffer.byteOffset, file.buffer.byteLength),
       }));
-      await uploadFiles(target, files, operation);
+      await uploadFiles(target, files, operation, touchscreen);
       return;
     }
     case 'dragTo': {
       const other = await lookup(action.target);
       operation.signal.throwIfAborted();
+      if (touchscreen !== undefined) {
+        await performTouchElementDrag(touchscreen, target, other, operation);
+        return;
+      }
       // Playwright's own drag when both sides are locators: it waits for
       // actionability on each and reports better failures than a pointer
       // sequence can. Anything else - an observed reference on either side -
@@ -392,9 +490,13 @@ export async function dispatchLocatorAction(
       return;
     }
     case 'swipe':
-      // The agent's node scroll and `screen` swipes both arrive here: a wheel
-      // gesture over the node, sized by its own box.
-      await performElementSwipe(target, action.direction, action.momentum ?? 'none', timeout);
+      if (touchscreen !== undefined) {
+        await performTouchElementSwipe(touchscreen, target, action.direction, action.momentum ?? 'none', operation);
+      } else {
+        // The agent's node scroll and `screen` swipes both arrive here: a wheel
+        // gesture over the node, sized by its own box.
+        await performElementSwipe(target, action.direction, action.momentum ?? 'none', timeout);
+      }
       return;
     case 'scrollTo':
       await scrollToEdge(await targetPage(target), target, action.edge, operation);
@@ -406,42 +508,71 @@ export async function dispatchLocatorAction(
  * Dispatches one pointer action at a viewport point with nothing resolved
  * behind it: no actionability wait, because there is no element to wait on,
  * and the page decides what the gesture lands on, as it does for a person.
+ * When `touch` is set, touch gestures use touchscreen input unless
+ * `pointer: 'mouse'` was set (`click({ position })`), and a touch tap in a
+ * frame the browser does not draw upright is refused before any input
+ * (`requireUprightFramesAt`).
  */
 export async function dispatchPointerAction(
   page: Page,
   at: ViewportPoint,
   action: PointerAction,
-  signal?: AbortSignal,
+  operation: ConnectionBudget,
+  touch = false,
 ): Promise<void> {
   const { mouse } = page;
+  const { signal } = operation;
   const point = nearestPixel(at);
   switch (action.kind) {
     case 'tap':
-      await mouse.click(point.x, point.y);
+      if (touch && action.pointer !== 'mouse') {
+        await requireUprightFramesAt(page, point, 'tap');
+        await tapTouchPoints(page, point, 1, 'tap', signal);
+      } else {
+        await mouse.click(point.x, point.y);
+      }
       return;
     case 'doubleTap':
-      await mouse.dblclick(point.x, point.y);
+      if (touch) {
+        await requireUprightFramesAt(page, point, 'doubleTap');
+        await tapTouchPoints(page, point, 2, 'doubleTap', signal);
+      } else {
+        await mouse.dblclick(point.x, point.y);
+      }
       return;
     case 'secondaryTap':
       await mouse.click(point.x, point.y, { button: 'right' });
       return;
     case 'longPress':
-      await mouse.click(point.x, point.y, { delay: action.durationMs ?? DEFAULT_LONG_PRESS_MS });
+      if (touch) await performTouchLongPress(page, point, action.durationMs ?? DEFAULT_LONG_PRESS_MS, new Deadline(operation.timeoutMs), signal);
+      else await mouse.click(point.x, point.y, { delay: action.durationMs ?? DEFAULT_LONG_PRESS_MS });
       return;
     case 'hover':
       await mouse.move(point.x, point.y);
       return;
     case 'dragTo':
-      await performPointDrag(mouse, point, action.target, undefined, signal);
+      if (touch) await performTouchPointDrag(page, point, action.target, operation);
+      else await performPointDrag(mouse, point, action.target, undefined, signal);
       return;
     case 'swipeTo':
-      // A swipe along a path is a pointer drag on a document platform.
-      await performPointDrag(mouse, point, action.target, action.durationMs, signal);
+      if (touch) {
+        await performTouchPathSwipe(page, point, action.target, {
+          deadline: new Deadline(operation.timeoutMs),
+          signal,
+          ...(action.durationMs === undefined ? {} : { durationMs: action.durationMs }),
+        });
+      } else {
+        await performPointDrag(mouse, point, action.target, action.durationMs, signal);
+      }
       return;
     case 'swipe':
-      // The pointer moves to the point first so the scrollable under it receives the wheel.
-      await mouse.move(point.x, point.y);
-      await performViewportSwipe(page, action.direction, action.momentum ?? 'none');
+      if (touch) {
+        await performTouchPointSwipe(page, point, action.direction, action.momentum ?? 'none', operation);
+      } else {
+        // The pointer moves to the point first so the scrollable under it receives the wheel.
+        await mouse.move(point.x, point.y);
+        await performViewportSwipe(page, action.direction, action.momentum ?? 'none');
+      }
       return;
   }
 }

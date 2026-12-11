@@ -65,7 +65,7 @@ export async function pressCharacter(page: Page, press: CharacterPress, checkpoi
         await page.keyboard.down(modifier);
         held.push(modifier);
       }
-      const modifiers = press.modifiers.reduce((bits, modifier) => bits | MODIFIER_BITS[resolveModifier(modifier)], 0);
+      const modifiers = modifierBits(press.modifiers);
       // As for a US key, a modifier other than Shift makes the key a shortcut that types nothing.
       const text = press.modifiers.every((modifier) => modifier === 'Shift') ? { text: character, unmodifiedText: character } : {};
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: character, modifiers, ...text });
@@ -82,14 +82,19 @@ export async function pressCharacter(page: Page, press: CharacterPress, checkpoi
 }
 
 /** Releases every held modifier, last first, then throws the first failure: a modifier that may still be down is not a finished press. */
-async function release(page: Page, held: readonly KeyModifier[]): Promise<void> {
+export async function release(page: Page, held: readonly KeyModifier[]): Promise<void> {
   const failures: unknown[] = [];
   for (const modifier of held.toReversed()) await page.keyboard.up(modifier).catch((cause: unknown) => { failures.push(cause); });
   if (failures.length > 0) throw failures[0];
 }
 
+/** The `modifiers` mask CDP input events take for `modifiers`. */
+export function modifierBits(modifiers: readonly KeyModifier[]): number {
+  return modifiers.reduce((bits, modifier) => bits | MODIFIER_BITS[resolveModifier(modifier)], 0);
+}
+
 /** `ControlOrMeta` as Playwright resolves it: by the platform of the process driving the browser. */
-function resolveModifier(modifier: KeyModifier): keyof typeof MODIFIER_BITS {
+export function resolveModifier(modifier: KeyModifier): keyof typeof MODIFIER_BITS {
   if (modifier !== 'ControlOrMeta') return modifier;
   return process.platform === 'darwin' ? 'Meta' : 'Control';
 }

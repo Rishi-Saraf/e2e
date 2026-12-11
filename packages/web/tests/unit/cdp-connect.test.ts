@@ -24,7 +24,7 @@ describe('web({ connect })', () => {
     expect(isPersistent(webSettings({ connect: { cdpEndpoint: () => 'ws://localhost:0' } }, undefined))).toBe(false);
   });
 
-  it('rejects creation-time credentials, headers, user agent, locale, and time zone with persistent recovery', () => {
+  it('rejects options that require a new context with reconnectEndpoint', () => {
     const connect = { cdpEndpoint: () => 'ws://localhost:0', reconnectEndpoint: () => 'ws://localhost:0' };
     expect(() => web({ connect, headers: { 'x-preview': 'synthetic' } })).toThrow(/persistent context/);
     expect(() => web({ connect }).validate!({ url: 'https://app.test', basicAuth: { username: 'user', password: 'synthetic' } }, {}))
@@ -33,6 +33,8 @@ describe('web({ connect })', () => {
     expect(() => web({ connect, locale: 'de-DE' })).toThrow(/persistent context; locale requires/);
     expect(() => web({ connect, timezoneId: 'Europe/Berlin' })).toThrow(/persistent context; timezoneId requires/);
     expect(() => web({ connect, deviceScaleFactor: 2 })).toThrow(/persistent context; deviceScaleFactor requires/);
+    expect(() => web({ connect, touchscreen: true })).toThrow(/persistent context; touchscreen requires/);
+    expect(() => web({ connect, touchscreen: false })).not.toThrow();
   });
 
   it('rejects connect with a non-chromium browser as INVALID_CONFIG', () => {

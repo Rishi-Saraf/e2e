@@ -39,7 +39,7 @@ export interface WebConnectOptions {
    * same browser after a transport drop. Called once before the next
    * operation, within its budget. The original browser and page must survive.
    * Dispatched operations are never retried. The host owns browser cleanup.
-   * Context replacement, saved sessions, headers, the app's basicAuth, userAgent, locale, timezoneId, and deviceScaleFactor are unavailable in this mode.
+   * Context replacement, saved sessions, headers, the app's basicAuth, touchscreen (when `true`), userAgent, locale, timezoneId, and deviceScaleFactor are unavailable in this mode.
    */
   readonly reconnectEndpoint?: CdpEndpointResolver;
 }
@@ -126,6 +126,20 @@ export interface WebOptions {
    * Defaults to `data-testid`.
    */
   readonly testIdAttribute?: string;
+  /**
+   * Emulates a touchscreen in every attempt's context. Defaults to `false`.
+   *
+   * Touch operations (`tap()`, `doubleTap()`, `check()`, `uncheck()`,
+   * `longPress()`, `dragTo()`, `swipe()`, their `screen.*At()` forms, and
+   * file-chooser taps) dispatch touch input. `click()`, `dblclick()`,
+   * `hover()`, `secondaryTap()`, and `screen.mouse` stay mouse input.
+   *
+   * Chromium only: on Firefox or WebKit the config fails to load with
+   * `UNSUPPORTED_CAPABILITY`. `touchscreen: true` throws `INVALID_CONFIG` on a
+   * persistent context (`connect.reconnectEndpoint`, or a `scope: 'attempt'`
+   * provider).
+   */
+  readonly touchscreen?: boolean;
   /**
    * The `User-Agent` every attempt's context sends and `navigator.userAgent`
    * reports, as Playwright's own `userAgent` context option sets it: for an
