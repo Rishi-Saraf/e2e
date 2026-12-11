@@ -2,9 +2,19 @@
 '@e2e-dev/web': patch
 ---
 
-Add `context.trackRequests()` for passive request logging and assertions, and `{ times }` on `context.route()`.
+Add `context.trackRequests()` for passive request logging and `expect(tracker)` assertions, and `{ times }` on `context.route()` to limit how many matching requests a route handles before unregistering:
 
-- `context.trackRequests(pattern?, { captureBodies? })` returns an `expect()`-able `RequestTracker` with `.requests()`, `.count`, `.first()`, `.last()`, `.at(i)`, cursor-based `.waitFor(predicate?, { stage?, timeout? })` (working after the triggering action), `.clear()`, `.stop()`, and `[Symbol.asyncDispose]()`.
-- `expect(tracker)` supports auto-retrying `toHaveCount(n)` and `toHaveBeenCalled()` (with `.not` and `expect.soft`), failing fast when monotonic counts can no longer match.
-- Bounded `http(s)` response bodies are buffered eagerly by default (`captureBodies: true`) so `response.body()`, `text()`, and `json()` keep working after navigation.
-- `context.route(pattern, handler, { times })` limits a route to handling at most `times` matching requests before unregistering itself.
+```ts
+const orders = await context.trackRequests({ method: 'POST', url: '**/api/orders' });
+await screen.getByRole('button', 'Place order').tap();
+
+const created = await orders.waitFor();
+expect(created.response).toBeDefined();
+expect(created.response!).toBeOK();
+expect(await created.response!.json()).toMatchObject({ status: 'created' });
+await expect(orders).toHaveCount(1);
+
+await context.route('**/api/retry', (route) => route.fulfill({ status: 503 }), { times: 2 });
+```
+
+See [trackRequests](https://e2e.com/docs/reference/web#trackrequests) and [route](https://e2e.com/docs/reference/web#route).
