@@ -61,6 +61,15 @@ export interface NodeOps {
   readChecked(): boolean | null;
   /** A native checkbox's or radio's checked state, read whether or not it is still in the document; null for any other node. */
   readCheckedAsLeft(): boolean | null;
+  /**
+   * Calls the `binding` this world has with `id` once the box's checked
+   * state becomes `want`: a native box's on its change event, which a click
+   * the app cancels never fires and which counts only for a click that
+   * landed before the window started to close, and a custom control's when
+   * its app sets `aria-checked`. It reports each time, until `ms` passes or
+   * a custom control leaves the document.
+   */
+  watchChecked(binding: string, id: string, want: boolean, ms: number): void;
   /** A `<select>` that is enabled and holds the option, enabled. */
   checkSelect(wanted: WantedOption): Readiness;
   selectOption(wanted: WantedOption): Readiness;
@@ -679,6 +688,42 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     },
     readCheckedAsLeft() {
       return owner instanceof HTMLInputElement && (owner.type === 'checkbox' || owner.type === 'radio') ? owner.checked : null;
+    },
+    watchChecked(binding, id, want, ms) {
+      const target = live();
+      const report: unknown = Reflect.get(globalThis, binding);
+      if (typeof report !== 'function') throw new Error(`this world has no ${binding} binding to report through`);
+      const observer = new MutationObserver(() => check());
+      const stop = (): void => {
+        observer.disconnect();
+        target.removeEventListener('click', clicked, true);
+        target.removeEventListener('change', changed, true);
+      };
+      // A native box is read whether or not its change handler took it out of the document. A custom control that left
+      // it keeps no state to read: the engine reads that it left.
+      const check = (): void => {
+        const native = ops.readCheckedAsLeft();
+        if (native === null && !target.isConnected) {
+          stop();
+          return;
+        }
+        if ((native ?? ops.readChecked()) === want) report(id);
+      };
+      // The change event fires after the click's own handlers and the input event, which can close the window as they
+      // take the change. A window already closing as the click landed closed first, as on a box that closes it on
+      // mousedown: the click still lands, since the window closes only after it. An app's own `aria-checked` reaches
+      // the observer after the callback that set it, so it cannot tell that order and is not asked to.
+      let landedOpen = false;
+      const clicked = (): void => {
+        landedOpen = !window.closed;
+      };
+      const changed = (): void => {
+        if (landedOpen) check();
+      };
+      observer.observe(target, { attributes: true, attributeFilter: ['aria-checked'] });
+      target.addEventListener('click', clicked, true);
+      target.addEventListener('change', changed, true);
+      setTimeout(stop, ms);
     },
     checkSelect(wanted) {
       const element = live();
