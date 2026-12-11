@@ -257,6 +257,30 @@ export function parseTrackRequestsOptions(options: unknown): { readonly captureB
   return { captureBodies: captureBodies ?? true };
 }
 
+/** Masks query and fragment values on a string pattern so signed query tokens never enter step labels or diagnostics. */
+function maskPatternString(raw: string): string {
+  const queryIdx = raw.indexOf('?');
+  const hashIdx = raw.indexOf('#');
+  if (queryIdx === -1 && hashIdx === -1) return raw;
+  if (queryIdx !== -1 && (hashIdx === -1 || queryIdx < hashIdx)) {
+    return `${raw.slice(0, queryIdx)}?…${hashIdx !== -1 ? '#…' : ''}`;
+  }
+  return `${raw.slice(0, hashIdx)}#…`;
+}
+
+/** Diagnostic-safe step/error label for a `context.trackRequests` pattern. */
+export function trackPatternLabel(pattern: unknown): string {
+  if (pattern === undefined) return '"**/*"';
+  if (typeof pattern === 'string') return JSON.stringify(maskPatternString(pattern));
+  if (typeof pattern === 'object' && pattern !== null && 'method' in pattern && 'url' in pattern) {
+    const { method, url } = pattern as { method?: unknown; url?: unknown };
+    if (typeof method === 'string' && typeof url === 'string') {
+      return `${method.toUpperCase()} ${JSON.stringify(maskPatternString(url))}`;
+    }
+  }
+  return patternLabel(pattern);
+}
+
 /** Compiles a `context.trackRequests` pattern into a synchronous predicate and a safe step label. */
 export function compileTrackPattern(
   pattern: TrackRequestsPattern | undefined,
@@ -266,7 +290,7 @@ export function compileTrackPattern(
     return { matches: () => true, label: '"**/*"' };
   }
   const normalized = toWaitPattern('context.trackRequests', pattern);
-  const label = patternLabel(pattern);
+  const label = trackPatternLabel(pattern);
   if (typeof normalized === 'function') {
     return {
       matches: (request) => {
@@ -371,9 +395,24 @@ interface InternalEntry {
   state: 'pending' | 'responded' | 'failed';
   responseStatus: number | undefined;
   response: WebResponse | undefined;
+  loadBody: (() => Promise<Buffer>) | undefined;
   error: string | undefined;
   consumed: boolean;
   wakeFailure: ((errorText: string) => void) | undefined;
+}
+
+/** Wraps `base`'s metadata with a caller-provided body reader (used to scope predicate reads to `waitFor`). */
+function wrapResponse(base: WebResponse, body: () => Promise<Buffer>): WebResponse {
+  const text = async (): Promise<string> => new TextDecoder().decode(await body());
+  return {
+    url: base.url,
+    status: base.status,
+    headers: base.headers,
+    body,
+    // oxlint-disable-next-line e2e/no-unchecked-json -- public API: the caller names T, unknown by default
+    json: async <T = unknown>() => JSON.parse(await text()) as T,
+    text,
+  };
 }
 
 /**
@@ -423,7 +462,7 @@ export function createRequestTracker(
       readonly promise: Promise<{ readonly bytes: Buffer | undefined; readonly failure: string | undefined }> | undefined;
       readonly immediateEmpty: boolean;
     },
-  ): WebResponse => {
+  ): { readonly response: WebResponse; readonly load: () => Promise<Buffer> } => {
     let cached: Promise<() => Promise<Buffer>> | undefined;
     const loadLive = (): Promise<() => Promise<Buffer>> =>
       (cached ??= (async () => {
@@ -452,13 +491,16 @@ export function createRequestTracker(
     const body = (): Promise<Buffer> => readTrackedBody(load);
     const text = async (): Promise<string> => new TextDecoder().decode(await body());
     return {
-      url: response.url(),
-      status: response.status(),
-      headers: response.headers(),
-      body,
-      // oxlint-disable-next-line e2e/no-unchecked-json -- public API: the caller names T, unknown by default
-      json: async <T = unknown>() => JSON.parse(await text()) as T,
-      text,
+      load,
+      response: {
+        url: response.url(),
+        status: response.status(),
+        headers: response.headers(),
+        body,
+        // oxlint-disable-next-line e2e/no-unchecked-json -- public API: the caller names T, unknown by default
+        json: async <T = unknown>() => JSON.parse(await text()) as T,
+        text,
+      },
     };
   };
 
@@ -503,6 +545,7 @@ export function createRequestTracker(
         state: 'pending',
         responseStatus: undefined,
         response: undefined,
+        loadBody: undefined,
         error: undefined,
         consumed: false,
         wakeFailure: undefined,
@@ -583,7 +626,9 @@ export function createRequestTracker(
       entry.state = 'responded';
       entry.responseStatus = status;
       entry.durationMs = timingOf(request).durationMs;
-      entry.response = buildResponse(response, request, { promise: eagerPromise, immediateEmpty });
+      const built = buildResponse(response, request, { promise: eagerPromise, immediateEmpty });
+      entry.response = built.response;
+      entry.loadBody = built.load;
       pendingCount = Math.max(0, pendingCount - 1);
       if (stopped && pendingCount === 0) detach();
       notify();
@@ -685,9 +730,11 @@ export function createRequestTracker(
         return await withTimeout(
           new Promise<TrackedRequest>((resolve, reject) => {
             let settled = false;
+            const predicateAbort = new AbortController();
             const cleanup = (): void => {
               if (settled) return;
               settled = true;
+              predicateAbort.abort();
               listeners.delete(scan);
               call.signal.removeEventListener('abort', onAbort);
             };
@@ -705,6 +752,14 @@ export function createRequestTracker(
             };
 
             const claim = (entry: InternalEntry, view: TrackedRequest = snapshot(entry)): void => {
+              if (call.signal.aborted) {
+                onAbort();
+                return;
+              }
+              if (deadline.remaining() <= 0) {
+                finish({ error: timedOut() });
+                return;
+              }
               entry.consumed = true;
               advanceCursor();
               finish({ value: view });
@@ -762,9 +817,20 @@ export function createRequestTracker(
                   return;
                 }
                 evaluating.set(entry, scanGeneration);
-                const view = snapshot(entry);
+                const returnedView = snapshot(entry);
+                // Keep predicate body reads inside this `waitFor()` lifecycle (no independent recorded step)
+                // so a slow non-matching candidate's body read is aborted when another candidate wins.
+                const predicateView: TrackedRequest =
+                  returnedView.response !== undefined && entry.loadBody !== undefined
+                    ? {
+                        ...returnedView,
+                        response: wrapResponse(returnedView.response, () =>
+                          raceAbort(entry.loadBody!(), predicateAbort.signal, 'trackRequests body'),
+                        ),
+                      }
+                    : returnedView;
                 void Promise.resolve()
-                  .then(() => predicate(view))
+                  .then(() => predicate(predicateView))
                   .then(
                     (matched) => {
                       evaluating.delete(entry);
@@ -775,7 +841,7 @@ export function createRequestTracker(
                         return;
                       }
                       if (Boolean(matched) && !entry.consumed) {
-                        claim(entry, view);
+                        claim(entry, returnedView);
                         return;
                       }
                       checkStopped();

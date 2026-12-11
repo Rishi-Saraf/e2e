@@ -9,9 +9,9 @@ import { EventEmitter } from 'node:events';
 import type { BrowserContext, Request, Response } from 'playwright-core';
 import { describe, expect, it } from 'vitest';
 import { expect as e2eExpect } from 'e2e';
-import { createRequestTracker, RequestTrackerHub } from '../../src/request-tracker.ts';
+import { compileTrackPattern, createRequestTracker, RequestTrackerHub, trackPatternLabel } from '../../src/request-tracker.ts';
 import { ErrorLatch } from '../../src/support.ts';
-import { testStep } from '../helpers/harness.ts';
+import { testStep, type RecordedStep } from '../helpers/harness.ts';
 
 function fakeRequest(url: string, method = 'GET'): Request {
   const startTime = Date.now();
@@ -37,13 +37,17 @@ function fakeRequest(url: string, method = 'GET'): Request {
   } as unknown as Request;
 }
 
-function fakeResponse(request: Request, status = 200): Response {
+function fakeResponse(
+  request: Request,
+  status = 200,
+  options: { readonly body?: () => Promise<Buffer>; readonly headers?: Record<string, string> } = {},
+): Response {
   return {
     request: () => request,
     url: () => request.url(),
     status: () => status,
-    headers: () => ({ 'content-length': '0' }),
-    body: async () => Buffer.alloc(0),
+    headers: () => options.headers ?? { 'content-length': '0' },
+    body: options.body ?? (async () => Buffer.alloc(0)),
     finished: async () => null,
   } as unknown as Response;
 }
@@ -203,5 +207,113 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     release();
     await Promise.resolve();
     await Promise.resolve();
+  });
+
+  it('scopes predicate body reads to waitFor without recording independent body steps', async () => {
+    const latch = new ErrorLatch();
+    const hub = new RequestTrackerHub(latch);
+    const steps: RecordedStep[] = [];
+    const step = testStep(steps);
+    const fake = makeFakeContext();
+    hub.attach(fake.context);
+
+    const tracker = createRequestTracker(
+      hub,
+      step,
+      () => latch.throwPending(),
+      { matches: () => true, label: '"**/*"' },
+      { captureBodies: false },
+    );
+
+    const slowReq = fakeRequest('http://localhost/api/slow');
+    const fastReq = fakeRequest('http://localhost/api/fast');
+    fake.emitter.emit('request', slowReq);
+    fake.emitter.emit('request', fastReq);
+    // First response body stays open; second resolves immediately.
+    fake.emitter.emit(
+      'response',
+      fakeResponse(slowReq, 200, {
+        headers: { 'content-type': 'application/json' },
+        body: () => new Promise<Buffer>(() => undefined),
+      }),
+    );
+    fake.emitter.emit(
+      'response',
+      fakeResponse(fastReq, 200, {
+        headers: { 'content-type': 'application/json' },
+        body: async () => Buffer.from('{"ok":true}'),
+      }),
+    );
+
+    const matched = await tracker.waitFor(async (entry) => {
+      const data = await entry.response?.json<{ ok?: boolean }>();
+      return data?.ok === true;
+    }, { timeout: 1_000 });
+
+    expect(matched.url).toBe('http://localhost/api/fast');
+    // Predicate body reads must NOT spawn independent recorded steps that could outlive waitFor.
+    expect(steps.map((s) => s.name)).toEqual(['context.trackRequests.waitFor']);
+
+    // Reading the returned response body after waitFor still records a normal body step.
+    expect(await matched.response!.json<{ ok: boolean }>()).toEqual({ ok: true });
+    expect(steps.map((s) => s.name)).toEqual(['context.trackRequests.waitFor', 'context.trackRequests.body']);
+  });
+
+  it('does not consume a candidate when its predicate resolves after the waitFor deadline expired', async () => {
+    const latch = new ErrorLatch();
+    const hub = new RequestTrackerHub(latch);
+    const step = testStep();
+    const fake = makeFakeContext();
+    hub.attach(fake.context);
+
+    const tracker = createRequestTracker(
+      hub,
+      step,
+      () => latch.throwPending(),
+      { matches: () => true, label: '"**/*"' },
+      { captureBodies: false },
+    );
+
+    const req = fakeRequest('http://localhost/api/slow-pred');
+    fake.emitter.emit('request', req);
+    fake.emitter.emit('response', fakeResponse(req, 200));
+
+    await expect(
+      tracker.waitFor(() => {
+        // Synchronously overrun the 25ms timeout so the microtask runs before setTimeout fires.
+        const end = Date.now() + 50;
+        while (Date.now() < end) {
+          // spin
+        }
+        return true;
+      }, { timeout: 25 }),
+    ).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('exceeded its timeout') });
+
+    // Entry must remain unconsumed for a subsequent waitFor.
+    const next = await tracker.waitFor({ timeout: 500 });
+    expect(next.url).toBe('http://localhost/api/slow-pred');
+  });
+
+  it('masks query and fragment values in tracker pattern labels while preserving exact matching', async () => {
+    expect(trackPatternLabel('https://app.test/download?sig=super-secret#frag')).toBe('"https://app.test/download?…#…"');
+    expect(trackPatternLabel({ method: 'post', url: '**/api/auth?token=abc123' })).toBe('POST "**/api/auth?…"');
+
+    const compiled = compileTrackPattern('**/api/auth?token=signed-secret', () => 'http://localhost/');
+    expect(compiled.label).toBe('"**/api/auth?…"');
+    expect(compiled.label).not.toContain('signed-secret');
+    expect(compiled.matches({ url: 'http://localhost/api/auth?token=signed-secret', method: 'GET', headers: {} })).toBe(true);
+    expect(compiled.matches({ url: 'http://localhost/api/auth?token=other', method: 'GET', headers: {} })).toBe(false);
+
+    const latch = new ErrorLatch();
+    const hub = new RequestTrackerHub(latch);
+    const step = testStep();
+    const fake = makeFakeContext();
+    hub.attach(fake.context);
+    const tracker = createRequestTracker(hub, step, () => latch.throwPending(), compiled, { captureBodies: false });
+
+    await expect(e2eExpect(tracker).toHaveCount(1, { timeout: 40 })).rejects.toMatchObject({
+      code: 'ASSERTION_FAILED',
+      message: expect.not.stringContaining('signed-secret'),
+    });
   });
 });

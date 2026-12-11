@@ -73,6 +73,7 @@ import {
   compileTrackPattern,
   createRequestTracker,
   parseTrackRequestsOptions,
+  trackPatternLabel,
   type RequestTracker,
   type TrackRequestsOptions,
   type TrackRequestsPattern,
@@ -1025,7 +1026,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       (call, pattern, handler, options) => route(pattern, handler, options, call),
     ),
     trackRequests: step<[pattern?: TrackRequestsPattern, options?: TrackRequestsOptions], RequestTracker>(
-      { name: 'context.trackRequests', label: (pattern) => (pattern === undefined ? '"**/*"' : patternLabel(pattern)) },
+      { name: 'context.trackRequests', label: (pattern) => trackPatternLabel(pattern) },
       (call, pattern, options) => {
         const parsed = parseTrackRequestsOptions(options);
         const compiled = compileTrackPattern(pattern, baseHref);
