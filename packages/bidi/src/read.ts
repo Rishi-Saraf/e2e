@@ -37,6 +37,8 @@ export interface ReadContext {
   readonly testIdAttribute: string;
   /** The app's site; a frame off it stays a boundary node in an observation. Undefined admits no child frame but blank ones. */
   readonly site: string | undefined;
+  /** Whether a read with non-ASCII text crosses the protocol as base64 (`prefersBase64Transfer`). */
+  readonly base64Transfer: boolean;
   /** Reserves `count` ids for a read and returns the first. */
   reserveIds(count: number): number;
 }
@@ -80,7 +82,7 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
         ? { kind: 'tree', maxNodes: budget, idSeed: walk.context.reserveIds(budget), nameLimit: OBSERVED_NAME_LIMIT, textLimit: OBSERVED_TEXT_LIMIT }
         : { kind: 'all', maxNodes: budget, idSeed: walk.context.reserveIds(budget) },
   };
-  const answer = await pageRead(walk.tab.connection, browsingContext, options, walk.selectors);
+  const answer = await pageRead(walk.tab.connection, browsingContext, options, walk.selectors, walk.context.base64Transfer);
   const invalid = Object.entries(answer.invalid)[0];
   if (invalid !== undefined) throw new EngineError('INVALID_STATE', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`, { retryable: false });
   const { nodes } = answer;

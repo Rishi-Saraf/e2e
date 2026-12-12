@@ -1,9 +1,8 @@
 /**
  * The `alert` and `confirm` dialogs of one handle's app: each goes to the
  * handler `context.onDialog` registered last. One nothing answers is
- * dismissed, so the app goes on, and is held as the failure of the test's
- * next step. One no step took by the time the handle flushes goes to
- * `onEvent` as an `error` event, which fails the attempt as a step would.
+ * dismissed, so the app goes on, and its failure goes to `onEvent` as an
+ * `error` event at once, which core throws from the test's next step.
  */
 
 import { ConfigurationError, EngineError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
@@ -35,29 +34,10 @@ function classified(cause: unknown): cause is Error {
 
 export class DialogRouter {
   private registrations: { readonly handler: DialogHandler }[] = [];
-  private pending: Error | undefined;
   private running = new Set<Promise<void>>();
 
-  /** `onError` takes what a dialog left failed (one nothing answered, or a handler that failed) when no step took it. */
+  /** `onError` takes what a dialog left failed: one nothing answered, or a handler that failed. */
   constructor(private readonly onError: (error: Error) => void = () => undefined) {}
-
-  /** The failure a dialog left for the next step, once. */
-  take(): Error | undefined {
-    const { pending } = this;
-    this.pending = undefined;
-    return pending;
-  }
-
-  /** Hands `onError` the failure no step took: the test's last step has no next one to fail. */
-  report(): void {
-    const pending = this.take();
-    if (pending === undefined) return;
-    try {
-      this.onError(pending);
-    } catch {
-      // A listener that throws never fails the engine.
-    }
-  }
 
   /** Registers a handler, the newest winning, and returns what removes it. */
   add(handler: DialogHandler): () => void {
@@ -84,9 +64,12 @@ export class DialogRouter {
   private async route(dialog: OpenDialog): Promise<void> {
     const handler = this.registrations.at(-1)?.handler;
     const { type, message } = dialog;
-    // The first failure is the one to report: the app's later dialogs follow from it.
     const fail = (error: Error): void => {
-      this.pending ??= error;
+      try {
+        this.onError(error);
+      } catch {
+        // A listener that throws never fails the engine.
+      }
     };
     if (handler === undefined) {
       fail(new EngineError('INVALID_STATE', `unhandled ${type} dialog: ${message}; answer it with context.onDialog('accept'), 'dismiss', or a handler`, { retryable: false }));

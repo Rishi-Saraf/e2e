@@ -1,0 +1,48 @@
+/** Disposing of a context cuts its running calls before it waits on the agent cache, whose store may stall. */
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { launch } from '@e2e-dev/core';
+import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { scripted, shop } from '../helpers/core-shop.ts';
+import { gate } from '../helpers/gate.ts';
+
+const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
+
+describe('dispose() with a stalled cache flush', { timeout: 60_000 }, () => {
+  it('cancels the running calls before it waits on the flush', async () => {
+    const fake = createFakeEngine({ scene: shop, onNavigate: (url) => (url.endsWith('/slow') ? new Promise(() => undefined) : undefined) });
+    mkdirSync(PROJECTS, { recursive: true });
+    const release = gate();
+    let flushing = false;
+    const context = await launch(fake.engine, {
+      cwd: mkdtempSync(path.join(PROJECTS, 'dispose-flush-')),
+      app: FAKE_APP,
+      agents: { default: { executor: scripted() } },
+      cache: { store: {
+        writable: true,
+        read: async () => ({ status: 'miss' }),
+        write: async () => {
+          flushing = true;
+          await release.promise;
+          return { bytes: 1 };
+        },
+      } },
+    });
+    await context.app.open('/');
+    await context.agent.act('checkout with the coupon');
+    await context.screen.getByRole('status', 'Paid').waitFor();
+    const running = context.app.open('/slow').then(() => undefined, (cause: unknown) => cause);
+    let settled = false;
+    const disposed = context.close().finally(() => {
+      settled = true;
+    });
+    const timer = new Promise((resolve) => setTimeout(() => resolve('still running'), 5_000).unref());
+    // A flush that ran first would leave the navigation running until the store answered.
+    expect(await Promise.race([running, timer])).toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('app.open') });
+    await expect.poll(() => flushing).toBe(true);
+    expect(settled).toBe(false);
+    release.open();
+    await disposed;
+  });
+});

@@ -7,7 +7,7 @@
 
 import {
   EngineError,
-  stepTimeout,
+  TestError,
   type EngineApp,
   type EngineCall,
   type EngineEvent,
@@ -22,6 +22,12 @@ import type { WebWorkerData } from '../../src/provider.ts';
 import { urlResolver } from '../../src/page-members.ts';
 import { PlaywrightSurface } from '../../src/surface.ts';
 import { WebWorker } from '../../src/worker.ts';
+
+/** A step's own numeric `timeout`, as core reads it: 0 is no limit, and a negative or non-finite one is refused. */
+function stepTimeout(timeout: number, api: string): number {
+  if (!Number.isFinite(timeout) || timeout < 0) throw new TestError('INVALID_ARGUMENT', `${api} timeout must be a finite number of milliseconds, 0 or more; got ${String(timeout)}`);
+  return timeout === 0 ? Number.POSITIVE_INFINITY : timeout;
+}
 
 /** A call with `timeoutMs` and no deadline of its own, as an engine method receives it. */
 export function call(overrides: Partial<EngineCall> = {}): EngineCall {
@@ -131,7 +137,7 @@ export function testStep(steps: RecordedStep[] = [], timeouts: StepTimeouts = {}
         declared === undefined || declared === 'action' ? action
         : declared === 'assertion' ? assertion
         : declared === 'test' || declared === false ? test
-        : stepTimeout(declared, options.name) ?? action;
+        : stepTimeout(declared, options.name);
     } catch (cause) {
       return Promise.reject(cause);
     }

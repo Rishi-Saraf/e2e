@@ -12,7 +12,7 @@ import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { createGrammarTools, grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, NodeRef, SemanticNode } from '@e2e-dev/core/lib/engine/surface';
+import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import { locateQuery } from '../../src/session-tools/catalog.ts';
@@ -107,23 +107,14 @@ async function harness(options: {
     ...(asked.pixels === true ? { pixels: { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' as const, width: 1600, height: 1200, scale: 2, maskedRegionCount: 0 } } : {}),
   });
   const context: StepExecutorContext = { ...base, actions, observe };
-  const nodes = new Map<string, Fake>();
-  const index = (node: Fake): void => {
-    nodes.set(`located-${node.id}`, node);
-    for (const child of node.children ?? []) index(child);
-  };
-  index(root);
-  // A match may be a node observe never listed: one the live screen has since grown.
-  for (const node of Object.values(options.matches).flat()) index(node);
   let resolves = 0;
   const presenter = new ScreenPresenter();
   const lines = new SessionTestLines({
     query: locateQuery,
-    resolve: async (expression: LocatorExpression): Promise<readonly NodeRef[]> => {
+    resolve: async (expression: LocatorExpression): Promise<readonly SemanticNode[]> => {
       resolves += 1;
-      return (options.matches[describeExpression(expression)] ?? []).map((node) => ({ id: `located-${node.id}`, revision: 'l1' }));
+      return (options.matches[describeExpression(expression)] ?? []).map(read);
     },
-    read: async (ref) => read(nodes.get(ref.id)!),
     redact: (text) => text.replaceAll('sk-live-0000', '<secret:apiKey>'),
     pointOf: (x, y) => {
       const shot = presenter.latestScreenshot;
@@ -147,7 +138,6 @@ async function harness(options: {
     },
     show: (screen) => {
       root = { ...root, children: screen };
-      for (const node of screen) index(node);
     },
   };
 }
@@ -189,7 +179,7 @@ describe('SessionTestLines', () => {
     const observe = async () => ({ revision: 'r', text: '', truncated: false, viewport: { width: 1, height: 1 } });
     const tools = Object.assign({}, ...wholeVocabularyContexts().map((context) => createGrammarTools({ ...context, observe }))) as ToolSet;
     expect(new Set(Object.keys(tools))).toEqual(GRAMMAR_TOOL_NAMES);
-    const wrapped = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text }).wrap(tools);
+    const wrapped = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text }).wrap(tools);
     expect(Object.keys(tools).filter((name) => wrapped[name] === tools[name]).toSorted()).toEqual(['observe', 'screenshot']);
   });
 
@@ -620,7 +610,7 @@ describe('SessionTestLines', () => {
 
   it("asks the draft's test body for an engine fixture a line only passes along", () => {
     const drafted = (line: string): string => {
-      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text, engineNames: ['context'] });
+      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text, engineNames: ['context'] });
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
@@ -633,7 +623,7 @@ describe('SessionTestLines', () => {
 
   it("asks the draft's test body for services, whether a line starts from them or only passes them along", () => {
     const drafted = (line: string): string => {
-      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text, engineNames: ['context'] });
+      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text, engineNames: ['context'] });
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
@@ -649,7 +639,7 @@ describe('SessionTestLines', () => {
       'model',
       { get: () => { resolutions += 1; return undefined; } },
     ) as StepExecutorContext;
-    const watched = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text }).watch(context);
+    const watched = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text }).watch(context);
     expect(await watched.observe()).not.toHaveProperty('tree');
     expect(await watched.observe({ tree: true })).toHaveProperty('tree', { id: 'root' });
     expect(resolutions).toBe(0);

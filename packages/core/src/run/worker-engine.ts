@@ -6,7 +6,7 @@
  */
 
 import type { EngineStorageData, EngineWorker } from '../engine/index.ts';
-import type { TargetSession, EngineCall, SessionVideoSegment } from '../engine/surface.ts';
+import { diagnosticCall, type TargetSession, type EngineCall, type SessionVideoSegment } from '../engine/surface.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { classifyError, ConfigurationError, InfrastructureError, serializeError, translateEngineError, type SerializedError } from '../internal/errors.ts';
 import { DebugTrace } from '../internal/debug.ts';
@@ -19,7 +19,7 @@ import type { AttemptRecord, RunError } from './records.ts';
 import { adoptSecrets, registerDerivedSecrets, releaseSessionLedger, resolveSecretValue, sessionLedger, type SavedSecrets } from './secrecy.ts';
 import { targetIdentity, type SessionIdentity, type SessionStore } from './sessions.ts';
 import { EngineError } from '../engine/contract.ts';
-import { hostedVideoUrl } from '../engine/recording.ts';
+import { hostedVideoUrl } from '../internal/urls.ts';
 import { sessionRecordings } from './recordings.ts';
 
 /** What a worker's engine needs: the target, its config, and the worker's entry of what the engine prepared. */
@@ -103,6 +103,8 @@ export interface SessionPlan {
 export interface RestoredState {
   readonly state: EngineStorageData;
   readonly secrets: SavedSecrets;
+  /** Refuses the state once it can no longer be restored, such as storage past its expiry; called right before it is. */
+  readonly check?: () => void;
 }
 
 /** What closing an attempt's session needs besides its verdict: the video it started. */
@@ -285,6 +287,7 @@ export class WorkerEngine {
       targetName: this.target.name,
       artifactsDir,
       traced: plan.recordings.trace !== undefined,
+      ...(this.debug.enabled ? { onTiming: this.debug.record.bind(this.debug) } : {}),
       onEvent: (event) => {
         if (event.type === 'notice') this.notice(event.message);
         else this.options.onEvent?.(event);
@@ -311,11 +314,12 @@ export class WorkerEngine {
         if (restoreState === undefined) {
           throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `target "${this.target.name}" has no engine storage capability for session restore: the handle engine ${engine.name} opened declares no storage`);
         }
+        if (typeof sessionName !== 'string') sessionName.check?.();
         const saved = typeof sessionName === 'string' ? await this.options.sessionStore.load(sessionName, this.sessionIdentity) : sessionName;
         // The values the saving session learned come back with its state, so
         // a stored value the app echoes is redacted here too.
         adoptSecrets(sessionLedger(session, this.config.allSecrets), saved.secrets);
-        await launch('restoring the session', (launchSignal) => restoreState(saved.state, launchOp(launchSignal)));
+        await launch('restoring the session', (launchSignal) => restoreState(saved.state, diagnosticCall(launchOp(launchSignal))));
       }
       // A video a target or a test set needs a handle that records one; a
       // run-wide mode skips a handle that does not with a notice, and a

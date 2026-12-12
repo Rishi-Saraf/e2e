@@ -101,7 +101,7 @@ skonfigurowane narzędzia w [przebiegach z cache'u](#cached-runs).
 | Adnotacja | Znaczenie |
 | --- | --- |
 | `mutates: true` | Zmienia stan. Wywołanie zajmuje miejsce w budżecie akcji kroku, zanim się wykona, niezależnie od tego, czy zakończy się błędem. Wykonuje się po kolei z pozostałymi akcjami. [Cache odtwarzania](/cache) nie może odtworzyć tego wywołania, więc agent wykonuje tę część kroku na żywo. |
-| `mutates: false` | Tylko do odczytu. Wykonuje się bez zajmowania miejsca w budżecie akcji i może obserwować ekran albo odczytywać właściwości węzłów. [Przebieg z cache'u](#cached-runs) wykonuje to narzędzie ponownie. |
+| `mutates: false` | Tylko do odczytu. Wykonuje się bez zajmowania miejsca w budżecie akcji i może obserwować ekran. [Przebieg z cache'u](#cached-runs) wykonuje to narzędzie ponownie. |
 | `platforms: ['ios', 'android']` | Udostępnia narzędzie tylko na tych platformach. Pomiń tę adnotację, żeby udostępnić narzędzie na każdym targecie. |
 
 ## Przebiegi z cache'u
@@ -322,46 +322,6 @@ const captureEvidence = defineTool(
   a zwracane przez nie ID `evidence` zmienia się w każdym przebiegu, więc
   odtwarzanie zatrzymuje się w tym miejscu. Zwracaj stabilną wartość, na
   przykład `{ saved: true }`, żeby krok nadal się odtwarzał.
-
-## Odczytaj obliczony styl węzła
-
-W silniku webowym użyj `context.read` w narzędziu tylko do odczytu, żeby
-zmierzyć wyrenderowany styl węzła wymienionego w obserwacji:
-
-```ts
-const context = getToolContext(executionOptions);
-await context.observe();
-const result = await context.read({ id: nodeId }, {
-  style: ['color', 'font-weight', 'visibility', 'opacity'],
-});
-return result.style;
-```
-
-Przekaż ID węzła z najnowszej obserwacji. Wynik zawiera tylko żądane
-właściwości, a wartości sekretów są w nim maskowane tak samo jak w drzewie.
-Wartości mają format obliczonego stylu CSS w przeglądarce, na przykład
-`rgb(255, 0, 0)` dla czerwieni.
-
-Żądaj właściwości z
-[listy dozwolonych właściwości obliczonego stylu (computed style)](/reference/engine#rendered-node-properties).
-Zmienne CSS (custom properties), generowana treść, selektory i kod strony
-są odrzucane.
-
-Odczyty podlegają limitowi czasu kroku i wykonują się po kolei
-z obserwacjami i akcjami, bez zajmowania miejsca w budżecie akcji. Mierzą
-bieżącą wartość na oryginalnym elemencie, nie odświeżają obserwacji i nie
-czekają, aż wartość się zmieni. Obliczone `visibility` i `opacity` opisują
-CSS elementu, a nie to, czy inny element go zasłania albo czy element
-nadrzędny sprawia, że jest niewidoczny.
-
-| Błąd | Kiedy |
-| --- | --- |
-| `POLICY_DENIED` | Narzędzie z `mutates: true` wywołuje `read` albo silnik nie ma metody `readStyle`, jak silnik mobilny. |
-| `INVALID_ARGUMENT` | Opcje albo nazwy właściwości są nieprawidłowe. |
-| `LOCATOR_NOT_FOUND` | Nie ma obserwacji semantycznej, najnowsza nie zawiera tego ID albo element został odłączony. Przed odczytem wykonaj obserwację ponownie. |
-| `STEP_TIMEOUT` | Odczyt wyczerpał pozostały czas kroku, także gdy timeout silnika wystąpił w chwili upływu limitu czasu kroku. Przechwycenie błędu odczytu nie sprawi, że krok przejdzie. |
-
-Użyj `platforms` w teście, żeby pominąć targety, które nie obsługują odczytu stylu.
 
 ## Zestawy narzędzi urządzeń
 

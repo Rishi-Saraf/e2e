@@ -30,7 +30,7 @@ describe('Budget', () => {
     expect(() => spent.send(async () => { sent = true; })).toThrow(/timed out after 0ms/);
     const cancelled = new AbortController();
     cancelled.abort();
-    expect(() => new Budget(operation(1000, cancelled.signal), 'type').send(async () => { sent = true; })).toThrow(/was cancelled/);
+    expect(() => new Budget(operation(1000, cancelled.signal), 'type').send(async () => { sent = true; })).toThrow(/cancelled/);
     expect(sent).toBe(false);
   });
 
@@ -58,10 +58,10 @@ describe('Budget', () => {
     };
     expect(await codeOf(withBudget(operation(5000, timingOut()), 'tap', () => sleep(200)))).toBe('OPERATION_TIMEOUT');
     // A wait inside the work that the same signal ended, too.
-    expect(await codeOf(withBudget(operation(5000, timingOut()), 'tap', (budget) => sleep(200, budget.operation.signal)))).toBe('OPERATION_TIMEOUT');
+    expect(await codeOf(withBudget(operation(5000, timingOut()), 'tap', (budget) => sleep(200, budget.call.signal)))).toBe('OPERATION_TIMEOUT');
     const committed = withBudget(operation(5000, timingOut()), 'tap', async (budget) => {
       await budget.send(() => Promise.resolve());
-      await sleep(200, budget.operation.signal);
+      await sleep(200, budget.call.signal);
     });
     expect(await codeOf(committed)).toBe('ACTION_MAY_HAVE_COMMITTED');
     const cancelled = new AbortController();

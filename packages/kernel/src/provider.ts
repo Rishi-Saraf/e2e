@@ -7,8 +7,9 @@ import type {
   BrowserProviderScope,
   BrowserReleaseContext,
   BrowserRequest,
+  ProviderRecordContext,
+  ProviderRecording,
 } from '@e2e-dev/web';
-import type { ProviderRecordContext, ProviderRecording } from 'e2e/engine';
 import { envValue } from './env.ts';
 import { kernelBrowsers, type KernelBrowserParams, type KernelBrowsers, type KernelReplayParams } from './client.ts';
 

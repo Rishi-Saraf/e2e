@@ -4,7 +4,8 @@
  */
 
 import path from 'node:path';
-import { appleUserDefaults, checkLaunchArguments, ConfigurationError, rejectUnknownKeys, type EngineAppDeclaration, type EngineValidateOptions, type EngineValidateResult, type ResolvedLaunchArguments } from '@e2e-dev/core/engine';
+import { ConfigurationError, rejectUnknownKeys, type EngineAppDeclaration, type EngineValidateOptions, type EngineValidateResult } from '@e2e-dev/core/engine';
+import { appleUserDefaults, checkLaunchArguments, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import type { DesktopPlatform } from './options.ts';
 
 /** What the engine reads of a target's `app`. */

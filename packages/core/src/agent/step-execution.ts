@@ -13,7 +13,7 @@ type StepExecutionOptions = {
   readonly actions: ActionDispatcherOptions;
 };
 
-export type StepExecutionBindings = Pick<StepExecutorContext, 'budgets' | 'observe' | 'read' | 'actions'>;
+export type StepExecutionBindings = Pick<StepExecutorContext, 'budgets' | 'observe' | 'actions'>;
 
 /** How a step runs a project tool: the dispatcher's `runTool`. */
 type ToolRunner = <T>(call: Parameters<ActionDispatcher['runTool']>[0], body: () => Promise<T>) => Promise<T>;
@@ -85,7 +85,6 @@ export function createStepExecution(runtime: AgentContext, options: StepExecutio
       runTool: (call, body) => runTool({ name: call.name, mutates: call.mutates }, body),
     },
     observe: (observeOptions) => feed.observe(observeOptions),
-    read: (target, readOptions) => feed.read(target, readOptions),
     actions: dispatcher.actions,
   };
   toolRunners.set(bindings.budgets, runTool);

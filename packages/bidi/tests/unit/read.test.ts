@@ -61,6 +61,7 @@ describe('observeTab', () => {
     const context: ReadContext = {
       testIdAttribute: 'data-testid',
       site: 'http://localhost',
+      base64Transfer: false,
       reserveIds: (count) => {
         const first = next;
         next += count;
@@ -137,6 +138,7 @@ function readContext(): ReadContext {
   return {
     testIdAttribute: 'data-testid',
     site: 'localhost',
+    base64Transfer: false,
     reserveIds: (count) => {
       const first = next;
       next += count;

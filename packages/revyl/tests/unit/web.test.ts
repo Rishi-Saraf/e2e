@@ -8,8 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
-import type { ProviderRecordContext } from 'e2e/engine';
+import type { BrowserReleaseContext, BrowserRequest, ProviderRecordContext } from '@e2e-dev/web';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { revylBrowsers, type RevylBrowsersOptions } from '../../src/web.ts';
 

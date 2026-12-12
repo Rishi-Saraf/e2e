@@ -1,42 +1,26 @@
 import { test as base } from '@playwright/test';
-import { launch, type Host, type Session } from '@e2e-dev/core';
-import { createAgent, type CachingAgent } from '@e2e-dev/core/agent';
-import { mobile, type Device } from '@e2e-dev/mobile/engine';
+import { launch, type Context } from '@e2e-dev/core';
+import { web, type WebEngine } from '@e2e-dev/web/engine';
 import { gateway } from 'ai';
 
-export const test = base.extend<
-  { session: Session<Device>; agent: CachingAgent },
-  { e2eHost: Host<Device> }
->({
-  e2eHost: [async ({}, use) => {
-    const host = await launch(mobile({ platform: 'android' }), {
-      app: { bundleId: 'com.example.shop' },
-      handleSignals: false,
+type Shop = Context<WebEngine>;
+
+export const test = base.extend<{ shop: Shop }, { root: Shop }>({
+  root: [async ({}, use) => {
+    await using root = await launch(web(), {
+      app: { url: 'http://127.0.0.1:3000' },
+      agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+      cache: { dir: '.e2e/cache' },
     });
-    try {
-      await use(host);
-    } finally {
-      await host.close();
-    }
+    await use(root);
   }, { scope: 'worker' }],
 
-  session: async ({ e2eHost }, use, testInfo) => {
-    const session = await e2eHost.newSession();
-    try {
-      await use(session);
-      if (testInfo.status !== testInfo.expectedStatus) {
-        const shot = await session.app.screenshot('failure');
-        await testInfo.attach('e2e screenshot', { path: shot, contentType: 'image/png' });
-      }
-    } finally {
-      await session.close();
+  shop: async ({ root }, use, testInfo) => {
+    await using shop = await root.create({ name: testInfo.testId });
+    await use(shop);
+    if (testInfo.status !== testInfo.expectedStatus) {
+      const shot = await shop.app.screenshot('failure');
+      await testInfo.attach('e2e screenshot', { path: shot, contentType: 'image/png' });
     }
-  },
-
-  agent: async ({ session }, use) => {
-    await use(createAgent(session, {
-      model: gateway('anthropic/claude-sonnet-5-5'),
-      cache: { dir: '.e2e/cache' },
-    }));
   },
 });

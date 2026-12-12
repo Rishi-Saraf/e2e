@@ -43,7 +43,7 @@ import {
   stepLabel,
   toldAttempt,
 } from './failure-text.ts';
-import { cell, code, formatDuration, link, MAX_ID_CHARS, MAX_PATH_CHARS, MAX_TITLE_CHARS, plural } from './markdown-text.ts';
+import { cell, code, formatDuration, link, type MarkdownPlace, MAX_CELL_CHARS, MAX_ID_CHARS, MAX_PATH_CHARS, MAX_TITLE_CHARS, plural } from './markdown-text.ts';
 import { outcome, type Outcome } from './outcome.ts';
 import { systemLoadWarnings } from './load-warnings.ts';
 import { isExploreVerdict } from './traces.ts';
@@ -97,6 +97,8 @@ const MAX_ASSESSMENT_CHARS = 2_000;
 const MAX_GOAL_CHARS = 400;
 const MAX_LEFT_OUT_ROWS = 50;
 const SITE_URL = 'https://e2e.com';
+/** Text written into a table row, where a code span escapes its pipes. */
+const IN_TABLE: MarkdownPlace = { table: true };
 const TRUNCATED_NOTE = '_Truncated to fit a pull request comment; the full report is in `report.json`._';
 
 /** A result with what it left behind, read once. */
@@ -196,7 +198,13 @@ function filtersSection(run: ReportRun, manyTargets: boolean, counts: ReadonlyMa
   if (leftOut.length === 0) return parts;
   const lines = [row(['Test', 'Filter', 'Reason']), row(['---', '---', '---'])];
   for (const result of leftOut.slice(0, MAX_LEFT_OUT_ROWS)) {
-    lines.push(row([`${fileLabel(result.file, result.targetId, withTarget)} › ${testName(result)}`, code(result.skip?.filter ?? '', MAX_ID_CHARS), cell(result.skip?.reason ?? '')]));
+    lines.push(
+      row([
+        `${fileLabel(result.file, result.targetId, withTarget, IN_TABLE)} › ${testName(result, IN_TABLE)}`,
+        code(result.skip?.filter ?? '', MAX_ID_CHARS, IN_TABLE),
+        cell(result.skip?.reason ?? '', MAX_CELL_CHARS, IN_TABLE),
+      ]),
+    );
   }
   if (leftOut.length > MAX_LEFT_OUT_ROWS) lines.push(row([`and ${leftOut.length - MAX_LEFT_OUT_ROWS} more in report.json`, '', '']));
   const summary = `${plural(totalLeftOut(counts), 'test')} left out by filters`;
@@ -379,13 +387,13 @@ function failureBlock({ result, final }: Entry, manyTargets: boolean, options: M
 }
 
 /** `file (target)`, the target named only when the run has several. */
-function fileLabel(file: string, target: string, manyTargets: boolean): string {
-  return `${cell(file, MAX_PATH_CHARS)}${manyTargets ? ` (${cell(target, MAX_ID_CHARS)})` : ''}`;
+function fileLabel(file: string, target: string, manyTargets: boolean, place: MarkdownPlace = {}): string {
+  return `${cell(file, MAX_PATH_CHARS, place)}${manyTargets ? ` (${cell(target, MAX_ID_CHARS, place)})` : ''}`;
 }
 
 /** `suite › title`. */
-function testName(result: ReportResult): string {
-  return `${result.titlePath.map((part) => cell(part, MAX_TITLE_CHARS)).join(' › ')}${repeatSuffix(result.repeat)}`;
+function testName(result: ReportResult, place: MarkdownPlace = {}): string {
+  return `${result.titlePath.map((part) => cell(part, MAX_TITLE_CHARS, place)).join(' › ')}${repeatSuffix(result.repeat)}`;
 }
 
 /**
@@ -463,7 +471,7 @@ function agentCell(steps: readonly ReportStep[]): string {
   return parts.join(' · ');
 }
 
-/** One table row; every cell has already escaped the separator. */
+/** One table row; every cell has already escaped the separator, its text written `IN_TABLE`. */
 function row(cells: readonly string[]): string {
   return `| ${cells.join(' | ')} |`;
 }
@@ -473,13 +481,13 @@ function testRow({ result, final }: Entry, withAgent: boolean): string {
   const skipped = result.status === 'skipped';
   const expected = result.attempts.at(-1)?.expectedFailure;
   const note = skipped
-    ? `skipped: ${cell(result.skip?.reason ?? 'skipped')}`
+    ? `skipped: ${cell(result.skip?.reason ?? 'skipped', MAX_CELL_CHARS, IN_TABLE)}`
     : expected?.error !== undefined
-      ? `failed as expected: ${cell(expected.reason)}, ${cell(expected.error.code)}: ${cell(expected.error.message)}`
+      ? `failed as expected: ${cell(expected.reason, MAX_CELL_CHARS, IN_TABLE)}, ${cell(expected.error.code, MAX_CELL_CHARS, IN_TABLE)}: ${cell(expected.error.message, MAX_CELL_CHARS, IN_TABLE)}`
       : result.status === 'flaky'
         ? `${plural(final.failedAttempts, 'failed attempt')} first`
         : '';
-  const name = `${testName(result)}${note === '' ? '' : ` (${note})`}`;
+  const name = `${testName(result, IN_TABLE)}${note === '' ? '' : ` (${note})`}`;
   return row([ICON[statusBucket(result.status)], name, ...(withAgent ? [agentCell(final.final.steps)] : []), skipped ? '' : formatDuration(final.durationMs)]);
 }
 
@@ -488,7 +496,7 @@ function fileRow(group: FileGroup, manyTargets: boolean, withAgent: boolean): st
   const results = group.entries.map((entry) => entry.result);
   const time = formatDuration(group.entries.reduce((total, entry) => total + entry.final.durationMs, 0));
   const agent = withAgent ? [agentCell(group.entries.flatMap((entry) => entry.final.final.steps))] : [];
-  return row([ICON[worstBucket(results)], `**${fileLabel(group.file, group.target, manyTargets)}** · ${countText(tally(results))}`, ...agent, time]);
+  return row([ICON[worstBucket(results)], `**${fileLabel(group.file, group.target, manyTargets, IN_TABLE)}** · ${countText(tally(results))}`, ...agent, time]);
 }
 
 /**

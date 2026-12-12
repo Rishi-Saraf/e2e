@@ -96,7 +96,7 @@ Read-only tools passed here replay like configured tools in
 | Annotation | Meaning |
 | --- | --- |
 | `mutates: true` | Changes state. The call takes a slot of the step's action budget before it runs, failed or not, and runs in order with the other actions. The [replay cache](/cache) can't replay it, so the agent runs that part of the step live. |
-| `mutates: false` | Read-only. Runs without an action slot and may observe the screen or read node properties. A [cached run](#cached-runs) runs it again. |
+| `mutates: false` | Read-only. Runs without an action slot and may observe the screen. A [cached run](#cached-runs) runs it again. |
 | `platforms: ['ios', 'android']` | Offers the tool only on those platforms. Omit it to offer the tool on every target. |
 
 ## Cached runs
@@ -299,42 +299,6 @@ const captureEvidence = defineTool(
 - A [cached run](#cached-runs) runs this tool again, and the `evidence` ID
   it returns changes on every run, so replay stops there. Return a stable
   value, such as `{ saved: true }`, to keep the step replaying.
-
-## Read a node's computed style
-
-In a read-only tool, use `context.read` to measure a listed node's rendered
-style on the web engine:
-
-```ts
-const context = getToolContext(executionOptions);
-await context.observe();
-const result = await context.read({ id: nodeId }, {
-  style: ['color', 'font-weight', 'visibility', 'opacity'],
-});
-return result.style;
-```
-
-Pass the node's ID from the newest observation. The result contains only
-requested properties, with secret values redacted as in the tree.
-Values use the browser's computed CSS format, such as `rgb(255, 0, 0)` for red.
-
-Request properties from the [computed-style allow-list](/reference/engine#rendered-node-properties).
-Custom properties, generated content, selectors, and page code are rejected.
-
-Reads use the step's deadline and run in order with observations and actions,
-without taking an action slot. They measure the current value on the original
-element, and do not refresh the observation or wait for a value to change.
-Computed `visibility` and `opacity` describe the element's CSS, not whether
-another element covers it or an ancestor makes it invisible.
-
-| Error | When |
-| --- | --- |
-| `POLICY_DENIED` | A `mutates: true` tool calls `read`, or the engine has no `readStyle` method, as with the mobile engine. |
-| `INVALID_ARGUMENT` | The options or property names are invalid. |
-| `LOCATOR_NOT_FOUND` | No semantic observation exists, the latest one does not list the ID, or the element detached. Observe again before reading. |
-| `STEP_TIMEOUT` | The read exhausted the step's remaining time, including an engine timeout at the deadline. Catching the read error cannot make the step pass. |
-
-Use `platforms` on a test to skip targets without style reads.
 
 ## Device toolkits
 

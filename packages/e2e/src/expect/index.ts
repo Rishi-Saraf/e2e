@@ -1,7 +1,8 @@
 /** Public expect() dispatcher (spec api/e2e.d.ts). */
 
 import { Any, Anything, ArrayContaining, ObjectContaining, StringContaining, StringMatching } from '@vitest/expect';
-import type { AsymmetricMatcher, AsyncExpectation, Class, Expect, Expectable, Locator, PassExpectation, Screen, ScreenExpectation, SoftValueExpectation, ValueExpectation } from '@e2e-dev/core/lib/types';
+import type { Expectable, Locator, Screen } from '@e2e-dev/core/lib/types';
+import type { AsymmetricMatcher, AsyncExpectation, Class, Expect, PassExpectation, ScreenExpectation, SoftValueExpectation, ValueExpectation } from '../types/expect.ts';
 import { expectationBrand } from '@e2e-dev/core/lib/internal/brands';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 import { locatorInternals, screenInternals } from '@e2e-dev/core/lib/locator/screen';

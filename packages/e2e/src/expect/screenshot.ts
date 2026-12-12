@@ -16,7 +16,7 @@ import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { writeNumberedArtifact } from '@e2e-dev/core/lib/run/artifacts';
 import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
-import type { ScreenExpectation, ScreenScreenshotOptions } from '@e2e-dev/core/lib/types';
+import type { ScreenExpectation, ScreenScreenshotOptions } from '../types/expect.ts';
 import { parseScreenshotCall, type ScreenshotCall } from './screenshot-call.ts';
 import { screenshotCapturer, type Capture, type CapturedImage } from './screenshot-capture.ts';
 import { labelAmbiguous, withMessage } from './heading.ts';

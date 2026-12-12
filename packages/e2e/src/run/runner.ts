@@ -1074,7 +1074,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // of tests registered in memory, so either runs in-process against one
     // worker: `workerConfigPath` is the file a child process would load, and
     // there is none in either case.
-    const workerConfigPath = options.tests === undefined ? config.configPath : undefined;
+    const workerConfigPath = options.rawConfig === undefined && options.tests === undefined ? config.configPath : undefined;
     const inProcess = workerConfigPath === undefined;
     const runWorkers = inProcess ? 1 : config.workers;
     // The work units, built once: the same plans tell each engine's `prepare`
@@ -1596,7 +1596,12 @@ async function loadRunConfig(
 ): Promise<ResolvedRunConfig> {
   validateRunOptions(options);
   if (options.rawConfig !== undefined) {
-    return resolveConfig(options.rawConfig, { projectRoot: cwd, env, cli });
+    return resolveConfig(options.rawConfig, {
+      projectRoot: cwd,
+      ...(options.configPath === undefined ? {} : { configPath: options.configPath }),
+      env,
+      cli,
+    });
   }
   const discovered = discoverConfig(cwd, options.configPath);
   // A run with no config file has nothing to run against: `targets` is

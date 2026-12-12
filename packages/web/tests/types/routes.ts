@@ -1,5 +1,5 @@
 /** Compile-time assertions for route decisions: the options each one takes, and the ones it refuses at runtime too. */
-import type { WebResponse as CoreWebResponse } from '@e2e-dev/core';
+import type { WebResponse as CoreWebResponse } from '@e2e-dev/core/engine';
 import type { Browser, Dialog, PageResponse, RouteContinueOverrides, RouteFulfillResponse, RouteMatcher, WebRequest, WebResponse, WebRoute } from '../../src/index.ts';
 
 ({ json: { ok: true }, contentType: 'application/vnd.quote+json' }) satisfies RouteFulfillResponse;

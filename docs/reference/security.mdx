@@ -429,6 +429,17 @@ but authenticated, the secret names.
 The runner refuses an invalid, expired, missing, or mismatched session. See
 the [session errors](/reference/errors).
 
+A `Blob` from [`context.storage.get()`](/core#keep-a-signed-in-state) holds
+the storage in plaintext. Inside one process, the context that restores it,
+through `storage.set()`, `create({ storage })`, or `launch({ storage })`,
+redacts the secret values the reading context knew, and refuses a blob another
+engine, engine version, or app read (`SESSION_MISMATCH`) or one past its expiry
+(`SESSION_EXPIRED`). Only the same `Blob` object carries the secrets, the
+identity, and the expiry: the blob holds none of them in its bytes, so a copy
+(`blob.slice()`, `new Blob([blob])`) or a blob written to disk and loaded
+again restores without them, unchecked. If the app shows a stored value, give
+the restoring context that secret too. Available from `@e2e-dev/core` 0.27.0.
+
 ### Cache trust
 
 Cache entries replay actions without a model and aren't signed.

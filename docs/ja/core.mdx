@@ -23,7 +23,7 @@ e2e のエンジン、`screen`、エージェントをテストランナーな�
 | テストを書き、ローカルと CI でレポート付きで実行する | `e2e`。[クイックスタート](/quickstart) を参照してください。 |
 | コーディングエージェントにアプリのライブセッションを渡す | [MCP サーバー](/coding-agents#let-the-agent-use-the-app) |
 | 自分のプログラムからアプリを操作する（スクリプト、スクレイパー、ボット、テストデータの準備） | `@e2e-dev/core` |
-| テスト内で 2 つ目のブラウザやデバイスを開く | `@e2e-dev/core`。[テスト内でホストを開く](#open-a-host-inside-a-test) を参照してください。 |
+| テスト内で 2 つ目のブラウザやデバイスを開く | [`context.create()`](/reference/context#create) |
 
 ## インストールする
 
@@ -336,58 +336,6 @@ if (order.total <= 39_000) {
 | `mode` | `read-write` | 書き込みなしでリプレイするには `read-only` を設定します。 |
 | `strict` | `false` | モデルを呼び出す代わりに、古い記録や欠落した記録で失敗させます。記録が欠落している場合の失敗は `@e2e-dev/core` 0.27.0 からで、それ以前のリリースではライブ実行します。 |
 | `store` | - | ローカルファイルの代わりに使う独自の [`CacheStore`](/cache)。 |
-
-## テスト内でホストを開く
-
-テストでは別のユーザーやデバイス用に 2 つ目のセッションを開けます。テスト自身の Web、BiDi、Electron ターゲットで 2 人目のユーザーを使う場合は [`context.create()`](/authentication#two-users-in-one-test) の方が簡潔で、Web と BiDi では保存済みセッションを名前で復元できます。次のブラウザの例では、
-[セットアップテスト](/authentication) が送信者のログインを `sender` として保存しています。
-受信者は同じアプリに向けた別のホストでサインインします。テスト用アカウントと、テスト専用の会話を
-使ってください。
-
-```ts title="tests/chat.e2e.ts"
-import { randomUUID } from 'node:crypto';
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
-import { launch } from '@e2e-dev/core';
-import { web } from '@e2e-dev/web/engine';
-
-test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
-  const message = `Hello ${randomUUID()}`;
-  await using host = await launch(web(), {
-    app: { url: app.baseUrl },
-    secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
-  });
-  const recipient = await host.newSession();
-  await recipient.app.open('/login');
-  await recipient.screen.getByLabel('Email').fill('recipient@example.test');
-  await recipient.screen.getByLabel('Password').fill(host.secret('RECIPIENT_PASSWORD'));
-  await recipient.screen.getByRole('button', 'Sign in').tap();
-  await recipient.screen.getByRole('heading', 'Chat').waitFor();
-  await app.open('/chat');
-
-  await screen.getByLabel('Message').fill(message);
-  await screen.getByRole('button', 'Send').tap();
-
-  await expect(recipient.screen.getByText(message, { exact: true })).toBeVisible();
-});
-```
-
-コアセッションの `saveState()` ですでに受信者のログインを保存している場合は、同じアプリ・エンジン・
-プラットフォームのホストで [`newSession({ state })`](/reference/core#newsession) を使って復元
-できます。`session.save()` による名前付きランナーセッションは、ランナーの `session` オプションで
-復元します。
-
-テストのレポートにはこのセッションも含まれます。
-
-| レポートの内容 | 動作 |
-| --- | --- |
-| ステップ | セッションの各ステップを、テストがセッションを開いた順に `launch-1`、`launch-2` の名前で記録します。 |
-| モデル使用量 | テストの使用量に合算します。 |
-| スクリーンショット | テストの試行と撮影元のステップに、テスト自身のスクリーンショットと並べて添付します（`artifactsDir` を設定している場合も同様です）。 |
-| 動画 | テストが動画を記録する場合、`video/launch-1.webm` としてテストの動画と並べて保存します。セッションはテスト内で開く必要があり、記録中はそのセッションの `app.startRecording()` が失敗します。 |
-| シークレット | ホストは設定のシークレットを秘匿し、レポートはテストが終わるまでホストのシークレットを秘匿します。 |
-| テストが開いたホストやセッション | まだ開いていれば、テストの終了時に閉じます。ワーカーフィクスチャや `beforeAll` フックが開いたものは閉じず、動画も記録しません。 |
-| 実行中のまま残した呼び出し | テスト終了時にステップ、`launch`、または `newSession` がまだ実行中の場合、`STEP_NOT_AWAITED` でテストが失敗します。ステップのセッションは閉じられ、起動中の処理はキャンセルされます。失敗してテスト内でエラーをキャッチした呼び出しはテストを失敗させません。 |
 
 ## 次のステップ
 

@@ -1,7 +1,7 @@
 /** Number closeness, shared by `toBeCloseTo` and `expect.closeTo`. */
 
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
-import type { AsymmetricMatcher } from '@e2e-dev/core/lib/types';
+import type { AsymmetricMatcher } from '../types/expect.ts';
 
 /**
  * Jest's rule: the difference must be under half a unit of the last kept

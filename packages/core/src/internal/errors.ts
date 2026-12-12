@@ -345,7 +345,9 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
  */
 export function translateProvisioningError(cause: unknown, suffix = ''): E2EError {
   if (isE2EError(cause)) return classifyError(cause);
-  if (asEngineError(cause)?.code === 'CANCELLED') return translateEngineError(cause);
+  const engineError = asEngineError(cause);
+  // Its message, not `translateEngineError`'s generic one: an interrupted `prepare` names there the leases its rollback could not release.
+  if (engineError?.code === 'CANCELLED') return new InfrastructureError('CANCELLED', engineError.message || 'operation cancelled', { cause });
   return new InfrastructureError('ENGINE_FAILURE', `${errorMessage(cause)}${suffix}`, { cause });
 }
 

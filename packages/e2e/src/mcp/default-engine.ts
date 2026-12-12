@@ -13,7 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveModuleURL } from 'exsolve';
-import { isEngineHandle, type EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import { isEngineHandle } from '@e2e-dev/core/lib/engine/manifest';
 import { ConfigurationError, errorMessage, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 

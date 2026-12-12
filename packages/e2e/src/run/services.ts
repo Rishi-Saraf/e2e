@@ -12,7 +12,7 @@ import { deserialize, serialize } from 'node:v8';
 import { errorMessage, InfrastructureError, ConfigurationError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
 import { holdSecretRegistry, type SecretRegistry } from '@e2e-dev/core/lib/secrets';
-import type { Service } from '@e2e-dev/core/lib/types';
+import type { Service } from '../types/services.ts';
 
 /** Marker returned when a wait ends because the runner stopped waiting. */
 const ABORTED = Symbol('aborted');

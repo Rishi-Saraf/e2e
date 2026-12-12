@@ -242,7 +242,7 @@ describe('windowReadable', () => {
   });
 
   it('reports the same failure when the last read hangs after starting with less than the slowest read left', async () => {
-    // Steady 130 ms reads give the last one a 240 ms budget, and it starts 110 ms before the deadline: less than the slowest finished read, so core's ReadWindow calls a timeout there the wait ending, not a slow app.
+    // Steady 130 ms reads give the last one a 240 ms budget, and it starts 110 ms before the deadline: less than the slowest finished read, so the wait's ReadWindow calls a timeout there the wait ending, not a slow app.
     const reads: ScriptedRead[] = [
       ...Array.from({ length: 43 }, () => ({ durationMs: 130, answer: unreadable() })),
       { durationMs: 60_000, answer: unreadable() },

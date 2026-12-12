@@ -4,24 +4,12 @@ import { DialogRouter, type Dialog, type OpenedDialog } from '../../src/dialogs.
 const opened = (message: string): OpenedDialog => ({ type: 'alert', message, defaultValue: '', answer: () => Promise.resolve() });
 
 describe('DialogRouter', () => {
-  it('holds an unhandled dialog, the first of several, for the next step, once', () => {
+  it('reports every unhandled dialog through onError as it is dismissed', () => {
     const reported: Error[] = [];
     const router = new DialogRouter((error) => reported.push(error));
     router.dispatch(opened('hello'));
     router.dispatch(opened('again'));
-    expect(router.take()?.message).toMatch(/unhandled alert dialog: hello/);
-    expect(router.take()).toBeUndefined();
-    expect(reported).toEqual([]);
-  });
-
-  it('reports through onError, once, the failure no step took', () => {
-    const reported: Error[] = [];
-    const router = new DialogRouter((error) => reported.push(error));
-    router.dispatch(opened('hello'));
-    router.report();
-    router.report();
-    expect(reported.map(({ message }) => message)).toEqual([expect.stringMatching(/unhandled alert dialog: hello/)]);
-    expect(router.take()).toBeUndefined();
+    expect(reported.map(({ message }) => message)).toEqual([expect.stringMatching(/unhandled alert dialog: hello/), expect.stringMatching(/unhandled alert dialog: again/)]);
   });
 
   it('sends one answer when a handler calls accept and dismiss at once', async () => {
@@ -37,7 +25,8 @@ describe('DialogRouter', () => {
     } });
     await router.settled();
     expect(answers).toEqual([true]);
-    expect(router.take()?.message).toMatch(/already answered/);
+    // The refused second call and the handler failing with it are one error, reported once.
+    expect(reported.map(({ message }) => message)).toEqual([expect.stringMatching(/already answered/)]);
   });
 
   it('reports an answer a handler started without awaiting it, once that answer failed', async () => {
@@ -54,7 +43,7 @@ describe('DialogRouter', () => {
     } });
     await router.settled();
     expect(answers).toEqual([true, false]);
-    expect(router.take()?.message).toMatch(/refused/);
+    expect(reported.at(0)?.message).toMatch(/refused/);
   });
 
   it('reports a second answer a handler started without awaiting either', async () => {
@@ -71,7 +60,7 @@ describe('DialogRouter', () => {
     } });
     await router.settled();
     expect(answers).toEqual([true]);
-    expect(router.take()?.message).toMatch(/already answered/);
+    expect(reported.at(0)?.message).toMatch(/already answered/);
   });
 
   it('refuses a kept callback once the router dismissed the dialog itself', async () => {
@@ -87,7 +76,7 @@ describe('DialogRouter', () => {
       return Promise.resolve();
     } });
     await router.settled();
-    expect(router.take()?.message).toMatch(/returned without calling accept or dismiss/);
+    expect(reported.at(0)?.message).toMatch(/returned without calling accept or dismiss/);
     await expect(kept!.accept('late')).rejects.toThrow(/already answered/);
     expect(answers).toEqual([false]);
   });
@@ -106,7 +95,7 @@ describe('DialogRouter', () => {
       return Promise.resolve();
     } });
     await router.settled();
-    expect(router.take()?.message).toMatch(/the handler broke/);
+    expect(reported.at(0)?.message).toMatch(/the handler broke/);
     await expect(kept!.dismiss()).rejects.toThrow(/already answered/);
     expect(answers).toEqual([false]);
   });
@@ -127,8 +116,6 @@ describe('DialogRouter', () => {
     await router.settled();
     router.dispatch(opened('after'));
     await router.settled();
-    router.report();
-    expect(router.take()).toBeUndefined();
     expect(reported).toEqual([]);
   });
 });

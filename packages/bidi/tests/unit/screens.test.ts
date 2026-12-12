@@ -1,11 +1,11 @@
 import { tmpdir } from 'node:os';
 import { launch } from '@e2e-dev/core';
-import { sessionInternals } from '@e2e-dev/core/lib/core/internals';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { expect as expectFixture } from 'e2e';
 import { FIRST_SCREEN, type EngineCall, type EngineStepFactory, type LocatorExpression, type Screen } from '@e2e-dev/core/engine';
 import { createHandleSession } from '@e2e-dev/core/lib/engine/session';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { bidi } from '../../src/engine.ts';
 import { sessionHandle } from '../../src/handle.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
@@ -61,7 +61,7 @@ function withPages(fake: Fake): void {
       };
       return success({ type: 'array', value: [{ type: 'string', value: JSON.stringify(meta) }] });
     }
-    return text(name === 'op' ? JSON.stringify({ display: context }) : 'true');
+    return text(name === 'op' ? JSON.stringify({ intersects: true, ratio: 1 }) : 'true');
   });
 }
 
@@ -92,18 +92,19 @@ describe('browser step records', () => {
   }
 
   it('records the positive and negated names for URL, title, and class assertions', async () => {
-    await using host = await launchBrowserFixture();
-    const session = await host.newSession();
-    await session.app.open();
-    const matchers = expectFixture(session.context);
+    using runs = vi.spyOn(StepRecorder.prototype, 'run');
+    await using context = await launchBrowserFixture();
+    await context.app.open();
+    const matchers = expectFixture(context);
     await matchers.toHaveURL('http://app/tab2');
     await matchers.not.toHaveURL('/other');
     await matchers.toHaveTitle('title of tab2');
     await matchers.not.toHaveTitle('Other');
-    const button = session.screen.getByRole('button');
+    const button = context.screen.getByRole('button');
     await matchers.toHaveClass(button, 'card');
     await matchers.not.toHaveClass(button, 'hidden');
-    const { steps } = sessionInternals(session).attempt;
+    const steps = runs.mock.contexts[0];
+    assert.instanceOf(steps, StepRecorder);
     expect(steps.all().filter((step) => step.kind === 'assertion').map((step) => step.api)).toEqual([
       'expect.toHaveURL', 'expect.not.toHaveURL',
       'expect.toHaveTitle', 'expect.not.toHaveTitle',
@@ -113,18 +114,19 @@ describe('browser step records', () => {
 
   it('records the viewport only when the resize succeeds', async () => {
     const fake = fakeBrowser();
-    await using host = await launchBrowserFixture(fake);
-    const session = await host.newSession();
+    using runs = vi.spyOn(StepRecorder.prototype, 'run');
+    await using context = await launchBrowserFixture(fake);
     const size = { width: 640, height: 480 };
-    const resize = session.context.setViewport(size);
+    const resize = context.setViewport(size);
     size.width = 800;
     await resize;
     expect(fake.calls('browsingContext.setViewport').at(-1)?.params['viewport']).toEqual({ width: 640, height: 480 });
-    await expect(session.context.setViewport(null as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(session.context.setViewport({ width: -1, height: 480 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(context.setViewport(null as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(context.setViewport({ width: -1, height: 480 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     fake.answers.set('browsingContext.setViewport', () => ({ error: 'unsupported operation' }));
-    await expect(session.context.setViewport({ width: 800, height: 600 })).rejects.toThrow();
-    const { steps } = sessionInternals(session).attempt;
+    await expect(context.setViewport({ width: 800, height: 600 })).rejects.toThrow();
+    const steps = runs.mock.contexts[0];
+    assert.instanceOf(steps, StepRecorder);
     expect(steps.all().map(({ api, status, viewport }) => [api, status, viewport])).toEqual([
       ['context.setViewport', 'passed', { width: 640, height: 480, scale: 1 }],
       ['context.setViewport', 'failed', undefined],
@@ -208,7 +210,9 @@ describe('BidiSurface screens', () => {
     expect(snapshot.location).toBe(`http://app/${other}`);
     const [button] = await surface.locate(BUTTON, named(second.id));
     expect(button?.ref.id).toBe(`${other}-button`);
-    expect(await surface.readStyle(button!.ref, ['display'], named(second.id))).toEqual({ display: other });
+    const beforeMeasure = fake.sent.length;
+    await surface.measureViewportIntersection(button!.ref, named(second.id));
+    expect(targets(fake, 'script.callFunction', beforeMeasure)).toEqual([other]);
 
     const from = fake.sent.length;
     await surface.performAt({ x: 10, y: 10 }, { kind: 'tap' }, named(second.id));
@@ -243,13 +247,14 @@ describe('BidiSurface screens', () => {
     const [button] = await surface.locate(BUTTON, named(second.id));
     const from = fake.sent.length;
     await expect(surface.perform(button!.ref, { kind: 'tap' }, named(FIRST_SCREEN))).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/not in the tab the call names/) });
-    await expect(surface.readStyle(button!.ref, ['display'], named(FIRST_SCREEN))).rejects.toMatchObject({ code: 'NODE_STALE' });
     await expect(surface.measureViewportIntersection(button!.ref, named(FIRST_SCREEN))).rejects.toMatchObject({ code: 'NODE_STALE' });
     // With no screen named the call goes to the shown tab, the first: a node id read on the other reaches no background tab.
-    await expect(surface.readStyle(button!.ref, ['display'], operation())).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/the shown one/) });
+    await expect(surface.measureViewportIntersection(button!.ref, operation())).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/the shown one/) });
     expect(fake.sent.slice(from)).toEqual([]);
     await surface.focusScreen(second.id, operation());
-    expect(await surface.readStyle(button!.ref, ['display'], operation())).toEqual({ display: surface.openTabs()[1]!.context });
+    const beforeMeasure = fake.sent.length;
+    await surface.measureViewportIntersection(button!.ref, operation());
+    expect(targets(fake, 'script.callFunction', beforeMeasure)).toEqual([surface.openTabs()[1]!.context]);
   });
 
   it('fails a call that names a closed tab, and reads no other tab in its place', async () => {

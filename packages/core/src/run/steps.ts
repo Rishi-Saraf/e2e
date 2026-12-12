@@ -204,10 +204,9 @@ export interface StepRecord {
   api: string;
   label: string;
   /**
-   * The session the step ran on, when it is not the test's own: one the test
-   * drives beside it through `launch()`, named in the order they joined it
-   * (`launch-1`), which is when the test opened one, or first used one
-   * opened outside it. Absent for a step of the test's own session.
+   * The context the step ran on, when it is not the test's own: one the test
+   * made beside it with `context.create()`, by its name. Absent for a step
+   * of the test's own session.
    */
   actor?: string;
   /** The index of the `test.step` the step ran inside; absent for a step outside one. */
@@ -556,7 +555,7 @@ interface ActiveStep {
 interface ActiveGroup extends ActiveStep {
   /** What the steps that failed inside it threw on. Each is that step's error, which this one does not record again. */
   readonly rethrown: Set<unknown>;
-  /** The calls still running directly inside it, a `launch()` session's included. */
+  /** The calls still running directly inside it, a made context's included. */
   readonly inside: Set<Promise<unknown>>;
 }
 

@@ -526,7 +526,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
   it('opens a session on an engine instance a launch() host in the process drives, each on a worker scope of its own', async () => {
     const fake = createFakeEngine();
     const { launch } = await import('@e2e-dev/core');
-    const owner = await launch(fake.engine, { app: FAKE_APP, cwd: dir, env: {}, handleSignals: false });
+    const owner = await launch(fake.engine, { app: FAKE_APP, cwd: dir });
     const shared = host(() => fake);
     try {
       expect(await shared.open({})).toContain('\n\nScreen: revision ');

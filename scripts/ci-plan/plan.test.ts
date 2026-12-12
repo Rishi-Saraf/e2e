@@ -32,7 +32,6 @@ test('runs only check for a change to the contributor docs and templates (#2967)
   assert.deepEqual(
     jobs(
       plan(
-        '.dev/skills/merge-risk/SKILL.md',
         '.dev/skills/pr-review/SKILL.md',
         '.dev/skills/ship-pr/SKILL.md',
         '.dev/skills/ship-pr/references/review-prompt.md',

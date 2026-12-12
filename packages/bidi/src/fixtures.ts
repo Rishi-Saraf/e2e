@@ -6,8 +6,8 @@
  * for one reads the same on the other.
  */
 
-import type { App, WindowContext, WindowScreen } from '@e2e-dev/core';
-import type { EngineExtension, Expectable, JsonValue, Locator, Screen, TextMatch } from '@e2e-dev/core/engine';
+import type { App, WindowScreen } from '@e2e-dev/core';
+import type { EngineExtension, Expectable, JsonValue, Locator, Screen, TextMatch, TestWindowContext } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
 
@@ -82,7 +82,7 @@ export type BidiExtension = EngineExtension<
  * own, and what the browser does, flat on it: `context.goto()`,
  * `context.cookies()`, `expect(context).toHaveURL()`.
  */
-export interface BidiContext extends WindowContext<BidiScreen, 'web', BidiMetadata>, BidiContextMembers {
+export interface BidiContext extends TestWindowContext<BidiScreen, 'web', BidiMetadata>, BidiContextMembers {
   readonly metadata: BidiMetadata;
   /** Opens a blank tab of the context, sharing its cookies and storage. It does not become the active one, and `screen` stays the first. */
   newScreen(): Promise<BidiScreen>;

@@ -232,8 +232,8 @@ reporters: ['list', 'ctrf'],
   reference, then by path from the project root (`$CI_PROJECT_DIR` when
   set). A file outside it, and every download, is left out. A test in a
   serial group lists only its own files, plus files of the group, such as
-  its video, that belong to no single test. A video of a second session a
-  test opened with `launch()` counts as the group's. Files of a cut retry,
+  its video, that belong to no single test. A video of a context a test
+  made with `context.create()` counts as the group's. Files of a cut retry,
   or of a group attempt no test ran in, are in `report.json` only.
 - Every text copied from the report passes the run's secret redaction
   again. A link the redaction would change is left out.
@@ -807,8 +807,8 @@ Every step phase the runner emits includes `progress.identity`:
   member's step IDs stay distinct.
 - Use `stepId` to match start, activity, event, replay, and end phases,
   including nested steps.
-- `actor` names the session a step ran on when it is not the test's own: one
-  the test opened with [`launch()`](/core#open-a-host-inside-a-test).
+- `actor` names the context a step ran on when it is not the test's own: one
+  the test made with [`context.create()`](/reference/context#create).
 - `parentStepId` is the `stepId` of the [`test.step`](/reference/test#test-step)
   the step runs inside. A `test.step` is itself a step of kind `step` with
   the api `test.step` and its title as the label.

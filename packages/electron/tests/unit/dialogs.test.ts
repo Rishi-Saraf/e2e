@@ -4,7 +4,7 @@ import { DialogRouter } from '../../src/dialogs.ts';
 const dialog = (message: string, answers: boolean[]) => ({ type: 'confirm' as const, message, answer: (accept: boolean) => Promise.resolve(void answers.push(accept)) });
 
 describe('DialogRouter', () => {
-  it('holds a handler that failed, answering the dialog all the same, and survives a listener that throws', async () => {
+  it('reports a handler that failed, answering the dialog all the same, and survives a listener that throws', async () => {
     const answers: boolean[] = [];
     const router = new DialogRouter(() => {
       throw new Error('listener broke');
@@ -12,9 +12,8 @@ describe('DialogRouter', () => {
     router.add(() => {
       throw new Error('handler broke');
     });
-    router.dispatch(dialog('Delete?', answers));
+    expect(() => router.dispatch(dialog('Delete?', answers))).not.toThrow();
     await expect(router.settled()).resolves.toBeUndefined();
     expect(answers).toEqual([false]);
-    expect(() => router.report()).not.toThrow();
   });
 });

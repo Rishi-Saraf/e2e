@@ -4,8 +4,8 @@
  * headers itself (to the app's origin and the one `credentialOrigins` lists,
  * not another port on the same host), `fallback` hands the request to the
  * route before it, the overrides each decision implements reach the wire,
- * and an option it does not implement fails the next step instead of being
- * dropped. Method-narrowed patterns (`{ method, url }`) match one method and
+ * and an option it does not implement goes out as the handle's error event,
+ * which fails the next step, instead of being dropped. Method-narrowed patterns (`{ method, url }`) match one method and
  * step aside for older routes otherwise, on `route` and `waitForResponse`.
  * Also the one call beside routing that takes a URL the same way: a relative
  * cookie URL.
@@ -164,7 +164,12 @@ describe('browser route and waitForResponse decisions', () => {
     (decide as (...rest: unknown[]) => Promise<T>)(...args);
 
   /** Waits for the latched route failure the next step reports. */
-  const nextStepFailure = (): Promise<unknown> => browser.url().then(() => undefined, (error: unknown) => error);
+  /** The failure the route handler reported as the handle's error event, once the handlers ran. */
+  const reportedFailure = async (): Promise<unknown> => {
+    await surface.flush(call());
+    expect(opened.errors).toHaveLength(1);
+    return opened.errors[0];
+  };
 
   it('fetches upstream once, keeps configured headers, then fulfills an amended response', async () => {
     await browser.route('**/echo', async route => {
@@ -746,11 +751,11 @@ describe('browser route and waitForResponse decisions', () => {
     ['a wrapped scheme', 'view-source:file:///etc/hosts', 'POLICY_DENIED', 'forbidden URL scheme: view-source:'],
     ['about:blank', 'about:blank', 'INVALID_ARGUMENT', "route.continue url must keep the request's http: scheme; got about:"],
     ['another scheme', 'https://127.0.0.1/echo', 'INVALID_ARGUMENT', "route.continue url must keep the request's http: scheme; got https:"],
-  ])('continue to %s aborts the request and fails the next step', async (_name, url, code, message) => {
+  ])('continue to %s aborts the request and reports the failure', async (_name, url, code, message) => {
     await browser.route('**/api/quote', (route) => route.continue({ url }));
     expect(await fetchText(`${origin}/api/quote`)).toBe('failed');
     expect(hits.get('/api/quote')).toBeUndefined();
-    expect(await nextStepFailure()).toMatchObject({ code, message });
+    expect(await reportedFailure()).toMatchObject({ code, message });
   });
 
   it('fulfills a project file with its bytes and a type from its extension', async () => {
@@ -820,26 +825,26 @@ describe('browser route and waitForResponse decisions', () => {
     await browser.route('**/api/quote', decide);
     expect(await fetchText(`${origin}/api/quote`)).toBe('failed');
     expect(hits.get('/api/quote')).toBeUndefined();
-    expect(await nextStepFailure()).toMatchObject({ code: 'INVALID_ARGUMENT', message });
+    expect(await reportedFailure()).toMatchObject({ code: 'INVALID_ARGUMENT', message });
   });
 
-  it('aborts the request when the handler returns without deciding, and fails the next step', async () => {
+  it('aborts the request when the handler returns without deciding, and reports the failure', async () => {
     await browser.route('**/api/quote', () => undefined);
     expect(await fetchText(`${origin}/api/quote`)).toBe('failed');
     expect(hits.get('/api/quote')).toBeUndefined();
-    expect(await nextStepFailure()).toMatchObject({
+    expect(await reportedFailure()).toMatchObject({
       code: 'ACTION_FAILED',
       message: 'route handler returned without calling fulfill, continue, fallback, or abort',
     });
   });
 
-  it('keeps the first decision when the handler decides twice, and fails the next step', async () => {
+  it('keeps the first decision when the handler decides twice, and reports the failure', async () => {
     await browser.route('**/api/quote', (route) => {
       void route.fulfill({ body: 'first' });
       return route.fulfill({ body: 'second' });
     });
     expect(await fetchText(`${origin}/api/quote`)).toBe('first');
-    expect(await nextStepFailure()).toMatchObject({
+    expect(await reportedFailure()).toMatchObject({
       code: 'ACTION_FAILED',
       message: 'route handler already decided; fulfill called twice',
     });
@@ -853,9 +858,10 @@ describe('browser route and waitForResponse decisions', () => {
     });
   });
 
-  it('fails a navigation with the route error that aborted it', async () => {
+  it('fails a navigation its route refused, and reports the route error that aborted it', async () => {
     await browser.route('**/refused', (route) => route.fulfill({ headers: { 'bad name': 'x' } }));
-    await expect(browser.goto(`${origin}/refused`)).rejects.toMatchObject({
+    await expect(browser.goto(`${origin}/refused`)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(await reportedFailure()).toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: expect.stringContaining('invalid header name: "bad name"'),
     });

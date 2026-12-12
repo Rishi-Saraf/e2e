@@ -23,6 +23,12 @@ model-call budget, no shared transcript. No agent step, no model calls.
 
 ## Configure a model
 
+For a script or another test runner, pass `agents` and `cache` to
+`launch(engine, options)` from `@e2e-dev/core`. Open each flow with
+`await using context = await root.create({ name: 'checkout' })` and call
+`context.agent.act(goal, { agent: 'shopper' })`. Use a stable name per flow
+and confirm the step with a locator check before the context closes.
+
 Put an AI SDK model instance (not a string, `INVALID_CONFIG`) under
 `agents.default`. Any AI SDK provider with tool calls works; keep `ai@^7`
 installed with it. Vercel AI Gateway reads `AI_GATEWAY_API_KEY`:
@@ -303,6 +309,9 @@ flow. Full reference: docs/debugging.mdx.
    configured service, make an agent's entry a function
    `({ services }) => defineTool(...)` in `defineConfig`. In a separate file, type the parameter with
    `ServiceValues<...>` from `e2e`.
+   A read-only tool (`mutates: false`) can call
+   `getToolContext(options).observe({ tree: true })` for the redacted screen.
+   For exact CSS values, use `context.evaluate()` in a web test.
 5. **The model.** `providerOptions` for reasoning effort, or another model
    for one persona.
 

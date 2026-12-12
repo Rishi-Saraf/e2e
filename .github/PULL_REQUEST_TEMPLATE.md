@@ -1,41 +1,26 @@
 <!--
 Title: Conventional Commits, `!` for a breaking change. It becomes the squash commit.
-Body: the context a reviewer cannot get from the diff. At most 120 visible words outside
-code and <details> folds. Short bullets, no file lists, no checklist. Keep it true to
-the latest commit: edit in place with every push that changes behavior or scope.
+Body: short, high-level, human (<=120 visible words). Skip file lists, checklists, parenthetical dumps, and raw log dumps.
 See .dev/skills/writing-pr/SKILL.md.
-When CI is green and all review feedback is handled, comment `/ready` to ask for human review
-(CONTRIBUTING.md#ready-for-human-review).
+When CI is green and review threads are handled, comment `/ready` (CONTRIBUTING.md#ready-for-human-review).
 -->
 
 ## Why
 
-<!-- 1-2 short sentences: the actual root cause, bug, or goal (not a contrived snippet or title restatement). -->
+<!-- 1-2 plain sentences on the problem or goal. Skip internal details. -->
 
 ## What
 
-<!-- New or changed public API: short user-facing examples for test/config/CLI APIs
-(before and after if changed), and the exported type/signature diff for public
-contracts like e2e/engine or wire schemas. Then up to 3 short bullets (<= 20 words each)
-on what changed for users. More go in a <details> fold. -->
+<!-- Code snippet if a public API/CLI/config/contract changed, then a few short high-level bullets. -->
 
 -
 
 ## Issue
 
-<!-- Fixes #123. Required for fix, chore, test, perf, ci, build, and revert PRs (CONTRIBUTING.md#pull-requests). -->
+<!-- Fixes #123. Required for community fix, chore, test, perf, ci, build, and revert PRs. -->
 
 ## Verified
 
-<!--
-Up to three short bullets on what you saw. `Not run: ...` for what you could not check.
-Exact commands and output go in a <details> fold. Then what the change calls for:
-- A fix: the bug and the fix in a `| main | this PR |` table.
-- A speedup, or a runner, agent, or engine change: the `pnpm bench:ab` output in the fold.
-- Terminal output or UI: a recording from `pnpm record:terminal`.
-- On-screen behavior: the video from `e2e run --video`.
--->
-
-Ran it locally: yes | no - <why>
+<!-- 1-2 short lines on what you tried locally (plus screenshot/GIF/video for visual/CLI changes, or bench:ab for perf/engine changes). Skip raw terminal logs. -->
 
 -

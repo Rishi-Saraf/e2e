@@ -4,7 +4,7 @@ import { types } from 'node:util';
 import { equals, isAsymmetric, iterableEquality } from '@vitest/expect';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
-import type { ThrowExpectation } from '@e2e-dev/core/lib/types';
+import type { ThrowExpectation } from '../types/expect.ts';
 import { format, isError } from './format.ts';
 
 /** A thrown value's message as Jest reads it: its `message` when that is a string, else the value as text. */

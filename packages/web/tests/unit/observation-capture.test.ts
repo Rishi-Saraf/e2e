@@ -1,8 +1,11 @@
+import { EventEmitter } from 'node:events';
 import type { Browser, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineCall } from '@e2e-dev/core/engine';
 import type { RawObservedNode } from '@e2e-dev/dom';
 import { BrowserConnection } from '../../src/browser-connection.ts';
+import { captureObservation } from '../../src/observation-capture.ts';
+import { RefRegistry } from '../../src/refs.ts';
 import { call, openHandle, startWorker } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
@@ -49,7 +52,8 @@ function document(stalled?: ReadStage) {
     getProperty: vi.fn(async () => { await checkpoint('elements'); return elements; }),
   };
   const evaluateHandle = vi.fn(async () => { await checkpoint('evaluation'); return captured; });
-  return { gate, captured, elements, element, evaluateHandle };
+  const reader = { evaluateHandle, dispose: vi.fn(async () => undefined) };
+  return { gate, captured, elements, element, evaluateHandle, reader };
 }
 
 /** Opens an actual handle through a scripted browser, retaining its real ref ownership. */
@@ -57,18 +61,24 @@ async function setup(stalled?: ReadStage) {
   const doc = document(stalled);
   const screenshot = vi.fn(async () => Buffer.from([1, 2, 3]));
   const count = vi.fn(async () => 0);
-  const page = {
-    // The tab listeners the session installs on every page it shows.
-    on: () => undefined,
-    once: () => undefined,
+  const frame = {
+    url: () => 'https://app.test',
+    parentFrame: () => null,
+    isDetached: () => false,
+    locator: () => ({ count }),
+    evaluateHandle: () => ({ evaluate: async () => undefined, dispose: async () => undefined }),
+  };
+  const makePage = () => Object.assign(new EventEmitter(), {
     isClosed: vi.fn(() => false),
     waitForLoadState: async () => undefined,
     viewportSize: () => ({ width: 100, height: 80 }),
     url: () => 'https://app.test',
-    frames: () => [{ url: () => 'https://app.test', parentFrame: () => null, locator: () => ({ count }), evaluateHandle: () => ({ evaluate: async () => undefined, dispose: async () => undefined }) }],
-    evaluateHandle: doc.evaluateHandle,
+    mainFrame: () => frame,
+    frames: () => [frame],
+    evaluateHandle: vi.fn(async () => doc.reader),
     screenshot,
-  };
+  });
+  const page = makePage();
   const context = {
     newPage: vi.fn(async (): Promise<Page> => page as unknown as Page),
     addInitScript: async () => undefined,
@@ -77,8 +87,9 @@ async function setup(stalled?: ReadStage) {
     on: () => undefined,
     close: async () => undefined,
   };
+  const connected = vi.fn(() => true);
   const browser = {
-    isConnected: () => true,
+    isConnected: connected,
     newContext: async () => context,
   } as unknown as Browser;
   vi.spyOn(BrowserConnection.prototype, 'acquire').mockResolvedValue(browser);
@@ -88,7 +99,7 @@ async function setup(stalled?: ReadStage) {
   workers.add(worker);
   const { handle: surface } = await openHandle(worker);
   await surface.ensurePage();
-  return { ...doc, surface, page, context, screenshot, count, operation, controller };
+  return { ...doc, surface, page, makePage, context, connected, screenshot, count, operation, controller };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -100,6 +111,87 @@ afterEach(async () => {
 });
 
 describe('whole observation capture ownership', () => {
+  it('disposes a reader compiled after timeout and lets the next capture compile its own', async () => {
+    const fixture = await setup();
+    const late = document().reader;
+    const gate = deferred();
+    fixture.page.evaluateHandle.mockImplementationOnce(async () => { await gate.promise; return late; });
+    const first = fixture.surface.observe({ pixelFallback: true }, fixture.operation);
+    await vi.advanceTimersByTimeAsync(80);
+    expect((await first).treeUnavailable).toBe(true);
+    await expect(fixture.surface.observe({}, fixture.operation)).resolves.toMatchObject({ location: 'https://app.test' });
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late.evaluateHandle).not.toHaveBeenCalled();
+    expect(late.dispose).toHaveBeenCalledOnce();
+    expect(fixture.reader.dispose).not.toHaveBeenCalled();
+  });
+
+  it('replaces a dead reader within the same observation', async () => {
+    const fixture = await setup();
+    const replacement = document().reader;
+    await fixture.surface.observe({}, fixture.operation);
+    fixture.evaluateHandle.mockRejectedValueOnce(new Error('Execution context was destroyed, most likely because of a navigation.'));
+    fixture.page.evaluateHandle.mockResolvedValueOnce(replacement);
+    await expect(fixture.surface.observe({}, fixture.operation)).resolves.toMatchObject({ location: 'https://app.test' });
+    expect(fixture.reader.dispose).toHaveBeenCalledOnce();
+    expect(fixture.page.evaluateHandle).toHaveBeenCalledTimes(2);
+    expect(replacement.evaluateHandle).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a second lost context to the observation retry', async () => {
+    const fixture = await setup();
+    const loss = new Error('Execution context was destroyed, most likely because of a navigation.');
+    const replacement = document().reader;
+    await fixture.surface.observe({}, fixture.operation);
+    fixture.evaluateHandle.mockRejectedValueOnce(loss);
+    replacement.evaluateHandle.mockRejectedValueOnce(loss);
+    fixture.page.evaluateHandle.mockResolvedValueOnce(replacement);
+    await expect(fixture.surface.observe({}, fixture.operation)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    expect(fixture.page.evaluateHandle).toHaveBeenCalledTimes(2);
+    expect(replacement.dispose).toHaveBeenCalledOnce();
+  });
+
+  it.each(['crash', 'browser disconnect', 'tab close'] as const)('preserves the error classification on %s during a cached read', async (event) => {
+    const fixture = await setup();
+    await fixture.surface.observe({}, fixture.operation);
+    fixture.evaluateHandle.mockImplementationOnce(async () => {
+      if (event !== 'crash') fixture.page.isClosed.mockReturnValue(true);
+      if (event === 'browser disconnect') fixture.connected.mockReturnValue(false);
+      fixture.page.emit(event === 'crash' ? 'crash' : 'close');
+      expect(fixture.reader.dispose).toHaveBeenCalledOnce();
+      throw new Error('JSHandle is disposed!');
+    });
+    const retryable = event === 'tab close';
+    await expect(fixture.surface.observe({}, fixture.operation)).rejects.toMatchObject({
+      code: retryable ? 'NODE_STALE' : 'ENGINE_FAILURE', retryable,
+    });
+    expect(fixture.page.evaluateHandle).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the first cached reader when another compile finishes later', async () => {
+    const fixture = await setup();
+    const late = document().reader;
+    const gate = deferred();
+    fixture.page.evaluateHandle.mockImplementationOnce(async () => { await gate.promise; return late; });
+    const capture = async () => {
+      const result = await captureObservation(fixture.page as unknown as Page, new RefRegistry(), {
+        testIdAttribute: 'data-testid', base64Transfer: true, site: undefined,
+      }, fixture.operation, undefined);
+      RefRegistry.dispose(result.generation);
+    };
+    const first = capture();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.page.evaluateHandle).toHaveBeenCalledOnce();
+    await capture();
+    gate.resolve();
+    await first;
+    expect(late.evaluateHandle).not.toHaveBeenCalled();
+    expect(late.dispose).toHaveBeenCalledOnce();
+    expect(fixture.reader.evaluateHandle).toHaveBeenCalledTimes(2);
+    expect(fixture.reader.dispose).not.toHaveBeenCalled();
+  });
+
   it.each<ReadStage>(['evaluation', 'metadata', 'elements', 'element', 'frame'])('recovers a stalled %s and disposes late handles', async (stage) => {
     const fixture = await setup(stage);
     const result = fixture.surface.observe({ pixelFallback: true }, fixture.operation);
@@ -170,7 +262,7 @@ describe('whole observation capture ownership', () => {
   it('runs a concurrent observation after the one in flight, and publishes both in call order', async () => {
     const fixture = await setup('metadata');
     const current = document();
-    fixture.page.evaluateHandle.mockImplementationOnce(fixture.evaluateHandle.getMockImplementation()!)
+    fixture.evaluateHandle.mockImplementationOnce(fixture.evaluateHandle.getMockImplementation()!)
       .mockImplementationOnce(current.evaluateHandle);
     const older = fixture.surface.observe({}, fixture.operation);
     await vi.advanceTimersByTimeAsync(0);
@@ -189,7 +281,7 @@ describe('whole observation capture ownership', () => {
     const failure = expect(fixture.surface.observe({}, fixture.operation)).rejects.toMatchObject({ code: 'NODE_STALE' });
     await vi.advanceTimersByTimeAsync(0);
     fixture.page.isClosed.mockReturnValue(true);
-    fixture.context.newPage.mockResolvedValue({ ...fixture.page, isClosed: () => false } as unknown as Page);
+    fixture.context.newPage.mockResolvedValue(fixture.makePage() as unknown as Page);
     await fixture.surface.ensurePage();
     fixture.gate.resolve();
     await failure;

@@ -9,7 +9,8 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EngineDisposeOptions, EnginePrepareOptions, EnginePrepareResult, ProviderRecordContext, ProviderRecording } from '@e2e-dev/core/engine';
+import { ConfigurationError, type EngineDisposeOptions, type EnginePrepareOptions, type EnginePrepareResult } from '@e2e-dev/core/engine';
+import type { ProviderRecordContext, ProviderRecording } from '../../src/provider-recording.ts';
 import { connectCdp } from '../../src/browser-connection.ts';
 import { web, type WebEngine } from '../../src/index.ts';
 import { WorkerLeases, type BrowserLease, type BrowserProvider, type BrowserReleaseContext, type BrowserRequest, type WebWorkerData } from '../../src/provider.ts';
@@ -296,9 +297,107 @@ describe('worker scope', () => {
     const { result } = await prepared(cloud.impl, 2);
     await expect(result.dispose!(cleanup())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
-      message: expect.stringContaining('browser provider "toy-cloud" could not release a browser: stop failed'),
+      message: 'browser provider "toy-cloud" could not release browser lease-0: stop failed; could not release browser lease-1: stop failed',
     });
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
+  });
+
+  it('names the rejected release alongside the acquisition failure when the rollback fails', async () => {
+    const cloud = provider({ failSlot: 1, failRelease: true });
+    const notice = vi.fn();
+    const detail = 'browser provider "toy-cloud" could not release browser lease-0: stop failed';
+    await expect(web({ browser: cloud.impl }).prepare!(prepareOptions(2, notice))).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      cause: expect.objectContaining({ message: 'browser provider "toy-cloud" could not lease a browser: no capacity for slot 1' }),
+      message: `browser provider "toy-cloud" could not lease a browser: no capacity for slot 1\n${detail}`,
+    });
+    expect(notice).toHaveBeenCalledWith(`cleanup after failed prepare: ${detail}`);
+    expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+  });
+
+  it('names every rejected release when the rollback fails', async () => {
+    const cloud = provider({ failSlot: 2 });
+    const release = vi.fn<BrowserProvider['release']>()
+      .mockRejectedValueOnce(new Error('access denied'))
+      .mockRejectedValueOnce(new Error('service unavailable'));
+    await expect(web({ browser: { ...cloud.impl, release } }).prepare!(prepareOptions(3))).rejects.toThrow(
+      'no capacity for slot 2\nbrowser provider "toy-cloud" could not release browser lease-0: access denied; could not release browser lease-1: service unavailable',
+    );
+  });
+
+  it('gives a rollback release that ignores its signal its 30 second budget, then names it', async () => {
+    const cloud = provider({ failSlot: 1 });
+    const release = vi.fn<BrowserProvider['release']>(() => new Promise(() => undefined));
+    const notice = vi.fn();
+    vi.useFakeTimers();
+    try {
+      const preparing = web({ browser: { ...cloud.impl, release } }).prepare!(prepareOptions(2, notice)).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(29_999);
+      const [lease, context] = release.mock.calls[0]!;
+      expect(lease.id).toBe('lease-0');
+      expect(context.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(context.signal.aborted).toBe(true);
+      const detail = 'browser provider "toy-cloud" did not release browser lease-0 within 30000ms';
+      expect(await preparing).toMatchObject({ code: 'ENGINE_FAILURE', cause: expect.objectContaining({ message: 'browser provider "toy-cloud" could not lease a browser: no capacity for slot 1' }), message: expect.stringMatching(new RegExp(`no capacity for slot 1\\n${detail}$`)) });
+      expect(notice).toHaveBeenCalledWith(`cleanup after failed prepare: ${detail}`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a rejected rollback release when a sibling release stalls past the deadline', async () => {
+    const cloud = provider({ failSlot: 2, failRelease: true });
+    const release = vi.fn<BrowserProvider['release']>((lease, context) => (lease.id === 'lease-0' ? cloud.impl.release(lease, context) : new Promise(() => undefined)));
+    vi.useFakeTimers();
+    try {
+      const preparing = web({ browser: { ...cloud.impl, release } }).prepare!(prepareOptions(3)).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await preparing).toHaveProperty(
+        'message',
+        expect.stringContaining('no capacity for slot 2\nbrowser provider "toy-cloud" could not release browser lease-0: stop failed; did not release browser lease-1 within 30000ms'),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('names a lease object handed to two slots as pending while its second release stalls', async () => {
+    const shared = { id: 'lease-shared', cdpEndpoint: 'wss://shared.example' };
+    let releases = 0;
+    const { result } = await prepared({ name: 'toy-cloud', acquire: async () => shared, release: () => (releases++ === 0 ? Promise.resolve() : new Promise(() => undefined)) }, 2);
+    const abort = new AbortController();
+    const disposing = result.dispose!({ signal: abort.signal, timeoutMs: 50 });
+    // The first release settles before the abort.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    abort.abort();
+    await expect(disposing).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: 'browser provider "toy-cloud" did not release browser lease-shared within 50ms' });
+  });
+
+  it('stops waiting for a prepared release once the dispose signal aborts, and skips the sweep past its deadline', async () => {
+    const cloud = provider({ sweep: 'open' });
+    const { result } = await prepared({ ...cloud.impl, release: () => new Promise(() => undefined) }, 1);
+    const abort = new AbortController();
+    const disposing = result.dispose!({ signal: abort.signal, timeoutMs: 50 });
+    abort.abort();
+    await expect(disposing).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: 'browser provider "toy-cloud" did not release browser lease-0 within 50ms' });
+    expect(cloud.swept).toHaveLength(0);
+  });
+
+  it('reports ENGINE_FAILURE when a configuration error settles first but another release failed otherwise', async () => {
+    const cloud = provider();
+    const release: BrowserProvider['release'] = async (lease) => {
+      if (lease.id === 'lease-0') throw new ConfigurationError('INVALID_CONFIG', 'TOY_API_KEY was revoked');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      throw new Error('stop failed');
+    };
+    const { result } = await prepared({ ...cloud.impl, release }, 2);
+    const disposing = result.dispose!({ signal: new AbortController().signal, timeoutMs: 1000 });
+    await expect(disposing).rejects.not.toBeInstanceOf(ConfigurationError);
+    await expect(disposing).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: 'browser provider "toy-cloud" could not release browser lease-0: TOY_API_KEY was revoked; could not release browser lease-1: stop failed',
+    });
   });
 
   it('refuses a lease without an id and a cdpEndpoint, or with a reconnectEndpoint that is not one, and still releases nothing for it', async () => {
@@ -685,7 +784,7 @@ describe('leases a worker left open', () => {
   it('sweeps even when a release failed and reports the release failure, and only logs a sweep that failed', async () => {
     const failing = provider({ failRelease: true, sweep: 'open' });
     const { result } = await prepared(failing.impl, 1);
-    await expect(result.dispose!(cleanup())).rejects.toMatchObject({ message: expect.stringContaining('could not release a browser: stop failed') });
+    await expect(result.dispose!(cleanup())).rejects.toMatchObject({ message: expect.stringContaining('could not release browser lease-0: stop failed') });
     expect(failing.swept).toHaveLength(1);
 
     const broken = provider({ scope: 'attempt', sweep: 'fail' });

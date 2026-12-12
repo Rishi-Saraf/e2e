@@ -7,7 +7,8 @@ import { expectedFailureOption } from '@e2e-dev/core/lib/internal/expected-failu
 import { didYouMean, suggestionNote } from '@e2e-dev/core/lib/internal/suggest';
 import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { attemptKeep, attemptVideo, pairRecording, type AttemptRecordings } from '@e2e-dev/core/lib/internal/recording-modes';
-import type { RecordingMode, TestOptions } from '@e2e-dev/core/lib/types';
+import type { RecordingMode } from '@e2e-dev/core/lib/types';
+import type { TestOptions } from '../types/test.ts';
 import { excludingEntry, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
 import { groupChain, type ModuleRegistration } from './registry.ts';

@@ -69,7 +69,8 @@ describe('BidiSurface handles', () => {
     const data = { arrayBuffer: () => read.promise } as unknown as Blob;
     const restore = restoring.setStorage({ data }, operation());
     await restoring.dispose(cleanup);
-    read.resolve(new ArrayBuffer(0));
+    // A well-formed snapshot, so what refuses it is the closed handle and not its bytes.
+    read.resolve(new TextEncoder().encode(JSON.stringify({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [], origins: [] } })).buffer);
     await expect(restore).rejects.toMatchObject({ code: 'INVALID_STATE' });
     // The second handle's own user context, and none after either close.
     expect(fake.calls('browser.createUserContext')).toHaveLength(contexts + 1);
@@ -285,7 +286,7 @@ describe('BidiSurface handles', () => {
     ]);
   });
 
-  it('reports an unhandled dialog as an error event, not the next step, and flushes a running handler without throwing', async () => {
+  it('reports an unhandled dialog as an error event at once, leaves the next step to core, and flushes a running handler without throwing', async () => {
     const fake = fakeBrowser();
     const heard: Heard = { events: [], errors: [] };
     const surface = await started(fake, {}, listening(heard));
@@ -310,41 +311,6 @@ describe('BidiSurface handles', () => {
     await expect(flushing).resolves.toBeUndefined();
     expect(heard.errors).toHaveLength(2);
     expect(String(heard.errors[1])).toMatch(/the handler broke on again/);
-  });
-
-  it('fails the viewport change, the screen list, the cookie calls, and a new tab that follow a dialog nothing answered', async () => {
-    const fake = fakeBrowser();
-    const surface = await started(fake);
-    const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
-    // The members `context` gets flat, which the deprecated `browser` shares.
-    const browser = createBrowser(surface, steps, (url) => new URL(url, 'http://app/').href).browser;
-    // Waits for the decline, not a flush: a flush would report the failure instead of leaving it to the next step.
-    const unanswered = async (message: string) => {
-      const declined = fake.calls('browsingContext.handleUserPrompt').length;
-      fake.emit('browsingContext.userPromptOpened', { context: 'tab2', handler: 'ignore', message, type: 'alert', userContext: 'uc1' });
-      await vi.waitFor(() => expect(fake.calls('browsingContext.handleUserPrompt')).toHaveLength(declined + 1));
-    };
-
-    await unanswered('before the resize');
-    const sized = fake.calls('browsingContext.setViewport').length;
-    await expect(browser.setViewport({ width: 800, height: 600 })).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: before the resize' });
-    expect(fake.calls('browsingContext.setViewport')).toHaveLength(sized);
-
-    await unanswered('before the list');
-    await expect(surface.listScreens(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: before the list' });
-
-    // The cookie calls and a new tab, each once: the step after the one it failed goes on.
-    for (const [message, run, method] of [
-      ['before the cookies', () => browser.cookies(), 'storage.getCookies'],
-      ['before setting cookies', () => browser.setCookies([{ name: 'a', value: 'b', url: 'http://app/' }]), 'storage.setCookie'],
-      ['before clearing cookies', () => browser.clearCookies(), 'storage.deleteCookies'],
-      ['before the new tab', () => browser.newTab(), 'browsingContext.create'],
-    ] as const) {
-      await unanswered(message);
-      const sent = fake.calls(method).length;
-      await expect(run()).rejects.toMatchObject({ code: 'INVALID_STATE', message: `unhandled alert dialog: ${message}` });
-      expect(fake.calls(method)).toHaveLength(sent);
-    }
   });
 
   it('fails every call of a handle whose browser went away, and says so on its events', async () => {

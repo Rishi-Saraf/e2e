@@ -2,7 +2,7 @@
 
 import { inspect, types } from 'node:util';
 import { isAsymmetric } from '@vitest/expect';
-import type { AsymmetricMatcher } from '@e2e-dev/core/lib/types';
+import type { AsymmetricMatcher } from '../types/expect.ts';
 
 /**
  * An asymmetric matcher as it reads in a failure: `Any<Number>` and

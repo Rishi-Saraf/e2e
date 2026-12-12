@@ -421,7 +421,7 @@ describe('a checkbox or radio an observation lists over no box', () => {
     try {
       const { tree } = await captureDocument(
         {
-          testIdAttribute: 'data-testid',
+          testIdAttribute: 'data-testid', base64Transfer: true,
           site: undefined,
           reserveIds: (count) => { const first = nextId; nextId += count; return first; },
           commit: published.commit,

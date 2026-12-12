@@ -23,7 +23,6 @@ const HANDLE_MEMBERS: readonly string[] = [
   'actions',
   'performAt',
   'pointerActions',
-  'readStyle',
   'measureViewportIntersection',
   'info',
   'navigate',

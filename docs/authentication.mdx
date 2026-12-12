@@ -318,12 +318,14 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 });
 ```
 
-- Without `session`, the new context starts signed out.
+- Without `session`, the new context starts signed out on browser and Electron targets.
 - The report lists its steps and video under `name`, and it closes with the
   test.
-- It works on web, bidi, and Electron targets. Electron saves no sessions,
-  so its second app process starts on empty data. On a desktop or mobile
-  target, [open a second host](/core#open-a-host-inside-a-test) instead.
+- It works on web, bidi, Electron, and mobile targets. Electron and mobile
+  save no sessions, so `session` does not apply there: Electron's second
+  process starts on empty data, and mobile takes another free device from
+  the target's pool with whatever app data that device holds. Desktop
+  targets don't support it.
 
 See [`context.create`](/reference/context#create) for the name rules and
 errors.

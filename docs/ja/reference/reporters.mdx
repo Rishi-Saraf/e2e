@@ -555,7 +555,7 @@ type StepProgress = (
 - リトライには新しい試行 ID と、より大きい試行インデックスを割り当てます。ステップのインデックスは再び 0 から始まります。
 - 直列グループのメンバーは、グループの試行 ID とインデックスを共有します。各メンバーのステップ ID は区別されます。
 - ネストしたステップも含め、start、activity、event、replay、end フェーズを対応づけるには `stepId` を使います。
-- `actor` は、ステップを実行したセッションがテスト自身のものでない場合に、その名前を示します。テストが [`launch()`](/core#open-a-host-inside-a-test) で開いたセッションです。
+- `actor` は、ステップを実行したセッションがテスト自身のものでない場合に、その名前を示します。テストが [`context.create()`](/reference/context#create) で開いたセッションです。
 - `parentStepId` は、そのステップを囲む [`test.step`](/reference/test#test-step) の `stepId` です。`test.step` 自身も kind が `step`、api が `test.step`、ラベルがそのタイトルのステップです。
 - 古いイベントストリームもレポーターが受け取れるように、型上の `identity` は省略可能です。
 

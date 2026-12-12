@@ -279,27 +279,26 @@ export function cancelled(text: string): EngineError {
 }
 
 /**
- * Holds one error raised on a path nobody awaits - a native dialog nobody
- * handled, a route handler that broke its contract - until the next step
- * enters the surface, which then fails with the real cause, or until
- * `flush` hands it to `report` (the handle's `error` event) when no step
- * follows. Each error goes out once: the failure belongs to the step that
- * observes it, or to the attempt, never to both.
+ * The handle's handlers on paths nobody awaits (native dialogs, route
+ * handlers). A failure of one goes to `report` (the handle's `error` event)
+ * as it happens, which core throws from the next step that enters the
+ * handle, or from the settle when none does; `flush` waits for the handlers
+ * still running.
  */
-export class ErrorLatch {
-  private pending: Error | null = null;
+export class BackgroundHandlers {
+  /** Each running handler, by its kind. */
   private readonly running = new Map<Promise<void>, string>();
   private abandoned = false;
 
   constructor(private readonly report: (error: unknown) => void = () => undefined) {}
 
-  /** Latches an error; the first one wins until it is thrown or reported. Dropped once `flush` gave up on a handler. */
-  latch(error: Error): void {
+  /** Reports one handler's failure. Dropped once `flush` gave up on a handler. */
+  fail(error: Error): void {
     if (this.abandoned) return;
-    this.pending ??= error;
+    this.send(error);
   }
 
-  /** Tracks one unawaited `kind` of path (a route or dialog handler) until it settles, so `flush` can wait for it. Its own rejection is the caller's to latch. */
+  /** Tracks one unawaited `kind` of path (a route or dialog handler) until it settles, so `flush` can wait for it. Its own rejection is the caller's to report. */
   track(kind: string, work: Promise<void>): void {
     const tracked: Promise<void> = work.then(() => undefined, () => undefined);
     this.running.set(tracked, kind);
@@ -307,41 +306,24 @@ export class ErrorLatch {
   }
 
   /**
-   * Reports the latched error no step threw; with none latched yet, first
-   * waits, within the call's budget, for the tracked paths running when it
-   * was called. One of those that outlives the budget fails closed: a
-   * `CLEANUP_TIMEOUT` naming it is reported, and whatever it latches
-   * afterwards is dropped here on purpose rather than landing on a verdict
-   * already reached. A path that starts during the wait is left to the next
-   * flush. Never throws.
+   * Waits, within the call's budget, for every handler running when it was
+   * called. Core flushes only while no failure waits for the settle, so a
+   * handler that hangs never delays one. One that outlives the budget fails
+   * closed: a `CLEANUP_TIMEOUT` naming it is reported, and whatever it fails
+   * with afterwards is dropped here on purpose rather than landing on a
+   * verdict already reached. A handler that starts during the wait is left
+   * to the next flush. Never throws.
    */
   async flush(call: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {
-    if (this.pending === null && !this.abandoned && this.running.size > 0) {
-      const waited = [...this.running.keys()];
-      await withinCleanupBudget(Promise.all(waited), call);
-      const outlived = waited.filter((path) => this.running.has(path));
-      if (outlived.length > 0) {
-        const kinds = [...new Set(outlived.map((path) => this.running.get(path)))].toSorted().join(' and ');
-        this.running.clear();
-        this.abandoned = true;
-        if (this.pending === null) {
-          this.send(new InfrastructureError('CLEANUP_TIMEOUT', `a ${kinds} handler was still running when the cleanup budget ended; anything it throws now is dropped`));
-          return;
-        }
-      }
-    }
-    const error = this.pending;
-    this.pending = null;
-    if (error !== null) this.send(error);
-  }
-
-  /** Rethrows the latched error once, if any. */
-  throwPending(): void {
-    if (this.pending !== null) {
-      const error = this.pending;
-      this.pending = null;
-      throw error;
-    }
+    if (this.abandoned || this.running.size === 0) return;
+    const waited = [...this.running.keys()];
+    await withinCleanupBudget(Promise.all(waited), call);
+    const outlived = waited.filter((path) => this.running.has(path));
+    if (outlived.length === 0) return;
+    const kinds = [...new Set(outlived.map((path) => this.running.get(path)))].toSorted().join(' and ');
+    this.running.clear();
+    this.send(new InfrastructureError('CLEANUP_TIMEOUT', `a ${kinds} handler was still running when the cleanup budget ended; anything it throws now is dropped`));
+    this.abandoned = true;
   }
 
   private send(error: Error): void {

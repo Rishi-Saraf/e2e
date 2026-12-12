@@ -26,11 +26,6 @@
 
 import { engineBrand } from '../internal/brands.ts';
 import type { engineExtension, engineSurfaceTypes } from '../internal/brands.ts';
-import type { ComputedStyleProperty, ComputedStyleValues } from './computed-style.ts';
-
-export { COMPUTED_STYLE_PROPERTIES, validateComputedStyleProperties } from './computed-style.ts';
-export type { ComputedStyleProperty, ComputedStyleValues } from './computed-style.ts';
-
 // Semantics the spec requires every engine to reproduce exactly, exported so
 // an engine never carries its own copy: the runner error taxonomy,
 // text-pattern matching, locator resolution over a semantic tree, URL
@@ -38,31 +33,18 @@ export type { ComputedStyleProperty, ComputedStyleValues } from './computed-styl
 // and the unknown-key check config options get.
 export { ConfigurationError, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
 export { rejectUnknownKeys, rejectUnknownOptions } from '../internal/options.ts';
-export { appleUserDefaults, checkLaunchArguments } from '../internal/launch-arguments.ts';
 export { validateJsonValue, type JsonValueRules } from '../internal/json-value.ts';
 export { describePattern, matchesText, toTextPattern } from '../internal/text.ts';
-export { resolveExpression, shownText, type ResolveExpressionOptions } from './resolve.ts';
-export type { TextMatch } from '../types.ts';
-export { raceAbort } from './timing.ts';
-export { isProviderRecording, stopProviderRecording } from './recording.ts';
-export type {
-  ProviderRecordContext,
-  ProviderRecording,
-  ProviderRecordingResult,
-  ProviderRecordingStopContext,
-  ProviderRecordingTarget,
-} from './recording.ts';
-export { Deadline, pollCondition, ReadWindow, sleep, stepTimeout, withTimeout, withinCleanupBudget, type PollConditionOptions } from '../internal/time.ts';
-export { isRefusedLinkScheme, resolveNavigationUrl, sameSite, siteOf, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
-export { obj, type WithoutUndefined } from '../internal/objects.ts';
+export { resolveExpression, type ResolveExpressionOptions } from './resolve.ts';
+export type { TestContext, TestWindowContext, TextMatch } from '../types.ts';
+export { callAborted, CallBudget, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from './timing.ts';
+export { Deadline, pollCondition, sleep, withTimeout, withinCleanupBudget, type PollConditionOptions } from '../internal/time.ts';
+export { resolveNavigationUrl, sameSite, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
 export { customLocator, expectable, scopeScreen, type CustomLocatorOptions } from './extend.ts';
 import type { NormalizedBaseUrl } from '../internal/urls.ts';
 import type { AgentTool, App, Screen, Secret } from '../types.ts';
 import type { DeprecatedContextAlias } from '../types/fixtures.ts';
-
-export type { DeprecatedContextAlias } from '../types/fixtures.ts';
 import type {
-  CustomLocatorExpression,
   EngineCall,
   KeyModifier,
   LocatorAction,
@@ -78,23 +60,45 @@ import type {
   ViewportSize,
 } from './contract.ts';
 
-export type * from './contract.ts';
+export type {
+  CustomLocatorExpression,
+  EngineCall,
+  EngineErrorCode,
+  Key,
+  KeyModifier,
+  KeyName,
+  LocatorAction,
+  LocatorActionKind,
+  LocatorExpression,
+  Momentum,
+  NodeRef,
+  ObservationPixels,
+  ParsedKey,
+  PointerAction,
+  PointerActionKind,
+  QueryKind,
+  ScrollDirection,
+  ScrollEdge,
+  SelectOption,
+  SemanticNode,
+  SemanticQuery,
+  TextPattern,
+  ViewportIntersection,
+  ViewportPoint,
+  ViewportSize,
+} from './contract.ts';
 export {
-  ENGINE_ERROR_CODES,
   FIRST_SCREEN,
   EngineError,
-  KEY_MODIFIERS,
   KEY_NAMES,
-  KNOWN_LOCATOR_ACTION_KINDS,
   LOCATOR_ACTION_KINDS,
   OBSERVED_NAME_LIMIT,
   OBSERVED_TEXT_LIMIT,
   POINTER_ACTION_KINDS,
-  RETRYABLE_ENGINE_ERROR_CODES,
   isTimeoutReason,
   parseKey,
 } from './contract.ts';
-export type { AgentTool, AppPermissionState, Expectable, JsonValue, LaunchArgumentValue, LaunchArgumentValues, LaunchArguments, Locator, ResolvedLaunchArguments, Screen, Secret, WebResponse } from '../types.ts';
+export type { AppPermissionState, Expectable, JsonValue, Locator, Screen, Secret, WebResponse } from '../types.ts';
 export { isSecret } from '../secrets.ts';
 
 // =====================================================================
@@ -204,12 +208,6 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
   /** What `performAt` honors. Required with it. */
   readonly pointerActions?: EnginePointerActions;
   /**
-   * Requires `observe`. Reads only requested, allow-listed rendered
-   * properties of a node this engine minted, without changing app state.
-   * Throw `NODE_STALE` if the node no longer binds.
-   */
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], call: EngineCall): Promise<ComputedStyleValues>;
-  /**
    * Requires `locate`. How much of a node `locate` returned is inside the
    * viewport, for `toBeInViewport`, without scrolling. Throw `NODE_STALE` if
    * the node no longer binds, and `UNSUPPORTED_CAPABILITY` for a node whose
@@ -252,6 +250,7 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
    * Waits for in-flight background handlers (a route or dialog callback)
    * before the harness captures failure evidence and fixes the verdict.
    * Failures go to `onEvent` as `error` events, never out of this call.
+   * Not called while a reported failure waits: it is the verdict already.
    */
   flush?(call: EngineCall): Promise<void>;
 
@@ -508,6 +507,8 @@ export interface EngineOpenOptions {
   readonly basicAuth?: { readonly username: string; readonly password: string };
   /** The handle keeps a trace: the engine may emit `snapshot` events. */
   readonly traced?: boolean;
+  /** Present with --debug. Use fixed phase names only, never commands, arguments or app content. */
+  readonly onTiming?: (phase: string, durationMs: number) => void;
   /** Unprompted events on this handle: what the app did, where it went, what failed. */
   readonly onEvent?: (event: EngineEvent) => void;
   /** Aborts with the attempt, and when `open` exceeds the launch timeout. */
@@ -579,8 +580,9 @@ export type EngineEvent =
   | {
       /**
        * A failure on a path no step awaited (a throwing route or dialog
-       * handler, an unhandled native dialog). The attempt fails with the
-       * first one, as a step would; an error already classified keeps its code.
+       * handler, an unhandled native dialog), reported as it happens. The
+       * next step that enters the handle fails with it, or the settle when
+       * none does; an error already classified keeps its code.
        */
       readonly type: 'error';
       readonly error: unknown;
@@ -840,7 +842,7 @@ export interface VideoLink {
 export type EngineContextAliases = Partial<Readonly<Record<DeprecatedContextAlias, object>>>;
 
 /** What any engine's `extend` returns: the bound of an engine's `Extension` type. */
-export type AnyEngineExtension = EngineExtension<object, object, EngineContextAliases, object, EngineWindowing, App>;
+export type AnyEngineExtension = EngineExtension<object, object, EngineContextAliases, object, EngineWindowing, App, boolean>;
 
 /**
  * How many screens an engine's handle holds, as its types read it: `false`
@@ -856,7 +858,9 @@ export type EngineWindowing = boolean | 'opens';
  * and `Aliases` the deprecated top-level fixtures it keeps. The rest are
  * types only, for `launch` and `test.extend`: `ScreenMembers` is what
  * each screen has beyond `Screen`, as `screen` adds it, `Windowed` the screens the handle holds
- * (`EngineWindowing`), and `AppType` the `app` its tests read.
+ * (`EngineWindowing`), `AppType` the `app` its tests read, and `MultiContext`
+ * whether `context.create()` is supported (`false` omits `create()` from the
+ * context type, as `desktop()` does).
  */
 export interface EngineExtension<
   Context extends object = Record<string, unknown>,
@@ -865,6 +869,7 @@ export interface EngineExtension<
   ScreenMembers extends object = {},
   Windowed extends EngineWindowing = EngineWindowing,
   AppType extends App = App,
+  MultiContext extends boolean = boolean,
 > {
   /**
    * Members copied onto the test's `context`, flat: `context.cookies()`,
@@ -899,7 +904,12 @@ export interface EngineExtension<
    */
   readonly aliases?: Aliases;
   /** Type only: no extension carries a value under it. */
-  readonly [engineSurfaceTypes]?: { readonly screen: ScreenMembers; readonly windowed: Windowed; readonly app: AppType };
+  readonly [engineSurfaceTypes]?: {
+    readonly screen: ScreenMembers;
+    readonly windowed: Windowed;
+    readonly app: AppType;
+    readonly multiContext: MultiContext;
+  };
 }
 
 /**
@@ -938,8 +948,6 @@ export interface EngineStepOptions<Args extends unknown[]> {
   readonly verifies?: boolean;
 }
 
-export type { CustomLocatorExpression };
-
 /**
  * A validated engine: branded and frozen. `Extension` is what its handles'
  * `extend` returns, so `launch` from `@e2e-dev/core` and `test.extend` type
@@ -953,5 +961,5 @@ export interface EngineHandle<WorkerData = unknown, Platform extends string = st
   readonly [engineExtension]?: Extension;
 }
 
-export { defineEngine, isEngineHandle, type JsonWorkerCheck } from './manifest.ts';
+export { defineEngine } from './manifest.ts';
 export { revocableHandle, type RevocableHandle } from './revocable.ts';

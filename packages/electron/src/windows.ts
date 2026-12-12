@@ -5,8 +5,8 @@
  * that name a node in one.
  */
 
-import { FIRST_SCREEN, pollCondition, TestError, type EngineCall, type EngineScreen, type NodeRef } from '@e2e-dev/core/engine';
-import { invalidState, notActionable, raceCall, stale } from './errors.ts';
+import { FIRST_SCREEN, pollCondition, raceAbort, TestError, type EngineCall, type EngineScreen, type NodeRef } from '@e2e-dev/core/engine';
+import { invalidState, notActionable, stale } from './errors.ts';
 import { answerWithin, Budget } from './budget.ts';
 import type { WindowMatcher } from './fixtures.ts';
 import type { PageTarget } from './page.ts';
@@ -260,7 +260,7 @@ export class Windows {
     let described: readonly Described[] = [];
     let found: AppWindow | undefined;
     const budget = new Budget(operation, 'electron.window');
-    await raceCall(() => pollCondition({
+    await raceAbort(() => pollCondition({
       deadline: budget.waits,
       signal: operation.signal,
       negated: false,

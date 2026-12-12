@@ -141,7 +141,13 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
   newest OS, then name order. A stopped Android emulator reports no OS
   version, so the name decides.
 - A `DeviceProvider` leases hosted devices instead, one per worker slot at
-  `prepare`, and holds each lease until the run ends.
+  `prepare`, and holds each lease until the run ends. If `prepare` fails
+  part-way, it closes the sessions it warmed and releases every lease
+  within 30 seconds. The error names each lease it could not release and
+  each session whose close did not finish; a session whose close was
+  refused is named only when `DeviceProvider.release()` failed too.
+  (Available from `@e2e-dev/mobile` 0.14.0; earlier releases
+  only logged them.)
 - `context.closeApp()` ends the agent-device session, so another session can
   take the device.
 - Two workers never drive the same device, as long as each `device` entry
@@ -173,7 +179,7 @@ mobile({ platform: 'ios', session: 'checkout' }); // default: e2e
   session. A [`context.create()`](/reference/context#create)
   context beside it runs under the worker's session with `-ctx-<id>`
   added, owned by the worker's own pid.
-- Every run and every nested `launch()` host has a run id of its own, so
+- Every run and every `launch()` host has a run id of its own, so
   they never share a session even when `session` is set. If a process is
   killed and leaves an open session behind, the next run on the same
   machine closes sessions of exactly that shape whose owner pid is gone. A
@@ -235,18 +241,24 @@ moved. Raise it for slower transitions.
 
 - An unmoved control is acted on at once only when keyboard visibility is
   unchanged. Opening or closing the keyboard also uses the remaining budget.
-- A screen swipe in a test waits out the remaining budget before scrolling.
-- So does a test's action at a screen point (`screen.tapAt`,
-  `screen.doubleTapAt`, `screen.swipe({ from, to })`) when nothing read the
-  screen since the last action: the test chose the point blind, and a point has
-  no control to check for movement, so consecutive blind point actions wait
-  between them even on a still screen.
+- A screen swipe in a test waits out the remaining budget. Within one
+  `screen.scrollUntilVisible()` call, the first swipe uses that budget and
+  repeat swipes cap it at 500 ms. Checking for the target counts toward
+  the wait. Later taps still use `transition`. Available from
+  `@e2e-dev/mobile` 0.14.0 and `e2e` 0.27.0. Earlier versions used the full
+  budget for every swipe.
+- A test's action at a screen point (`screen.tapAt`, `screen.doubleTapAt`,
+  `screen.swipe({ from, to })`) also waits out the remaining budget when
+  nothing read the screen since the last action: the test chose the point
+  blind, and a point has no control to check for movement, so consecutive
+  blind point actions wait between them even on a still screen.
 - A point placed from a read after the last action goes out at once: a
   percentage (it reads the viewport), `tap({ position })`, `click({ position })`,
   and a replayed `tap_at` or `swipe_at`.
 - The wait counts against the action's timeout. A timeout too short for the
   rest of the budget, or for a swipe's `duration` after it, fails with
-  `ACTION_FAILED` and sends nothing.
+  `ACTION_FAILED` and sends nothing. Point actions wait from
+  `@e2e-dev/mobile` 0.14.0. Earlier versions sent them at once.
 
 If the control changes during the wait, the action finds it again within its timeout before acting.
 
@@ -1612,6 +1624,7 @@ export interface DeviceSelection {
 `MobileEngine`, `MobileOptions`, `MobilePlatform`, `DevicePermission`, `LaunchPermissions`,
 `PermissionState`, `DeviceClientConfig`, `DeviceConnection`, `DeviceDaemon`,
 `DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`,
+`ProviderRecordContext`, `ProviderRecording`, `ProviderRecordingResult`, `ProviderRecordingStopContext`,
 `Device`, `DeviceSession`, `DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`, `BiometricSensor`, `ForegroundApp`,
 `FoldPose`, `InstallAppOptions`, `InstalledApp`, `OpenAppOptions`, `MobileContext`, `MobileMetadata`,
 `MobileScreen`, and `MobileKeyboard` are exported from

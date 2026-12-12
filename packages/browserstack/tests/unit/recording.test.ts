@@ -5,8 +5,7 @@
  * and the failures it names without leaking credentials or signed URLs.
  */
 
-import type { DeviceLease } from '@e2e-dev/mobile';
-import type { ProviderRecordContext } from 'e2e/engine';
+import type { DeviceLease, ProviderRecordContext } from '@e2e-dev/mobile';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { browserstack, type BrowserStackOptions } from '../../src/index.ts';
 

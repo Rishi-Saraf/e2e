@@ -1,6 +1,6 @@
 import { describe, expect as vexpect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
-import type { AsyncExpectation } from '@e2e-dev/core/lib/types';
+import type { AsyncExpectation } from '../../src/types/expect.ts';
 import { expect as expectFixture } from '../../src/expect/index.ts';
 import { createScreenFixture } from '../helpers/screen-fixture.ts';
 import { useFakeTime } from '../helpers/fake-time.ts';

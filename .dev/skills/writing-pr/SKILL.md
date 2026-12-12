@@ -7,275 +7,72 @@ metadata:
 
 # Writing a PR title and body
 
-The reader is about to review this PR and knows nothing about it yet. The
-body is the context they cannot get from the diff, in this order of
-importance: why the change exists, and what it does to the public API and
-to existing users. It is not a review, not the diff retold, and not a log
-of your work. Everything else is one click away in a fold.
+Write like a release note or changeset for a teammate: immediately clear what changes for users, scannable in 10 seconds, zero exhaustive lists or internal details. If someone wants every detail, they'll read the diff.
 
-## Fewest words
+## Voice: high-level, never stuffed
 
-A crowded body does not get read. The budget is at most 120 words a reader
-sees: everything outside code blocks and `<details>` folds, tables and fold
-labels included. The template's section headings are not counted, and
-neither is a summary a review bot appended to the body.
+The #1 mistake agents make is packing every method name, number, filename, and parenthetical into dense bullets. Keep each bullet to one short plain thought (~8-15 words). Don't enumerate every method, runner name, timing, or edge case.
 
-- Short, scannable bullets: ~15-20 words max per bullet, three visible
-  bullets per section at most. Never pack multiple parentheticals or
-  comma-chained clauses into one bullet.
-- One fact has one home. Do not repeat in `## Why` what `## What` already
-  shows.
-- Plain words. A term from inside the codebase is explained in passing or
-  left out.
-- No tables above the fold, except the `| main | this PR |` table.
-  Three facts read faster as three bullets.
-- The body is not an inventory of the diff. Never add a `## How it works`
-  file/flow list, a `## Checklist`, or lists of tests, docs, changesets,
-  synced files, helpers, or hardening.
-- No adjectives, no hedges on something you checked.
-- Detail that is still worth keeping goes in a fold: the full list of
-  behavior changes, exact commands and output.
-- Over budget after cutting means the PR is two PRs. Say that instead of
-  writing more.
+```markdown
+Too detailed:
+- Plans `spec.yml` jobs from changed files and the workspace graph (cuts meta/docs/leaf PRs from 76 jobs to 3-4, and pushes to `main` from 77 to 38).
+- Runs Node 26 on PRs (22/24/26 on `main`), halves runner shards 8 -> 4, shards Android deterministic in 2, and consolidates PR triage into one `ubuntu-slim` job.
+- Speeds up desktop launch-wait tests with fake timers (161s -> 57s) and caches Playwright browsers and Rust artifacts.
 
-## Source of truth
+Right level:
+- Cut from 76 jobs to 38, reducing concurrency wait times
+- Reduced the number of shards and moved older Node runs to main only
+- Fixed slow timers on desktop tests
+- Improved CI caching
+```
 
-- The body describes the head commit. Update it when a push changes
-  behavior, public API, or scope.
-- Every change a user or caller meets is under `## What`, visible or in its
-  fold, and the body claims nothing the diff does not do.
-- When a push changes the behavior a benchmark, recording, or pasted output
-  showed, capture it again or delete it.
+```markdown
+Too detailed:
+- Pointer actions (`tap`, `hover`, `check`, `uncheck`, `dragTo`, `swipe`, and file-chooser `setInputFiles`) now wait until the target stays still for two frames, or fail with `ACTION_FAILED`.
+
+Right level:
+- Pointer actions in `@e2e-dev/bidi` now wait for moving elements to settle before firing
+```
+
+- **Stay under 120 visible words** (outside code blocks, media, and bot summaries). Run [unslop](../../../.claude/skills/unslop/SKILL.md); use straight quotes and no em or en dashes.
+- **Skip boilerplate**: no `## How it works`, `## Trade-offs`, `## Checklist`, file lists, `All behavior changes` folds, or raw terminal/test log dumps. Put open questions in chat, not the PR body.
+- **Stay truthful to `HEAD`**: remove template placeholders and never claim anything the diff doesn't do.
 
 ## Title
 
-- Conventional Commits, matching `git log`:
-  `fix(playwright): provision the browser in a runner-side prepare hook`.
-  PRs squash-merge with the number appended, so the title is the commit.
-- Mark spec or API breaks with `!` (`feat(config)!: ...`), same as the commit.
-- Name the outcome, not the activity. "install builds with the appPath
-  option", not "agent-device changes".
-- e2e team members end the title with the Linear ticket the PR resolves:
-  `fix(web): wait for the frame before the click (ENG-123)`. Linear links
-  the PR from the id and closes the ticket on merge. Finding the ticket:
-  - With a Linear tool (plugin, MCP server, CLI), search for it yourself by
-    the branch name, the issue the PR fixes, and the change's keywords.
-    Use a ticket only when it clearly covers this change.
-  - Without one, or when the search finds nothing or several candidates,
-    ask the user for the ticket id. Never guess an id, and do not create a
-    ticket unasked. If they say there is none, leave the title without one.
-
-  Community PRs skip this.
+- Conventional Commits (`!` for breaking changes), naming the outcome. PRs squash-merge, so the title becomes the commit message.
+- **Team PRs end with the Linear ticket id**: `fix(web): wait for the frame before clicking (ENG-123)`. Search Linear if you have a tool; otherwise ask the user (never guess or create one unasked; omit if none). Community PRs skip this.
 
 ## Body
 
-The sections of the
-[PR template](../../../.github/PULL_REQUEST_TEMPLATE.md), in its order. A
-small fix is one sentence per section with no folds.
+Use [.github/PULL_REQUEST_TEMPLATE.md](../../../.github/PULL_REQUEST_TEMPLATE.md). Omit `## Issue` if there's no linked issue.
 
 ### `## Why`
 
-First, because it is what the reviewer needs most and what the diff cannot
-tell them. State the actual root cause, bug, or goal directly in 1-2 short
-sentences: what is broken or missing today, and what breaks because of it.
-
-- Describe the underlying problem, **not** a single contrived test snippet
-  or toy DOM example (save concrete code examples for `## What`).
-  - Bad: "On `bidi()` and `electron()`, `getByLabel('Contacts')` also
-    matched `<button>Contacts</button>`, which has no label."
-  - Good: "`bidi()` and `electron()` resolved `getByLabel()` against every
-    element's accessible name instead of associated labels, so tests
-    passing on `web()` failed with ambiguous matches."
-- Do not just restate the PR title ("X had no Y, so this PR adds Y") or
-  repeat the example in `## What`.
-- Link the issue, the ticket, or the PR this builds on instead of retelling
-  them.
+One or two plain sentences on the problem or goal. No file names, function names, or internal root-cause walkthroughs.
 
 ### `## What`
 
-1. **Public API changes.** Show every changed public surface. For test,
-   config, or CLI APIs, show how a user writes, calls, or configures it
-   (new API: a fenced block cut to the new lines with `/* ... */`; changed
-   API: a short `// Before` / `// After` or `diff` of user code - never
-   private or internal implementation types). For public contract APIs
-   (`e2e/engine`, `@e2e-dev/core/engine`, `e2e/agent`, `e2e/runner`,
-   `e2e/reporters`, wire schemas), show the exported type or signature
-   change directly: those are public API for engine and integration
-   authors, not internal types.
-2. **Changes for existing users**: what behaves differently for someone who
-   upgrades and changes nothing. The three that matter most, one line each,
-   before and after in the same line. None: "Nothing changes for existing
-   users."
-3. A `<details><summary>All behavior changes</summary>` fold when there are
-   more: every default, error code or message, output line, cache or replay
-   rule, and platform that changed. This list is exhaustive, because these
-   break people silently. A `| Surface | Before | After |` table is fine in
-   here.
-
-No public change: "No API or behavior change." and one sentence on what
-moved.
+Write this like a changeset so a reader immediately sees what changes for users (or for contributors, on CI/internal PRs):
+- **New, changed, or breaking public API / CLI / config / contract**: show a short usage snippet or before/after `diff` (or minimal exported type diff for public contracts).
+- **Short high-level bullets**: one plain line each (~8-15 words), focused on user-visible outcome rather than internal mechanics (skip "on the native thread pool", "row by row", method enumerations, or parenthetical dumps).
 
 ### `## Issue`
 
-`Fixes #123` when the PR resolves an issue. Required on community `fix`,
-`chore`, `test`, `perf`, `ci`, `build`, and `revert` PRs (CONTRIBUTING.md,
-Pull requests).
+`Fixes #123` when closing an issue (required on community `fix`, `chore`, `test`, `perf`, `ci`, `build`, and `revert` PRs).
 
 ### `## Verified`
 
-Required on every PR.
+Keep it short and skip raw stdout/test logs:
+- **Visual, terminal, or on-screen change**: attach a screenshot, GIF (`pnpm record:terminal`), or video (`e2e run --video`).
+- **Perf claim, or runner / agent / engine change**: 1-line `pnpm bench:ab` verdict + table in a `<details>` fold.
+- **Everything else**: 1-2 short lines on what you actually tried locally (plus `Not run:` if something couldn't be tested, like Windows or iOS).
 
-- First line: `Ran it locally: yes`, or `Ran it locally: no - <why>` (docs
-  typo, CI-only, a device you do not have).
-- Up to three bullets on what you saw at this head, in plain words, for the
-  claims `## What` makes: "Run 2 replayed up to the tool, then typed a
-  fresh code."
-- `CI only: ...` for what CI ran and you did not. `Not run: ...` with the
-  reason for what nobody has shown. Never write one of these as a bullet
-  you ran: a unit test that mocks the driver does not prove the driver.
-- A `<details><summary>Commands and output</summary>` fold with the exact
-  commands, exit codes, and the lines of output that matter as fenced
-  `text` blocks, exact enough that a reviewer or a CI job can run them
-  again. A PR body is public: write a secret in a command as
-  the variable that holds it (`$API_TOKEN`), so the command still runs, and
-  replace any token, key, password, or private URL in the output with
-  `<redacted>`.
-- The evidence the change calls for:
+Attach media with `gh pr create|edit --body-file body.md --attach <file>` (`gh` 2.99+): reference images/GIFs in markdown, omit video paths (GitHub appends attached videos as players).
 
-| The PR | Evidence | How |
-| --- | --- | --- |
-| Fixes a bug | `\| main \| this PR \|` table, visible | Same command in both checkouts ([verify, Evidence](../verify/SKILL.md#evidence)) |
-| Claims a speedup, or changes the runner, the agent loop, or an engine | One bullet with the verdict. The printed output whole in the fold, never retyped | `pnpm bench:ab` (`AGENTS.md`, "Measuring a change against main") |
-| Changes what the terminal shows | A recording, `main` beside `this PR` when existing output changed | `pnpm record:terminal` ([verify, Evidence](../verify/SKILL.md#evidence)) |
-| Changes what an engine, locator, or agent does on screen | The run's video | `e2e run --video` |
-| Changes a docs page | A screenshot of the rendered page, before and after | The docs site |
+## After pushing to an open PR
 
-- A row that applies and has no evidence is a `Not run:` line.
-- Upload media with `gh` 2.99+ `--attach`: reference images and GIFs in the
-  body as markdown (`![after](./after.png)`) and pass each file as
-  `--attach`; `gh` uploads them and rewrites those paths. Do not write video
-  paths in the body: attached videos are appended at the end and render as
-  players. Record a `.gif` when the recording belongs inside a table.
-
-## Leave out
-
-- `## Trade-offs`, `## How it works`, file lists, and `## Checklist`. The
-  diff and CI cover them.
-- "I ran lint/tests" lists. CI reports that.
-- Intermediate history: what was squashed, refactored twice, or renamed
-  midway. Only the final squash commit exists.
-- The diff retold, or long bullets packed with parentheticals.
-- Questions for the reviewer. Those go to the human in the handoff.
-- Sign-offs and filler.
-
-## After every push to an open PR
-
-This applies to every push, whichever skill or task produced it.
-
-1. `body=$(mktemp) && gh pr view --json body -q .body > "$body"`. No PR for
-   the branch means nothing to do. A review bot may have appended its own
-   summary at the end, between `auto-generated comment` markers: leave it
-   where it is.
-2. Read each section against `git diff <previous head>..HEAD` and fix what
-   the push made untrue: the reason, a behavior change, any output,
-   benchmark, or recording the push invalidated, and the title (`!` if the
-   push made the change breaking).
-3. Edit in place. A line replaces a line. Never append a paragraph, an
-   "Updates" section, or a note about a review round. A body that grows
-   with every push is how it becomes unreadable.
-4. Check the 120 words again, then run the
-   [unslop](../../../.claude/skills/unslop/SKILL.md) pass on what you
-   changed.
-5. `gh pr edit <pr> --body-file "$body"`, with `--attach` for new media,
-   before replying on review threads.
-
-Nothing the body describes changed (a typo, a lint fix, a test tweak, or
-small review fixes)? Leave it.
-
-## Templates
-
-A feature. This is as long as a body gets:
-
-````markdown
-## Why
-
-Saving a test and its page object together made `--watch` run the test
-twice, with the second run printing over the first summary.
-
-## What
-
-```bash
-e2e run --watch --debounce 200
-```
-
-- Watch reruns now wait 50 ms by default instead of starting at once.
-
-## Issue
-
-Fixes #123
-
-## Verified
-
-Ran it locally: yes
-
-- Saved a test and its page object together: two runs on main, one here.
-- `--debounce 0` keeps the old timing.
-
-Not run: Windows file events, no Windows machine.
-
-| main | this PR |
-| --- | --- |
-| ![two runs](./main.gif) | ![one run](./branch.gif) |
-
-<details><summary>Commands and output</summary>
-
-```text
-$ e2e run tests/todos.e2e.ts --watch
-...
-```
-
-</details>
-````
-
-`gh pr edit <pr> --body-file body.md --attach ./main.gif --attach ./branch.gif`
-
-A small fix:
-
-````markdown
-## Why
-
-Running `e2e init` twice wrote `"type": "module"` into `package.json` a
-second time, making npm refuse the file.
-
-## What
-
-`e2e init` is safe to run again. No API change.
-
-## Issue
-
-Fixes #456
-
-## Verified
-
-Ran it locally: yes
-
-| main | this PR |
-| --- | --- |
-| `npm error JSON.parse Duplicate key "type"` | `e2e init` twice, `npm install` exits 0 |
-````
-
-## Voice
-
-Run the [unslop](../../../.claude/skills/unslop/SKILL.md) pass on the text
-before posting it, on the first draft and on every later edit. PR-specific
-tells to catch:
-
-- "This PR introduces...", "comprehensive", "robust", "seamless", "ensures",
-  "leverages", "enhances".
-- Bold label lists that restate the line (`**Performance:** Performance...`).
-- Em dashes. Use a comma, a colon, or a new sentence.
-- A `## Why` that sells the change, restates the title, or picks one
-  contrived test snippet instead of stating the actual problem or root
-  cause.
-- "now", "also", and "additionally" marking what changed since the last
-  push.
+When a push changes behavior, API, scope, or verified results:
+1. Fetch the current body (`body=$(mktemp) && gh pr view --json body -q .body > "$body"`), keeping any appended bot summary intact.
+2. Edit in place (never append an "Updates" section), update `!` if breaking, and refresh or drop stale media/benchmarks.
+3. Re-check the word budget and [unslop](../../../.claude/skills/unslop/SKILL.md), then `gh pr edit <pr> --body-file "$body"` before replying on threads.

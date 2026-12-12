@@ -89,7 +89,7 @@ function cookieProblem(cookie: object): string | undefined {
 }
 
 /** Seconds from 0 through the end of the year 9999, or the `-1` Playwright reads as a session cookie. */
-function isExpiry(expires: unknown): boolean {
+export function isExpiry(expires: unknown): boolean {
   return typeof expires === 'number' && (expires === -1 || (expires >= 0 && expires <= MAX_EXPIRES));
 }
 

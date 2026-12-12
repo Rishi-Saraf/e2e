@@ -13,14 +13,12 @@ import os from 'node:os';
 import path from 'node:path';
 import type { BrowserContext, ElementHandle, Frame, FrameLocator, Locator, Page, Request, Route } from 'playwright-core';
 import {
+  callAborted,
   Deadline,
   EngineError,
   LOCATOR_ACTION_KINDS,
   POINTER_ACTION_KINDS,
   TestError,
-  type ComputedStyleProperty,
-  type ComputedStyleValues,
-  validateComputedStyleProperties,
   type EngineActions,
   type EngineArtifacts,
   type EngineCall,
@@ -72,13 +70,13 @@ import { SHOWN_SELECTOR } from './shown-selector.ts';
 import { withHiddenCaret } from './screenshot-caret.ts';
 import { NAVIGATION_EVENT_GRACE_MS, watchDocuments } from './document-watch.ts';
 import { measureViewportIntersection } from './viewport-measure.ts';
-import { connectionAbort, withOperationDeadline, type OperationBound } from './operation-budget.ts';
+import { withOperationDeadline, type OperationBound } from './operation-budget.ts';
 import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
 import { installReaderScripts } from './document-scripts.ts';
 import { scrollToEdge } from './scroll-to.ts';
 import type { WebMedia } from './media.ts';
 import { applyClockCall, readClockNow, type ClockCall } from './clock.ts';
-import { locatedNode, readSemanticsFunction, SECURE_FIELD_SELECTOR, type LocatedFrame, type RawNodeData } from '@e2e-dev/dom';
+import { locatedNode, prefersBase64Transfer, readSemanticsFunction, SECURE_FIELD_SELECTOR, type LocatedFrame, type RawNodeData } from '@e2e-dev/dom';
 import { readSelector, takeReadsFunction } from './read-selector.ts';
 import { httpCredentials, installConfiguredHeaders, configuredHeadersFor } from './protected-app.ts';
 import { RefRegistry } from './refs.ts';
@@ -87,7 +85,7 @@ import { isPersistent, persistentContextLimit } from './options.ts';
 import type { WebWorker } from './worker.ts';
 import {
   dispatchedInput,
-  ErrorLatch,
+  BackgroundHandlers,
   invalidState,
   isClassified,
   isNavigationRace,
@@ -152,10 +150,11 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     stopVideo: (call) => this.requireSession().collectVideo(call),
   };
   /**
-   * Errors raised where nobody awaits them (dialog routing, route handlers)
-   * wait here, reach `onEvent` as `error` events, and fail the next step that enters the handle.
+   * The handlers nobody awaits (dialog routing, route handlers): what they
+   * fail with reaches `onEvent` as `error` events, which core throws from
+   * the next step that enters the handle.
    */
-  readonly latch: ErrorLatch;
+  readonly handlers: BackgroundHandlers;
   readonly dialogs: DialogRouter;
   readonly browserName: BrowserName;
   readonly testIdAttribute: string;
@@ -197,8 +196,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     this.browserName = settings.browserName;
     this.testIdAttribute = settings.testIdAttribute;
     this.attemptId = options.attemptId ?? randomUUID();
-    this.latch = new ErrorLatch((error) => this.emit({ type: 'error', error }));
-    this.dialogs = new DialogRouter(this.latch);
+    this.handlers = new BackgroundHandlers((error) => this.emit({ type: 'error', error }));
+    this.dialogs = new DialogRouter(this.handlers);
     this.documentSetup = worker.configuredInitScripts().map((script) => ({ script }));
     const onEvent = options.onEvent;
     this.emit = (event) => {
@@ -210,7 +209,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     };
     if (!isPersistent(settings)) this.storage = storageOf(this);
     this.trace = options.traced === true
-      ? new TraceFeed((snapshot) => this.emit({ type: 'snapshot', snapshot }), (screen) => this.openTarget(screen), { testIdAttribute: this.testIdAttribute, site: worker.app.site })
+      ? new TraceFeed((snapshot) => this.emit({ type: 'snapshot', snapshot }), (screen) => this.openTarget(screen), { testIdAttribute: this.testIdAttribute, site: worker.app.site, base64Transfer: prefersBase64Transfer(this.browserName) })
       : undefined;
   }
 
@@ -311,12 +310,9 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     }
   }
 
-  /**
-   * Waits for a route or dialog handler still running and reports the error
-   * one of them latched as an `error` event; never throws.
-   */
+  /** Waits for the route and dialog handlers still running, whose failures go out as `error` events; never throws. */
   flush(call: EngineCall): Promise<void> {
-    return this.latch.flush(call);
+    return this.handlers.flush(call);
   }
 
   /** The browser the handle runs on and the user agent its page reports, for the trace header. */
@@ -420,16 +416,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   // --- page access shared with the browser fixture ---
 
-  /**
-   * The attempt's open page, or undefined, for a reader beside the test (the
-   * trace): unlike `requirePage`, it leaves an error a handler latched for
-   * the test's next operation to throw.
-   */
+  /** The attempt's open page, or undefined, for a reader beside the test (the trace): unlike `requirePage`, it never throws. */
   private openPage(): Page | undefined {
     return this.openTarget(undefined)?.page;
   }
 
-  /** The open tab `screen` names, or the one shown for none, without the error latch; undefined when it is not open. */
+  /** The open tab `screen` names, or the one shown for none; undefined when it is not open. */
   private openTarget(screen: string | undefined): TabTarget | undefined {
     try {
       return this.session?.target(screen);
@@ -445,7 +437,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * when it has none.
    */
   async targetOf(operation: EngineCall, options: OpenPage = {}): Promise<TabTarget> {
-    this.latch.throwPending();
     const target = await this.requireSession().readyTarget(operation.screenId, options);
     target.checkpoint(operation.signal, 'tab setup')();
     return target;
@@ -457,7 +448,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * in the order they were made.
    */
   onTab<T>(operation: EngineCall, work: (tab: TabTarget) => Promise<T>): Promise<T> {
-    this.latch.throwPending();
     const { target, ready } = this.requireSession().resolved(operation.screenId);
     if (ready === undefined) return work(target);
     // The setup can outlast the operation: nothing reaches the page once its caller was told it failed.
@@ -468,14 +458,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   requirePage(): Page {
-    this.latch.throwPending();
     const page = this.requireSession().current().page;
     if (page === null || page.isClosed()) throw invalidState(NO_PAGE_OPEN);
     return page;
   }
 
   requireContext(): BrowserContext {
-    this.latch.throwPending();
     return this.requireSession().current().context;
   }
 
@@ -516,8 +504,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   /**
-   * The single entry of every operation: rethrows an error latched on an
-   * unawaited path, refuses a cancelled operation, races `fn` against the
+   * The single entry of every operation: refuses a cancelled operation, races `fn` against the
    * operation signal so an abort mid-call surfaces as `CANCELLED` instead of
    * waiting out Playwright, bounds it by the operation's budget so a call a
    * hung page never answers is `OPERATION_TIMEOUT`, and translates raw errors at the contract
@@ -532,15 +519,11 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     translate: (cause: unknown, label: string) => Error = translatePwError,
     bound: OperationBound = 'deadline',
   ): Promise<T> {
-    this.latch.throwPending();
     try {
       return this.session === undefined
         ? await withOperationDeadline(operation, label, (remaining) => fn({ ...operation, ...remaining() }), bound)
         : await this.session.run(operation, label, fn, bound);
     } catch (cause) {
-      // A handler error latched while the operation ran is its cause: a route
-      // that refused its own arguments aborts the request the step waited on.
-      this.latch.throwPending();
       throw translate(cause, label);
     }
   }
@@ -585,7 +568,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   /** The attempt's open tabs, in the order they opened. */
   tabs(): readonly AttemptTab[] {
-    this.latch.throwPending();
     return this.requireSession().openTabs();
   }
 
@@ -623,7 +605,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   resize(size: ViewportSize, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'resize', async (currentOperation) => {
       await this.setViewport(size);
-      if (currentOperation.signal.aborted) throw connectionAbort(currentOperation.signal, 'resize');
+      if (currentOperation.signal.aborted) throw callAborted(currentOperation.signal, 'resize');
       if (operation.screenId !== undefined) await this.targetOf(currentOperation);
     }));
   }
@@ -726,33 +708,13 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     });
   }
 
-  /** Reads computed styles from the element an observation ref names, without input or actionability waits. */
-  async readStyle(ref: NodeRef, properties: readonly ComputedStyleProperty[], operation: EngineCall): Promise<ComputedStyleValues> {
-    const requested = validateComputedStyleProperties(properties);
-    return this.guard(operation, 'read computed style', (currentOperation) => this.onTab(currentOperation, async ({ refs }) => {
-      const target = await refs.lookup(ref);
-      if (target.kind !== 'element') {
-        throw new EngineError('NODE_STALE', `node reference ${ref.id} is not from an observation`, { retryable: false });
-      }
-      currentOperation.signal.throwIfAborted();
-      const style = await target.element.evaluate((element, names) => {
-        const view = element.ownerDocument.defaultView;
-        if (!element.isConnected || view === null) return null;
-        const computed = view.getComputedStyle(element);
-        return Object.fromEntries(names.map((name) => [name, computed.getPropertyValue(name)]));
-      }, requested);
-      if (style === null) throw new EngineError('NODE_STALE', 'node is detached; observe again before reading', { retryable: true });
-      return style;
-    }), navigationStaleOr);
-  }
-
   /**
    * Measures how much of a located or observed element is inside the
    * viewport with the page's `IntersectionObserver`, the check Playwright's
    * `toBeInViewport` makes, so scrolling and overflow ancestors and frames
    * clip it. An element with no box, or an empty one, is outside. It runs
-   * in the page's own world, as `readStyle` does, so an app that replaces
-   * `IntersectionObserver` changes what it reads.
+   * in the page's own world, so an app that replaces `IntersectionObserver`
+   * changes what it reads.
    */
   measureViewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection> {
     return this.guard(operation, 'measure viewport intersection', (currentOperation) => this.readingTab(currentOperation, async (tab) => {
@@ -892,7 +854,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           );
     if (currentOperation.signal.aborted) {
       releaseHandles();
-      throw connectionAbort(currentOperation.signal, 'locate');
+      throw callAborted(currentOperation.signal, 'locate');
     }
     try { tab.check(); } catch (cause) {
       releaseHandles();
@@ -1105,7 +1067,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       // is taken of the replacing one, masked by the same rule, within the
       // step's own deadline.
       for (;;) {
-        this.latch.throwPending();
         const documents = watchDocuments(page);
         try {
           const masks = await secureFieldMasks(page);
@@ -1173,11 +1134,11 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     const { refs, page } = tab;
     const capture = refs.beginCapture();
     const captured = await captureObservation(page, refs, {
-      testIdAttribute: this.testIdAttribute, site: this.worker.app.site,
+      testIdAttribute: this.testIdAttribute, site: this.worker.app.site, base64Transfer: prefersBase64Transfer(this.browserName),
     }, operation, options);
     const { snapshot, generation } = captured;
     try {
-      if (operation.signal.aborted) throw connectionAbort(operation.signal, 'observe');
+      if (operation.signal.aborted) throw callAborted(operation.signal, 'observe');
       tab.check();
       refs.publish(capture, captured);
       tab.observed();

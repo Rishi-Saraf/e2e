@@ -37,14 +37,14 @@ describe('page library', () => {
   it('sends source the page can parse, for a call and a read', async () => {
     const options: ReadOptions = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'all', maxNodes: 10, idSeed: 1 } };
     const call = await sent((connection) => pageCall(connection, 'context', 'readyState'));
-    const read = await sent((connection) => pageRead(connection, 'context', options, ['#a']));
+    const read = await sent((connection) => pageRead(connection, 'context', options, ['#a'], true));
     for (const { declaration } of [call, read]) {
       // A command that left the declaration out sends undefined, which parses as source too.
       expect(typeof declaration).toBe('string');
       expect(declaration.length).toBeGreaterThan(0);
       expect(() => new Function(`return (${declaration});`)).not.toThrow();
     }
-    expect(read.args.map((arg) => arg.value)).toEqual(['read', JSON.stringify([options, ['#a']])]);
+    expect(read.args.map((arg) => arg.value)).toEqual(['read', JSON.stringify([options, ['#a'], true])]);
   });
 
   // A window answers as its browsing context only when the call returns it as it is: as JSON it is `{}`.

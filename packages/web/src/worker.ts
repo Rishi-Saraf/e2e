@@ -11,7 +11,6 @@
 import type { Browser } from 'playwright-core';
 import {
   EngineError,
-  obj,
   raceAbort,
   type EngineApp,
   type EngineDisposeOptions,
@@ -24,6 +23,7 @@ import {
   type EngineWorker,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
+import { obj } from './objects.ts';
 import { BrowserConnection, connectCdp, defaultChromiumSandbox, type BrowserLaunchOptions, type BrowserName } from './browser-connection.ts';
 import type { CdpEndpointResolver } from './cdp-recovery.ts';
 import { missingLibrariesMessage } from './host-libraries.ts';

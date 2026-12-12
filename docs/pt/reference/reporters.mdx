@@ -855,7 +855,7 @@ Toda fase de passo que o runner emite inclui `progress.identity`:
 - Use `stepId` para associar as fases de início, atividade, evento, replay e
   fim, incluindo passos aninhados.
 - `actor` nomeia a sessão em que um passo rodou quando ela não é a do próprio
-  teste: uma que o teste abriu com [`launch()`](/core#open-a-host-inside-a-test).
+  teste: uma que o teste abriu com [`context.create()`](/reference/context#create).
 - `parentStepId` é o `stepId` do [`test.step`](/reference/test#test-step)
   dentro do qual o passo roda. Um `test.step` é ele mesmo um passo do tipo
   `step`, com a api `test.step` e o título dele como rótulo.

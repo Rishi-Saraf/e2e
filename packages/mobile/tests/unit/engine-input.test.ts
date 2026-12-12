@@ -261,6 +261,38 @@ describe('deterministic actions', () => {
 
   beforeEach(autoAdvanceTimers);
 
+  it('reports mobile debug phases without device arguments, counting only actual waits and dispatches', async () => {
+    const h = harness({ transition: 120 });
+    const timings: [string, number][] = [];
+    await h.start();
+    await h.open({ onTiming: (phase, ms) => timings.push([phase, ms]) });
+    await h.handle.restart!(operation());
+    const root = await screenRootOf(h);
+    await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
+    await sleep(2_000);
+    const field = await observed(h, 'Search');
+    await h.handle.perform!(field.ref, { kind: 'fill', value: 'private-value', sensitive: true }, test());
+
+    expect(timings.filter(([phase]) => phase === 'mobile.wait.transition')).toEqual([['mobile.wait.transition', 120]]);
+    expect(timings.filter(([phase]) => phase === 'mobile.snapshot')).toHaveLength(
+      h.fake.methods().filter((method) => method === 'capture.snapshot').length,
+    );
+    expect(timings.filter(([phase]) => phase !== 'mobile.snapshot').map(([phase]) => phase))
+      .toEqual(['mobile.launch', 'mobile.wait.transition', 'mobile.swipe', 'mobile.relocate', 'mobile.input']);
+  });
+
+  it('keeps device errors intact when the timing listener throws', async () => {
+    const h = harness();
+    await h.start();
+    const listener = vi.fn(() => { throw new Error('diagnostic failure'); });
+    await h.open({ onTiming: listener });
+    await h.handle.restart!(operation());
+    const root = await screenRootOf(h);
+    h.fake.respond('interactions.scroll', () => { throw new Error('scroll failed'); });
+    await expect(h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, operation())).rejects.toThrow('scroll failed');
+    expect(listener).toHaveBeenCalledWith('mobile.swipe', expect.any(Number));
+  });
+
   it('keeps agent-origin screen swipes immediate with driver settling', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
@@ -370,6 +402,43 @@ describe('deterministic actions', () => {
 
     expect(Date.now() - firstSwipeAt).toBe(120);
     expect(h.fake.calls.filter((call) => call.method === 'interactions.scroll')).toHaveLength(2);
+  });
+
+  it('shortens only repeat swipes, counting the read and preserving the next transition', async () => {
+    const h = harness({ transition: 1_500 });
+    await openHandle(h);
+    const screen = await screenRootOf(h);
+    const swipe = { kind: 'swipe', direction: 'down' } as const;
+    const start = Date.now();
+    await h.handle.perform!(screen.ref, swipe, test());
+    expect(Date.now() - start).toBe(1_500);
+    await sleep(200);
+    await h.handle.perform!(screen.ref, { ...swipe, continuation: true }, test());
+    expect(Date.now() - start).toBe(2_000);
+    await h.handle.perform!(screen.ref, swipe, test());
+    expect(Date.now() - start).toBe(3_500);
+  });
+
+  it.each([0, 120, 500])('never extends a %i ms transition for a repeat swipe', async (transition) => {
+    const h = harness({ transition });
+    await openHandle(h);
+    const screen = await screenRootOf(h);
+    const swipe = { kind: 'swipe', direction: 'down' } as const;
+    await h.handle.perform!(screen.ref, swipe, test());
+    const start = Date.now();
+    await h.handle.perform!(screen.ref, { ...swipe, continuation: true }, test());
+    expect(Date.now() - start).toBe(transition);
+  });
+
+  it('does not dispatch a repeat swipe when the remaining deadline cannot fit the interval', async () => {
+    const h = harness({ transition: 1_500 });
+    await openHandle(h);
+    const screen = await screenRootOf(h);
+    const swipe = { kind: 'swipe', direction: 'down' } as const;
+    await h.handle.perform!(screen.ref, swipe, test());
+    await expect(h.handle.perform!(screen.ref, { ...swipe, continuation: true }, { ...test(), timeoutMs: 200 }))
+      .rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(h.fake.methods().filter((method) => method === 'interactions.scroll')).toHaveLength(1);
   });
 
   it('does not dispatch a screen swipe whose transition wait was cancelled', async () => {

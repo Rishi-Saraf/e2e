@@ -4,7 +4,7 @@
  * below must stay necessary.
  */
 
-import { launch } from '../../src/core/launch.ts';
+import { launch, type Context } from '../../src/core/index.ts';
 import { defineEngine, type EngineCall, type EngineHandle } from '../../src/engine/index.ts';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -65,25 +65,32 @@ const browserEngine = defineEngine({
   }),
 });
 
-// `launch` types a session's `context` with the members the engine adds, flat, its platform, and its metadata.
+// `launch` types the context it opens with the members the engine adds, flat, its platform, and its metadata.
 export async function launched(): Promise<void> {
-  const host = await launch(prepared);
-  const session = await host.newSession();
-  assertType<Equal<ReturnType<typeof session.context.pageName>, string>>();
-  assertType<Equal<typeof session.context.platform, 'web'>>();
+  const context = await launch(prepared);
+  assertType<Equal<typeof context, Context<typeof prepared>>>();
+  const plain: Context = context;
+  await plain.create({ storage: await plain.storage.get() });
+  // @ts-expect-error a program has no saved test session
+  await plain.create({ name: 'reviewer', session: 'signed-in' });
+  // @ts-expect-error a program runs without a target
+  void plain.target;
+  assertType<Equal<ReturnType<typeof context.pageName>, string>>();
+  assertType<Equal<typeof context.platform, 'web'>>();
   // @ts-expect-error: the engine adds no such member
-  session.context.missing();
-  // @ts-expect-error: only a deprecated alias name is on the session too
-  void session.pageName;
-  const aliased = await (await launch(browserEngine)).newSession();
-  assertType<Equal<ReturnType<typeof aliased.context.title>, string>>();
-  assertType<Equal<typeof aliased.context.metadata.browser, string>>();
-  // `browser` is a deprecated alias the engine keeps: on the session, not on `context`.
-  assertType<Equal<ReturnType<typeof aliased.browser.title>, string>>();
-  // @ts-expect-error: the alias is a top-level fixture only
-  void aliased.context.browser;
-  // @ts-expect-error: `other` is no alias name, so it is on `context` alone
-  void aliased.other;
+  context.missing();
+  const sibling = await context.create();
+  assertType<Equal<ReturnType<typeof sibling.pageName>, string>>();
+  const aliased = await launch(browserEngine);
+  assertType<Equal<ReturnType<typeof aliased.title>, string>>();
+  assertType<Equal<typeof aliased.metadata.browser, string>>();
+  // @ts-expect-error: a deprecated alias is a test fixture only, never on a launched context
+  void aliased.browser;
+  // @ts-expect-error: a launched context has no test-only name
+  void aliased.name;
+  await aliased.app.open();
+  await aliased.storage.clear();
+  await aliased.close();
 }
 
 defineEngine({

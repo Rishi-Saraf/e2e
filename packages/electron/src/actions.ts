@@ -70,7 +70,7 @@ interface Size {
 
 /** Performs a locator action on a node of the shown window. */
 export function performOnNode(context: ActionContext, window: AppWindow, backendNodeId: number, action: LocatorAction, budget: Budget): Promise<void> {
-  const step: Step = { context, devtools: context.devtools, window, backendNodeId, operation: budget.operation, deadline: budget.waits, budget };
+  const step: Step = { context, devtools: context.devtools, window, backendNodeId, operation: budget.call, deadline: budget.waits, budget };
   switch (action.kind) {
     case 'tap':
     case 'doubleTap':
@@ -155,7 +155,7 @@ export async function typeText(context: ActionContext, window: AppWindow, text: 
 export async function typeKeys(window: AppWindow, text: string, delayMs: number, budget: Budget): Promise<void> {
   let first = true;
   for (const character of text) {
-    if (!first && delayMs > 0) await sleep(delayMs, budget.operation.signal);
+    if (!first && delayMs > 0) await sleep(delayMs, budget.call.signal);
     first = false;
     await budget.send(() => window.page.keyboard.type(character));
   }
@@ -488,7 +488,7 @@ async function longPress(budget: Budget, window: AppWindow, at: ViewportPoint, d
   // The release lands before the operation's bound fires, so a press its budget cuts short is up when the step fails.
   const held = Math.min(durationMs, Math.max(0, budget.deadline.remaining() - RELEASE_MARGIN_MS));
   try {
-    await sleep(held, budget.operation.signal);
+    await sleep(held, budget.call.signal);
   } finally {
     await mouse.up('left', 1, { local: true });
   }
@@ -511,7 +511,7 @@ async function drag(budget: Budget, window: AppWindow, from: ViewportPoint, targ
     const steps = durationMs === undefined ? 2 : Math.max(2, Math.round(durationMs / FRAME_MS));
     for (let step = 1; step <= steps; step += 1) {
       await budget.send(() => mouse.move(Math.round(from.x + ((to.x - from.x) * step) / steps), Math.round(from.y + ((to.y - from.y) * step) / steps)));
-      if (durationMs !== undefined) await sleep(durationMs / steps, budget.operation.signal);
+      if (durationMs !== undefined) await sleep(durationMs / steps, budget.call.signal);
     }
     // An HTML drag drops only once the target has seen a move after the one that entered it: a release right after the
     // first move over the target ends the drag with no drop.

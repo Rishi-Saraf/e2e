@@ -22,7 +22,7 @@ export const F_CROSS = '×';
 
 /**
  * A step's call under the session it ran on when that is not the test's
- * own, `launch-1 › locator.tap`: how the terminal and the trace page list
+ * own, `reviewer › locator.tap`: how the terminal and the trace page list
  * such a step. `actor` and `call` come already escaped for the format.
  */
 export function withActor(actor: string | undefined, call: string): string {

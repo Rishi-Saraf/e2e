@@ -67,7 +67,7 @@ describe('a frame whose navigation is held', () => {
   it('leaves the observation whole and its pixels proven masked', async () => {
     const page = await pageWithHeldFrame();
 
-    const { snapshot } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', site: app.url }, operation, { pixels: true });
+    const { snapshot } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', base64Transfer: true, site: app.url }, operation, { pixels: true });
 
     // The PNG's IHDR width: the viewport at one image pixel per CSS pixel.
     expect(new DataView(snapshot.pixels!.data.buffer, snapshot.pixels!.data.byteOffset).getUint32(16)).toBe(320);

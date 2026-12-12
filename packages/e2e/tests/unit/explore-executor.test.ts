@@ -18,9 +18,6 @@ describe('the finding tool', () => {
         if (pending === 'observe') await released;
         return { revision: 3, pixels: {} } as never;
       },
-      read: async () => {
-        throw new Error('not read');
-      },
       attachScreenshot: async (_pixels, label) => {
         attached.push(label);
         if (pending === 'attachScreenshot') await released;

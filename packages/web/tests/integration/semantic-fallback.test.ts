@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/engine';
 import { web, surfaceOf } from '../../src/index.ts';
 import { decodePng } from '../helpers/png.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import { interceptDocumentReads } from '../helpers/document-reads.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 /** Every semantic ref, including nested documents. */
@@ -25,11 +26,13 @@ describe('masked fallback after a stalled semantic reader', () => {
       await handle.navigate({ url: 'about:blank' }, operation);
       const page = surfaceOf(engine)!.page();
       await page.setContent('<style>input{position:absolute;left:20px;top:20px;width:100px;height:30px;border:0;padding:0;background:red}</style><input data-testid="password" type="password" value="private-value">');
+      let stalled = false;
+      interceptDocumentReads(page, (read) => stalled ? new Promise(() => undefined) : read());
       const old = await handle.observe({}, operation);
       const [password] = await handle.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'password', exact: true } } }, operation);
       expect(password).toBeDefined();
       await page.evaluate(() => { setTimeout(() => { document.body.style.background = 'blue'; }, 1_000); });
-      const reader = vi.spyOn(page, 'evaluateHandle').mockImplementation(() => new Promise(() => undefined));
+      stalled = true;
       try {
         const started = Date.now();
         const fallback = await handle.observe({ pixels: true, pixelFallback: true }, operation);
@@ -43,7 +46,7 @@ describe('masked fallback after a stalled semantic reader', () => {
         expect(image.pixelAt(200, 100)).toEqual([0, 0, 255, 255]);
         await expect(handle.perform(password!.ref, { kind: 'tap' }, operation)).rejects.toMatchObject({ code: 'NODE_STALE' });
       } finally {
-        reader.mockRestore();
+        stalled = false;
       }
     } finally {
       await opened?.close();
@@ -64,6 +67,13 @@ describe('masked fallback after a stalled semantic reader', () => {
       await handle.navigate({ url: 'about:blank' }, operation);
       const page = surfaceOf(engine)!.page();
       await page.setContent('<button data-testid="a" onclick="document.body.dataset.clicked=\'A\'">Button A</button>');
+      let pending: Promise<void> | undefined;
+      interceptDocumentReads(page, async (read) => {
+        const captured = await read();
+        // The real reader stamped B already; only its protocol reply is delayed.
+        await pending;
+        return captured;
+      });
       await handle.observe({}, operation);
       await page.evaluate(() => {
         const button = document.createElement('button');
@@ -72,20 +82,13 @@ describe('masked fallback after a stalled semantic reader', () => {
         document.body.append(button);
       });
       let release!: () => void;
-      const reply = new Promise<void>((resolve) => { release = resolve; });
-      const original = page.evaluateHandle.bind(page);
-      const reader = vi.spyOn(page, 'evaluateHandle').mockImplementation(async (...args) => {
-        const captured = await original(...args);
-        // The real reader stamped B already; only its protocol reply is delayed.
-        await reply;
-        return captured;
-      });
+      pending = new Promise<void>((resolve) => { release = resolve; });
       try {
         const fallback = await handle.observe({ pixelFallback: true }, { ...operation, timeoutMs: 2_000 });
         expect(fallback.treeUnavailable).toBe(true);
       } finally {
-        reader.mockRestore();
         release();
+        pending = undefined;
       }
       const [located] = await handle.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'a', exact: true } } }, operation);
       await page.evaluate(() => {

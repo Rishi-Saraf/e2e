@@ -1,13 +1,14 @@
 /** Config discovery and ESM/TypeScript loading. */
 
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { ConfigurationError, InfrastructureError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { onBun } from '../internal/runtime.ts';
 import { withConfigSecretReferences } from '@e2e-dev/core/lib/secrets';
 import type { E2EConfig } from '../run-types.ts';
+import { recordConfigSource } from './config-identity.ts';
 import { explainModuleError } from './diagnose.ts';
-import { importFreshModule, nextFreshLoadSequence, registerLoader } from './esm-hooks.ts';
+import { importFreshConfigModule, importFreshModule, nextFreshLoadSequence, registerLoader } from './esm-hooks.ts';
 import { CONFIG_NAMES, JS_CONFIG_NAMES, TS_CONFIG_NAMES } from './names.ts';
 
 /** Spellings a config author might reach for that the loader does not read. */
@@ -146,8 +147,15 @@ export async function loadConfigModule(configPath: string, options: ConfigLoadOp
   // Outside the try: an unsupported Node.js is that, not a config that failed to load.
   registerLoader();
   let moduleValue: unknown;
+  let commitConfig: (() => void) | undefined;
   try {
-    moduleValue = await withConfigSecretReferences(() => loadModule(configPath, 'module', options.graph).module);
+    moduleValue = await withConfigSecretReferences(() => {
+      if (onBun) return import('./bun-loader.ts').then((loader) => loader.importFreshOnBun(configPath, options.graph));
+      const key = `module-${nextFreshLoadSequence()}-fresh`;
+      const loaded = importFreshConfigModule(configPath, key, options.graph);
+      commitConfig = loaded.commit;
+      return loaded.module;
+    });
   } catch (cause) {
     // A factory the config calls (web(), mobile()) or
     // `secrets.get()` refusing its options at evaluation is a config error
@@ -178,6 +186,12 @@ export async function loadConfigModule(configPath: string, options: ConfigLoadOp
     );
   }
   const config = defaultExport as E2EConfig;
+  commitConfig?.();
+  try {
+    recordConfigSource(config, realpathSync(configPath));
+  } catch {
+    recordConfigSource(config, path.resolve(configPath));
+  }
   for (const listener of loadedListeners) listener(config, configPath);
   return config;
 }

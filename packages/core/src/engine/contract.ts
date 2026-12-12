@@ -417,6 +417,8 @@ export type LocatorAction =
       readonly kind: 'swipe';
       readonly direction: ScrollDirection;
       readonly momentum?: Momentum;
+      /** A further viewport swipe in the same scrollUntilVisible search, after a fresh check of the target. */
+      readonly continuation?: true;
     }
   | {
       /**

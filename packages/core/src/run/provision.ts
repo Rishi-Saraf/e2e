@@ -13,7 +13,7 @@ import type { EngineDisposeOptions } from '../engine/index.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, isE2EError, translateProvisioningError } from '../internal/errors.ts';
 import { validateJsonEntries } from '../internal/json-value.ts';
-import { Deadline, NEVER_ABORTS, sleep, withScopedBudget } from '../internal/time.ts';
+import { Deadline, MAX_TIMER_MS, sleep } from '../internal/time.ts';
 import { portOf } from '../internal/urls.ts';
 import { isRetryMode, pairRecording, type RecordingKind } from '../internal/recording-modes.ts';
 import type { RecordingMode } from '../types.ts';
@@ -137,39 +137,25 @@ export class PreparedEngines {
     } catch (cause) {
       throw translateProvisioningError(cause, label);
     }
-    if (result === undefined) return undefined;
-    const { workers, dispose } = (typeof result === 'object' && result !== null ? result : {}) as { readonly workers?: unknown; readonly dispose?: unknown };
-    if (typeof dispose === 'function') {
-      this.prepared.push({ target, dispose: (options) => (dispose as PreparedTarget['dispose']).call(result, options) });
-    }
-    if (typeof result !== 'object' || result === null || (dispose !== undefined && typeof dispose !== 'function') || (workers !== undefined && !Array.isArray(workers))) {
-      throw translateProvisioningError(new EngineError('ENGINE_FAILURE', 'prepare() must return { workers?, dispose? }, workers an array', { retryable: false }), label);
-    }
+    const { dispose, workers, problem } = parsePrepareResult(result);
+    // Registered before any problem is thrown: what the hook provisioned is in `prepared`, which the run disposes.
+    if (dispose !== undefined) this.prepared.push({ target, dispose });
+    if (problem !== undefined) throw translateProvisioningError(new EngineError('ENGINE_FAILURE', problem, { retryable: false }), label);
     if (workers === undefined) return undefined;
-    if (workers.length === 0) {
-      throw translateProvisioningError(new EngineError('ENGINE_FAILURE', 'prepare() returned no worker entry: the run has nothing to start a worker with', { retryable: false }), label);
-    }
-    // An entry crosses to a worker process as JSON in `e2e run`; `launch()` holds it to the same rule, so an engine fails alike in both.
-    // The whole array, holes included, before any of it is used; what it provisioned is in `prepared`, which the run disposes.
-    try {
-      validateJsonEntries(workers, (index) => `prepare() worker entry ${index}`);
-    } catch (cause) {
-      throw translateProvisioningError(new EngineError('ENGINE_FAILURE', errorMessage(cause), { retryable: false }), label);
-    }
     const slots = Math.max(1, maxWorkers);
     if (workers.length > slots) {
       const asked = `${String(slots)} worker${slots === 1 ? '' : 's'}`;
       scope.notice(target.name, `engine ${engine.name} prepared ${String(workers.length)} worker entries for at most ${asked}; the run uses the first ${String(slots)}`);
     }
-    return (workers as readonly unknown[]).slice(0, slots);
+    return workers.slice(0, slots);
   }
 
   /**
    * Disposes what every prepared target provisioned, all at once under one
    * cleanup deadline: releases are independent, and a run should not wait
-   * one budget per target. Each is bounded like engine disposal: it is never
-   * cancelled by an interrupt, and one that ignores its signal is abandoned
-   * at the deadline with `CLEANUP_TIMEOUT`.
+   * one budget per target. Each is never cancelled by an interrupt; its
+   * signal aborts at the deadline, and one that ignores it is abandoned with
+   * `CLEANUP_TIMEOUT` shortly after.
    */
   async dispose(scope: PreparedDisposeScope): Promise<void> {
     const deadline = new Deadline(scope.timeoutMs);
@@ -178,18 +164,78 @@ export class PreparedEngines {
         const label = `releasing what engine ${target.engine.name} prepared for target "${target.name}"`;
         try {
           const timeoutMs = deadline.remaining();
-          await withScopedBudget(
-            timeoutMs,
-            NEVER_ABORTS,
-            () => new InfrastructureError('CLEANUP_TIMEOUT', `${label} timed out`),
-            (signal) => dispose({ signal, timeoutMs }),
-          );
+          await disposeWithin(timeoutMs, label, (signal) => dispose({ signal, timeoutMs }));
         } catch (cause) {
           scope.onFailure(translateProvisioningError(cause, ` while ${label}`));
         }
       }),
     );
   }
+}
+
+/** How long a `dispose` whose signal aborted at the deadline gets to settle with its own failure. */
+const DISPOSE_GRACE_MS = 100;
+
+/**
+ * Runs `run` with a signal that aborts after `timeoutMs`, or as soon as
+ * `run` rejects so work it started beside the failure stops. A `run` that
+ * settles on the abort reports its own failure (the leases still pending,
+ * say); one that ignores it is abandoned with `CLEANUP_TIMEOUT` once
+ * `DISPOSE_GRACE_MS` more have passed.
+ */
+async function disposeWithin(timeoutMs: number, label: string, run: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const budget = new AbortController();
+  // A `then`, so a `run` that throws before its first await is a rejection like any other.
+  const running = Promise.resolve().then(() => run(budget.signal));
+  running.catch(() => budget.abort());
+  if (timeoutMs === Number.POSITIVE_INFINITY) return running;
+  const timedOut = (): InfrastructureError => new InfrastructureError('CLEANUP_TIMEOUT', `${label} timed out`);
+  let timer: NodeJS.Timeout | undefined;
+  const abandoned = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // The reason a cooperative `run` rethrows (`signal.throwIfAborted()`), so it reports the timeout too.
+      budget.abort(timedOut());
+      timer = setTimeout(() => reject(timedOut()), DISPOSE_GRACE_MS);
+    }, Math.min(timeoutMs, MAX_TIMER_MS));
+  });
+  try {
+    await Promise.race([running, abandoned]);
+  } finally {
+    clearTimeout(timer);
+    // Abandoned when the grace ran out: its late failure is nobody's to report.
+    running.catch(() => undefined);
+  }
+}
+
+/** What one `prepare` returned, read field by field: its `dispose` bound to it, its worker entries, or what is wrong with them. */
+interface ParsedPrepareResult {
+  readonly dispose?: PreparedTarget['dispose'];
+  readonly workers?: readonly unknown[];
+  readonly problem?: string;
+}
+
+/**
+ * Reads `{ workers?, dispose? }` off what an engine's `prepare` returned.
+ * A `dispose` is kept whatever else is wrong, so what the hook provisioned
+ * is still released. Every worker entry, holes included, must be JSON: it
+ * crosses to a worker process in `e2e run`, and `launch()` holds it to the
+ * same rule, so an engine fails alike in both.
+ */
+function parsePrepareResult(result: unknown): ParsedPrepareResult {
+  if (result === undefined) return {};
+  const shape = 'prepare() must return { workers?, dispose? }, workers an array';
+  if (typeof result !== 'object' || result === null) return { problem: shape };
+  const { workers, dispose: hook } = result as { readonly workers?: unknown; readonly dispose?: unknown };
+  const kept = typeof hook === 'function' ? { dispose: (options: EngineDisposeOptions) => (hook as PreparedTarget['dispose']).call(result, options) } : {};
+  if ((hook !== undefined && typeof hook !== 'function') || (workers !== undefined && !Array.isArray(workers))) return { ...kept, problem: shape };
+  if (workers === undefined) return kept;
+  if (workers.length === 0) return { ...kept, problem: 'prepare() returned no worker entry: the run has nothing to start a worker with' };
+  try {
+    validateJsonEntries(workers, (index) => `prepare() worker entry ${index}`);
+  } catch (cause) {
+    return { ...kept, problem: errorMessage(cause) };
+  }
+  return { ...kept, workers };
 }
 
 /** The hooks the app commands report through; a run narrates each as a setup step. */

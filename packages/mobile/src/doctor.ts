@@ -6,7 +6,8 @@
 
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { obj, type EngineDoctorCheck } from '@e2e-dev/core/engine';
+import type { EngineDoctorCheck } from '@e2e-dev/core/engine';
+import { obj } from './objects.ts';
 import type { MobileApp } from './app.ts';
 import { runCommand } from './errors.ts';
 import type { AgentDeviceClient, ClientFactory, MobileOptions } from './options.ts';

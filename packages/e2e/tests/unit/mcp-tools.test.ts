@@ -121,11 +121,11 @@ describe('invokeTool', () => {
 
   it("refuses an argument the session catalog's observe and locate do not declare", async () => {
     const { context, dispatched } = fakeExecutorContext();
-    const resolveNow = vi.fn(async () => []);
+    const readAllNow = vi.fn(async () => []);
     const { tools } = createSessionCatalog({
       context,
       screen: new ScreenPresenter(),
-      locator: { resolveNow } as never,
+      locator: { readAllNow } as never,
       session: {} as never,
       tools: {},
       redaction: { redact: (text) => text, redactCut: (text) => text },
@@ -143,7 +143,7 @@ describe('invokeTool', () => {
       message: 'call locate: Unrecognized key: "selector"; tools {tool: "locate"} shows its arguments',
     });
     expect(dispatched).toEqual([]);
-    expect(resolveNow).not.toHaveBeenCalled();
+    expect(readAllNow).not.toHaveBeenCalled();
   });
 
   it('resolves only own catalog names, and serves a project tool named like an inherited member', () => {

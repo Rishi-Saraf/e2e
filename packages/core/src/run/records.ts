@@ -122,7 +122,7 @@ export interface ArtifactRecord {
    * is the step's offset into it.
    */
   startedAt?: string;
-  /** The session that produced the artifact when it is not the test's own: one the test opened with `launch()`. */
+  /** The context that produced the artifact when it is not the test's own: one the test made with `context.create()`. */
   actor?: string;
   /**
    * Mirrors report-1: how much of the file the runner masked. A screenshot is

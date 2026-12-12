@@ -259,7 +259,7 @@ export interface ReportStep {
   kind: StepRecord['kind'];
   api: string;
   label: string;
-  /** The session the step ran on when it is not the test's own: one the test opened with `launch()`. */
+  /** The context the step ran on when it is not the test's own: one the test made with `context.create()`. */
   actor?: string | undefined;
   /** The index of the `test.step` the step ran inside; absent for a step outside one. */
   parent?: number | undefined;

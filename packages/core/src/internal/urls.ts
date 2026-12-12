@@ -383,14 +383,21 @@ function serializeForComparison(url: string): string {
 }
 
 
-/** The schemes a device link may not take: the ones that read local content or inline a document, and the browser wrappers that carry one inside. */
-const REFUSED_LINK_SCHEMES: ReadonlySet<string> = new Set(['file:', 'data:', 'javascript:', 'view-source:', 'blob:', 'filesystem:']);
+/** The longest URL the report admits for a hosted video, as for a failure's `url`. */
+const MAX_VIDEO_URL_CHARS = 2048;
 
 /**
- * Whether a link's scheme (`URL.protocol`, with its colon) is one no app
- * link may take. A device link is any app's custom scheme, so links are
- * checked against this list rather than the http(s) rule navigation follows.
+ * The parsed form of an `http(s)` URL with a host, at most 2048 characters,
+ * the one shape the report admits for a video a hosted service keeps;
+ * undefined for anything else.
  */
-export function isRefusedLinkScheme(protocol: string): boolean {
-  return REFUSED_LINK_SCHEMES.has(protocol.toLowerCase());
+export function hostedVideoUrl(url: unknown): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  try {
+    const parsed = new URL(url);
+    const hosted = (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.host !== '';
+    return hosted && parsed.href.length <= MAX_VIDEO_URL_CHARS ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
 }

@@ -174,7 +174,7 @@ export async function driverCall<T>(
   const cancel = (): void => {
     if (inputId !== undefined) driver.cancelInput(inputId);
   };
-  const { signal } = budget.operation;
+  const { signal } = budget.call;
   signal.addEventListener('abort', cancel, { once: true });
   let outcome: Envelope<T>;
   try {

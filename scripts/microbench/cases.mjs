@@ -199,6 +199,32 @@ export const CASES = [
     },
   },
   {
+    name: 'mobile/row-queries',
+    description: 'Resolve echoed labels, scoped text and a descendant filter over 400 mobile rows',
+    warmup: 10,
+    iterations: 15,
+    async load(root) {
+      const { projectSnapshot } = await load(root, 'packages/mobile/dist/nodes.js');
+      const { resolveExpression } = await load(root, 'packages/mobile/dist/locate.js');
+      const rows = Array.from({ length: 400 }, (_, i) => [
+        { index: 2 * i, type: 'Cell', label: 'Details' },
+        { index: 2 * i + 1, parentIndex: 2 * i, type: 'StaticText', label: 'Details' },
+      ]);
+      let id = 0;
+      const { index } = projectSnapshot(rows.flat(), { mintId: () => String(++id) });
+      const cells = { kind: 'query', query: { kind: 'role', value: text('listitem') } };
+      const expressions = [
+        { kind: 'query', query: { kind: 'label', value: text('Details') } },
+        { kind: 'query', query: { kind: 'role', value: text('text') }, scope: cells },
+        { kind: 'filter', source: cells, hasText: text('Sold out') },
+      ];
+      return {
+        run: () => expressions.map((expression) => resolveExpression(expression, index, 'ios').length),
+        check: (counts) => assert.deepEqual(counts, [400, 400, 0]),
+      };
+    },
+  },
+  {
     name: 'mobile/project-snapshot',
     description: 'projectSnapshot of every captured Android and iOS screen of the mobile benchmark',
     warmup: 4,

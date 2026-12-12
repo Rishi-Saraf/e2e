@@ -23,7 +23,7 @@ tanpa runner tes: tidak ada file konfigurasi, laporan, atau `expect`.
 | Menulis tes dan menjalankannya secara lokal maupun di CI, dengan laporan | `e2e`. Lihat [panduan cepat](/quickstart). |
 | Memberi coding agent sesi langsung di aplikasi Anda | [MCP server](/coding-agents#let-the-agent-use-the-app) |
 | Mengendalikan aplikasi dari program sendiri: skrip, scraper, bot, atau penyiapan data tes | `@e2e-dev/core` |
-| Membuka browser atau perangkat kedua di dalam tes | `@e2e-dev/core`. Lihat [Membuka host di dalam tes](#open-a-host-inside-a-test). |
+| Membuka browser atau perangkat kedua di dalam tes | [`context.create()`](/reference/context#create) |
 
 ## Instalasi
 
@@ -365,57 +365,6 @@ dikonfirmasi, sedangkan kegagalan pada kode locator Anda sendiri (seperti
 | `mode` | `read-write` | Atur ke `read-only` agar dapat memutar ulang tanpa menulis. |
 | `strict` | `false` | Gagal saat rekaman sudah usang alih-alih beralih ke model. |
 | `store` | - | [`CacheStore`](/cache) khusus sebagai pengganti file lokal. |
-
-## Buka host di dalam tes
-
-Tes dapat membuka sesi kedua untuk pengguna atau perangkat lain. Pada contoh
-browser ini, [tes penyiapan](/authentication) menyimpan sesi masuk pengirim
-sebagai `sender`. Penerima masuk pada host terpisah yang menunjuk ke aplikasi
-yang sama. Gunakan akun tes dan percakapan yang dikhususkan untuk tes.
-
-```ts title="tests/chat.e2e.ts"
-import { randomUUID } from 'node:crypto';
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
-import { launch } from '@e2e-dev/core';
-import { web } from '@e2e-dev/web/engine';
-
-test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
-  const message = `Hello ${randomUUID()}`;
-  await using host = await launch(web(), {
-    app: { url: app.baseUrl },
-    secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
-  });
-  const recipient = await host.newSession();
-  await recipient.app.open('/login');
-  await recipient.screen.getByLabel('Email').fill('recipient@example.test');
-  await recipient.screen.getByLabel('Password').fill(host.secret('RECIPIENT_PASSWORD'));
-  await recipient.screen.getByRole('button', 'Sign in').tap();
-  await recipient.screen.getByRole('heading', 'Chat').waitFor();
-  await app.open('/chat');
-
-  await screen.getByLabel('Message').fill(message);
-  await screen.getByRole('button', 'Send').tap();
-
-  await expect(recipient.screen.getByText(message, { exact: true })).toBeVisible();
-});
-```
-
-Jika Anda sudah menyimpan sesi masuk penerima dengan `saveState()` pada sesi
-core, pulihkan menggunakan [`newSession({ state })`](/reference/core#newsession)
-pada host dengan aplikasi, engine, dan platform yang sama. Sesi bernama milik
-runner dari `session.save()` dipulihkan melalui opsi `session` pada runner.
-
-Laporan tes juga mencakup sesi tersebut:
-
-| Di laporan | Perilaku |
-| --- | --- |
-| Langkah | Setiap langkah sesi, di bawah `launch-1`, `launch-2`, mengikuti urutan sesi dibuka oleh tes. |
-| Penggunaan model | Dihitung bersama penggunaan model oleh tes. |
-| Video | Disimpan di samping video tes jika tes merekam video, sebagai `video/launch-1.webm`. Sesi harus dibuka di dalam tes; `app.startRecording()` pada sesi tersebut gagal jika sesi sedang merekam. |
-| Secret | Host menyamarkan secret dari konfigurasi, dan laporan menyamarkan secret host sampai tes berakhir. |
-| Host atau sesi yang dibuka tes | Ditutup saat tes berakhir jika masih terbuka. Host atau sesi yang dibuka oleh fixture worker atau hook `beforeAll` dibiarkan terbuka dan tidak merekam video. |
-| Panggilan yang masih berjalan | Jika langkah, `launch`, atau `newSession` masih berjalan saat tes berakhir, tes gagal dengan `STEP_NOT_AWAITED`: sesi suatu langkah ditutup dan proses pembukaan dibatalkan. Panggilan yang gagal tetapi error-nya ditangkap oleh tes tidak membuat tes gagal. |
 
 ## Selanjutnya
 

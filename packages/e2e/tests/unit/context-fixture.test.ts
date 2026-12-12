@@ -1,7 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { FIRST_SCREEN, type EngineExtension, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
-import type { Locator, WindowContext, WindowScreen } from '@e2e-dev/core/lib/types';
+import type { Locator, TestWindowContext as WindowContext, WindowScreen } from '@e2e-dev/core/lib/types';
 import { locatorInternals } from '@e2e-dev/core/lib/locator/screen';
 import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
 import { parseScreenshotCall } from '../../src/expect/screenshot-call.ts';
@@ -47,6 +47,7 @@ describe('the context fixture', () => {
   it('is named default, on the target, holding the same app and screen as the fixtures', async () => {
     const { fixtures, context } = await windowed();
     expect(context.name).toBe('default');
+    expect('storage' in context).toBe(false);
     expect(context.target).toBe(ATTEMPT_TARGET);
     expect(context.app).toBe(fixtures.app);
     expect(context.screen).toBe(fixtures.screen);

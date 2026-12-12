@@ -18,6 +18,8 @@ import { checkInputWindow, holdInput } from './input-window.ts';
 import { activeUnder, nextFrame, nodeOp, type NodeOps } from './in-page/node-ops.ts';
 import {
   CLOSED_SHADOW_ROOTS_KEY,
+  decodeJsonTransfer,
+  encodeJsonTransfer,
   placeMasks,
   READER_INIT_SCRIPTS,
   readSemanticsFunction,
@@ -44,8 +46,8 @@ export async function installPreloadScripts(connection: BidiConnection, userCont
 
 /** The library's entries, by name, with the arguments each takes and what it answers. */
 export interface PageLibrary {
-  /** Reads the document; with `selectors`, also the ids of the elements each one matches. */
-  read(options: ReadOptions, selectors: readonly string[]): ReadAnswer;
+  /** Reads the document; with `selectors`, also the ids of the elements each one matches; `base64` as `encodeJsonTransfer` takes it. */
+  read(options: ReadOptions, selectors: readonly string[], base64: boolean): ReadAnswer;
   /** Runs one node operation on the element a read stamped with `id`. */
   op<K extends keyof NodeOps>(id: string, name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]>;
   /** Runs one node operation on the focused element, through open and recorded shadow roots; null when nothing holds focus. */
@@ -112,6 +114,7 @@ export interface ReadAnswer {
 /** The library as one expression. */
 const LIBRARY = `(() => {
   const readSemantics = ${readSemanticsFunction.toString()};
+  const encodeJsonTransfer = ${encodeJsonTransfer.toString()};
   const nodeOp = ${nodeOp.toString()};
   const activeUnder = ${activeUnder.toString()};
   const placeMasks = ${placeMasks.toString()};
@@ -168,7 +171,7 @@ const LIBRARY = `(() => {
   };
   const REF_KEY = Symbol.for('e2e.observation.ref');
   return {
-    read(options, selectors) {
+    read(options, selectors, base64) {
       // No prototype: __proto__ is a selector too, and an entry like any other.
       const matched = Object.create(null);
       const invalid = Object.create(null);
@@ -196,7 +199,9 @@ const LIBRARY = `(() => {
         selected,
         invalid,
       };
-      return [JSON.stringify(meta), ...read.frames];
+      const sent = encodeJsonTransfer(meta, base64);
+      // The engine takes no structured read here: a page that replaced the serializer answers through its own.
+      return [typeof sent === 'string' ? sent : JSON.stringify(meta), ...read.frames];
     },
     op(id, name, args) {
       return nodeOp(element(id), name, args);
@@ -391,13 +396,13 @@ export async function focusedFrame(connection: BidiConnection, context: string):
 }
 
 /** Reads one document of a browsing context. */
-export async function pageRead(connection: BidiConnection, context: string, options: ReadOptions, selectors: readonly string[]): Promise<ReadAnswer> {
-  const result = await callFunction(connection, context, 'read', [options, selectors]);
+export async function pageRead(connection: BidiConnection, context: string, options: ReadOptions, selectors: readonly string[], base64: boolean): Promise<ReadAnswer> {
+  const result = await callFunction(connection, context, 'read', [options, selectors, base64]);
   const items = result.type === 'array' && Array.isArray(result.value) ? (result.value as RemoteValue[]) : [];
   const first = items[0];
   if (first?.type !== 'string' || typeof first.value !== 'string') throw new PageCallError('the page answered the read with no data');
-  // oxlint-disable-next-line e2e/no-unchecked-json -- the reader's own JSON answer; the ids and nodes alignment is checked by the caller
-  const meta = JSON.parse(first.value) as Omit<ReadAnswer, 'frames'>;
+  // The reader's own answer; the ids and nodes alignment is checked by the caller.
+  const meta = decodeJsonTransfer<Omit<ReadAnswer, 'frames'>>(first.value);
   const frames = items.slice(1).map((item) => {
     const value = item.value as { context?: unknown } | undefined;
     return item.type === 'window' && typeof value?.context === 'string' ? value.context : null;

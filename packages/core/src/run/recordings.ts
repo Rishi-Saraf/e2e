@@ -10,8 +10,8 @@
 
 import { mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { hostedVideoUrl } from '../engine/recording.ts';
-import { EngineError, type EngineCall, type SessionVideoSegment, type TargetSession } from '../engine/surface.ts';
+import { hostedVideoUrl } from '../internal/urls.ts';
+import { diagnosticCall, EngineError, type EngineCall, type SessionVideoSegment, type TargetSession } from '../engine/surface.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
@@ -41,11 +41,12 @@ class SessionRecordings {
   /**
    * Starts the attempt's video. The recorder counts as held from the call
    * on, even when the start fails: the engine may still be recording, and
-   * the attempt's close stops it either way.
+   * the attempt's close stops it either way. The harness's own call, not a
+   * step, so a failure the engine reported on open stays for the first step.
    */
   async startAttemptVideo(operation: EngineCall): Promise<void> {
     this.holder = 'attempt';
-    await this.session.artifacts.startVideo!(operation);
+    await this.session.artifacts.startVideo!(diagnosticCall(operation));
   }
 
   /** Stops the attempt's video and returns its segments; with `discard`, a recording handed over as data is never written. */

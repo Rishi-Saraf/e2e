@@ -203,6 +203,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       cleanupTimeout: options.config.cleanupTimeout,
       runErrors: this.runErrors,
       redactTitle: staticSecretLedger(options.config.allSecrets).redact,
+      activeConfig: options.config,
       debug: this.debug,
     });
     this.storedRecordings = storedRecordingsFor(options.config.cache);
@@ -591,7 +592,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       identity: { runId: this.options.runId, testId: pair.test.id, attemptId: shared?.attemptId ?? attemptId },
     });
 
-    /** The sessions the test opens beside its own with `launch()`. */
+    /** The contexts the test makes beside its own with `context.create()`. */
     const guests = new AttemptGuestSessions(steps, artifacts.sink, { keep: video?.keep, videoPrefix: shared === undefined ? '' : `${attemptId}-`, cleanupTimeout: this.config.cleanupTimeout });
 
     const record: AttemptRecord = {
@@ -842,7 +843,6 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       publishAttempt(
         {
           attemptId,
-          guests: guests.offer,
           step: attemptStep(steps, budget),
           testKind: pair.test.kind,
           assertionTimeout: this.config.assertionTimeout,

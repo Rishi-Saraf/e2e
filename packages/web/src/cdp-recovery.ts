@@ -1,9 +1,9 @@
 /** Validates a persistent CDP binding without publishing or retaining it. */
 import type { Browser, BrowserContext, Page } from 'playwright-core';
-import { EngineError } from '@e2e-dev/core/engine';
+import { callAborted, EngineError } from '@e2e-dev/core/engine';
 import { connectCdp, type CdpTarget } from './browser-connection.ts';
 import { registerCdpSelectors, requireCdpShadowTracking } from './cdp-selectors.ts';
-import { connectionAbort, type ConnectionBudget } from './operation-budget.ts';
+import type { ConnectionBudget } from './operation-budget.ts';
 
 export type CdpEndpointResolver = (signal: AbortSignal) => string | CdpTarget | Promise<string | CdpTarget>;
 
@@ -49,7 +49,7 @@ export async function attachPersistent(
 ): Promise<SessionBinding & { readonly identity: PersistentIdentity }> {
   const { signal } = budget;
   const deadline = Date.now() + budget.timeoutMs;
-  const check = () => { if (signal.aborted) throw connectionAbort(signal, 'CDP connection'); };
+  const check = () => { if (signal.aborted) throw callAborted(signal, 'CDP connection'); };
   check();
   const resolved = await resolve(signal);
   const connection = typeof resolved === 'string' ? { endpoint: resolved } : resolved;

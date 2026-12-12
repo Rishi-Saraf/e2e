@@ -4,7 +4,7 @@
  * hands the engine's code an `EngineCall` bounded by it.
  */
 import type { EngineCall, EngineStepBudget, EngineStepFactory, EngineStepOptions } from '../engine/index.ts';
-import { engineCall } from '../engine/session.ts';
+import { engineCall } from '../engine/timing.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { stepTimeout, withAbort, withTimeout } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';

@@ -62,11 +62,13 @@ describe('readState', () => {
 
   it('refuses another format or version', () => {
     expect(() => readState(stored({ format: 'e2e-web-storage', version: 1, data: valid }))).toThrow(/unsupported state format e2e-web-storage@1/);
-    expect(() => readState(stored({ format: 'e2e-bidi-storage', version: 2, data: valid }))).toThrow(/INVALID_STATE|unsupported/);
+    expect(() => readState(stored({ format: 'e2e-bidi-storage', version: 2, data: valid }))).toThrow(expect.objectContaining({ code: 'SESSION_INVALID' }));
   });
 
   it.each([
     ['no cookies list', { origins: [] }],
+    ['a cookie that is null', { cookies: [null], origins: [] }],
+    ['an origin that is null', { cookies: [], origins: [null] }],
     ['a cookie with no value', { cookies: [{ name: 'a', domain: 'x' }], origins: [] }],
     ['an opaque origin', { cookies: [], origins: [{ origin: 'file:///etc', localStorage: [] }] }],
     ['a storage entry that is not a pair of strings', { cookies: [], origins: [{ origin: 'http://a', localStorage: [['k', 1]] }] }],
@@ -80,6 +82,6 @@ describe('readState', () => {
       throw new Error('readState accepted it');
     })();
     expect(error.message).not.toContain('secret-session');
-    expect(error).toMatchObject({ code: 'INVALID_STATE' });
+    expect(error).toMatchObject({ code: 'SESSION_INVALID' });
   });
 });

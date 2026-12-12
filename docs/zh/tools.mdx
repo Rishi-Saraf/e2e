@@ -78,7 +78,7 @@ await agent.act('seed the cart with SKU {sku}, then check out', {
 | 注解 | 含义 |
 | --- | --- |
 | `mutates: true` | 更改状态。调用会在执行前占用步骤操作预算中的一个名额，无论成功与否，并与其他操作按顺序运行。[回放缓存](/cache)无法回放它，因此智能体会实时执行步骤的这一部分。 |
-| `mutates: false` | 只读。运行时不占用操作名额，可以观察屏幕或读取节点属性。 |
+| `mutates: false` | 只读。运行时不占用操作名额，可以观察屏幕。 |
 | `platforms: ['ios', 'android']` | 仅在这些平台上提供工具。省略后会在所有测试目标上提供工具。 |
 
 ## 在工具中使用服务
@@ -176,34 +176,6 @@ const captureEvidence = defineTool(
 - `observe()` 返回脱敏后的文本快照。`tree: true` 添加节点树，`pixels: true` 添加经过遮罩处理的截图，遵循内置智能体的规则。
 - 在 `mutates: true` 的工具中，`observe()` 会失败并报 `POLICY_DENIED`。请在单独的只读工具中观察。
 - `attachScreenshot(pixels, label)` 将图像添加到步骤的产物中，并返回其产物 ID。重复使用同一标签会生成带编号的文件（`evidence-2.png`）。
-
-## 读取节点的计算样式
-
-在只读工具中，使用 `context.read` 测量网页端引擎中已列出节点的渲染样式：
-
-```ts
-const context = getToolContext(executionOptions);
-await context.observe();
-const result = await context.read({ id: nodeId }, {
-  style: ['color', 'font-weight', 'visibility', 'opacity'],
-});
-return result.style;
-```
-
-传入最新观察结果中的节点 ID。结果只包含请求的属性，机密值会像节点树中一样脱敏。属性值采用浏览器的计算 CSS 格式，例如红色为 `rgb(255, 0, 0)`。
-
-请求[计算样式允许列表](/reference/engine#rendered-node-properties)中的属性。自定义属性、生成内容、选择器和页面代码都会被拒绝。
-
-读取使用步骤的截止时间，与观察和操作按顺序执行，不占用操作名额。它们测量原始元素的当前值，不会刷新观察结果，也不会等待值发生变化。计算后的 `visibility` 和 `opacity` 描述的是元素的 CSS，而非它是否被其他元素遮挡，或是否因祖先元素而不可见。
-
-| 错误 | 触发条件 |
-| --- | --- |
-| `POLICY_DENIED` | `mutates: true` 的工具调用 `read`，或引擎没有 `readStyle` 方法，例如移动端引擎。 |
-| `INVALID_ARGUMENT` | 选项或属性名无效。 |
-| `LOCATOR_NOT_FOUND` | 没有语义观察结果、最新观察结果未列出该 ID，或元素已脱离页面。读取前请重新观察。 |
-| `STEP_TIMEOUT` | 读取耗尽步骤的剩余时间，包括在截止时间发生的引擎超时。捕获读取错误也不能让步骤通过。 |
-
-在测试上使用 `platforms`，跳过不支持样式读取的测试目标。
 
 ## 设备工具包
 

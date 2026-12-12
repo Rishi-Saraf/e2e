@@ -29,7 +29,7 @@ import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
 import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
 import { SAMPLE_PREFIX } from '@e2e-dev/core/lib/agent/sample-files';
 import type { ScreenOutput } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, NodeRef, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
+import type { LocatorExpression, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
 import { codedMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { filterExpression, indexExpression } from '@e2e-dev/core/lib/locator/expression';
@@ -85,10 +85,8 @@ interface Located {
 export interface TestLineOptions {
   /** Builds a query's expression and `screen.*` code, as `locate` does (`locateQuery`). */
   readonly query: (query: LineQuery) => Located;
-  /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.resolveNow`). */
-  readonly resolve: (expression: LocatorExpression) => Promise<readonly NodeRef[]>;
-  /** One node a resolve returned. */
-  readonly read: (ref: NodeRef) => Promise<SemanticNode>;
+  /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.readAllNow`). */
+  readonly resolve: (expression: LocatorExpression) => Promise<readonly SemanticNode[]>;
   /** The attempt's secret ledger, for what a read node says before it goes into a line. */
   readonly redact: (text: string) => string;
   /**
@@ -661,10 +659,9 @@ export class SessionTestLines {
    * certain.
    */
   private async probe(expression: LocatorExpression, listed: Listed, within: ExecutorNode): Promise<Probe> {
-    const refs = await this.options.resolve(expression);
-    const matches: SemanticNode[] = [];
-    for (const ref of refs.slice(0, MAX_READ_MATCHES)) matches.push(await this.options.read(ref));
-    const count = refs.length;
+    const nodes = await this.options.resolve(expression);
+    const matches = nodes.slice(0, MAX_READ_MATCHES);
+    const count = nodes.length;
     const target = listed.node;
     if (matches.length === count) {
       const self = identityOf(target);

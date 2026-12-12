@@ -139,15 +139,20 @@ export async function explore(options: ExploreOptions = {}): Promise<ExploreOutc
   if (options.quiet !== true) options.processOutput?.leaveStdout();
   // The config's secrets are known to the process before what its top-level
   // code printed is released, as `run` loads its config.
-  const loadConfig = async (): Promise<{ raw: E2EConfig; projectRoot: string; resolved: ResolvedConfig }> => {
-    const { raw, projectRoot } = await loadRawConfig(options, cwd);
-    const resolved = resolveConfig(raw, { projectRoot, env, cli: options.agent === undefined ? {} : { agents: [options.agent] } });
+  const loadConfig = async (): Promise<{ raw: E2EConfig; projectRoot: string; configPath: string | undefined; resolved: ResolvedConfig }> => {
+    const { raw, projectRoot, configPath } = await loadRawConfig(options, cwd);
+    const resolved = resolveConfig(raw, {
+      projectRoot,
+      ...(configPath === undefined ? {} : { configPath }),
+      env,
+      cli: options.agent === undefined ? {} : { agents: [options.agent] },
+    });
     registerStaticSecrets(resolved.allSecrets);
     // The json reporter's document is alone on stdout, in an embedded run too.
     if (resolved.reporters.some((reporter) => builtinId(reporter) === 'json')) options.processOutput?.leaveStdout();
-    return { raw, projectRoot, resolved };
+    return { raw, projectRoot, configPath, resolved };
   };
-  const { raw, projectRoot, resolved } = await (options.processOutput === undefined
+  const { raw, projectRoot, configPath, resolved } = await (options.processOutput === undefined
     ? loadConfig()
     : options.processOutput.withholdDuring(loadConfig));
   const target = pickTarget(resolved.targets, options.target, notice);
@@ -168,6 +173,7 @@ export async function explore(options: ExploreOptions = {}): Promise<ExploreOutc
   const { maxDuration: _maxDuration, ...runConfig } = raw;
   const outcome = await run({
     cwd: projectRoot,
+    configPath,
     rawConfig: runConfig,
     agent: options.agent,
     env,
@@ -201,11 +207,11 @@ export async function explore(options: ExploreOptions = {}): Promise<ExploreOutc
   return { ...outcome, explore: state.snapshot() };
 }
 
-async function loadRawConfig(options: ExploreOptions, cwd: string): Promise<{ raw: E2EConfig; projectRoot: string }> {
-  if (options.rawConfig !== undefined) return { raw: options.rawConfig, projectRoot: cwd };
+async function loadRawConfig(options: ExploreOptions, cwd: string): Promise<{ raw: E2EConfig; projectRoot: string; configPath: string | undefined }> {
+  if (options.rawConfig !== undefined) return { raw: options.rawConfig, projectRoot: cwd, configPath: undefined };
   const discovered = discoverConfig(cwd, options.configPath);
   if (discovered.configPath === undefined) throw missingConfigError(cwd);
-  return { raw: await loadConfigModule(discovered.configPath), projectRoot: discovered.projectRoot };
+  return { raw: await loadConfigModule(discovered.configPath), projectRoot: discovered.projectRoot, configPath: discovered.configPath };
 }
 
 /**

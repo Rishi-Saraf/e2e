@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { FIRST_SCREEN } from '@e2e-dev/core/lib/engine/index';
 import { credentials, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
-import type { Keyboard, Locator, WindowContext } from '@e2e-dev/core/lib/types';
+import type { Keyboard, Locator, TestWindowContext as WindowContext } from '@e2e-dev/core/lib/types';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { createFakeEngine, FAKE_APP, type FakeEngineBehavior, type RecordedOperation } from '../helpers/fake-engine.ts';
 import { installFakeModel, judgment } from '../helpers/fake-model.ts';

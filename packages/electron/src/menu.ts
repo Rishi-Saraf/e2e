@@ -93,7 +93,7 @@ export async function pressMenuPath(driver: DesktopDriver, budget: Budget, pid: 
   let reason = 'the menu bar was not read in time';
   await pollCondition({
     deadline: budget.waits,
-    signal: budget.operation.signal,
+    signal: budget.call.signal,
     negated: false,
     evaluate: async () => {
       let match: MenuMatch;

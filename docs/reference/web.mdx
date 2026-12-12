@@ -1725,7 +1725,10 @@ until the service ends them.
 
 <Accordion title="Worker scope: when leases start and end">
 - All worker slots lease their browsers in parallel at startup; if any slot
-  fails, the run aborts before tests begin and releases the rest.
+  fails, the run aborts before tests begin and releases the rest. That
+  release gets 30 seconds, and the error names each lease it could not
+  release. (Available from `@e2e-dev/web` 0.18.0; earlier releases left
+  release failures out of the error.)
 - Leases are released after the last worker exits (within `cleanupTimeout`),
   even on failures or Ctrl-C.
 - If a worker's browser drops mid-run, the worker leases a replacement on
@@ -1757,18 +1760,50 @@ calls `record` instead of starting the engine's screencast, once the page
 is open. The recording covers the whole browser window, tabs and address
 bar included.
 
-`record` returns a `ProviderRecording` from `e2e/engine`. When the attempt
-collects its video, its `stop` does one of two things:
+`record` returns a `ProviderRecording`. When the attempt collects its video,
+its `stop` does one of two things:
 
 - Writes a file into the directory it gets and returns `{ file }`. e2e keeps
   it as `video/<file>` beside the attempt's other artifacts.
 - Returns `{ url, mediaType }` for a recording the service keeps. The
   report links to it.
 
+```ts
+export interface ProviderRecordContext {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly attemptId: string;
+  /** The run's environment, the same the provider's `acquire` saw. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** Aborts when the attempt is cancelled or its launch budget is spent. */
+  readonly signal: AbortSignal;
+}
+
+export interface ProviderRecording {
+  /** When the recording started, as an ISO timestamp. */
+  readonly startedAt: string;
+  stop(context: ProviderRecordingStopContext): Promise<ProviderRecordingResult>;
+}
+
+export interface ProviderRecordingStopContext {
+  /** Absolute directory, already created, that a recording written as a file goes into. */
+  readonly dir: string;
+  /** Aborts when the cleanup budget is spent. */
+  readonly signal: AbortSignal;
+}
+
+export type ProviderRecordingResult =
+  | { readonly file: string }
+  | { readonly url: string; readonly mediaType: string };
+```
+
+Import these types from `@e2e-dev/web`. Available from `@e2e-dev/web` 0.18.0;
+earlier releases exported them from `e2e/engine`.
+
 <Accordion title="Example record method">
 
 ```ts title="browser-provider.ts"
-import type { ProviderRecording } from 'e2e/engine';
+import type { ProviderRecording } from '@e2e-dev/web';
 
 // In hostedBrowsers(), beside acquire and release.
 async record(lease, context): Promise<ProviderRecording> {
@@ -1899,7 +1934,9 @@ The package exports these types for typing config helpers and fixtures:
 `WebInitScript`, `BrowserName`, `BrowserProvider`,
 `BrowserProviderScope`, `BrowserRequest`, `BrowserLease`,
 `BrowserReleaseContext`, `BrowserProviderDownloads`,
-`BrowserDownloadContext`, `PlaywrightLiveSurface`, `Browser`, `FrameScreen`,
+`BrowserDownloadContext`, `ProviderRecordContext`, `ProviderRecording`,
+`ProviderRecordingResult`, `ProviderRecordingStopContext`,
+`PlaywrightLiveSurface`, `Browser`, `FrameScreen`,
 `BrowserExpectation`, `BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`, `RouteFulfillResponse`,
 `RouteContinueOverrides`, `RouteMatcher`, `WebRequest`, `WebResponse`,
 `PageResponse`, `Cookie`, `CookieFields`,

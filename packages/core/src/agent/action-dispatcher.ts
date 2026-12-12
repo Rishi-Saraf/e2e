@@ -1075,12 +1075,13 @@ export class ActionDispatcher {
   }
 
   /**
-   * One action against a resolved node. A node the engine reports stale is
-   * re-found by its descriptor against a fresh capture and the action retried
-   * (`MAX_STALE_RELOCATIONS` times): a list that remounts its rows between
-   * the observation and the action keeps the control on screen under a dead
-   * handle, and the control, not the handle, is what the model asked for. A
-   * descriptor that matches nothing or several nodes fails the action instead.
+   * One action against a resolved node. A node the engine reports stale,
+   * and says the action may be retried on, is re-found by its descriptor
+   * against a fresh capture and the action retried (`MAX_STALE_RELOCATIONS`
+   * times): a list that remounts its rows between the observation and the
+   * action keeps the control on screen under a dead handle, and the control,
+   * not the handle, is what the model asked for. A descriptor that matches
+   * nothing or several nodes fails the action instead.
    */
   private commitTargeted(
     name: GrammarActionName,
@@ -1106,7 +1107,8 @@ export class ActionDispatcher {
       try {
         return { ...(await perform(node, observation)), ...placement };
       } catch (cause) {
-        if (asEngineError(cause)?.code !== 'NODE_STALE') throw cause;
+        const engineError = asEngineError(cause);
+        if (engineError?.code !== 'NODE_STALE' || !engineError.retryable) throw cause;
         const relocated = relocations < MAX_STALE_RELOCATIONS ? await this.feed.relocate(node) : undefined;
         if (relocated === undefined) {
           throw new AgentError('LOCATOR_NOT_FOUND', 'the target node left the screen before the action reached it', {

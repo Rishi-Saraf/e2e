@@ -376,32 +376,18 @@ describe('windows', () => {
 describe('dialogs', () => {
   const ASKING = `new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Asking</title><script>setTimeout(() => { alert("Heads up"); document.title = String(confirm("Sure?")); }, 50)</script>')`;
 
-  it('dismisses a dialog nothing answers, and holds it as the failure of the next step', async () => {
-    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+  it('dismisses a dialog nothing answers, and reports it as an error event at once', async () => {
+    const { windows, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up; answer it with context\.onDialog/) });
-    // Once: the step after the one it failed goes on, and a flush has nothing left to report.
-    expect(dialogs.take()).toBeUndefined();
-    dialogs.report();
-    expect(dialogErrors).toEqual([]);
-  });
-
-  it('fails window.evaluate() and screen.evaluate() after a dialog nothing answered, once', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
-    await launch();
-    await expect.poll(() => windows.require().page.title()).toBe('false');
-    const surface = surfaceOver();
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 3000, origin: 'test' } satisfies EngineCall;
-    await expect(surface.evaluateInWindow(windows.require(), () => document.title, undefined, operation, 'screen.evaluate')).rejects.toMatchObject({
-      code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up/),
-    });
-    await expect(surface.evaluateInWindow(windows.require(), () => document.title, undefined, operation)).resolves.toBe('false');
+    expect(dialogErrors).toEqual([
+      expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up; answer it with context\.onDialog/) }),
+      expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) }),
+    ]);
   });
 
   it('answers every dialog as the newest handler says, until it is removed', async () => {
-    const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     dialogs.add('dismiss');
     const seen: string[] = [];
     const off = dialogs.add(async (dialog) => {
@@ -411,26 +397,27 @@ describe('dialogs', () => {
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('true');
     expect(seen).toEqual(['alert: Heads up', 'confirm: Sure?']);
-    expect(dialogs.take()).toBeUndefined();
     off();
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("Again?"))' });
     expect(await windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toBeUndefined();
+    expect(dialogErrors).toEqual([]);
   });
 
-  it('dismisses a dialog its handler leaves open or throws on, and fails the next step', async () => {
-    const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+  it('dismisses a dialog its handler leaves open or throws on, and reports it as an error event', async () => {
+    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     const off = dialogs.add(() => undefined);
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/returned without calling accept or dismiss for alert dialog: Heads up/) });
+    await dialogs.settled();
+    expect(dialogErrors.at(0)).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/returned without calling accept or dismiss for alert dialog: Heads up/) });
     off();
     dialogs.add(() => {
       throw new Error('boom');
     });
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("Again?"))' });
     expect(await windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'ENGINE_FAILURE', message: 'dialog handler failed: boom' });
+    await dialogs.settled();
+    expect(dialogErrors.at(-1)).toMatchObject({ code: 'ENGINE_FAILURE', message: 'dialog handler failed: boom' });
   });
 });
 

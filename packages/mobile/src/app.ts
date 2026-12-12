@@ -8,8 +8,8 @@
  */
 
 import path from 'node:path';
-import { checkLaunchArguments, ConfigurationError, rejectUnknownKeys, type EngineAppDeclaration, type ResolvedLaunchArguments } from '@e2e-dev/core/engine';
-import { assertLaunchArgumentsFor } from './launch-arguments.ts';
+import { ConfigurationError, rejectUnknownKeys, type EngineAppDeclaration } from '@e2e-dev/core/engine';
+import { assertLaunchArgumentsFor, checkLaunchArguments, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import { checkLinkBase, isLink } from './links.ts';
 import type { LaunchPermissions, MobilePlatform, PermissionState } from './options.ts';
 import { assertPermissions } from './permissions.ts';

@@ -1,9 +1,9 @@
 /** The web engine's intake: Playwright carries the reader into Chromium. */
 
-import { chromium, type Frame, type JSHandle } from 'playwright-core';
+import { chromium, type Frame } from 'playwright-core';
 import { captureDocument } from '../../../packages/web/src/observation.ts';
-import { readDocumentSemanticsFunction } from '@e2e-dev/dom';
 import { installReaderScripts } from '../../../packages/web/src/document-scripts.ts';
+import { interceptDocumentReads } from '../../../packages/web/tests/helpers/document-reads.ts';
 import { appAt, call, openHandle, startWorker } from '../../../packages/web/tests/helpers/harness.ts';
 import { Published } from '../../../packages/web/tests/helpers/published.ts';
 import { NODE_BUDGET, READ_TIMEOUT_MS, TEST_ID_ATTRIBUTE, VIEWPORT, type Intake, type RawNode } from './intake.ts';
@@ -26,8 +26,6 @@ export async function playwrightChromiumExecutable(): Promise<string> {
   }
 }
 
-type EvaluateHandle = (this: Frame, pageFunction: unknown, arg?: unknown) => Promise<JSHandle>;
-
 export const webIntake: Intake = {
   name: 'web',
   async open(site) {
@@ -43,15 +41,14 @@ export const webIntake: Intake = {
     });
     // The capture hands each document's read straight to its projection and
     // reaches a child frame through the frame's element, so the one place
-    // every document's raw answer passes is the frame's own `evaluateHandle`.
-    const frames = Object.getPrototypeOf(page.mainFrame()) as { evaluateHandle: EvaluateHandle };
-    const evaluateHandle = frames.evaluateHandle;
+    // every document's raw answer passes is its compiled reader handle.
+    const frames = Object.getPrototypeOf(page.mainFrame()) as Pick<Frame, 'evaluateHandle'>;
     let documents: RawNode[][] = [];
-    frames.evaluateHandle = async function (pageFunction, arg) {
-      const handle = await evaluateHandle.call(this, pageFunction, arg);
-      if (pageFunction === readDocumentSemanticsFunction) documents.push(await handle.evaluate((observation) => (observation as { nodes: RawNode[] }).nodes));
+    const stopReading = interceptDocumentReads(frames, async (read) => {
+      const handle = await read();
+      documents.push(await handle.evaluate((observation) => observation.nodes) as unknown as RawNode[]);
       return handle;
-    };
+    });
     // Run locate through the web engine handle so exact label queries use the reader's labels instead of raw Playwright.
     const { worker } = await startWorker({}, { app: appAt(site) }).catch(async (cause: unknown) => {
       await browser.close();
@@ -76,6 +73,7 @@ export const webIntake: Intake = {
           const { tree } = await captureDocument(
             {
               testIdAttribute: TEST_ID_ATTRIBUTE,
+              base64Transfer: true,
               site,
               reserveIds: (count) => {
                 const first = nextId;
@@ -99,7 +97,7 @@ export const webIntake: Intake = {
         return matches;
       },
       async close() {
-        frames.evaluateHandle = evaluateHandle;
+        stopReading();
 
         try {
           await located.close();

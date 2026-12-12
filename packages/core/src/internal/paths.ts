@@ -3,7 +3,7 @@
  * a write stays inside the project.
  */
 
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 /** How many dangling symlinks one resolution follows, the limit Linux puts on one path lookup. */
@@ -17,7 +17,7 @@ const MAX_LINK_HOPS = 40;
  * too, since a write through it lands where it points.
  */
 export function realpathOfExisting(target: string): string {
-  return resolveThroughLinks(target, 0);
+  return resolveThroughLinks(target, 0, { realpath: realpathSync, strict: false });
 }
 
 /**
@@ -25,26 +25,54 @@ export function realpathOfExisting(target: string): string {
  * report a directory: symlinks resolved and, on a case-insensitive
  * filesystem (default macOS, Windows), each name in its on-disk case,
  * which `realpathOfExisting` keeps as typed. A path that does not exist
- * resolves as `realpathOfExisting` does.
+ * resolves its deepest existing ancestor the same way and appends the
+ * missing tail as written.
  */
 export function onDiskPath(target: string): string {
+  return resolveThroughLinks(target, 0, { realpath: nativeRealpath, strict: false });
+}
+
+/** `realpathSync.native`, or `realpathSync` on a volume where the OS call fails for a path that exists. */
+function nativeRealpath(existing: string): string {
   try {
-    return realpathSync.native(target);
+    return realpathSync.native(existing);
   } catch {
-    return realpathOfExisting(target);
+    return realpathSync(existing);
   }
 }
 
-/** `realpathOfExisting`, having followed `hops` dangling symlinks so far. */
-function resolveThroughLinks(target: string, hops: number): string {
+/**
+ * `nativeRealpath` of a path the OS can open, throwing where it cannot. macOS
+ * resolves a link to `file/` to `file`, though opening it fails with ENOTDIR.
+ */
+function openableRealpath(existing: string): string {
+  statSync(existing);
+  return nativeRealpath(existing);
+}
+
+/**
+ * How a resolution follows a dangling symlink. `realpath` spells what
+ * exists. Where the OS would refuse the link (a target ending in a
+ * separator, a `.` or `..` after something that is no directory), a `strict`
+ * resolution stops and leaves the link in its result, for a caller that
+ * acts through the path; otherwise it follows the link's text anyway, the
+ * conservative reading for a caller that only asks where a path could lead.
+ */
+interface LinkResolver {
+  readonly realpath: (value: string) => string;
+  readonly strict: boolean;
+}
+
+/** `realpathOfExisting` or `onDiskPath`, having followed `hops` dangling symlinks so far. */
+function resolveThroughLinks(target: string, hops: number, resolver: LinkResolver): string {
   const tail: string[] = [];
   let current = target;
   for (;;) {
     try {
-      return path.join(realpathSync(current), ...tail);
+      return path.join(resolver.realpath(current), ...tail);
     } catch {
-      const pointsAt = hops < MAX_LINK_HOPS ? danglingLinkTarget(current) : undefined;
-      if (pointsAt !== undefined) return resolveThroughLinks(path.join(pointsAt, ...tail), hops + 1);
+      const pointsAt = hops < MAX_LINK_HOPS ? danglingLinkTarget(current, resolver) : undefined;
+      if (pointsAt !== undefined) return resolveThroughLinks(path.join(pointsAt, ...tail), hops + 1, resolver);
       const parent = path.dirname(current);
       if (parent === current) return target;
       tail.unshift(path.basename(current));
@@ -53,14 +81,48 @@ function resolveThroughLinks(target: string, hops: number): string {
   }
 }
 
-/** Where `entry` points when it is a symlink, resolved from its real parent directory; undefined for anything else. */
-function danglingLinkTarget(entry: string): string | undefined {
+/**
+ * Where `entry` points when it is a symlink, followed from its real parent
+ * directory the way the OS follows it; undefined for anything else, and for
+ * a link a `strict` resolver finds the OS would refuse.
+ */
+function danglingLinkTarget(entry: string, { realpath, strict }: LinkResolver): string | undefined {
   try {
     if (!lstatSync(entry).isSymbolicLink()) return undefined;
-    return path.resolve(realpathSync(path.dirname(entry)), readlinkSync(entry));
+    const text = readlinkSync(entry);
+    // A trailing separator asks for a directory, which a dangling link's target is not.
+    if (strict && (text.endsWith('/') || (path.sep === '\\' && text.endsWith('\\')))) return undefined;
+    const root = path.parse(text).root;
+    let current = root === '' ? realpath(path.dirname(entry)) : path.resolve(root);
+    for (const segment of text.slice(root.length).split(path.sep === '\\' ? /[\\/]+/ : '/')) {
+      if (segment === '') continue;
+      if (segment !== '.' && segment !== '..') {
+        current = path.join(current, segment);
+        continue;
+      }
+      // The OS fails `.` and `..` on anything but a directory; a lenient
+      // resolver then reads on by the text. `..` leaves the directory the
+      // path so far really names, after its symlinks, not the one its text
+      // names: `latest/..` with `latest` pointing at `exports/final` is `exports`.
+      let real = current;
+      try {
+        real = realDirectory(current, realpath);
+      } catch (cause) {
+        if (strict) throw cause;
+      }
+      if (segment === '..') current = path.dirname(real);
+    }
+    return current;
   } catch {
     return undefined;
   }
+}
+
+/** `target` resolved by `realpath`, when it is a directory; throws otherwise, as the OS fails `file/..`. */
+function realDirectory(target: string, realpath: (value: string) => string): string {
+  const real = realpath(target);
+  if (!statSync(real).isDirectory()) throw new Error(`${real} is not a directory`);
+  return real;
 }
 
 /**
@@ -86,6 +148,45 @@ export function joinInside(directory: string, relative: string): string | undefi
   if (relative.includes('\0') || path.parse(relative).root !== '' || strictlyRelative(path.normalize(relative)) === undefined) return undefined;
   const joined = path.join(directory, relative);
   return relativeToProjectRoot(directory, path.resolve(joined)) === undefined ? undefined : joined;
+}
+
+/**
+ * Where `target`, a path a model named, lands below the project root, both
+ * read as the filesystem spells them (`onDiskPath`), so the names judged are
+ * the names on disk: `outside` when it leaves the root, `hidden` when a
+ * segment below the root starts with a dot, `unresolvable` when the
+ * filesystem cannot say where it leads (a symlink loop, a chain past
+ * MAX_LINK_HOPS, a link the OS would refuse to follow, a directory the
+ * process cannot search, a malformed name).
+ * The upload and MCP screenshot policies share it.
+ */
+export function projectEntry(projectRoot: string, target: string): { readonly onDisk: string; readonly relative: string } | 'outside' | 'hidden' | 'unresolvable' {
+  const root = onDiskPath(projectRoot);
+  const onDisk = resolveThroughLinks(target, 0, { realpath: openableRealpath, strict: true });
+  const relative = strictlyRelative(path.relative(root, onDisk));
+  if (relative === undefined) return 'outside';
+  // A link left in the result means resolution gave up, so where a write
+  // through it lands was never checked.
+  if (keepsLink(root, relative)) return 'unresolvable';
+  return relative.split(path.sep).some((segment) => segment.startsWith('.')) ? 'hidden' : { onDisk, relative };
+}
+
+/**
+ * Whether an existing entry along `relative`, below `root`, is still a
+ * symlink, or cannot be inspected: only a missing entry ends the walk.
+ */
+function keepsLink(root: string, relative: string): boolean {
+  let current = root;
+  for (const segment of relative.split(path.sep)) {
+    current = path.join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return true;
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      return code !== 'ENOENT' && code !== 'ENOTDIR';
+    }
+  }
+  return false;
 }
 
 /** Lexical containment for paths whose existing parents the caller has resolved. */

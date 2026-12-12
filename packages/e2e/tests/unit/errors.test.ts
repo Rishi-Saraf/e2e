@@ -40,6 +40,7 @@ describe('translateProvisioningError', () => {
     );
     expect(cancelled.category).toBe('infrastructure');
     expect(cancelled.code).toBe('CANCELLED');
+    expect(cancelled.message).toBe('browser install cancelled');
   });
 
   it('keeps the category of a harness-classified error', () => {

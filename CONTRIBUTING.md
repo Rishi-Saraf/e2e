@@ -86,14 +86,13 @@ removes the label.
 The PR description is the source of truth for the change. Reviewers read it
 before the diff, so it follows the template:
 
-- `## Why`: the actual root cause, bug, or goal in 1-2 short sentences.
-- `## What`: new or changed API as a code sample, then what behaves
-  differently for existing users, one line each.
-- `## Verified`: what you saw when you ran it, in up to three bullets, with
-  the commands and output in a fold; `main` beside your branch for a fix;
-  the `pnpm bench:ab` output for a speedup or a runner, agent, or engine
-  change; a `pnpm record:terminal`
-  recording when the terminal output or UI changes.
+- `## Why`: what's broken for a user or what this enables, in 1-2 plain
+  sentences.
+- `## What`: new or changed API as a code sample, then a few short,
+  high-level bullets on what changed.
+- `## Verified`: 1-2 short lines on what you checked locally (plus a
+  screenshot, GIF, or video for visual/CLI changes, or `pnpm bench:ab` for
+  perf, runner, agent, or engine changes). Skip raw terminal log dumps.
 
 Keep it to at most 120 words outside code and folds, and do not list what the
 diff touches.
@@ -144,8 +143,8 @@ places, and a change to any of them is a contract change:
   session, agent judgment, agent tool), each with a valid and an invalid
   fixture. A wire change edits the producer, the schema, and both fixtures in
   one review.
-- Security invariants are the list in [`SECURITY.md`](./SECURITY.md) and the
-  Gotchas section of [`AGENTS.md`](./AGENTS.md), enforced by
+- Security invariants are the list in [`SECURITY.md`](./SECURITY.md) and
+  [`AGENTS.md`](./AGENTS.md), enforced by
   `tests/integration/agent-policy.test.ts` and the secret-ledger unit tests.
 
 Where the docs and the code disagree, the code wins and the docs are a bug.
@@ -218,7 +217,7 @@ pnpm bench:ab -- tests-agent/control-inventory.e2e.ts --config e2e.agent.config.
 ```
 
 It prints a markdown table to paste into the PR, and lists first any test
-whose behavior changed. `AGENTS.md` describes the output.
+whose behavior changed (see `scripts/bench-ab.ts` for options).
 
 ### Commit message convention
 

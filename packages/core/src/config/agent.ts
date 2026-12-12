@@ -193,16 +193,8 @@ export function runLimits(agents: Iterable<ResolvedAgentConfig>): ResolvedLimits
  */
 export function resolveAgentConfig(
   value: AgentConfig | undefined,
-  label: string,
-  options: { readonly allowToolFactories: false },
-): ResolvedAgentConfig & { readonly tools: Readonly<Record<string, AgentTool>> };
-export function resolveAgentConfig(value: AgentConfig | undefined, label?: string, options?: { readonly allowToolFactories?: boolean }): ResolvedAgentConfig;
-export function resolveAgentConfig(
-  value: AgentConfig | undefined,
   /** The config path of this agent in diagnostics: `agents.default`, `agents.ux`. */
   label = 'agents.default',
-  /** Whether a tool may be a factory; false where no services run for one to read. */
-  { allowToolFactories = true }: { readonly allowToolFactories?: boolean } = {},
 ): ResolvedAgentConfig {
   const agent = checkAgentShape(value, label);
   let executor: StepExecutor | undefined;
@@ -235,7 +227,7 @@ export function resolveAgentConfig(
     model,
     judge: resolveCanonicalModel(agent?.judge, executor?.judge, label, 'judge') ?? model,
     system: resolveSystem(agent?.system, label),
-    tools: resolveTools(agent?.tools, label, (message) => new ConfigurationError('INVALID_CONFIG', message), allowToolFactories),
+    tools: resolveToolEntries(agent?.tools, label, (message) => new ConfigurationError('INVALID_CONFIG', message)),
     maxSteps,
     maxModelCalls,
     judgmentTimeout,
@@ -299,10 +291,10 @@ function looksLikeModel(value: unknown): boolean {
 
 /**
  * `MODEL_UNAVAILABLE` for the agent `name`, whose entry holds no model:
- * what needs it (`needs`, the agent fixture by default), and the entry to
+ * what needs it (`needs`, the agent by default), and the entry to
  * write, under that agent's own key.
  */
-export function missingModelError(name: string, needs = 'the agent fixture requires a model'): AgentError {
+export function missingModelError(name: string, needs = 'the agent requires a model'): AgentError {
   const key = /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
   return new AgentError(
     'MODEL_UNAVAILABLE',
@@ -332,28 +324,22 @@ function resolveSystem(value: unknown, label: string): string | undefined {
 
 const NO_TOOLS: Readonly<Record<string, AgentToolEntry>> = Object.freeze({});
 
-/**
- * Validates project tools, an agents entry's or those of one `agent.act`
- * call: each from `defineTool`, with an execute function, or a factory where
- * `allowFactories` lets one in, under a name the agent's own tools do not
- * hold. A shadowed built-in name would be a tool the model never sees on one
- * engine and a different one on another. A factory's tool is checked when
- * `resolveAgentTools` calls it. `label` names what holds the tools and
- * `invalid` builds its error.
- */
-export function resolveTools(value: unknown, label: string, invalid: (message: string) => Error): Readonly<Record<string, AgentTool>>;
-export function resolveTools(
-  value: unknown,
-  label: string,
-  invalid: (message: string) => Error,
-  allowFactories: boolean,
-): Readonly<Record<string, AgentToolEntry>>;
-export function resolveTools(
-  value: unknown,
-  label: string,
-  invalid: (message: string) => Error,
-  allowFactories = false,
-): Readonly<Record<string, AgentToolEntry>> {
+/** Validates tools where there are no services to supply to factories. */
+export function resolveTools(value: unknown, label: string, invalid: (message: string) => Error): Readonly<Record<string, AgentTool>> {
+  const entries = resolveToolEntries(value, label, invalid);
+  checkPlainTools(entries, label, invalid);
+  return entries;
+}
+
+/** A program, an engine or a step must provide the tools themselves. */
+export function checkPlainTools(entries: Readonly<Record<string, AgentToolEntry>>, label: string, invalid: (message: string) => Error): asserts entries is Readonly<Record<string, AgentTool>> {
+  for (const [name, entry] of Object.entries(entries)) {
+    if (typeof entry === 'function') throw invalid(`${label}.tools.${name} is a function; ${label} takes tools from defineTool only, since no services run for a tool factory to read`);
+  }
+}
+
+/** Validates tool names and definitions. The runner checks each factory's result once its services start. */
+function resolveToolEntries(value: unknown, label: string, invalid: (message: string) => Error): Readonly<Record<string, AgentToolEntry>> {
   if (value === undefined) return NO_TOOLS;
   if (!isRecord(value)) {
     throw invalid(`${label}.tools must be an object of tools by name, each from defineTool`);
@@ -361,13 +347,7 @@ export function resolveTools(
   const tools = definedEntries(value);
   for (const [name, entry] of Object.entries(tools)) {
     const key = `${label}.tools.${name}`;
-    if (typeof entry === 'function') {
-      if (!allowFactories) {
-        throw invalid(`${key} is a function; ${label} takes tools from defineTool only, since no services run for a tool factory to read`);
-      }
-    } else {
-      checkDefinedTool(entry, key, invalid);
-    }
+    if (typeof entry !== 'function') checkDefinedTool(entry, key, invalid);
     // A toolset is a plain object by name: this key would set its prototype and the tool would never be offered.
     if (name === '__proto__') {
       throw invalid(`${key}: __proto__ cannot name a tool; rename it`);
