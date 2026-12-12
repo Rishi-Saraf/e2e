@@ -5,6 +5,32 @@
  * omits inline media, and redacts it value by value.
  */
 
+import { hash } from 'node:crypto';
+import type { ModelMessage } from 'ai';
+import { isRecord } from './objects.ts';
+
+/** The integration flattens file text, references and bytes into indistinguishable blobs. */
+export function readableFile<T>(part: T): T | { type: 'text'; text: string } {
+  const file = traceObject(part);
+  if (file?.['type'] !== 'file') return part;
+  const data = traceObject(file['data']);
+  if (data?.['type'] === 'text' && typeof data['text'] === 'string') return { type: 'text', text: data['text'] };
+  if (data?.['type'] === 'reference' && isRecord(data['reference'])) {
+    return { type: 'text', text: Object.entries(data['reference']).map(([provider, id]) => `${provider}: ${id}`).join(', ') };
+  }
+  return part;
+}
+
+/** Change the telemetry copy only. The provider still receives the original files. */
+export function promptMessages(input: ModelMessage[]): ModelMessage[] {
+  return input.map(message => {
+    if (typeof message.content === 'string') return message;
+    if (message.role === 'user') return { ...message, content: message.content.map(readableFile) };
+    if (message.role === 'assistant') return { ...message, content: message.content.map(readableFile) };
+    return message;
+  });
+}
+
 /**
  * A tool result's output with encoded media omitted from its content parts.
  * The output keeps the SDK's shape: the convention leaves a tool response
@@ -42,9 +68,7 @@ function toolOutputPart(part: unknown): unknown {
 
 /** The object fields needed to read an SDK content part. */
 function traceObject(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
+  return isRecord(value) ? value : undefined;
 }
 
 /** Keeps remote URLs and references while omitting inline binary data without decoding it. */
@@ -96,9 +120,20 @@ function serializedBufferBytes(value: unknown): number | undefined {
  * produces and the AI SDK keeps in its JSON copies. The property is not read
  * again, so an accessor runs once, as without a replacer.
  */
-export function stringify(value: unknown, redact: (text: string) => string = text => text): string {
+export function stringify(
+  value: unknown,
+  redact: (text: string) => string = text => text,
+  views?: { remember: Map<string, string> } | { copies: ReadonlyMap<string, string> },
+): string {
   return JSON.stringify(value, (_key: string, current: unknown) => {
-    if (current instanceof ArrayBuffer || ArrayBuffer.isView(current)) return binaryNote(current.byteLength);
+    if (current instanceof ArrayBuffer || ArrayBuffer.isView(current)) {
+      const note = binaryNote(current.byteLength);
+      // A later prompt has only indexed JSON. Remember a digest of the view, never its bytes.
+      if (views && 'remember' in views && ArrayBuffer.isView(current) && current.byteLength && !(current instanceof DataView)) {
+        views.remember.set(hash('sha256', JSON.stringify(current)), note);
+      }
+      return note;
+    }
     const serialized = serializedBufferBytes(current);
     if (serialized !== undefined) return binaryNote(serialized);
     if (typeof current === 'string') return redact(current);
@@ -110,6 +145,10 @@ export function stringify(value: unknown, redact: (text: string) => string = tex
     }
     if (typeof current === 'bigint') return redact(current.toString());
     if (current !== null && typeof current === 'object' && !Array.isArray(current)) {
+      if (views && 'copies' in views && Object.hasOwn(current, '0')) {
+        const note = views.copies.get(hash('sha256', JSON.stringify(current)));
+        if (note) return note;
+      }
       return Object.fromEntries(Object.entries(current).map(([key, entry]) => [redact(key), entry]));
     }
     return current;
@@ -135,13 +174,12 @@ function messages(value: unknown): unknown {
   });
 }
 
-/** Decision state carries its files as prompt file parts; a text file's data is its text. */
+/** File bytes can have any MIME type, including text/plain. */
 function decisionState(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   return value.map((part: unknown) => {
     const record = traceObject(part);
-    const mediaType = record?.['mediaType'];
-    if (record?.['type'] !== 'file' || (typeof mediaType === 'string' && mediaType.startsWith('text/'))) return part;
+    if (record?.['type'] !== 'file') return part;
     return { ...record, data: omitInlineData(record['data']) };
   });
 }
@@ -153,24 +191,27 @@ const WITHOUT_MEDIA: ReadonlyMap<string, (value: unknown) => unknown> = new Map(
   ['ai.decision.state', decisionState],
 ]);
 
-/** The attributes the integration always writes as JSON, a bare number or `null` included. */
-const ALWAYS_JSON: ReadonlySet<string> = new Set(['gen_ai.tool.call.arguments', 'gen_ai.tool.call.result']);
+/** Only parse known JSON fields. Error messages, names and labels are always plain text. */
+const JSON_ATTRIBUTES = new Set([
+  'gen_ai.system_instructions', 'gen_ai.tool.definitions', 'gen_ai.tool.call.arguments', 'gen_ai.tool.call.result',
+  'ai.response.providerMetadata', 'ai.prompt.toolChoice', 'ai.decision.questions', 'ai.decision.answers',
+]);
 
-/**
- * A string attribute that holds JSON, with media omitted and every value
- * redacted; undefined for plain text. JSON is redacted value by value because
- * a secret with a quote or a line break in it is escaped in the text, where
- * the ledger would not match it.
- */
-export function redactedContent(key: string, text: string, redact: (text: string) => string): string | undefined {
-  if (!ALWAYS_JSON.has(key) && !/^\s*[[{"]/.test(text)) return undefined;
-  let value: unknown;
+/** Redact after unescaping each value. Never fall back to raw content on malformed or overly deep JSON. */
+export function redactedContent(
+  key: string,
+  text: string,
+  redact: (text: string) => string,
+  views?: Map<string, string>,
+): string | undefined {
+  const omitMedia = WITHOUT_MEDIA.get(key);
+  if (!omitMedia && !JSON_ATTRIBUTES.has(key)) return undefined;
   try {
-    value = JSON.parse(text);
+    const value: unknown = JSON.parse(text);
+    return stringify(omitMedia ? omitMedia(value) : value, redact, omitMedia === messages && views ? { copies: views } : undefined);
   } catch {
-    return undefined;
+    return '"[content omitted]"';
   }
-  return stringify(WITHOUT_MEDIA.get(key)?.(value) ?? value, redact);
 }
 
 /**
@@ -178,10 +219,10 @@ export function redactedContent(key: string, text: string, redact: (text: string
  * its type: the integration serializes the result itself, and a typed array
  * comes out of `JSON.stringify` as an object of indexed bytes.
  */
-export function jsonData(value: unknown): unknown {
+export function jsonData(value: unknown, views?: Map<string, string>): unknown {
   if (value === undefined) return undefined;
   try {
-    return JSON.parse(stringify(value)) as unknown;
+    return JSON.parse(stringify(value, undefined, views && { remember: views })) as unknown;
   } catch {
     // A circular result has no JSON; the span is still worth writing.
     return '[not serializable]';

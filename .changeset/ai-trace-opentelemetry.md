@@ -1,6 +1,17 @@
 ---
-'@e2e-dev/core': minor
 'e2e': minor
+'@e2e-dev/core': minor
 ---
 
-**Breaking:** `--ai-trace` writes OpenTelemetry traces instead of an AI SDK devtools database. `ai-trace.json` is now one line of OTLP JSON attributed by the OpenTelemetry GenAI semantic conventions, so any OpenTelemetry backend reads it: post it to an OTLP/HTTP endpoint (`/v1/traces`) as is. Each test attempt that calls the model is one trace: the attempt, a span per agent step, and under it the spans of the AI SDK's OpenTelemetry integration: `invoke_agent <model>` per generation, `step <n>` per round, `chat <model>` per model call (`gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.definitions`, `gen_ai.usage.*`), and `execute_tool <tool>` per tool the agent ran. `--ai-trace` now needs four optional peers installed: `@ai-sdk/otel` at the release that matches your `ai` version, `@opentelemetry/api`, `@opentelemetry/sdk-trace`, and `@opentelemetry/otlp-transformer`. It fails the run with a configuration error when one is missing. A tool that reads the old `{ runs, steps }` shape, such as unbox-ai, no longer opens the file.
+**Breaking:** Change `--ai-trace` to write OpenTelemetry traces in OTLP JSON. Each test attempt that calls a model gets one trace with its steps, model calls, and tools.
+
+#### Migration
+
+Install the tracing packages next to `ai`. Send the file to an OTLP/HTTP receiver or read it with an OTLP viewer. The old AI SDK devtools format is no longer written.
+
+```diff
++ npm install -D @ai-sdk/otel @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+  npx e2e run --ai-trace
+- npx unbox-ai runs .e2e/ai-trace.json
++ curl -H 'Content-Type: application/json' --data-binary @.e2e/ai-trace.json http://localhost:4318/v1/traces
+```

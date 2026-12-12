@@ -44,6 +44,7 @@ const SCOPES: readonly Scope[] = [
       '@ai-sdk/otel': [],
       '@opentelemetry/api': [],
       '@opentelemetry/otlp-transformer': [],
+      '@opentelemetry/resources': [],
       '@opentelemetry/sdk-trace': [],
       '@ai-sdk/anthropic': ['oauth/opencode-console.ts'],
       '@ai-sdk/google': ['oauth/opencode-console.ts'],
@@ -60,10 +61,11 @@ const SCOPES: readonly Scope[] = [
     dir: 'core',
     optionalPeerHomes: {
       ai: ['agent/ai-sdk.ts'],
-      '@ai-sdk/otel': ['internal/ai-trace.ts'],
-      '@opentelemetry/api': ['internal/ai-trace.ts'],
-      '@opentelemetry/otlp-transformer': ['internal/ai-trace.ts'],
-      '@opentelemetry/sdk-trace': ['internal/ai-trace.ts'],
+      '@ai-sdk/otel': ['internal/ai-trace-otel.ts'],
+      '@opentelemetry/api': ['internal/ai-trace-otel.ts'],
+      '@opentelemetry/otlp-transformer': ['internal/ai-trace-otel.ts'],
+      '@opentelemetry/resources': ['internal/ai-trace-otel.ts'],
+      '@opentelemetry/sdk-trace': ['internal/ai-trace-otel.ts'],
     },
   },
 ];

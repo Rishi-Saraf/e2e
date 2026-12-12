@@ -1011,34 +1011,33 @@ too.
   the attempt failed on it, as at launch. A member that a failed hook, a
   failed predecessor, or the run's interrupt kept from starting did not.
 
-With `--ai-trace`, the run also writes `<output>/ai-trace.json`:
-[OpenTelemetry](https://opentelemetry.io) traces as one line of OTLP JSON,
-attributed by the
+With `--ai-trace`, the run writes [OpenTelemetry](https://opentelemetry.io)
+traces to `<output>/ai-trace.json` as one line of OTLP JSON. Model calls use the
 [GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai).
-The OpenTelemetry format is available from `e2e` 0.27.0: earlier releases
-write an AI SDK devtools database.
+The OpenTelemetry format is available from `e2e` 0.27.0. Earlier releases write
+an AI SDK devtools database.
 
 `--ai-trace` records through the AI SDK's OpenTelemetry integration and the
-OpenTelemetry SDK. Install them next to `ai`:
+OpenTelemetry SDK. Install the tracing packages next to `ai`.
 
 <CodeGroup>
 ```bash npm
-npm install -D @ai-sdk/otel @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+npm install -D @ai-sdk/otel @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
 ```
 
 ```bash pnpm
-pnpm add -D @ai-sdk/otel @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+pnpm add -D @ai-sdk/otel @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
 ```
 
 ```bash bun
-bun add -d @ai-sdk/otel @opentelemetry/api @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+bun add -d @ai-sdk/otel @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
 ```
 </CodeGroup>
 
-Each release of `@ai-sdk/otel` is built for one `ai` release: update the two
-together.
+Update `@ai-sdk/otel` and `ai` together. For example, use `@ai-sdk/otel`
+1.0.194 with `ai` 7.1.4.
 
-Each test attempt that calls the model is one trace:
+Each test attempt that calls the model gets one trace.
 
 | Span | Holds |
 | --- | --- |
@@ -1050,12 +1049,13 @@ Each test attempt that calls the model is one trace:
 | `execute_tool <tool>` | One tool the agent ran, with its arguments and result. |
 
 Every span of a test carries `e2e.test.title`, `e2e.test.id`, `e2e.test.attempt`
-(zero-based), and `e2e.target`; spans of a step add `e2e.step.api` and
+(zero-based), and `e2e.target`. Spans of a step add `e2e.step.api` and
 `e2e.step.label`. Observations are already redacted, and inline image and
-file bytes become byte counts.
+file bytes become byte counts. If e2e can't safely record a structured
+attribute, it replaces the value with `[content omitted]`. If the trace can't be written, the run reports
+`REPORT_WRITE_FAILED` and still writes the test report.
 
-The file is the body of an OTLP/HTTP export, so any OpenTelemetry backend
-takes it as is:
+To load the trace into a viewer, post the file to its OTLP/HTTP JSON receiver.
 
 ```bash
 curl -X POST -H 'Content-Type: application/json' \

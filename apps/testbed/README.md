@@ -181,12 +181,11 @@ Agentic assertions are structurally comparable across models, not textually
 identical, so these tests assert on meaning (`toContain`) and pair every
 agentic step with a deterministic locator check.
 
-To see where the tokens went, record the run. `.e2e/ai-trace.json` holds
-every model call as OpenTelemetry spans (OTLP JSON):
+Run the agent suite from `apps/testbed` and query the OpenTelemetry spans
+in `.e2e/ai-trace.json` for each model call's input tokens.
 
 ```bash
-AI_GATEWAY_API_KEY=... pnpm --filter @e2e-dev/testbed test:agent -- --ai-trace
-# input tokens per model call, from the terminal
+AI_GATEWAY_API_KEY=... pnpm exec e2e run --config e2e.agent.config.ts --ai-trace --no-cache
 jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name | startswith("chat ")) | [.name, (.attributes[] | select(.key == "gen_ai.usage.input_tokens") | .value.intValue)] | @tsv' .e2e/ai-trace.json
 ```
 
@@ -199,10 +198,9 @@ npx unbox-ai devtools                    # live viewer on http://localhost:4983
 E2E_DEVTOOLS=1 AI_GATEWAY_API_KEY=... pnpm --filter @e2e-dev/testbed test:agent -- --workers 1
 ```
 
-The devtools recorder names runs after their first prompt and keeps one
-database per process, hence `--workers 1`; the `--ai-trace` file names runs
-after the test and step and merges every worker, so use it for anything you
-want to keep or compare.
+The live viewer keeps one database per process, so use `--workers 1`.
+For comparisons across workers, `--ai-trace` combines their spans in one file
+and groups them by test attempt and step.
 
 ## Hazards worth knowing
 

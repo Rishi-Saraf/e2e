@@ -1,15 +1,16 @@
-import { generateText, tool, type ModelMessage, type ToolResultPart } from 'ai';
+import { experimental_decide, generateText, tool, type ModelMessage, type ToolResultPart } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { AiTraceRecorder, loadAiTraceSdk } from '@e2e-dev/core/lib/internal/ai-trace';
+import { scopeStorage } from '@e2e-dev/core/lib/internal/ai-trace';
+import { AiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace-otel';
 import { jsonAttribute, spansOf } from '../helpers/otlp.ts';
 
 type Content = Awaited<ReturnType<MockLanguageModelV4['doGenerate']>>['content'];
 
 /** Records one model call over `messages` that answers with `content`, and the tool call in it if any. */
 async function record(messages: ModelMessage[], content: Content = [{ type: 'text', text: 'ok' }], rawOutput: unknown = undefined) {
-  const recorder = new AiTraceRecorder();
+  const recorder = new AiTraceRecorder(scopeStorage);
   const model = new MockLanguageModelV4({
     provider: 'test',
     modelId: 'media',
@@ -26,7 +27,7 @@ async function record(messages: ModelMessage[], content: Content = [{ type: 'tex
     model,
     messages,
     tools: { inspect: tool({ inputSchema: z.unknown(), execute: async () => rawOutput }) },
-    telemetry: { integrations: [recorder.telemetry(await loadAiTraceSdk())] },
+    telemetry: { integrations: [recorder.telemetry] },
   });
   const spans = spansOf(recorder.drain());
   const chat = spans.find((span) => span.name === 'chat media')!;
@@ -39,6 +40,33 @@ async function record(messages: ModelMessage[], content: Content = [{ type: 'tex
 }
 
 describe('AI trace inline media', () => {
+  it('distinguishes decision file bytes from text even with the same MIME type', async () => {
+    const recorder = new AiTraceRecorder(scopeStorage, text => text.replaceAll('test-secret', '[secret]'));
+    const bytes = new TextEncoder().encode('test-secret');
+    const encoded = Buffer.from(bytes).toString('base64');
+    await experimental_decide({
+      model: {
+        specificationVersion: 'v4', provider: 'test', modelId: 'judge', supportedQuestionTypes: ['boolean'],
+        doDecide: async () => ({ answers: { ok: { type: 'boolean', probability: 1 } }, warnings: [] }),
+      },
+      state: [
+        { type: 'file', mediaType: 'text/plain', data: bytes },
+        { type: 'file', mediaType: 'text/plain', data: { type: 'data', data: encoded } },
+        { type: 'file', mediaType: 'text/plain', data: { type: 'text', text: 'notes test-secret' } },
+      ],
+      questions: { ok: { type: 'boolean', instructions: 'Is it OK?' } },
+      telemetry: { integrations: [recorder.telemetry] },
+    });
+    const spans = spansOf(recorder.drain());
+    expect(spans).toHaveLength(2);
+    expect(JSON.stringify(spans)).not.toContain(encoded);
+    for (const span of spans) {
+      expect(jsonAttribute(span, 'ai.decision.state')).toMatchObject([
+        { data: '[binary 11 bytes omitted]' }, { data: '[binary 11 bytes omitted]' }, { type: 'text', text: 'notes [secret]' },
+      ]);
+    }
+  });
+
   it('omits a file the model generated', async () => {
     const encoded = Buffer.alloc(3_000, 165).toString('base64');
     const recorded = await record([{ role: 'user', content: 'draw' }], [{ type: 'file', mediaType: 'image/png', data: { type: 'data', data: encoded } }]);
@@ -148,6 +176,8 @@ describe('AI trace inline media', () => {
       [
         { role: 'user', content: [
           { type: 'text', text: encoded },
+          { type: 'file', mediaType: 'text/plain', data: { type: 'text', text: encoded } },
+          { type: 'file', mediaType: 'image/png', data: { type: 'reference', reference: { test: 'file-id' } } },
           { type: 'file', mediaType: 'image/png', data: url },
           { type: 'file', mediaType: 'image/png', data: { type: 'url', url } },
         ] },
@@ -159,7 +189,10 @@ describe('AI trace inline media', () => {
     );
     const uri = { type: 'uri', mime_type: 'image/png', modality: 'image', uri: url.href };
     expect(recorded.input).toEqual([
-      { role: 'user', parts: [{ type: 'text', content: encoded }, uri, uri] },
+      { role: 'user', parts: [
+        { type: 'text', content: encoded }, { type: 'text', content: encoded },
+        { type: 'text', content: 'test: file-id' }, uri, uri,
+      ] },
       { role: 'assistant', parts: [{ type: 'tool_call', id: 'c0', name: 'inspect', arguments: rawOutput }] },
       { role: 'tool', parts: [{ type: 'tool_call_response', id: 'c0', response: rawOutput }] },
     ]);

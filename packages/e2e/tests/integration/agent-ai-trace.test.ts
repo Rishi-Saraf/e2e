@@ -8,11 +8,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { installFakeLoopModel, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import {
+  createProject,
   resultByTitle,
+  runExisting,
   runProject,
   runProjectWithConfigFile,
   type FixtureProject,
@@ -136,6 +139,28 @@ describe('--ai-trace on the in-process transport', () => {
     expect(jsonAttribute(turns[1]!, 'gen_ai.input.messages')).toMatchObject(expect.arrayContaining([{ role: 'tool', parts: [expect.objectContaining({ type: 'tool_call_response' })] }]));
     expect(within(spans, step!, 'execute_tool ').map((span) => span.name)).toEqual(['execute_tool tap', 'execute_tool complete_step']);
   });
+});
+
+it('keeps the report and removes the integration when trace serialization fails', async () => {
+  const project = createProject({ 'tests/ok.e2e.ts': "import { test } from 'e2e'; test('ok', async () => {});" });
+  const registry = () => Reflect.get(globalThis, 'AI_SDK_TELEMETRY_INTEGRATIONS') ?? [];
+  const before = [...registry()];
+  const serialize = vi.spyOn(JsonTraceSerializer, 'serializeRequest').mockImplementationOnce(() => {
+    throw new Error('synthetic-private-span');
+  });
+  try {
+    const outcome = await runExisting(project, { runOptions: { aiTrace: true } });
+    expect(resultByTitle(outcome, 'ok').status).toBe('passed');
+    expect(outcome.aiTracePath).toBeUndefined();
+    expect(outcome.report.run.errors.map(error => error.code)).toEqual(['REPORT_WRITE_FAILED']);
+    const report = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
+    expect(report).toContain('REPORT_WRITE_FAILED');
+    expect(report).not.toContain('synthetic-private-span');
+    expect(registry()).toEqual(before);
+  } finally {
+    serialize.mockRestore();
+    project.cleanup();
+  }
 });
 
 describe('--ai-trace on child-process workers', () => {

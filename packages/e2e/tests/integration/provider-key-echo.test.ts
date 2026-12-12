@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { attributesOf, spansOf } from '../helpers/otlp.ts';
 import { contentsUnder, createProject, runExisting, type FixtureProject } from '../helpers/run-project.ts';
 
 const execFileAsync = promisify(execFile);
@@ -298,7 +299,8 @@ describe('a key given as the model id, through e2e run --ai-trace', () => {
 
   it('writes the marker as the model id in ai-trace.json and the report, and no piece of the key anywhere', () => {
     const trace = files.find(([name]) => name.endsWith('ai-trace.json'))?.[1] ?? '';
-    expect(trace).toContain('{"key":"gen_ai.request.model","value":{"stringValue":"<secret:OPENAI_API_KEY>"}}');
+    const spans = spansOf(JSON.parse(trace));
+    expect(spans.map(span => attributesOf(span)['gen_ai.request.model'])).toContain('<secret:OPENAI_API_KEY>');
     for (const [name, content] of files) expect(piecesOf(key, random, content), name).toEqual([]);
   });
 });

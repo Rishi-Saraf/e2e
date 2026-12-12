@@ -29,8 +29,8 @@ import {
   serializeError,
   type ErrorPhase,
 } from '@e2e-dev/core/lib/internal/errors';
-import { loadAiSdk, loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { AiTraceCollector, AiTraceRecorder, loadAiTraceSdk, registerAiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace';
+import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
+import { AiTraceCollector, type AiTraceRecorder, loadAiTraceSdk, registerAiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import { resultId, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
@@ -785,13 +785,9 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
    */
   const writeAiTrace = async (config: ResolvedRunConfig): Promise<string | undefined> => {
     if (aiTrace === undefined) return undefined;
-    if (aiTraceRecorder !== undefined) {
-      aiTrace.merge(aiTraceRecorder.drain({ all: true }));
-      aiTraceRecorder.dispose();
-      aiTraceRecorder = undefined;
-    }
     const target = outputLayout(config.output).aiTrace;
     try {
+      if (aiTraceRecorder) aiTrace.merge(aiTraceRecorder.drain({ all: true }));
       // One line: an OTLP JSON file holds one `TracesData` per line.
       await writeTextReport(target, `${JSON.stringify(aiTrace.document())}\n`);
       return target;
@@ -806,6 +802,9 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
         'report',
       );
       return undefined;
+    } finally {
+      aiTraceRecorder?.dispose();
+      aiTraceRecorder = undefined;
     }
   };
 
@@ -1305,8 +1304,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     if (aiTrace !== undefined && inProcess) {
       // In-process execution shares this process with the runner, so the
       // recorder lives here and is drained straight into the collector.
-      aiTraceRecorder = new AiTraceRecorder(processSecrets.redact);
-      await registerAiTraceRecorder(aiTraceRecorder, loadAiSdk);
+      aiTraceRecorder = await registerAiTraceRecorder(processSecrets.redact);
     }
     // A replacement inherits the slot's resource. Other targets and dedicated clients cannot take it.
     const reservations = new HostReservations((engine, target) => {
