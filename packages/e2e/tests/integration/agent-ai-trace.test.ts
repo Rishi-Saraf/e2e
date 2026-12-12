@@ -22,6 +22,7 @@ import {
   type RunOutcome,
 } from '../helpers/run-project.ts';
 import type { AiTraceDocument } from '@e2e-dev/core/lib/internal/ai-trace';
+import { registerProviderKey } from '@e2e-dev/core/lib/run/secrecy';
 import { attributesOf, jsonAttribute, spansOf, type OtlpResourceSpans, type OtlpSpan } from '../helpers/otlp.ts';
 
 const SUITE = `import { test, expect } from 'e2e';
@@ -139,6 +140,37 @@ describe('--ai-trace on the in-process transport', () => {
     expect(jsonAttribute(turns[1]!, 'gen_ai.input.messages')).toMatchObject(expect.arrayContaining([{ role: 'tool', parts: [expect.objectContaining({ type: 'tool_call_response' })] }]));
     expect(within(spans, step!, 'execute_tool ').map((span) => span.name)).toEqual(['execute_tool tap', 'execute_tool complete_step']);
   });
+});
+
+it('redacts provider usage keys in the trace file without losing colliding attributes', async () => {
+  const keys = ['syntheticusagekey123abc', 'syntheticusagekey456def'];
+  for (const key of keys) registerProviderKey('SPEECH_KEY', key);
+  const project = createProject({
+    'tests/speech.e2e.ts': `import { test } from 'e2e';
+import { generateSpeech } from 'ai';
+import { MockSpeechModelV4 } from 'ai/test';
+test('speech', async () => {
+  const model = new MockSpeechModelV4({ doGenerate: async () => ({
+    audio: new Uint8Array([1]), warnings: [], response: { modelId: 'speech', timestamp: new Date() },
+    usage: { ${keys[0]}: 2, ${keys[1]}: 3, inputTokens: 5 },
+  }) });
+  await generateSpeech({ model, text: 'hello' });
+});`,
+  });
+  try {
+    const outcome = await runExisting(project, { runOptions: { aiTrace: true } });
+    expect(outcome.exitCode).toBe(0);
+    const speech = readSpans(project).find(span => span.name.startsWith('ai.generateSpeech '))!;
+    expect(attributesOf(speech)).toMatchObject({
+      'gen_ai.usage.<secret:SPEECH_KEY>': 2,
+      'gen_ai.usage.<secret:SPEECH_KEY> (2)': 3,
+      'gen_ai.usage.input_tokens': 5,
+    });
+    const file = readFileSync(outcome.aiTracePath!, 'utf8');
+    for (const key of keys) expect(file).not.toContain(key);
+  } finally {
+    project.cleanup();
+  }
 });
 
 it('marks a setup attempt SESSION_CONTRACT when its agent succeeds but the session is missing', async () => {

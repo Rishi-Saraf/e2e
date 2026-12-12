@@ -178,6 +178,25 @@ describe('AiTraceRecorder', () => {
     ]);
   });
 
+  it.each([2 ** 63, -(2 ** 63), Infinity, -Infinity, NaN])('omits unencodable OTLP usage %s and keeps valid numbers', async total => {
+    const { recorder, telemetry } = recording();
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: 'text', text: 'ok' }], finishReason: { unified: 'stop', raw: undefined }, warnings: [],
+        usage: {
+          inputTokens: { total, noCache: 1, cacheRead: 0, cacheWrite: 2 ** 63 - 1024 },
+          outputTokens: { total: 12, text: 12, reasoning: 0 },
+        },
+      }),
+    });
+    await generateText({ model, prompt: 'hi', telemetry });
+    const spans = spansOf(recorder.drain());
+    expect(attributesOf(chats(spans)[0]!)).toMatchObject({
+      'gen_ai.usage.output_tokens': 12, 'gen_ai.usage.cache_write.input_tokens': 2 ** 63 - 1024,
+    });
+    for (const span of spans) expect(attributesOf(span)).not.toHaveProperty(['gen_ai.usage.input_tokens']);
+  });
+
   it('records a tool the SDK ran as an execute_tool span with its arguments and result, and a failed one with its error', async () => {
     const { recorder, generate } = recording();
     const fill = tool({ inputSchema: z.object({}), execute: async (): Promise<string> => { throw new TypeError('no such node'); } });
@@ -656,6 +675,25 @@ describe('redaction and media', () => {
     expect(jsonAttribute(next, 'gen_ai.input.messages')).toContainEqual(expect.objectContaining({ parts: [
       { type: 'tool_call_response', id: 'c1-0', response: { rows: ['[binary 1 bytes omitted]', counts], counts } },
       { type: 'tool_call_response', id: 'c1-1', response: { rows: [counts] } },
+    ] }));
+  });
+
+  it('preserves indexed JSON when toModelOutput changes the length or contents at the same path', async () => {
+    const { recorder, generate } = recording();
+    const rows = new Uint8Array([1, 2, 3]);
+    const read = tool({
+      inputSchema: z.object({}),
+      execute: async () => ({ shorter: rows, changed: rows, same: rows }),
+      toModelOutput: () => ({ type: 'json', value: {
+        shorter: { 0: 42 }, changed: { 0: 1, 1: 2, 2: 4 }, same: { 0: 1, 1: 2, 2: 3 },
+      } }),
+    });
+    await generate({ turns: [{ call: 'read', input: {} }], tools: { read } });
+    const next = chats(spansOf(recorder.drain()))[1]!;
+    expect(jsonAttribute(next, 'gen_ai.input.messages')).toContainEqual(expect.objectContaining({ parts: [
+      { type: 'tool_call_response', id: 'c1-0', response: {
+        shorter: { 0: 42 }, changed: { 0: 1, 1: 2, 2: 4 }, same: '[binary 3 bytes omitted]',
+      } },
     ] }));
   });
 

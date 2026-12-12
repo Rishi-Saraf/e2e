@@ -5,12 +5,26 @@
  * omits inline media, and redacts it value by value.
  */
 
+import { hash } from 'node:crypto';
+import { isTypedArray } from 'node:util/types';
 import type { ModelMessage } from 'ai';
 import { isRecord } from './objects.ts';
 
 /** Where the SDK will turn a typed array into indexed JSON in a later prompt. */
-export type ToolView = { path: string[]; note: string };
+export type ToolView = { path: string[]; note: string; length: number; digest: string };
 type ToolViews = (id: string) => ToolView[] | undefined;
+
+/** Keep both values when two keys redact to the same name. */
+export function setTraceField<T>(fields: Map<string, T>, name: string, value: T): void {
+  let unique = name;
+  for (let n = 2; fields.has(unique); n++) unique = `${name} (${n})`;
+  fields.set(unique, value);
+}
+
+/** Compare only indexed values as JSON, without retaining the bytes or running custom iterators. */
+function viewDigest(values: Record<number, unknown>, length: number): string {
+  return hash('sha256', JSON.stringify(Array.from({ length }, (_, i) => values[i])));
+}
 
 /** The integration flattens file text, references and bytes into indistinguishable blobs. */
 export function readableFile<T>(part: T): T | { type: 'text'; text: string } {
@@ -137,12 +151,12 @@ export function stringify(
   return JSON.stringify(value, function (this: object, key: string, current: unknown) {
     if (current instanceof ArrayBuffer || ArrayBuffer.isView(current)) {
       const note = binaryNote(current.byteLength);
-      if (parents && views && typeof Object.getOwnPropertyDescriptor(current, '0')?.value === 'number') {
+      if (parents && views && isTypedArray(current) && typeof current[0] === 'number') {
         // Walk the stringify holders, skipping the synthetic root key. Never read a getter twice.
         const path = [key];
         for (let parent = parents.get(this); parent; parent = parents.get(parent.holder)) path.push(parent.key);
         path.pop();
-        views.push({ path: path.toReversed(), note });
+        views.push({ path: path.toReversed(), note, length: current.length, digest: viewDigest(current, current.length) });
       }
       return note;
     }
@@ -157,14 +171,8 @@ export function stringify(
     }
     if (typeof current === 'bigint') return redact(current.toString());
     if (current !== null && typeof current === 'object' && !Array.isArray(current)) {
-      // A secret and its literal replacement can both be keys in the same tool result.
       const fields = new Map<string, unknown>();
-      for (const [field, entry] of Object.entries(current)) {
-        const name = redact(field);
-        let unique = name;
-        for (let n = 2; fields.has(unique); n++) unique = `${name} (${n})`;
-        fields.set(unique, entry);
-      }
+      for (const [field, entry] of Object.entries(current)) setTraceField(fields, redact(field), entry);
       current = Object.fromEntries(fields);
     }
     if (current !== null && typeof current === 'object') parents?.set(current, { holder: this, key });
@@ -173,7 +181,7 @@ export function stringify(
 }
 
 /** Restore byte notes on the parsed telemetry copy only, leaving unrelated indexed JSON alone. */
-function omitView(part: Record<string, unknown>, { path, note }: ToolView): void {
+function omitView(part: Record<string, unknown>, { path, note, length, digest }: ToolView): void {
   let holder: object = part;
   let key = 'response';
   for (const field of path) {
@@ -183,10 +191,12 @@ function omitView(part: Record<string, unknown>, { path, note }: ToolView): void
     key = field;
   }
   const copy: unknown = Object.getOwnPropertyDescriptor(holder, key)?.value;
-  // A tool can supply different model output. Only numeric views become flat indexed JSON.
-  if (isRecord(copy) && Object.hasOwn(copy, '0') && Object.keys(copy).every((field, i) =>
-    field === String(i) && (typeof copy[field] === 'number' || copy[field] === null),
-  )) Reflect.set(holder, key, note);
+  // toModelOutput can change even the values at the same path. Never hash a nested subtree.
+  if (!isRecord(copy)) return;
+  const keys = Object.keys(copy);
+  if (keys.length !== length) return;
+  if (!keys.every((field, i) => field === String(i) && (typeof copy[field] === 'number' || copy[field] === null))) return;
+  if (viewDigest(copy, length) === digest) Reflect.set(holder, key, note);
 }
 
 /** A content part of the GenAI message shapes, inline media omitted. */

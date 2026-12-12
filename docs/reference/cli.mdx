@@ -1050,11 +1050,13 @@ Each test attempt that calls the model gets one trace.
 
 Every span of a test carries `e2e.test.title`, `e2e.test.id`, `e2e.test.attempt`
 (zero-based), and `e2e.target`. Spans of a step add `e2e.step.api` and
-`e2e.step.label`. Observations are already redacted, and inline image and
-file bytes become byte counts. If redaction gives two JSON keys the same
-name, e2e adds ` (2)` to the second key so both values survive. If e2e can't
-safely record a structured attribute, it replaces the value with
-`[content omitted]`. If the trace can't be written, the run reports
+`e2e.step.label`. Inline image and file bytes become byte counts.
+
+e2e redacts secrets in attribute names, JSON keys, and text. If two names
+become identical, e2e adds ` (2)` to the second so both values survive.
+It skips numeric attributes the OTLP exporter can't encode safely and
+replaces unreadable structured values with `[content omitted]`.
+If the trace can't be written, the run reports
 `REPORT_WRITE_FAILED` and still writes the test report.
 
 To load the trace into a viewer, post the file to its OTLP/HTTP JSON receiver.

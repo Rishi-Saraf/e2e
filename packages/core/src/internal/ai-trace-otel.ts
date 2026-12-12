@@ -1,11 +1,11 @@
 /** Loaded only for --ai-trace. The AI SDK owns the GenAI spans and OpenTelemetry owns the wire format. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { OpenTelemetry } from '@ai-sdk/otel';
-import { ROOT_CONTEXT, SpanStatusCode, trace, type Attributes, type Span } from '@opentelemetry/api';
+import { ROOT_CONTEXT, SpanStatusCode, trace, type Attributes, type AttributeValue, type Span } from '@opentelemetry/api';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, TracerProvider, type ReadableSpan, type Span as SdkSpan } from '@opentelemetry/sdk-trace';
-import { jsonData, promptMessages, readableFile, redactedContent, type ToolView } from './ai-trace-content.ts';
+import { jsonData, promptMessages, readableFile, redactedContent, setTraceField, type ToolView } from './ai-trace-content.ts';
 import type { ActiveScope, AiTraceSnapshot } from './ai-trace.ts';
 import { providerFailureMessage } from './errors.ts';
 import { isRecord } from './objects.ts';
@@ -297,16 +297,20 @@ export class AiTraceRecorder {
 
   /** Keep only the scalar and array forms emitted by the integration. */
   private attributes(input: Attributes): Attributes {
-    const attributes: Attributes = {};
+    const attributes = new Map<string, AttributeValue>();
     const call = input['e2e.internal.call'];
     const views = typeof call === 'string' ? (id: string) => this.telemetry.views.get(toolKey(call, id)) : undefined;
     for (const [key, value] of Object.entries(input)) {
       if (key.startsWith('e2e.internal.')) continue;
+      let kept: AttributeValue;
+      if (typeof value === 'string') kept = redactedContent(key, value, this.redact, views) ?? this.redact(value);
+      // The serializer emits integers as intValue. Even -(2 ** 63) prints as -9223372036854776000 in JSON.
+      else if (typeof value === 'boolean' || (typeof value === 'number' && Math.abs(value) < 2 ** 63)) kept = value;
+      else if (Array.isArray(value) && value.every(item => typeof item === 'string')) kept = value.map(this.redact);
+      else continue;
       const name = key === 'gen_ai.usage.cache_creation.input_tokens' ? 'gen_ai.usage.cache_write.input_tokens' : key;
-      if (typeof value === 'string') attributes[name] = redactedContent(key, value, this.redact, views) ?? this.redact(value);
-      else if (typeof value === 'number' || typeof value === 'boolean') attributes[name] = value;
-      else if (Array.isArray(value) && value.every(item => typeof item === 'string')) attributes[name] = value.map(this.redact);
+      setTraceField(attributes, this.redact(name), kept);
     }
-    return attributes;
+    return Object.fromEntries(attributes);
   }
 }
