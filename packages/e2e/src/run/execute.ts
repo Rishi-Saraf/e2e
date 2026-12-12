@@ -1046,7 +1046,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       // The verdict is reached before the session closes: nothing after this
       // point changes it, and the close reads it to decide what the attempt's
       // recording is worth.
-      record.status = verdict.settle();
+      record.status = verdict.finish();
       const { skipped } = verdict;
       // A failure outranks the skip; the reason stays beside it.
       if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: truncateUtf8(sanitizeRecordedText(redact(skipped.reason)), 8192) };

@@ -58,6 +58,29 @@ describe('AttemptVerdict', () => {
     expect(skipped.skipped).toBe(skip);
   });
 
+  it('keeps the status it finished with when an interrupt lands after the attempt ended', () => {
+    let interrupted = false;
+    const attempt = new AttemptVerdict({
+      expectedFailure: undefined,
+      interrupted: () => interrupted,
+      serialize: (error, phase) => serializeError(error, { phase }),
+    });
+    attempt.fail(new Error('broke'), 'body');
+    expect(attempt.finish()).toBe('failed');
+    interrupted = true;
+    expect(attempt.status()).toBe('failed');
+    expect(attempt.finish()).toBe('failed');
+  });
+
+  it('notes a failure landing after finish beside the verdict instead of making it one', () => {
+    const attempt = verdict();
+    expect(attempt.finish()).toBe('passed');
+    expect(attempt.fail(new Error('late'), 'cleanup').primary).toBe(false);
+    expect(attempt.status()).toBe('passed');
+    expect(attempt.error()).toBeUndefined();
+    expect(attempt.errors().map((error) => error.phase)).toEqual(['cleanup']);
+  });
+
   it('keeps the first expected-failure reason', () => {
     const attempt = verdict({ expectedFailure: 'from the option' });
     attempt.expectFailure('from test.fail');

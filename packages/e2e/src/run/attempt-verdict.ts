@@ -32,6 +32,8 @@ export class AttemptVerdict {
   #expectedFailure: string | undefined;
   #timedOut = false;
   #settled = false;
+  /** The status `finish` froze: an interrupt or failure landing after it changes nothing. */
+  #finished: AttemptStatus | undefined;
 
   constructor(options: AttemptVerdictOptions) {
     this.#options = options;
@@ -55,10 +57,10 @@ export class AttemptVerdict {
     return this.#expectedFailure;
   }
 
-  /** Records `cause` in `phase`; `primary` says whether it became the verdict. */
+  /** Records `cause` in `phase`; `primary` says whether it became the verdict, which it never does once `finish` ran. */
   fail(cause: unknown, phase: ErrorPhase): { readonly error: E2EError; readonly primary: boolean } {
     const error = classifyError(cause);
-    if (this.#failure !== undefined) {
+    if (this.#failure !== undefined || this.#finished !== undefined) {
       this.secondaryErrors.push(this.#options.serialize(error, phase));
       return { error, primary: false };
     }
@@ -91,8 +93,21 @@ export class AttemptVerdict {
     return this.#statusNow();
   }
 
+  /**
+   * Settles the verdict for good once the attempt is over and returns its
+   * status: what `testInfo.status` reads from then on, so an interrupt that
+   * lands after the attempt ended never turns a saved `'failed'` into
+   * `'interrupted'`.
+   */
+  finish(): AttemptStatus {
+    this.#settled = true;
+    this.#finished ??= this.#statusNow();
+    return this.#finished;
+  }
+
   /** What `testInfo.status` reads: unknown while the body runs, unless it already failed or skipped. */
   status(): AttemptStatus | undefined {
+    if (this.#finished !== undefined) return this.#finished;
     if (!this.#settled && this.#failure === undefined && this.#skipped === undefined) return undefined;
     return this.#statusNow();
   }

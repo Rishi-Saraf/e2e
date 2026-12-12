@@ -519,6 +519,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
           await executor.realms.leave(started.realm).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
         } finally {
           started.info.finish(Date.now() - started.startedMs);
+          verdict.finish();
           budget.end();
           steps.phase = undefined;
           publication.abort();
