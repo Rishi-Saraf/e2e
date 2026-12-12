@@ -149,7 +149,15 @@ export function stringify(
         const note = views.copies.get(hash('sha256', JSON.stringify(current)));
         if (note) return note;
       }
-      return Object.fromEntries(Object.entries(current).map(([key, entry]) => [redact(key), entry]));
+      // A secret and its literal replacement can both be keys in the same tool result.
+      const fields = new Map<string, unknown>();
+      for (const [key, entry] of Object.entries(current)) {
+        const name = redact(key);
+        let unique = name;
+        for (let n = 2; fields.has(unique); n++) unique = `${name} (${n})`;
+        fields.set(unique, entry);
+      }
+      return Object.fromEntries(fields);
     }
     return current;
   });

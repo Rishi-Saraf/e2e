@@ -141,6 +141,30 @@ describe('--ai-trace on the in-process transport', () => {
   });
 });
 
+it('marks a setup attempt SESSION_CONTRACT when its agent succeeds but the session is missing', async () => {
+  const project = createProject({
+    'tests/auth.setup.e2e.ts': `import { test } from 'e2e';
+test.setup('sign in', { sessions: ['user'] }, async ({ app, agent }) => {
+  await app.open();
+  await agent.act('sign in');
+});
+test('account', { session: 'user' }, async () => {});
+`,
+  });
+  const model = installFakeLoopModel(() => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'signed in' } }]);
+  try {
+    const outcome = await runExisting(project, { config: { agents: { default: { model } } }, runOptions: { aiTrace: true } });
+    expect(resultByTitle(outcome, 'sign in').attempts[0]?.error?.code).toBe('SESSION_CONTRACT');
+    const spans = readSpans(project);
+    const attempt = spans.find(span => !span.parentSpanId)!;
+    expect(attempt.status.code).toBe(2);
+    expect(attributesOf(attempt)['error.type']).toBe('SESSION_CONTRACT');
+    expect(childrenOf(spans, attempt, 'agent.act').map(span => span.status)).toEqual([{}]);
+  } finally {
+    project.cleanup();
+  }
+});
+
 it('keeps the report and removes the integration when trace serialization fails', async () => {
   const project = createProject({ 'tests/ok.e2e.ts': "import { test } from 'e2e'; test('ok', async () => {});" });
   const registry = () => Reflect.get(globalThis, 'AI_SDK_TELEMETRY_INTEGRATIONS') ?? [];

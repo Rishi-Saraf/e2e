@@ -11,6 +11,7 @@ import {
   withAiTraceStep,
 } from '@e2e-dev/core/lib/internal/ai-trace';
 import { AiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace-otel';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { context, createNoopMeter, diag, metrics, trace } from '@opentelemetry/api';
 import { StackContextManager } from '@opentelemetry/sdk-trace';
 import { redactedContent, stringify } from '@e2e-dev/core/lib/internal/ai-trace-content';
@@ -359,6 +360,27 @@ describe('AiTraceRecorder', () => {
     expect(named(second, `invoke_agent ${MODEL}`).parentSpanId).toBe(named(first, 'agent.act "abandoned"').spanId);
   });
 
+  it('records CANCELLED when the runner cuts a step while its body is still running', async () => {
+    const { recorder, generate } = recording();
+    const cut = new AbortController();
+    const steps = new StepRecorder('attempt', { signal: cut.signal });
+    const release = gate();
+    try {
+      await attemptScope(SCOPE, async () => {
+        await expect(steps.run('agent', 'agent.act', 'submit', async () => {
+          await generate();
+          cut.abort();
+          await release.promise;
+        })).rejects.toMatchObject({ code: 'CANCELLED' });
+      });
+      const step = named(spansOf(recorder.drain()), 'agent.act "submit"');
+      expect(step.status).toEqual({ code: 2, message: 'agent.act cancelled' });
+      expect(attributesOf(step)['error.type']).toBe('CANCELLED');
+    } finally {
+      release.open();
+    }
+  });
+
   it('uses the settled attempt and step verdicts, redacting before keeping one line', async () => {
     const { recorder, generate } = recording(text => text.replaceAll('line one\nline two', '[secret]'));
     const error = { category: 'test', code: 'ASSERTION_FAILED', message: 'bad key line one\nline two\n+ diff', retryable: false } as const;
@@ -510,12 +532,15 @@ describe('redaction and media', () => {
     const token = 'synthetic-trace-secret-271828';
     let known = false;
     const { recorder, generate } = recording((text) => known ? text.replaceAll(token, '<secret:key>') : text);
-    const read = tool({ inputSchema: z.object({ key: z.string() }), execute: async () => { known = true; return { [token]: `custom ${token}` }; } });
+    const read = tool({ inputSchema: z.object({ key: z.string() }), execute: async () => {
+      known = true;
+      return { [token]: `custom ${token}`, '<secret:key>': 'literal marker' };
+    } });
     await generate({ turns: [{ call: 'read', input: { key: token } }, { text: `saw ${token}` }], tools: { read } });
     const spans = spansOf(recorder.drain());
     const toolSpan = attributesOf(named(spans, 'execute_tool read'));
     expect(toolSpan['gen_ai.tool.call.arguments']).toBe('{"key":"<secret:key>"}');
-    expect(toolSpan['gen_ai.tool.call.result']).toBe('{"<secret:key>":"custom <secret:key>"}');
+    expect(toolSpan['gen_ai.tool.call.result']).toBe('{"<secret:key>":"custom <secret:key>","<secret:key> (2)":"literal marker"}');
     expect(JSON.stringify(spans)).not.toContain(token);
   });
 
