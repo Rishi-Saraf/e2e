@@ -37,6 +37,7 @@
         "shard": 0,
         "skip": { "cause": "filtered", "reason": "outside the shard", "otherShard": false },
         "tags": [""],
+        "annotations": [{ "type": "", "extra": true }, { "type": "   " }],
         "attempts": [
           {
             "shard": 0,

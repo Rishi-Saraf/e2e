@@ -42,6 +42,7 @@ describe('checkout', { tags: ['billing'] }, () => {
 | [`test.setTimeout`](#test-settimeout) | `void` |
 | [`test.slow`](#test-slow) | `void` |
 | [`test.step`](#test-step) | `Promise<T>` |
+| [`test.info`](#test-info) | `TestInfo` |
 | [`test.only`](#test-only) | `TestCase` |
 | [`test.setup`](#test-setup) | `TestCase` |
 | [`test.extend`](#test-extend) | `TestAPI` |
@@ -231,10 +232,11 @@ test.each([
 ])('ships %s for %s', async (speed, price, { screen }) => {});
 ```
 
-- The body gets the row first and the fixtures last. When every row is an
-  array, each row is spread, so `[speed, price]` arrives as
-  `(speed, price, fixtures)`. When any row is not an array, every row
-  arrives whole, as `(row, fixtures)`, as in Vitest and Jest.
+- The body gets the row first, then the fixtures, then
+  [`TestInfo`](#test-info). When every row is an array, each row is spread,
+  so `[speed, price]` arrives as `(speed, price, fixtures, testInfo)`. When
+  any row is not an array, every row arrives whole, as
+  `(row, fixtures, testInfo)`, as in Vitest and Jest.
 - The body names the [fixtures](#fixtures) it uses by destructuring the
   parameter after the row, and e2e sets up only those. A body that uses none
   can leave the parameter out.
@@ -281,7 +283,7 @@ test.each([
 #### `test.for`
 
 [`test.each`](#test-each), except an array row is not spread: the body
-always takes `(row, fixtures)`. Titles are formatted the same way.
+always takes `(row, fixtures, testInfo)`. Titles are formatted the same way.
 
 ```ts
 test.for([
@@ -414,6 +416,60 @@ test('buys a ticket', async ({ screen }) => {
 | `INVALID_ARGUMENT` | A title that is not a non-empty string, or no function. |
 | `CANCELLED` | A call from work its phase left running, such as a body or hook past its timeout. |
 | `COLLECTION_ERROR` | Any other call outside a running test, hook, or fixture, such as one at collection. |
+
+#### `test.info`
+
+Returns [`TestInfo`](#testinfo) for the currently running test attempt. The
+same object is passed as the second parameter of `test`, `test.setup`,
+`beforeEach`, and `afterEach` (and after the fixtures in `test.each` and
+`test.for`), and as the third parameter of a test-scoped fixture.
+
+```ts
+import { writeFileSync } from 'node:fs';
+import { test } from '@e2e-dev/web';
+
+test('checks out', { annotation: { type: 'issue', description: 'https://example.com/42' } }, async ({ app }, testInfo) => {
+  testInfo.annotations.push({ type: 'worker', description: String(testInfo.parallelIndex) });
+  await app.open('/checkout');
+  writeFileSync(testInfo.outputPath('debug.txt'), `retry=${testInfo.retry}`);
+});
+```
+
+- `test.info()` returns the same `TestInfo` instance inside a test body,
+  `beforeEach`, `afterEach`, and test-scoped fixtures.
+- `beforeAll`, `afterAll`, and worker-scoped fixtures receive `WorkerInfo`
+  instead (`workerIndex`, `parallelIndex`, `target`, `config`), since they
+  outlive any single test.
+- Each worker process also sets `process.env.TEST_WORKER_INDEX` and
+  `process.env.TEST_PARALLEL_INDEX` to `String(workerIndex)` and
+  `String(parallelIndex)`. `workerIndex` increments for every worker spawned
+  in the run (including replacements after a failure); `parallelIndex` stays
+  within `0` to `workers - 1` and is never shared by two live workers at once.
+- `testInfo.status` is `undefined` until a failure or verdict is recorded, and
+  is always set (`'passed'`, `'failed'`, `'timed-out'`, `'interrupted'`, or
+  `'skipped'`) once `afterEach` hooks and fixture teardowns run. Compare
+  `testInfo.status` against `testInfo.expectedStatus` (`'passed' | 'failed'`)
+  when `test.fail()` is used. `testInfo.error` holds the primary error
+  (redacted) and `testInfo.errors` holds all errors recorded on the attempt so
+  far.
+- `testInfo.timeout` reflects changes made by `test.setTimeout()` and
+  `test.slow()`, and `testInfo.duration` reports elapsed milliseconds.
+- `testInfo.file`, `line`, and `column` name where the test is declared,
+  which may be a module the test file imports.
+- `testInfo.outputDir` is the attempt's artifact directory (a directory of
+  its own inside the group's for a member of a [`serial`](#serial) group);
+  `testInfo.outputPath(...segments)` resolves a path inside it and refuses
+  paths that escape `outputDir`.
+- `testInfo.annotations` starts with the annotations declared on enclosing
+  describes and the test; entries pushed at runtime are redacted and carried
+  into `report.json`, JUnit `<properties>`, CTRF, Markdown, `trace.md`, the
+  HTML report, and the list reporter.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | Calling `test.info()` inside `beforeAll`, `afterAll`, or a worker-scoped fixture; or passing a path that escapes `outputDir` to `testInfo.outputPath()`. |
+| `CANCELLED` | Calling `test.info()` from work its test left running, such as a body that continues past its timeout. |
+| `COLLECTION_ERROR` | Calling `test.info()` outside a running test (such as at file top level or inside `describe`). |
 
 #### `test.only`
 
@@ -766,6 +822,7 @@ blocked event loop hangs it.
 | [`agent`](#agent) | `string \| readonly string[]` | the run's agents |
 | [`trace`](#trace) | `RecordingMode` | the run's |
 | [`video`](#video) | `RecordingMode` | the run's |
+| [`annotation`](#annotation) | `TestAnnotation \| readonly TestAnnotation[]` | - |
 | [`serial`](#serial) | `boolean` | - |
 | [`parallel`](#parallel) | `boolean` | - |
 | [`sessions`](#sessions) | `readonly string[]` | - |
@@ -945,6 +1002,23 @@ test('checkout', { video: 'on' }, async ({ agent }) => {
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | When an attempt opens that would record video and the handle does not implement `artifacts.startVideo`. |
+
+#### `annotation`
+
+Attaches one `{ type, description? }` annotation or a list of annotations to
+the test (or to every test in a `describe` group). Layers concatenate
+outermost first, and tests can push more entries at runtime through
+`testInfo.annotations`.
+
+```ts
+describe('checkout', { annotation: { type: 'area', description: 'billing' } }, () => {
+  test('applies coupon', { annotation: { type: 'issue', description: 'https://example.com/123' } }, async () => {});
+});
+```
+
+- `type` must be a non-blank string; `description`, when set, must be a string.
+- Annotation values are secret-redacted, sanitized, and length-bounded before
+  entering reports.
 
 #### `serial`
 
@@ -1535,16 +1609,17 @@ export type SuiteFixtures = WorkerFixtures;
 ### `FixtureDefinitions`
 
 ```ts
-export type FixtureFn<Fixtures, Value> = (
+export type FixtureFn<Fixtures, Value, Info = WorkerInfo> = (
   fixtures: Fixtures,
   use: (value: Value) => Promise<void>,
+  info: Info,
 ) => Promise<void>;
 
 export type TestFixtureDefinition<Fixtures, Value> =
-  | FixtureFn<Fixtures, Value>
-  | readonly [FixtureFn<Fixtures, Value>, { readonly scope?: 'test'; readonly auto?: boolean }];
+  | FixtureFn<Fixtures, Value, TestInfo>
+  | readonly [FixtureFn<Fixtures, Value, TestInfo>, { readonly scope?: 'test'; readonly auto?: boolean }];
 export type WorkerFixtureDefinition<Worker, Value> = readonly [
-  FixtureFn<Worker, Value>,
+  FixtureFn<Worker, Value, WorkerInfo>,
   { readonly scope: 'worker'; readonly auto?: boolean },
 ];
 export type FixtureDefinitions<Base, Extra, Worker = {}, ExtraWorker = {}> = {
@@ -1567,7 +1642,7 @@ export type FixtureOverrides<Sees, WorkerSees, Base = Sees, Worker = WorkerSees>
   readonly [K in Extract<keyof Base, PropertyKey>]?: FixtureOverride<Base, Worker, K, Sees, WorkerSees>;
 };
 export type FixtureOverride<Base, Worker, K extends keyof Base, Sees, WorkerSees> = K extends keyof Worker
-  ? FixtureFn<Sees, Base[K]> | readonly [FixtureFn<WorkerSees, Base[K]>, { readonly scope?: FixtureScope; readonly auto?: boolean }]
+  ? FixtureFn<Sees, Base[K], TestInfo> | readonly [FixtureFn<WorkerSees, Base[K], WorkerInfo>, { readonly scope?: FixtureScope; readonly auto?: boolean }]
   : TestFixtureDefinition<Sees, Base[K]>;
 export type TestOverrides<Overrides> = {
   [K in keyof Overrides]-?: Overrides[K] extends readonly [unknown, { readonly scope: 'worker' }] ? never : K;
@@ -1576,28 +1651,99 @@ export type OmitEach<Worker, Names extends PropertyKey> = Worker extends unknown
 export type PickEach<Worker, Names extends PropertyKey> = Worker extends unknown ? Pick<Worker, Extract<Names | 'platform', keyof Worker>> : never;
 ```
 
+### TestInfo
+
+```ts
+export interface TestAnnotation {
+  readonly type: string;
+  readonly description?: string | undefined;
+}
+
+export interface TestTargetInfo {
+  readonly name: string;
+  readonly platform: string;
+  readonly url: string | undefined;
+  readonly environment: 'test' | 'staging' | 'production';
+  readonly fullyParallel: boolean;
+}
+
+export interface TestConfigInfo {
+  readonly projectId: string;
+  readonly projectRoot: string;
+  readonly outputDir: string;
+  readonly timeout: number;
+  readonly launchTimeout: number;
+  readonly actionTimeout: number;
+  readonly assertionTimeout: number;
+  readonly cleanupTimeout: number;
+  readonly retries: number;
+  readonly workers: number;
+  readonly headed: boolean;
+  readonly targets: readonly TestTargetInfo[];
+}
+
+export interface WorkerInfo {
+  readonly workerIndex: number;
+  readonly parallelIndex: number;
+  readonly target: TestTargetInfo;
+  readonly config: TestConfigInfo;
+}
+
+export interface TestInfoError {
+  readonly code: string;
+  readonly message: string;
+  readonly stack?: string | undefined;
+  readonly phase?: 'launch' | 'beforeEach' | 'body' | 'afterEach' | 'cleanup' | undefined;
+}
+
+export type TestInfoStatus = 'passed' | 'failed' | 'timed-out' | 'interrupted' | 'skipped';
+
+export interface TestInfo extends WorkerInfo {
+  readonly testId: string;
+  readonly title: string;
+  readonly titlePath: readonly string[];
+  readonly file: string;
+  readonly line: number;
+  readonly column: number;
+  readonly tags: readonly string[];
+  readonly agent: string;
+  readonly retry: number;
+  readonly repeatEachIndex: number;
+  readonly timeout: number;
+  readonly duration: number;
+  readonly expectedStatus: 'passed' | 'failed';
+  readonly status: TestInfoStatus | undefined;
+  readonly error: TestInfoError | undefined;
+  readonly errors: readonly TestInfoError[];
+  readonly annotations: TestAnnotation[];
+  readonly outputDir: string;
+  outputPath(...pathSegments: string[]): string;
+}
+```
+
 ### Function types
 
 ```ts
-export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
+export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures, testInfo: TestInfo) => void | Promise<void>;
 
 export type SetupFn<Fixtures = TestFixtures> = (
   fixtures: Fixtures & SetupFixtures,
+  testInfo: TestInfo,
 ) => void | Promise<void>;
 
-export type TestHookFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
+export type TestHookFn<Fixtures = TestFixtures, Info = WorkerInfo> = (fixtures: Fixtures, info: Info) => void | Promise<void>;
 
-export type SuiteHookFn = TestHookFn<WorkerFixtures>;
+export type SuiteHookFn = TestHookFn<WorkerFixtures, WorkerInfo>;
 
 export type SynchronousBody<Result> = Extract<Result, PromiseLike<unknown>> extends never
   ? () => Result
   : never;
 
 export type EachArgs<Row, Fixtures> = [Row] extends [readonly unknown[]]
-  ? [...Row, Fixtures]
+  ? [...Row, Fixtures, TestInfo]
   : unknown extends Row
-    ? [...unknown[], Fixtures]
-    : [Row, Fixtures];
+    ? [...unknown[], Fixtures, TestInfo]
+    : [Row, Fixtures, TestInfo];
 
 export type EachFn<Args extends readonly unknown[]> = (...args: Args) => void | Promise<void>;
 

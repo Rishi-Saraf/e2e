@@ -1,10 +1,12 @@
 /** Test-target execution engine. */
 
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
 import { classifyError, ConfigurationError, E2EError, serializeError, sanitizeRecordedText, truncateUtf8, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
-import { attemptStep, isRuntimeSkip, type CaughtRuntimeSkip } from '../internal/skip.ts';
+import { attemptStep, isRuntimeSkip } from '../internal/skip.ts';
+import { buildWorkerInfo, publishTestInfo } from './test-info.ts';
 import { lateExpectedFailureError } from '@e2e-dev/core/lib/internal/expected-failure';
 import { settleExpectedFailure } from './expected-failure.ts';
 import type { ExecutorAttempt } from '@e2e-dev/core/lib/agent/executor';
@@ -18,6 +20,9 @@ import { inLoadOf } from '../collect/collect-file.ts';
 import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
 import { consumedSessions, pairRecordings, type TestTargetPair } from '../collect/select.ts';
 import type { ArtifactStore } from '@e2e-dev/core/lib/types';
+import type { WorkerInfo } from '../types/test-info.ts';
+import { AttemptVerdict, createAttemptTestInfo, type AttemptTestInfoHandle } from './attempt-verdict.ts';
+import type { WorkerSlots } from './worker/protocol.ts';
 import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
 import { planAttemptFixtures, WorkerFixturePool } from './fixture-pool.ts';
@@ -51,7 +56,7 @@ import { isOwnStep, StepRecorder, type StepHoldRequest, type StepProgress } from
 import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, type StepHold } from './step-hold.ts';
 import { HeldTestTools } from './worker/held-test-tools.ts';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
-import { classifyAttemptStatus, WorkerEngine, type WorkerEngineOptions } from '@e2e-dev/core/lib/run/worker-engine';
+import { WorkerEngine, type WorkerEngineOptions } from '@e2e-dev/core/lib/run/worker-engine';
 import { numberedAppLogLines } from '../report/failure-text.ts';
 
 export interface ExecutionEvents {
@@ -111,6 +116,8 @@ type ExecutorHold = {
 
 export interface TargetExecutorOptions extends WorkerEngineOptions {
   readonly artifactsRoot: string;
+  /** The worker's slots: `workerIndex` and `parallelIndex` feed `WorkerInfo` and `TestInfo`. */
+  readonly slots: WorkerSlots;
   /**
    * The directory under `artifactsRoot` a `--last-failed` rerun's attempts
    * write in (`claimRerunDir`), beside the evidence of the run it reruns;
@@ -164,6 +171,8 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
   readonly artifactsRoot: string;
   readonly rerunDir: string | undefined;
   readonly realms: RealmManager;
+  /** Read-only worker metadata passed to worker fixtures and suite hooks. */
+  readonly workerInfo: WorkerInfo;
   /** The worker-scoped `test.extend()` fixtures, torn down before the engine is disposed. */
   readonly workerFixtures: WorkerFixturePool;
   /** What suite hooks and worker fixture teardowns run on. */
@@ -187,7 +196,14 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     this.models = new WorkerModels((error) => {
       options.events?.onRunAbort?.({ error: serializeError(error) });
     });
-    this.workerFixtures = new WorkerFixturePool(options.target, this.services);
+    this.workerInfo = buildWorkerInfo({
+      workerIndex: options.slots.workerIndex,
+      parallelIndex: options.slots.parallelIndex,
+      target: options.target,
+      config: options.config,
+      headed: options.headed,
+    });
+    this.workerFixtures = new WorkerFixturePool(options.target, this.workerInfo, this.services);
     this.suiteHooks = new SuiteHooks({
       target: options.target,
       config: options.config,
@@ -552,7 +568,12 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       shared === undefined
         ? () => steps.completed()
         : () => [...shared.priorSteps, ...steps.completed()];
-    const secondaryErrors: SerializedError[] = [];
+    const verdict = new AttemptVerdict({
+      expectedFailure: pair.options.expectedFailure,
+      interrupted: () => this.interruptSignal.aborted,
+      serialize: (error, atPhase) => serializeError(error, { phase: atPhase, projectRoot: this.config.projectRoot, redact }),
+    });
+    const { secondaryErrors } = verdict;
     const attemptAbort = new AbortController();
     const onInterrupt = () => attemptAbort.abort();
     this.interruptSignal.addEventListener('abort', onInterrupt, { once: true });
@@ -572,17 +593,12 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       memory: shared?.memory ?? new Map<string, unknown>(),
     };
 
+    const ownSegment = resultSegment({ id: resultId(pair.test.id, this.target.name, pair.agent, pair.repeat), file: pair.test.file, titlePath: pair.test.titlePath });
     const artifacts = createAttemptArtifacts({
       artifactsRoot: this.artifactsRoot,
       // Serial members share the group's session, and therefore its artifact
       // directory; registering under their own would not resolve on disk.
-      segments:
-        shared?.artifactSegments ??
-        attemptSegments(
-          this.rerunDir,
-          resultSegment({ id: resultId(pair.test.id, this.target.name, pair.agent, pair.repeat), file: pair.test.file, titlePath: pair.test.titlePath }),
-          attemptIndex,
-        ),
+      segments: shared?.artifactSegments ?? attemptSegments(this.rerunDir, ownSegment, attemptIndex),
       attemptId,
       currentStepId: () => steps.currentStepId,
       ...(this.config.artifactStore === undefined ? {} : { store: this.config.artifactStore }),
@@ -608,12 +624,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       cleanup: 'complete',
     };
 
-    let failure: E2EError | undefined;
-    let failurePhase: AttemptPhase | undefined;
-    /** Set when the body (or a beforeEach) skipped the test with `test.skip(...)` or `test.fixme(...)`. */
-    let skipped: CaughtRuntimeSkip | undefined;
-    /** Why the attempt is expected to fail: the `fail` option, else the first `test.fail(...)` that marked it. */
-    let expectedFailure = pair.options.expectedFailure;
+    let infoHandle: AttemptTestInfoHandle | undefined;
     let phase: AttemptPhase = 'launch';
     /** Moves the attempt to `next`, and the steps it records into the hook they run in (none for the body). */
     const enter = (next: AttemptPhase): void => {
@@ -621,7 +632,6 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       steps.phase = next === 'beforeEach' || next === 'afterEach' ? next : undefined;
       steps.holdable = next === 'beforeEach' || next === 'body';
     };
-    let timedOut = false;
     // The polls the fixtures, the beforeEach hooks, and the body start.
     const bodyPolls = new PollScope('the test body');
     // Captured the moment the primary failure lands: steps that pass later —
@@ -635,17 +645,9 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     // The first failure is the verdict; whatever lands after it, a teardown
     // that also threw or a rejection surfacing late, is kept beside it.
     const recordFailure = (cause: unknown, atPhase: AttemptPhase): void => {
-      const classified = classifyError(cause);
-      if (!isModelUnreachable(classified)) implicatesUnconfirmed = true;
-      if (failure !== undefined) {
-        secondaryErrors.push(
-          serializeError(classified, { phase: atPhase, projectRoot: this.config.projectRoot, redact }),
-        );
-        return;
-      }
-      lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
-      failure = classified;
-      failurePhase = atPhase;
+      const { error, primary } = verdict.fail(cause, atPhase);
+      if (!isModelUnreachable(error)) implicatesUnconfirmed = true;
+      if (primary) lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
     };
     // One more look at the app the moment the failure lands: what the screen
     // held then is the evidence the message lacks. Taken before teardown, so
@@ -654,6 +656,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     // not asked again, so a hung app costs the budget once.
     let evidenceTried = false;
     const captureEvidence = async (): Promise<void> => {
+      const failure = verdict.failure;
       if (failure === undefined || evidenceTried || openSession === null || this.interruptSignal.aborted) return;
       evidenceTried = true;
       const evidence = await captureFailureEvidence({
@@ -837,9 +840,20 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           readScreen: (signal: AbortSignal) => readHeldScreen(session, this.op(this.config.actionTimeout, signal), screens),
         });
       }
-      // `expect.poll` and `expect.soft` take no fixture, so the attempt they
+      // `expect.poll`, `expect.soft`, and `test.info()` take no fixture, so the attempt they
       // run on is published here and cleared when `attemptEnd` fires in `finally`.
       const soft = new SoftFailures();
+      infoHandle = createAttemptTestInfo({
+        workerInfo: this.workerInfo,
+        projectRoot: this.config.projectRoot,
+        pair,
+        retry: attemptIndex,
+        outputDir: shared === undefined ? artifacts.dir : memberOutputDir(artifacts.dir, ownSegment),
+        startedMs,
+        timeout,
+        verdict,
+      });
+      const { testInfo } = infoHandle;
       publishAttempt(
         {
           attemptId,
@@ -848,7 +862,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           assertionTimeout: this.config.assertionTimeout,
           toPass: this.config.toPass,
           recordSecondaryError: (error) => {
-            secondaryErrors.push(serializeError(error, { phase, projectRoot: this.config.projectRoot, redact }));
+            verdict.note(error, phase);
           },
           budget,
           soft,
@@ -856,7 +870,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
             ? {
                 expectFailure: (reason: string) => {
                   if (phase === 'afterEach') throw lateExpectedFailureError();
-                  expectedFailure ??= reason;
+                  verdict.expectFailure(reason);
                 },
               }
             : {}),
@@ -867,8 +881,9 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         },
         attemptEnd.signal,
       );
+      publishTestInfo(attemptId, testInfo, attemptEnd.signal);
 
-      const fixtures = fixturePlan.open({ builtIns, pool: this.workerFixtures, signal: attemptAbort.signal });
+      const fixtures = fixturePlan.open({ builtIns, pool: this.workerFixtures, testInfo, signal: attemptAbort.signal });
 
       /**
        * Steps and polls the body left running when it settled were not
@@ -913,16 +928,12 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           const notAwaited = await abandonNotAwaited();
           if (isRuntimeSkip(cause)) throw cause;
           for (const secondary of [...notAwaited, soft.close()]) {
-            if (secondary !== undefined) {
-              secondaryErrors.push(serializeError(secondary, { phase: 'body', projectRoot: this.config.projectRoot, redact }));
-            }
+            if (secondary !== undefined) verdict.note(secondary, 'body');
           }
           throw cause;
         }
         const [notAwaited, ...moreNotAwaited] = await abandonNotAwaited();
-        for (const secondary of moreNotAwaited) {
-          secondaryErrors.push(serializeError(secondary, { phase: 'body', projectRoot: this.config.projectRoot, redact }));
-        }
+        for (const secondary of moreNotAwaited) verdict.note(secondary, 'body');
         if (notAwaited !== undefined) throw notAwaited;
         // Soft failures fail the attempt once the body has settled, before
         // `afterEach`; a soft matcher in a hook finds collection closed and throws.
@@ -951,7 +962,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       ]);
       try {
         const onTimeout = (): Error => {
-          timedOut = true;
+          verdict.timeOut();
           attemptAbort.abort();
           return new TestTimeoutError(`test timed out after ${timeout.timeoutMs} ms in phase ${phase}`);
         };
@@ -970,7 +981,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         // A body cut short may have been awaiting its polls; they end with it.
         bodyPolls.close();
         // `skipRunningTest` has already refused the cases that may not skip.
-        if (isRuntimeSkip(cause)) skipped = cause;
+        if (isRuntimeSkip(cause)) verdict.skip(cause);
         else {
           recordFailure(cause, phase);
           await captureEvidence();
@@ -1005,6 +1016,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         await captureEvidence();
       }
 
+      verdict.settle();
       enter('afterEach');
       // Each teardown gets its own cleanup budget: a body that timed out or
       // was cancelled must not leave the hook with dead fixtures, and a hook
@@ -1034,28 +1046,28 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       // The verdict is reached before the session closes: nothing after this
       // point changes it, and the close reads it to decide what the attempt's
       // recording is worth.
-      if (failure === undefined && skipped !== undefined) {
-        record.status = 'skipped';
-        record.skip = { cause: skipped.cause, reason: truncateUtf8(sanitizeRecordedText(redact(skipped.reason)), 8192) };
-      } else if (failure === undefined) {
-        record.status = 'passed';
-      } else {
-        record.status = classifyAttemptStatus(failure, timedOut, this.interruptSignal.aborted);
-        record.error = serializeError(failure, { phase: failurePhase ?? phase, projectRoot: this.config.projectRoot, redact });
-        // A failure outranks the skip; the reason stays beside it.
-        if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: truncateUtf8(sanitizeRecordedText(redact(skipped.reason)), 8192) };
+      record.status = verdict.settle();
+      const { skipped } = verdict;
+      // A failure outranks the skip; the reason stays beside it.
+      if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: truncateUtf8(sanitizeRecordedText(redact(skipped.reason)), 8192) };
+      const failure = verdict.serializedFailure();
+      if (failure !== undefined) {
+        record.error = failure;
         // A failure that first landed in teardown has had no look yet.
         await captureEvidence();
       }
-      // The cache below still settles on what the attempt did, read off `failure`.
-      settleExpectedFailure(record, expectedFailure, {
+      // The cache below still settles on what the attempt did, read off the verdict's failure.
+      settleExpectedFailure(record, verdict.expectedFailure, {
         serialize: (error) => serializeError(error, { phase: 'body', projectRoot: this.config.projectRoot, redact }),
         redact,
       });
       for (const cause of await heldTools?.settleRecordings() ?? []) {
         record.cleanup = 'failed';
-        secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
+        verdict.note(cause, 'cleanup');
       }
+
+      const recordedAnnotations = infoHandle?.recordAnnotations(redact) ?? pair.test.annotations;
+      if (recordedAnnotations.length > 0) record.annotations = [...recordedAnnotations];
 
       // A serial member's recording ends with the member, not the group.
       if (openSession !== null && shared !== undefined) {
@@ -1070,7 +1082,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       }
       for (const cause of await guests.settle(record.status)) {
         record.cleanup = 'failed';
-        secondaryErrors.push(serializeError(cause, { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
+        verdict.note(cause, 'cleanup');
       }
       // What a shared session's app logs from here waits for the next member.
       openSession?.appLog.route(undefined);
@@ -1082,6 +1094,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     await artifacts.settle();
     guests.release();
     record.durationMs = Date.now() - startedMs;
+    infoHandle?.finish(record.durationMs);
     record.steps = [...steps.all()];
     const appLog = steps.appLog();
     if (appLog.length > 0) record.appLog = [...appLog];
@@ -1098,8 +1111,8 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         record.status === 'interrupted'
           ? undefined
           : {
-              lastVerifiedStepIndex: failure === undefined ? steps.lastVerifiedStepIndex : lastVerifiedAtFailure,
-              implicatesUnconfirmed: failure === undefined || implicatesUnconfirmed,
+              lastVerifiedStepIndex: verdict.failure === undefined ? steps.lastVerifiedStepIndex : lastVerifiedAtFailure,
+              implicatesUnconfirmed: verdict.failure === undefined || implicatesUnconfirmed,
             };
       const writes = new Map([...(await settleStagedTraces(cache, settlement)), ...(await contextRecordings.settle(settlement))]);
       for (const step of record.steps) {
@@ -1109,4 +1122,14 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     }
     return record;
   }
+}
+
+/**
+ * A serial member's `testInfo.outputDir`: a directory of its own inside the
+ * group attempt's, so members writing the same file name keep both.
+ */
+function memberOutputDir(groupDir: string, ownSegment: string): string {
+  const dir = path.join(groupDir, ownSegment);
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }

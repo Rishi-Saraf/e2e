@@ -18,6 +18,7 @@ export type { TestContext as Context, TestContextOptions as ContextOptions, Test
 export type * from './types/test.ts';
 export type * from './types/expect.ts';
 export type * from './types/services.ts';
+export type * from './types/test-info.ts';
 export type {
   FixtureDefinitions,
   FixtureFn,

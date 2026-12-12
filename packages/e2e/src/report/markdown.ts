@@ -44,6 +44,7 @@ import {
   toldAttempt,
 } from './failure-text.ts';
 import { cell, code, formatDuration, link, type MarkdownPlace, MAX_CELL_CHARS, MAX_ID_CHARS, MAX_PATH_CHARS, MAX_TITLE_CHARS, plural } from './markdown-text.ts';
+import { annotationLabel } from './annotations.ts';
 import { outcome, type Outcome } from './outcome.ts';
 import { systemLoadWarnings } from './load-warnings.ts';
 import { isExploreVerdict } from './traces.ts';
@@ -480,14 +481,17 @@ function row(cells: readonly string[]): string {
 function testRow({ result, final }: Entry, withAgent: boolean): string {
   const skipped = result.status === 'skipped';
   const expected = result.attempts.at(-1)?.expectedFailure;
-  const note = skipped
-    ? `skipped: ${cell(result.skip?.reason ?? 'skipped', MAX_CELL_CHARS, IN_TABLE)}`
-    : expected?.error !== undefined
-      ? `failed as expected: ${cell(expected.reason, MAX_CELL_CHARS, IN_TABLE)}, ${cell(expected.error.code, MAX_CELL_CHARS, IN_TABLE)}: ${cell(expected.error.message, MAX_CELL_CHARS, IN_TABLE)}`
-      : result.status === 'flaky'
-        ? `${plural(final.failedAttempts, 'failed attempt')} first`
-        : '';
-  const name = `${testName(result, IN_TABLE)}${note === '' ? '' : ` (${note})`}`;
+  const inCell = (text: string): string => cell(text, MAX_CELL_CHARS, IN_TABLE);
+  const notes: string[] = [];
+  if (skipped) {
+    notes.push(`skipped: ${inCell(result.skip?.reason ?? 'skipped')}`);
+  } else if (expected?.error !== undefined) {
+    notes.push(`failed as expected: ${inCell(expected.reason)}, ${inCell(expected.error.code)}: ${inCell(expected.error.message)}`);
+  } else if (result.status === 'flaky') {
+    notes.push(`${plural(final.failedAttempts, 'failed attempt')} first`);
+  }
+  for (const annotation of result.annotations ?? []) notes.push(annotationLabel(annotation, inCell));
+  const name = `${testName(result, IN_TABLE)}${notes.length === 0 ? '' : ` (${notes.join('; ')})`}`;
   return row([ICON[statusBucket(result.status)], name, ...(withAgent ? [agentCell(final.final.steps)] : []), skipped ? '' : formatDuration(final.durationMs)]);
 }
 

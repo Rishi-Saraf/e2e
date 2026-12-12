@@ -6,6 +6,7 @@
 import type { testCaseBrand } from '@e2e-dev/core/lib/internal/brands';
 import type { RecordingMode, SetupSession, TestFixtures } from '@e2e-dev/core/lib/types';
 import type { ConfigBase, ConfigFixtures, FixtureDefinitions, FixtureOverrides, InferredConfig, OmitEach, PickEach, SelectedFixtures, TestOverrides, WorkerFixtures } from './fixtures.ts';
+import type { TestAnnotation, TestInfo, WorkerInfo } from './test-info.ts';
 
 export interface SetupFixtures extends TestFixtures {
   /** Saves the sessions the setup test declared. */
@@ -71,6 +72,12 @@ export interface TestOptions {
    * records as one unit. A mode set here is required of the target's engine.
    */
   video?: RecordingMode;
+  /**
+   * Annotations attached to the test (or every test in a group), carried in
+   * the report. One `{ type, description? }` or a list; enclosing describe
+   * annotations come first, then the test's own.
+   */
+  annotation?: TestAnnotation | readonly TestAnnotation[];
 }
 
 export interface DescribeOptions extends TestOptions {
@@ -104,17 +111,24 @@ export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' |
  * parameter (`async ({ app, screen }) => {}`), and the runner sets up only
  * those; a body that takes the whole object (`async (fixtures) => {}`) or a
  * rest property is a `COLLECTION_ERROR`. The same holds for a hook and for
- * the first parameter of a `test.extend()` fixture.
+ * the first parameter of a `test.extend()` fixture. The second parameter
+ * receives `TestInfo`; a body may leave it out.
  */
-export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
-/** A setup test body; `session.save` is the extra fixture. */
+export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures, testInfo: TestInfo) => void | Promise<void>;
+/** A setup test body; `session.save` is the extra fixture, and the second parameter receives `TestInfo`. */
 export type SetupFn<Fixtures = TestFixtures> = (
   fixtures: Fixtures & SetupFixtures,
+  testInfo: TestInfo,
 ) => void | Promise<void>;
-/** A hook body: `beforeEach` and `afterEach` get the test's fixtures, `beforeAll` and `afterAll` its worker fixtures. */
-export type TestHookFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
-/** @deprecated use `TestHookFn<WorkerFixtures>`. */
-export type SuiteHookFn = TestHookFn<WorkerFixtures>;
+/**
+ * A hook body: `beforeEach` and `afterEach` get the test's fixtures and
+ * `TestInfo`, `beforeAll` and `afterAll` its worker fixtures and `WorkerInfo`.
+ * `Info` defaults to `WorkerInfo`, which both receive, so a hook typed without
+ * it fits all four.
+ */
+export type TestHookFn<Fixtures = TestFixtures, Info = WorkerInfo> = (fixtures: Fixtures, info: Info) => void | Promise<void>;
+/** @deprecated use `TestHookFn<WorkerFixtures, WorkerInfo>`. */
+export type SuiteHookFn = TestHookFn<WorkerFixtures, WorkerInfo>;
 /** A `describe` body. An async body is a type error. */
 export type SynchronousBody<Result> = Extract<Result, PromiseLike<unknown>> extends never
   ? () => Result
@@ -168,17 +182,18 @@ export interface TestRegistrar<Fixtures = TestFixtures & WorkerFixtures> {
 
 /**
  * The `test.each` body arguments for the rows' type: array rows spread, then
- * the fixtures. Rows that are not all arrays are passed whole. Not
- * distributive, so a mixed table is decided once, as at run time. An
- * `unknown` row may be either at run time, so only the fixtures, last, are known.
+ * the fixtures, then `TestInfo`. Rows that are not all arrays are passed whole.
+ * Not distributive, so a mixed table is decided once, as at run time. An
+ * `unknown` row may be either at run time, so only the fixtures and `TestInfo`,
+ * last, are known.
  */
 export type EachArgs<Row, Fixtures> = [Row] extends [readonly unknown[]]
-  ? [...Row, Fixtures]
+  ? [...Row, Fixtures, TestInfo]
   : unknown extends Row
-    ? [...unknown[], Fixtures]
-    : [Row, Fixtures];
+    ? [...unknown[], Fixtures, TestInfo]
+    : [Row, Fixtures, TestInfo];
 
-/** A `test.each` or `test.for` body: the row's arguments, then the fixtures. */
+/** A `test.each` or `test.for` body: the row's arguments, then the fixtures, then `TestInfo`. */
 export type EachFn<Args extends readonly unknown[]> = (...args: Args) => void | Promise<void>;
 
 /**
@@ -250,23 +265,23 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    * take an array row's items in order (any other row is the one item). `%#`
    * is the row index, `%$` the row number, `%%` a percent sign. When every
    * row is an array, each row is spread into the body's arguments; otherwise
-   * every row is the first one. The fixtures come last:
+   * every row is the first one. The fixtures come next, then `TestInfo`:
    *
-   *   test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ user }, { app }) => {});
+   *   test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ user }, { app }, testInfo) => {});
    *   test.each([[1, 2, 3]])('%i + %i = %i', async (a, b, sum, { app }) => {});
    *
    * Rows must be a non-empty array. Two rows that format to the same title
    * fail as duplicate titles. As in a test body, destructure the fixtures
    * (`{ app }`): e2e sets up only the ones named there.
    */
-  each<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[...Row, Fixtures & Worker]>;
+  each<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[...Row, Fixtures & Worker, TestInfo]>;
   each<Row>(rows: readonly Row[]): EachRegistrar<EachArgs<Row, Fixtures & Worker>>;
   /**
-   * `test.each` that never spreads: the body takes `(row, fixtures)` for
-   * every row, an array row included. Titles format as in `test.each`.
+   * `test.each` that never spreads: the body takes `(row, fixtures, testInfo)`
+   * for every row, an array row included. Titles format as in `test.each`.
    */
-  for<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker]>;
-  for<Row>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker]>;
+  for<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker, TestInfo]>;
+  for<Row>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker, TestInfo]>;
   /** Registers one test that is expected to fail. */
   fail(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
   /**
@@ -318,6 +333,12 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    * collection, is `COLLECTION_ERROR`.
    */
   step<T>(title: string, body: () => T | Promise<T>): Promise<T>;
+  /**
+   * Returns `TestInfo` for the currently running test attempt. Available inside
+   * a test body, `beforeEach`, `afterEach`, and test-scoped fixtures. Outside a
+   * running test, or inside a suite hook or worker-scoped fixture, throws an error.
+   */
+  info(): TestInfo;
   /** Registers one focused local test. CI rejects focused tests. */
   only(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
   /** Registers one setup test with statically declared session outputs. */
@@ -399,11 +420,11 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
   /** Declares a group synchronously; `describe.fail` declares one whose tests are expected to fail, `describe.only` a focused one. */
   describe: DescribeAPI;
   /** Registers a test-attempt setup hook: it runs after the test's fixtures are set up. */
-  beforeEach(fn: TestHookFn<Fixtures & Worker>): void;
+  beforeEach(fn: TestHookFn<Fixtures & Worker, TestInfo>): void;
   /** Registers a test-attempt teardown hook: it runs before the test's fixtures are torn down. */
-  afterEach(fn: TestHookFn<Fixtures & Worker>): void;
-  /** Registers a suite setup hook, run once per describe between attempts, with the worker fixtures. */
-  beforeAll(fn: TestHookFn<Worker>): void;
-  /** Registers a suite teardown hook, run once per describe between attempts, with the worker fixtures. */
-  afterAll(fn: TestHookFn<Worker>): void;
+  afterEach(fn: TestHookFn<Fixtures & Worker, TestInfo>): void;
+  /** Registers a suite setup hook, run once per describe between attempts, with the worker fixtures and `WorkerInfo`. */
+  beforeAll(fn: TestHookFn<Worker, WorkerInfo>): void;
+  /** Registers a suite teardown hook, run once per describe between attempts, with the worker fixtures and `WorkerInfo`. */
+  afterAll(fn: TestHookFn<Worker, WorkerInfo>): void;
 }

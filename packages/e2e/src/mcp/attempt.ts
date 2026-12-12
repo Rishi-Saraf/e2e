@@ -43,7 +43,8 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
   let single: SingleAttempt<TargetExecutor>;
   try {
     single = await openSingleAttempt(options, options, {
-      engine: (engineOptions) => new TargetExecutor({ ...engineOptions, isolated: false }),
+      // The attempt's worker is the only one in its process, so it is worker 0 in parallel slot 0.
+      engine: (engineOptions) => new TargetExecutor({ ...engineOptions, slots: { workerSlot: 0, workerIndex: 0, parallelIndex: 0 }, isolated: false }),
       identity: (attemptId) => ({
         testId: test?.pair.test.id ?? `session:${target.name}`,
         segments: ['mcp', `${target.name}-${attemptId}`],

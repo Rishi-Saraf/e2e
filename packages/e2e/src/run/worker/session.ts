@@ -19,7 +19,7 @@ import type { SessionStore } from '@e2e-dev/core/lib/run/sessions';
 import type { HoldReads, StepHold } from '../step-hold.ts';
 import type { HeldTestTools } from './held-test-tools.ts';
 import { countsTowardFailureLimit, disappearedResult } from '../units.ts';
-import type { MainToWorker, RunUnitMessage, WirePair, WorkerToMain } from './protocol.ts';
+import type { MainToWorker, RunUnitMessage, WirePair, WorkerSlots, WorkerToMain } from './protocol.ts';
 
 /** Pairs resolved locally for one unit, plus identities that vanished. */
 export interface ResolvedUnitPairs {
@@ -52,8 +52,8 @@ export interface TargetWorkerDeps {
   /** See `TargetExecutorOptions.rerunDir`. */
   readonly rerunDir: string | undefined;
   readonly headed: boolean;
-  /** See `WorkerBootstrap.workerSlot`. */
-  readonly workerSlot: number;
+  /** See `TargetExecutorOptions.slots`. */
+  readonly slots: WorkerSlots;
   /** See `WorkerEngineOptions.worker`. */
   readonly worker?: unknown;
   /** Whether the worker has a process of its own; see `TargetExecutorOptions.isolated`. */
@@ -137,6 +137,7 @@ export class TargetWorker {
         rerunDir: deps.rerunDir,
         sessionStore: deps.sessionStore,
         headed: deps.headed,
+        slots: deps.slots,
         ...(deps.worker === undefined ? {} : { worker: deps.worker }),
         isolated: deps.isolated,
         services: deps.services,
@@ -152,7 +153,7 @@ export class TargetWorker {
         onEvent: (event) => {
           if (event.type === 'notice') this.host.emit({ type: 'notice', message: event.message });
         },
-        noticeLabel: `worker ${String(deps.workerSlot)}`,
+        noticeLabel: `worker ${String(deps.slots.workerSlot)}`,
         onTargetNotice: (message) => this.host.emit({ type: 'notice', message, perTarget: true }),
         events: {
           onResult: (result) => {

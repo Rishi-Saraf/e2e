@@ -31,7 +31,7 @@ function resolveEntry(): { path: string; execArgv: string[] } {
 }
 
 /** Run-wide settings every child-process worker boots with. */
-export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot' | 'worker'> & {
+export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'slots' | 'worker'> & {
   /** The environment every worker process is spawned with. */
   readonly env: NodeJS.ProcessEnv;
   /** The entry of what the target's engine prepared that the worker in `workerSlot` starts with; see `WorkerBootstrap.worker`. */
@@ -43,10 +43,10 @@ export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'wor
 /** Creates the spawn factory the scheduler uses for child-process execution. */
 export function childProcessSpawner(options: ChildProcessSpawnOptions): SpawnUnitRunner {
   const { env, workerFor, callService, ...bootstrap } = options;
-  return (targetName, workerSlot, events) => {
-    const worker = workerFor(targetName, workerSlot);
+  return (targetName, slots, events) => {
+    const worker = workerFor(targetName, slots.workerSlot);
     return new ChildProcessRunner(
-      { ...bootstrap, targetName, workerSlot, ...(worker === undefined ? {} : { worker }) },
+      { ...bootstrap, targetName, slots, ...(worker === undefined ? {} : { worker }) },
       { projectRoot: bootstrap.projectRoot, env, callService },
       events,
     );
@@ -70,7 +70,12 @@ class ChildProcessRunner implements UnitRunner {
       execArgv: entry.execArgv,
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       // Collecting read the project's tsconfig.json files first; the worker warns only about ones it reaches on its own.
-      env: { ...spawn.env, [WARNED_TSCONFIGS_ENV]: warnedTsconfigs() },
+      env: {
+        ...spawn.env,
+        [WARNED_TSCONFIGS_ENV]: warnedTsconfigs(),
+        TEST_WORKER_INDEX: String(bootstrap.slots.workerIndex),
+        TEST_PARALLEL_INDEX: String(bootstrap.slots.parallelIndex),
+      },
     });
     this.child.on('message', (message) => {
       const outbound = message as ChildProcessOutbound;

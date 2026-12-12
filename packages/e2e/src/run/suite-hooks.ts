@@ -53,7 +53,7 @@ export class SuiteHooks implements SuiteHookRunner {
     const label = `${hook.kind} hook`;
     const running = hook.kind === 'beforeAll' ? { name: 'a beforeAll hook', settable: true } : { name: 'an afterAll hook', settable: false };
     await this.within(label, timeoutMs, running, async (builtIns) => {
-      const bound = bindFixtures({ plan, builtIns, pool: workerFixtures });
+      const bound = bindFixtures({ plan, builtIns, pool: workerFixtures, info: workerFixtures.workerInfo });
       await bound.setUp();
       await bound.call(hook);
     });

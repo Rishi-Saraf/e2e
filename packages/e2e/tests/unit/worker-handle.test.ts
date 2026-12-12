@@ -79,7 +79,7 @@ describe('ChildProcessRunner', () => {
         workerFor: () => undefined,
       });
       let exit: string | undefined;
-      const runner = spawn('web', 0, {
+      const runner = spawn('web', { workerSlot: 0, workerIndex: 0, parallelIndex: 0 }, {
         onMessage: () => undefined,
         onExit: (detail) => {
           exit = detail;
@@ -119,6 +119,7 @@ const BOOT_TEST: CollectedTest = {
   options: {},
   sessions: [],
   tags: [],
+  annotations: [],
   fn: () => undefined,
   names: ['app'],
   fixtures: [],
@@ -160,7 +161,7 @@ async function bootedWorker(engine: EngineHandle, host: Omit<TargetWorkerHost, '
     },
   }, async () => ({
     config, target, sessionStore: SessionStore.create('run', tmpdir()),
-    runId: 'run', artifactsRoot: ARTIFACTS_ROOT, rerunDir: undefined, headed: false, workerSlot: 0,
+    runId: 'run', artifactsRoot: ARTIFACTS_ROOT, rerunDir: undefined, headed: false, slots: { workerSlot: 0, workerIndex: 0, parallelIndex: 0 },
     isolated: true, holdSteps: false, services: {},
     resolvePairs: async () => ({ pairs: [pair], missing: [], registration: { tests: [BOOT_TEST], hooks: [] } }),
   }));
