@@ -8,7 +8,8 @@ import { describeValue } from '@e2e-dev/core/lib/config/validate';
 import { CollectionError } from '@e2e-dev/core/lib/internal/errors';
 import { validateTitle } from '@e2e-dev/core/lib/internal/ids';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
-import { redactProviderKeys, registerProviderKeys } from '@e2e-dev/core/lib/run/secrecy';
+import { redactProviderKeys, registerProviderKeys, staticOutputLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
+import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
 import { registrarModuleSlot } from '../internal/registrar-modules.ts';
 import { markRunningTestExpectedToFail } from '@e2e-dev/core/lib/internal/expected-failure';
 import { setRunningTestTimeout, slowRunningTest } from '@e2e-dev/core/lib/internal/test-timeout';
@@ -22,6 +23,7 @@ import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
 import { fixtureNames, type FixtureUserFn } from './fixture-names.ts';
 import { checkDeclaredFixtures, describeFixture, describeUser } from './fixture-plan.ts';
 import { evaluatingModule } from './evaluating-module.ts';
+import { runCollecting } from './collecting.ts';
 import { fixtureIdentities } from './fixture-identity.ts';
 import { checkParallel, checkParallelNesting, configuredParallel } from './parallel.ts';
 import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
@@ -174,6 +176,37 @@ export interface ModuleRegistration {
   readonly parallel?: boolean | undefined;
 }
 
+/**
+ * How collection redacts what a test file declares. A title is part of a
+ * test's id, so it is redacted with the config's static secrets alone, alike
+ * in every process. An annotation is not, and a test that never runs reports
+ * the one it declared, so it also hides the provider keys, in the same pass
+ * as the secrets: a secret that starts a key would otherwise hide the start
+ * and leave the rest of the key unmatched.
+ */
+export interface CollectRedaction {
+  readonly title: (text: string) => string;
+  readonly annotation: (text: string) => string;
+}
+
+/** What collection redacts with under a config whose secrets are `secrets`. */
+export function collectRedaction(secrets: ResolvedConfig['allSecrets']): CollectRedaction {
+  return {
+    title: staticSecretLedger(secrets).redact,
+    // Looked up per call: it registers a provider key exported since the last one.
+    annotation: (text) => staticOutputLedger(secrets).redact(text),
+  };
+}
+
+/** No configured secrets: a title is kept as written, an annotation hides the provider keys. */
+const PROVIDER_KEYS_ONLY: CollectRedaction = {
+  title: (text) => text,
+  annotation: (text) => {
+    registerProviderKeys(process.env);
+    return redactProviderKeys(text);
+  },
+};
+
 class Collector {
   readonly tests: RegisteredTest[] = [];
   readonly hooks: RegisteredHook[] = [];
@@ -187,8 +220,7 @@ class Collector {
 
   constructor(
     moduleFile: string | undefined,
-    /** Rewrites a registered secret value in a title to its marker. */
-    private readonly redactTitle: (title: string) => string,
+    private readonly redaction: CollectRedaction,
     readonly activeConfig?: ActiveConfigContext,
   ) {
     this.moduleFile = moduleFile === undefined ? undefined : realPath(moduleFile);
@@ -208,19 +240,10 @@ class Collector {
   private title(raw: string): string {
     const rawError = validateTitle(raw);
     if (rawError !== null) throw new CollectionError(rawError);
-    const title = this.redactTitle(raw).normalize('NFC');
+    const title = this.redaction.title(raw).normalize('NFC');
     const error = title === raw.normalize('NFC') ? null : validateTitle(title);
     if (error !== null) throw new CollectionError(`${error} once secret values are redacted`);
     return title;
-  }
-
-  /**
-   * Annotations are not part of a test's id, so unlike a title they also hide
-   * the provider keys: a test that never runs reports them as collected.
-   */
-  private redactAnnotation(text: string): string {
-    registerProviderKeys(process.env);
-    return redactProviderKeys(this.redactTitle(text));
   }
 
   private assertOpen(api: string): void {
@@ -290,7 +313,7 @@ class Collector {
       options,
       sessions,
       tags: declaredTags(chain, options),
-      annotations: declaredAnnotations(chain, options, (text) => this.redactAnnotation(text)),
+      annotations: declaredAnnotations(chain, options, this.redaction.annotation),
       fn,
       names: fixtureNames(namedBy?.fn ?? fn, describeUser({ kind, titlePath }), source, namedBy?.position),
       fixtures,
@@ -431,25 +454,26 @@ const collectorSlot = realmSlot<Collector>('e2e.activeCollector.v1');
 /**
  * Runs `load` with a fresh collector active and returns everything it
  * registered. `moduleFile` is the absolute path of the module `load` imports;
- * a test's source prefers a frame in that file. `redactTitle` is applied to
- * every test and describe title as it registers, so a secret a title spells
- * out never reaches a test id, a report, or a path derived from either; the
- * runner passes the static secrets of the config (`staticSecretLedger`), the
- * same in every process, so ids agree across them.
+ * a test's source prefers a frame in that file. `redaction` is applied to
+ * every test and describe title and every declared annotation as it
+ * registers, so a secret they spell out never reaches a test id, a report, or
+ * a path derived from either; the runner passes `collectRedaction` of the
+ * config, whose title redaction is the same in every process, so ids agree
+ * across them.
  */
 export async function collectModule(
   load: () => Promise<unknown>,
   moduleFile?: string,
-  redactTitle: (title: string) => string = (title) => title,
+  redaction: CollectRedaction = PROVIDER_KEYS_ONLY,
   activeConfig?: ActiveConfigContext,
 ): Promise<ModuleRegistration> {
   if (collectorSlot.get(globalThis) !== undefined) {
     throw new CollectionError('collection is already in progress');
   }
-  const collector = new Collector(moduleFile, redactTitle, activeConfig);
+  const collector = new Collector(moduleFile, redaction, activeConfig);
   collectorSlot.set(globalThis, collector);
   try {
-    await load();
+    await runCollecting(load);
   } finally {
     collectorSlot.delete(globalThis);
   }

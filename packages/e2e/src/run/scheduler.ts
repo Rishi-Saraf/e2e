@@ -31,6 +31,7 @@ import type { HeldStep, HoldReads, StepHold, StepHoldContext } from './step-hold
 import { StepAttachmentRelay } from './step-attachment-relay.ts';
 import type { StepProgress } from '@e2e-dev/core/lib/run/steps';
 import type { SpawnUnitRunner, UnitRunner, WorkerSlots } from './unit-runner.ts';
+import { annotationsField } from '../report/annotations.ts';
 import {
   INTERRUPTED_BEFORE_START,
   countsTowardFailureLimit,
@@ -1382,7 +1383,8 @@ class Scheduler {
               error: crash,
               secondaryErrors: [],
               cleanup: 'forced',
-              ...declaredAnnotations(pair),
+              // Declared only: what the test pushed at runtime died with its worker.
+              ...annotationsField(pair.test.annotations),
             },
           ],
         }),
@@ -1456,7 +1458,7 @@ function hungAttempt(hung: WatchedAttempt, pair: TestTargetPair): AttemptRecord 
     error: hangError(hung),
     secondaryErrors: [],
     cleanup: 'forced',
-    ...declaredAnnotations(pair),
+    ...annotationsField(pair.test.annotations),
   };
 }
 
@@ -1472,15 +1474,7 @@ function interruptedAttempt(active: WatchedAttempt | undefined, index: number, p
     artifacts: [],
     secondaryErrors: [],
     cleanup: 'forced',
-    ...declaredAnnotations(pair),
+    ...annotationsField(pair.test.annotations),
   };
 }
 
-/**
- * The annotations of an attempt whose worker died before it recorded its
- * own: the declared ones, already redacted at collection. Runtime pushes
- * died with the worker.
- */
-function declaredAnnotations(pair: TestTargetPair): Pick<AttemptRecord, 'annotations'> {
-  return pair.test.annotations.length === 0 ? {} : { annotations: [...pair.test.annotations] };
-}

@@ -17,11 +17,12 @@ import { abortError, cancelledError, Deadline, withAbort, withTimeout } from '@e
 import { createAgentCacheContext, settleStagedTraces } from '@e2e-dev/core/lib/cache/context';
 import { storedRecordingsFor, type StoredRecordings } from '@e2e-dev/core/lib/cache/rekeyed';
 import { inLoadOf } from '../collect/collect-file.ts';
-import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
+import { collectRedaction, type ModuleRegistration, type RegisteredTest } from '../collect/registry.ts';
 import { consumedSessions, pairRecordings, type TestTargetPair } from '../collect/select.ts';
 import type { ArtifactStore } from '@e2e-dev/core/lib/types';
 import type { WorkerInfo } from '../types/test-info.ts';
 import { AttemptVerdict, createAttemptTestInfo, type AttemptTestInfoHandle } from './attempt-verdict.ts';
+import { annotationsField } from '../report/annotations.ts';
 import type { WorkerSlots } from './worker/protocol.ts';
 import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
@@ -50,7 +51,7 @@ import { ContextRecordings } from './context-recordings.ts';
 import { AttemptGuestSessions } from './guests.ts';
 import { runSerialUnit, type SerialAttemptStart, type SerialHost, type SharedSerialSession } from './serial.ts';
 import { interruptedInPhase, interruptedSkip, pairKey, unitResult, unstartedResult } from './units.ts';
-import { carriedSecrets, processSecrets, redactForSession, sessionLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { carriedSecrets, processSecrets, redactForSession, sessionLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { SessionStaging } from '@e2e-dev/core/lib/run/sessions';
 import { isOwnStep, StepRecorder, type StepHoldRequest, type StepProgress } from '@e2e-dev/core/lib/run/steps';
 import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, type StepHold } from './step-hold.ts';
@@ -218,7 +219,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       timeout: options.config.timeout,
       cleanupTimeout: options.config.cleanupTimeout,
       runErrors: this.runErrors,
-      redactTitle: staticSecretLedger(options.config.allSecrets).redact,
+      redaction: collectRedaction(options.config.allSecrets),
       activeConfig: options.config,
       debug: this.debug,
     });
@@ -447,18 +448,6 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           kind: 'setup',
           staging,
         });
-        const missing = attempt.status === 'passed' ? staging.missing() : [];
-        if (missing.length > 0) {
-          attempt.status = 'failed';
-          attempt.error = serializeError(
-            new E2EError(
-              'test',
-              'SESSION_CONTRACT',
-              `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`,
-            ),
-            { phase: 'body' },
-          );
-        }
         attempts.push(attempt);
         // Sent before teardown and the session saves, as in runOrdinaryPair:
         // a crash in either then lands on this attempt instead of erasing it.
@@ -1034,6 +1023,16 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         }
       }
       await this.settleAttempt(session).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
+      // After teardown, which may still save one; part of the verdict, so `testInfo` reads it too.
+      const missing = context.kind === 'setup' && verdict.failure === undefined && verdict.skipped === undefined ? context.staging.missing() : [];
+      if (missing.length > 0) {
+        // The app did nothing wrong, so there is no screen to capture for it.
+        evidenceTried = true;
+        recordFailure(
+          new E2EError('test', 'SESSION_CONTRACT', `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`),
+          'body',
+        );
+      }
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {
@@ -1066,8 +1065,6 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         verdict.note(cause, 'cleanup');
       }
 
-      const recordedAnnotations = infoHandle?.recordAnnotations(redact) ?? pair.test.annotations;
-      if (recordedAnnotations.length > 0) record.annotations = [...recordedAnnotations];
 
       // A serial member's recording ends with the member, not the group.
       if (openSession !== null && shared !== undefined) {
@@ -1088,6 +1085,12 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       openSession?.appLog.route(undefined);
       openSession?.downloads.route(undefined);
       openSession?.screens.route(undefined);
+      // Last, so a redaction that throws on what the test pushed leaves nothing above undone.
+      try {
+        Object.assign(record, annotationsField(infoHandle?.recordAnnotations(redact) ?? pair.test.annotations));
+      } catch (cause) {
+        verdict.note(cause, 'cleanup');
+      }
     }
 
     // Size and digest land asynchronously; the record is read right after.

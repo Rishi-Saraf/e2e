@@ -27,6 +27,11 @@ export function serialVerdictMember(attempts: readonly SerialAttemptRecord[], te
     .at(-1);
 }
 
+/** A record's optional `annotations` field: absent when there are none, else a copy. */
+export function annotationsField(annotations: readonly AnnotationRecord[]): { readonly annotations?: AnnotationRecord[] } {
+  return annotations.length === 0 ? {} : { annotations: [...annotations] };
+}
+
 const asIs = (text: string): string => text;
 
 /** `type`, or `type: description`, each part passed through its formatter. */

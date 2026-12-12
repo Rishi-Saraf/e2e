@@ -16,6 +16,7 @@ import { openSingleAttempt, type SingleAttempt, type StandaloneHostOptions } fro
 import type { StandaloneAttempt, StandaloneSessionOptions } from '@e2e-dev/core/lib/run/standalone-attempt';
 import { holdSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { TargetExecutor } from '../run/execute.ts';
+import type { WorkerSlots } from '../run/worker/protocol.ts';
 import { createStandaloneTestRun, type StandaloneTest, type StandaloneTestRun } from '../run/standalone-test.ts';
 
 export interface StandaloneAttemptOptions extends StandaloneHostOptions, StandaloneSessionOptions {
@@ -32,6 +33,34 @@ export interface OneShotAttempt extends StandaloneAttempt {
   readonly test: StandaloneTestRun | undefined;
 }
 
+/** The parallel slots of the live attempts in this process. */
+const liveParallel = new Set<number>();
+/** The next attempt's `workerIndex`, never reused, as a run numbers the workers it spawns. */
+let nextWorkerIndex = 0;
+
+/**
+ * The slots of a new attempt's worker. Each attempt is a worker of its own,
+ * the only one on its engine, so its `workerSlot` is 0; several may be live
+ * in one `e2e mcp` process, so each takes the lowest `parallelIndex` none of
+ * them holds, until `release`.
+ */
+export function claimAttemptSlots(): { readonly slots: WorkerSlots; readonly release: () => void } {
+  let parallelIndex = 0;
+  while (liveParallel.has(parallelIndex)) parallelIndex += 1;
+  liveParallel.add(parallelIndex);
+  const slots: WorkerSlots = { workerSlot: 0, workerIndex: nextWorkerIndex, parallelIndex };
+  nextWorkerIndex += 1;
+  let released = false;
+  return {
+    slots,
+    release: () => {
+      if (released) return;
+      released = true;
+      liveParallel.delete(parallelIndex);
+    },
+  };
+}
+
 /**
  * MCP's one attempt on a worker of its own, closed together. The teardown of a
  * test the attempt ran drives the app, so it runs before the worker's close
@@ -40,18 +69,22 @@ export interface OneShotAttempt extends StandaloneAttempt {
 export async function openStandaloneAttempt(options: StandaloneAttemptOptions): Promise<OneShotAttempt> {
   const { config, target, test } = options;
   const releaseRegistry = holdSecretRegistry(config);
+  const slots = claimAttemptSlots();
+  const release = (): void => {
+    slots.release();
+    releaseRegistry();
+  };
   let single: SingleAttempt<TargetExecutor>;
   try {
     single = await openSingleAttempt(options, options, {
-      // The attempt's worker is the only one in its process, so it is worker 0 in parallel slot 0.
-      engine: (engineOptions) => new TargetExecutor({ ...engineOptions, slots: { workerSlot: 0, workerIndex: 0, parallelIndex: 0 }, isolated: false }),
+      engine: (engineOptions) => new TargetExecutor({ ...engineOptions, slots: slots.slots, isolated: false }),
       identity: (attemptId) => ({
         testId: test?.pair.test.id ?? `session:${target.name}`,
         segments: ['mcp', `${target.name}-${attemptId}`],
       }),
     });
   } catch (cause) {
-    releaseRegistry();
+    release();
     throw cause;
   }
   try {
@@ -92,7 +125,7 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
           const closed = (await single.close()).filter((error) => testRun === undefined || error.phase !== 'beforeAll');
           return [...torn, ...closed];
         } finally {
-          releaseRegistry();
+          release();
         }
       })();
       return closing;
@@ -102,7 +135,7 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
     try {
       await single.close();
     } finally {
-      releaseRegistry();
+      release();
     }
     throw cause;
   }

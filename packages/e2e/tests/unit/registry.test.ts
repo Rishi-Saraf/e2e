@@ -990,7 +990,7 @@ describe('collectFromRegistration', () => {
       test.describe(`suite ${value}`, { serial: true }, () => {
         test(`holds ${value}`, noop);
       });
-    }, undefined, redact);
+    }, undefined, { title: redact, annotation: redact });
     const collected = collectFromRegistration('/root', '/root/tests/a.e2e.ts', registration);
     const [only] = collected.tests;
     expect(only!.title).toBe('holds <secret:probe>');
@@ -1003,7 +1003,7 @@ describe('collectFromRegistration', () => {
     const colliding = await collectModule(async () => {
       test(`token ${value}`, noop);
       test('token <secret:probe>', noop);
-    }, undefined, redact);
+    }, undefined, { title: redact, annotation: redact });
     expect(() => collectFromRegistration('/root', '/root/tests/b.e2e.ts', colliding)).toThrow(
       'duplicate title path token <secret:probe> in tests/b.e2e.ts',
     );
@@ -1015,7 +1015,7 @@ describe('collectFromRegistration', () => {
       test.describe(`group ${decomposed}`, () => {
         test(`holds ${decomposed}`, noop);
       });
-    }, undefined, (title) => title.replaceAll(decomposed, '<secret:probe>'));
+    }, undefined, { title: (title) => title.replaceAll(decomposed, '<secret:probe>'), annotation: (text) => text });
     expect(registration.tests[0]!.titlePath).toEqual(['group <secret:probe>', 'holds <secret:probe>']);
   });
 
@@ -1023,10 +1023,10 @@ describe('collectFromRegistration', () => {
     const value = 'Kq7Zr2';
     const title = `${'a'.repeat(512 - value.length)}${value}`;
     const redact = (text: string) => text.replaceAll(value, '<secret:probe>');
-    await expect(collectModule(async () => test(title, noop), undefined, redact)).rejects.toThrow(
+    await expect(collectModule(async () => test(title, noop), undefined, { title: redact, annotation: redact })).rejects.toThrow(
       'title must be 1 through 512 UTF-8 bytes after NFC, got 520 once secret values are redacted',
     );
-    await expect(collectModule(async () => test.describe(title, () => undefined), undefined, redact)).rejects.toThrow(
+    await expect(collectModule(async () => test.describe(title, () => undefined), undefined, { title: redact, annotation: redact })).rejects.toThrow(
       'once secret values are redacted',
     );
   });

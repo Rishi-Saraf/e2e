@@ -10,9 +10,9 @@ import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
 import { realPath } from './real-path.ts';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
-import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { declarationSite } from './fixture-errors.ts';
 import {
+  collectRedaction,
   groupChain,
   groupTitles,
   outermostSerialGroup,
@@ -526,13 +526,13 @@ async function collectFiles(
 ): Promise<{ files: CollectedFile[]; uncollected: UncollectedFile[] }> {
   const files: CollectedFile[] = [];
   const uncollected: UncollectedFile[] = [];
-  const { redact } = staticSecretLedger(config.allSecrets);
+  const redaction = collectRedaction(config.allSecrets);
   for (const file of discovered) {
     const absolutePath = path.join(config.projectRoot, file);
     const skippable = narrowed && !isSelected(file);
     let registration: ModuleRegistration;
     try {
-      registration = await collectFile(absolutePath, 'collect', redact, graph, config);
+      registration = await collectFile(absolutePath, 'collect', redaction, graph, config);
     } catch (cause) {
       if (isVersionSkewError(cause)) {
         throw cause instanceof ConfigurationError ? cause : new ConfigurationError(cause.code, cause.message, { cause });

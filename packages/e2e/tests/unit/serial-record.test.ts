@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { CollectedTest } from '../../src/collect/collect.ts';
+import { collectRedaction } from '../../src/collect/registry.ts';
 import type { ResolvedTestOptions, TestTargetPair } from '../../src/collect/select.ts';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { classifyError, serializeError } from '@e2e-dev/core/lib/internal/errors';
@@ -118,7 +119,7 @@ describe('serial attempt record provenance', () => {
     const target = makeTarget('web', 0);
     const pairs = serialPairs(target).slice(0, 1).map((pair) => ({ ...pair, options: { ...pair.options, retries: 1 } }));
     const file = { file: pairs[0]!.test.file, absolutePath: `/project/${pairs[0]!.test.file}` };
-    const realms = new RealmManager({ targetName: target.name, suiteHooks: plainSuiteHooks(target.platform), timeout: 1000, cleanupTimeout: 1000, runErrors: [], redactTitle: (title) => title });
+    const realms = new RealmManager({ targetName: target.name, suiteHooks: plainSuiteHooks(target.platform), timeout: 1000, cleanupTimeout: 1000, runErrors: [], redaction: collectRedaction(new Map()) });
     const controller = new AbortController();
     let created = 0;
     vi.spyOn(realms, 'create').mockImplementation(async () => {
@@ -166,6 +167,43 @@ describe('serial attempt record provenance', () => {
       expect(serialized.run.serialGroups[0].attempts.map((attempt: { cutRetry: boolean }) => attempt.cutRetry)).toEqual([false, mode !== 'reached']);
       const result = outcome(report.run.results[0]!, new Map(report.run.serialGroups!.map((group) => [group.id, group])));
       expect(result.durationMs).toBe(mode === 'reached' ? 0 : 1250);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it('keeps the declared annotations of a member that disappeared on re-import', async () => {
+    const target = makeTarget('web', 0);
+    const declared = [{ type: 'issue', description: 'https://example.com/7' }];
+    const pairs = serialPairs(target).slice(0, 1).map((pair) => ({ ...pair, test: { ...pair.test, annotations: declared } }));
+    const file = { file: pairs[0]!.test.file, absolutePath: `/project/${pairs[0]!.test.file}` };
+    const realms = new RealmManager({ targetName: target.name, suiteHooks: plainSuiteHooks(target.platform), timeout: 1000, cleanupTimeout: 1000, runErrors: [], redaction: collectRedaction(new Map()) });
+    vi.spyOn(realms, 'create').mockImplementation(async () => realms.adopt({ tests: [], hooks: [] }, file));
+    const groups: SerialGroupRecord[] = [];
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'e2e-serial-record-'));
+    const host: SerialHost = {
+      target,
+      artifactsRoot: dir,
+      rerunDir: undefined,
+      runId: '018f0f5c-7b2a-7abc-8abc-0123456789ab',
+      artifactStore: undefined,
+      interruptSignal: new AbortController().signal,
+      canRetry: false,
+      realms,
+      launchSession: async (_plan, artifactsDir) => openEngineSession(stubEngine('web'), { targetName: target.name, artifactsDir }),
+      closeSession: async () => {},
+      runAttempt: async () => {
+        throw new Error('a member that disappeared never runs');
+      },
+      emit: () => {},
+      pairStarted: () => {},
+      emitSerialGroup: (group) => groups.push(structuredClone(group)),
+      serialMemberFinished: () => {},
+      serialAttemptFinished: () => {},
+    };
+    try {
+      await runSerialUnit(host, pairs, file);
+      const [member] = groups.at(-1)!.attempts[0]!.members;
+      expect(member).toMatchObject({ status: 'failed', error: { code: 'COLLECTION_ERROR' }, annotations: declared });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

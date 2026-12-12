@@ -43,26 +43,36 @@ export function testKey(result: ReportResult): string {
  * there, or after a run that was already flaky, is flaky. A rerun that never
  * reached the test (interrupted, or skipped by a failed setup, predecessor,
  * or hook, or a run limit) keeps the verdict it had, failed, flaky, or
- * passed, and the serial group its attempts live on; a kept verdict carries
- * no skip. A serial member's attempts live on its group, so its result lists
- * none, whatever it was before. A `test.todo` never runs, so a test that
+ * passed, the annotations of the run that reached it, and the serial group
+ * its attempts live on; a kept verdict carries no skip. A serial member's
+ * attempts live on its group, so its result lists none, whatever it was
+ * before. A `test.todo` never runs, so a test that
  * became one keeps none of its earlier attempts.
  */
 function foldRerun(current: ReportResult, history: readonly ReportResult[]): ReportResult {
   if (history.length === 0 || current.skip?.cause === 'todo') return current;
   const before = history.toSorted((a, b) => a.repeat - b.repeat);
   const failure = before.findLast((result) => FAILED_STATUSES.has(result.status));
-  const wasFlaky = before.some((result) => result.status === 'flaky');
-  const failedBefore = failure !== undefined || wasFlaky;
-  const kept = failure?.status ?? (wasFlaky ? 'flaky' : before.some((result) => result.status === 'passed') ? 'passed' : undefined);
-  const status = current.status === 'passed' && failedBefore ? 'flaky' : unreached(current) && kept !== undefined ? kept : current.status;
+  const flaky = before.findLast((result) => result.status === 'flaky');
+  const failedBefore = failure !== undefined || flaky !== undefined;
+  const kept = unreached(current) ? (failure ?? flaky ?? before.findLast((result) => result.status === 'passed')) : undefined;
+  const status = current.status === 'passed' && failedBefore ? 'flaky' : (kept?.status ?? current.status);
+  // The kept verdict's attempts pushed these; the rerun's are only the declared ones.
+  const annotations = kept?.annotations ?? current.annotations;
   const serialGroupId = current.serialGroupId ?? (unreached(current) ? before.findLast((result) => result.serialGroupId !== undefined)?.serialGroupId : undefined);
   const attempts =
     serialGroupId === undefined
       ? [...before.flatMap((result) => result.attempts), ...current.attempts].map((attempt, index) => ({ ...attempt, index }))
       : [];
   const { skip, ...row } = current;
-  return { ...row, status, attempts, ...(status === 'skipped' && skip !== undefined ? { skip } : {}), ...(serialGroupId === undefined ? {} : { serialGroupId }) };
+  return {
+    ...row,
+    status,
+    attempts,
+    ...(annotations === undefined ? {} : { annotations }),
+    ...(status === 'skipped' && skip !== undefined ? { skip } : {}),
+    ...(serialGroupId === undefined ? {} : { serialGroupId }),
+  };
 }
 
 /**

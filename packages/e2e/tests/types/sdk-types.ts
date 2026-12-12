@@ -2625,6 +2625,9 @@ void (infoFromCall.expectedStatus satisfies 'passed' | 'failed');
 void (infoFromCall.status satisfies TestInfoStatus | undefined);
 void (infoFromCall.error satisfies TestInfoError | undefined);
 void (infoFromCall.errors satisfies readonly TestInfoError[]);
+void (infoFromCall.error?.phase satisfies 'beforeEach' | 'body' | 'afterEach' | 'cleanup' | undefined);
+// @ts-expect-error the launch ends before an attempt's TestInfo exists, so no error of it names the launch
+void (infoFromCall.error?.phase === 'launch');
 void (infoFromCall.target satisfies TestTargetInfo);
 void (infoFromCall.config satisfies TestConfigInfo);
 void (infoFromCall.outputDir satisfies string);
@@ -2712,12 +2715,16 @@ beforeAll(untypedHook);
 afterAll(untypedHook);
 beforeEach(untypedHook);
 afterEach(untypedHook);
-// Breaking in this release: a `TestFn` is called with its `TestInfo`.
-function wrapBody(body: TestFn): TestFn {
-  return async (fixtures, testInfo) => {
-    await body(fixtures, testInfo);
+// Breaking in this release: a `TestFn` is called with its `TestInfo`. The
+// wrapper destructures its fixtures, as every test body must to collect.
+function wrapBody(body: TestFn<Pick<TestFixtures, 'app'>>): TestFn<Pick<TestFixtures, 'app'>> {
+  return async ({ app }, testInfo) => {
+    await body({ app }, testInfo);
   };
 }
-void wrapBody;
+test('wrapped', wrapBody(async ({ app }, testInfo) => {
+  void app;
+  void (testInfo.title satisfies string);
+}));
 const annCheck: TestAnnotation = { type: 'owner', description: 'team' };
 void annCheck;

@@ -7,7 +7,7 @@
 
 import { collectFromRegistration, type CollectedTest } from '../../collect/collect.ts';
 import { collectFile } from '../../collect/collect-file.ts';
-import type { ModuleRegistration } from '../../collect/registry.ts';
+import { collectRedaction, type ModuleRegistration } from '../../collect/registry.ts';
 import type { TestTargetPair } from '../../collect/select.ts';
 import { loadConfigModule } from '../../config/load.ts';
 import { assignPorts, resolveProjectConfig } from '@e2e-dev/core/lib/config/resolve';
@@ -18,7 +18,7 @@ import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { classifyError, ConfigurationError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { StreamRedactor } from '@e2e-dev/core/lib/internal/redact';
 import { ConfigLoadHold, writtenChunk } from '../process-output.ts';
-import { processSecrets, registerStaticSecrets, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { SessionStore } from '@e2e-dev/core/lib/run/sessions';
 import { copyServiceValues, type ServiceReply } from '../services.ts';
 import type {
@@ -204,7 +204,7 @@ async function bootstrap(
   let collectCounter = 0;
   const importUnit = (unit: RunUnitMessage): Promise<ModuleRegistration> => {
     collectCounter += 1;
-    return collectFile(unit.absolutePath, `worker-collect-${collectCounter}`, staticSecretLedger(config.allSecrets).redact, undefined, config);
+    return collectFile(unit.absolutePath, `worker-collect-${collectCounter}`, collectRedaction(config.allSecrets), undefined, config);
   };
   // A registration serves every unit of its file this worker runs, so its tests are collected one time.
   const testsById = new WeakMap<ModuleRegistration, ReadonlyMap<string, CollectedTest>>();

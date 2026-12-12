@@ -216,6 +216,8 @@ test.afterEach(async ({}, testInfo) => {
 test('carries its info', { annotation: { type: 'issue', description: 'https://example.com/1233' } }, async ({ app }, testInfo) => {
   await app.open('/');
   testInfo.annotations.push({ type: 'retry', description: String(testInfo.retry) });
+  // Read once the body's turn ended, where test.info() throws: dropped, and the session still closes.
+  testInfo.annotations.push({ type: 'late', get description() { return test.info().title; } });
   await test.step('reads its info', () => expect(test.info()).toBe(testInfo));
 });
 `;
@@ -570,6 +572,15 @@ test(${JSON.stringify(title)}, async ({ app }) => {
   }).toBe(1);
 });
 `;
+    // What the test reads of its worker, in its testInfo and its env, as its annotation.
+    const INDEXES = `import { test } from 'e2e';
+
+test('reads its indexes', async ({ app }, testInfo) => {
+  await app.open('/');
+  const { TEST_WORKER_INDEX, TEST_PARALLEL_INDEX } = process.env;
+  testInfo.annotations.push({ type: 'indexes', description: [testInfo.workerIndex, testInfo.parallelIndex, TEST_WORKER_INDEX, TEST_PARALLEL_INDEX].join('/') });
+});
+`;
     let project: FixtureProject;
 
     beforeAll(() => {
@@ -587,6 +598,8 @@ test('holds its turn', async ({ app }) => {
   await shared.f1Gate;
 });
 `,
+        'tests/indexes-a.e2e.ts': INDEXES,
+        'tests/indexes-b.e2e.ts': INDEXES,
         'tests/marked.e2e.ts': `import { writeFileSync } from 'node:fs';
 import { beforeAll, test } from 'e2e';
 
@@ -627,6 +640,39 @@ test('marks', async ({ app }) => {
       expect(await holding).toMatch(/^Test "holds its turn" \(tests\/held\.e2e\.ts:\d+\) passed/);
       await sessions.closeAll('done');
       expect(existsSync(path.join(project.dir, 'marked.txt'))).toBe(false);
+    });
+
+    it('give each open test session its own parallelIndex and worker index, in testInfo and the env while its test runs', async () => {
+      const before = { worker: process.env['TEST_WORKER_INDEX'], parallel: process.env['TEST_PARALLEL_INDEX'] };
+      const sessions = inProcessHost(project);
+      /** `[workerIndex, parallelIndex, TEST_WORKER_INDEX, TEST_PARALLEL_INDEX]` from an opened test's annotation. */
+      const indexes = (opened: string): string[] => /Annotations: indexes: (\S+)/.exec(opened)![1]!.split('/');
+      try {
+        const opened = await Promise.all([sessions.open({ test: 'tests/indexes-a.e2e.ts' }), sessions.open({ test: 'tests/indexes-b.e2e.ts' })]);
+        const [a, b] = opened.map(indexes);
+        for (const [workerIndex, parallelIndex, envWorker, envParallel] of [a!, b!]) {
+          expect(envWorker).toBe(workerIndex);
+          expect(envParallel).toBe(parallelIndex);
+        }
+        expect([a![1], b![1]].toSorted()).toEqual(['0', '1']);
+        expect(a![0]).not.toBe(b![0]);
+        expect(process.env['TEST_WORKER_INDEX']).toBe(before.worker);
+        expect(process.env['TEST_PARALLEL_INDEX']).toBe(before.parallel);
+        await sessions.closeAll('done');
+        // A later session in the process takes a freed parallel slot and a worker index of its own.
+        const later = inProcessHost(project);
+        try {
+          const [workerIndex, parallelIndex] = indexes(await later.open({ test: 'tests/indexes-a.e2e.ts' }));
+          expect(parallelIndex).toBe('0');
+          expect(Number(workerIndex)).toBeGreaterThan(Math.max(Number(a![0]), Number(b![0])));
+        } finally {
+          await later.closeAll('done');
+        }
+      } finally {
+        await sessions.closeAll('done');
+      }
+      expect(process.env['TEST_WORKER_INDEX']).toBe(before.worker);
+      expect(process.env['TEST_PARALLEL_INDEX']).toBe(before.parallel);
     });
 
     it('collect and run their tests one at a time, and both pass', async () => {

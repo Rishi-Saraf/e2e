@@ -1,7 +1,9 @@
 /**
  * Edge cases of `testInfo` and annotations: a body left running past its
  * timeout, serial members' `outputDir`, a test declared in an imported
- * module, a worker that dies mid-test, and two programmatic runs at once.
+ * module, a worker that dies mid-test, secrets an annotation spells out, a
+ * setup that saves no session, an annotation that throws when read, and two
+ * programmatic runs at once.
  */
 
 import { readFileSync } from 'node:fs';
@@ -175,6 +177,189 @@ test('ran one', { annotation }, async () => {});
     } finally {
       if (previous === undefined) delete process.env['OPENAI_API_KEY'];
       else process.env['OPENAI_API_KEY'] = previous;
+    }
+  });
+
+  it('redacts a provider key whole when a configured secret is its start, in a test that never runs and one that does', async () => {
+    const key = 'sk-probe-Overlap-Zq81xK2mWv7Lr9Tn4Hc6';
+    const previous = process.env['OPENAI_API_KEY'];
+    process.env['OPENAI_API_KEY'] = key;
+    try {
+      const { engine } = createFakeEngine();
+      const { outcome, project } = await runProject(
+        {
+          'tests/keys.e2e.ts': `import { test } from 'e2e';
+
+const annotation = { type: 'key', description: 'key ' + process.env.OPENAI_API_KEY };
+test('skipped one', { skip: true, annotation }, async () => {});
+test('ran one', { annotation }, async ({}, testInfo) => {
+  testInfo.annotations.push({ type: 'pushed', description: process.env.OPENAI_API_KEY });
+});
+`,
+        },
+        { config: engineConfig(engine, { retries: 0, secrets: { PREFIX: 'sk-probe-Overlap' } }) },
+      );
+      try {
+        assertValidReport(outcome.report);
+        const written = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
+        expect(written).not.toContain('Zq81xK2mWv7Lr9Tn4Hc6');
+        expect(written).not.toContain('sk-probe-Overlap');
+        const byTitle = (title: string) => outcome.report.run.results.find((result) => result.titlePath.at(-1) === title)!;
+        expect(byTitle('skipped one').annotations).toEqual([{ type: 'key', description: 'key <secret:OPENAI_API_KEY>' }]);
+      } finally {
+        project.cleanup();
+      }
+    } finally {
+      if (previous === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = previous;
+    }
+  });
+
+  it('fails a setup that saves no session through its verdict, so a kept testInfo agrees with the record', async () => {
+    const { engine } = createFakeEngine({ storage: true });
+    const { outcome, project } = await runProject(
+      {
+        'tests/auth.setup.e2e.ts': `import { writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+let kept;
+test.afterAll(() => {
+  writeFileSync(new URL('../kept.json', import.meta.url), JSON.stringify({ status: kept.status, error: kept.error, errors: kept.errors.map((error) => error.code) }));
+});
+test.setup('login', { sessions: ['user'] }, async ({}, testInfo) => {
+  kept = testInfo;
+});
+`,
+        'tests/uses.e2e.ts': `import { test } from 'e2e';
+test('uses the session', { session: 'user' }, async () => {});
+`,
+      },
+      { config: engineConfig(engine, { retries: 0 }) },
+    );
+    try {
+      assertValidReport(outcome.report);
+      const result = outcome.report.run.results.find((candidate) => candidate.titlePath.at(-1) === 'login');
+      expect(result!.status).toBe('failed');
+      const recorded = result!.attempts.at(-1)!.error!;
+      expect(recorded).toMatchObject({ code: 'SESSION_CONTRACT', phase: 'body' });
+      const kept = JSON.parse(readFileSync(path.join(project.dir, 'kept.json'), 'utf8')) as Record<string, unknown>;
+      expect(kept).toMatchObject({ status: 'failed', error: { code: 'SESSION_CONTRACT', phase: 'body', message: recorded.message }, errors: ['SESSION_CONTRACT'] });
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('drops an annotation that throws when read and still closes the session', async () => {
+    let closed = 0;
+    const { engine } = createFakeEngine({
+      onClose: () => {
+        closed += 1;
+      },
+    });
+    const { outcome, project } = await runProject(
+      {
+        'tests/getter.e2e.ts': `import { test } from 'e2e';
+
+test('pushes a getter', async ({ app }, testInfo) => {
+  void app;
+  testInfo.annotations.push({ type: 'kept', description: 'sibling' });
+  // Read once the attempt ended, where test.info() throws.
+  testInfo.annotations.push({ type: 'late', get description() { return test.info().title; } });
+  testInfo.annotations.push({ get type() { throw new Error('unreadable'); } });
+});
+
+test('runs after', async ({ app }) => {
+  void app;
+});
+`,
+      },
+      { config: engineConfig(engine, { retries: 0 }) },
+    );
+    try {
+      assertValidReport(outcome.report);
+      expect(outcome.report.run.results.map((result) => result.status)).toEqual(['passed', 'passed']);
+      expect(outcome.report.run.results[0]!.annotations).toEqual([{ type: 'kept', description: 'sibling' }]);
+      expect(closed).toBe(2);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('keeps the newer programmatic run\'s worker env when the older one ends first, and restores the original after both', async () => {
+    const shared = globalThis as unknown as { olderStarted: () => void; olderGate: Promise<void> };
+    let olderStarted!: () => void;
+    const olderRunning = new Promise<void>((resolve) => {
+      olderStarted = resolve;
+    });
+    let releaseOlder!: () => void;
+    shared.olderStarted = olderStarted;
+    shared.olderGate = new Promise<void>((resolve) => {
+      releaseOlder = resolve;
+    });
+    let newerStarting!: () => void;
+    const newerInStart = new Promise<void>((resolve) => {
+      newerStarting = resolve;
+    });
+    let releaseNewer!: () => void;
+    const newerHeld = new Promise<void>((resolve) => {
+      releaseNewer = resolve;
+    });
+    const slow = createFakeEngine({
+      onStart: async () => {
+        newerStarting();
+        await newerHeld;
+      },
+    });
+    const olderProject = createProject({
+      'tests/older.e2e.ts': `import { test } from 'e2e';
+test('holds', async () => {
+  globalThis.olderStarted();
+  await globalThis.olderGate;
+});
+`,
+    });
+    const newerProject = createProject({
+      'tests/newer.e2e.ts': `import { test } from 'e2e';
+test('reads its env', async ({ app }, testInfo) => {
+  void app;
+  testInfo.annotations.push({ type: 'env', description: process.env.TEST_WORKER_INDEX + '/' + process.env.TEST_PARALLEL_INDEX });
+});
+`,
+    });
+    const original = { TEST_WORKER_INDEX: process.env['TEST_WORKER_INDEX'], TEST_PARALLEL_INDEX: process.env['TEST_PARALLEL_INDEX'] };
+    process.env['TEST_WORKER_INDEX'] = 'outer-worker';
+    process.env['TEST_PARALLEL_INDEX'] = 'outer-parallel';
+    try {
+      const older = runExisting(olderProject, { config: engineConfig(createFakeEngine().engine, { retries: 0 }) });
+      const olderSettled = older.then(() => undefined, () => undefined);
+      let newer: Promise<RunOutcome> | undefined;
+      try {
+        await olderRunning;
+        newer = runExisting(newerProject, { config: engineConfig(slow.engine, { retries: 0 }) });
+        await newerInStart;
+        releaseOlder();
+        expect((await older).exitCode).toBe(0);
+        // The newer run's worker is still live: the older one's end must not put back the original values.
+        expect(process.env['TEST_WORKER_INDEX']).toBe('0');
+        expect(process.env['TEST_PARALLEL_INDEX']).toBe('0');
+      } finally {
+        releaseOlder();
+        releaseNewer();
+        await olderSettled;
+        await newer?.catch(() => undefined);
+      }
+      const newerOutcome = await newer!;
+      expect(newerOutcome.exitCode).toBe(0);
+      expect(newerOutcome.report.run.results[0]!.annotations).toEqual([{ type: 'env', description: '0/0' }]);
+      expect(process.env['TEST_WORKER_INDEX']).toBe('outer-worker');
+      expect(process.env['TEST_PARALLEL_INDEX']).toBe('outer-parallel');
+    } finally {
+      for (const [name, value] of Object.entries(original)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      olderProject.cleanup();
+      newerProject.cleanup();
     }
   });
 

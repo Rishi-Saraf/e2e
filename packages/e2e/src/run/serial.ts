@@ -24,6 +24,7 @@ import type { AttemptRecord, ResultRecord, ResultStatus, SerialAttemptRecord, Se
 import { isFailedStatus } from '@e2e-dev/core/lib/run/records';
 import { isCutSerialRetry, isRetryEligible, retryVerdict, runWithRetries } from './retry.ts';
 import { interruptedSkip, pairResult } from './units.ts';
+import { annotationsField } from '../report/annotations.ts';
 
 /**
  * One shared session for a serial-group attempt: members preserve app state,
@@ -456,6 +457,7 @@ async function runSerialAttempt(
         error: serializeError(
           new ConfigurationError('COLLECTION_ERROR', 'member disappeared on re-import'),
         ),
+        ...annotationsField(member.test.annotations),
         secondaryErrors: [],
       });
       skipRemaining = predecessorFailed(memberIndex);
@@ -576,18 +578,13 @@ function memberFailedWith(
     durationMs: 0,
     steps: [],
     error,
-    ...declaredAnnotations(test),
+    ...annotationsField(test.annotations),
     secondaryErrors: [],
   };
 }
 
 /** What a member record the worker never wrote reads of its test. */
 type MemberTest = Pick<CollectedTest, 'id' | 'annotations'>;
-
-/** A member the worker never reported keeps what its test declares, as a member that ran would. */
-function declaredAnnotations(test: MemberTest): Pick<SerialMemberRecord, 'annotations'> {
-  return test.annotations.length === 0 ? {} : { annotations: [...test.annotations] };
-}
 
 function isFailedMember(member: SerialMemberRecord): member is SerialMemberRecord & { status: FailedStatus } {
   return isFailedStatus(member.status);
@@ -623,7 +620,7 @@ function skippedMember(
     durationMs: 0,
     steps: [],
     skip,
-    ...declaredAnnotations(test),
+    ...annotationsField(test.annotations),
     secondaryErrors: [],
   };
 }

@@ -28,6 +28,7 @@ import type { AnnotationRecord } from '@e2e-dev/core/lib/run/records';
 import { AttemptVerdict, createAttemptTestInfo, type AttemptTestInfoHandle } from './attempt-verdict.ts';
 import { attemptStep, isRuntimeSkip } from '../internal/skip.ts';
 import { publishTestInfo } from './test-info.ts';
+import { swapWorkerEnv } from './worker/worker-env.ts';
 import { settleExpectedFailure } from './expected-failure.ts';
 import { withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { AttemptTimeout, type AttemptBudget } from '@e2e-dev/core/lib/run/budget';
@@ -407,7 +408,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
     // The verdict stands: what lands from here on is noted beside it.
     strayInTurn = (cause) => verdict.note(cause, 'body');
     let evidence: FailureEvidence | undefined;
-    if (failure !== undefined && status !== 'interrupted') {
+    if (failure !== undefined && !env.signal.aborted) {
       evidence = await captureFailureEvidence({
         session: env.session,
         error: failure,
@@ -435,6 +436,13 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
     }
     // Parked until teardown: a body that outlived its turn finds every harness call refused.
     budget.end();
+    // Before the copy below, so a redaction that throws on what the test pushed is reported with it.
+    let annotations: readonly AnnotationRecord[] = [];
+    try {
+      annotations = info.recordAnnotations(env.redact);
+    } catch (cause) {
+      verdict.note(cause, 'cleanup');
+    }
     const error = verdict.serializedFailure();
     // A copy: teardown failures land on the verdict after this outcome is reported.
     const settled: { status: StandaloneTestOutcome['status']; error?: SerializedError; skip?: string; secondaryErrors: SerializedError[]; expectedFailure?: ExpectedFailureInfo } = {
@@ -451,7 +459,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       secondaryErrors: settled.secondaryErrors,
       ...(skipped === undefined ? {} : { skipReason: skipped.reason }),
       ...(evidence === undefined ? {} : { failure: evidence }),
-      annotations: info.recordAnnotations(env.redact),
+      annotations,
       durationMs: Date.now() - startedMs,
       steps: steps.all().slice(0, stepsRan),
     };
@@ -464,12 +472,14 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       if (tearingDown !== undefined || env.signal.aborted) throw new InfrastructureError('CANCELLED', 'the session ended before its test ran');
       begun = true;
       lastTest = test.pair.test.titlePath.join(' › ');
+      const restoreEnv = swapWorkerEnv(executor.workerInfo);
       try {
         const result = await inLoadOf(test.file.registration, execute);
         liveRuns.push(self);
         return result;
       } finally {
         strayInTurn = undefined;
+        restoreEnv();
       }
     });
     ran = executed.then((result) => result.started, () => undefined);
@@ -495,6 +505,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         // As after a run's body: a soft matcher in a teardown hook finds the collection closed.
         soft.close();
         const publication = new AbortController();
+        const restoreEnv = swapWorkerEnv(executor.workerInfo);
         try {
           publishAttempt({
             attemptId, testKind: 'test', assertionTimeout: config.assertionTimeout, toPass: config.toPass,
@@ -524,6 +535,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
           steps.phase = undefined;
           publication.abort();
           strayInTurn = undefined;
+          restoreEnv();
           const live = liveRuns.indexOf(self);
           if (live !== -1) liveRuns.splice(live, 1);
         }

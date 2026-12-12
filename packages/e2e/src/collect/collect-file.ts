@@ -3,7 +3,7 @@
 import type { ActiveConfigContext } from '../config/config-identity.ts';
 import { runInLoad } from '../config/esm-hooks.ts';
 import { loadModule } from '../config/load.ts';
-import { collectModule, type ModuleRegistration } from './registry.ts';
+import { collectModule, type CollectRedaction, type ModuleRegistration } from './registry.ts';
 
 /** The key of the fresh load each registration came from. */
 const loadKeys = new WeakMap<ModuleRegistration, string>();
@@ -16,7 +16,7 @@ const loadKeys = new WeakMap<ModuleRegistration, string>();
 export async function collectFile(
   absolutePath: string,
   cacheKey: string,
-  redactTitle: (title: string) => string,
+  redaction: CollectRedaction,
   graph?: string,
   activeConfig?: ActiveConfigContext,
 ): Promise<ModuleRegistration> {
@@ -28,7 +28,7 @@ export async function collectFile(
       return load.module;
     },
     absolutePath,
-    redactTitle,
+    redaction,
     activeConfig,
   );
   if (key !== undefined) loadKeys.set(registration, key);

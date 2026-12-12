@@ -7,9 +7,9 @@
 #### Migration
 
 ```diff
-  function wrap(body: TestFn): TestFn {
--   return async (fixtures) => body(fixtures);
-+   return async (fixtures, testInfo) => body(fixtures, testInfo);
+  function wrap(body: TestFn<Pick<TestFixtures, 'app'>>): TestFn<Pick<TestFixtures, 'app'>> {
+-   return async ({ app }) => body({ app });
++   return async ({ app }, testInfo) => body({ app }, testInfo);
   }
 ```
 

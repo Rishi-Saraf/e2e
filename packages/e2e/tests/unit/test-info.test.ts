@@ -1,7 +1,11 @@
 /** Unit tests for `test.info()`, `resolveOutputPath`, `sanitizeAnnotations`, annotation registration, and reporter rendering. */
 
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { ResolvedSecret } from '@e2e-dev/core/lib/config/resolve';
+import { registerProviderKey } from '@e2e-dev/core/lib/run/secrecy';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { pollLineage } from '@e2e-dev/core/lib/expect/poll-scope';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
@@ -17,7 +21,7 @@ import {
 import { inSuiteHook } from '@e2e-dev/core/lib/internal/test-timeout';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { collectModule, describe as suite, test } from '../../src/collect/registry.ts';
+import { collectModule, collectRedaction, describe as suite, test } from '../../src/collect/registry.ts';
 import { renderJunitReport } from '../../src/report/junit.ts';
 import { renderCtrfReport } from '../../src/report/ctrf.ts';
 import { renderMarkdownReport } from '../../src/report/markdown.ts';
@@ -58,6 +62,33 @@ describe('resolveOutputPath', () => {
       expect.objectContaining({ code: 'INVALID_ARGUMENT' }),
     );
   });
+
+  it('rejects a path through a symlink under outputDir that leads outside it, and keeps paths that do not exist yet', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'e2e-output-path-'));
+    try {
+      const outputDir = path.join(root, 'out');
+      const outside = path.join(root, 'outside');
+      mkdirSync(path.join(outputDir, 'real'), { recursive: true });
+      mkdirSync(outside);
+      symlinkSync(outside, path.join(outputDir, 'link'));
+      symlinkSync(path.join(root, 'not-there'), path.join(outputDir, 'dangling'));
+      symlinkSync(path.join(outputDir, 'real'), path.join(outputDir, 'inner'));
+      for (const segments of [['link', 'file.txt'], ['link'], ['dangling', 'file.txt']]) {
+        expect(() => resolveOutputPath(outputDir, segments), segments.join('/')).toThrow(
+          expect.objectContaining({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('stay inside') }),
+        );
+      }
+      expect(resolveOutputPath(outputDir, ['inner', 'a.txt'])).toBe(path.join(outputDir, 'inner', 'a.txt'));
+      expect(resolveOutputPath(outputDir, ['logs', 'new', 'a.txt'])).toBe(path.join(outputDir, 'logs', 'new', 'a.txt'));
+      expect(resolveOutputPath(outputDir, ['.'])).toBe(outputDir);
+      const notYet = path.join(root, 'not-yet');
+      expect(resolveOutputPath(notYet, [])).toBe(notYet);
+      expect(resolveOutputPath(notYet, ['.'])).toBe(notYet);
+      expect(resolveOutputPath(notYet, ['a', 'b.txt'])).toBe(path.join(notYet, 'a', 'b.txt'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('sanitizeAnnotations', () => {
@@ -83,6 +114,52 @@ describe('sanitizeAnnotations', () => {
     expect(Buffer.byteLength(sanitized[2]!.description!, 'utf8')).toBeLessThanOrEqual(MAX_ANNOTATION_DESCRIPTION_BYTES);
     expect(sanitized[3]).toEqual({ type: 'non-string-desc' });
     expect(sanitized[4]).toEqual({ type: 'empty-desc' });
+  });
+
+  it('redacts a secret an escape sequence splits, in type and description, before the cut', () => {
+    const redact = (text: string): string => text.replaceAll('ORANGE_VAL', '[REDACTED:fruit]');
+    const [split, cut] = sanitizeAnnotations(
+      [
+        { type: 'ORANGE\u001b[32m_VAL', description: 'key ORANGE\u001b[0m_VAL end' },
+        // Joined, the secret straddles the description's byte limit.
+        { type: 'cut', description: `${'x'.repeat(MAX_ANNOTATION_DESCRIPTION_BYTES - 5)}ORANGE\u001b[0m_VAL` },
+      ],
+      redact,
+    );
+    expect(split).toEqual({ type: '[REDACTED:fruit]', description: 'key [REDACTED:fruit] end' });
+    expect(cut!.description).not.toContain('ORANG');
+    expect(Buffer.byteLength(cut!.description!, 'utf8')).toBeLessThanOrEqual(MAX_ANNOTATION_DESCRIPTION_BYTES);
+  });
+
+  it('drops an entry whose fields throw when read and keeps its siblings', () => {
+    const sanitized = sanitizeAnnotations(
+      [
+        { type: 'before' },
+        {
+          get type(): string {
+            throw new Error('type getter');
+          },
+        },
+        {
+          type: 'info',
+          get description(): string {
+            return currentTestInfo().title;
+          },
+        },
+        new Proxy({}, { getPrototypeOf: () => { throw new Error('proxy'); } }),
+        { type: 'after', description: 'kept' },
+      ],
+      (text) => text,
+    );
+    expect(sanitized).toEqual([{ type: 'before' }, { type: 'after', description: 'kept' }]);
+  });
+
+  it('throws when redaction throws, keeping nothing unredacted', () => {
+    expect(() =>
+      sanitizeAnnotations([{ type: 'issue' }], () => {
+        throw new Error('ledger failed');
+      }),
+    ).toThrow('ledger failed');
   });
 
   it('caps the number of annotations at MAX_ANNOTATIONS', () => {
@@ -188,7 +265,7 @@ describe('annotation collection and validation', () => {
         });
       },
       undefined,
-      (text) => text.replaceAll('SECRET_VAL', '[REDACTED]'),
+      { title: (text) => text, annotation: (text) => text.replaceAll('SECRET_VAL', '[REDACTED]') },
     );
     expect(reg.tests[0]!.annotations).toEqual([
       { type: 'area', description: 'auth [REDACTED]' },
@@ -196,6 +273,91 @@ describe('annotation collection and validation', () => {
       { type: 'issue', description: 'https://example.com/1' },
       { type: 'smoke' },
     ]);
+  });
+
+  it('redacts a secret an escape sequence splits in a declared annotation, on a test that never runs too', async () => {
+    const secrets = new Map<string, ResolvedSecret>([['FRUIT', { name: 'FRUIT', purpose: 'generic-secret', value: 'ORANGE_VAL' }]]);
+    const reg = await collectModule(
+      async () => {
+        test('skipped', { skip: true, annotation: { type: 'ORANGE\u001b[32m_VAL', description: 'key ORANGE\u001b[0m_VAL' } }, async () => {});
+        test('runs', { annotation: { type: 'note', description: `${'x'.repeat(MAX_ANNOTATION_DESCRIPTION_BYTES - 5)}ORANGE\u001b[0m_VAL` } }, async () => {});
+      },
+      undefined,
+      collectRedaction(secrets),
+    );
+    const [skipped, runs] = reg.tests;
+    expect(skipped!.annotations).toEqual([{ type: '<secret:FRUIT>', description: 'key <secret:FRUIT>' }]);
+    expect(runs!.annotations[0]!.description).not.toContain('ORANG');
+  });
+
+  it('redacts a provider key whose start is a configured secret, whole', async () => {
+    const key = 'sk-e2e-overlap-PREFIX-private-suffix-0123456789';
+    registerProviderKey('test-info.overlap', key);
+    const secrets = new Map<string, ResolvedSecret>([['PREFIX', { name: 'PREFIX', purpose: 'generic-secret', value: 'sk-e2e-overlap-PREFIX' }]]);
+    const reg = await collectModule(
+      async () => {
+        test('skipped', { skip: true, annotation: { type: 'key', description: `uses ${key}` } }, async () => {});
+        suite('group', { annotation: { type: key } }, () => {
+          test('runs', async () => {});
+        });
+      },
+      undefined,
+      collectRedaction(secrets),
+    );
+    const text = JSON.stringify(reg.tests.map((registered) => registered.annotations));
+    expect(text).not.toContain('private-suffix');
+    expect(text).not.toContain('0123456789');
+    expect(text).not.toContain('sk-e2e-overlap');
+    expect(reg.tests[0]!.annotations[0]!.description).toMatch(/^uses <secret:[^>]+>$/);
+  });
+
+  it('refuses test.info() during collection while another attempt is published, leaving it untouched', async () => {
+    const end = new AbortController();
+    const info = toyTestInfo();
+    const annotationsBefore = [...info.annotations];
+    publishAttempt(
+      {
+        attemptId: 'att-live',
+        testKind: 'test',
+        assertionTimeout: 5000,
+        toPass: { timeout: 0, intervals: [100] },
+        recordSecondaryError: () => undefined,
+        budget: new AttemptBudget(new AbortController().signal, new Deadline(10_000)),
+        soft: new SoftFailures(),
+      },
+      end.signal,
+    );
+    publishTestInfo('att-live', info, end.signal);
+    try {
+      await expect(
+        collectModule(async () => {
+          test.info().annotations.push({ type: 'leaked' });
+          test('never registers', async () => {});
+        }),
+      ).rejects.toThrow(expect.objectContaining({ code: 'COLLECTION_ERROR', message: expect.stringContaining('being collected') }));
+      await expect(
+        collectModule(async () => {
+          suite('group', () => {
+            test.info();
+          });
+        }),
+      ).rejects.toThrow(expect.objectContaining({ code: 'COLLECTION_ERROR' }));
+      // Work a file's top level awaits is collection too; the attempt running beside it is not.
+      let resume!: () => void;
+      const paused = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const collecting = collectModule(async () => {
+        await paused;
+        test.info();
+      });
+      expect(currentTestInfo()).toBe(info);
+      resume();
+      await expect(collecting).rejects.toThrow(expect.objectContaining({ code: 'COLLECTION_ERROR' }));
+      expect(info.annotations).toEqual(annotationsBefore);
+    } finally {
+      end.abort();
+    }
   });
 
   it('rejects invalid annotation shapes at collection', async () => {
@@ -511,34 +673,37 @@ describe('reporter rendering of annotations', () => {
     expect(chunks.join('')).toContain('pushed: first-try');
   });
 
-  it('preserves annotations across foldLastRun (both carried passes and rerun results)', () => {
+  it('keeps the annotations of the run that reached a test the --last-failed rerun never reached', () => {
     const previous = sampleReport();
-    const rerun = sampleReport();
-    const carriedResult: ReportResult = {
+    const declared = { type: 'issue', description: 'https://example.com/issues/42?a=1&b=2' };
+    const pushed = { type: 'pushed', description: 'first-run' };
+    const failed: ReportResult = {
       ...previous.run.results[0]!,
-      id: 'b'.repeat(64),
-      testId: 'tests/b.e2e.ts::carried',
-      titlePath: ['carried'],
-      annotations: [{ type: 'carried', description: 'from-first-run' }],
+      status: 'failed',
+      annotations: [declared, pushed],
+      attempts: [{ ...previous.run.results[0]!.attempts[0]!, status: 'failed', annotations: [declared, pushed] }],
     };
-    const rerunResult: ReportResult = {
-      ...rerun.run.results[0]!,
-      annotations: [{ type: 'rerun', description: 'updated' }],
-    };
-    const prevDoc: Report1Document = {
-      ...previous,
-      run: { ...previous.run, results: [previous.run.results[0]!, carriedResult] },
-    };
-    const rerunDoc: Report1Document = {
-      ...rerun,
-      run: { ...rerun.run, results: [rerunResult] },
-    };
-    const folded = foldLastRun(rerunDoc, prevDoc);
-    expect(folded.run.results.find((r) => r.id === rerunResult.id)?.annotations).toEqual([
-      { type: 'rerun', description: 'updated' },
-    ]);
-    expect(folded.run.results.find((r) => r.id === carriedResult.id)?.annotations).toEqual([
-      { type: 'carried', description: 'from-first-run' },
-    ]);
+    // Interrupted before its attempt recorded anything: only the declared annotations.
+    const unreached: ReportResult = { ...failed, status: 'interrupted', annotations: [declared], attempts: [] };
+    const folded = foldLastRun(
+      { ...previous, run: { ...previous.run, results: [unreached] } },
+      { ...previous, run: { ...previous.run, results: [failed] } },
+    );
+    const [result] = folded.run.results;
+    expect(result!.status).toBe('failed');
+    expect(result!.annotations).toEqual([declared, pushed]);
+    expect(result!.attempts.at(-1)!.annotations).toEqual(result!.annotations);
+  });
+
+  it('shows the rerun\'s own annotations for a test it reached', () => {
+    const previous = sampleReport();
+    const before: ReportResult = { ...previous.run.results[0]!, status: 'failed', annotations: [{ type: 'run', description: 'first' }] };
+    const rerun: ReportResult = { ...previous.run.results[0]!, status: 'passed', annotations: [{ type: 'run', description: 'second' }] };
+    const folded = foldLastRun(
+      { ...previous, run: { ...previous.run, results: [rerun] } },
+      { ...previous, run: { ...previous.run, results: [before] } },
+    );
+    expect(folded.run.results[0]!.status).toBe('flaky');
+    expect(folded.run.results[0]!.annotations).toEqual([{ type: 'run', description: 'second' }]);
   });
 });

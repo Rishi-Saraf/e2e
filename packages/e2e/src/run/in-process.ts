@@ -19,7 +19,7 @@ import { pairKey } from './units.ts';
 import { copyServiceValues, type RunServices } from './services.ts';
 import type { MainToWorker, RunUnitMessage, WirePair } from './worker/protocol.ts';
 import { TargetWorker, type ResolvedUnitPairs, type TargetWorkerDeps } from './worker/session.ts';
-import { writeWorkerEnv } from './worker/worker-env.ts';
+import { readWorkerEnv, restoreWorkerEnv, writeWorkerEnv, type WorkerEnv } from './worker/worker-env.ts';
 
 export interface InProcessRunnerOptions {
   readonly config: ResolvedConfig;
@@ -56,13 +56,10 @@ export interface InProcessRunnerOptions {
  * last ends. `testInfo` carries each attempt's own slots either way.
  */
 const liveSlots: WorkerSlots[] = [];
-let envBeforeInProcessRuns: Readonly<Record<'TEST_WORKER_INDEX' | 'TEST_PARALLEL_INDEX', string | undefined>> | undefined;
+let envBeforeInProcessRuns: WorkerEnv | undefined;
 
 function claimWorkerEnv(slots: WorkerSlots): void {
-  envBeforeInProcessRuns ??= {
-    TEST_WORKER_INDEX: process.env['TEST_WORKER_INDEX'],
-    TEST_PARALLEL_INDEX: process.env['TEST_PARALLEL_INDEX'],
-  };
+  envBeforeInProcessRuns ??= readWorkerEnv();
   liveSlots.push(slots);
   writeWorkerEnv(slots);
 }
@@ -76,10 +73,7 @@ function releaseWorkerEnv(slots: WorkerSlots): void {
     return;
   }
   if (envBeforeInProcessRuns === undefined) return;
-  for (const [name, value] of Object.entries(envBeforeInProcessRuns)) {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  }
+  restoreWorkerEnv(envBeforeInProcessRuns);
   envBeforeInProcessRuns = undefined;
 }
 

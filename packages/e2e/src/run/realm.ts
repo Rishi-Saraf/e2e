@@ -19,6 +19,7 @@ import {
   groupTitles,
   hooksFor,
   scopeChain,
+  type CollectRedaction,
   type ModuleRegistration,
   type RegisteredHook,
   type RegisteredTest,
@@ -95,8 +96,8 @@ export interface RealmManagerOptions {
   readonly cleanupTimeout: number;
   /** Run-level error sink for hook failures. */
   readonly runErrors: RunError[];
-  /** What collection rewrites titles with (`collectModule`), so a realm's tests match the collected ids. */
-  readonly redactTitle: (title: string) => string;
+  /** What collection redacts with (`collectModule`), so a realm's tests match the collected ids. */
+  readonly redaction: CollectRedaction;
   readonly activeConfig?: ActiveConfigContext | undefined;
   readonly debug?: DebugTrace;
 }
@@ -121,7 +122,7 @@ export class RealmManager {
   async create(file: FileRef): Promise<Realm> {
     this.realmCounter += 1;
     const registration = await this.debug.time('realm.import', () =>
-      collectFile(file.absolutePath, `${this.options.targetName}-${this.realmCounter}`, this.options.redactTitle, undefined, this.options.activeConfig),
+      collectFile(file.absolutePath, `${this.options.targetName}-${this.realmCounter}`, this.options.redaction, undefined, this.options.activeConfig),
     );
     return this.adopt(registration, file);
   }

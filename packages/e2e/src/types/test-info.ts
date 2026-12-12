@@ -73,8 +73,12 @@ export interface TestInfoError {
   readonly message: string;
   /** Stack trace when available, redacted of configured secrets. */
   readonly stack?: string | undefined;
-  /** Phase in which the error occurred, when known. */
-  readonly phase?: 'launch' | 'beforeEach' | 'body' | 'afterEach' | 'cleanup' | undefined;
+  /**
+   * Phase in which the error occurred, when known. `'cleanup'` is an error
+   * recorded after the attempt ended, such as a recording that failed to
+   * stop, which only a `TestInfo` kept past its attempt reads.
+   */
+  readonly phase?: 'beforeEach' | 'body' | 'afterEach' | 'cleanup' | undefined;
 }
 
 /** Outcome status of a test attempt on `TestInfo`. */
