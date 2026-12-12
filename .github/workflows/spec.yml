@@ -475,7 +475,7 @@ jobs:
         with:
           deps-only: true
       - name: Build
-        run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter e2e --filter @e2e-dev/electron run build
+        run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter @e2e-dev/otel --filter e2e --filter @e2e-dev/electron run build
       # The engine's own launches and page-side code on real Electron windows.
       - name: Electron integration tests
         if: ${{ matrix.suite == 'integration' }}
@@ -511,7 +511,7 @@ jobs:
         with:
           agent-device-version: ${{ inputs.agent-device-version }}
       - name: Build
-        run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter e2e --filter @e2e-dev/electron run build
+        run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter @e2e-dev/otel --filter e2e --filter @e2e-dev/electron run build
       - name: Electron unit tests
         if: ${{ matrix.suite == 'integration' }}
         run: pnpm --filter @e2e-dev/electron test

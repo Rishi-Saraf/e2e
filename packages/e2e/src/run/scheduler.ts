@@ -12,7 +12,7 @@ import { testIdentity } from '../collect/collect.ts';
 import { consumedSessions, type TestTargetPair } from '../collect/select.ts';
 import type { SkipInfo } from './records.ts';
 import type { ResolvedTarget } from '../config/project.ts';
-import type { AiTraceSnapshot } from '@e2e-dev/core/lib/internal/ai-trace';
+import type { AiTraceSnapshot } from '@e2e-dev/otel';
 import type { DebugSnapshot } from '@e2e-dev/core/lib/internal/debug';
 import {
   classifyError,

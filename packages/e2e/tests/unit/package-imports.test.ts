@@ -41,11 +41,7 @@ const SCOPES: readonly Scope[] = [
     dir: 'e2e',
     optionalPeerHomes: {
       ai: [],
-      '@ai-sdk/otel': [],
-      '@opentelemetry/api': [],
-      '@opentelemetry/otlp-transformer': [],
-      '@opentelemetry/resources': [],
-      '@opentelemetry/sdk-trace': [],
+      '@e2e-dev/otel': ['run/ai-trace.ts'],
       '@ai-sdk/anthropic': ['oauth/opencode-console.ts'],
       '@ai-sdk/google': ['oauth/opencode-console.ts'],
       '@ai-sdk/openai': ['oauth/chatgpt.ts', 'oauth/copilot.ts', 'oauth/opencode-console.ts'],
@@ -57,15 +53,11 @@ const SCOPES: readonly Scope[] = [
   { dir: 'web', optionalPeerHomes: { e2e: ['runner-test.ts'] } },
   { dir: 'mobile', optionalPeerHomes: { ai: [], e2e: ['runner-test.ts'] } },
   { dir: 'github', optionalPeerHomes: {} },
+  { dir: 'otel', optionalPeerHomes: {} },
   {
     dir: 'core',
     optionalPeerHomes: {
       ai: ['agent/ai-sdk.ts'],
-      '@ai-sdk/otel': ['internal/ai-trace-otel.ts'],
-      '@opentelemetry/api': ['internal/ai-trace-otel.ts'],
-      '@opentelemetry/otlp-transformer': ['internal/ai-trace-otel.ts'],
-      '@opentelemetry/resources': ['internal/ai-trace-otel.ts'],
-      '@opentelemetry/sdk-trace': ['internal/ai-trace-otel.ts'],
     },
   },
 ];

@@ -21,7 +21,7 @@ import {
   type FixtureProject,
   type RunOutcome,
 } from '../helpers/run-project.ts';
-import type { AiTraceDocument } from '@e2e-dev/core/lib/internal/ai-trace';
+import type { AiTraceDocument } from '@e2e-dev/otel';
 import { registerProviderKey } from '@e2e-dev/core/lib/run/secrecy';
 import { attributesOf, jsonAttribute, spansOf, type OtlpResourceSpans, type OtlpSpan } from '../helpers/otlp.ts';
 
@@ -55,7 +55,7 @@ function readSpans(project: FixtureProject): OtlpSpan[] {
   const document = JSON.parse(text) as AiTraceDocument;
   for (const { resource, scopeSpans } of document.resourceSpans as OtlpResourceSpans[]) {
     expect(attributesOf(resource)['service.name']).toBe('e2e');
-    expect(scopeSpans.map(({ scope }) => scope.name)).toEqual(['@e2e-dev/core']);
+    expect(scopeSpans.map(({ scope }) => scope.name)).toEqual(['@e2e-dev/otel']);
   }
   const spans = spansOf(document);
   for (const span of spans) {

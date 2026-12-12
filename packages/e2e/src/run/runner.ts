@@ -30,7 +30,7 @@ import {
   type ErrorPhase,
 } from '@e2e-dev/core/lib/internal/errors';
 import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { AiTraceCollector, type AiTraceRecorder, loadAiTraceSdk, registerAiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace';
+import { AiTraceCollector, type AiTraceRecorder, loadAiTraceSdk, registerAiTraceRecorder } from './ai-trace.ts';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import { resultId, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';

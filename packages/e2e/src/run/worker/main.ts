@@ -11,8 +11,8 @@ import type { ModuleRegistration } from '../../collect/registry.ts';
 import { loadConfigModule } from '../../config/load.ts';
 import { assignPorts, resolveProjectConfig } from '../../config/project.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
-import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { AiTraceRecorder, registerAiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace';
+import { scopeStorage } from '@e2e-dev/core/lib/internal/ai-trace';
+import { type AiTraceRecorder, loadAiTraceSdk } from '../ai-trace.ts';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { classifyError, ConfigurationError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { StreamRedactor } from '@e2e-dev/core/lib/internal/redact';
@@ -182,12 +182,7 @@ function fatal(cause: unknown): void {
 async function bootstrap(
   message: WorkerBootstrap,
   debug: DebugTrace,
-  aiTrace: AiTraceRecorder | undefined,
 ): Promise<TargetWorkerDeps> {
-  // Registered before the config loads: a config module may construct an
-  // executor that imports the AI SDK itself, and the integration list is
-  // process-wide, so calls from either module instance land in one trace.
-  if (aiTrace !== undefined) await registerAiTraceRecorder(aiTrace, loadAiSdk);
   // What the config's top-level code prints is held until its secrets are
   // registered, so it is redacted like a test's output.
   const { config, target } = await configLoad.during(
@@ -303,7 +298,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
       // This worker owns its trace outright, so each drain point (unit-done,
       // shutdown-done) ships the entries accumulated since the previous one.
       const debug = new DebugTrace(message.bootstrap.debug);
-      const aiTrace = message.bootstrap.aiTrace ? new AiTraceRecorder(processSecrets.redact) : undefined;
+      let aiTrace: AiTraceRecorder | undefined;
       const emit = (outbound: WorkerToMain): void | Promise<void> => {
         // Once the runner is gone, a missing send callback must not hold up engine disposal.
         if (outbound.type === 'cleanup-error') return Promise.race([send(outbound), disconnected]);
@@ -333,7 +328,14 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
       };
       worker = new TargetWorker(
         { emit, fatal, finished: () => exitAfterFlush(0) },
-        () => bootstrap(message.bootstrap, debug, aiTrace),
+        async () => {
+          // Config code can make model calls through its own copy of the AI SDK.
+          if (message.bootstrap.aiTrace) {
+            const { registerWorkerAiTrace } = await loadAiTraceSdk();
+            aiTrace = registerWorkerAiTrace(scopeStorage, processSecrets.redact);
+          }
+          return bootstrap(message.bootstrap, debug);
+        },
       );
       worker.start();
       return;

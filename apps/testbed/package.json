@@ -28,6 +28,7 @@
     "@e2e-dev/lightpanda": "workspace:*",
     "@e2e-dev/moli": "workspace:*",
     "@e2e-dev/notte": "workspace:*",
+    "@e2e-dev/otel": "workspace:*",
     "@e2e-dev/web": "workspace:*",
     "e2e": "workspace:*",
     "resend": "6.45.0"

@@ -10,7 +10,7 @@
 import type { ResolvedTestOptions } from '../../collect/select.ts';
 import type { SkipInfo, TestIdentity } from '../records.ts';
 import type { CliOverrides, PortAssignments, ResolvedTarget } from '../../config/project.ts';
-import type { AiTraceSnapshot } from '@e2e-dev/core/lib/internal/ai-trace';
+import type { AiTraceSnapshot } from '@e2e-dev/otel';
 import type { DebugSnapshot } from '@e2e-dev/core/lib/internal/debug';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import type { AttemptRecord, ResultRecord, RunError, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord, WireResultRecord } from '../records.ts';

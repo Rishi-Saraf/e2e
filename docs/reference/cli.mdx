@@ -1017,25 +1017,23 @@ traces to `<output>/ai-trace.json` as one line of OTLP JSON. Model calls use the
 The OpenTelemetry format is available from `e2e` 0.27.0. Earlier releases write
 an AI SDK devtools database.
 
-`--ai-trace` records through the AI SDK's OpenTelemetry integration and the
-OpenTelemetry SDK. Install the tracing packages next to `ai`.
+Install `@e2e-dev/otel` alongside `ai` to use `--ai-trace`. It includes the
+AI SDK's OpenTelemetry integration and the OpenTelemetry SDK. The runner
+loads it only when you enable AI tracing.
 
 <CodeGroup>
 ```bash npm
-npm install -D @ai-sdk/otel @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+npm install -D @e2e-dev/otel
 ```
 
 ```bash pnpm
-pnpm add -D @ai-sdk/otel @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+pnpm add -D @e2e-dev/otel
 ```
 
 ```bash bun
-bun add -d @ai-sdk/otel @opentelemetry/api @opentelemetry/resources @opentelemetry/sdk-trace @opentelemetry/otlp-transformer
+bun add -d @e2e-dev/otel
 ```
 </CodeGroup>
-
-Update `@ai-sdk/otel` and `ai` together. For example, use `@ai-sdk/otel`
-1.0.194 with `ai` 7.1.4.
 
 Each test attempt that calls the model gets one trace.
 

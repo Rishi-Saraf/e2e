@@ -6,10 +6,18 @@ import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, TracerProvider, type ReadableSpan, type Span as SdkSpan } from '@opentelemetry/sdk-trace';
 import { jsonData, promptMessages, readableFile, redactedContent, setTraceField, type ToolView } from './ai-trace-content.ts';
-import type { ActiveScope, AiTraceSnapshot } from './ai-trace.ts';
-import { providerFailureMessage } from './errors.ts';
-import { isRecord } from './objects.ts';
-import { packageVersion } from './package-version.ts';
+import type { ActiveScope } from '@e2e-dev/core/lib/internal/ai-trace';
+import { providerFailureMessage } from '@e2e-dev/core/lib/internal/errors';
+import { isRecord } from '@e2e-dev/core/lib/internal/objects';
+import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
+
+/** The OTLP serializer owns the contents of each resource. */
+export interface AiTraceDocument {
+  readonly resourceSpans: readonly unknown[];
+}
+
+/** A failed batch invalidates the whole file, even when other workers succeeded. */
+export type AiTraceSnapshot = AiTraceDocument & { readonly failed?: true };
 
 // The integration has no meter option. Its private hook would send raw model IDs and
 // exception names to the host's global meter before redaction. Refuse an incompatible
@@ -168,7 +176,7 @@ export class AiTraceRecorder {
       forceFlush: async () => {},
       shutdown: async () => {},
     }],
-  }).getTracer('@e2e-dev/core', packageVersion(import.meta.url, '../../package.json', '0.0.0'));
+  }).getTracer('@e2e-dev/otel', packageVersion(import.meta.url, '../package.json', '0.0.0'));
 
   readonly telemetry: Recording;
 

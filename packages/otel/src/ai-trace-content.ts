@@ -8,7 +8,7 @@
 import { hash } from 'node:crypto';
 import { isTypedArray } from 'node:util/types';
 import type { ModelMessage } from 'ai';
-import { isRecord } from './objects.ts';
+import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 
 /** Where the SDK will turn a typed array into indexed JSON in a later prompt. */
 export type ToolView = { path: string[]; note: string; length: number; digest: string };

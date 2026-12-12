@@ -1,4 +1,4 @@
-import type { AiTraceDocument } from '@e2e-dev/core/lib/internal/ai-trace';
+import type { AiTraceDocument } from '@e2e-dev/otel';
 
 /** The OTLP JSON encoding as the tests read it back from a trace. */
 type OtlpAnyValue =

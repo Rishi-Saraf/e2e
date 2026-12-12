@@ -3,7 +3,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { scopeStorage } from '@e2e-dev/core/lib/internal/ai-trace';
-import { AiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace-otel';
+import { AiTraceRecorder } from '@e2e-dev/otel';
 import { jsonAttribute, spansOf } from '../helpers/otlp.ts';
 
 type Content = Awaited<ReturnType<MockLanguageModelV4['doGenerate']>>['content'];
