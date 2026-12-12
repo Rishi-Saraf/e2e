@@ -224,6 +224,9 @@ const SLOW_TEARDOWN_MS = 12_000;
 
 class FakeFleet {
   readonly spawned: { targetName: string; workerSlot: number; workerIndex: number; parallelIndex: number }[] = [];
+  /** The `parallelIndex` of every worker still alive when each spawned worker started, by spawn order. */
+  readonly liveParallelAtSpawn: number[][] = [];
+  private readonly liveParallel = new Set<number>();
   readonly killed: number[] = [];
   readonly completedDisposals: number[] = [];
   readonly unitsByWorker: RunUnitMessage[][] = [];
@@ -242,6 +245,8 @@ class FakeFleet {
 
   readonly spawn: SpawnUnitRunner = (targetName, slots, events) => {
     const index = this.spawned.length;
+    this.liveParallelAtSpawn.push([...this.liveParallel]);
+    this.liveParallel.add(slots.parallelIndex);
     this.spawned.push({ targetName, ...slots });
     this.unitsByWorker.push([]);
     this.live += 1;
@@ -252,7 +257,8 @@ class FakeFleet {
     return new FakeRunner(index, targetName, events, this, this.behaviour);
   };
 
-  onExit(targetName: string): void {
+  onExit(targetName: string, index: number): void {
+    this.liveParallel.delete(this.spawned[index]!.parallelIndex);
     this.live -= 1;
     this.liveByTarget.set(targetName, (this.liveByTarget.get(targetName) ?? 1) - 1);
   }
@@ -454,7 +460,7 @@ class FakeRunner implements UnitRunner {
   private end(detail: string, signal: NodeJS.Signals | null = null): void {
     if (this.exited) return;
     this.exited = true;
-    this.fleet.onExit(this.targetName);
+    this.fleet.onExit(this.targetName, this.index);
     this.events.onExit(detail, signal);
     this.finish();
   }
@@ -2004,15 +2010,25 @@ describe('scheduler fault handling', () => {
       ]),
       makeCollection(['tests/a.e2e.ts', 'tests/b.e2e.ts'], [failFirst, afterFail, onMobile]),
       fleet,
-      { workers: 2 },
+      // One worker per target, so the first two live workers run different targets at once.
+      { workers: 2, preparedWorkers: { web: 1, mobile: 1 } },
     );
 
+    expect(fleet.spawned.length).toBeGreaterThanOrEqual(3);
     // Every spawned worker gets a unique, monotonically increasing workerIndex.
     expect(fleet.spawned.map((entry) => entry.workerIndex)).toEqual(fleet.spawned.map((_, i) => i));
-    // First two workers run concurrently (one web, one mobile) so they get distinct parallelIndex values (0 and 1).
+    // The first two run concurrently, one per target, in distinct parallel slots.
+    expect(new Set(fleet.spawned.slice(0, 2).map((entry) => entry.targetName))).toEqual(new Set(['web', 'mobile']));
     expect(new Set(fleet.spawned.slice(0, 2).map((entry) => entry.parallelIndex))).toEqual(new Set([0, 1]));
-    // Every worker stays within 0 .. workers - 1 for parallelIndex, reusing the freed slot on respawn.
-    expect(fleet.spawned.every((entry) => entry.parallelIndex >= 0 && entry.parallelIndex < 2)).toBe(true);
-    expect(fleet.spawned.length).toBeGreaterThanOrEqual(3);
+    for (const [index, entry] of fleet.spawned.entries()) {
+      const live = fleet.liveParallelAtSpawn[index]!;
+      // A worker never shares a parallel slot with one still alive, and takes the lowest free one.
+      expect(live).not.toContain(entry.parallelIndex);
+      const lowestFree = [0, 1].find((slot) => !live.includes(slot));
+      expect(entry.parallelIndex).toBe(lowestFree);
+    }
+    // A respawn reuses a freed slot rather than growing past `workers - 1`, beside a worker still alive.
+    for (const entry of fleet.spawned.slice(2)) expect([0, 1]).toContain(entry.parallelIndex);
+    expect(fleet.liveParallelAtSpawn.slice(2).some((live) => live.length > 0)).toBe(true);
   });
 });
