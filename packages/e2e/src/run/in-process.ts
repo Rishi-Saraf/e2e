@@ -19,6 +19,7 @@ import { pairKey } from './units.ts';
 import { copyServiceValues, type RunServices } from './services.ts';
 import type { MainToWorker, RunUnitMessage, WirePair } from './worker/protocol.ts';
 import { TargetWorker, type ResolvedUnitPairs, type TargetWorkerDeps } from './worker/session.ts';
+import { writeWorkerEnv } from './worker/worker-env.ts';
 
 export interface InProcessRunnerOptions {
   readonly config: ResolvedConfig;
@@ -80,11 +81,6 @@ function releaseWorkerEnv(slots: WorkerSlots): void {
     else process.env[name] = value;
   }
   envBeforeInProcessRuns = undefined;
-}
-
-function writeWorkerEnv(slots: WorkerSlots): void {
-  process.env['TEST_WORKER_INDEX'] = String(slots.workerIndex);
-  process.env['TEST_PARALLEL_INDEX'] = String(slots.parallelIndex);
 }
 
 class InProcessRunner implements UnitRunner {

@@ -70,12 +70,8 @@ class ChildProcessRunner implements UnitRunner {
       execArgv: entry.execArgv,
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       // Collecting read the project's tsconfig.json files first; the worker warns only about ones it reaches on its own.
-      env: {
-        ...spawn.env,
-        [WARNED_TSCONFIGS_ENV]: warnedTsconfigs(),
-        TEST_WORKER_INDEX: String(bootstrap.slots.workerIndex),
-        TEST_PARALLEL_INDEX: String(bootstrap.slots.parallelIndex),
-      },
+      // `TEST_WORKER_INDEX` and `TEST_PARALLEL_INDEX` stay the runner's until the worker has loaded the config (`entry.ts`).
+      env: { ...spawn.env, [WARNED_TSCONFIGS_ENV]: warnedTsconfigs() },
     });
     this.child.on('message', (message) => {
       const outbound = message as ChildProcessOutbound;

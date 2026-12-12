@@ -32,6 +32,7 @@ import type {
 } from './protocol.ts';
 import { inHeldTestToolCall } from './held-test-tool-scope.ts';
 import { TargetWorker, type ResolveUnitPairs, type TargetWorkerDeps } from './session.ts';
+import { writeWorkerEnv } from './worker-env.ts';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { claimRunCodeStray } from '../../session-tools/code-strays.ts';
 
@@ -197,6 +198,8 @@ async function bootstrap(
     (stream, chunk) => process[stream].write(chunk),
     (line) => process.stderr.write(`e2e: [warning] ${line}\n`),
   );
+  // The config loaded with the runner's values, so it resolves to the runner's digest; test files and the engine read this worker's.
+  writeWorkerEnv(message.slots);
 
   let collectCounter = 0;
   const importUnit = (unit: RunUnitMessage): Promise<ModuleRegistration> => {

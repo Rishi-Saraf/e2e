@@ -516,6 +516,39 @@ test('runs after respawn', async ({}, testInfo) => {
     }
   });
 
+  it('resolves the config with the runner\'s TEST_WORKER_INDEX in every worker and hands tests their own', async () => {
+    const logPath = 'workers.jsonl';
+    const testFile = (title: string): string => `import { appendFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'e2e';
+
+test('${title}', async ({}, testInfo) => {
+  appendFileSync(
+    path.join(testInfo.config.projectRoot, '${logPath}'),
+    JSON.stringify({ workerIndex: testInfo.workerIndex, envWorker: process.env.TEST_WORKER_INDEX, timeout: testInfo.timeout }) + '\\n',
+  );
+});
+`;
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/a.e2e.ts': testFile('a'), 'tests/b.e2e.ts': testFile('b') },
+      { configSource: workerFakeConfigSource(2, "\n  timeout: 30_000 + Number(process.env['TEST_WORKER_INDEX'] ?? 0),") },
+    );
+    try {
+      expect(outcome.report.run.results.map((result) => result.status)).toEqual(['passed', 'passed']);
+      const entries = readFileSync(path.join(project.dir, logPath), 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { workerIndex: number; envWorker: string; timeout: number });
+      expect(entries.map((entry) => entry.workerIndex).toSorted()).toEqual([0, 1]);
+      for (const entry of entries) {
+        expect(entry.envWorker).toBe(String(entry.workerIndex));
+        expect(entry.timeout).toBe(30_000 + Number(process.env['TEST_WORKER_INDEX'] ?? 0));
+      }
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('passes WorkerInfo to a worker fixture override and TestInfo to a test-scoped one', async () => {
     const { engine } = createFakeEngine();
     const testSource = `import { appendFileSync } from 'node:fs';
