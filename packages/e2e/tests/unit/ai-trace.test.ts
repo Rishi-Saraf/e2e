@@ -133,6 +133,20 @@ describe('AiTraceRecorder', () => {
     expect(chat.status).toEqual({});
   });
 
+  it('gives each recorder its own complete tree for a shared attempt and step', async () => {
+    const { recorder, generate } = recording();
+    const other = new AiTraceRecorder(scopeStorage);
+    const telemetry = { integrations: [recorder.telemetry, other.telemetry] };
+    await attemptScope(SCOPE, () => withAiTraceStep({ api: 'agent.act', label: 'tap', status: 'passed' }, () => generate({ telemetry })));
+    const traces = [recorder, other].map(current => spansOf(current.drain()));
+    for (const spans of traces) {
+      const step = parentOf(spans, named(spans, `invoke_agent ${MODEL}`));
+      expect(step.name).toBe('agent.act "tap"');
+      expect(parentOf(spans, step).name).toBe(SCOPE.test);
+    }
+    expect(traces[0]![0]!.traceId).not.toBe(traces[1]![0]!.traceId);
+  });
+
   it('writes the prompt as sent and the response: instructions, messages, tool schemas, usage, provider metadata', async () => {
     const { recorder, generate } = recording();
     await generate({ turns: [{ call: 'tap', input: { target: 'n1' } }], tools: { tap } });
@@ -188,7 +202,7 @@ describe('AiTraceRecorder', () => {
 
   it('fails the model call, its step, and the generation with what the provider threw', async () => {
     const { recorder, generate } = recording();
-    const fail = new APICallError({ message: 'Unsupported service_tier', url: 'https://provider.test', requestBodyValues: {}, statusCode: 400, responseBody: '{}' });
+    const fail = new APICallError({ message: 'Unsupported service_tier', url: 'https://provider.test', requestBodyValues: {}, statusCode: 400, responseBody: '{}', data: {} });
     await expect(generate({ turns: [fail] })).rejects.toThrow('Unsupported service_tier');
     const spans = spansOf(recorder.drain());
     for (const name of [`chat ${MODEL}`, 'step 1', `invoke_agent ${MODEL}`]) {
@@ -214,17 +228,17 @@ describe('AiTraceRecorder', () => {
     ]);
   });
 
-  it('retains the redacted provider explanation when the SDK could not parse the response', async () => {
+  it.each(['', 'Bad Request'])('keeps the redacted explanation for an unparsed provider response with message "%s"', async message => {
     const { recorder, generate } = recording(text => text.replaceAll('bad-key', '[secret]'));
     const error = new APICallError({
-      message: '', url: 'https://provider.test', requestBodyValues: {}, statusCode: 400, responseBody: 'Unsupported tier for bad-key',
+      message, url: 'https://provider.test', requestBodyValues: {}, statusCode: 400, responseBody: 'Unsupported tier for bad-key',
     });
     await expect(generate({ turns: [error] })).rejects.toBe(error);
-    expect(error.message).toBe('');
+    expect(error.message).toBe(message);
     const spans = spansOf(recorder.drain());
     for (const name of [`chat ${MODEL}`, 'step 1', `invoke_agent ${MODEL}`]) {
       const span = named(spans, name);
-      expect(span.status.message).toBe('HTTP 400: Unsupported tier for [secret]');
+      expect(span.status.message).toBe(`HTTP 400${message ? ' ' + message : ''}: Unsupported tier for [secret]`);
       expect(attributesOf(span)['error.type']).toBe('400');
     }
     expect(JSON.stringify(spans)).not.toContain('bad-key');
@@ -574,7 +588,7 @@ describe('redaction and media', () => {
     expect(named(spans, 'execute_tool refuse').status).toEqual({ code: 2, message: 'refused <secret:key>' });
     const thrown = spans.flatMap((span) => span.events ?? []).filter((event) => event.name === 'exception').map((event) => attributesOf(event)['exception.message']);
     expect(thrown).toContain('refused <secret:key>');
-    expect(thrown).toContain('bad key <secret:key>');
+    expect(thrown).toContain('HTTP 401 bad key <secret:key>: <secret:key>');
     expect(JSON.stringify(spans)).not.toContain(token);
   });
 
@@ -630,6 +644,34 @@ describe('redaction and media', () => {
         { type: 'tool_call_response', response: { type: 'content', value: [{ type: 'file-data', data: note, mediaType: 'image/png' }] } },
       ] },
     ]);
+  });
+
+  it('only omits the typed array at its original position in the next prompt', async () => {
+    const { recorder, generate } = recording();
+    const counts = { 0: 0 };
+    const read = tool({ inputSchema: z.object({}), execute: async () => ({ rows: [new Uint8Array([0]), counts], counts }) });
+    const count = tool({ inputSchema: z.object({}), execute: async () => ({ rows: [counts] }) });
+    await generate({ turns: [{ calls: [{ call: 'read', input: {} }, { call: 'count', input: {} }] }], tools: { read, count } });
+    const next = chats(spansOf(recorder.drain()))[1]!;
+    expect(jsonAttribute(next, 'gen_ai.input.messages')).toContainEqual(expect.objectContaining({ parts: [
+      { type: 'tool_call_response', id: 'c1-0', response: { rows: ['[binary 1 bytes omitted]', counts], counts } },
+      { type: 'tool_call_response', id: 'c1-1', response: { rows: [counts] } },
+    ] }));
+  });
+
+  it('keeps the rest of a tool result when a typed array contains bigints', async () => {
+    const { recorder, generate } = recording();
+    const read = tool({
+      inputSchema: z.object({}),
+      execute: async () => ({ rows: 1, bytes: new BigInt64Array([0n]) }),
+      toModelOutput: () => ({ type: 'text', value: 'one row' }),
+    });
+    await generate({ turns: [{ call: 'read', input: {} }], tools: { read } });
+    const spans = spansOf(recorder.drain());
+    expect(jsonAttribute(named(spans, 'execute_tool read'), 'gen_ai.tool.call.result')).toEqual({ rows: 1, bytes: '[binary 8 bytes omitted]' });
+    expect(jsonAttribute(chats(spans)[1]!, 'gen_ai.input.messages')).toContainEqual(
+      expect.objectContaining({ parts: [expect.objectContaining({ response: 'one row' })] }),
+    );
   });
 
   it('preserves indexed JSON from a different generation that reuses a tool id', async () => {

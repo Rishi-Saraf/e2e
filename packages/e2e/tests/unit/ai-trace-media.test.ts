@@ -67,6 +67,22 @@ describe('AI trace inline media', () => {
     }
   });
 
+  it('omits percent-encoded file bytes even when the SDK rejects the decision input', async () => {
+    const recorder = new AiTraceRecorder(scopeStorage);
+    await expect(experimental_decide({
+      model: {
+        specificationVersion: 'v4', provider: 'test', modelId: 'judge', supportedQuestionTypes: ['boolean'],
+        doDecide: async () => ({ answers: { ok: { type: 'boolean', probability: 1 } }, warnings: [] }),
+      },
+      state: [{ type: 'file', mediaType: 'image/png', data: new URL('data:image/png,%89PNG') }],
+      questions: { ok: { type: 'boolean', instructions: 'Is it OK?' } },
+      telemetry: { integrations: [recorder.telemetry] },
+    })).rejects.toThrow();
+    const spans = spansOf(recorder.drain({ all: true }));
+    expect(jsonAttribute(spans[0]!, 'ai.decision.state')).toMatchObject([{ data: '[binary 4 bytes omitted]' }]);
+    expect(JSON.stringify(spans)).not.toContain('%89PNG');
+  });
+
   it('omits a file the model generated', async () => {
     const encoded = Buffer.alloc(3_000, 165).toString('base64');
     const recorded = await record([{ role: 'user', content: 'draw' }], [{ type: 'file', mediaType: 'image/png', data: { type: 'data', data: encoded } }]);

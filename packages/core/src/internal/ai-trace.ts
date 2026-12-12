@@ -1,6 +1,5 @@
 /** Async-local attribution and worker transport. Only --ai-trace loads the OpenTelemetry packages. */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Span } from '@opentelemetry/api';
 import { loadAiSdkIfInstalled } from '../agent/ai-sdk.ts';
 import type { AttemptRecord } from '../run/records.ts';
 import type { StepRecord } from '../run/steps.ts';
@@ -28,14 +27,13 @@ interface Attribution {
 
 type Verdict = Pick<AttemptRecord | StepRecord, 'status' | 'error'>;
 
-/** A scope only gets a span once it calls a model. Late work keeps the same parent. */
+/** Shared timing and verdict for an attempt or step. Each recorder owns its spans. */
 export interface ActiveScope {
   readonly scope: Attribution;
   readonly parent?: ActiveScope;
   readonly startMs: number;
   endMs?: number;
   verdict?: Verdict;
-  span?: Span;
 }
 
 export const scopeStorage = new AsyncLocalStorage<ActiveScope>();

@@ -5,9 +5,12 @@
  * omits inline media, and redacts it value by value.
  */
 
-import { hash } from 'node:crypto';
 import type { ModelMessage } from 'ai';
 import { isRecord } from './objects.ts';
+
+/** Where the SDK will turn a typed array into indexed JSON in a later prompt. */
+export type ToolView = { path: string[]; note: string };
+type ToolViews = (id: string) => ToolView[] | undefined;
 
 /** The integration flattens file text, references and bytes into indistinguishable blobs. */
 export function readableFile<T>(part: T): T | { type: 'text'; text: string } {
@@ -74,15 +77,20 @@ function traceObject(value: unknown): Record<string, unknown> | undefined {
 /** Keeps remote URLs and references while omitting inline binary data without decoding it. */
 function omitInlineData(value: unknown): unknown {
   if (typeof value !== 'string') return value;
-  const prefix = /^data:[^,]*;base64,/i.exec(value);
-  if (prefix === null && /^[a-z][a-z\d+.-]*:/i.test(value)) return value;
-  const encoded = (prefix === null ? value : value.slice(prefix[0].length)).replaceAll(/\s/g, '');
-  return binaryNote(Buffer.byteLength(encoded, 'base64'));
+  let encoded = value;
+  if (/^data:/i.test(value)) {
+    const comma = value.indexOf(',');
+    if (comma < 0) return '[content omitted]';
+    encoded = value.slice(comma + 1);
+    // Each percent escape represents one byte, even when it isn't valid UTF-8.
+    if (!/;base64$/i.test(value.slice(0, comma))) return binaryNote(Buffer.byteLength(encoded.replaceAll(/%[\da-f]{2}/gi, 'x')));
+  } else if (/^[a-z][a-z\d+.-]*:/i.test(value)) return value;
+  return binaryNote(Buffer.byteLength(encoded.replaceAll(/\s/g, ''), 'base64'));
 }
 
-/** A base64 data URL contains inline bytes; other URL forms remain useful diagnostics. */
+/** Only data URLs carry the file itself. */
 function omitDataUrl(value: unknown): unknown {
-  return typeof value === 'string' && /^data:[^,]*;base64,/i.test(value) ? omitInlineData(value) : value;
+  return typeof value === 'string' && /^data:/i.test(value) ? omitInlineData(value) : value;
 }
 
 /** The marker that stands for omitted media. */
@@ -123,14 +131,18 @@ function serializedBufferBytes(value: unknown): number | undefined {
 export function stringify(
   value: unknown,
   redact: (text: string) => string = text => text,
-  views?: { remember: Map<string, string> } | { copies: ReadonlyMap<string, string> },
+  views?: ToolView[],
 ): string {
-  return JSON.stringify(value, (_key: string, current: unknown) => {
+  const parents = views && new WeakMap<object, { holder: object; key: string }>();
+  return JSON.stringify(value, function (this: object, key: string, current: unknown) {
     if (current instanceof ArrayBuffer || ArrayBuffer.isView(current)) {
       const note = binaryNote(current.byteLength);
-      // A later prompt has only indexed JSON. Remember a digest of the view, never its bytes.
-      if (views && 'remember' in views && ArrayBuffer.isView(current) && current.byteLength && !(current instanceof DataView)) {
-        views.remember.set(hash('sha256', JSON.stringify(current)), note);
+      if (parents && views && typeof Object.getOwnPropertyDescriptor(current, '0')?.value === 'number') {
+        // Walk the stringify holders, skipping the synthetic root key. Never read a getter twice.
+        const path = [key];
+        for (let parent = parents.get(this); parent; parent = parents.get(parent.holder)) path.push(parent.key);
+        path.pop();
+        views.push({ path: path.toReversed(), note });
       }
       return note;
     }
@@ -145,40 +157,59 @@ export function stringify(
     }
     if (typeof current === 'bigint') return redact(current.toString());
     if (current !== null && typeof current === 'object' && !Array.isArray(current)) {
-      if (views && 'copies' in views && Object.hasOwn(current, '0')) {
-        const note = views.copies.get(hash('sha256', JSON.stringify(current)));
-        if (note) return note;
-      }
       // A secret and its literal replacement can both be keys in the same tool result.
       const fields = new Map<string, unknown>();
-      for (const [key, entry] of Object.entries(current)) {
-        const name = redact(key);
+      for (const [field, entry] of Object.entries(current)) {
+        const name = redact(field);
         let unique = name;
         for (let n = 2; fields.has(unique); n++) unique = `${name} (${n})`;
         fields.set(unique, entry);
       }
-      return Object.fromEntries(fields);
+      current = Object.fromEntries(fields);
     }
+    if (current !== null && typeof current === 'object') parents?.set(current, { holder: this, key });
     return current;
   });
 }
 
+/** Restore byte notes on the parsed telemetry copy only, leaving unrelated indexed JSON alone. */
+function omitView(part: Record<string, unknown>, { path, note }: ToolView): void {
+  let holder: object = part;
+  let key = 'response';
+  for (const field of path) {
+    const child: unknown = Object.getOwnPropertyDescriptor(holder, key)?.value;
+    if (child === null || typeof child !== 'object') return;
+    holder = child;
+    key = field;
+  }
+  const copy: unknown = Object.getOwnPropertyDescriptor(holder, key)?.value;
+  // A tool can supply different model output. Only numeric views become flat indexed JSON.
+  if (isRecord(copy) && Object.hasOwn(copy, '0') && Object.keys(copy).every((field, i) =>
+    field === String(i) && (typeof copy[field] === 'number' || copy[field] === null),
+  )) Reflect.set(holder, key, note);
+}
+
 /** A content part of the GenAI message shapes, inline media omitted. */
-function messagePart(part: unknown): unknown {
+function messagePart(part: unknown, views?: ToolViews): unknown {
   const record = traceObject(part);
   if (record?.['type'] === 'blob') return { ...record, content: omitInlineData(record['content']) };
   if (record?.['type'] === 'uri') return { ...record, uri: omitDataUrl(record['uri']) };
-  if (record?.['type'] === 'tool_call_response') return { ...record, response: toolOutput(record['response']) };
+  if (record?.['type'] === 'tool_call_response') {
+    const id = record['id'];
+    if (views && typeof id === 'string') for (const view of views(id) ?? []) omitView(record, view);
+    return { ...record, response: toolOutput(record['response']) };
+  }
   return part;
 }
 
-function messages(value: unknown): unknown {
+/** Strip media from the SDK's GenAI message parts. */
+function messages(value: unknown, views?: ToolViews): unknown {
   if (!Array.isArray(value)) return value;
   return value.map((message: unknown) => {
     const record = traceObject(message);
     return record === undefined || !Array.isArray(record['parts'])
       ? message
-      : { ...record, parts: record['parts'].map(messagePart) };
+      : { ...record, parts: record['parts'].map(part => messagePart(part, views)) };
   });
 }
 
@@ -193,7 +224,7 @@ function decisionState(value: unknown): unknown {
 }
 
 /** The attributes whose JSON has media at known places. Other JSON is user data and is not inspected. */
-const WITHOUT_MEDIA: ReadonlyMap<string, (value: unknown) => unknown> = new Map([
+const WITHOUT_MEDIA: ReadonlyMap<string, typeof messages> = new Map([
   ['gen_ai.input.messages', messages],
   ['gen_ai.output.messages', messages],
   ['ai.decision.state', decisionState],
@@ -210,13 +241,13 @@ export function redactedContent(
   key: string,
   text: string,
   redact: (text: string) => string,
-  views?: Map<string, string>,
+  views?: ToolViews,
 ): string | undefined {
   const omitMedia = WITHOUT_MEDIA.get(key);
   if (!omitMedia && !JSON_ATTRIBUTES.has(key)) return undefined;
   try {
     const value: unknown = JSON.parse(text);
-    return stringify(omitMedia ? omitMedia(value) : value, redact, omitMedia === messages && views ? { copies: views } : undefined);
+    return stringify(omitMedia ? omitMedia(value, views) : value, redact);
   } catch {
     return '"[content omitted]"';
   }
@@ -227,10 +258,10 @@ export function redactedContent(
  * its type: the integration serializes the result itself, and a typed array
  * comes out of `JSON.stringify` as an object of indexed bytes.
  */
-export function jsonData(value: unknown, views?: Map<string, string>): unknown {
+export function jsonData(value: unknown, views?: ToolView[]): unknown {
   if (value === undefined) return undefined;
   try {
-    return JSON.parse(stringify(value, undefined, views && { remember: views })) as unknown;
+    return JSON.parse(stringify(value, undefined, views)) as unknown;
   } catch {
     // A circular result has no JSON; the span is still worth writing.
     return '[not serializable]';

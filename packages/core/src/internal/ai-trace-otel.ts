@@ -5,7 +5,7 @@ import { ROOT_CONTEXT, SpanStatusCode, trace, type Attributes, type Span } from 
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, TracerProvider, type ReadableSpan, type Span as SdkSpan } from '@opentelemetry/sdk-trace';
-import { jsonData, promptMessages, readableFile, redactedContent } from './ai-trace-content.ts';
+import { jsonData, promptMessages, readableFile, redactedContent, type ToolView } from './ai-trace-content.ts';
 import type { ActiveScope, AiTraceSnapshot } from './ai-trace.ts';
 import { providerFailureMessage } from './errors.ts';
 import { isRecord } from './objects.ts';
@@ -66,15 +66,17 @@ function abortSpan(span: Span, message: string): void {
 /** Keep the SDK's error identity and status without mutating the error thrown to the caller. */
 function withProviderMessage<T extends { error: unknown }>(event: T): T {
   const { error } = event;
-  if (!(error instanceof Error) || error.message) return event;
-  return { ...event, error: Object.create(error, { message: { value: providerFailureMessage(error) } }) };
+  if (!(error instanceof Error)) return event;
+  const message = providerFailureMessage(error);
+  if (message === error.message) return event;
+  return { ...event, error: Object.create(error, { message: { value: message } }) };
 }
 
 /** Adapt the SDK's hooks before it serializes model content or activates a host context. */
 class Recording extends OpenTelemetry {
   readonly tool = new AsyncLocalStorage<Span>();
   readonly tools = new Map<string, Span>();
-  readonly views = new Map<string, Map<string, string>>();
+  readonly views = new Map<string, ToolView[]>();
   aborting = false;
 
   // The default wrappers make our private spans active for the host's own instrumentation.
@@ -114,9 +116,9 @@ class Recording extends OpenTelemetry {
   override onToolExecutionEnd(event: Parameters<OpenTelemetry['onToolExecutionEnd']>[0]): void {
     const output = event.toolOutput;
     if (output.type !== 'tool-result') return super.onToolExecutionEnd(event);
-    const binary = this.views.get(event.callId) ?? new Map<string, string>();
+    const binary: ToolView[] = [];
     const data = jsonData(output.output, binary);
-    if (binary.size) this.views.set(event.callId, binary);
+    if (binary.length) this.views.set(toolKey(event.callId, event.toolCall.toolCallId), binary);
     super.onToolExecutionEnd({ ...event, toolOutput: { ...output, output: data } });
   }
 
@@ -139,6 +141,8 @@ class Recording extends OpenTelemetry {
 
 /** One private provider per recorder. No global tracer or context manager is installed. */
 export class AiTraceRecorder {
+  // Late work can still refer to a scope after its span has been drained.
+  private readonly scopeSpans = new WeakMap<ActiveScope, Span>();
   private readonly scopes = new Set<ActiveScope>();
   private readonly open = new Map<string, SdkSpan>();
   private readonly ended: ReadableSpan[] = [];
@@ -196,17 +200,19 @@ export class AiTraceRecorder {
 
   /** A replayed step makes no model call and never gets here. */
   private scopeSpan(active: ActiveScope): Span {
-    if (active.span) return active.span;
+    const existing = this.scopeSpans.get(active);
+    if (existing) return existing;
     const parent = active.parent ? trace.setSpan(ROOT_CONTEXT, this.scopeSpan(active.parent)) : ROOT_CONTEXT;
-    active.span = this.tracer.startSpan('', { startTime: active.startMs, attributes: attribution(active) }, parent);
+    const span = this.tracer.startSpan('', { startTime: active.startMs, attributes: attribution(active) }, parent);
+    this.scopeSpans.set(active, span);
     this.scopes.add(active);
-    return active.span;
+    return span;
   }
 
   /** Read the report's verdict only once the scope has settled. */
   private endScope(active: ActiveScope): void {
-    const { span, verdict, startMs, endMs } = active;
-    if (!span) return;
+    const { verdict, startMs, endMs } = active;
+    const span = this.scopeSpan(active);
     span.updateName(scopeName(active, this.redact));
     if (endMs === undefined) abortSpan(span, 'run ended before this did');
     else if (verdict && verdict.status !== 'passed' && verdict.status !== 'skipped') {
@@ -293,7 +299,7 @@ export class AiTraceRecorder {
   private attributes(input: Attributes): Attributes {
     const attributes: Attributes = {};
     const call = input['e2e.internal.call'];
-    const views = typeof call === 'string' ? this.telemetry.views.get(call) : undefined;
+    const views = typeof call === 'string' ? (id: string) => this.telemetry.views.get(toolKey(call, id)) : undefined;
     for (const [key, value] of Object.entries(input)) {
       if (key.startsWith('e2e.internal.')) continue;
       const name = key === 'gen_ai.usage.cache_creation.input_tokens' ? 'gen_ai.usage.cache_write.input_tokens' : key;
