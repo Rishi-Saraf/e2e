@@ -1,14 +1,32 @@
 ---
-'@e2e-dev/core': minor
 'e2e': minor
-'@e2e-dev/html-reporter': patch
 ---
 
-**Breaking:** the `TestFn` and `SetupFn` types take `TestInfo` as their second parameter, so code that calls a body of these types passes it on: a wrapper that called `body(fixtures)` now calls `body(fixtures, testInfo)`. Test bodies, hooks, and fixtures need no change, and `FixtureFn` and `TestHookFn` written without their info type still fit test and worker slots alike.
+**Breaking:** Pass `TestInfo` or `WorkerInfo` as a new argument to the `TestFn`, `SetupFn`, `TestHookFn`, `SuiteHookFn`, and `FixtureFn` callback types. Code that defines tests, hooks, and fixtures keeps compiling; code that calls a value of one of these types directly now passes the info argument.
 
-Add `test.info()` and the `testInfo` / `workerInfo` parameters to tests, hooks, and fixtures, along with `TEST_WORKER_INDEX` and `TEST_PARALLEL_INDEX` environment variables and test annotations (`{ annotation }` and `testInfo.annotations`).
+#### Migration
 
-- Tests, `test.setup`, `test.each`, `test.for`, `beforeEach`, `afterEach`, and test-scoped fixtures receive `TestInfo` (and can call `test.info()`): `testId`, `title`, `titlePath`, `file`, `line`, `column`, `tags`, `agent`, `target`, `config`, `retry`, `repeatEachIndex`, `workerIndex`, `parallelIndex`, `timeout`, `duration`, `expectedStatus`, `status`, `error`, `errors`, `annotations`, `outputDir`, and `outputPath(...segments)`.
-- `beforeAll`, `afterAll`, and worker-scoped fixtures receive `WorkerInfo` (`workerIndex`, `parallelIndex`, `target`, `config`).
-- `status`, `expectedStatus`, `error`, and `errors` are populated before `afterEach` hooks and fixture teardowns run, with secrets redacted.
-- Static `{ annotation }` options on `describe`, `test`, and `test.setup`, plus runtime entries pushed to `testInfo.annotations`, are redacted and included in `report.json`, JUnit `<properties>`, CTRF, Markdown, `trace.md`, the HTML report, and the list reporter.
+```diff
+  function wrap(body: TestFn): TestFn {
+-   return async (fixtures) => body(fixtures);
++   return async (fixtures, testInfo) => body(fixtures, testInfo);
+  }
+```
+
+`TestFn` and `SetupFn` take `testInfo` second, `TestHookFn` and `SuiteHookFn` take their info second, and `FixtureFn` takes it third, after `use`.
+
+Add `test.info()`, the `testInfo` and `workerInfo` arguments, the `TEST_WORKER_INDEX` and `TEST_PARALLEL_INDEX` environment variables, and test annotations.
+
+```ts
+test('checks out', { annotation: { type: 'issue', description: 'https://example.com/1' } }, async ({ app }, testInfo) => {
+  testInfo.annotations.push({ type: 'worker', description: String(testInfo.workerIndex) });
+  await app.open('/cart');
+});
+```
+
+- Tests, `test.setup`, `test.each`, `test.for`, `beforeEach`, `afterEach`, and test-scoped fixtures receive `TestInfo`: the test's identity, `target`, `config`, `retry`, `repeatEachIndex`, `workerIndex`, `parallelIndex`, `timeout`, `duration`, `expectedStatus`, `status`, `error`, `errors`, `annotations`, `outputDir`, and `outputPath()`.
+- `beforeAll`, `afterAll`, and worker-scoped fixtures receive `WorkerInfo`: `workerIndex`, `parallelIndex`, `target`, and `config`.
+- `status`, `error`, and `errors` are set before `afterEach` hooks and fixture teardowns run, with secrets redacted.
+- `{ annotation }` on `describe`, `test`, and `test.setup`, and entries pushed to `testInfo.annotations`, are redacted and written to `report.json`, JUnit, CTRF, Markdown, `trace.md`, and the list reporter.
+
+See [`test.info`](https://e2e.com/docs/reference/test#test-info) and [`annotation`](https://e2e.com/docs/reference/test#annotation).

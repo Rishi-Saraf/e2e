@@ -445,13 +445,15 @@ test('checks out', { annotation: { type: 'issue', description: 'https://example.
   `String(parallelIndex)`. `workerIndex` increments for every worker spawned
   in the run (including replacements after a failure); `parallelIndex` stays
   within `0` to `workers - 1` and is never shared by two live workers at once.
-- `testInfo.status` is `undefined` until a failure or verdict is recorded, and
-  is always set (`'passed'`, `'failed'`, `'timed-out'`, `'interrupted'`, or
-  `'skipped'`) once `afterEach` hooks and fixture teardowns run. Compare
-  `testInfo.status` against `testInfo.expectedStatus` (`'passed' | 'failed'`)
-  when `test.fail()` is used. `testInfo.error` holds the primary error
-  (redacted) and `testInfo.errors` holds all errors recorded on the attempt so
-  far.
+- `testInfo.status` is `undefined` while `beforeEach` hooks and the body run,
+  unless the attempt already failed or skipped itself. Once the body ends it
+  is always set: `afterEach` hooks and fixture teardowns read `'passed'` for
+  a test that passed, or `'failed'`, `'timed-out'`, `'interrupted'`, or
+  `'skipped'`, and a failing `afterEach` turns `'passed'` into `'failed'` for
+  the hooks after it. Compare `testInfo.status` against
+  `testInfo.expectedStatus` (`'passed' | 'failed'`) when `test.fail()` is
+  used. `testInfo.error` holds the primary error (redacted) and
+  `testInfo.errors` holds all errors recorded on the attempt so far.
 - `testInfo.timeout` reflects changes made by `test.setTimeout()` and
   `test.slow()`, and `testInfo.duration` reports elapsed milliseconds.
 - `testInfo.file`, `line`, and `column` name where the test is declared,
@@ -1486,10 +1488,10 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
   fixme(reason?: string): void;
   skipIf<Condition>(condition: SynchronousCondition<Condition>): TestRegistrar<Fixtures & Worker>;
   runIf<Condition>(condition: SynchronousCondition<Condition>): TestRegistrar<Fixtures & Worker>;
-  each<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[...Row, Fixtures & Worker]>;
+  each<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[...Row, Fixtures & Worker, TestInfo]>;
   each<Row>(rows: readonly Row[]): EachRegistrar<EachArgs<Row, Fixtures & Worker>>;
-  for<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker]>;
-  for<Row>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker]>;
+  for<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker, TestInfo]>;
+  for<Row>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker, TestInfo]>;
   fail(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
   fail(condition: boolean, reason?: string): void;
   fail(reason?: string): void;
@@ -1497,6 +1499,7 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
   slow(reason?: string): void;
   setTimeout(timeout: number): void;
   step<T>(title: string, body: () => T | Promise<T>): Promise<T>;
+  info(): TestInfo;
   only(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
   setup(title: string, options: SetupOptions, fn: SetupFn<Fixtures & Worker>): TestCase;
   extend<Extra = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
@@ -1518,10 +1521,10 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
     ConfigBase<Worker, Config> & ExtraWorker & ConfigFixtures<Config, 'worker'>
   >;
   describe: DescribeAPI;
-  beforeEach(fn: TestHookFn<Fixtures & Worker>): void;
-  afterEach(fn: TestHookFn<Fixtures & Worker>): void;
-  beforeAll(fn: TestHookFn<Worker>): void;
-  afterAll(fn: TestHookFn<Worker>): void;
+  beforeEach(fn: TestHookFn<Fixtures & Worker, TestInfo>): void;
+  afterEach(fn: TestHookFn<Fixtures & Worker, TestInfo>): void;
+  beforeAll(fn: TestHookFn<Worker, WorkerInfo>): void;
+  afterAll(fn: TestHookFn<Worker, WorkerInfo>): void;
 }
 
 export const test: TestAPI;
@@ -1550,6 +1553,7 @@ export interface TestOptions {
   agent?: string | readonly string[];
   trace?: RecordingMode;
   video?: RecordingMode;
+  annotation?: TestAnnotation | readonly TestAnnotation[];
 }
 
 export interface DescribeOptions extends TestOptions {
@@ -1756,4 +1760,4 @@ export interface TestCase {
 }
 ```
 
-`SuiteHookFn` is deprecated: use `TestHookFn<WorkerFixtures>`.
+`SuiteHookFn` is deprecated: use `TestHookFn<WorkerFixtures, WorkerInfo>`.
