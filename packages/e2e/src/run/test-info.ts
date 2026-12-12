@@ -100,7 +100,7 @@ export function currentTestInfo(): TestInfo {
 }
 
 /** Builds a frozen read-only summary of one resolved target. */
-export function buildTargetInfo(target: ResolvedTarget): TestTargetInfo {
+function buildTargetInfo(target: ResolvedTarget): TestTargetInfo {
   return Object.freeze({
     name: target.name,
     platform: target.platform,
@@ -111,7 +111,7 @@ export function buildTargetInfo(target: ResolvedTarget): TestTargetInfo {
 }
 
 /** Builds a frozen read-only summary of the resolved run config, without secrets or live handles. */
-export function buildConfigInfo(config: ResolvedConfig, headed: boolean): TestConfigInfo {
+function buildConfigInfo(config: ResolvedConfig, headed: boolean): TestConfigInfo {
   return Object.freeze({
     projectId: config.projectId,
     projectRoot: config.projectRoot,
