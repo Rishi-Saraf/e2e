@@ -197,10 +197,9 @@ test('account', { session: 'user' }, async () => {});
   }
 });
 
-it('keeps the report and removes the integration when trace serialization fails', async () => {
+it('keeps the report and releases the integration when trace serialization fails', async () => {
+  const before = [...(globalThis.AI_SDK_TELEMETRY_INTEGRATIONS ?? [])];
   const project = createProject({ 'tests/ok.e2e.ts': "import { test } from 'e2e'; test('ok', async () => {});" });
-  const registry = () => Reflect.get(globalThis, 'AI_SDK_TELEMETRY_INTEGRATIONS') ?? [];
-  const before = [...registry()];
   const serialize = vi.spyOn(JsonTraceSerializer, 'serializeRequest').mockImplementationOnce(() => {
     throw new Error('synthetic-private-span');
   });
@@ -212,7 +211,7 @@ it('keeps the report and removes the integration when trace serialization fails'
     const report = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
     expect(report).toContain('REPORT_WRITE_FAILED');
     expect(report).not.toContain('synthetic-private-span');
-    expect(registry()).toEqual(before);
+    expect(globalThis.AI_SDK_TELEMETRY_INTEGRATIONS).toEqual(before);
   } finally {
     serialize.mockRestore();
     project.cleanup();

@@ -1,6 +1,6 @@
-import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { scopeStorage } from '@e2e-dev/core/lib/internal/ai-trace';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { AiTraceDocument, AiTraceSnapshot } from '@e2e-dev/otel';
 
 export type { AiTraceRecorder } from '@e2e-dev/otel';
@@ -16,20 +16,16 @@ export async function loadAiTraceSdk() {
   }
 }
 
-/** Without the optional AI SDK there are no calls to record. */
-export async function registerAiTraceRecorder(redact: (text: string) => string) {
-  const ai = await loadAiSdkIfInstalled();
-  if (!ai) return undefined;
-  const { AiTraceRecorder } = await loadAiTraceSdk();
-  const recorder = new AiTraceRecorder(scopeStorage, redact);
-  ai.registerTelemetry(recorder.telemetry);
-  return recorder;
-}
-
 /** Concatenate complete OTLP resources in worker arrival order. */
 export class AiTraceCollector {
   private readonly resourceSpans: unknown[] = [];
   private failed = false;
+
+  /** An in-process worker shares its AI SDK with the application hosting the runner. */
+  async run<T>(work: () => Promise<T>): Promise<T> {
+    const { withAiTrace } = await loadAiTraceSdk();
+    return withAiTrace({ scopeStorage, redact: processSecrets.redact, onSpans: snapshot => this.merge(snapshot) }, work);
+  }
 
   merge(snapshot: AiTraceSnapshot): void {
     if (snapshot.failed) this.failed = true;

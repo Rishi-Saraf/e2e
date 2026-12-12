@@ -29,8 +29,7 @@ import {
   serializeError,
   type ErrorPhase,
 } from '@e2e-dev/core/lib/internal/errors';
-import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { AiTraceCollector, type AiTraceRecorder, loadAiTraceSdk, registerAiTraceRecorder } from './ai-trace.ts';
+import { AiTraceCollector, loadAiTraceSdk } from './ai-trace.ts';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import { resultId, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
@@ -55,7 +54,7 @@ import { SessionStore } from './sessions.ts';
 import { outputLayout } from './output.ts';
 import type { RunnerOutput } from './process-output.ts';
 import { refuseBun } from './public-ownership.ts';
-import { processSecrets, redactProviderKeys, registerProviderKeys, registerStaticSecrets, staticOutputLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { redactProviderKeys, registerProviderKeys, registerStaticSecrets, staticOutputLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { warnOfNodeDebug } from './node-debug.ts';
 import { nextRerunDir, pruneArtifacts } from './result-paths.ts';
 import { failedSkipIds, recordSinceLastRun, type SinceLastRun } from './since-last-run.ts';
@@ -497,8 +496,6 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   let systemLoad: ReportSystemLoad | undefined;
   const debug = new DebugTrace(options.debug === true);
   const aiTrace = options.aiTrace === true ? new AiTraceCollector() : undefined;
-  /** The in-process recorder; child-process workers own their own. */
-  let aiTraceRecorder: AiTraceRecorder | undefined;
   const interruptController = new AbortController();
   const externalInterruptController = new AbortController();
   const forceController = new AbortController();
@@ -777,17 +774,11 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     }
   };
 
-  /**
-   * Writes the AI trace next to the report, on the same terms: the path is
-   * returned only once the file exists, and a lost trace is a recorded run
-   * error. The in-process recorder is drained here; child-process workers
-   * already shipped theirs over the worker channel.
-   */
+  /** Write the collected batches next to the report and expose the path only after a successful write. */
   const writeAiTrace = async (config: ResolvedRunConfig): Promise<string | undefined> => {
     if (aiTrace === undefined) return undefined;
     const target = outputLayout(config.output).aiTrace;
     try {
-      if (aiTraceRecorder) aiTrace.merge(aiTraceRecorder.drain({ all: true }));
       // One line: an OTLP JSON file holds one `TracesData` per line.
       await writeTextReport(target, `${JSON.stringify(aiTrace.document())}\n`);
       return target;
@@ -802,9 +793,6 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
         'report',
       );
       return undefined;
-    } finally {
-      aiTraceRecorder?.dispose();
-      aiTraceRecorder = undefined;
     }
   };
 
@@ -948,7 +936,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     return finish();
   }
   // Checked here so a missing package fails the run once, not every worker's bootstrap.
-  if (aiTrace !== undefined && (await loadAiSdkIfInstalled()) !== undefined) {
+  if (aiTrace !== undefined) {
     try {
       await loadAiTraceSdk();
     } catch (cause) {
@@ -1301,11 +1289,6 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
 
     // Both transports are reached through `SpawnUnitRunner`: the scheduler is
     // the only engine either way.
-    if (aiTrace !== undefined && inProcess) {
-      // In-process execution shares this process with the runner, so the
-      // recorder lives here and is drained straight into the collector.
-      aiTraceRecorder = await registerAiTraceRecorder(processSecrets.redact);
-    }
     // A replacement inherits the slot's resource. Other targets and dedicated clients cannot take it.
     const reservations = new HostReservations((engine, target) => {
       const allocation = allocations.get(target);
@@ -1340,7 +1323,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     pendingNonRun = [];
     // Sampled around the scheduler alone, so setup and app startup do not count as test load.
     const loadMonitor = startSystemLoadMonitor();
-    appExitTargets = await debug.time('scheduler', () =>
+    const schedule = () =>
       runUnits({
         plans,
         workers: runWorkers,
@@ -1389,7 +1372,9 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
           onDebug: (snapshot) => debug.merge(snapshot),
           onAiTrace: (snapshot) => aiTrace?.merge(snapshot),
         },
-      }),
+      });
+    appExitTargets = await debug.time('scheduler', () =>
+      aiTrace && inProcess ? aiTrace.run(schedule) : schedule(),
     ).finally(() => {
       const measured = loadMonitor.stop();
       systemLoad =

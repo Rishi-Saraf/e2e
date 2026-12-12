@@ -1,6 +1,7 @@
 /** Loaded only for --ai-trace. The AI SDK owns the GenAI spans and OpenTelemetry owns the wire format. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { OpenTelemetry } from '@ai-sdk/otel';
+import { registerTelemetry, type Telemetry } from 'ai';
 import { ROOT_CONTEXT, SpanStatusCode, trace, type Attributes, type AttributeValue, type Span } from '@opentelemetry/api';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
@@ -147,6 +148,60 @@ class Recording extends OpenTelemetry {
   }
 }
 
+type TraceRun = { telemetry?: Telemetry };
+const currentRun = new AsyncLocalStorage<TraceRun>();
+let activeRuns = 0;
+
+// The SDK reads and binds the hooks at the start of each call. Host calls see no hooks.
+const scopedTelemetry = new Proxy<Telemetry>({}, {
+  get(_, key: keyof Telemetry) {
+    const telemetry = currentRun.getStore()?.telemetry;
+    const hook = telemetry?.[key];
+    return typeof hook === 'function' ? hook.bind(telemetry) : hook;
+  },
+});
+
+/** Even a dormant registration makes the SDK's low-memory streams retain the full response. */
+function unregisterScopedTelemetry(): void {
+  const integrations = globalThis.AI_SDK_TELEMETRY_INTEGRATIONS;
+  if (!integrations) return;
+  const index = integrations.indexOf(scopedTelemetry);
+  if (index >= 0) integrations.splice(index, 1);
+}
+
+/** Capture only calls made by this run, including calls in user tests and custom agents. */
+export async function withAiTrace<T>(
+  options: {
+    scopeStorage: AsyncLocalStorage<ActiveScope>;
+    redact: (text: string) => string;
+    onSpans: (snapshot: AiTraceSnapshot) => void;
+  },
+  work: () => Promise<T>,
+): Promise<T> {
+  const recorder = new AiTraceRecorder(options.scopeStorage, options.redact);
+  const run: TraceRun = { telemetry: recorder.telemetry };
+  if (activeRuns === 0) registerTelemetry(scopedTelemetry);
+  activeRuns++;
+  try {
+    return await currentRun.run(run, work);
+  } finally {
+    // A timer started by the test can inherit the store and outlive the run.
+    delete run.telemetry;
+    activeRuns--;
+    if (activeRuns === 0) unregisterScopedTelemetry();
+    const snapshot = recorder.drain({ all: true });
+    recorder.dispose();
+    options.onSpans(snapshot);
+  }
+}
+
+/** A child worker owns its process, including bootstrap and every subsequent IPC request. */
+export function registerWorkerAiTrace(scopeStorage: AsyncLocalStorage<ActiveScope>, redact: (text: string) => string) {
+  const recorder = new AiTraceRecorder(scopeStorage, redact);
+  registerTelemetry(recorder.telemetry);
+  return recorder;
+}
+
 /** One private provider per recorder. No global tracer or context manager is installed. */
 export class AiTraceRecorder {
   // Late work can still refer to a scope after its span has been drained.
@@ -264,11 +319,6 @@ export class AiTraceRecorder {
   /** Stop capturing even if the SDK retained callbacks for work that outlived the run. */
   dispose(): void {
     this.disposed = true;
-    const registry = (globalThis as { AI_SDK_TELEMETRY_INTEGRATIONS?: unknown }).AI_SDK_TELEMETRY_INTEGRATIONS;
-    if (Array.isArray(registry)) {
-      const index = registry.indexOf(this.telemetry);
-      if (index >= 0) registry.splice(index, 1);
-    }
   }
 
   /** Assemble derived fields before redacting. No raw exception fields are added afterwards. */

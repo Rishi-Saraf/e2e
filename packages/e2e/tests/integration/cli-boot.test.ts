@@ -54,9 +54,11 @@ it('runs without @e2e-dev/otel and explains how to install it when tracing is re
     const args = [...withoutPeer('@e2e-dev/otel'), CLI, 'run'];
     const options = { cwd: project.dir, env: { ...process.env, CI: '', NO_COLOR: '1' } };
     await execFileAsync(process.execPath, args, options);
-    await expect(execFileAsync(process.execPath, [...args, '--ai-trace'], options)).rejects.toMatchObject({
-      stdout: expect.stringContaining('npm install -D @e2e-dev/otel'),
-    });
+    for (const peers of [[], WITHOUT_AI]) {
+      await expect(execFileAsync(process.execPath, [...peers, ...args, '--ai-trace'], options)).rejects.toMatchObject({
+        stdout: expect.stringContaining('npm install -D @e2e-dev/otel'),
+      });
+    }
   } finally {
     project.cleanup();
   }

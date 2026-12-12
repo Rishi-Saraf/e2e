@@ -1019,7 +1019,9 @@ an AI SDK devtools database.
 
 Install `@e2e-dev/otel` alongside `ai` to use `--ai-trace`. It includes the
 AI SDK's OpenTelemetry integration and the OpenTelemetry SDK. The runner
-loads it only when you enable AI tracing.
+loads it only when you enable AI tracing. If the package is missing,
+`--ai-trace` fails before the tests start. When tests run in the same process
+as the caller, the trace excludes unrelated calls made by the host.
 
 <CodeGroup>
 ```bash npm

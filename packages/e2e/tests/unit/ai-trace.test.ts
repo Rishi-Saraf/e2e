@@ -8,7 +8,7 @@ import { AiTraceRecorder } from '@e2e-dev/otel';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { context, createNoopMeter, diag, metrics, trace } from '@opentelemetry/api';
 import { StackContextManager } from '@opentelemetry/sdk-trace';
-import { AiTraceCollector, registerAiTraceRecorder } from '../../src/run/ai-trace.ts';
+import { AiTraceCollector } from '../../src/run/ai-trace.ts';
 import { gate } from '../helpers/gate.ts';
 import { attributesOf, jsonAttribute, spansOf, type OtlpSpan } from '../helpers/otlp.ts';
 
@@ -466,18 +466,6 @@ describe('AiTraceRecorder', () => {
     expect(recorder.drain({ all: true })).toEqual({ resourceSpans: [] });
   });
 
-  it('registers for the run and removes its own integration when disposed', async () => {
-    const recorder = await registerAiTraceRecorder(text => text);
-    try {
-      await generateText({ model: scripted([]), prompt: 'first' });
-      expect(chats(spansOf(recorder!.drain()))).toHaveLength(1);
-    } finally {
-      recorder?.dispose();
-    }
-    await generateText({ model: scripted([]), prompt: 'second' });
-    expect(spansOf(recorder!.drain())).toEqual([]);
-  });
-
   it('keeps private spans and unredacted metric labels out of host instrumentation', async () => {
     const recorded: unknown[] = [];
     const active: unknown[] = [];
@@ -508,6 +496,50 @@ describe('AiTraceRecorder', () => {
 });
 
 describe('AiTraceCollector', () => {
+  it('isolates concurrent runs from each other and from calls in the host process', async () => {
+    const before = [...(globalThis.AI_SDK_TELEMETRY_INTEGRATIONS ?? [])];
+    const first = new AiTraceCollector();
+    const second = new AiTraceCollector();
+    const ready = gate();
+    const release = gate();
+    const generate = (id: string) => generateText({ model: scripted([], id), prompt: id });
+    const pending = first.run(async () => {
+      ready.open();
+      await release.promise;
+      await generate('first');
+    });
+    await ready.promise;
+    await generate('host');
+    await second.run(async () => {
+      release.open();
+      await Promise.all([generate('second'), pending]);
+      await generate('still-running');
+    });
+    expect(globalThis.AI_SDK_TELEMETRY_INTEGRATIONS).toEqual(before);
+    expect(chats(spansOf(first.document())).map(span => span.name)).toEqual(['chat first']);
+    expect(chats(spansOf(second.document())).map(span => span.name)).toEqual(['chat second', 'chat still-running']);
+  });
+
+  it('flushes on failure and excludes background work from the next run', async () => {
+    const first = new AiTraceCollector();
+    const second = new AiTraceCollector();
+    const release = gate();
+    let background: Promise<unknown> | undefined;
+    await expect(first.run(async () => {
+      background = release.promise.then(() => generateText({ model: scripted([], 'late'), prompt: 'late' }));
+      await generateText({ model: scripted([], 'first'), prompt: 'first' });
+      throw new Error('run failed');
+    })).rejects.toThrow('run failed');
+
+    await second.run(async () => {
+      release.open();
+      await background;
+      await generateText({ model: scripted([], 'second'), prompt: 'second' });
+    });
+    expect(chats(spansOf(first.document())).map(span => span.name)).toEqual(['chat first']);
+    expect(chats(spansOf(second.document())).map(span => span.name)).toEqual(['chat second']);
+  });
+
   it('withholds a partial trace if any worker failed to serialize', () => {
     const collector = new AiTraceCollector();
     collector.merge({ resourceSpans: [], failed: true });
