@@ -299,6 +299,12 @@ describe('redactRecordedText', () => {
 
     const rawOverlap = ledgerWith([['OTHER', 'Bearer \u001b[32msk-proj-']], [['OPENAI_API_KEY', KEY]]);
     expect(redactRecordedText(`Bearer \u001b[32m${KEY}`, rawOverlap.redact)).toBe('<redacted>');
+
+    const bothOverlap = ledgerWith(
+      [['OTHER', 'Bearer sk-proj-'], ['COLOR', 'Bearer \u001b[32msk-proj-']],
+      [['OPENAI_API_KEY', KEY]],
+    );
+    expect(redactRecordedText(`Bearer \u001b[32m${KEY}`, bothOverlap.redact)).toBe('<redacted>');
   });
 
   it('only strips text with nothing to redact', () => {

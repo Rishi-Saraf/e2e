@@ -540,20 +540,34 @@ export function redactRecordedText(text: string, redact: (text: string) => strin
 
   const isControl = new Uint8Array(text.length);
   const cleanIndexOfText = new Int32Array(text.length).fill(-1);
+  const plainChunkOfClean = new Int32Array(clean.length).fill(-1);
   let rawPos = 0;
   let cleanPos = 0;
-  for (const chunk of chunks) {
+  for (let chunkId = 0; chunkId < chunks.length; chunkId += 1) {
+    const chunk = chunks[chunkId]!;
     if (chunk.control) {
       isControl.fill(1, rawPos, rawPos + chunk.raw.length);
     } else {
-      for (let k = 0; k < chunk.raw.length; k += 1) cleanIndexOfText[rawPos + k] = cleanPos + k;
+      for (let k = 0; k < chunk.raw.length; k += 1) {
+        cleanIndexOfText[rawPos + k] = cleanPos + k;
+        plainChunkOfClean[cleanPos + k] = chunkId;
+      }
     }
     rawPos += chunk.raw.length;
     cleanPos += chunk.sanitized.length;
   }
 
   const joinedMask = new Uint8Array(clean.length);
-  for (const span of joinedDetail.spans) joinedMask.fill(1, span.start, span.end);
+  let joinedCrossedControl = false;
+  for (const span of joinedDetail.spans) {
+    joinedMask.fill(1, span.start, span.end);
+    if (span.end > span.start) {
+      const startChunk = plainChunkOfClean[span.start]!;
+      if (startChunk === -1 || startChunk !== plainChunkOfClean[span.end - 1]!) {
+        joinedCrossedControl = true;
+      }
+    }
+  }
 
   const splitMask = new Uint8Array(clean.length);
   let rawMatchedControl = false;
@@ -580,7 +594,7 @@ export function redactRecordedText(text: string, redact: (text: string) => strin
     if (maskCovers(joinedMask, splitMask)) return joined;
   }
 
-  if (maskCovers(splitMask, joinedMask)) return split;
+  if (!joinedCrossedControl && maskCovers(splitMask, joinedMask)) return split;
   return REDACTED_WHOLE;
 }
 
