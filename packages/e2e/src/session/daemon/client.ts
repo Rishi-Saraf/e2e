@@ -80,7 +80,7 @@ type Hello =
   | { readonly status: 'ready'; readonly socket: net.Socket }
   | { readonly status: 'refused'; readonly frame: ErrorFrame }
   | { readonly status: 'invalid' }
-  | { readonly status: 'gone'; readonly error: Error }
+  | { readonly status: 'gone'; readonly socketAbsent: boolean; readonly error: Error }
   | { readonly status: 'unresponsive' };
 
 /**
@@ -110,13 +110,14 @@ function connectAndHello(meta: DaemonMeta, version: string, signal?: AbortSignal
     });
     signal?.addEventListener('abort', onAbort, { once: true });
     socket.on('error', (cause: NodeJS.ErrnoException) => {
-      const error = cause.code === 'ENOENT' || cause.code === 'ECONNREFUSED'
+      const socketAbsent = cause.code === 'ENOENT' || cause.code === 'ECONNREFUSED';
+      const error = socketAbsent
         ? new ConfigurationError('NO_SESSION', 'no session daemon is running; run e2e session open first', { cause })
         : new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon connection failed: ${cause.message}`, { cause });
-      finish({ status: 'gone', error });
+      finish({ status: 'gone', socketAbsent, error });
     });
     socket.once('close', () => {
-      finish({ status: 'gone', error: new InfrastructureError('SESSION_DAEMON_FAILED', 'session daemon closed the connection before answering') });
+      finish({ status: 'gone', socketAbsent: false, error: new InfrastructureError('SESSION_DAEMON_FAILED', 'session daemon closed the connection before answering') });
     });
     readSocketLines(socket, (line, buffered) => {
       if (line === '') return true;
@@ -443,7 +444,7 @@ export async function openOnDaemon(daemon: OpenOnDaemonOptions, options: OpenSes
     try {
       const { meta, reused } = await ensureDaemon(daemon, address, deadline);
       const hello = await connectAndHello(meta, daemon.version, daemon.signal);
-      if (hello.status === 'gone') pruneStaleMeta(address.meta, address.lock, meta);
+      if (hello.status === 'gone') pruneStaleMeta(address.meta, address.lock, meta, hello.socketAbsent);
       if (hello.status === 'refused' && hello.frame.code === 'POLICY_DENIED') {
         // A replacement may have claimed the socket between discovery and hello.
         const current = readDaemonMeta(address.meta);

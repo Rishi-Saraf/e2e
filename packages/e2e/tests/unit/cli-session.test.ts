@@ -350,6 +350,19 @@ describe('wire schemas & socket metadata', () => {
     }
   });
 
+  it('starts a replacement when a dead daemon PID was reused by a live process', async () => {
+    const cwd = makeTemp('e2e-reused-');
+    const env = { E2E_SESSION_DIR: path.join(cwd, 'ipc') };
+    const address = sessionAddress(cwd, env);
+    const socket = daemonSocketPath(address);
+    writeDaemonMeta(address.meta, { ...address, socket, pid: process.pid, version: 'test', token: 'old', scope: cwd, cwd, startedAt: 'then', maxSessions: 1, sessions: [] });
+    const cliEntry = path.join(cwd, 'replacement.mjs');
+    fs.writeFileSync(cliEntry, "console.error('replacement started'); process.exitCode = 1;");
+    const options = { cwd, env, scope: cwd, version: 'test', cliEntry, closeAllCommand: 'close', signal: AbortSignal.timeout(5000) };
+    await expect(openOnDaemon(options, {})).rejects.toThrow('replacement started');
+    expect(readDaemonMeta(address.meta)).toBeUndefined();
+  });
+
   it('retries a rejected token only when the daemon metadata changes, with one connection per attempt', async () => {
     const cwd = makeTemp('e2e-replaced-');
     const env = { E2E_SESSION_DIR: path.join(cwd, 'ipc') };
@@ -407,22 +420,24 @@ describe('wire schemas & socket metadata', () => {
 
     // pruneStaleMeta refuses to delete metadata if pid or startedAt changed (replacement daemon won).
     const lockPath = path.join(dir, 'abcd1234.lock');
-    pruneStaleMeta(metaPath, lockPath, { pid: meta.pid + 1, startedAt: meta.startedAt });
+    pruneStaleMeta(metaPath, lockPath, { ...meta, pid: meta.pid + 1 });
     expect(readDaemonMeta(metaPath)).toEqual(meta);
     // A daemon starting for the scope holds the lock until its metadata is written, so pruning leaves the file alone.
     fs.writeFileSync(lockPath, '', { mode: 0o600 });
-    pruneStaleMeta(metaPath, lockPath, { pid: meta.pid, startedAt: meta.startedAt });
+    pruneStaleMeta(metaPath, lockPath, meta);
     expect(readDaemonMeta(metaPath)).toEqual(meta);
     expect(fs.existsSync(lockPath)).toBe(true);
     fs.rmSync(lockPath);
     // A daemon whose process is alive keeps its metadata: it may be busy, or stopped in a debugger.
     const alive = { ...meta, pid: process.pid };
     writeDaemonMeta(metaPath, alive);
+    pruneStaleMeta(metaPath, lockPath, { ...alive, token: 'old' }, true);
+    expect(readDaemonMeta(metaPath)).toEqual(alive);
     pruneStaleMeta(metaPath, lockPath, alive);
     expect(readDaemonMeta(metaPath)).toEqual(alive);
     writeDaemonMeta(metaPath, meta);
     fs.writeFileSync(meta.log, 'crashed\n');
-    pruneStaleMeta(metaPath, lockPath, { pid: meta.pid, startedAt: meta.startedAt });
+    pruneStaleMeta(metaPath, lockPath, meta);
     expect(readDaemonMeta(metaPath)).toBeUndefined();
     expect(fs.existsSync(meta.log)).toBe(false);
     expect(fs.existsSync(lockPath)).toBe(false);

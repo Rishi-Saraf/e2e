@@ -170,16 +170,12 @@ export function isPidAlive(pid: number): boolean {
 }
 
 /**
- * Removes `metaPath` and the daemon's log ONLY if it still describes the exact
- * dead daemon `expected` (`pid` and `startedAt` unchanged, and no process with
- * that pid). Runs under the scope's `lockPath`, which a starting daemon holds
- * until it has written its metadata, so a replacement daemon's fresh metadata
- * is never deleted; while a peer holds the lock this leaves the file alone. A
- * daemon that is alive but did not answer, such as one stopped in a debugger,
- * keeps its metadata. Clients never unlink socket files: `claimSocket`
- * reclaims dead sockets under the same lock.
+ * Removes the same daemon's metadata and log under the scope lock. A missing
+ * or refused socket proves the daemon is gone even if its PID was reused.
+ * For inconclusive failures a live PID keeps its metadata. Only `claimSocket`
+ * reclaims the socket itself, under the same lock.
  */
-export function pruneStaleMeta(metaPath: string, lockPath: string, expected: Pick<DaemonMeta, 'pid' | 'startedAt'>): void {
+export function pruneStaleMeta(metaPath: string, lockPath: string, expected: DaemonMeta, socketAbsent = false): void {
   let held: number;
   try {
     held = fs.openSync(lockPath, 'wx', 0o600);
@@ -189,7 +185,8 @@ export function pruneStaleMeta(metaPath: string, lockPath: string, expected: Pic
   }
   try {
     const current = readDaemonMeta(metaPath);
-    if (current !== undefined && current.pid === expected.pid && current.startedAt === expected.startedAt && !isPidAlive(current.pid)) {
+    if (current?.token !== expected.token || current.pid !== expected.pid || current.startedAt !== expected.startedAt) return;
+    if (socketAbsent || !isPidAlive(current.pid)) {
       fs.rmSync(metaPath, { force: true });
       fs.rmSync(current.log, { force: true });
     }
