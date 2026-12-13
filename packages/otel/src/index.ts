@@ -6,7 +6,7 @@ import { ROOT_CONTEXT, SpanStatusCode, trace, type Attributes, type AttributeVal
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, TracerProvider, type ReadableSpan, type Span as SdkSpan } from '@opentelemetry/sdk-trace';
-import { jsonData, promptMessages, readableFile, redactedContent, setTraceField, type ToolView } from './ai-trace-content.ts';
+import { jsonData, promptMessages, readableFile, redactedContent, redactedNumber, setTraceField, type ToolView } from './ai-trace-content.ts';
 import type { ActiveScope } from '@e2e-dev/core/lib/internal/ai-trace';
 import { providerFailureMessage } from '@e2e-dev/core/lib/internal/errors';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
@@ -362,8 +362,9 @@ export class AiTraceRecorder {
       if (key.startsWith('e2e.internal.')) continue;
       let kept: AttributeValue;
       if (typeof value === 'string') kept = redactedContent(key, value, this.redact, views) ?? this.redact(value);
+      else if (typeof value === 'boolean') kept = value;
       // The serializer emits integers as intValue. Even -(2 ** 63) prints as -9223372036854776000 in JSON.
-      else if (typeof value === 'boolean' || (typeof value === 'number' && Math.abs(value) < 2 ** 63)) kept = value;
+      else if (typeof value === 'number' && Math.abs(value) < 2 ** 63) kept = redactedNumber(value, this.redact);
       else if (Array.isArray(value) && value.every(item => typeof item === 'string')) kept = value.map(this.redact);
       else continue;
       const name = key === 'gen_ai.usage.cache_creation.input_tokens' ? 'gen_ai.usage.cache_write.input_tokens' : key;

@@ -8,7 +8,7 @@ import { AiTraceRecorder } from '@e2e-dev/otel';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { context, createNoopMeter, diag, metrics, trace } from '@opentelemetry/api';
 import { StackContextManager } from '@opentelemetry/sdk-trace';
-import { AiTraceCollector } from '../../src/run/ai-trace.ts';
+import { AiTraceCollector, aiTraceLoadError } from '../../src/run/ai-trace.ts';
 import { gate } from '../helpers/gate.ts';
 import { attributesOf, jsonAttribute, spansOf, type OtlpSpan } from '../helpers/otlp.ts';
 
@@ -46,7 +46,7 @@ function scripted(turns: Turn[], modelId = MODEL): MockLanguageModelV4 {
   });
 }
 
-type GenerateOptions = Pick<Parameters<typeof generateText>[0], 'tools' | 'telemetry' | 'messages'> & { turns?: Turn[] };
+type GenerateOptions = Pick<Parameters<typeof generateText>[0], 'tools' | 'telemetry' | 'messages' | 'seed'> & { turns?: Turn[] };
 
 /** A recorder and what makes a generation report to it. */
 function recording(redact?: (text: string) => string) {
@@ -592,6 +592,17 @@ describe('redaction and media', () => {
     expect(JSON.stringify(spans)).not.toContain('424242');
   });
 
+  it('redacts a numeric secret in a span attribute and keeps other numbers numeric', async () => {
+    const { recorder, generate } = recording((text) => text.replaceAll('424242', '<secret:PIN>'));
+    await generate({ seed: 424242 });
+    const spans = spansOf(recorder.drain());
+    const seeded = spans.map(attributesOf).filter((attributes) => 'gen_ai.request.seed' in attributes);
+    expect(seeded.length).toBeGreaterThan(0);
+    for (const attributes of seeded) expect(attributes['gen_ai.request.seed']).toBe('<secret:PIN>');
+    expect(attributesOf(chats(spans)[0]!)['gen_ai.usage.input_tokens']).toBe(100);
+    expect(JSON.stringify(spans)).not.toContain('424242');
+  });
+
   it('redacts what a provider or a tool threw: the status message and the exception event', async () => {
     const token = 'synthetic-error-secret-271828';
     const { recorder, generate } = recording((text) => text.replaceAll(token, '<secret:key>'));
@@ -694,6 +705,17 @@ describe('redaction and media', () => {
     ] }));
   });
 
+  it('omits a large or fractional typed array in the next prompt', async () => {
+    const { recorder, generate } = recording();
+    const floats = new Float32Array([0.1, -0, Number.NaN, Number.POSITIVE_INFINITY, 1e-7]);
+    const read = tool({ inputSchema: z.object({}), execute: async () => ({ floats, bytes: new Uint8Array(256 * 1024).fill(255) }) });
+    await generate({ turns: [{ call: 'read', input: {} }], tools: { read } });
+    const next = chats(spansOf(recorder.drain()))[1]!;
+    expect(jsonAttribute(next, 'gen_ai.input.messages')).toContainEqual(expect.objectContaining({ parts: [
+      expect.objectContaining({ response: { floats: '[binary 20 bytes omitted]', bytes: '[binary 262144 bytes omitted]' } }),
+    ] }));
+  });
+
   it('keeps the rest of a tool result when a typed array contains bigints', async () => {
     const { recorder, generate } = recording();
     const read = tool({
@@ -720,5 +742,22 @@ describe('redaction and media', () => {
     expect(jsonAttribute(prompts[1]!, 'gen_ai.input.messages')).toContainEqual(
       expect.objectContaining({ parts: [expect.objectContaining({ response: indexed })] }),
     );
+  });
+});
+
+describe('aiTraceLoadError', () => {
+  it('asks to install @e2e-dev/otel only when the package itself is missing', () => {
+    const missing = Object.assign(new Error("Cannot find package '@e2e-dev/otel' imported from /app/node_modules/e2e/dist/run/ai-trace.js"), { code: 'ERR_MODULE_NOT_FOUND' });
+    expect(aiTraceLoadError(missing).message).toContain('npm install -D @e2e-dev/otel');
+  });
+
+  it('names the dependency @e2e-dev/otel could not load instead', async () => {
+    const peer = await import('ai-trace-missing-peer' as string).catch((error: unknown) => error);
+    const message = aiTraceLoadError(peer).message;
+    expect(message).toContain("could not load @e2e-dev/otel: Cannot find package 'ai-trace-missing-peer'");
+    expect(message).toContain('Install ai-trace-missing-peer, which @e2e-dev/otel needs.');
+    expect(message).not.toContain('npm install -D @e2e-dev/otel');
+    const broken = aiTraceLoadError(new SyntaxError("The requested module 'ai' does not provide an export named 'registerTelemetry'")).message;
+    expect(broken).toBe("--ai-trace could not load @e2e-dev/otel: The requested module 'ai' does not provide an export named 'registerTelemetry'");
   });
 });

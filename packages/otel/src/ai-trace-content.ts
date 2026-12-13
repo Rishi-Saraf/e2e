@@ -5,7 +5,7 @@
  * omits inline media, and redacts it value by value.
  */
 
-import { hash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { isTypedArray } from 'node:util/types';
 import type { ModelMessage } from 'ai';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
@@ -21,9 +21,33 @@ export function setTraceField<T>(fields: Map<string, T>, name: string, value: T)
   fields.set(unique, value);
 }
 
-/** Compare only indexed values as JSON, without retaining the bytes or running custom iterators. */
-function viewDigest(values: Record<number, unknown>, length: number): string {
-  return hash('sha256', JSON.stringify(Array.from({ length }, (_, i) => values[i])));
+/** A numeric secret (a PIN, a one-time code) can arrive as a number. */
+export function redactedNumber(value: number, redact: (text: string) => string): number | string {
+  const text = String(value);
+  const redacted = redact(text);
+  return redacted === text ? value : redacted;
+}
+
+const DIGEST_CHUNK = 64 * 1024;
+
+/**
+ * Hash indexed values as their JSON array text, streamed in bounded chunks so
+ * a large typed array never becomes a JS array or one JSON string. Reads each
+ * index once and runs no custom iterators.
+ */
+export function viewDigest(values: Record<number, unknown>, length: number): string {
+  const digest = createHash('sha256');
+  let chunk = '[';
+  for (let i = 0; i < length; i++) {
+    const value = values[i];
+    if (i > 0) chunk += ',';
+    chunk += typeof value === 'number' && Number.isFinite(value) ? String(value) : 'null';
+    if (chunk.length >= DIGEST_CHUNK) {
+      digest.update(chunk);
+      chunk = '';
+    }
+  }
+  return digest.update(chunk + ']').digest('hex');
 }
 
 /** The integration flattens file text, references and bytes into indistinguishable blobs. */
@@ -163,12 +187,7 @@ export function stringify(
     const serialized = serializedBufferBytes(current);
     if (serialized !== undefined) return binaryNote(serialized);
     if (typeof current === 'string') return redact(current);
-    // A numeric secret (a PIN, a one-time code) can come back as a JSON number.
-    if (typeof current === 'number') {
-      const text = String(current);
-      const redacted = redact(text);
-      return redacted === text ? current : redacted;
-    }
+    if (typeof current === 'number') return redactedNumber(current, redact);
     if (typeof current === 'bigint') return redact(current.toString());
     if (current !== null && typeof current === 'object' && !Array.isArray(current)) {
       const fields = new Map<string, unknown>();

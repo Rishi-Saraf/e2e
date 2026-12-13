@@ -10,10 +10,20 @@ export async function loadAiTraceSdk() {
   try {
     return await import('@e2e-dev/otel');
   } catch (cause) {
-    throw new ConfigurationError('INVALID_CONFIG',
-      '--ai-trace requires @e2e-dev/otel. Install it alongside ai with "npm install -D @e2e-dev/otel".',
-      { cause });
+    throw aiTraceLoadError(cause);
   }
+}
+
+/** Asks for an install only when @e2e-dev/otel itself is missing, not when it is installed and fails to load (its `ai` peer). */
+export function aiTraceLoadError(cause: unknown): ConfigurationError {
+  const { code, message } = (cause ?? {}) as { code?: unknown; message?: unknown };
+  const text = typeof message === 'string' ? message : String(cause);
+  // The package a bare specifier names; a path (a package whose entry file is gone) names none.
+  const missing = code === 'ERR_MODULE_NOT_FOUND' ? /Cannot find package '((?:@[^/'\\:]+\/)?[^./'\\:][^/'\\:]*)['/]/.exec(text)?.[1] : undefined;
+  const advice = missing === '@e2e-dev/otel'
+    ? '--ai-trace requires @e2e-dev/otel. Install it alongside ai with "npm install -D @e2e-dev/otel".'
+    : `--ai-trace could not load @e2e-dev/otel: ${text}${missing === undefined ? '' : `. Install ${missing}, which @e2e-dev/otel needs.`}`;
+  return new ConfigurationError('INVALID_CONFIG', advice, { cause });
 }
 
 /** Concatenate complete OTLP resources in worker arrival order. */

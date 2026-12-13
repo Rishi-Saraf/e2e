@@ -1,5 +1,6 @@
+import { hash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { redactedContent, stringify } from '../src/ai-trace-content.ts';
+import { redactedContent, stringify, viewDigest } from '../src/ai-trace-content.ts';
 
 describe('stringify', () => {
   it('replaces binary payloads with a size note', () => {
@@ -80,4 +81,22 @@ it('reads each value once, as JSON.stringify does without a replacer', () => {
   const bytes: number[] = [];
   Object.defineProperty(bytes, 0, { enumerable: true, get: () => { byteReads += 1; if (byteReads > 1) throw new Error('read twice'); return 65; } });
   expect(JSON.parse(stringify({ type: 'Buffer', data: bytes }))).toEqual({ type: 'Buffer', data: [65] });
+});
+
+describe('viewDigest', () => {
+  const asJson = (values: ArrayLike<unknown>) => hash('sha256', JSON.stringify(Array.from(values)));
+
+  it('hashes a typed array and its parsed JSON copy alike, as their JSON array text', () => {
+    const floats = new Float32Array([0.1, -0, Number.NaN, Number.NEGATIVE_INFINITY, 1e-7, 3.4e38]);
+    const copy: Record<number, unknown> = { ...JSON.parse(JSON.stringify(Array.from(floats))) };
+    expect(viewDigest(floats, floats.length)).toBe(asJson(floats));
+    expect(viewDigest(copy, floats.length)).toBe(asJson(floats));
+    expect(viewDigest(new Uint8Array(0), 0)).toBe(asJson([]));
+  });
+
+  it('streams across chunk boundaries without changing the digest', () => {
+    const bytes = new Uint8Array(200_003).map((_, i) => i % 256);
+    expect(viewDigest(bytes, bytes.length)).toBe(asJson(bytes));
+    expect(viewDigest(bytes, bytes.length)).not.toBe(viewDigest(bytes.subarray(1), bytes.length - 1));
+  });
 });
