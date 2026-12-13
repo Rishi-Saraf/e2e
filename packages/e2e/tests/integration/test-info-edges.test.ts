@@ -252,6 +252,46 @@ test('ran one', { annotation }, async ({}, testInfo) => {
     }
   });
 
+  it('redacts an escape-split provider key in a declared skip reason, annotations, and errors', async () => {
+    const key = 'sk-probe-Ansi-Zq81xK2mWv7Lr9Tn4Hc6';
+    const previous = process.env['OPENAI_API_KEY'];
+    process.env['OPENAI_API_KEY'] = key;
+    try {
+      const { engine } = createFakeEngine();
+      const { outcome, project } = await runProject(
+        {
+          'tests/keys.e2e.ts': `import { test } from 'e2e';
+
+const key = process.env.OPENAI_API_KEY;
+const split = key.slice(0, 20) + '\\u001b[32m' + key.slice(20);
+test('skipped one', { skip: 'blocked ' + split, annotation: { type: 'key', description: 'key ' + split } }, async () => {});
+test('ran one', async ({}, testInfo) => {
+  testInfo.annotations.push({ type: 'pushed', description: 'key ' + split });
+  throw new Error('saw ' + split);
+});
+`,
+        },
+        { config: engineConfig(engine, { retries: 0 }) },
+      );
+      try {
+        assertValidReport(outcome.report);
+        const written = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
+        expect(written).not.toContain('Wv7Lr9Tn4Hc6');
+        expect(written).not.toContain(key);
+        const byTitle = (title: string) => outcome.report.run.results.find((result) => result.titlePath.at(-1) === title)!;
+        expect(byTitle('skipped one').skip?.reason).toBe('blocked <secret:OPENAI_API_KEY>');
+        expect(byTitle('skipped one').annotations).toEqual([{ type: 'key', description: 'key <secret:OPENAI_API_KEY>' }]);
+        expect(byTitle('ran one').annotations).toEqual([{ type: 'pushed', description: 'key <secret:OPENAI_API_KEY>' }]);
+        expect(byTitle('ran one').attempts[0]!.error!.message).toBe('saw <secret:OPENAI_API_KEY>');
+      } finally {
+        project.cleanup();
+      }
+    } finally {
+      if (previous === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = previous;
+    }
+  });
+
   it('redacts a provider key a test exports in its body, after its last step, from its annotations and error', async () => {
     const annotationKey = 'sk-probe-Body-Ql42vN8cXk3Rw7Jm5Ty1';
     const errorKey = 'sk-probe-Err-Zm91bK4pWs6Vx2Dn8Hq3';

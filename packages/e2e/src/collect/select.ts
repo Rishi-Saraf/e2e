@@ -1,6 +1,6 @@
 /** Option resolution and test-target selection. */
 
-import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { staticOutputLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { ConfigurationError, CollectionError, recordedText, truncateUtf8 } from '@e2e-dev/core/lib/internal/errors';
 import { resultId } from '@e2e-dev/core/lib/internal/ids';
 import { expectedFailureOption } from '@e2e-dev/core/lib/internal/expected-failure';
@@ -218,7 +218,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
     sessions,
     agents: effectiveAgents(test, pin, config.agentNames),
     agentContext: agentContextParts.length === 0 ? undefined : agentContextParts.join('\n'),
-    skipReason: skipReason === undefined ? undefined : recordedText(skipReason, staticSecretLedger(config.allSecrets).redact, 8192),
+    skipReason: skipReason === undefined ? undefined : recordedText(skipReason, staticOutputLedger(config.allSecrets).redact, 8192),
     expectedFailure: expectedFailureOption(fail),
     serial: serialRoot !== undefined,
     trace,
