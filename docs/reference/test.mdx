@@ -443,11 +443,12 @@ test('checks out', { annotation: { type: 'issue', description: 'https://example.
 - Each worker process also sets `process.env.TEST_WORKER_INDEX` and
   `process.env.TEST_PARALLEL_INDEX` to `String(workerIndex)` and
   `String(parallelIndex)`. `workerIndex` increments for every worker spawned
-  in the run (including replacements after a failure); `parallelIndex` stays
-  within `0` to `workers - 1` and is never shared by two live workers at once.
-  An `e2e mcp` session that runs a test counts as a worker too: it sets them
-  while its test and teardown run, with a `parallelIndex` no other open
-  session has. `e2e.config.ts` sees the runner's own environment, and an in-process run
+  in the run (including replacements after a failure); `parallelIndex` is
+  never shared by two live workers at once, and under `e2e run` stays within
+  `0` to `workers - 1`. An `e2e mcp` session that runs a test counts as a
+  worker too: it sets them while its test and teardown run, with a
+  `parallelIndex` no other open session has, bounded by `--max-sessions`
+  rather than `workers`. `e2e.config.ts` sees the runner's own environment, and an in-process run
   evaluates a test file's top level before it sets these, so read them
   inside tests, hooks, and fixtures.
 - `testInfo.status` is `undefined` while `beforeEach` hooks and the body run,

@@ -57,7 +57,11 @@ export interface TestConfigInfo {
 export interface WorkerInfo {
   /** Monotonic 0-based index of this worker in the run; a replacement worker gets a new index. */
   readonly workerIndex: number;
-  /** 0-based parallel slot among live workers (`0` to `workers - 1`); never shared by two workers running at once. */
+  /**
+   * 0-based parallel slot among live workers; never shared by two workers
+   * running at once. Under `e2e run`, `0` to `config.workers - 1`; under
+   * `e2e mcp`, one per open session, so up to `--max-sessions - 1`.
+   */
   readonly parallelIndex: number;
   /** The target this worker is bound to. */
   readonly target: TestTargetInfo;

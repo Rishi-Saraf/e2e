@@ -1477,4 +1477,3 @@ function interruptedAttempt(active: WatchedAttempt | undefined, index: number, p
     ...annotationsField(pair.test.annotations),
   };
 }
-

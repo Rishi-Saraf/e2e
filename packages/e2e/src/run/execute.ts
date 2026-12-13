@@ -1071,7 +1071,6 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         verdict.note(cause, 'cleanup');
       }
 
-
       // A serial member's recording ends with the member, not the group.
       if (openSession !== null && shared !== undefined) {
         await this.stopRunningRecording(openSession, record, artifacts.sink, secondaryErrors);
