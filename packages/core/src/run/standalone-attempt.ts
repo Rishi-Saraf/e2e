@@ -21,7 +21,7 @@ import type { ClosingRecord, WorkerEngine, RestoredState } from './worker-engine
 import { createFixtures, type AttemptEnvironment } from './fixtures.ts';
 import { routeDownloads } from './downloads.ts';
 import type { AttemptRecord, SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from './records.ts';
-import { sessionLedger, sessionRedactor } from './secrecy.ts';
+import { redactForSession, sessionLedger } from './secrecy.ts';
 import { StepRecorder, type StepProgress, type StepRecord } from './steps.ts';
 import { WorkerModels } from './worker-models.ts';
 
@@ -158,7 +158,7 @@ export async function launchAttempt(
   const end = new AbortController();
   const attemptSignal = AbortSignal.any([worker.signal, options.signal, end.signal]);
   let session: TargetSession | undefined;
-  const redact = sessionRedactor(() => session, config.allSecrets);
+  const redact = (text: string): string => redactForSession(session, config.allSecrets, text);
   const identity = policy.identity(attemptId);
   const steps = new StepRecorder(attemptId, {
     maxEventsPerStep: config.limits.maxEventsPerStep, projectRoot: config.projectRoot, redact, signal: attemptSignal,

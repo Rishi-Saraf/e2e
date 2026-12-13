@@ -51,6 +51,13 @@ it('enforces tree-only observation requests, projection, and unavailable-tree fa
   const view = await feed.observe({ pixels: true });
   expect(capture).toHaveBeenCalledWith(expect.anything(), { pixels: false, pixelFallback: false });
   expect(view.pixels).toBeUndefined();
+  raw = observation(node('next'));
+  await feed.settleNow('raw');
+  const previous = feed.lastSeen('root');
+  expect(previous?.node.ref.id).toBe('root');
+  expect(previous?.observation.viewport).toEqual({ width: 1280, height: 720 });
+  expect(previous?.observation).not.toHaveProperty('pixels');
+  expect(previous?.observation).not.toHaveProperty('text');
   raw = {
     kind: 'pixels', root: node('root').ref, revision: 'r2', capturedAt: '',
     viewport: { width: 2, height: 2 }, pixels,
@@ -568,6 +575,20 @@ describe('disambiguating attributes', () => {
 });
 
 describe('observation byte budget', () => {
+  it('counts UTF-8 bytes for multibyte labels and either truncation marker', () => {
+    const tree = node('root', { role: 'document', children: [node('link', { role: 'link', name: '東京🧭'.repeat(12) })] });
+    for (const truncated of [false, true]) {
+      for (const maxBytes of [128, 512]) {
+        const prepared = prepareObservation({ ...observation(tree), truncated }, { redact: NO_REDACT, redactCut: NO_REDACT, maxBytes });
+        assert(prepared.kind === 'semantic');
+        expect(prepared.bytes).toBe(Buffer.byteLength(prepared.text));
+        expect(prepared.bytes).toBeLessThanOrEqual(maxBytes);
+        expect(prepared.text.includes('東京')).toBe(maxBytes === 512);
+        expect(prepared.truncated).toBe(truncated || maxBytes === 128);
+      }
+    }
+  });
+
   it('never exceeds the budget, including the truncation marker, and keeps the root and every node', () => {
     // The budget is what keeps a request under the per-call token ceiling, so
     // overshooting it by the marker length can tip a large page over.

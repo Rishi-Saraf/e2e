@@ -1,7 +1,6 @@
 /** Runner-owned error taxonomy and exit-code mapping. */
 
 import { stripVTControlCharacters } from 'node:util';
-import { redactWithSpans, type RedactedSpan } from './redact.ts';
 import { ConfigurationError, E2E_ERROR_MARKER, E2EError, type E2EErrorOptions, type ErrorCategory, type ErrorDetails } from './error-classes.ts';
 import { realmSlot } from './realm-slot.ts';
 import { sourceLocation, type SourceLocation } from './source.ts';
@@ -399,7 +398,7 @@ export function serializeError(
   const serialized: SerializedError = {
     category: error.category,
     code: error.code,
-    message: truncateUtf8(redactRecordedText(error.message, redact), MAX_MESSAGE_BYTES),
+    message: recordedText(error.message, redact, MAX_MESSAGE_BYTES),
     retryable: error.retryable,
   };
   if (extras.phase !== undefined) serialized.phase = extras.phase;
@@ -410,7 +409,7 @@ export function serializeError(
     if (details !== undefined) serialized.details = details;
   }
   const stack = (error.cause instanceof Error ? error.cause.stack : undefined) ?? error.stack;
-  if (stack !== undefined) serialized.stack = truncateUtf8(redactRecordedText(stack, redact), 65536);
+  if (stack !== undefined) serialized.stack = recordedText(stack, redact, 65536);
   const source = sourceLocation(stack, extras.projectRoot);
   if (source !== undefined) serialized.source = source;
   return serialized;
@@ -466,7 +465,7 @@ export function redactSerializedError(error: SerializedError, redact: (text: str
 
 /** Details as the report carries them: text redacted, sanitized, and bounded, empty text dropped, nothing when nothing is left. */
 function boundedDetails(details: ErrorDetails, redact: (text: string) => string): ErrorDetails | undefined {
-  const bounded = mapDetailText(details, (text) => truncateUtf8(redactRecordedText(text, redact), MAX_DETAIL_BYTES));
+  const bounded = mapDetailText(details, (text) => recordedText(text, redact, MAX_DETAIL_BYTES));
   return Object.keys(bounded).length === 0 ? undefined : bounded;
 }
 
@@ -501,199 +500,17 @@ export function sanitizeRecordedText(text: string): string {
 }
 
 /**
- * Standard ECMA-48 VT escape sequences (CSI, OSC, DCS/SOS/PM/APC, 2-byte ESC)
- * plus any single recorded control character. Each chunk is verified against
- * `sanitizeRecordedText` so an unrecognized sequence fails closed.
+ * Text the run records, in the one order that keeps a value out of it: redact,
+ * strip terminal controls, redact again, then bound. Stripping can join the
+ * halves of a value an escape split, so the second redaction is the one that
+ * catches it; the first still catches a value the strip itself would mangle.
+ * A caller that records raw text should go through here rather than spell the
+ * order itself. A caller that re-records text already serialized through
+ * `serializeError` has had the strip and needs only the redaction.
  */
-// oxlint-disable-next-line no-control-regex -- matching VT escapes and control chars
-const RECORDED_CONTROL_CHUNK = /(?:\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[PX^_][^\u001b]*\u001b\\|[@-Z\\-_])|\u009b[0-?]*[ -/]*[@-~])+|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\r(?!\n)/g;
-
-/** What `redactRecordedText` returns when neither order of redacting and stripping covers what the other does. */
-const REDACTED_WHOLE = '<redacted>';
-
-/**
- * `sanitizeRecordedText(text)` with every secret redacted. Stripping an
- * escape sequence can join a value split around it, so the stripped text is
- * redacted whole: redacting first would let a shorter value that starts the
- * split one (`sk-proj-` before `sk-proj-...`) take its place and leave the
- * rest. Stripping can also break a value: one that holds an escape sequence
- * itself, or that an escape swallows a character of. So the raw text is
- * redacted too; when the two orders disagree, we compare the exact character
- * positions each order masked in `clean` (plus whether the raw pass matched
- * across any control sequence) and keep a result only if it masks a superset
- * of the other, otherwise failing closed to `<redacted>`.
- */
-export function redactRecordedText(text: string, redact: (text: string) => string): string {
-  return sanitizeRecordedText(redactRecordedTextUnsanitized(text, redact));
-}
-
-function redactRecordedTextUnsanitized(text: string, redact: (text: string) => string): string {
-  const clean = sanitizeRecordedText(text);
-  const joined = redact(clean);
-  if (clean === text) return joined;
-  const raw = redact(text);
-  if (raw === text) return joined;
-  const split = redact(sanitizeRecordedText(raw));
-  if (split === joined) return joined;
-  if (joined === clean) return split;
-  const joinedDetail = redactWithSpans(redact, clean);
-  const rawDetail = redactWithSpans(redact, text);
-  if (joinedDetail === undefined || rawDetail === undefined) return REDACTED_WHOLE;
-  const chunks = splitRecordedChunks(text, clean);
-  if (chunks === undefined) return REDACTED_WHOLE;
-
-  const isControl = new Uint8Array(text.length);
-  const cleanIndexOfText = new Int32Array(text.length).fill(-1);
-  const plainChunkOfClean = new Int32Array(clean.length).fill(-1);
-  let rawPos = 0;
-  let cleanPos = 0;
-  for (let chunkId = 0; chunkId < chunks.length; chunkId += 1) {
-    const chunk = chunks[chunkId]!;
-    if (chunk.control) {
-      isControl.fill(1, rawPos, rawPos + chunk.raw.length);
-    } else {
-      for (let k = 0; k < chunk.raw.length; k += 1) {
-        cleanIndexOfText[rawPos + k] = cleanPos + k;
-        plainChunkOfClean[cleanPos + k] = chunkId;
-      }
-    }
-    rawPos += chunk.raw.length;
-    cleanPos += chunk.sanitized.length;
-  }
-
-  const joinedMask = new Uint8Array(clean.length);
-  let joinedCrossedControl = false;
-  for (const span of joinedDetail.spans) {
-    joinedMask.fill(1, span.start, span.end);
-    if (span.end > span.start) {
-      const startChunk = plainChunkOfClean[span.start]!;
-      if (startChunk === -1 || startChunk !== plainChunkOfClean[span.end - 1]!) {
-        joinedCrossedControl = true;
-      }
-    }
-  }
-
-  const splitMask = new Uint8Array(clean.length);
-  let rawMatchedControl = false;
-  for (const span of rawDetail.spans) {
-    for (let pos = span.start; pos < span.end; pos += 1) {
-      if (isControl[pos] === 1) rawMatchedControl = true;
-      else splitMask[cleanIndexOfText[pos]!] = 1;
-    }
-  }
-
-  if (!rawMatchedControl) {
-    // Every raw match lay inside a plain chunk, so `sanitizeRecordedText(raw)`
-    // maps every non-marker character 1-to-1 back to its index in `clean`.
-    const mapped = mapSanitizedRawToClean(chunks, rawDetail.spans, sanitizeRecordedText(raw));
-    if (mapped === undefined) return REDACTED_WHOLE;
-    const midDetail = redactWithSpans(redact, mapped.mid);
-    if (midDetail === undefined) return REDACTED_WHOLE;
-    for (const span of midDetail.spans) {
-      for (let k = span.start; k < span.end; k += 1) {
-        const origin = mapped.origin[k]!;
-        if (origin !== -1) splitMask[origin] = 1;
-      }
-    }
-    if (maskCovers(joinedMask, splitMask)) return joined;
-  }
-
-  if (!joinedCrossedControl && maskCovers(splitMask, joinedMask)) return split;
-  return REDACTED_WHOLE;
-}
-
-/** Whether `superset` masks every character position masked by `subset`. */
-function maskCovers(superset: Uint8Array, subset: Uint8Array): boolean {
-  for (let i = 0; i < subset.length; i += 1) {
-    if (subset[i] === 1 && superset[i] === 0) return false;
-  }
-  return true;
-}
-
-/**
- * Rebuilds `mid = sanitizeRecordedText(raw)` alongside the `clean` index of
- * each character (`-1` for inserted markers), when no `raw` span touched a
- * control chunk. Returns `undefined` if the rebuilt string disagrees with `expectedMid`.
- */
-function mapSanitizedRawToClean(
-  chunks: readonly RecordedChunk[],
-  rawSpans: readonly RedactedSpan[],
-  expectedMid: string,
-): { readonly mid: string; readonly origin: Int32Array } | undefined {
-  let mid = '';
-  const originList: number[] = [];
-  let rawPos = 0;
-  let cleanPos = 0;
-  let spanIndex = 0;
-  for (const chunk of chunks) {
-    const chunkEnd = rawPos + chunk.raw.length;
-    if (chunk.control) {
-      mid += chunk.sanitized;
-      for (let k = 0; k < chunk.sanitized.length; k += 1) originList.push(cleanPos + k);
-      rawPos = chunkEnd;
-      cleanPos += chunk.sanitized.length;
-      continue;
-    }
-    let pos = rawPos;
-    while (spanIndex < rawSpans.length && rawSpans[spanIndex]!.start < chunkEnd) {
-      const span = rawSpans[spanIndex]!;
-      if (span.end > chunkEnd) return undefined;
-      if (span.start > pos) {
-        const len = span.start - pos;
-        mid += chunk.raw.slice(pos - rawPos, span.start - rawPos);
-        for (let k = 0; k < len; k += 1) originList.push(cleanPos + (pos - rawPos) + k);
-      }
-      mid += span.marker;
-      for (let k = 0; k < span.marker.length; k += 1) originList.push(-1);
-      pos = span.end;
-      spanIndex += 1;
-    }
-    if (pos < chunkEnd) {
-      const len = chunkEnd - pos;
-      mid += chunk.raw.slice(pos - rawPos);
-      for (let k = 0; k < len; k += 1) originList.push(cleanPos + (pos - rawPos) + k);
-    }
-    rawPos = chunkEnd;
-    cleanPos += chunk.sanitized.length;
-  }
-  if (mid !== expectedMid) return undefined;
-  return { mid, origin: Int32Array.from(originList) };
-}
-
-interface RecordedChunk {
-  readonly raw: string;
-  readonly sanitized: string;
-  readonly control: boolean;
-}
-
-/**
- * Splits `text` into plain runs (untouched by `sanitizeRecordedText`) and
- * control/escape runs, verifying the reassembled sanitized text equals `clean`.
- * Returns `undefined` if `stripVTControlCharacters` parsed an escape differently.
- */
-function splitRecordedChunks(text: string, clean: string): readonly RecordedChunk[] | undefined {
-  const chunks: RecordedChunk[] = [];
-  let cursor = 0;
-  let rebuilt = '';
-  for (const match of text.matchAll(RECORDED_CONTROL_CHUNK)) {
-    const start = match.index;
-    if (start > cursor) {
-      const plain = text.slice(cursor, start);
-      chunks.push({ raw: plain, sanitized: plain, control: false });
-      rebuilt += plain;
-    }
-    const raw = match[0];
-    const sanitized = sanitizeRecordedText(raw);
-    chunks.push({ raw, sanitized, control: true });
-    rebuilt += sanitized;
-    cursor = start + raw.length;
-  }
-  if (cursor < text.length) {
-    const plain = text.slice(cursor);
-    chunks.push({ raw: plain, sanitized: plain, control: false });
-    rebuilt += plain;
-  }
-  return rebuilt === clean ? chunks : undefined;
+export function recordedText(text: string, redact: (text: string) => string, maxBytes?: number): string {
+  const recorded = redact(sanitizeRecordedText(redact(text)));
+  return maxBytes === undefined ? recorded : truncateUtf8(recorded, maxBytes);
 }
 
 /** Truncates a string so its UTF-8 encoding fits maxBytes without splitting a code point. */

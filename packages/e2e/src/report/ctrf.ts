@@ -7,7 +7,7 @@
  */
 
 import path from 'node:path';
-import { redactRecordedText, sanitizeRecordedText } from '@e2e-dev/core/lib/internal/errors';
+import { recordedText, sanitizeRecordedText } from '@e2e-dev/core/lib/internal/errors';
 import { builtin } from './builtin-id.ts';
 import type { Reporter } from '../run-types.ts';
 import type { Report1Document, ReportError, ReportResult, ReportSerialGroup, ReportStep } from './build.ts';
@@ -374,7 +374,8 @@ function osFields(os: string, clean: Clean): Record<string, string> {
 export function renderCtrfReport(report: Report1Document, options: CtrfReportOptions = {}): string {
   const { run } = report;
   const { redact } = options;
-  const clean: Clean = redact === undefined ? sanitizeRecordedText : (text) => redactRecordedText(text, redact);
+  // Redacted before and after the controls go: taking one out can join the two halves of a value.
+  const clean: Clean = redact === undefined ? sanitizeRecordedText : (text) => recordedText(text, redact);
   const groups = new Map(run.serialGroups.map((group) => [group.id, group]));
   const tests: CtrfTest[] = [];
   for (const result of run.results) {

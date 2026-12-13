@@ -898,6 +898,15 @@ message itself, not just the wrapper error code.
 Ctrl-C'd run can wedge the runner. Try rerunning once; if it persists, stop
 the daemon and reboot the simulator with the commands below.
 
+**`app.open()` fails with `TEST_SETUP_FAILED` because the app is missing.**
+Check the bundle id. If your device provider doesn't install the build,
+use a test-scoped fixture with [`auto: true`](/fixtures#run-a-fixture-for-every-test)
+to install it before `app.open()`. Call `context.installApp(path)` once per
+device and remember each `context.metadata.deviceId` after a successful
+install. Omit the path if the target sets [`app.appPath`](#point-at-your-app).
+Available from `@e2e-dev/mobile` 0.14.0. Earlier releases report
+`ENGINE_FAILURE`, as do [some iOS launches](/reference/mobile#the-app-under-test).
+
 **`context.installApp()` can't detect the Android package.** If agent-device
 can't read the APK manifest, either set `app.bundleId` explicitly in your
 config or export `ANDROID_HOME` and restart the agent-device daemon.

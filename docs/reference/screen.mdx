@@ -1068,6 +1068,7 @@ value attribute, which the form submits), or `index` (zero-based).
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | More than one option per call: an array, or an object with more than one of those keys. Also a negative or fractional `index`. Thrown before the engine acts. |
+| `ACTION_FAILED` | On web, the select still lacks a matching option at timeout. The error names the missing label, value, or index. Available from `@e2e-dev/web` 0.18.0. Earlier versions said the select didn't become actionable. |
 
 #### `focus`
 

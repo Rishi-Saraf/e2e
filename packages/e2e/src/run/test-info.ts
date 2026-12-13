@@ -7,7 +7,7 @@ import { currentAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { insideCollection } from '../collect/collecting.ts';
 import { leftRunning, outlivesTest } from '@e2e-dev/core/lib/expect/poll-scope';
 import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
-import { CollectionError, InfrastructureError, redactRecordedText, TestError, truncateUtf8, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { CollectionError, InfrastructureError, recordedText, TestError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
 import { realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
@@ -194,9 +194,9 @@ export function sanitizeAnnotations(
     if (result.length >= MAX_ANNOTATIONS) break;
     const raw = readAnnotation(entry);
     if (raw === undefined) continue;
-    const type = boundAnnotationText(raw.type, redact, MAX_ANNOTATION_TYPE_BYTES);
+    const type = recordedText(raw.type, redact, MAX_ANNOTATION_TYPE_BYTES);
     if (type.trim() === '') continue;
-    const description = raw.description === undefined ? '' : boundAnnotationText(raw.description, redact, MAX_ANNOTATION_DESCRIPTION_BYTES);
+    const description = raw.description === undefined ? '' : recordedText(raw.description, redact, MAX_ANNOTATION_DESCRIPTION_BYTES);
     // An empty description is no description, so reports test one thing.
     result.push(description === '' ? { type } : { type, description });
   }
@@ -214,11 +214,6 @@ function readAnnotation(entry: unknown): { readonly type: string; readonly descr
   } catch {
     return undefined;
   }
-}
-
-/** Redacted before it is cut to `maxBytes`, so the cut never leaves part of a secret unmatched. */
-function boundAnnotationText(text: string, redact: (text: string) => string, maxBytes: number): string {
-  return truncateUtf8(redactRecordedText(text, redact), maxBytes);
 }
 
 /** Narrows a redacted `SerializedError` to the public `TestInfoError` shape. */

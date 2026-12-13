@@ -735,6 +735,42 @@ describe('context apps and settings', () => {
     ]);
   });
 
+  it('fails an open, a clear-state, and a permission change of an app the device does not have as a setup error in e2e words', async () => {
+    const h = harness();
+    await openHandle(h);
+    const device = deviceFor(h);
+    const hint = 'Run apps --all for the exact bundle id or package name, or install the app, then retry with that id in --app.';
+    const missing = () => {
+      throw new AppError('APP_NOT_INSTALLED', 'No app found matching "Settings"', { hint });
+    };
+    const notInstalled = (verb: string) =>
+      expect.objectContaining({
+        code: 'TEST_SETUP_FAILED',
+        message: expect.stringMatching(new RegExp(`^${verb} Settings failed: Settings is not installed on the device `)),
+      });
+    h.fake.respond('apps.open', missing);
+    const restart = await h.handle.restart!(operation()).then(() => undefined, (error: unknown) => error as Error);
+    expect(restart).toEqual(notInstalled('open'));
+    expect(restart?.message).toContain('context.installApp(path)');
+    expect(restart?.message).toContain("set the target's app.appPath and call context.installApp()");
+    expect(restart?.message).not.toContain(hint);
+    await expect(device.openApp('Settings', { relaunch: true })).rejects.toEqual(notInstalled('open'));
+    await expect(device.openLink('https://example.com/verify', { app: 'Settings' })).rejects.toEqual(notInstalled('open'));
+    h.fake.respond('settings.update', missing);
+    await expect(device.setPermission('camera', 'grant')).rejects.toEqual(notInstalled('permission camera grant for'));
+    await expect(h.handle.reset!(operation())).rejects.toEqual(notInstalled('clear app state of'));
+    // Any other launch failure is still the device's.
+    h.fake.respond('apps.open', () => {
+      throw new AppError('COMMAND_FAILED', 'Simulator device failed to launch com.example.missing.', {
+        hint: 'The app bundle is not installed on this simulator. Run install before open.',
+      });
+    });
+    await expect(device.openApp('com.example.missing')).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('Run install before open.'),
+    });
+  });
+
   it('labels openApp and openLink steps without the link query and setClipboard by length, so a token never enters the report', async () => {
     const h = harness();
     await openHandle(h);

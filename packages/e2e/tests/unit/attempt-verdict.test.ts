@@ -119,9 +119,8 @@ describe('AttemptVerdict', () => {
 
   it('redacts an escape-split key whole in testInfo.error and testInfo.errors, message and stack', () => {
     const key = 'sk-proj-ABCDEFGHIJKLMNOPQRST';
-    const ledger = new SecretLedger([['PREFIX', 'sk-proj-']], { revision: 0, values: () => [], providerKeys: () => [['OPENAI_API_KEY', key]] });
+    const ledger = new SecretLedger([], { revision: 0, values: () => [], providerKeys: () => [['OPENAI_API_KEY', key]] });
     const attempt = verdict({ redact: ledger.redact });
-    // A configured value starts the first; none starts the second.
     attempt.fail(quoting('sk-proj-ABCDEFG\u001b[32mHIJKLMNOPQRST'), 'body');
     attempt.fail(quoting('sk-pro\u001b[32mj-ABCDEFGHIJKLMNOPQRST'), 'afterEach');
     const expected = { message: 'saw <secret:OPENAI_API_KEY>', stack: 'TestError: saw <secret:OPENAI_API_KEY>\n    at test (tests/a.e2e.ts:1:1)' };

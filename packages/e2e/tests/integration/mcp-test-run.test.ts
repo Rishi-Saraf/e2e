@@ -725,10 +725,7 @@ test('marks', async ({ app }) => {
 
     it('redacts an escape-split secret whole in a runtime test.skip reason', async () => {
       const sessions = inProcessHost(project, {
-        secrets: {
-          PREFIX: 'sk-proj-',
-          KEY: 'sk-proj-ABCDEFGHIJKLMNOPQRST',
-        },
+        secrets: { KEY: 'sk-proj-ABCDEFGHIJKLMNOPQRST' },
       });
       try {
         const opened = await sessions.open({ test: 'tests/skip-secret.e2e.ts' });

@@ -21,7 +21,7 @@ import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import {
-  classifyError, ConfigurationError, E2EError, InfrastructureError, redactRecordedText, serializeError, TestError, TestTimeoutError, truncateUtf8, type ErrorPhase, type SerializedError,
+  classifyError, ConfigurationError, E2EError, InfrastructureError, recordedText, serializeError, TestError, TestTimeoutError, type ErrorPhase, type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
 import { lateExpectedFailureError, type ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
 import type { AnnotationRecord } from '@e2e-dev/core/lib/run/records';
@@ -457,7 +457,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       verdict.note(cause, 'cleanup');
     }
     const error = verdict.serializedFailure();
-    const skipReason = skipped === undefined ? undefined : truncateUtf8(redactRecordedText(skipped.reason, env.redact), 8192);
+    const skipReason = skipped === undefined ? undefined : recordedText(skipped.reason, env.redact, 8192);
     // A copy: teardown failures land on the verdict after this outcome is reported.
     const settled: { status: StandaloneTestOutcome['status']; error?: SerializedError; skip?: string; secondaryErrors: SerializedError[]; expectedFailure?: ExpectedFailureInfo } = {
       status,

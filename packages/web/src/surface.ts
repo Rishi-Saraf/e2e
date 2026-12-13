@@ -14,7 +14,6 @@ import path from 'node:path';
 import type { BrowserContext, ElementHandle, Frame, FrameLocator, Locator, Page, Request, Route } from 'playwright-core';
 import {
   callAborted,
-  Deadline,
   EngineError,
   LOCATOR_ACTION_KINDS,
   POINTER_ACTION_KINDS,
@@ -68,7 +67,7 @@ import { maskOptions, secureFieldMasks } from './observe.ts';
 import { clipOutsidePage, regionOptions } from './screenshot-region.ts';
 import { SHOWN_SELECTOR } from './shown-selector.ts';
 import { withHiddenCaret } from './screenshot-caret.ts';
-import { NAVIGATION_EVENT_GRACE_MS, watchDocuments } from './document-watch.ts';
+import { readThroughNavigation } from './navigation-reads.ts';
 import { measureViewportIntersection } from './viewport-measure.ts';
 import { withOperationDeadline, type OperationBound } from './operation-budget.ts';
 import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
@@ -88,7 +87,6 @@ import {
   BackgroundHandlers,
   invalidState,
   isClassified,
-  isNavigationRace,
   isPwTimeout,
   message,
   navigationStaleOr,
@@ -661,31 +659,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     }
   }
 
-  /**
-   * Runs page code that may send the page to another document. When it fails
-   * because the page navigated under it, the new document is left to load
-   * before the failure is thrown, so the step after it does not race that
-   * navigation. The failure itself is thrown unchanged.
-   */
-  async throughNavigation<T>(page: Page, operation: EngineCall, work: () => Promise<T>): Promise<T> {
-    const deadline = new Deadline(operation.timeoutMs);
-    const documents = watchDocuments(page);
-    try {
-      return await work();
-    } catch (cause) {
-      if (isNavigationRace(cause) && !isPwTimeout(cause) && !operation.signal.aborted) {
-        // As in `screenshot`: the rejection can arrive before the commit's `framenavigated`.
-        await documents.whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
-        if (documents.replaced()) {
-          await page.waitForLoadState('load', { timeout: Math.max(1, deadline.remaining()) }).catch(() => undefined);
-        }
-      }
-      throw cause;
-    } finally {
-      documents.stop();
-    }
-  }
-
   /** Resolves with what an action resolved with once the trace has the screen it left (`TraceFeed.screenAfterAction`); an action that failed leaves none. */
   private async acted<T>(operation: EngineCall, work: Promise<T>): Promise<T> {
     const result = await work;
@@ -1060,14 +1033,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   /** Redacted at the source: secure fields in every frame are masked, and the caret is hidden without editing styles, as in observation pixels. The viewport, or the page region `options` asks for. */
   private screenshot(options: EngineScreenshotOptions, operation: EngineCall): Promise<Blob> {
-    return this.guard(operation, 'screenshot', (currentOperation) => this.onTab(currentOperation, async ({ page }) => {
-      const deadline = new Deadline(currentOperation.timeoutMs);
+    return this.guard(operation, 'screenshot', (currentOperation) => this.onTab(currentOperation, ({ page }) => {
       // The masks are resolved in the document showing when the capture
       // starts. A capture that fails while the page replaces that document
       // is taken of the replacing one, masked by the same rule, within the
       // step's own deadline.
-      for (;;) {
-        const documents = watchDocuments(page);
+      return readThroughNavigation(page, currentOperation, 'screenshot', async (deadline) => {
         try {
           const masks = await secureFieldMasks(page);
           const png = await withHiddenCaret(page, () => page.screenshot({
@@ -1078,26 +1049,9 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           }));
           return new Blob([new Uint8Array(png)], { type: 'image/png' });
         } catch (cause) {
-          const outside = clipOutsidePage(cause, options);
-          if (outside !== undefined) throw outside;
-          // The capture can reject before `framenavigated` is delivered. The
-          // event is already in flight when the context was destroyed, so a
-          // short wait tells a real navigation from an error that only looks
-          // like one.
-          if (!documents.replaced() && isNavigationRace(cause) && !isPwTimeout(cause) && !currentOperation.signal.aborted) {
-            await documents.whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
-          }
-          if (!documents.replaced() || isPwTimeout(cause) || currentOperation.signal.aborted) throw cause;
-          if (deadline.expired()) {
-            throw new EngineError('OPERATION_TIMEOUT', `screenshot timed out: the page replaced its document during every capture for ${currentOperation.timeoutMs}ms`, {
-              retryable: false,
-              cause,
-            });
-          }
-        } finally {
-          documents.stop();
+          throw clipOutsidePage(cause, options) ?? cause;
         }
-      }
+      });
     }));
   }
 

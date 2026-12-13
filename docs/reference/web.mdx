@@ -1422,6 +1422,14 @@ expect(result).toEqual({ content: [{ type: 'text', text: '42' }] });
   The call fails with `ACTION_FAILED` once the new page has loaded, and the
   message says the tool may have run. A tool still running when the time runs
   out fails the same way.
+- A listing cut off because the page loaded another document on its own,
+  such as after a tool that answered and then reloaded the page, is read
+  again once the new document has loaded. That covers `tools()` and the
+  listing `callTool` runs before it calls a tool. A listing that ends before
+  the new document arrives gives the old document's tools, and one that
+  starts after it arrives gives the tools it has registered so far, loaded or
+  not. To wait for the ones you need, poll:
+  `await expect.poll(async () => (await context.webmcp.tools()).map((tool) => tool.name)).toContain('add_to_cart')`.
 - Both cover the main frame of the active tab, not the frames inside it.
 - Names, descriptions, schemas, and results come from the page, so treat
   them as untrusted input.
@@ -1450,7 +1458,7 @@ export interface WebMcpTool {
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | The page has no WebMCP: the browser runs without it, or the page is not a secure context. The message says which, and how to fix it. |
-| `ACTION_FAILED` | `callTool`: the page registers no tool of that name (the message lists the ones it does), the tool threw or resolved with something JSON cannot hold (a `BigInt` inside, a cycle), or the call ended before the tool answered, because the page navigated or the time ran out. |
+| `ACTION_FAILED` | `callTool`: the page registers no tool of that name (the message lists the ones it does), the tool threw or resolved with something JSON cannot hold (a `BigInt` inside, a cycle), or the call ended before the tool answered, because the page navigated or the time ran out. Both calls: the time ran out while the page was still loading a document it went to on its own. |
 | `INVALID_ARGUMENT` | `callTool`: `name` is not a non-empty string, or `input` is not a JSON object. |
 | `INVALID_CONFIG` | `web({ webmcp: true })` with `connect`, a browser provider, or WebKit. |
 

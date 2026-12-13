@@ -45,6 +45,14 @@ function soft(actual: unknown, message?: string): AsyncExpectation | ScreenExpec
   return soften(dispatch(actual, message));
 }
 
+class ReusableStringMatching extends StringMatching {
+  /** A global or sticky pattern otherwise resumes where the previous field or poll read matched. */
+  override asymmetricMatch(other: string): boolean {
+    this.sample.lastIndex = 0;
+    return super.asymmetricMatch(other);
+  }
+}
+
 /**
  * Creates deterministic or async e2e expectations. `expect.poll(read)` is the
  * asynchronous form of the value matchers, for state the app writes after a
@@ -60,6 +68,6 @@ export const expect: Expect = Object.assign(dispatch, {
   objectContaining: (sample: object): AsymmetricMatcher => new ObjectContaining(sample as Record<string, unknown>),
   arrayContaining: (sample: readonly unknown[]): AsymmetricMatcher => new ArrayContaining([...sample]),
   stringContaining: (sample: string): AsymmetricMatcher => new StringContaining(sample),
-  stringMatching: (sample: string | RegExp): AsymmetricMatcher => new StringMatching(sample),
+  stringMatching: (sample: string | RegExp): AsymmetricMatcher => new ReusableStringMatching(sample),
   closeTo: (expected: number, digits?: number): AsymmetricMatcher => new CloseTo(expected, digits),
 });

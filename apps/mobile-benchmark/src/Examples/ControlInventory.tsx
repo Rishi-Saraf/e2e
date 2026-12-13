@@ -431,8 +431,9 @@ function GesturesSection() {
 
 /**
  * What the device tells the app: the network state as it changes, the
- * position a button reads, and a biometric prompt a button raises. Each line
- * is the readback for one `device` fixture method that has no other surface.
+ * locale it launched in, the position a button reads, and a biometric prompt
+ * a button raises. Each line is the readback for one `device` fixture method
+ * that has no other surface.
  */
 function DeviceSection() {
   const network = useNetworkState();
@@ -494,6 +495,9 @@ function DeviceSection() {
       </Text>
       <Text testID="network-type" style={styles.status}>
         network type: {(network.type ?? "unknown").toLowerCase()}
+      </Text>
+      <Text testID="locale" style={styles.status}>
+        locale: {Intl.DateTimeFormat().resolvedOptions().locale}
       </Text>
       <View style={styles.row}>
         <TouchableOpacity testID="read-location" accessibilityRole="button" style={styles.button} onPress={() => void readLocation()}>

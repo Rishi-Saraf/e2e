@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
-import { classifyError, ConfigurationError, E2EError, serializeError, redactRecordedText, truncateUtf8, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, E2EError, recordedText, serializeError, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { attemptStep, isRuntimeSkip } from '../internal/skip.ts';
 import { buildWorkerInfo, publishTestInfo } from './test-info.ts';
 import { lateExpectedFailureError } from '@e2e-dev/core/lib/internal/expected-failure';
@@ -51,7 +51,7 @@ import { ContextRecordings } from './context-recordings.ts';
 import { AttemptGuestSessions } from './guests.ts';
 import { runSerialUnit, type SerialAttemptStart, type SerialHost, type SharedSerialSession } from './serial.ts';
 import { interruptedInPhase, interruptedSkip, pairKey, unitResult, unstartedResult } from './units.ts';
-import { carriedSecrets, processSecrets, sessionLedger, sessionRedactor } from '@e2e-dev/core/lib/run/secrecy';
+import { carriedSecrets, processSecrets, redactForSession, sessionLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { SessionStaging } from '@e2e-dev/core/lib/run/sessions';
 import { isOwnStep, StepRecorder, type StepHoldRequest, type StepProgress } from '@e2e-dev/core/lib/run/steps';
 import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, type StepHold } from './step-hold.ts';
@@ -523,7 +523,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     // Secret values the session has seen never enter an error record or a
     // step label; the ledger is live, so a value resolved mid-attempt is
     // covered too. Before a session opens, the static values still are.
-    const redact = sessionRedactor(() => openSession ?? undefined, this.config.allSecrets);
+    const redact = (text: string): string => redactForSession(openSession ?? undefined, this.config.allSecrets, text);
     // Set once the test clock exists, before the first step that could wait.
     let holds: AttemptHolds | undefined;
     let heldTools: HeldTestTools | undefined;
@@ -1054,7 +1054,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       record.status = verdict.finish();
       const { skipped } = verdict;
       // A failure outranks the skip; the reason stays beside it.
-      if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: truncateUtf8(redactRecordedText(skipped.reason, redact), 8192) };
+      if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: recordedText(skipped.reason, redact, 8192) };
       const failure = verdict.serializedFailure();
       if (failure !== undefined) {
         record.error = failure;

@@ -6,7 +6,7 @@ import type { TargetSession } from '../engine/surface.ts';
 import { sharedSecretsBrand } from '../internal/brands.ts';
 import { ConfigurationError, ensureErrorRedactor, setErrorRedactor } from '../internal/errors.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
-import { createRedactor, lazyRedactor, registerSpanRedactor, SecretLedger, type SecretList, type SecretsBeside } from '../internal/redact.ts';
+import { createRedactor, SecretLedger, type SecretList, type SecretsBeside } from '../internal/redact.ts';
 import { requireSecret, unavailableCode } from '../secrets.ts';
 import type { Secret } from '../types.ts';
 
@@ -287,11 +287,6 @@ export function redactError(text: string): string {
   return processSecrets.redact(text);
 }
 
-registerSpanRedactor(redactError, () => {
-  registerProviderKeys(process.env);
-  return processSecrets.redact;
-});
-
 // Before any config is read: a config that fails to load, or an engine that fails to start, is reported through this redactor too.
 // Only where none is installed: another copy of this module in the process may hold values this one does not.
 registerProviderKeys(process.env);
@@ -332,8 +327,6 @@ const providerKeyLedger = new SecretLedger([], besideStatic);
 export function redactProviderKeys(text: string): string {
   return providerKeyLedger.redact(text);
 }
-
-registerSpanRedactor(redactProviderKeys, () => providerKeyLedger.redact);
 
 /** The output ledger of each secrets map, built once. */
 const staticOutputLedgers = new WeakMap<ResolvedConfig['allSecrets'], SecretLedger>();
@@ -481,20 +474,6 @@ export function redactForSession(
   text: string,
 ): string {
   return session === undefined ? processSecrets.redact(text) : sessionLedger(session, secrets).redact(text);
-}
-
-/**
- * Live redactor bound to a session that may open after the redactor is handed
- * out, falling back to `processSecrets` while no session is open yet.
- */
-export function sessionRedactor(
-  getSession: () => TargetSession | undefined,
-  secrets: ResolvedConfig['allSecrets'],
-): (text: string) => string {
-  return lazyRedactor(() => {
-    const session = getSession();
-    return session === undefined ? processSecrets.redact : sessionLedger(session, secrets).redact;
-  });
 }
 
 /** Name and value pairs a saved session carries beyond the static config values; they travel only inside the encrypted payload. */

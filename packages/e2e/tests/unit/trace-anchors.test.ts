@@ -49,6 +49,19 @@ describe('describeDelta', () => {
     });
   });
 
+  it('still checks all candidates sharing a field and accepts extra fields on the end node', () => {
+    const start = nodes([
+      node('a', { role: 'button', name: 'Open', testId: 'old' }),
+      node('b', { role: 'textbox', name: 'City', value: 'Paris' }),
+    ]);
+    const end = nodes([
+      node('c', { role: 'link', name: 'Open' }),
+      node('d', { role: 'button', name: 'Open', text: 'Open details', testId: 'new' }),
+      node('e', { role: 'textbox', name: 'Country', value: 'Paris' }),
+    ]);
+    expect(describeDelta(start, end, false).gone).toEqual([{ role: 'textbox', name: 'City', value: 'Paris' }]);
+  });
+
   it('records a removal as what vanished, so a delete has something to check', () => {
     const itemA = node('a', { role: 'listitem', name: 'Item A' });
     const itemB = node('b', { role: 'listitem', name: 'Item B' });

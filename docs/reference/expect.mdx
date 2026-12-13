@@ -569,6 +569,10 @@ expect(order).toMatchObject({ customer: { name: 'Ada' }, lines: [{ sku: 'a' }, {
 - Properties `expected` does not name are ignored.
 - An array in `expected` matches an array of the same length, element by
   element, each element again as a subset.
+- A `RegExp` in `expected` matches another `RegExp` with the same source
+  and flags. To test a string, use `expect.stringMatching(/^paid$/)`.
+  Available from `e2e` 0.27.0; earlier releases could accept any value
+  for a `RegExp` property.
 - Both sides must be objects; a primitive on either side is refused.
 
 #### `toBeTruthy` and `toBeFalsy`
@@ -860,6 +864,10 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 expect(response).toHaveProperty('body.total', expect.any(Number));
 ```
 
+- You can reuse `expect.stringMatching(/paid/g)` across fields and poll
+  reads. Each comparison starts at index 0, even with `g` or `y`.
+  Available from `e2e` 0.27.0; earlier releases could start where the
+  last match ended.
 - In a failure message a matcher prints as its description: `Any<Number>`,
   `ObjectContaining {"name":"Ada"}`, `CloseTo 59.99 (2 digits)`.
 - `expect.closeTo` with a `number` that is not a number, or `digits` that is
