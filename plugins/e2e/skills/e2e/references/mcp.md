@@ -17,7 +17,9 @@ CLI gateway instead: `npx e2e session open`, `npx e2e session tools [tool]`,
 `npx e2e session close`, through the project's package manager as in Setup
 (`pnpm exec e2e session open`, `bunx e2e session open`). It runs the same
 session host, tool catalog, `run_code`, and secret redaction in a detached
-local daemon that exits when the last session closes.
+local daemon that exits when the last session closes. With `--json`, a
+failed call can report `"<redacted>"` as the tool name if the held test
+ended before it could reply.
 
 ## Contents
 

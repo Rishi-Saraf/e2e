@@ -7,7 +7,7 @@ import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { classifyError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import {
   formatSavedImageLine,
   formatSessionTable,
@@ -19,6 +19,8 @@ import {
 import { openOnDaemon, sendDaemonRequest } from '../../src/session/daemon/client.ts';
 import { serveSessionDaemon } from '../../src/session/daemon/daemon.ts';
 import { SessionHost } from '../../src/session/host.ts';
+import { SessionOutput } from '../../src/session/output.ts';
+import { Telemetry } from '../../src/telemetry/telemetry.ts';
 import { sessionHints } from '../../src/session-tools/surface.ts';
 import { redactJsonValue, toolContract, unavailableSessionTool } from '../../src/session-tools/tools.ts';
 import {
@@ -51,7 +53,24 @@ function makeTemp(prefix: string): string {
   return dir;
 }
 
+/** Exercises the authenticated socket and waits for the daemon to finish shutdown. */
+async function withDaemon(request: (meta: DaemonMeta) => Promise<void>, telemetry?: Telemetry): Promise<void> {
+  const cwd = makeTemp('e2e-ipc-');
+  const env = { E2E_SESSION_DIR: path.join(cwd, 'ipc') };
+  const stop = new AbortController();
+  let onReady!: (meta: DaemonMeta) => void;
+  const ready = new Promise<DaemonMeta>((resolve) => { onReady = resolve; });
+  const serving = serveSessionDaemon({ cwd, scope: cwd, env, version: 'test', signal: stop.signal, onReady, telemetry });
+  try {
+    await request(await ready);
+  } finally {
+    stop.abort();
+    await serving;
+  }
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -292,40 +311,60 @@ describe('wire schemas & socket metadata', () => {
   });
 
   it.each(['cancel', 'disconnect'])('closes an open that succeeded after a client %s', async (mode) => {
-    const cwd = makeTemp('e2e-late-');
-    const env = { E2E_SESSION_DIR: path.join(cwd, 'ipc') };
-    let onReady!: (meta: DaemonMeta) => void;
-    const ready = new Promise<DaemonMeta>((resolve) => { onReady = resolve; });
     const started = gate();
-    const stop = new AbortController();
-    const open = vi.spyOn(SessionHost.prototype, 'open').mockImplementation(async (_, signal) => {
+    vi.spyOn(SessionHost.prototype, 'open').mockImplementation(async (_, signal) => {
       started.open();
       await once(signal!, 'abort');
       return { id: 'late', text: 'opened', target: 'fake', headed: false };
     });
     const close = vi.spyOn(SessionHost.prototype, 'close').mockResolvedValue({ closed: true, text: 'closed' });
-    const serving = serveSessionDaemon({ cwd, scope: cwd, env, version: 'test', signal: stop.signal, onReady });
-    const meta = await ready;
-    const socket = net.connect(meta.socket);
-    try {
-      socket.write(`${JSON.stringify({ type: 'hello', protocol: SESSION_PROTOCOL, version: 'test', token: meta.token })}\n`);
-      await once(socket, 'data');
-      socket.write('{"type":"open","requestId":"one","options":{}}\n');
-      await started.promise;
-      if (mode === 'disconnect') socket.destroy();
-      else {
-        socket.write('{"type":"cancel","requestId":"one"}\n');
-        const [chunk] = await once(socket, 'data') as [Buffer];
-        expect(JSON.parse(chunk.toString())).toMatchObject({ type: 'error', code: 'CANCELLED', requestId: 'one' });
+    await withDaemon(async (meta) => {
+      const socket = net.connect(meta.socket);
+      try {
+        socket.write(`${JSON.stringify({ type: 'hello', protocol: SESSION_PROTOCOL, version: 'test', token: meta.token })}\n`);
+        await once(socket, 'data');
+        socket.write('{"type":"open","requestId":"one","options":{}}\n');
+        await started.promise;
+        if (mode === 'disconnect') socket.destroy();
+        else {
+          socket.write('{"type":"cancel","requestId":"one"}\n');
+          const [chunk] = await once(socket, 'data') as [Buffer];
+          expect(JSON.parse(chunk.toString())).toMatchObject({ type: 'error', code: 'CANCELLED', requestId: 'one' });
+        }
+        await vi.waitFor(() => expect(close).toHaveBeenCalledWith('cancelled by the user', 'late'));
+      } finally {
+        socket.destroy();
       }
-      await vi.waitFor(() => expect(close).toHaveBeenCalledWith('cancelled by the user', 'late'));
-    } finally {
-      socket.destroy();
-      stop.abort();
-      await serving;
-      open.mockRestore();
-      close.mockRestore();
-    }
+    });
+  });
+
+  it('never echoes a tool name when the held test ends before replying', async () => {
+    vi.spyOn(SessionHost.prototype, 'sessionIdentity').mockReturnValue({ id: 'held', kind: 'attached' });
+    vi.spyOn(SessionHost.prototype, 'call').mockRejectedValue(new ConfigurationError('NO_SESSION', 'the test resumed'));
+    await withDaemon(async (meta) => {
+      const reply = await sendDaemonRequest(meta, 'test', { type: 'call', tool: 'private-key_status', args: {} });
+      expect(reply).toMatchObject({ sessionId: 'held', tool: '<redacted>', errorCode: 'NO_SESSION', result: { isError: true } });
+      expect(JSON.stringify(reply)).not.toContain('private-key');
+    });
+  });
+
+  it.each(['enabled', 'timeout', 'failed'])('checks project telemetry before reporting an attachment failure (%s)', async (policy) => {
+    const debug: string[] = [];
+    const telemetry = new Telemetry({
+      version: 'test',
+      env: { E2E_TELEMETRY_DEBUG: '1' },
+      configDir: makeTemp('e2e-prefs-'),
+      write: (text) => void debug.push(text),
+      projectId: async () => undefined,
+    });
+    if (policy === 'timeout') vi.spyOn(SessionOutput.prototype, 'withholdDuring').mockImplementation(() => new Promise<never>(() => {}));
+    if (policy === 'failed') vi.spyOn(SessionOutput.prototype, 'withholdDuring').mockRejectedValue(new Error('broken config'));
+    await withDaemon(async (meta) => {
+      await expect(sendDaemonRequest(meta, 'test', { type: 'open', options: { attach: 'missing' } })).rejects.toMatchObject({ code: 'NO_SESSION' });
+    }, telemetry);
+    await telemetry.flush();
+    if (policy === 'enabled') expect(debug.join('')).toContain('e2e_session');
+    else expect(debug).toEqual([]);
   });
 
   it.each(['protocol', 'hello', 'extra hello', 'requestId'])('rejects a daemon reply with an unexpected %s', async (mode) => {

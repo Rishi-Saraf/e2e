@@ -194,9 +194,10 @@ export class SessionHost {
     return this.sessions.hasLive;
   }
 
-  /** The ID of the live session `session` names, or of the only one open; throws as `call` would when there is none to pick. */
-  sessionId(session: string | undefined): string {
-    return this.sessions.resolve(session).id;
+  /** Captures the session identity before a call that may outlive its attachment. */
+  sessionIdentity(session: string | undefined): Pick<SessionInfo, 'id' | 'kind'> {
+    const { id, kind } = this.sessions.resolve(session);
+    return { id, kind };
   }
 
   /** True while any session is opening, live, or closing. */

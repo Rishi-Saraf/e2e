@@ -96,14 +96,15 @@ export function guardSessionProcess(options: {
  * Reads the host's project config's `telemetry` before the process exits when
  * no session loaded that config yet. Read at exit, not at startup, so a slow
  * or broken config never holds up the handshake. Held and redacted like a
- * session's load; a config that does not load in time leaves telemetry as is.
+ * session's load. Returns true only when the policy check finishes in time
+ * and allows the session event.
  */
 export async function readProjectTelemetry(
   project: { readonly cwd: string; readonly config: string | undefined; readonly loaded: ReadonlySet<string> },
   output: Pick<SessionOutput, 'withholdDuring'>,
   telemetry: Telemetry,
-): Promise<void> {
-  if (!telemetry.enabled) return;
+): Promise<boolean> {
+  if (!telemetry.enabled) return false;
   const read = output.withholdDuring(async () => {
     const { configPath } = discoverConfig(project.cwd, project.config);
     if (configPath === undefined || project.loaded.has(configPath)) return;
@@ -111,7 +112,7 @@ export async function readProjectTelemetry(
     registerStaticSecrets(config.allSecrets);
     telemetry.applyConfig(config);
   });
-  await Promise.race([read.catch(() => undefined), delay(EXIT_CONFIG_READ_MS, undefined, { ref: false })]);
+  return Promise.race([read.then(() => telemetry.enabled, () => false), delay(EXIT_CONFIG_READ_MS, false, { ref: false })]);
 }
 
 export interface ProjectSessionHostOptions {

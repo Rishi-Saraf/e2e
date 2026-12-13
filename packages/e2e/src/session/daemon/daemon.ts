@@ -166,7 +166,7 @@ async function dispatchDaemonRequest(
       return { type: 'catalog', requestId: request.requestId, catalog: await state.host.catalog(request.session, request.tool) };
     case 'call': {
       // Resolved first: what fails after it reached a live session, so it reports as a failed tool call does, with the session and the tool's output.
-      const sessionId = state.host.sessionId(request.session);
+      const { id: sessionId, kind } = state.host.sessionIdentity(request.session);
       let called: CallResultWithMeta;
       try {
         called = await state.host.call(sessionId, request.tool, request.args, { signal });
@@ -180,7 +180,8 @@ async function dispatchDaemonRequest(
         type: 'called',
         requestId: request.requestId,
         sessionId: called.sessionId,
-        tool: called.tool ?? request.tool,
+        // Only the held test knows its secrets, and it may have ended without replying.
+        tool: called.tool ?? (kind === 'attached' ? '<redacted>' : request.tool),
         ...(outputDir === undefined ? {} : { outputDir }),
         ...(called.errorCode === undefined ? {} : { errorCode: called.errorCode }),
         ...(called.errorCategory === undefined ? {} : { errorCategory: called.errorCategory }),
@@ -244,8 +245,8 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     }
   };
 
-  let projectTelemetry: Promise<void> | undefined;
-  const readTelemetryOnce = (telemetry: Telemetry): Promise<void> =>
+  let projectTelemetry: Promise<boolean> | undefined;
+  const readTelemetryOnce = (telemetry: Telemetry): Promise<boolean> =>
     (projectTelemetry ??= readProjectTelemetry({ cwd: options.cwd, config: options.configPath, loaded: guard.loadedConfigs }, output, telemetry));
 
   // Resolved here so the metadata names the limit the host enforces, and `open` can refuse a conflicting --max-sessions.
@@ -301,8 +302,9 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
       const { telemetry } = options;
       if (telemetry === undefined) return;
       // An attach-only daemon loads no config, so the project's `telemetry` key is read before its first event leaves.
-      const ready = summary.attached && guard.loadedConfigs.size === 0 ? readTelemetryOnce(telemetry) : Promise.resolve();
-      void ready.then(() => {
+      const ready = summary.attached && guard.loadedConfigs.size === 0 ? readTelemetryOnce(telemetry) : Promise.resolve(telemetry.enabled);
+      void ready.then((enabled) => {
+        if (!enabled) return;
         telemetry.record(liveSessionEvent(summary));
         return telemetry.sendQueued();
       });
