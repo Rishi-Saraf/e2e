@@ -22,11 +22,47 @@ import { escapeRegexpChar } from './regexp.ts';
 export function createRedactor(
   secrets: Iterable<readonly [string, string]>,
 ): (text: string) => string {
-  return compile([...secrets]).redact;
+  const compiled = compile([...secrets]);
+  spanRedactors.set(compiled.redact, compiled.redactWithSpans);
+  return compiled.redact;
+}
+
+/** One secret occurrence rewritten by a redactor, in coordinates of its input string. */
+export interface RedactedSpan {
+  readonly start: number;
+  readonly end: number;
+  readonly marker: string;
+}
+
+/** A redaction together with the exact input spans it rewrote. */
+export interface RedactedResult {
+  readonly text: string;
+  readonly spans: readonly RedactedSpan[];
+}
+
+const spanRedactors = new WeakMap<(text: string) => string, (text: string) => RedactedResult | undefined>();
+
+/** Associates a wrapper redactor with a resolver returning its underlying redactor for span lookup. */
+export function registerSpanRedactor(fn: (text: string) => string, resolve: () => (text: string) => string): void {
+  spanRedactors.set(fn, (text) => redactWithSpans(resolve(), text));
+}
+
+/** Builds a redactor that resolves its underlying redactor on each call while preserving span lookup. */
+export function lazyRedactor(resolve: () => (text: string) => string): (text: string) => string {
+  const redact = (text: string): string => resolve()(text);
+  registerSpanRedactor(redact, resolve);
+  return redact;
+}
+
+/** Runs `redact` and returns the exact input spans it rewrote, when `redact` came from this module. */
+export function redactWithSpans(redact: (text: string) => string, text: string): RedactedResult | undefined {
+  return spanRedactors.get(redact)?.(text);
 }
 
 interface Compiled {
   readonly redact: (text: string) => string;
+  /** `redact` together with the exact input spans it rewrote. */
+  readonly redactWithSpans: (text: string) => RedactedResult;
   /** `redact` for text cut short at a length limit; see `SecretLedger.redactCut`. */
   readonly redactCut: (text: string) => string;
   /** `redact` that also rewrites fragments of values; see `SecretLedger.redactFragments`. */
@@ -75,6 +111,7 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
   if (entries.length === 0) {
     return {
       redact: (text) => text,
+      redactWithSpans: (text) => ({ text, spans: [] }),
       redactCut: (text) => text,
       redactFragments: (text) => text,
       pattern: undefined,
@@ -98,12 +135,39 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
       }
       return '';
     });
+  const rewriteWithSpans = (piece: string, offset: number, spans: RedactedSpan[]): string =>
+    piece.replace(pattern, (occurrence: string, ...args: unknown[]) => {
+      const matchOffset = args[markers.length] as number;
+      let marker = '';
+      for (let index = 0; index < markers.length; index += 1) {
+        if (args[index] !== undefined) {
+          marker = markers[index] ?? '';
+          break;
+        }
+      }
+      spans.push({ start: offset + matchOffset, end: offset + matchOffset + occurrence.length, marker });
+      return marker;
+    });
   // Every marker starts with `MARKER_OPEN`, so text without it has none to cut out. Otherwise
   // `split` on a capturing pattern returns the markers at the odd indexes; those pass through untouched.
   const redact = (text: string): string =>
     text.includes(MARKER_OPEN)
       ? text.split(known).map((piece, index) => (index % 2 === 1 ? piece : rewrite(piece))).join('')
       : rewrite(text);
+  const redactSpans = (text: string): RedactedResult => {
+    const spans: RedactedSpan[] = [];
+    if (!text.includes(MARKER_OPEN)) return { text: rewriteWithSpans(text, 0, spans), spans };
+    let offset = 0;
+    const out = text
+      .split(known)
+      .map((piece, index) => {
+        const pieceStart = offset;
+        offset += piece.length;
+        return index % 2 === 1 ? piece : rewriteWithSpans(piece, pieceStart, spans);
+      })
+      .join('');
+    return { text: out, spans };
+  };
   const valueKeys = entries.map(([, value]) => readingKey(value).key);
   // A reader trims a value's leading whitespace as it trims any text's, so a cut part may begin past it.
   const leadingForms = entries.map(([, value], index) => {
@@ -147,6 +211,7 @@ function compile(values: readonly (readonly [string, string])[], wholeOnly: Read
   const redactFragments = (text: string): string => rewriteEncoded(redactPlainFragments(text), redactPlainFragments, known);
   return {
     redact,
+    redactWithSpans: redactSpans,
     redactCut,
     redactFragments,
     pattern,
@@ -772,6 +837,7 @@ export class SecretLedger {
     initial: Iterable<readonly [string, string]> = [],
     private readonly beside: SecretsBeside = NOTHING_BESIDE,
   ) {
+    spanRedactors.set(this.redact, (text) => this.compile().redactWithSpans(text));
     for (const [name, value] of initial) this.register(name, value);
   }
 

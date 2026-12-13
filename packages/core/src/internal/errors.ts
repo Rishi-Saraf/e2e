@@ -1,6 +1,7 @@
 /** Runner-owned error taxonomy and exit-code mapping. */
 
 import { stripVTControlCharacters } from 'node:util';
+import { redactWithSpans, type RedactedSpan } from './redact.ts';
 import { ConfigurationError, E2E_ERROR_MARKER, E2EError, type E2EErrorOptions, type ErrorCategory, type ErrorDetails } from './error-classes.ts';
 import { realmSlot } from './realm-slot.ts';
 import { sourceLocation, type SourceLocation } from './source.ts';
@@ -517,10 +518,10 @@ const REDACTED_WHOLE = '<redacted>';
  * split one (`sk-proj-` before `sk-proj-...`) take its place and leave the
  * rest. Stripping can also break a value: one that holds an escape sequence
  * itself, or that an escape swallows a character of. So the raw text is
- * redacted too; when the two orders disagree, `joined` is kept only if the raw
- * pass matched nothing across a control chunk, `split` is kept only if the
- * stripped pass matched nothing across a control chunk, and otherwise nothing
- * of the text is kept.
+ * redacted too; when the two orders disagree, we compare the exact character
+ * positions each order masked in `clean` (plus whether the raw pass matched
+ * across any control sequence) and keep a result only if it masks a superset
+ * of the other, otherwise failing closed to `<redacted>`.
  */
 export function redactRecordedText(text: string, redact: (text: string) => string): string {
   const clean = sanitizeRecordedText(text);
@@ -531,23 +532,114 @@ export function redactRecordedText(text: string, redact: (text: string) => strin
   const split = redact(sanitizeRecordedText(raw));
   if (split === joined) return joined;
   if (joined === clean) return split;
+  const joinedDetail = redactWithSpans(redact, clean);
+  const rawDetail = redactWithSpans(redact, text);
+  if (joinedDetail === undefined || rawDetail === undefined) return REDACTED_WHOLE;
   const chunks = splitRecordedChunks(text, clean);
   if (chunks === undefined) return REDACTED_WHOLE;
-  let piecewiseRaw = '';
-  let piecewiseClean = '';
+
+  const isControl = new Uint8Array(text.length);
+  const cleanIndexOfText = new Int32Array(text.length).fill(-1);
+  let rawPos = 0;
+  let cleanPos = 0;
   for (const chunk of chunks) {
     if (chunk.control) {
-      piecewiseRaw += chunk.raw;
-      piecewiseClean += chunk.sanitized;
+      isControl.fill(1, rawPos, rawPos + chunk.raw.length);
     } else {
-      const masked = redact(chunk.raw);
-      piecewiseRaw += masked;
-      piecewiseClean += masked;
+      for (let k = 0; k < chunk.raw.length; k += 1) cleanIndexOfText[rawPos + k] = cleanPos + k;
+    }
+    rawPos += chunk.raw.length;
+    cleanPos += chunk.sanitized.length;
+  }
+
+  const joinedMask = new Uint8Array(clean.length);
+  for (const span of joinedDetail.spans) joinedMask.fill(1, span.start, span.end);
+
+  const splitMask = new Uint8Array(clean.length);
+  let rawMatchedControl = false;
+  for (const span of rawDetail.spans) {
+    for (let pos = span.start; pos < span.end; pos += 1) {
+      if (isControl[pos] === 1) rawMatchedControl = true;
+      else splitMask[cleanIndexOfText[pos]!] = 1;
     }
   }
-  if (raw === piecewiseRaw) return joined;
-  if (joined === piecewiseClean) return split;
+
+  if (!rawMatchedControl) {
+    // Every raw match lay inside a plain chunk, so `sanitizeRecordedText(raw)`
+    // maps every non-marker character 1-to-1 back to its index in `clean`.
+    const mapped = mapSanitizedRawToClean(chunks, rawDetail.spans, sanitizeRecordedText(raw));
+    if (mapped === undefined) return REDACTED_WHOLE;
+    const midDetail = redactWithSpans(redact, mapped.mid);
+    if (midDetail === undefined) return REDACTED_WHOLE;
+    for (const span of midDetail.spans) {
+      for (let k = span.start; k < span.end; k += 1) {
+        const origin = mapped.origin[k]!;
+        if (origin !== -1) splitMask[origin] = 1;
+      }
+    }
+    if (maskCovers(joinedMask, splitMask)) return joined;
+  }
+
+  if (maskCovers(splitMask, joinedMask)) return split;
   return REDACTED_WHOLE;
+}
+
+/** Whether `superset` masks every character position masked by `subset`. */
+function maskCovers(superset: Uint8Array, subset: Uint8Array): boolean {
+  for (let i = 0; i < subset.length; i += 1) {
+    if (subset[i] === 1 && superset[i] === 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Rebuilds `mid = sanitizeRecordedText(raw)` alongside the `clean` index of
+ * each character (`-1` for inserted markers), when no `raw` span touched a
+ * control chunk. Returns `undefined` if the rebuilt string disagrees with `expectedMid`.
+ */
+function mapSanitizedRawToClean(
+  chunks: readonly RecordedChunk[],
+  rawSpans: readonly RedactedSpan[],
+  expectedMid: string,
+): { readonly mid: string; readonly origin: Int32Array } | undefined {
+  let mid = '';
+  const originList: number[] = [];
+  let rawPos = 0;
+  let cleanPos = 0;
+  let spanIndex = 0;
+  for (const chunk of chunks) {
+    const chunkEnd = rawPos + chunk.raw.length;
+    if (chunk.control) {
+      mid += chunk.sanitized;
+      for (let k = 0; k < chunk.sanitized.length; k += 1) originList.push(cleanPos + k);
+      rawPos = chunkEnd;
+      cleanPos += chunk.sanitized.length;
+      continue;
+    }
+    let pos = rawPos;
+    while (spanIndex < rawSpans.length && rawSpans[spanIndex]!.start < chunkEnd) {
+      const span = rawSpans[spanIndex]!;
+      if (span.end > chunkEnd) return undefined;
+      if (span.start > pos) {
+        const len = span.start - pos;
+        mid += chunk.raw.slice(pos - rawPos, span.start - rawPos);
+        for (let k = 0; k < len; k += 1) originList.push(cleanPos + (pos - rawPos) + k);
+      }
+      mid += span.marker;
+      for (let k = 0; k < span.marker.length; k += 1) originList.push(-1);
+      pos = span.end;
+      spanIndex += 1;
+    }
+    if (pos < chunkEnd) {
+      const len = chunkEnd - pos;
+      mid += chunk.raw.slice(pos - rawPos);
+      for (let k = 0; k < len; k += 1) originList.push(cleanPos + (pos - rawPos) + k);
+    }
+    rawPos = chunkEnd;
+    cleanPos += chunk.sanitized.length;
+  }
+  if (mid !== expectedMid) return undefined;
+  return { mid, origin: Int32Array.from(originList) };
 }
 
 interface RecordedChunk {

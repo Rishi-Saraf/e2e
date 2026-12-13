@@ -8,6 +8,7 @@ import { describeValue } from '@e2e-dev/core/lib/config/validate';
 import { CollectionError } from '@e2e-dev/core/lib/internal/errors';
 import { validateTitle } from '@e2e-dev/core/lib/internal/ids';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
+import { lazyRedactor } from '@e2e-dev/core/lib/internal/redact';
 import { redactProviderKeys, registerProviderKeys, staticOutputLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
 import { registrarModuleSlot } from '../internal/registrar-modules.ts';
@@ -194,17 +195,17 @@ export function collectRedaction(secrets: ResolvedConfig['allSecrets']): Collect
   return {
     title: staticSecretLedger(secrets).redact,
     // Looked up per call: it registers a provider key exported since the last one.
-    annotation: (text) => staticOutputLedger(secrets).redact(text),
+    annotation: lazyRedactor(() => staticOutputLedger(secrets).redact),
   };
 }
 
 /** No configured secrets: a title is kept as written, an annotation hides the provider keys. */
 const PROVIDER_KEYS_ONLY: CollectRedaction = {
   title: (text) => text,
-  annotation: (text) => {
+  annotation: lazyRedactor(() => {
     registerProviderKeys(process.env);
-    return redactProviderKeys(text);
-  },
+    return redactProviderKeys;
+  }),
 };
 
 class Collector {

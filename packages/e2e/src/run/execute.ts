@@ -51,7 +51,7 @@ import { ContextRecordings } from './context-recordings.ts';
 import { AttemptGuestSessions } from './guests.ts';
 import { runSerialUnit, type SerialAttemptStart, type SerialHost, type SharedSerialSession } from './serial.ts';
 import { interruptedInPhase, interruptedSkip, pairKey, unitResult, unstartedResult } from './units.ts';
-import { carriedSecrets, processSecrets, redactForSession, sessionLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { carriedSecrets, processSecrets, sessionLedger, sessionRedactor } from '@e2e-dev/core/lib/run/secrecy';
 import { SessionStaging } from '@e2e-dev/core/lib/run/sessions';
 import { isOwnStep, StepRecorder, type StepHoldRequest, type StepProgress } from '@e2e-dev/core/lib/run/steps';
 import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, type StepHold } from './step-hold.ts';
@@ -287,7 +287,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       { cause },
     );
     this.runErrors.push({
-      error: serializeError(error, { projectRoot: this.config.projectRoot, redact: (text) => processSecrets.redact(text) }),
+      error: serializeError(error, { projectRoot: this.config.projectRoot, redact: processSecrets.redact }),
     });
     return true;
   }
@@ -523,7 +523,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     // Secret values the session has seen never enter an error record or a
     // step label; the ledger is live, so a value resolved mid-attempt is
     // covered too. Before a session opens, the static values still are.
-    const redact = (text: string): string => redactForSession(openSession ?? undefined, this.config.allSecrets, text);
+    const redact = sessionRedactor(() => openSession ?? undefined, this.config.allSecrets);
     // Set once the test clock exists, before the first step that could wait.
     let holds: AttemptHolds | undefined;
     let heldTools: HeldTestTools | undefined;

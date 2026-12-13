@@ -293,6 +293,14 @@ describe('redactRecordedText', () => {
     expect(redactRecordedText(`other-secret-value key <secret:${token}>`, ledger.redact)).toBe('<secret:OTHER> key <secret:<secret:TOKEN>>');
   });
 
+  it('fails closed when another secret partially overlaps a provider key across an escape in either direction', () => {
+    const cleanOverlap = ledgerWith([['OTHER', 'Bearer sk-proj-']], [['OPENAI_API_KEY', KEY]]);
+    expect(redactRecordedText(`Bearer \u001b[32m${KEY}`, cleanOverlap.redact)).toBe('<redacted>');
+
+    const rawOverlap = ledgerWith([['OTHER', 'Bearer \u001b[32msk-proj-']], [['OPENAI_API_KEY', KEY]]);
+    expect(redactRecordedText(`Bearer \u001b[32m${KEY}`, rawOverlap.redact)).toBe('<redacted>');
+  });
+
   it('only strips text with nothing to redact', () => {
     expect(redactRecordedText('\u001b[1mbold\u001b[0m text\r\n', ledgerWith([['TOKEN', 'token-value-0123']]).redact)).toBe('bold text\r\n');
   });
