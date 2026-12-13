@@ -86,7 +86,7 @@ Uma requisição `GET` ou `HEAD` não aceita corpo.
 
 A resposta HTTP que `request` retorna. O `route.fetch()` da engine web retorna
 o mesmo tipo.
-[`browser.waitForResponse`](/reference/web#waitforresponse) retorna uma
+[`context.waitForResponse`](/reference/web#waitforresponse) retorna uma
 `PageResponse`, que estende `WebResponse` com `request`.
 
 | Membro | Tipo |
@@ -101,13 +101,13 @@ o mesmo tipo.
 - `url` é a URL depois dos redirecionamentos quando `redirect` é `'follow'`,
   ou a URL requisitada quando `redirect` é `'manual'`.
 - `headers` tem os nomes em minúsculas. Vários valores de `set-cookie` são
-  unidos com `\n`. `browser.waitForResponse` deixa os cabeçalhos de cookie de
+  unidos com `\n`. `context.waitForResponse` deixa os cabeçalhos de cookie de
   fora.
 - Se não for possível ler o corpo, a própria chamada a `request` rejeita com
-  `ACTION_FAILED`. Se `route.fetch()` ou `browser.waitForResponse()` retornar
+  `ACTION_FAILED`. Se `route.fetch()` ou `context.waitForResponse()` retornar
   uma resposta cujo corpo não puder ser lido, os métodos `body()`, `text()` e
   `json()` dessa resposta rejeitam com `ACTION_FAILED`.
-  `browser.waitForResponse()` pode retornar antes de o corpo terminar, então
+  `context.waitForResponse()` pode retornar antes de o corpo terminar, então
   esses métodos ainda podem ter que esperar por ele.
 - `text()` decodifica o corpo como UTF-8. `json()` rejeita com `SyntaxError`
   se o corpo não for um JSON válido. O valor resultante do parse tem o tipo `unknown` a
@@ -129,8 +129,8 @@ absoluta vai para onde indica, em qualquer alvo.
 - A chamada roda no processo do runner, na rede do runner. Um app que o runner
   não alcança, como um app dentro de uma máquina virtual em que o runner só
   controla um navegador, também fica fora do alcance de `request`.
-- As opções `headers` e `basicAuth` da engine web valem só para o navegador.
-  Passe os mesmos valores nos `headers` de uma chamada.
+- A opção `headers` da engine web e o `basicAuth` do app valem só para o
+  navegador. Passe os mesmos valores nos `headers` de uma chamada.
 
 | Lança | Quando |
 | --- | --- |

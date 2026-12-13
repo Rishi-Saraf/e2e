@@ -202,7 +202,10 @@ As `tools` de uma chamada `act` (disponíveis a partir do `e2e` 0.27.0) seguem a
 mesma regra: elas chegam como `ctx.step.tools` só quando o executor declara
 `tools: true`. Ofereça as ferramentas ao seu modelo com
 `createProjectTools(ctx, ctx.step.tools ?? {})`, que as roda dentro da
-contabilização do passo.
+contabilização do passo e deixa as chamadas somente leitura serem reproduzidas
+pelas mesmas [regras de execuções em cache](/tools#cached-runs) do agente
+embutido. Quando uma ferramenta retornada tem um `toModelOutput`, chame-o para
+renderizar o resultado que o seu modelo lê.
 
 `waitFor` e `extract` usam os julgamentos embutidos, no `judge` ou no
 `model` do agente. Sem nenhum dos dois configurado, eles recorrem ao
@@ -211,9 +214,10 @@ ocultados e a instrução como texto, mais a captura de tela em `images` quando 
 pede `vision`, e verifica o JSON que volta. Sem `answer`, eles falham com
 `MODEL_UNAVAILABLE`. O JSON pode vir sozinho ou em um bloco de código com a tag
 `json` ou sem tag. A partir do `e2e` 0.27.0, a tag também pode ser `jsonc`, e
-qualquer uma das tags pode estar em maiúsculas ou minúsculas, como `JSON`. Uma
-tag `jsonc` não permite comentários: uma resposta com comentários falha na
-verificação.
+qualquer uma das tags pode estar em maiúsculas ou minúsculas, como `JSON`.
+Coloque a tag logo depois das três crases, sem espaço: uma resposta que abre
+com ```` ``` json ```` falha na verificação, assim como uma resposta `jsonc`
+com comentários.
 
 ```ts
 const own: StepExecutor = {
@@ -256,15 +260,33 @@ ferramenta remove `ASSERTION_INCONCLUSIVE` de um veredito com falha.
 reproduzido sem chamar `runStep`. `'off'` nunca reproduz nem grava. Use-o
 quando o histórico ou a memória do próprio executor é a fonte da verdade.
 
-Quando um replay é interrompido no meio, o runner chama `runStep` com
-`ctx.replayedPrefix`: as ações reproduzidas e o motivo pelo qual o replay foi
-interrompido. Continue a partir da tela atual sem repetir essas ações.
+Quando um replay é interrompido no meio, o e2e chama `runStep` com
+`ctx.replayedPrefix`, que lista as ações reproduzidas e o motivo pelo qual o
+replay foi interrompido. Continue a partir da tela atual sem repetir essas
+ações. Quando o replay rodou ferramentas somente leitura de `ctx.step.tools`, a
+entrada de cada chamada em `ctx.replayedPrefix.replayedActions` inclui a saída
+JSON reduzida da ferramenta quando essa saída não contém nenhum segredo.
 
-O cache grava o que um passo faz por meio de `ctx.actions`. Uma chamada de
-ferramenta que altera o estado deixa uma lacuna que o executor preenche no
-replay. As entradas são indexadas pelo agente configurado e pelo contexto
-dele, não pelo executor, então trocar o executor de um agente mantém as
-entradas desse agente.
+O cache grava as ações por meio de `ctx.actions` (inclusive as ferramentas de
+`createGrammarTools`) e as ferramentas somente leitura de `ctx.step.tools`
+oferecidas por meio de `createProjectTools(ctx, ctx.step.tools ?? {})`, inclusive
+para executores do `@e2e-dev/acp` como `claudeCode()` e `codex()`. A partir do
+`e2e` 0.27.0, o cache decide só pelo nome se a chamada de uma ferramenta somente
+leitura de um executor pode ser reproduzida. Se uma ferramenta somente leitura
+envolvida com `createProjectTools` tem o mesmo nome de uma ferramenta da chamada
+`agent.act` ou da configuração do agente, o cache a grava como uma chamada
+dessa ferramenta, e o replay roda a ferramenta do passo com esse nome.
+Qualquer outra ferramenta que o executor traz por conta própria encerra a
+gravação como uma lacuna na primeira chamada, seja qual for o `mutates` dela:
+uma ferramenta com outro nome, uma ferramenta de `extend({ tools })`, uma
+chamada simples a `ctx.budgets.runTool` ou qualquer outra ferramenta adicionada
+a `createToolLoopExecutor`. Um agente com um executor personalizado não tem
+`tools` configuradas, então só as ferramentas de `agent.act` podem
+corresponder. Versões anteriores deixavam uma lacuna só para chamadas com
+`mutates: true` e reproduziam por inteiro os passos com ferramentas
+personalizadas do loop. As entradas são indexadas pelo agente configurado e
+pelo contexto dele, não pelo executor, então trocar o executor de um agente
+mantém as entradas desse agente.
 
 ## Controlando a página por conta própria
 

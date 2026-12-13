@@ -176,9 +176,9 @@ iniciar uma nova.
   bundle. Para um alvo com `bundleId`, conta qualquer cópia com esse bundle id.
 - Uma cópia que outra execução ou sessão do e2e iniciou nunca conta: essa
   execução a encerra no fim.
-- Uma execução de testes (`e2e run`, `openHost`, `open_session {test}`) recusa
-  a opção: um teste começa de uma cópia que a engine iniciou, então nenhum
-  teste lê nem altera a sua cópia e os dados dela.
+- Uma execução de testes (`e2e run`, `open_session {test}`) recusa a opção:
+  um teste começa de uma cópia que a engine iniciou, então nenhum teste lê
+  nem altera a sua cópia e os dados dela.
 
 | Lança | Quando |
 | --- | --- |
@@ -447,7 +447,7 @@ await desktop.keyboard.type('hello');
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `press`: a tecla não está na gramática de teclas, não corresponde a nenhuma tecla neste sistema operacional (`Insert` no macOS, `+` ou um caractere como `!` ou `é`), precisa do teclado real no Windows enquanto o app está em segundo plano, ou é um atalho que a engine recusa. |
 | `APP_NOT_OPEN` | `press` ou `type`: o app não está rodando. Abra o app com `app.open()`. |
-| `ACTION_FAILED` | `press`: o app roda mas não tem janela, ou, sem `physicalInput`, a janela ativa não é a key window do app. Nada foi enviado. |
+| `ACTION_FAILED` | `press`: o app roda mas não tem janela, ou, sem `physicalInput`, a janela ativa não é a key window do app ou (no macOS, a partir do `@e2e-dev/desktop` 0.2.0) o item de menu do atalho está desabilitado enquanto o app está em segundo plano. Nada foi enviado. |
 | `INVALID_ARGUMENT` | `type`: `text` não é uma string. |
 | `ACTION_FAILED` | `type`: nenhum campo tem o foco do teclado, o controle em foco não aceita texto, ou o texto contém um caractere NUL. Nada foi enviado. |
 
@@ -608,10 +608,20 @@ key window não recebe nenhuma.
   dígito ou uma pontuação precisa de um layout que o digite sem Shift: no
   AZERTY, `ControlOrMeta+2` falha como não suportado.
 - No macOS sem `physicalInput`, um atalho `ControlOrMeta` chega só à barra de
-  menus do app. O atalho de um item de menu funciona, mas um atalho que o
-  controle em foco ou a key window trata (Copiar, Colar, Selecionar Tudo, o
-  `.keyboardShortcut` de um botão SwiftUI) não faz nada, e `press` é
-  bem-sucedido mesmo assim. Use `physicalInput: true` para esses casos.
+  menus do app. O atalho de um item de menu funciona enquanto o item está
+  habilitado. Um app em segundo plano desabilita os itens que agem sobre o
+  conteúdo da janela, como Negrito, Fechar e Salvar, então `press` falha com
+  `ACTION_FAILED`, nomeia o item e não envia nada. Antes de enviar, ele lê a
+  barra de menus por no máximo 1 segundo, e envia a tecla quando não consegue
+  lê-la inteira nesse tempo, ou quando ela tem mais menus ou itens do que a
+  verificação lê. Isso está disponível a partir do
+  `@e2e-dev/desktop` 0.2.0: as releases anteriores enviam a tecla, e `press`
+  é bem-sucedido sem efeito. Rode com `--headed`, que
+  traz o app para a frente e deixa o seu ponteiro livre, ou use
+  `physicalInput: true`. Um atalho que o controle em foco ou a key
+  window trata (Copiar, Colar, Selecionar Tudo, o `.keyboardShortcut` de um
+  botão SwiftUI) não faz nada, e `press` é bem-sucedido mesmo assim. Use
+  `physicalInput: true` para esses casos.
 - No Windows sem `physicalInput`, as teclas e o texto vão para a fila de
   mensagens do controle em foco, então o app continua em segundo plano. Um
   atalho com um modificador precisa do teclado real, então falha com
@@ -659,9 +669,28 @@ de um menu. Os botões da janela (Fechar, Minimizar, Zoom) ficam de fora.
 - Uma leitura que encontra a tela bloqueada falha na hora com
   `ENGINE_FAILURE`, nunca com uma tela vazia. Desbloqueie a tela e rode de novo.
 - Se a árvore da janela for mais profunda que `maxDepth` ou se a janela tiver
-  mais de 8.000 elementos, os localizadores continuam tentando até o tempo
-  limite em vez de retornar falsos negativos, e capturas de tela dessa janela
-  são recusadas.
+  mais de 8.000 elementos fora das suas listas longas, os localizadores
+  continuam tentando até o tempo limite em vez de retornar falsos negativos, e
+  capturas de tela dessa janela são recusadas.
+- Em uma lista, tabela ou lista hierárquica (outline) com mais de 100 itens,
+  os itens fora de vista são lidos depois do resto da janela. Uma observação, que o
+  agente lê, deixa esses itens de fora e os conta na linha da lista, `(1125 more out
+  of view)`, para que a barra de ferramentas, os cabeçalhos de coluna, o campo
+  de busca e as linhas na tela sempre caibam. Um localizador lê esses itens
+  enquanto durar o orçamento de 8.000 elementos. Quando alguns ainda ficam de
+  fora, um localizador só responde quando nenhuma das suas correspondências
+  pode ser um deles: `getByRole`, e `getByText` ou
+  `getByTestId` com `{ visible: true }`, já que nenhum deles corresponde a um
+  item fora de vista; `.first()`, `.nth()`, `.last()` e `.or()` desses; um
+  desses dentro de um escopo que também responde; e `.filter()` com `has`,
+  `hasNot`, `hasText` ou `hasNotText` só quando nenhum dos seus candidatos
+  contém uma lista assim. Outros localizadores, como `getByText` e
+  `getByTestId` sem `visible`, continuam tentando até o tempo limite, já que
+  um item deixado de fora pode ser mais uma correspondência. Ordene ou filtre
+  a lista no app, ou role, para ler mais dela. Disponível a partir do
+  `@e2e-dev/desktop` 0.2.0 no macOS: as releases anteriores leem os itens em
+  ordem e param em 8.000 elementos, então uma janela com uma tabela muito
+  longa é lida só em parte.
 - A barra de menus do app ainda não é legível. Acione um item de menu com um
   atalho de teclado (`press`).
 - Janelas de navegador, apps Electron e web views não são suportados. Use

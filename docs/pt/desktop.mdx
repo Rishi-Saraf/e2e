@@ -144,7 +144,13 @@ salvou no último encerramento volta.
 
 No macOS, uma sessão de `e2e mcp` pode trabalhar, em vez disso, na cópia que você já
 tem aberta, com [`desktop({ attach: true })`](/reference/desktop#attach). Fechar a
-sessão deixa essa cópia aberta. Execuções de testes recusam a opção.
+sessão deixa essa cópia aberta. Execuções de testes recusam a opção. Uma
+cópia em execução não pode receber argumentos de inicialização, então, em um
+alvo que declara `launchArguments`, `app.open()` falha com `INVALID_STATE`
+enquanto uma cópia estiver rodando.
+
+Para deixar um agente de código usar um app desktop por você, sem um projeto
+e2e, veja [Use um app desktop](/coding-agents#use-a-desktop-app).
 
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';

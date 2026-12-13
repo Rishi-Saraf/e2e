@@ -34,7 +34,7 @@ você seleciona apenas esse teste:
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, screen, session, browser }) => {
+test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, screen, session, context }) => {
   const admin = credentials.user('admin');
 
   await app.open('/login');
@@ -42,7 +42,7 @@ test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, scree
   await screen.getByLabel('Password').fill(admin.password);
   await screen.getByRole('button', 'Sign in').tap();
 
-  await expect(browser).toHaveURL('/dashboard');
+  await expect(context).toHaveURL('/dashboard');
   await expect(screen.getByRole('status', 'Greeting')).toContainText('admin');
 
   await session.save('admin');
@@ -56,10 +56,10 @@ test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, scree
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the dashboard opens directly', { session: 'admin' }, async ({ app, screen, browser }) => {
+test('the dashboard opens directly', { session: 'admin' }, async ({ app, screen, context }) => {
   await app.open('/dashboard');
 
-  await expect(browser).toHaveURL('/dashboard');
+  await expect(context).toHaveURL('/dashboard');
   await expect(screen.getByRole('status', 'Greeting')).toHaveText(
     'Welcome back, admin!',
   );
@@ -82,7 +82,7 @@ asserção sobre a URL ou sobre um elemento que só aparece após o login.
 | Só um teste de preparação pode declarar um mesmo nome de sessão | Erro de coleta |
 | O corpo do teste de preparação precisa salvar todo nome que declara | Falha do contrato de sessão |
 | Não salve nomes de sessão não declarados | Falha do contrato de sessão |
-| A engine do alvo precisa permitir salvar e restaurar o estado | Erro de coleta antes de os testes rodarem (navegadores em nuvem por tentativa não conseguem salvar sessões) |
+| A engine do alvo precisa permitir salvar e restaurar o estado | O teste de preparação falha com `UNSUPPORTED_CAPABILITY` ao salvar (navegadores em nuvem por tentativa não conseguem salvar sessões) |
 
 Se um teste de preparação falha, os testes que dependem da sessão dele são
 pulados, enquanto os testes independentes continuam rodando.
@@ -210,9 +210,9 @@ segredo não configurado faz o passo falhar. Como campos comuns, ao contrário d
 modelo) mostram o valor enquanto ele está visível no campo.
 `credentials.admin` e `secrets.admin` ficam em namespaces separados.
 
-Você também pode passar `secrets.get()` para opções da engine que aceitam
-segredos, como [`basicAuth`](/web#protected-previews). Veja
-[Segredos em opções da engine](/reference/security#secrets-in-app-basicauth).
+Você também pode passar `secrets.get()` para o
+[`basicAuth`](/web#protected-previews) do app. Veja
+[Segredos em `app.basicAuth`](/reference/security#secrets-in-app-basicauth).
 
 ## Substitua um valor por execução
 
@@ -257,14 +257,14 @@ import { expect, credentials } from 'e2e';
 
 const PERSONAS = ['buyer', 'admin'] as const;
 
-test.setup('sign in each persona', { sessions: [...PERSONAS] }, async ({ app, screen, session, browser }) => {
+test.setup('sign in each persona', { sessions: [...PERSONAS] }, async ({ app, screen, session, context }) => {
   for (const name of PERSONAS) {
     const user = credentials.user(name);
     await app.open('/login');
     await screen.getByLabel('Username').fill(user.username);
     await screen.getByLabel('Password').fill(user.password);
     await screen.getByRole('button', 'Sign in').tap();
-    await expect(browser).toHaveURL('/dashboard');
+    await expect(context).toHaveURL('/dashboard');
     await session.save(name);
     await app.open('/logout');
   }

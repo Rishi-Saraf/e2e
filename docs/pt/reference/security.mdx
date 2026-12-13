@@ -250,10 +250,10 @@ O runner substitui todo valor de segredo registrado por `<secret:name>`:
   de texto estruturados, mensagens de erro de ferramentas ou da engine, e a
   descrição de uma ferramenta com os textos `description`, `title` e
   `$comment` do schema de entrada dela (na lista de ferramentas do
-  [executor ACP](/subscriptions#use-your-coding-agent), só a descrição da
-  própria ferramenta), e os mesmos três textos em um schema de
-  `agent.extract`, como o modelo e o `answer` de um executor personalizado o
-  leem,
+  [executor ACP](/subscriptions#use-your-coding-agent) antes do
+  `@e2e-dev/acp` 0.1.6, só a descrição da própria ferramenta), e os mesmos
+  três textos em um schema de `agent.extract`, como o modelo e o `answer` de
+  um executor personalizado o leem,
 - nos relatórios e nas páginas de trace, incluindo os motivos para pular testes e os resultados de ferramentas do trace de IA,
 - nos downloads de texto,
 - no que o seu código imprime durante `e2e run`: testes, o código de nível
@@ -277,7 +277,7 @@ instrução de `agent.act` ou `agent.assert`, as strings nos parâmetros de
 | Saída da configuração | A saída impressa enquanto a configuração carrega aparece depois que ela termina de carregar. Se o carregamento falhar, a saída é retida. |
 | Tamanho mínimo | Um valor estático com menos de 6 caracteres é `INVALID_CONFIG`. Um provedor que retorna um valor assim faz o preenchimento falhar. |
 | Asserções | Não são afetadas. A ocultação reescreve apenas o que o runner relata. |
-| Entradas do cache | Valores de segredo e as partes cortadas deles nunca entram nelas. |
+| Entradas do cache | O e2e oculta os segredos conhecidos quando um passo é gravado, então esses valores e as partes cortadas deles não são escritos no cache. Se um valor vira segredo mais tarde na execução, como quando um provedor de segredos o retorna em um passo posterior, ou mais tarde no mesmo passo depois que uma chamada de ferramenta gravou o digest da entrada ou da saída dela, ele pode ficar na entrada do cache. |
 
 ### Chaves de provedor
 
@@ -298,7 +298,7 @@ resultados de ferramentas, as respostas anteriores do modelo e o texto
 A ocultação de `WINDSURF_API_KEY` e `GEMINI_API_KEY` está disponível a partir
 do `e2e` 0.27.0. A partir do `@e2e-dev/acp` 0.1.6, configurar `acp()` registra
 as duas chaves em instalações mais antigas do `e2e` dentro do intervalo de
-peer suportado (`>=0.25.1 <1`).
+peer suportado (`>=0.26.0 <1`).
 
 | Regra | Detalhe |
 | --- | --- |
@@ -383,9 +383,8 @@ A ocultação compara strings. Passam sem ocultação:
   ferramenta definida pelo provedor. O modelo os repete para chamar a
   ferramenta, ou o provedor os lê, então mascará-los mudaria a ferramenta. O
   [executor ACP](/subscriptions#use-your-coding-agent) monta a lista de
-  ferramentas ele mesmo: ele mascara a descrição própria de cada ferramenta
-  com os valores conhecidos quando o agente de código dele lê a lista, e não
-  as descrições dos campos,
+  ferramentas ele mesmo: ele mascara as descrições de cada ferramenta com os
+  valores conhecidos quando o agente de código dele lê a lista,
 - uma descrição que não é uma string de texto, e uma dentro de uma parte do
   schema de entrada de uma ferramenta que não é um dado simples: uma
   instância de classe, um proxy, ou um objeto ou lista com um método `toJSON`
@@ -450,7 +449,9 @@ As entradas do cache reproduzem ações sem um modelo e não são assinadas.
 | Validação | Toda entrada é validada antes do uso. Uma entrada inválida é um cache miss. |
 | Nome do arquivo | Um hash da chave esperada. Um arquivo maior que 1 MiB é recusado. |
 | Chave | Guarda o contexto do agente apenas como um hash do texto ocultado desse contexto. |
-| Conteúdo | Ações e um resumo ocultado. O replay roda apenas as ações. Os outros valores digitados são armazenados tal como foram digitados. |
+| Conteúdo | Ações e um resumo ocultado. O replay roda apenas as ações gravadas e as chamadas de ferramentas somente leitura. Valores digitados que não são segredos são armazenados tal como foram digitados, inclusive valores que o agente digita a partir da saída de uma ferramenta somente leitura. Uma chamada a uma [ferramenta do projeto](/tools#cached-runs) somente leitura armazena o nome da ferramenta, a entrada dela e um hash SHA-256 sem salt da saída (não a própria saída). Como o hash não tem salt, uma saída curta, como um código de seis dígitos, pode ser recuperada de uma entrada commitada testando todos os valores possíveis. Um passo com uma chamada a uma ferramenta do projeto que pode ser reproduzida omite o resumo do agente (que poderia citar a saída da ferramenta) e informa um resumo genérico no replay. Uma chamada a uma ferramenta somente leitura encerra a gravação como uma lacuna, mantendo só as ações anteriores a ela, se o e2e encontra um segredo conhecido na entrada antes de a ferramenta rodar ou na saída quando a chamada termina. |
+| Ferramentas do projeto | O replay roda só uma ferramenta somente leitura que o passo ainda define, sem `needsApproval` e sem `toModelOutput`. Ele confere a entrada com o schema da ferramenta antes de chamá-la. Se a entrada ou a saída de uma chamada contém um segredo configurado, o e2e não armazena a chamada e ali passa o passo para o agente. Veja [Execuções em cache](/tools#cached-runs) para o resto. Disponível a partir do `e2e` 0.27.0. |
+| Entradas de ferramentas | Antes de chamar `execute`, o e2e confere a entrada armazenada com o `inputSchema` da ferramenta e passa essa entrada sem mudanças. Quem edita uma entrada do cache pode escolher qualquer entrada que o schema aceite, e, quando o agente assume, a saída da ferramenta chega a ele. Revise mudanças em entradas do cache commitadas como código de teste. |
 | Preenchimentos de segredo | Armazenam um nome e autorizam o preenchimento de novo no replay. |
 | Agente | Uma entrada gravada por um agente nunca é reproduzida para outro. |
 | Tela inicial | Uma entrada que não começa com uma navegação só é reproduzida na rota onde foi gravada: o mesmo caminho e a mesma query string, com os ids gerados ignorados. Uma rota na própria origem do app corresponde em qualquer deploy que compartilhe `app.identity`. Uma rota em outra origem mantém essa origem. Veja [Cache](/cache). |
@@ -476,7 +477,7 @@ projeto que você configurar.
 | `ai-trace.json` | Toda chamada ao modelo, exceto as de um filtro de testes. Ativado com `--ai-trace`. Os prompts são os prompts ocultados que o modelo viu. Os bytes de imagens inline, e os valores binários, como um `Buffer` ou um `Uint8Array` na saída de uma chamada ou em um resultado de ferramenta, são substituídos pelo tamanho deles. | como o prompt |
 | `sessions/<runId>/` | Sessões criptografadas, apagadas na limpeza. | criptografada |
 | `videos/<session>/*.webm`, `*.mp4` | Vídeos que uma sessão do `e2e mcp` gravou com `start_recording`, mantidos até você apagá-los. Nunca são entregues ao `artifacts.store`. | nenhuma |
-| `cache.dir` (padrão `.e2e/cache/`) | Entradas do cache de replay. | sem segredos por construção |
+| `cache.dir` (padrão `.e2e/cache/`) | Entradas do cache de replay. | só os segredos conhecidos na gravação |
 | O caminho em `command.log` | O stdout e o stderr do seu app, literalmente. Precisa estar dentro da raiz do projeto. | nenhuma |
 
 Um `artifacts.store` recebe os bytes de cada artefato à medida que eles são
@@ -533,7 +534,7 @@ Uma execução de teste nunca faz isso.
 
 | Regra | Detalhe |
 | --- | --- |
-| Quem pode se conectar | Só um worker no macOS que atende uma sessão do `e2e mcp` que não roda nenhum teste. Em uma execução de teste (`e2e run`, `openHost`, `open_session {test}`), o worker falha ao iniciar com `INVALID_CONFIG`, então um teste sempre começa de uma cópia que a engine iniciou. |
+| Quem pode se conectar | Só um worker no macOS que atende uma sessão do `e2e mcp` que não roda nenhum teste. Em uma execução de teste (`e2e run`, `open_session {test}`), o worker falha ao iniciar com `INVALID_CONFIG`, então um teste sempre começa de uma cópia que a engine iniciou. |
 | Qual cópia | Só uma que você iniciou. Uma cópia que outra execução ou sessão do e2e iniciou carrega o token de inicialização dessa execução, e a engine nunca se conecta a ela, já que essa execução encerra a cópia no fim. |
 | Encerramento | A engine nunca encerra uma cópia conectada. Fechar a sessão a libera, `desktop.closeApp()` recusa com `UNSUPPORTED_CAPABILITY`, e nenhum registro de inicialização a nomeia, então a limpeza de nenhuma execução posterior a finaliza. |
 | Ambiente | A cópia mantém o ambiente com que você a iniciou. Nada do ambiente da execução chega a ela, então a [regra de ambiente](/reference/desktop#environment) não tem nada para cortar. |

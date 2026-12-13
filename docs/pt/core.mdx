@@ -289,7 +289,7 @@ try {
 | `ACTION_FAILED` | A ação não terminou. Ela pode ter chegado ao app mesmo assim, então não repita um pagamento. |
 | `APP_UNREACHABLE` | Nada respondeu na URL do app. |
 | `CANCELLED` | Um `signal` abortou a operação, ou a sessão está fechada. |
-| `WORKER_PROTOCOL` | Uma segunda sessão em um host, um segundo host em uma mesma instância de engine ou um host fechado. |
+| `WORKER_PROTOCOL` | Uma segunda sessão em um host, um segundo host em uma mesma instância de engine ou em uma instância que uma sessão do `e2e mcp` controla, ou um host fechado. |
 
 [Erros](/reference/errors) lista todos os códigos.
 

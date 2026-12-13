@@ -101,30 +101,29 @@ Com `{ scope: 'worker', auto: true }`, ela roda uma vez por worker.
 
 ## Estenda uma fixture embutida
 
-Dê a uma fixture o nome de uma fixture embutida, como `app` ou `device`, para
+Dê a uma fixture o nome de uma fixture embutida, como `app` ou `screen`, para
 rodar código em volta dela. Dentro da função, o nome se refere à fixture
 embutida. Testes e hooks que nomeiam essa fixture recebem o valor que você
 passa para `use`:
 
 ```ts title="tests/fixtures.ts"
 export const test = base.extend({
-  device: async ({ device }, use) => {
-    await device?.setPermission('camera', 'deny');
-    await use(device);
+  app: async ({ app }, use) => {
+    await app.open('/dashboard');
+    await use(app);
   },
 });
 ```
 
 Essa sobrescrita é uma fixture de teste, então ela roda para cada teste que
-usa `device`. Para rodá-la uma vez por worker e usá-la em `beforeAll`,
-defina-a como `[fn, { scope: 'worker' }]`. Veja
+usa `app`. Veja
 [Estendendo uma fixture](/reference/test#extending-a-fixture).
 
 ## Rode um teste na web e no mobile
 
 Você pode rodar o mesmo teste em alvos cujas engines têm fixtures diferentes.
-Por exemplo, em uma configuração com alvos web e iOS, `device` é `undefined`
-na web.
+Por exemplo, em uma configuração com alvos web e iOS, `context.clearKeychain`
+é `undefined` na web.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -147,7 +146,8 @@ Se você passar esse tipo para `test.extend<{}, {}, typeof config>()`, recebe
 um erro de tipo.
 
 Passe `typeof config` como o terceiro argumento de tipo de `test.extend`.
-Verifique `platform === 'ios'` para estreitar `device` para `Device`:
+Verifique `context.platform === 'ios'` para restringir `context` ao do alvo
+iOS, com os métodos de dispositivo:
 
 ```ts title="tests/fixtures.ts"
 import { test as base } from 'e2e';
@@ -155,9 +155,9 @@ import type config from '../e2e.config.ts';
 
 export const test = base.extend<{ signedOut: void }, {}, typeof config>({
   /** Signs the app out. On iOS, the keychain is cleared first, since `app.clearState()` doesn't clear it. */
-  signedOut: async ({ app, platform, device }, use) => {
-    if (platform === 'ios') {
-      await device.clearKeychain();
+  signedOut: async ({ app, context }, use) => {
+    if (context.platform === 'ios') {
+      await context.clearKeychain();
     }
 
     await app.clearState();
@@ -172,13 +172,10 @@ alvos que o rodam:
 ```ts title="tests/menu.e2e.ts"
 import { test } from './fixtures.ts';
 
-test('closes the menu with Escape', { platforms: ['web'] }, async ({ browser }) => {
-  await browser.keyboard.press('Escape');
+test('closes the menu with Escape', { platforms: ['web'] }, async ({ context }) => {
+  await context.keyboard.press('Escape');
 });
 ```
-
-Se você [estender `device`](#extend-a-built-in-fixture), sua sobrescrita
-também é chamada na web, com `device` definido como `undefined`.
 
 ## Compartilhe uma fixture em um worker
 
@@ -241,11 +238,9 @@ test.beforeEach(async ({ screen, project }) => {
 });
 ```
 
-`beforeAll` e `afterAll` recebem apenas fixtures de worker. Um dispositivo
-mantém o estado entre testes, então, no mobile, as fixtures embutidas
-`device`, `app` e `screen` também são fixtures de worker. Um teste de
-navegador recebe um contexto novo, então coloque a preparação da UI em
-`beforeEach`. Veja o escopo de cada
+`beforeAll` e `afterAll` recebem apenas fixtures de worker, nunca `app`,
+`screen` ou `context`, então coloque a preparação da UI em `beforeEach`. Veja
+o escopo de cada
 [fixture embutida](/reference/test#fixtures).
 
 ## Quando uma fixture falha

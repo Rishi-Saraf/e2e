@@ -10,10 +10,8 @@ por meio do contrato `e2e/engine`. Escreva uma para testar um app desktop, uma
 TV ou outra plataforma. `@e2e-dev/web` e `@e2e-dev/mobile` usam a mesma API
 pública `defineEngine` e são exemplos completos.
 
-Esta página constrói uma em TypeScript, servida no processo do runner. Para
-rodar uma em outro processo ou em outra linguagem, veja
-[Servidores de engine](/reference/engine).
-[Engines](/engines) compara os dois caminhos.
+Esta página constrói uma em TypeScript, que o runner chama no próprio
+processo.
 
 Engines controlam apenas interfaces de usuário. Para uma caixa de entrada, um
 banco de dados ou uma API de teste, escreva uma fixture com
@@ -33,8 +31,11 @@ Não repita consultas nem rejeite várias correspondências.
 
 ## A estrutura de uma engine
 
-Retorne um handle de `defineEngine`. Essa função valida o manifesto e calcula as
-capabilities da engine quando a configuração carrega.
+Retorne uma engine de `defineEngine`. Essa função valida a engine quando a
+configuração carrega. A engine em si guarda apenas fatos estáticos e o ciclo
+de vida; toda operação é um membro do handle que `worker.open()` retorna, e o
+que esse handle declara é o que o alvo consegue fazer enquanto o handle está
+aberto. O contrato v2 está disponível a partir do `e2e` 0.27.0.
 
 <Note>
 Importe tipos e funções auxiliares apenas de `@e2e-dev/core/engine`; não existe
@@ -45,54 +46,60 @@ engine que o importa e tem `e2e` como peer dependency também roda sob o
 runner.
 </Note>
 
-Este esqueleto supõe um adaptador `createClient` para a sua plataforma. Os nós
-do adaptador precisam seguir as [regras da árvore semântica](#nodes-and-refs).
+Este esqueleto supõe um adaptador `connectDevice` para a sua plataforma. Os
+nós do adaptador precisam seguir as
+[regras da árvore semântica](#nodes-and-refs).
 
 ```ts title="src/index.ts" expandable
-import { ConfigurationError, defineEngine, resolveExpression, type EngineHandle } from '@e2e-dev/core/engine';
+import { ConfigurationError, defineEngine, resolveExpression } from '@e2e-dev/core/engine';
 
-export function hyperdrive(options: { device: string }): EngineHandle {
-  const client = createClient(options);
-  let bundleId = '';
+export function hyperdrive(options: { device: string }) {
   return defineEngine({
     name: 'hyperdrive',
     version: '1.0.0',
-    spiVersion: 1,
     platform: 'ios',
-    validateApp(app, { targetName }) {
-      if (app.bundleId === undefined) {
-        throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}" needs app.bundleId`);
-      }
+    validate(app, { fileApp }) {
+      if (fileApp) throw new ConfigurationError('INVALID_CONFIG', 'hyperdrive cannot open a local file');
+      if (typeof app['bundleId'] !== 'string') throw new ConfigurationError('INVALID_CONFIG', 'app.bundleId is required');
+      return { appIdentity: app['bundleId'] };
     },
-    async init(info) {
-      bundleId = info.app.bundleId!;
-      await client.boot();
-    },
-    async dispose(context) { await client.shutdown({ signal: context.signal }); },
-    async observe() {
-      const screen = await client.snapshot();
+    async start({ app, signal }) {
+      const device = await connectDevice(options.device, { signal });
+      const bundleId = String(app.declared['bundleId']);
       return {
-        location: screen.title,
-        // One root with a stable id: `perform(root, swipe)` is the viewport swipe.
-        root: { ref: { id: 'root', revision: '' }, role: 'window', children: screen.nodes },
-        viewport: screen.viewport,
+        // One isolated app instance per test, and one more per context.create().
+        async open({ signal, onEvent }) {
+          const session = await device.launch(bundleId, { signal });
+          session.onLog((text) => onEvent?.({ type: 'console', level: 'info', text }));
+          return {
+            async observe() {
+              const screen = await session.snapshot();
+              return {
+                location: screen.title,
+                // One root with a stable id: `perform(root, swipe)` is the viewport swipe.
+                root: { ref: { id: 'root', revision: '' }, role: 'window', children: screen.nodes },
+                viewport: screen.viewport,
+              };
+            },
+            async locate(expression) {
+              const screen = await session.snapshot();
+              return resolveExpression(expression, screen.nodes);
+            },
+            actions: { kinds: ['tap', 'fill', 'swipe'] },
+            async perform(ref, action) {
+              switch (action.kind) {
+                case 'tap': return session.tap(ref.id);
+                case 'fill': return session.type(ref.id, action.value);
+                case 'swipe': return session.scroll(ref.id === 'root' ? undefined : ref.id, action.direction);
+              }
+            },
+            async back() { await session.back(); },
+            async restart() { await session.relaunch(); },
+            async dispose() { await session.close(); },
+          };
+        },
+        async dispose() { await device.disconnect(); },
       };
-    },
-    async locate(expression) {
-      const screen = await client.snapshot();
-      return resolveExpression(expression, screen.nodes);
-    },
-    actions: ['tap', 'fill', 'swipe'],
-    async perform(ref, action) {
-      switch (action.kind) {
-        case 'tap': return client.tap(ref.id);
-        case 'fill': return client.type(ref.id, action.value);
-        case 'swipe': return client.scroll(ref.id === 'root' ? undefined : ref.id, action.direction);
-      }
-    },
-    session: {
-      async back() { await client.back(); },
-      async restart() { await client.relaunch(bundleId); },
     },
   });
 }
@@ -105,56 +112,93 @@ targets: [{ name: 'phone', engine: hyperdrive({ device: 'iPhone 16' }), app: { b
 - `version` é obrigatório. Os relatórios o informam, e uma sessão salva só é
   restaurada sob a versão que a salvou. O cache de replay não usa esse campo
   na chave.
+- Toda operação é um membro do handle que `open` retornou e recebe o
+  próprio `EngineCall` por último: `signal`, `timeoutMs`, `origin` e `screenId`.
+  O estado que as operações compartilham, como a sessão do app, fica no
+  closure do handle ou em uma instância de classe.
+- O runner verifica os grupos de capabilities do handle ao abri-lo (por
+  exemplo, `perform` junto com `actions`, `storage` com `get` e `set`, ou
+  `artifacts` com `screenshot` e hooks de vídeo em par) e reprova os grupos
+  incompletos com `ENGINE_FAILURE`. Uma operação declarada na engine em vez
+  de no handle é `INVALID_CONFIG` no carregamento da configuração.
 - `locate` responde às consultas de `screen`. O `resolveExpression` exportado
   aplica as regras padrão de consulta a uma árvore semântica.
-- O app em teste é o `app` do alvo, não uma opção da engine. `validateApp` o
-  verifica no carregamento da configuração. `prepare` e `init` o recebem como
-  `info.app`.
+- O app em teste é o `app` do alvo, não uma opção da engine. `validate` o
+  verifica no carregamento da configuração, e o runner prefixa os erros dessa
+  função com o nome do alvo. `prepare` e `start` o recebem como `app`, com os
+  campos que você verificou em `app.declared`.
 
 ## Capabilities
 
-Os métodos opcionais que você implementa definem as capabilities da engine.
-Chamadas a um método ausente falham com `UNSUPPORTED_CAPABILITY`. Comece por
-estes:
+Os membros opcionais que um handle implementa definem o que o alvo consegue
+fazer. Chamadas a um membro ausente falham com `UNSUPPORTED_CAPABILITY`. Dois
+handles de uma mesma engine podem ser diferentes, como um segundo dispositivo
+sem câmera. Comece por estes:
 
 | Membro | Libera |
 | --- | --- |
-| `observe(context, options?)` | Observações do agente e o cache de replay |
-| `perform(ref, action, context)` + `actions` | Ações em nós dos tipos declarados, incluindo a rolagem do viewport por `swipe` |
-| `locate(expression, context)` | `screen`, `Locator` e `expect(locator)` |
-| `validateApp(app, info)` | Uma verificação do `app` do alvo no carregamento da configuração. Lance `INVALID_CONFIG` nomeando `info.targetName` para um campo de que a plataforma precisa ou que ela não consegue controlar. Veja [`validateApp`](/reference/engine#validate) |
-| `session.{open?,back?,resize?,switchTab?,closeTab?,restart?,reset?}` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()` e os verbos `navigate`, `back`, `resize_viewport`, `switch_tab` e `close_tab` do agente |
+| `observe(options, call)` | Observações do agente e o cache de replay |
+| `perform(ref, action, call)` + `actions` | Ações em nós dos tipos declarados, incluindo a rolagem do viewport por `swipe` |
+| `locate(expression, call)` | `screen`, `Locator` e `expect(locator)` |
+| `navigate`, `back`, `resize`, `restart`, `reset` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()` e os verbos `navigate`, `back` e `resize_viewport` do agente |
+| `info(call)` | Fatos sobre o dispositivo ou o navegador na página de trace, como `{ device: 'iPhone 16' }` |
 
-Ações de ponteiro, o teclado, o estado salvo, os artefatos e as fixtures
-contribuídas também são capabilities opcionais. `actions`, `location`, `pointer`
-e `keyboard` exigem `observe`. O agente recebe só as ferramentas que os tipos
-declarados por você liberam;
-[Capabilities em `e2e/engine`](/reference/engine#capabilities) lista cada
-membro e qual tipo libera qual ferramenta.
+`validate(app, options)` fica na engine, não no handle: uma verificação do
+`app` do alvo no carregamento da configuração. Lance `INVALID_CONFIG` para um
+campo de que a plataforma precisa ou que ela não consegue controlar.
+
+Ações de ponteiro, `keyboard`, `screens`, `storage`, `artifacts` e `extend`
+também são membros opcionais do handle. `perform`, `locate`, `performAt`,
+`keyboard` e `screens` exigem `observe`. O agente recebe só as ferramentas que
+os tipos declarados por você liberam;
+[`EngineSessionHandle` em `e2e/engine`](/reference/engine#enginesessionhandle)
+lista cada membro e qual tipo libera qual ferramenta.
 
 As ações do agente e as dos localizadores chegam a `perform` como uma
 `LocatorAction`. Quando um nó não consegue fazer uma ação declarada, lance
 `UNSUPPORTED_CAPABILITY`.
 
-`session.open` recebe uma URL que o runner já resolveu. Depois de `restart` ou
-`reset`, o runner abre de novo o endereço configurado por meio de `open`. Se a
-sua engine não tiver `open`, inicie o app de novo nesses hooks.
+`navigate` recebe `{ url }` como o teste ou o agente escreveu; a engine
+resolve caminhos relativos em relação a `app.base` (ou à própria base de
+links) e aplica as regras de esquema de URL da plataforma. Depois de `restart`
+ou `reset`, o runner abre de novo o endereço configurado por meio de
+`navigate`. Se a sua engine não tiver `navigate`, inicie o app de novo nesses
+hooks.
 
 ## Ciclo de vida
 
+Uma engine tem três estágios: `prepare` uma vez por execução, `start` uma vez
+por worker e `open` uma vez por handle isolado. `start` e `open` retornam algo
+com um `dispose`. `prepare` é opcional, e o resultado dele pode conter
+`workers` e um `dispose`, cada um deles opcional.
+
 | Hook | Quando | Use para |
 | --- | --- | --- |
-| `prepare` | Uma vez por alvo, no processo do runner, em uma execução com testes a rodar | Instalar runtimes. O `env` que ele retorna chega a todo worker |
-| `init` | Uma vez por worker, antes da primeira tentativa do worker | Fazer o boot dos dispositivos. Ele também precisa funcionar em uma engine que foi descartada |
-| `startAttempt` | Antes de cada tentativa | Criar a UI do teste |
-| `settleAttempt` | Depois do corpo, e de novo depois da desmontagem | Lançar o erro de um callback do teste que nenhum passo aguardou, como um handler de diálogo |
-| `endAttempt` | Depois de cada tentativa, também depois de um início que falhou | Limpar a UI do teste. Torne o hook idempotente |
-| `dispose` | No encerramento do worker, se `init` foi chamado, mesmo que a chamada tenha falhado | Liberar os recursos do worker |
-| `finish` | Uma vez por alvo, depois que o último worker se encerra, sempre que `prepare` rodou | Liberar o que `prepare` adquiriu |
+| `prepare(options)` | Uma vez por alvo, no processo do runner, em uma execução com testes a rodar | Instalar runtimes, montar um pool de dispositivos, reservar recursos na nuvem. Retornar uma entrada `WorkerData` por worker, no máximo `maxWorkers` |
+| `start(options)` | Uma vez por processo de worker, por host de `launch()` e por sessão MCP | Fazer o boot do dispositivo ou do processo do navegador. Retornar `{ open, dispose }` |
+| `worker.open(options)` | Uma vez por tentativa, e de novo a cada `context.create()` | Criar um handle isolado com o próprio armazenamento, um contexto de navegador ou uma instância do app, e as operações sobre ele |
+| `handle.flush(call)` | Antes de o runner capturar as evidências da falha e fixar o veredito | Aguardar handlers em segundo plano ainda em andamento, como um callback de diálogo |
+| `handle.dispose(options)` | Quando o contexto do handle termina | Fechar o que `open` criou. Torne o hook idempotente |
+| `worker.dispose(options)` | Quando o worker ou o host termina | Fechar o que `start` iniciou. Enquanto `reuseSignal` não for abortado, mantenha a reserva para o worker substituto |
+| `dispose(options)` no resultado de `prepare` | Depois que o último worker termina, em todo caminho de saída | Liberar o que `prepare` adquiriu |
 
-Use `info.env` para os processos que você inicia e `info.log` para informar o
-progresso. [Ciclo de vida em `e2e/engine`](/reference/engine#lifecycle) traz
-os argumentos e os orçamentos de cada hook.
+O `start` de cada worker recebe só a própria entrada `WorkerData` como
+`worker`, e um worker substituto recebe a mesma entrada. As entradas passam
+para os processos dos workers, então mantenha-as em JSON. Um `prepare` que
+falha no meio do caminho libera o que já reservou antes de lançar o erro. Um
+hook `beforeAll` não abre nenhum handle.
+
+A engine se comunica de volta por um único callback, `onEvent(event)`, nunca
+lançando erros fora de uma chamada:
+
+| Evento | Entregue a | Conteúdo |
+| --- | --- | --- |
+| `{ type: 'notice', message }` | `doctor`, `prepare`, `start`, `open` | Uma linha de progresso para o reporter. Mantenha segredos fora dela |
+| `console`, `pageError`, `network`, `system`, `navigation`, `download` e `snapshot` quando `open` definiu `traced` | `open` | O que o app fez por conta própria |
+| `{ type: 'error', error }` | `open` | Uma falha que nenhum passo aguardou, como um handler de rota que lança um erro ou um diálogo nativo não tratado. A tentativa falha com o primeiro desses eventos |
+
+[Ciclo de vida em `e2e/engine`](/reference/engine#lifecycle) traz as opções e
+os orçamentos de cada hook.
 
 ## Nós e refs
 
@@ -186,27 +230,27 @@ vai para o modelo e para o relatório, e ancora as entradas do cache de replay.
 ## Teclado
 
 Implemente `keyboard` para digitar em um controle depois que o agente coloca o
-foco nele. `keyboard.type` precisa passar pelo caminho de teclado da
-plataforma, para que o app receba os eventos de tecla que a digitação de uma
-pessoa gera: `keydown`, `keypress`, `input` e `keyup` por caractere em um
-navegador, o teclado do dispositivo em um dispositivo. Definir o valor sem
-pressionar teclas não cumpre o contrato.
+foco nele. `keyboard.type({ text, replace }, call)` precisa passar pelo
+caminho de teclado da plataforma, para que o app receba os eventos de tecla
+que a digitação de uma pessoa gera: `keydown`, `keypress`, `input` e `keyup`
+por caractere em um navegador, o teclado do dispositivo em um dispositivo.
+Definir o valor sem pressionar teclas não cumpre o contrato.
 
 - Lance `NOT_ACTIONABLE` quando nenhum controle editável estiver com o foco.
 - Deixe `dismiss` de fora em plataformas sem teclado virtual.
 - `locator.pressSequentially` usa o mesmo hook depois de uma ação `focus`.
 
-Em `press`, leia teclas como `Enter` ou `ControlOrMeta+a` com o `parseKey`
-exportado. O runner rejeita grafias inválidas com `INVALID_ARGUMENT`. Mapeie as
-teclas válidas para a sua plataforma e lance `UNSUPPORTED_CAPABILITY` para as
-teclas que a plataforma não consegue enviar. Veja a
-[gramática de teclas](/reference/engine#keys).
+Em `press`, leia a opção `key`, como `Enter` ou `ControlOrMeta+a`, com o
+`parseKey` exportado. O runner rejeita grafias inválidas com
+`INVALID_ARGUMENT`. Mapeie as teclas válidas para a sua plataforma e lance
+`UNSUPPORTED_CAPABILITY` para as teclas que a plataforma não consegue enviar.
+Veja a [gramática de teclas](/reference/engine#keys).
 
 ## Superfícies apenas visuais
 
 Para uma UI sem árvore semântica, retorne um `root` sem filhos, junto com
 `pixels`, a partir de `observe`. Implemente `performAt` e declare os tipos
-dele em `pointerActions`.
+dele em `pointerActions: { kinds }`.
 
 O agente age por ferramentas como `tap_at`, e o runner passa o ponto para
 `performAt` quando nenhum nó listado está nele. Ações por coordenadas só são
@@ -223,28 +267,22 @@ forma segura ou lance `UNSUPPORTED_CAPABILITY`. As capturas de tela depois
 dele continuam indo para o modelo, com os
 [campos seguros mascarados](/reference/security#screenshots-after-a-secret-fill).
 
-Uma opção da engine também pode receber um segredo, como uma senha que a
-engine envia ao app:
+Quando o `app` do alvo declara `basicAuth`, `open` recebe o valor como
+`basicAuth: { username, password }`, já resolvido. O runner já registrou a
+senha e as formas em base64 de `username:password` para ocultação, então
+envie esses valores ao app como estão. O contrato não dá à engine nenhuma
+outra forma de resolver uma referência de `secrets.get()`: recuse uma
+referência em uma opção da engine com `isSecret` e `INVALID_CONFIG`.
 
-1. Aceite `string | Secret`. Diferencie os dois com `isSecret` de
-   `@e2e-dev/core/engine`.
-2. Liste cada referência em `secrets` da engine. O carregamento da
-   configuração rejeita um nome que nenhum segredo tem.
-3. Leia o valor em `startAttempt` com `context.resolveSecret(secret)`.
+## O armazenamento é uma credencial
 
-O runner oculta o valor a partir do momento em que ele é resolvido. Quando o
-app vê o valor em outra forma, como um cabeçalho codificado, retorne essa
-forma por meio de `resolveSecret(secret, { derived })` para ocultá-la sob o
-mesmo nome. Isso protege apenas texto: uma sessão cuja engine resolveu um
-segredo mantém as capturas de tela.
-
-## O estado é uma credencial
-
-Um snapshot de `state` pode conter cookies e tokens. O runner o criptografa
-por execução, o vincula à execução, ao alvo, à engine e ao app, e o apaga
-depois da execução. Não persista snapshots, não os guarde em cache, não os
-registre em log nem os coloque em erros. `restore` precisa substituir todo o
-estado persistido do app, não se mesclar a ele.
+`storage.get` retorna `{ data, expiresAt? }`, o estado persistido do handle
+como um `Blob`: cookies, tokens, um contêiner do app. O runner criptografa
+esse estado por execução, o vincula à engine, à versão da engine, à
+plataforma e ao app, e o apaga depois da execução. Não persista esse estado,
+não o guarde em cache, não o registre em log nem o coloque em erros.
+`storage.set` precisa substituir todo o estado persistido do app, não se
+mesclar a ele.
 
 ## Erros
 
@@ -252,71 +290,87 @@ Lance [`EngineError`](/reference/engine#engineerror) com um dos códigos dele.
 
 - Só `NODE_STALE` e `FRAME_NOT_FOUND` podem permitir nova tentativa.
 - Use `ACTION_MAY_HAVE_COMMITTED` quando uma ação pode já ter tido efeito,
-  para que o runner não a repita.
+  para que o runner não a repita. Quando `call.signal` for abortado, verifique
+  `isTimeoutReason(call.signal.reason)` para distinguir um tempo limite de um
+  cancelamento.
 - `INVALID_STATE` vira `APP_NOT_OPEN`, e `UNSUPPORTED_CAPABILITY` é um erro de
   configuração.
 - Erros desconhecidos viram falhas de infraestrutura.
 
-## Fixtures contribuídas
+## Estenda a API de teste
 
-Uma engine pode fornecer fixtures como `browser` ou `device`. Para um teste,
-elas são [fixtures embutidas](/reference/test#fixtures). Envolva os métodos
-delas com `context.fixture` para registrar cada chamada como um passo
-`<fixture>.<method>`, com artefatos e falhas próprios. As fixtures rodam no
-processo do runner, ao lado do teste.
+O `extend(step, screen)` do handle adiciona membros ao `context` do teste e a
+cada `screen`, e ferramentas para o agente, como `context.setNetwork()` ou
+`screen.url()`. Os membros rodam no processo do teste, ao lado do teste.
+Construa cada método com `step`, que registra a chamada como um passo com
+orçamento próprio e passa a `run` o `EngineCall` como primeiro argumento.
 
 ```ts
-fixtures: {
-  device: (context) => context.fixture('device', {
-    async setNetwork(state: 'online' | 'offline') { await client.network(state); },
-    async home() { await client.home(); },
-  }, {
-    setNetwork: { kind: 'resource', label: (state) => state },
-    home: { kind: 'resource' },
-  }),
+extend(step) {
+  return {
+    context: {
+      setNetwork: step({ name: 'context.setNetwork', label: (state: 'online' | 'offline') => state }, (call, state) => session.network(state, call.signal)),
+      home: step({ name: 'context.home' }, (call) => session.home(call.signal)),
+    },
+    metadata: { deviceName: session.deviceName },
+  };
 },
 ```
 
+Os membros de `context` ficam no `context` do teste ao lado dos membros do
+core, então um teste chama `context.home()`. `metadata` é um valor simples que
+os testes leem como `context.metadata`, como o nome do dispositivo. Os testes
+restringem o tipo por `context.platform` para alcançar os membros de uma
+engine quando um projeto tem várias.
+
+Os membros são tipados a partir do tipo de retorno do `extend` do handle. Um
+teste escrito com base na configuração do projeto recebe esses membros sem
+nenhum tipo próprio:
+
 ```ts title="tests/fixtures.ts"
 import { test as base } from 'e2e';
-import type { Device } from 'e2e-engine-hyperdrive';
+import config from '../e2e.config.ts';
 
-export const test = base.extend<{ device: Device }>();
+export const test = base.extend<{}, {}, typeof config>();
 ```
 
-O contexto da fixture também oferece verificações da política de URL, tempos
-limite, orçamentos, artefatos e factories de localizadores e de asserções, como
-`expectable(target, factory)` para `expect(fixture)`. Veja
-[Fixtures contribuídas em `e2e/engine`](/reference/engine#extensions).
+`@e2e-dev/core/engine` exporta três funções auxiliares para esses membros:
+
+| Função auxiliar | Use para |
+| --- | --- |
+| `expectable(target, matchers)` | Fazer `expect(member)` retornar matchers que você constrói com `step({ kind: 'assertion' })` |
+| `customLocator(screen, expression)` | Retornar um `Locator` para a sua própria consulta, uma expressão `{ kind: 'custom', type, value }` que chega a `locate` sem alterações |
+| `scopeScreen(screen, wrap)` | Retornar uma `Screen` em que toda consulta roda dentro de algo, como uma WebView, envolvendo a consulta em uma expressão personalizada |
+
+Um membro não pode encobrir um membro do core, e `agentTools` é um objeto de
+valores `defineTool` indexado pelo nome que o modelo chama. Veja
+[`extend` em `e2e/engine`](/reference/engine#extensions).
 
 ## Abas, janelas e um segundo usuário
 
-Disponível a partir do `e2e` 0.27.0.
-
-Uma engine com abas ou janelas declara `screens`, com `list`, `activate`,
+Uma engine com abas ou janelas declara `screens`, com `list`, `focus`,
 `close` e, opcionalmente, `open`. Um teste então alcança cada uma delas por
 [`context.screens()`](/reference/context), e a `screen` do teste continua na
-primeira. Cada chamada nomeia a tela dela em `OperationContext.screen`: um id
-que o seu `list` retornou, ou `FIRST_SCREEN`. Nunca dê a uma tela o id `first`,
-que é o que `FIRST_SCREEN` é. Leia ou aja nessa tela sem torná-la ativa. Sem
-`screen`, a chamada vai para a tela ativa, como fazem as chamadas do agente.
+primeira. O agente recebe `switch_tab` e `close_tab`.
 
-Mais dois membros opcionais se apoiam nisso:
+Cada chamada nomeia a tela dela em `call.screenId`: um id que o seu `list`
+retornou, ou `FIRST_SCREEN`. Nunca dê a uma tela o id `first`, que é o valor de
+`FIRST_SCREEN`. Leia ou aja nessa tela sem colocar o foco nela. Sem
+`screenId`, a chamada vai para a tela com foco, como fazem as chamadas do
+agente.
 
-- `members: { context?, screen? }` adiciona métodos ao `context` e a cada
-  tela, como `url()` em uma aba do navegador, em vez de uma nova fixture.
-- `sibling()` retorna um handle novo com as mesmas opções, o que permite que
-  `context.create()` abra um segundo usuário isolado.
-
-Os três são aditivos, e `spiVersion` continua `1`. Veja
-[Telas em `e2e/engine`](/reference/engine#screens).
+`context.create()` chama `worker.open()` de novo no mesmo worker, então cada
+handle precisa ficar isolado dos outros que o worker tem abertos. Lance
+`UNSUPPORTED_CAPABILITY` em `open` quando não houver espaço para mais um.
+Veja [Telas em `e2e/engine`](/reference/engine#screens).
 
 ## Publique um pacote de ferramentas
 
 Para operações da plataforma que faltam no conjunto de ações, publique
 [ferramentas do projeto](/tools) construídas com `defineTool`, com `platforms`
 definido para que cada uma apareça só nos alvos compatíveis, como
-`@e2e-dev/mobile/tools` faz.
+`@e2e-dev/mobile/tools` faz. Ferramentas que precisam do handle vão no
+`extend`, em `agentTools`.
 
 ## Abra pelo nome
 

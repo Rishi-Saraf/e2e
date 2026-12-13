@@ -580,9 +580,10 @@ reporter `json` não as inclui.
   tem `run.shard`. O `run.merge` dele contém `shardDurationMs`, a soma das
   durações dos shards de origem, e `shards`, em ordem crescente de índice.
   Cada entrada traz `index`, `id`, `status`, `exitCode` e `configDigest` de
-  um shard de origem, mais `ci`, `changes` e `filters` quando esse shard os
-  tinha. O `run.ci` do próprio relatório mesclado é a execução de CI do job
-  que rodou `e2e merge-reports`, ausente quando esse job rodou fora da CI.
+  um shard de origem, mais `ci`, `changes`, `filters` e
+  [`systemLoad`](#system-load) quando esse shard os tinha. O `run.ci` do
+  próprio relatório mesclado é a execução de CI do job que rodou
+  `e2e merge-reports`, ausente quando esse job rodou fora da CI.
 - As tentativas trazem o índice `shard` de origem. Os resultados de teste
   trazem `shard` quando um único shard é dono deles. Para testes de preparação
   compartilhados, leia o índice em cada tentativa. Uma reexecução com
@@ -661,7 +662,7 @@ type RunEventFact =
   | { type: 'run-error'; error: SerializedError }
   | { type: 'run-interrupted'; mode: 'graceful' | 'forced' }
   | { type: 'run-stopped'; failures; limit }
-  | { type: 'run-finished'; status; exitCode; durationMs?; reportPath?; aiTracePath?; traces? };
+  | { type: 'run-finished'; status; exitCode; durationMs?; reportPath?; aiTracePath?; traces?; systemLoad? };
 ```
 
 - `run-started` vem primeiro. Depois de `run-finished`, só dois eventos podem
@@ -724,7 +725,8 @@ type RunEventFact =
   todos os workers em andamento ficaram retidos.
   `heldSince` é o início do intervalo atual em milissegundos Unix, ou `null`
   quando nenhum intervalo desses está aberto.
-- `durationMs` em `run-finished` corresponde ao `run.durationMs` do relatório.
+- `durationMs` e [`systemLoad`](#system-load) em `run-finished` correspondem
+  ao `run.durationMs` e ao `run.systemLoad` do relatório.
 - `test-finished` traz o registro completo do resultado, incluindo os
   artefatos de todas as tentativas.
 - `explore` aparece só em uma execução de `e2e explore`: `started`, `planning`,
@@ -989,6 +991,39 @@ jq '.run.serialGroups[] | (.attempts | map(select(.cutRetry != true)) | last).me
   como `run.report`.
 - [O que uma execução captura](/reference/config#what-a-run-captures) lista
   os arquivos que `artifacts` nomeia.
+
+### Carga do sistema
+
+Disponível a partir do `e2e` 0.27.0.
+
+Enquanto os testes rodam, o e2e mede por amostragem o quanto a máquina está
+carregada. `run.systemLoad` guarda o resultado, ausente quando nenhuma amostra
+foi coletada. Quando a carga foi alta o bastante para arriscar tempos limite
+esgotados e testes instáveis, `warning` avisa, e o resumo no terminal, o
+relatório em markdown e o relatório HTML mostram o mesmo aviso.
+Reduza [`workers`](/reference/config#workers), divida a execução em
+[shards](/ci#sharding) ou use uma máquina maior.
+
+```bash
+jq '.run.systemLoad' .e2e/report.json
+```
+
+| Campo | Guarda |
+| --- | --- |
+| `workers` | O pico de workers que rodaram ao mesmo tempo |
+| `cpus` | As CPUs disponíveis para a execução |
+| `samples` | As amostras coletadas enquanto os testes rodavam |
+| `saturatedPercent` | A porcentagem de amostras em que a máquina estava saturada, de 0 a 100 |
+| `peakCpuPercent` | O maior uso de CPU, de 0 a 100 |
+| `peakEventLoopDelayMs` | O maior atraso p99 do event loop por amostra, em milissegundos |
+| `peakMemoryPercent` | O maior uso de memória, de 0 a 100, quando conhecido |
+| `peakCgroupThrottledPercent` | A maior fração de períodos da cota de CPU limitados (throttled), de 0 a 100, em contêineres com uma cota de CPU |
+| `warning` | Por que a carga arriscava falhas, com até 1024 caracteres. Ausente quando não arriscava. |
+
+Um [relatório mesclado](#merged-shard-reports) mantém o `systemLoad` de cada
+shard na entrada dele em `run.merge.shards`. Incorporar uma reexecução com
+`--last-failed` mantém o `systemLoad` de uma execução anterior quando essa
+execução avisou e a reexecução não.
 
 ## O que `--reporter` faz com objetos reporter
 

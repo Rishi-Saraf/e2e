@@ -65,7 +65,7 @@ No relatório JSON, `step.cache.write` registra o que aconteceu com a entrada:
 | `unconfirmed` | Não salva porque nenhuma verificação passou depois do passo. |
 | `evicted` | Apagada porque o replay falhou, precisou de reparo ou não foi confirmado antes de uma falha. |
 | `no-change` | Não salva porque nenhum controle visível nem a rota mudaram (incluindo passos que só mexem em um [iframe de origem cruzada](/reference/web#framelocator)). Um passo assim roda ao vivo em toda execução. |
-| `not-written` | Não salva porque o armazenamento do cache rejeitou a entrada (por exemplo, por passar do limite de tamanho). |
+| `not-written` | Não salva porque o armazenamento do cache rejeitou a entrada ou não conseguiu escrevê-la (por exemplo, por passar do limite de tamanho). |
 
 Se um teste falha no meio do caminho, o e2e ainda salva os passos anteriores
 que já estavam confirmados e remove o replay quebrado. Para preservar os
@@ -115,7 +115,9 @@ await expect(screen.getByRole('heading', { name })).toBeVisible();
 Use `unique()` para dados que o fluxo insere ou exibe, e parâmetros comuns
 para valores que mudam o ramo do fluxo (como o nome de um plano). Não
 reutilize um valor `unique()` dentro do valor de outro parâmetro, senão o e2e
-pula a gravação desse passo.
+pula a gravação desse passo. Para saber como `unique()` corresponde na saída
+de uma ferramenta do projeto somente leitura, veja
+[Execuções em cache](/tools#cached-runs).
 
 Para URLs de preview que mudam a cada deploy, defina
 [`app.identity`](/reference/config#the-app-under-test) para que as gravações
@@ -250,36 +252,45 @@ digitou uma string com mais de 4.096 caracteres (ou um segredo registrado
 diretamente) ou interagiu com um controle sem uma descrição utilizável.
 
 Algumas ações não podem ser reproduzidas com segurança e são marcadas como
-`gap`, então o agente ao vivo cuida delas no lugar do replay:
+`gap`. A gravação termina na primeira lacuna. O e2e não armazena nada depois
+dela, e ali o replay passa o passo para o agente ao vivo. Uma lacuna é:
 
-- chamar uma [ferramenta do projeto](/tools) que altera estado ou uma
-  ferramenta que lê [`services`](/tools#use-a-service-from-a-tool),
+- uma [ferramenta do projeto](/tools) que altera o estado, uma ferramenta do
+  projeto somente leitura cuja chamada não pode ser reproduzida
+  ([Execuções em cache](/tools#cached-runs), disponível a partir do `e2e`
+  0.27.0) ou, a partir do `e2e` 0.27.0, uma ferramenta que um
+  [executor personalizado](/executors#replay-cache) traz por conta própria,
 - digitar um valor que o agente leu da tela (como um código de uso único ou
   token recém-gerado), deduziu a partir da data atual ou leu de uma captura de
-  tela,
-- digitar um valor que uma [ferramenta](/tools) retornou, ou com o qual falhou,
-  naquele passo, a partir do `e2e` 0.27.0.
-  Depois que as ferramentas de um passo retornam mais de 1.024 valores
-  distintos, uma única string com mais de 16.384 caracteres ou um resultado
-  que não pode ser serializado como JSON, todo valor digitado que a instrução
-  e `params` não trazem literalmente é uma lacuna.
+  tela.
 
-Valores passados na instrução ou em `params` são reproduzidos normalmente.
-Valores que o próprio agente compôs também, a menos que os resultados das
-ferramentas do passo tenham sido grandes demais para guardar inteiros. Em um
-campo de código de uso
+Com `--strict-cache`, qualquer uma dessas lacunas falha com `REPLAY_MISSING`.
+
+Gravações feitas antes do `e2e` 0.27.0 pulam as ferramentas somente leitura e
+reproduzem qualquer texto digitado a partir delas sem chamar a ferramenta. Para
+gravar um passo de novo, apague o arquivo dele no
+[diretório do cache](/reference/config#cache), remova a entrada dele em um
+`cache.store` personalizado ou rode `e2e cache clear`. Uma versão mais antiga
+do `e2e` trata uma gravação que inclui uma chamada de ferramenta como uma
+entrada inválida (`REPLAY_STALE` com `--strict-cache`).
+
+Valores passados na instrução ou em `params` são reproduzidos normalmente, e
+valores que o próprio agente compôs também. Em um campo de código de uso
 único, ou no campo em foco em um passo que mostrou um campo assim, só é
 reproduzido um valor inteiro de dois ou mais caracteres que aparece
-literalmente na instrução ou em `params`; códigos digitados em caixas
+literalmente na instrução ou em `params`. Códigos digitados em caixas
 de dígitos separadas são uma lacuna a partir do primeiro caractere.
 
 ## O que uma gravação contém
 
 Cada entrada é um arquivo JSON em `.e2e/cache/` com as ações gravadas, as
 descrições dos controles-alvo, o texto digitado, um resumo curto e as
-verificações do estado final esperado. As gravações nunca armazenam prompts,
-transcrições, capturas de tela, árvores DOM nem valores de segredos (o
-preenchimento de um segredo armazena só o nome do segredo).
+verificações do estado final esperado. Para uma chamada a uma
+[ferramenta do projeto](/tools#cached-runs) somente leitura, ela armazena o
+nome da ferramenta, a entrada dela e um hash da saída (não a própria saída).
+As gravações nunca armazenam prompts, transcrições, capturas de tela, árvores
+DOM nem valores de segredos (o preenchimento de um segredo armazena só o nome
+do segredo).
 
 <Warning>
 Valores digitados que não são segredos são armazenados exatamente como foram
@@ -339,8 +350,8 @@ commitadas sem modificá-las.
 
 Execuções locais mantêm o seu diff do git limpo: o e2e só reescreve um arquivo
 do cache quando um passo é gravado pela primeira vez, se autocorrige depois de
-uma mudança na UI ou é removido, ou quando uma atualização do `e2e` muda o
-formato da chave do cache.
+uma mudança na UI ou na saída de uma ferramenta, ou é removido, ou quando uma
+atualização do `e2e` muda o formato da chave do cache.
 
 ## Falhe quando uma gravação estiver desatualizada
 
@@ -370,6 +381,7 @@ CI=1 bunx e2e run --strict-cache
 | Deixou de corresponder ao app, ou a chave do cache dela mudou | Falha com `REPLAY_STALE`. |
 | Não existe, ou o armazenamento não pode ser lido | Falha com `REPLAY_MISSING`. |
 | Tem um `gap` ou é `truncated` ([Limites e lacunas](#limits-and-gaps)) | Falha com `REPLAY_MISSING`. |
+| É interrompida em uma [ferramenta do projeto](/tools#cached-runs) somente leitura que lançou um erro, cuja saída mudou ou que retornou uma saída que não pode ir para o cache | Falha com `REPLAY_MISSING`. |
 
 As duas falhas saem com código 2 sem nova tentativa, e o modo estrito nunca
 escreve nem apaga arquivos do cache. Só o armazenamento em arquivos embutido
@@ -389,6 +401,12 @@ Um passo com uma gravação `gap` ou `truncated` não consegue rodar no modo
 estrito, não importa quantas vezes você o grave. Passe o valor que ele digita
 por `params`, divida o passo em objetivos menores ou controle essa parte com
 chamadas a `screen`.
+
+Quando um passo é interrompido em uma ferramenta somente leitura, o erro nomeia
+a ferramenta e o motivo (saída mudou, lançou um erro ou saída que não pode ir
+para o cache) sem imprimir a saída nem a mensagem de erro. Faça a ferramenta
+retornar os mesmos dados em toda execução, grave o passo de novo se a mudança
+for permanente ou deixe o teste fora da execução estrita.
 
 <Note>
 `agent.assert`, `agent.waitFor` e `agent.extract` nunca são gravados, então

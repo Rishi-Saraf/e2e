@@ -71,7 +71,7 @@ lá.
 | TesterArmy | e2e |
 | --- | --- |
 | `url` do projeto web | `app: { url }` em um alvo `web()` |
-| projeto mobile e seus builds enviados | um alvo `mobile({ platform })` com `app: { bundleId, appPath }`. Você faz o build do app, e `device.installApp()` o instala, veja [Mobile](/mobile) |
+| projeto mobile e seus builds enviados | um alvo `mobile({ platform })` com `app: { bundleId, appPath }`. Você faz o build do app, e `context.installApp()` o instala, veja [Mobile](/mobile) |
 | ambientes estáticos (Staging, QA) | um alvo por ambiente, cada um com o próprio `app.url`. `--target staging` roda um deles |
 | ambiente de preview de PR | um job de CI que define `app.url` como a URL do preview, veja [Previews protegidos](/web#protected-previews) |
 | credencial `login` | uma entrada em `credentials`. O TesterArmy nunca retorna a senha nem o segredo TOTP, então leia o valor de uma variável de ambiente, veja [Autenticação](/authentication#credentials) |
@@ -149,7 +149,7 @@ sozinho, então cada teste começa com `app.open()`.
 | passo `login` | um `test.setup` que faz login e chama `session.save()`, e `{ session }` em cada teste, veja [Autenticação](/authentication) |
 | passo `files`, `@receipt.jpg` em um passo, na web | o caminho do arquivo no repositório, no objetivo: `agent.act('attach tests/fixtures/receipt.jpg')`, ou `locator.setInputFiles()` |
 | passo `screenshot` | `app.screenshot('label')` |
-| passo `javascript` | `browser.evaluate()`. Ele só falha quando o código lança um erro, então verifique um retorno `{ success: false }` com `expect` |
+| passo `javascript` | `context.evaluate()`. Ele só falha quando o código lança um erro, então verifique um retorno `{ success: false }` com `expect` |
 | passo com `disabled: true` | deixe-o de fora |
 | teste desativado | `test.skip` |
 | grupo | `describe` com `tags`, rodado com `npx e2e run --tag <tag>` |
@@ -174,7 +174,7 @@ TesterArmy.
 | TesterArmy | Use hoje |
 | --- | --- |
 | credencial `inbox`, `login` com `temporaryEmail` | Chame sua própria caixa de entrada de teste a partir de uma [fixture](/fixtures) |
-| passo `files` no mobile (biblioteca de fotos) | Em um simulador iOS, `xcrun simctl addmedia` antes de `app.open()`, depois escolha a foto no seletor de fotos do sistema; o Android não foi verificado. Veja “Fotos para um teste com o seletor de fotos” em [A fixture device](/mobile#control-the-device) |
+| passo `files` no mobile (biblioteca de fotos) | Em um simulador iOS, `xcrun simctl addmedia` antes de `app.open()`, depois escolha a foto no seletor de fotos do sistema; o Android não foi verificado. Veja “Fotos para um teste com o seletor de fotos” em [Controle o dispositivo](/mobile#control-the-device) |
 | `accessibilityAuditEnabled` | - |
 
 ### Ainda não

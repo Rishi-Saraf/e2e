@@ -55,20 +55,17 @@ export default {
  ✓ target "web" command at http://localhost:3000/ ready 1.20s
 ```
 
-Команда запускається напряму без оболонки (`executable` шукається в `PATH`, а
-`args` передаються як є). Дочірній процес отримує лише `PATH`, `HOME`, змінні
-тимчасової директорії, `inheritEnv` та `env`.
-
 | Параметр | Призначення |
 | --- | --- |
-| `reuseExisting: true` | Використовувати вже запущений сервер (наприклад, піднятий у [сесії MCP](/reference/mcp#running-tests-beside-a-session)). Ігнорується в CI, де наявний сервер завершує запуск помилкою. |
-| `log` | Зберігати stdout і stderr застосунку у файл відносно кореня проєкту. Якщо сервер не стартує або аварійно завершується під час виконання тестів, e2e виводить відповідні рядки з цього логу (значення `env` та `inheritEnv` від 4 символів у цьому фрагменті маскуються). Сам файл логу не маскується. |
-| `env` | Змінні середовища для застосунку або функція, яка повертає їх із [сервісів](/services) конфігу. |
-| `inheritEnv` | Змінні хоста, які передаються, якщо вони задані, за іменем або префіксом: `['DATABASE_URL', 'STRIPE_*']`. Значення з `env` мають вищий пріоритет. |
-| `startupTimeout` | Скільки чекати на відповідь застосунку. За замовчуванням 60 секунд. |
-| `readyUrl` | Задається поруч із `command` (а не всередині нього), щоб опитувати ендпоїнт готовності замість `app.url`. |
+| `reuseExisting: true` | Використовувати вже запущений сервер на фіксованому порту, наприклад піднятий у [сесії MCP](/reference/mcp#running-tests-beside-a-session). У CI e2e ігнорує цю опцію і завершує запуск помилкою, якщо URL готовності вже відповідає. Для кількох копій проєкту [доручіть вибір порту ранеру](#let-the-runner-pick-the-port). |
+| `log` | Зберігати stdout і stderr у файл відносно кореня проєкту. Якщо спливає тайм-аут запуску або процес завершується несподівано, e2e показує останні рядки виводу, маскуючи їх лише частково. Сам файл логу зберігається без маскування. |
+| `env` | Передавати змінні середовища застосунку або повертати їх із функції, яка бере значення з ваших [сервісів](/services). |
+| `inheritEnv` | e2e не передає все середовище хоста. Копіювати наявні в ньому змінні за назвою або префіксом: `['DATABASE_URL', 'STRIPE_*']`. Значення з `env` мають вищий пріоритет. |
+| `startupTimeout` | Збільшити час очікування відповіді від повільного застосунку. |
+| `app.readyUrl` | Задати поруч із `command`, щоб опитувати health-ендпоїнт замість `app.url`. |
 
-Усі параметри та правила скорочення логів описано в
+Правила виконання команд, стандартне середовище й тайм-аути, а також вміст
+фрагментів логу та правила їх маскування описано в
 [довідці з command](/reference/config#command).
 
 <Note>
@@ -128,7 +125,7 @@ app: {
 Якщо задати `headers`, браузер вимикає свій HTTP-кеш і блокує service workers.
 </Note>
 
-Для HTTP Basic-автентифікації використовуйте `basicAuth`. Браузер відповідає на
+Для HTTP Basic-автентифікації задайте `app.basicAuth`. Браузер відповідає на
 статус `401` від `app.url` і будь-якого origin із `credentialOrigins` (у WebKit
 від будь-якого origin, якщо один із них використовує стандартний порт або має
 IPv6-хост). Оголосіть пароль у `secrets` і передайте `secrets.get(name)`, щоб
@@ -142,23 +139,24 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [
     {
-      engine: web({
+      engine: web(),
+      app: {
+        url: 'https://staging.example.com',
         basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
-      }),
-      app: { url: 'https://staging.example.com' },
+      },
     },
   ],
   secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
 } satisfies E2EConfig;
 ```
 
-Звичайний рядок як пароль теж працює, але маскуються лише паролі з
-`secrets.get()`.
+Звичайний рядок як пароль теж працює і маскується так само. До версій
+`e2e` 0.27.0 та `@e2e-dev/web` 0.18.0 параметр `basicAuth` був опцією `web()`.
 
 ## В'юпорти
 
 Задайте в'юпорт таргета, щоб запускати набір тестів у цьому розмірі, або
-викликайте `browser.setViewport()` під час тесту. Агент змінює розмір за
+викликайте `context.setViewport()` під час тесту. Агент змінює розмір за
 допомогою інструмента [`resize_viewport`](/reference/agent#action-tools).
 
 ### Один розмір на таргет
@@ -181,9 +179,10 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Усі тести запускаються на кожному таргеті, а результати фіксуються окремо за
-назвою таргета. Повторна спроба завжди починається з початкового розміру
-відповідного таргета.
+Кожен тест запускається на всіх таргетах, і для кожного фіксується окремий
+результат за його назвою. Обмежити список можна опцією тесту
+[`targets`](#scoping-a-test-to-one-size). Повторна спроба завжди починається з
+початкового розміру таргета.
 
 - Запустіть один розмір командою `npx e2e run --target phone`. Пари
   тест-таргет перелічує `npx e2e list`.
@@ -217,11 +216,11 @@ export default {
 
 Локальний запуск у режимі headed відкриває невелике вікно. Хмарний браузер
 використовує розмір вікна, який ви запросили в сервісу. Виклик
-`browser.setViewport` усе одно працює.
+`context.setViewport` усе одно працює.
 
 ### Зміна розміру під час тесту
 
-Метод `browser.setViewport` змінює розмір сторінки до кінця поточної спроби,
+Метод `context.setViewport` змінює розмір сторінки до кінця поточної спроби,
 зокрема після `app.restart()` та `app.clearState()`. Використовуйте його, коли
 тест перевіряє верстку до і після зміни розміру:
 
@@ -229,11 +228,11 @@ export default {
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the menu collapses on a narrow screen', async ({ app, screen, browser }) => {
+test('the menu collapses on a narrow screen', async ({ app, screen, context }) => {
   await app.open('/');
   await expect(screen.getByRole('navigation')).toBeVisible();
 
-  await browser.setViewport({ width: 390, height: 844 });
+  await context.setViewport({ width: 390, height: 844 });
   await expect(screen.getByRole('button', 'Menu')).toBeVisible();
   await expect(screen.getByRole('navigation')).toBeHidden();
 });
@@ -246,8 +245,8 @@ test('the menu collapses on a narrow screen', async ({ app, screen, browser }) =
 
 Агент отримує поточний розмір в'юпорту під час кожного спостереження, тому
 змінюйте розмір до виклику `agent.act`. Знімки екрана охоплюють видимий
-в'юпорт, тоді як елементи за межами екрана можуть залишатися в дереві
-доступності (тапи автоматично прокручують їх у поле зору, а агент може
+в'юпорт, тоді як елементи за межами екрана можуть залишатися в
+accessibility-дереві (тапи автоматично прокручують їх у поле зору, а агент може
 прокручувати сторінку для запуску відкладеного завантаження).
 
 Стилізовані чекбокси й радіокнопки, у яких нативний input візуально прихований під
@@ -258,19 +257,16 @@ test('the menu collapses on a narrow screen', async ({ app, screen, browser }) =
 ### Обмеження тесту одним розміром
 
 Параметр `platforms` не може обрати конкретний в'юпорт, бо кожен браузерний
-таргет має платформу `web`. Щоб пропустити тест на певних розмірах, зчитайте
-ширину прямо в тесті:
+таргет має платформу `web`. Натомість перелічіть потрібні таргети в опції
+[`targets`](/reference/test#targets) для тесту або блоку `describe`. Вона
+доступна з `e2e` 0.27.0:
 
 ```ts
-test('the sidebar stays open', async ({ app, screen, browser }) => {
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
   await app.open('/');
-  test.skip((await browser.evaluate(() => window.innerWidth)) < 768, 'desktop layout only');
   await expect(screen.getByRole('complementary')).toBeVisible();
 });
 ```
-
-Щоб тримати групу тестів для конкретного розміру окремо, створіть для них
-власний конфіг і запускайте його з параметром `--config`.
 
 ### Обмеження
 
@@ -308,6 +304,39 @@ Chromium у режимі headless відхиляє дозволи, не нада
   [`permissions`](/reference/config#permissions).
 - Значення `permissions: 'all'` надає всі дозволи, які підтримує браузер
   таргета.
+
+## Робота з попапами або новими вкладками
+
+Доступно з `e2e` 0.27.0 та `@e2e-dev/web` 0.18.0: у попередніх версіях
+`screen` перемикався на нову вкладку.
+
+`screen` залишається першою вкладкою протягом усього тесту. Вкладка, яку
+відкриває застосунок, є окремим екраном: `context.waitForScreen()` виконує
+крок, що її відкриває, і повертає цей екран.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+Попап підтримує всі запити й дії `screen`, а також `title()`, `url()`,
+`goto()`, `evaluate()` і `close()`. Він працює у фоні, і вкладка не
+перемикається. Метод `context.screens()` повертає список відкритих вкладок, а
+`context.newScreen()` відкриває нову порожню вкладку.
+
+Агент і `browser` працюють з активною вкладкою, а нею досі є перша. Викличте
+`checkout.activate()` перед `agent.act`, який має виконуватися в попапі. Див.
+[довідку з `context`](/reference/context).
 
 ## Що далі
 

@@ -44,7 +44,7 @@ Sem o `init`, instale a skill com `npx skills add e2e-inc/e2e` e adicione
 essa linha você mesmo, ou imprima a skill com `npx e2e guide [topic]`. O
 pacote também inclui esta documentação offline, em `node_modules/e2e/docs/`.
 
-O Claude Code, o Codex e o Cursor também podem instalar as três skills do e2e
+O Claude Code, o Codex e o Cursor também podem instalar as quatro skills do e2e
 como um [plugin](/reference/cli#plugins-and-skill-registries), e o pnpm pode
 [criar o link da skill](/reference/cli#skills-linked-by-pnpm) em vez de manter
 uma cópia.
@@ -236,6 +236,25 @@ A skill `migrate-to-e2e` move uma suíte de Playwright, Cypress, Selenium,
 Appium, Detox, Maestro ou TesterArmy para o e2e, uma fatia por sessão,
 enquanto a suíte antiga continua rodando. Veja
 [Deixe um agente migrar a suíte](/migrate#let-an-agent-migrate-the-suite).
+
+## Use um app desktop
+
+A skill `desktop-computer-use` deixa um agente usar um app nativo no seu
+computador por você, como “abra a calculadora e calcule 12 × 34”. O agente
+abre o app pelo `e2e mcp` sem projeto nem configuração, lê os controles dele
+como texto a partir da árvore de acessibilidade e age sobre eles enquanto o
+seu ponteiro e o seu teclado ficam livres na maioria dos apps. Instale-a com
+o plugin ou com `npx skills add e2e-inc/e2e --skill desktop-computer-use`.
+Ela roda onde a [engine desktop](/desktop) roda, e a primeira sessão diz ao
+agente para instalar a engine uma vez em `~/.e2e/engines`.
+
+Ela serve para apps feitos de controles: botões, listas, formulários e telas
+de ajustes. O conteúdo que um app desenha sozinho, como a grade de células de
+uma planilha ou um canvas de design, não está na árvore de acessibilidade. No
+macOS, um app em segundo plano desativa comandos como Negrito e Salvar, então
+o agente traz o app para a frente para editar um documento: o seu ponteiro
+fica livre, mas o que você digita vai para esse app enquanto ele está na
+frente.
 
 ## Próximos passos
 

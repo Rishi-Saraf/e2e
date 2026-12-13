@@ -562,7 +562,7 @@ A [configuração](/reference/config) define o orçamento de cada membro:
 
 - `goto`, `reload`, `back` e `forward`: [`timeout`](/reference/config#timeout),
   o mesmo orçamento que `app.open()` usa.
-- `waitForURL`: [`assertionTimeout`](/reference/config#assertiontimeout).
+- `waitForURL`: [`expect.timeout`](/reference/config#expect-timeout).
 - Todos os outros membros: [`actionTimeout`](/reference/config#actiontimeout).
   `name`, `version`, `locator` e `frameLocator` não tocam em nenhuma página e
   não têm orçamento.
@@ -714,9 +714,13 @@ await expect(browser.locator('td.price', { within: row })).toHaveText('$12');
   todas as linhas, um único elemento, como no Playwright.
 - Um `//` inicial, `:scope` e `xpath=..` começam nesse elemento, como no
   Playwright.
-- `within` é qualquer localizador de `screen` ou `browser`, filtrado ou não.
-  Um localizador de `frameLocator` mantém o frame dele, então o resultado fica
-  dentro desse frame.
+- O localizador lê a tela que `within` lê. Um `within` de `screen`, ou de uma
+  tela que `context.screens()` ou `context.waitForScreen()` deu a você,
+  mantém essa tela enquanto outra aba está ativa. Um localizador de `browser`
+  lê a aba ativa.
+- `within` é qualquer localizador de uma tela deste teste ou de `browser`,
+  filtrado ou não. Um localizador de `frameLocator` mantém o frame dele, então
+  o resultado fica dentro desse frame.
 - Sob um `within` dentro de um shadow root fechado, um combinador `:scope`
   (`:scope > li`) no filho direto da raiz não corresponde a nada. Use `li` ou
   `xpath=./li` ali.
@@ -724,7 +728,7 @@ await expect(browser.locator('td.price', { within: row })).toHaveText('$12');
 | Lança | Quando |
 | --- | --- |
 | `INVALID_LOCATOR` | Um seletor vazio, ou uma captura `*` antes da última parte (`*css=article >> text=Hello`). |
-| `INVALID_LOCATOR` | `within` não é um localizador do e2e vindo do `screen` ou do `browser` deste teste, ou as opções têm outra chave. |
+| `INVALID_LOCATOR` | `within` não é um localizador do e2e vindo de uma tela deste teste ou de `browser`, vem de uma tela diferente daquela cujo `locator` você chama (`browser.locator` aceita qualquer uma), ou as opções têm outra chave. |
 | `INVALID_LOCATOR` | O segundo argumento não é um objeto de opções, como em `selectors.map(browser.locator)`, que passa o índice. |
 | `UNSUPPORTED_CAPABILITY` | `within` é uma consulta `getByDisplayValue`, quando o localizador é resolvido. |
 
@@ -1269,8 +1273,8 @@ Os métodos de aba do `browser` e `BrowserTab` estão obsoletos a partir do
 `@e2e-dev/web` 0.18.0: use [`context.screens()`](/reference/context#screens),
 [`context.waitForScreen()`](/reference/context#waitforscreen) e
 [`context.newScreen()`](/reference/context#newscreen), e `activate()` em uma
-tela para torná-la a aba ativa. Serão removidos não antes de 7 de junho de
-2027. Eles mudam a aba ativa:
+tela para torná-la a aba ativa. Serão removidos não antes de
+7 de junho de 2027. Eles mudam a aba ativa:
 
 ```ts
 const popup = await browser.waitForPopup(() =>

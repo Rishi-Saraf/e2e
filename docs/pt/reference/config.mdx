@@ -366,6 +366,8 @@ workers: 4, // default: 1 in CI, else half the cores
   segundo o [histórico de tempos](/ci#cache-the-timings-history). Com
   `--changed-since`, os
   [arquivos mais prováveis começam primeiro](/filters#start-the-likeliest-first).
+- A partir do `e2e` 0.27.0, o e2e avisa quando a máquina está carregada demais
+  para os workers que ele roda. Veja [Carga do sistema](/reference/reporters#system-load).
 
 #### `fullyParallel`
 
@@ -688,10 +690,11 @@ A identidade estável que compõe a chave das entradas do cache de replay e das
 sessões.
 
 ```ts
-identity: 'checkout-web', // default: the URL's origin and base path, else bundleId, else appPath
+identity: 'checkout-web', // default: the URL's origin and base path (a file: URL whole), else bundleId, else appPath
 ```
 
-Defina um valor estável para reutilizar entradas entre URLs de preview ou
+Uma URL `file:` não tem origem, então o padrão dela é a URL inteira. Defina
+um valor estável para reutilizar entradas entre URLs de preview ou
 caminhos de build com versão. Com uma [porta livre](#free-ports), o padrão
 deriva do `:0` declarado, não da porta que a execução escolhe.
 
@@ -806,6 +809,12 @@ command: {
 | `reuseExisting` | `true` | `false` |
 
 - `executable` é resolvido com o `PATH` e nunca é interpretado por um shell.
+  No Windows nativo, isso costuma descartar `npm`, `npx` e `pnpm`: eles são
+  instalados como shims de comando `.cmd`, que só iniciam por um shell.
+  `executable: 'npm'` falha com `spawn npm ENOENT`, e `'npm.cmd'` com
+  `spawn EINVAL`. Inicie o servidor com `node` e o script dele, como
+  `executable: 'node', args: ['server.mjs']`, ou rode dentro do WSL, como o
+  [Início rápido](/quickstart) sugere.
 - `args` são passados literalmente. `{port}` em `args` e nos valores de `env`
   se expande para a porta de `url`.
 - `cwd` é resolvido a partir da raiz do projeto.
@@ -822,9 +831,9 @@ command: {
   nos testes (como `env: ({ services })
   => ({ EMAIL_API_URL: services.email.url })`). Ela é chamada depois que os
   serviços iniciam e antes que qualquer comando de app inicie: uma vez por
-  execução, uma vez por sessão do `e2e mcp`, uma vez por host do `openHost` e
-  uma vez para todos os alvos que a compartilham. Os valores que ela retorna
-  são tratados como os de um objeto `env`.
+  execução, uma vez por sessão do `e2e mcp` e uma vez para todos os alvos que
+  a compartilham. Os valores que ela retorna são tratados como os de um objeto
+  `env`.
 - Com `reuseExisting` e um processo já rodando, a função ainda roda, mas esse
   processo não recebe as variáveis retornadas, e um aviso é impresso. Dê
   portas fixas aos serviços que o app usa e inicie o app com os mesmos
@@ -1609,8 +1618,6 @@ Ciclo de vida dos serviços:
   comandos de app são encerrados.
 - `e2e mcp`: os serviços iniciam com a primeira sessão em um arquivo de
   configuração e são encerrados quando a última sessão nesse arquivo fecha.
-- `openHost`: os serviços iniciam quando o host abre e são encerrados em
-  `host.close()`.
 
 Se um serviço falha ao iniciar, os serviços que já iniciaram são encerrados.
 Uma entrada definida como `undefined` não inicia nada, e o valor dela nos
@@ -1738,23 +1745,31 @@ As declarações estão em [`SecretConfig`](#secretconfig). Veja
 
 #### `secrets.get()`
 
-Retorna o `Secret` opaco de uma entrada configurada.
+Retorna uma referência `Secret` opaca, por nome, para uma entrada de
+`config.secrets`.
 
 ```ts
 await screen.getByLabel('API key').fill(secrets.get('apiKey'));
 ```
 
-- Ele não tem acessor de texto simples e é aceito apenas por `locator.fill` e
-  pelos parâmetros de `agent.act`.
-- O runner preenche o campo, mascara o valor em toda observação e o oculta
-  dos logs, dos traces e do relatório.
-- Um nome não configurado lança `SECRET_UNAVAILABLE`.
+- Ela não tem acessor de texto puro e é aceita apenas pelos parâmetros de
+  `locator.fill`, `agent.act`, `agent.assert` e `agent.waitFor`, e por opções
+  da engine que declaram segredos.
+- `locator.fill`, `agent.act` e as opções da engine resolvem a referência
+  contra o `config.secrets` da execução ativa, mascarando o valor em toda
+  observação e ocultando-o dos logs, dos traces e do relatório. Os parâmetros
+  de `agent.assert` e `agent.waitFor` só verificam se o nome está configurado;
+  os segredos deles nunca são preenchidos.
+- Um nome não configurado (incluindo a senha de uma credencial, que é
+  `credentials.user(name).password`) lança `SECRET_UNAVAILABLE` quando usado
+  em um passo de teste.
+- Convertida em string ou JSON (um template literal, `String()`, `+`,
+  `JSON.stringify`), a referência lança `INVALID_CONFIG`.
 
 #### Segredos em opções da engine
 
-Enquanto `e2e.config.ts` é avaliado, antes de existir qualquer execução,
-`secrets.get(name)` retorna uma referência por nome que uma opção da engine
-pode guardar.
+`secrets.get(name)` pode ser passado diretamente para uma opção da engine que
+aceita uma referência de segredo.
 
 ```ts
 engine: web({ basicAuth: { username, password: secrets.get('previewPassword') } }),
@@ -1768,12 +1783,10 @@ engine: web({ basicAuth: { username, password: secrets.get('previewPassword') } 
   roda de novo a cada vez. O valor então entra na ocultação da tentativa. Ele
   vai para a engine, não para a página, então não traz nenhuma das restrições
   de captura de tela de um preenchimento.
-- A referência não é o valor. Convertida em string (um template literal,
-  `String()`, `+`, `JSON.stringify`), ela lança `INVALID_CONFIG`. O mesmo
-  vale para uma referência em uma entrada de `args` ou em um valor de `env` de
-  `app.command`, que aceita apenas strings e placeholders. Leia você mesmo de
-  `process.env` um valor de que uma string precise, como a chave de API de um
-  app.
+- Uma entrada de `args` ou um valor de `env` de `app.command` aceita apenas
+  strings e placeholders, então passar ali uma referência de `secrets.get()`
+  lança `INVALID_CONFIG`. Leia você mesmo de `process.env` um valor de que uma
+  string precise, como a chave de API de um app.
 
 ### cache
 
@@ -1860,9 +1873,9 @@ cache: { strict: true }, // default: false
   configuração que liga o modo estrito.
 - `agent.assert`, `agent.waitFor` e `agent.extract` ainda chamam o modelo
   deles.
-- Vale onde o cache vale: `e2e explore`, sessões do `e2e mcp` (exceto
-  [`open_session {test}`](/reference/mcp#running-a-test)) e sessões de
-  `openHost` não usam o cache, então ainda rodam `agent.act` ao vivo.
+- Vale onde o cache vale: `e2e explore` e as sessões do `e2e mcp` (exceto
+  [`open_session {test}`](/reference/mcp#running-a-test)) não usam o cache,
+  então ainda rodam `agent.act` ao vivo.
 - Um [executor](/executors) com `cache: 'off'` faz os passos `act` dele
   falharem com `REPLAY_MISSING`.
 
@@ -2077,9 +2090,9 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
     toPass?: PassOptions;
     toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
   };
-  /** The older spelling of `expect.timeout`. */
+  /** @deprecated Use `expect.timeout`. */
   assertionTimeout?: number;
-  /** The older spelling of `expect.toPass`. */
+  /** @deprecated Use `expect.toPass`. */
   toPass?: PassOptions;
   cleanupTimeout?: number;
   retries?: number;

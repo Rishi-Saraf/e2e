@@ -195,6 +195,7 @@
               "migrate/selenium",
               "migrate/appium",
               "migrate/detox",
+              "migrate/espresso",
               "migrate/maestro",
               "migrate/xcuitest",
               "migrate/testerarmy"
