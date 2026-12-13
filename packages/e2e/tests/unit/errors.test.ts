@@ -8,6 +8,7 @@ import {
   InfrastructureError,
   messageWithCauses,
   redactErrorDetails,
+  redactRecordedText,
   redactSerializedError,
   sanitizeRecordedText,
   sanitizeText,
@@ -19,6 +20,7 @@ import {
   truncateUtf8,
 } from '@e2e-dev/core/lib/internal/errors';
 import { EngineError } from '@e2e-dev/core/lib/engine/surface';
+import { SecretLedger, type SecretList } from '@e2e-dev/core/lib/internal/redact';
 
 describe('translateProvisioningError', () => {
   it('never yields a test error: an engine error of any code is infrastructure', () => {
@@ -220,6 +222,67 @@ describe('error details', () => {
     const serialized = serializeError(new TestError('ASSERTION_FAILED', 'nope'), { projectRoot });
     expect(serialized.source?.file).toBe('tests/unit/errors.test.ts');
     expect(serializeError(new TestError('ASSERTION_FAILED', 'nope')).source).toBeUndefined();
+  });
+});
+
+/** A ledger with `own` values and provider keys `keys` beside them, as a session's is. */
+function ledgerWith(own: SecretList, keys: SecretList = []): SecretLedger {
+  return new SecretLedger(own, { revision: 0, values: () => [], providerKeys: () => keys });
+}
+
+const KEY = 'sk-proj-ABCDEFGHIJKLMNOPQRST';
+/** `KEY` cut by a color code, with `sk-proj-`, a shorter configured value, starting it. */
+const SPLIT_KEY = 'sk-proj-ABCDEFG\u001b[32mHIJKLMNOPQRST';
+const overlapping = (): SecretLedger => ledgerWith([['PREFIX', 'sk-proj-']], [['OPENAI_API_KEY', KEY]]);
+
+describe('redactRecordedText', () => {
+  it('redacts a provider key an escape splits whole when a configured value starts it', () => {
+    expect(redactRecordedText(`key ${SPLIT_KEY} end`, overlapping().redact)).toBe('key <secret:OPENAI_API_KEY> end');
+  });
+
+  it('redacts the longer of two configured values whole when an escape splits it', () => {
+    const ledger = ledgerWith([['SHORT', 'orange-juice'], ['LONG', 'orange-juice-and-more-pulp']]);
+    expect(redactRecordedText('a orange-juice-and\u001b[1m-more-pulp b', ledger.redact)).toBe('a <secret:LONG> b');
+  });
+
+  it('redacts a value that holds an escape sequence itself, also when a shorter value starts its stripped form', () => {
+    const own = ledgerWith([['TOKEN', 'token-value\u001b[32m-colored-tail']]);
+    expect(redactRecordedText('x token-value\u001b[32m-colored-tail y', own.redact)).toBe('x <secret:TOKEN> y');
+    const overlap = ledgerWith([['SHORT', 'token-value'], ['TOKEN', 'token-value\u001b[32m-colored-tail']]);
+    expect(redactRecordedText('x token-value\u001b[32m-colored-tail y', overlap.redact)).toBe('x <secret:TOKEN> y');
+  });
+
+  it('redacts a value whose first character an escape swallows', () => {
+    const ledger = ledgerWith([['TOKEN', 'Asecret-value-0123456789']]);
+    expect(redactRecordedText('x \u001bAsecret-value-0123456789 y', ledger.redact)).not.toContain('secret-value');
+  });
+
+  it('keeps nothing when each order leaves a value the other redacts', () => {
+    const both = ledgerWith([['PREFIX', 'sk-proj-'], ['TOKEN', 'token-value\u001b[32m-colored-tail']], [['OPENAI_API_KEY', KEY]]);
+    const text = `${SPLIT_KEY} and token-value\u001b[32m-colored-tail`;
+    const redacted = redactRecordedText(text, both.redact);
+    for (const part of ['HIJKLMNOPQRST', 'colored-tail']) expect(redacted).not.toContain(part);
+  });
+
+  it('only strips text with nothing to redact', () => {
+    expect(redactRecordedText('\u001b[1mbold\u001b[0m text\r\n', ledgerWith([['TOKEN', 'token-value-0123']]).redact)).toBe('bold text\r\n');
+  });
+});
+
+describe('serializeError redacting escapes', () => {
+  it('redacts an escape-split provider key whole in the message, the stack, and the details', () => {
+    const error = new TestError('ASSERTION_FAILED', `expected ${SPLIT_KEY}`, { details: { observed: SPLIT_KEY } });
+    error.stack = `TestError: expected ${SPLIT_KEY}\n    at test (tests/a.e2e.ts:1:1)`;
+    const serialized = serializeError(error, { redact: overlapping().redact });
+    expect(serialized.message).toBe('expected <secret:OPENAI_API_KEY>');
+    expect(serialized.stack).toBe('TestError: expected <secret:OPENAI_API_KEY>\n    at test (tests/a.e2e.ts:1:1)');
+    expect(serialized.details).toEqual({ observed: '<secret:OPENAI_API_KEY>' });
+  });
+
+  it('redacts an escape-split key with no shorter value starting it', () => {
+    const ledger = ledgerWith([], [['OPENAI_API_KEY', KEY]]);
+    const serialized = serializeError(new TestError('ASSERTION_FAILED', 'key sk-pro\u001b[32mj-ABCDEFGHIJKLMNOPQRST'), { redact: ledger.redact });
+    expect(serialized.message).toBe('key <secret:OPENAI_API_KEY>');
   });
 });
 

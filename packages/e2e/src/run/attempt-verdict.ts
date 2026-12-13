@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { classifyError, type E2EError, type ErrorPhase, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import type { AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
+import { registerProviderKeys } from '@e2e-dev/core/lib/run/secrecy';
 import { classifyAttemptStatus } from '@e2e-dev/core/lib/run/worker-engine';
 import type { AnnotationRecord, AttemptStatus } from '@e2e-dev/core/lib/run/records';
 import type { TestTargetPair } from '../collect/select.ts';
@@ -21,6 +22,16 @@ export interface AttemptVerdictOptions {
   readonly expectedFailure: string | undefined;
   readonly interrupted: () => boolean;
   readonly serialize: (error: E2EError, phase: ErrorPhase) => SerializedError;
+}
+
+/**
+ * Registers the provider keys the environment holds now. A key the test
+ * exported after its last step is one no step registered, and it may be gone
+ * from the environment again by the time its error or annotation is
+ * recorded, so this runs as each failure lands and as the body ends too.
+ */
+function learnProviderKeys(): void {
+  registerProviderKeys(process.env);
 }
 
 /** The first failure is the verdict; whatever lands after it is kept beside it. */
@@ -59,6 +70,7 @@ export class AttemptVerdict {
 
   /** Records `cause` in `phase`; `primary` says whether it became the verdict, which it never does once `finish` ran. */
   fail(cause: unknown, phase: ErrorPhase): { readonly error: E2EError; readonly primary: boolean } {
+    learnProviderKeys();
     const error = classifyError(cause);
     if (this.#failure !== undefined || this.#finished !== undefined) {
       this.secondaryErrors.push(this.#options.serialize(error, phase));
@@ -70,6 +82,7 @@ export class AttemptVerdict {
 
   /** Keeps `cause` beside the verdict without making it one. */
   note(cause: unknown, phase: ErrorPhase): SerializedError {
+    learnProviderKeys();
     const serialized = this.#options.serialize(classifyError(cause), phase);
     this.secondaryErrors.push(serialized);
     return serialized;
@@ -89,6 +102,7 @@ export class AttemptVerdict {
 
   /** Ends the body and returns the status it settled on; teardown failures can still turn a pass into a failure. */
   settle(): AttemptStatus {
+    learnProviderKeys();
     this.#settled = true;
     return this.#statusNow();
   }
@@ -189,6 +203,7 @@ export function createAttemptTestInfo(options: AttemptTestInfoOptions): AttemptT
       finalDurationMs = durationMs;
     },
     recordAnnotations(redact: (text: string) => string): AnnotationRecord[] {
+      learnProviderKeys();
       return sanitizeAnnotations(annotations, redact);
     },
   };

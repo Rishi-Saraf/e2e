@@ -398,7 +398,7 @@ export function serializeError(
   const serialized: SerializedError = {
     category: error.category,
     code: error.code,
-    message: truncateUtf8(sanitizeRecordedText(redact(error.message)), MAX_MESSAGE_BYTES),
+    message: truncateUtf8(redactRecordedText(error.message, redact), MAX_MESSAGE_BYTES),
     retryable: error.retryable,
   };
   if (extras.phase !== undefined) serialized.phase = extras.phase;
@@ -409,7 +409,7 @@ export function serializeError(
     if (details !== undefined) serialized.details = details;
   }
   const stack = (error.cause instanceof Error ? error.cause.stack : undefined) ?? error.stack;
-  if (stack !== undefined) serialized.stack = truncateUtf8(sanitizeRecordedText(redact(stack)), 65536);
+  if (stack !== undefined) serialized.stack = truncateUtf8(redactRecordedText(stack, redact), 65536);
   const source = sourceLocation(stack, extras.projectRoot);
   if (source !== undefined) serialized.source = source;
   return serialized;
@@ -465,7 +465,7 @@ export function redactSerializedError(error: SerializedError, redact: (text: str
 
 /** Details as the report carries them: text redacted, sanitized, and bounded, empty text dropped, nothing when nothing is left. */
 function boundedDetails(details: ErrorDetails, redact: (text: string) => string): ErrorDetails | undefined {
-  const bounded = mapDetailText(details, (text) => truncateUtf8(sanitizeRecordedText(redact(text)), MAX_DETAIL_BYTES));
+  const bounded = mapDetailText(details, (text) => truncateUtf8(redactRecordedText(text, redact), MAX_DETAIL_BYTES));
   return Object.keys(bounded).length === 0 ? undefined : bounded;
 }
 
@@ -497,6 +497,45 @@ const RECORDED_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-
  */
 export function sanitizeRecordedText(text: string): string {
   return stripVTControlCharacters(text).replace(RECORDED_CONTROL_PATTERN, '\uFFFD');
+}
+
+/** A `<secret:name>` marker, for comparing what two redactions left in the open. */
+const ANY_MARKER = /<secret:[^<>]*>/g;
+
+/** What `redactRecordedText` returns when neither order of redacting and stripping covers what the other does. */
+const REDACTED_WHOLE = '<redacted>';
+
+/**
+ * `sanitizeRecordedText(text)` with every secret redacted. Stripping an
+ * escape sequence can join a value split around it, so the stripped text is
+ * redacted whole: redacting first would let a shorter value that starts the
+ * split one (`sk-proj-` before `sk-proj-...`) take its place and leave the
+ * rest. Stripping can also break a value: one that holds an escape sequence
+ * itself, or that an escape swallows a character of. So the raw text is
+ * redacted too, and its result is kept when it shows only text the other
+ * shows. When each shows text the other hides, both are unsafe and nothing
+ * of the text is kept.
+ */
+export function redactRecordedText(text: string, redact: (text: string) => string): string {
+  const clean = sanitizeRecordedText(text);
+  const joined = redact(clean);
+  if (clean === text) return joined;
+  const split = redact(sanitizeRecordedText(redact(text)));
+  if (split === joined) return joined;
+  const shownJoined = joined.replace(ANY_MARKER, '');
+  const shownSplit = split.replace(ANY_MARKER, '');
+  if (isSubsequence(shownJoined, shownSplit)) return joined;
+  if (isSubsequence(shownSplit, shownJoined)) return split;
+  return REDACTED_WHOLE;
+}
+
+/** Whether every character of `part` appears in `whole`, in order. */
+function isSubsequence(part: string, whole: string): boolean {
+  let at = 0;
+  for (let index = 0; index < whole.length && at < part.length; index += 1) {
+    if (part.charCodeAt(at) === whole.charCodeAt(index)) at += 1;
+  }
+  return at === part.length;
 }
 
 /** Truncates a string so its UTF-8 encoding fits maxBytes without splitting a code point. */

@@ -2,15 +2,24 @@
 
 import { describe, expect, it } from 'vitest';
 import { serializeError, TestError, TestTimeoutError } from '@e2e-dev/core/lib/internal/errors';
+import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { AttemptVerdict } from '../../src/run/attempt-verdict.ts';
 import type { CaughtRuntimeSkip } from '../../src/internal/skip.ts';
 
-function verdict(options: { interrupted?: boolean; expectedFailure?: string } = {}): AttemptVerdict {
+function verdict(options: { interrupted?: boolean; expectedFailure?: string; redact?: (text: string) => string } = {}): AttemptVerdict {
   return new AttemptVerdict({
     expectedFailure: options.expectedFailure,
     interrupted: () => options.interrupted ?? false,
-    serialize: (error, phase) => serializeError(error, { phase }),
+    serialize: (error, phase) => serializeError(error, { phase, redact: options.redact }),
   });
+}
+
+/** `error` with `text` in its message and its stack. */
+function quoting(text: string): TestError {
+  const error = new TestError('ASSERTION_FAILED', `saw ${text}`);
+  error.stack = `TestError: saw ${text}\n    at test (tests/a.e2e.ts:1:1)`;
+  return error;
 }
 
 describe('AttemptVerdict', () => {
@@ -106,5 +115,33 @@ describe('AttemptVerdict', () => {
     attempt.fail(new TestError('ASSERTION_FAILED', 'body'), 'body');
     expect(attempt.error()).toMatchObject({ code: 'ASSERTION_FAILED', phase: 'body' });
     expect(attempt.errors().map((error) => error.phase)).toEqual(['body', 'cleanup']);
+  });
+
+  it('redacts an escape-split key whole in testInfo.error and testInfo.errors, message and stack', () => {
+    const key = 'sk-proj-ABCDEFGHIJKLMNOPQRST';
+    const ledger = new SecretLedger([['PREFIX', 'sk-proj-']], { revision: 0, values: () => [], providerKeys: () => [['OPENAI_API_KEY', key]] });
+    const attempt = verdict({ redact: ledger.redact });
+    // A configured value starts the first; none starts the second.
+    attempt.fail(quoting('sk-proj-ABCDEFG\u001b[32mHIJKLMNOPQRST'), 'body');
+    attempt.fail(quoting('sk-pro\u001b[32mj-ABCDEFGHIJKLMNOPQRST'), 'afterEach');
+    const expected = { message: 'saw <secret:OPENAI_API_KEY>', stack: 'TestError: saw <secret:OPENAI_API_KEY>\n    at test (tests/a.e2e.ts:1:1)' };
+    expect(attempt.error()).toMatchObject(expected);
+    expect(attempt.errors()).toMatchObject([expected, expected]);
+    expect(JSON.stringify(attempt.errors())).not.toContain('HIJKLMNOPQRST');
+  });
+
+  it('redacts a provider key the test exported after the verdict formed', () => {
+    const key = 'sk-verdict-late-Zq81xK2mWv7Lr9Tn4Hc6';
+    const attempt = verdict({ redact: processSecrets.redact });
+    const previous = process.env['OPENAI_API_KEY'];
+    process.env['OPENAI_API_KEY'] = key;
+    try {
+      attempt.fail(new TestError('ASSERTION_FAILED', `saw ${key}`), 'body');
+      attempt.fail(new TestError('ASSERTION_FAILED', `saw ${key} again`), 'afterEach');
+      expect(attempt.errors().map((error) => error.message)).toEqual(['saw <secret:OPENAI_API_KEY>', 'saw <secret:OPENAI_API_KEY> again']);
+    } finally {
+      if (previous === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = previous;
+    }
   });
 });

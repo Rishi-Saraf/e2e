@@ -7,7 +7,7 @@ import { currentAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { insideCollection } from '../collect/collecting.ts';
 import { leftRunning, outlivesTest } from '@e2e-dev/core/lib/expect/poll-scope';
 import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
-import { CollectionError, InfrastructureError, sanitizeRecordedText, TestError, truncateUtf8, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { CollectionError, InfrastructureError, redactRecordedText, TestError, truncateUtf8, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
 import { realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
@@ -216,13 +216,9 @@ function readAnnotation(entry: unknown): { readonly type: string; readonly descr
   }
 }
 
-/**
- * Redacted before and after control characters are stripped, since stripping
- * an escape sequence can join the two halves of a secret, and before it is
- * cut to `maxBytes`, so the cut never leaves part of a secret unmatched.
- */
+/** Redacted before it is cut to `maxBytes`, so the cut never leaves part of a secret unmatched. */
 function boundAnnotationText(text: string, redact: (text: string) => string, maxBytes: number): string {
-  return truncateUtf8(redact(sanitizeRecordedText(redact(text))), maxBytes);
+  return truncateUtf8(redactRecordedText(text, redact), maxBytes);
 }
 
 /** Narrows a redacted `SerializedError` to the public `TestInfoError` shape. */

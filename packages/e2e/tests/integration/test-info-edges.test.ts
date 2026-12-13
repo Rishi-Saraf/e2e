@@ -215,6 +215,94 @@ test('ran one', { annotation }, async ({}, testInfo) => {
     }
   });
 
+  it('redacts an escape-split provider key whole when a configured secret is its start, in a test that never runs and one that does', async () => {
+    const key = 'sk-probe-Ansi-Zq81xK2mWv7Lr9Tn4Hc6';
+    const previous = process.env['OPENAI_API_KEY'];
+    process.env['OPENAI_API_KEY'] = key;
+    try {
+      const { engine } = createFakeEngine();
+      const { outcome, project } = await runProject(
+        {
+          'tests/keys.e2e.ts': `import { test } from 'e2e';
+
+const key = process.env.OPENAI_API_KEY;
+const split = key.slice(0, 20) + '\\u001b[32m' + key.slice(20);
+test('skipped one', { skip: true, annotation: { type: 'key', description: 'key ' + split } }, async () => {});
+test('ran one', async ({}, testInfo) => {
+  testInfo.annotations.push({ type: 'pushed', description: 'key ' + split });
+  throw new Error('saw ' + split);
+});
+`,
+        },
+        { config: engineConfig(engine, { retries: 0, secrets: { PREFIX: 'sk-probe-Ansi' } }) },
+      );
+      try {
+        assertValidReport(outcome.report);
+        const written = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
+        expect(written).not.toContain('Wv7Lr9Tn4Hc6');
+        expect(written).not.toContain('<secret:PREFIX>');
+        const byTitle = (title: string) => outcome.report.run.results.find((result) => result.titlePath.at(-1) === title)!;
+        expect(byTitle('skipped one').annotations).toEqual([{ type: 'key', description: 'key <secret:OPENAI_API_KEY>' }]);
+        expect(byTitle('ran one').annotations).toEqual([{ type: 'pushed', description: 'key <secret:OPENAI_API_KEY>' }]);
+        expect(byTitle('ran one').attempts[0]!.error!.message).toBe('saw <secret:OPENAI_API_KEY>');
+      } finally {
+        project.cleanup();
+      }
+    } finally {
+      if (previous === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = previous;
+    }
+  });
+
+  it('redacts a provider key a test exports in its body, after its last step, from its annotations and error', async () => {
+    const key = 'sk-probe-Body-Ql42vN8cXk3Rw7Jm5Ty1';
+    const previous = process.env['OPENAI_API_KEY'];
+    const { engine } = createFakeEngine();
+    try {
+      const { outcome, project } = await runProject(
+        {
+          'tests/keys.e2e.ts': `import { test } from 'e2e';
+
+const original = process.env.OPENAI_API_KEY;
+test.afterEach(() => {
+  if (original === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = original;
+});
+
+test('exports a key', async ({}, testInfo) => {
+  process.env.OPENAI_API_KEY = ${JSON.stringify(key)};
+  testInfo.annotations.push({ type: 'key', description: 'key ' + process.env.OPENAI_API_KEY });
+});
+
+test('throws a key', async () => {
+  process.env.OPENAI_API_KEY = ${JSON.stringify(key)};
+  try {
+    throw new Error('saw ' + process.env.OPENAI_API_KEY);
+  } finally {
+    if (original === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = original;
+  }
+});
+`,
+        },
+        { config: engineConfig(engine, { retries: 0 }) },
+      );
+      try {
+        assertValidReport(outcome.report);
+        const written = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
+        expect(written).not.toContain('Ql42vN8cXk3Rw7Jm5Ty1');
+        const byTitle = (title: string) => outcome.report.run.results.find((result) => result.titlePath.at(-1) === title)!;
+        expect(byTitle('exports a key').annotations).toEqual([{ type: 'key', description: 'key <secret:OPENAI_API_KEY>' }]);
+        expect(byTitle('throws a key').attempts[0]!.error!.message).toBe('saw <secret:OPENAI_API_KEY>');
+      } finally {
+        project.cleanup();
+      }
+    } finally {
+      if (previous === undefined) delete process.env['OPENAI_API_KEY'];
+      else process.env['OPENAI_API_KEY'] = previous;
+    }
+  });
+
   it('fails a setup that saves no session through its verdict, so a kept testInfo agrees with the record', async () => {
     const { engine } = createFakeEngine({ storage: true });
     const { outcome, project } = await runProject(

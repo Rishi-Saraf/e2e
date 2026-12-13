@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
-import { classifyError, ConfigurationError, E2EError, serializeError, sanitizeRecordedText, truncateUtf8, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, E2EError, serializeError, redactRecordedText, truncateUtf8, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { attemptStep, isRuntimeSkip } from '../internal/skip.ts';
 import { buildWorkerInfo, publishTestInfo } from './test-info.ts';
 import { lateExpectedFailureError } from '@e2e-dev/core/lib/internal/expected-failure';
@@ -1048,7 +1048,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       record.status = verdict.finish();
       const { skipped } = verdict;
       // A failure outranks the skip; the reason stays beside it.
-      if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: truncateUtf8(sanitizeRecordedText(redact(skipped.reason)), 8192) };
+      if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: truncateUtf8(redactRecordedText(skipped.reason, redact), 8192) };
       const failure = verdict.serializedFailure();
       if (failure !== undefined) {
         record.error = failure;

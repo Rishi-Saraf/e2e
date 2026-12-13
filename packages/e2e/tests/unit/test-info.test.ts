@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ResolvedSecret } from '@e2e-dev/core/lib/config/resolve';
+import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { registerProviderKey } from '@e2e-dev/core/lib/run/secrecy';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { pollLineage } from '@e2e-dev/core/lib/expect/poll-scope';
@@ -129,6 +130,27 @@ describe('sanitizeAnnotations', () => {
     expect(split).toEqual({ type: '[REDACTED:fruit]', description: 'key [REDACTED:fruit] end' });
     expect(cut!.description).not.toContain('ORANG');
     expect(Buffer.byteLength(cut!.description!, 'utf8')).toBeLessThanOrEqual(MAX_ANNOTATION_DESCRIPTION_BYTES);
+  });
+
+  it('redacts the whole of an escape-split value that a shorter one starts, and a value holding an escape', () => {
+    const key = 'sk-proj-ABCDEFGHIJKLMNOPQRST';
+    const ledger = new SecretLedger(
+      [['PREFIX', 'sk-proj-'], ['SHORT', 'orange-juice'], ['LONG', 'orange-juice-and-more-pulp'], ['COLORED', 'token-value\u001b[32m-colored-tail']],
+      { revision: 0, values: () => [], providerKeys: () => [['OPENAI_API_KEY', key]] },
+    );
+    const sanitized = sanitizeAnnotations(
+      [
+        { type: 'key', description: 'sk-proj-ABCDEFG\u001b[32mHIJKLMNOPQRST' },
+        { type: 'orange-juice-and\u001b[1m-more-pulp', description: 'x orange-juice-and\u001b[1m-more-pulp y' },
+        { type: 'colored', description: 'token-value\u001b[32m-colored-tail' },
+      ],
+      ledger.redact,
+    );
+    expect(sanitized).toEqual([
+      { type: 'key', description: '<secret:OPENAI_API_KEY>' },
+      { type: '<secret:LONG>', description: 'x <secret:LONG> y' },
+      { type: 'colored', description: '<secret:COLORED>' },
+    ]);
   });
 
   it('drops an entry whose fields throw when read and keeps its siblings', () => {
@@ -309,6 +331,28 @@ describe('annotation collection and validation', () => {
     expect(text).not.toContain('0123456789');
     expect(text).not.toContain('sk-e2e-overlap');
     expect(reg.tests[0]!.annotations[0]!.description).toMatch(/^uses <secret:[^>]+>$/);
+  });
+
+  it('redacts a provider key an escape splits whole when a configured secret is its start', async () => {
+    const key = 'sk-e2e-ansi-PREFIX-private-suffix-0123456789';
+    const split = `${key.slice(0, 26)}\u001b[32m${key.slice(26)}`;
+    registerProviderKey('test-info.ansi-overlap', key);
+    const secrets = new Map<string, ResolvedSecret>([['PREFIX', { name: 'PREFIX', purpose: 'generic-secret', value: 'sk-e2e-ansi-PREFIX' }]]);
+    const reg = await collectModule(
+      async () => {
+        test('skipped', { skip: true, annotation: { type: 'key', description: `uses ${split}` } }, async () => {});
+        suite('group', { annotation: { type: split } }, () => {
+          test('runs', async () => {});
+        });
+      },
+      undefined,
+      collectRedaction(secrets),
+    );
+    const text = JSON.stringify(reg.tests.map((registered) => registered.annotations));
+    expect(text).not.toContain('suffix');
+    expect(text).not.toContain('0123456789');
+    expect(reg.tests[0]!.annotations).toEqual([{ type: 'key', description: 'uses <secret:test-info.ansi-overlap>' }]);
+    expect(reg.tests[1]!.annotations).toEqual([{ type: '<secret:test-info.ansi-overlap>' }]);
   });
 
   it('refuses test.info() during collection while another attempt is published, leaving it untouched', async () => {
