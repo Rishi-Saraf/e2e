@@ -43,8 +43,7 @@ export class AttemptVerdict {
   #expectedFailure: string | undefined;
   #timedOut = false;
   #settled = false;
-  /** The status `finish` froze: an interrupt or failure landing after it changes nothing. */
-  #finished: AttemptStatus | undefined;
+  #finished: { readonly status: AttemptStatus; readonly failure: SerializedError | undefined } | undefined;
 
   constructor(options: AttemptVerdictOptions) {
     this.#options = options;
@@ -108,25 +107,25 @@ export class AttemptVerdict {
   }
 
   /**
-   * Settles the verdict for good once the attempt is over and returns its
-   * status: what `testInfo.status` reads from then on, so an interrupt that
-   * lands after the attempt ended never turns a saved `'failed'` into
-   * `'interrupted'`.
+   * Freeze the status and primary error while guest ledgers still contribute
+   * to redaction. Secondary errors are serialized as they arrive, including
+   * those from cleanup after the verdict.
    */
   finish(): AttemptStatus {
     this.#settled = true;
-    this.#finished ??= this.#statusNow();
-    return this.#finished;
+    this.#finished ??= { status: this.#statusNow(), failure: this.serializedFailure() };
+    return this.#finished.status;
   }
 
   /** What `testInfo.status` reads: unknown while the body runs, unless it already failed or skipped. */
   status(): AttemptStatus | undefined {
-    if (this.#finished !== undefined) return this.#finished;
+    if (this.#finished !== undefined) return this.#finished.status;
     if (!this.#settled && this.#failure === undefined && this.#skipped === undefined) return undefined;
     return this.#statusNow();
   }
 
   serializedFailure(): SerializedError | undefined {
+    if (this.#finished !== undefined) return this.#finished.failure;
     return this.#failure === undefined ? undefined : this.#options.serialize(this.#failure.error, this.#failure.phase);
   }
 

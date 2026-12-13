@@ -145,6 +145,43 @@ test('crashes', { annotation: { type: 'issue', description: 'https://example.com
     }
   });
 
+  it('keeps a guest secret redacted when afterAll reads a retained testInfo after the guest ledger is released', async () => {
+    const value = 'guest-only-code-583129';
+    const { engine } = createFakeEngine({ scene: () => [{ id: 'code', role: 'textbox', name: 'Code', value: '' }] });
+    const { outcome, project } = await runProject(
+      {
+        'tests/guest.e2e.ts': `import { writeFileSync } from 'node:fs';
+import { test, secrets } from 'e2e';
+
+let retained;
+test('guest failure', async ({ app, context }, testInfo) => {
+  retained = testInfo;
+  await app.open();
+  const guest = await context.create({ name: 'guest' });
+  await guest.app.open('/');
+  await guest.screen.getByLabel('Code').fill(secrets.get('CODE'));
+  await guest.close();
+  throw new Error('saw ${value}');
+});
+
+test.afterAll(() => {
+  writeFileSync(new URL('../retained.json', import.meta.url), JSON.stringify([retained.error, ...retained.errors]));
+});
+`,
+      },
+      { config: engineConfig(engine, { retries: 0, secrets: { CODE: () => value } }) },
+    );
+    try {
+      const expected = { message: 'saw <secret:CODE>', phase: 'body' };
+      expect(outcome.report.run.results[0]?.attempts[0]?.error).toMatchObject(expected);
+      const retained = readFileSync(path.join(project.dir, 'retained.json'), 'utf8');
+      expect(JSON.parse(retained)).toMatchObject([expected, expected]);
+      expect(retained).not.toContain(value);
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('redacts a provider key in the declared annotations of a test that never runs', async () => {
     const key = 'sk-probe-Zq81xK2mWv7Lr9Tn4Hc6';
     const previous = process.env['OPENAI_API_KEY'];
