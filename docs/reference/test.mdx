@@ -1029,7 +1029,9 @@ describe('checkout', { annotation: { type: 'area', description: 'billing' } }, (
 
 - `type` must be a non-blank string; `description`, when set, must be a string.
 - Annotation values are secret-redacted, sanitized, and length-bounded before
-  entering reports.
+  entering reports. At most 256 annotations are kept per test; because
+  enclosing `describe` annotations come first, entries past 256 (including
+  later child-test or runtime annotations) are dropped.
 
 #### `serial`
 

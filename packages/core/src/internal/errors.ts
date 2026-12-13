@@ -524,6 +524,10 @@ const REDACTED_WHOLE = '<redacted>';
  * of the other, otherwise failing closed to `<redacted>`.
  */
 export function redactRecordedText(text: string, redact: (text: string) => string): string {
+  return sanitizeRecordedText(redactRecordedTextUnsanitized(text, redact));
+}
+
+function redactRecordedTextUnsanitized(text: string, redact: (text: string) => string): string {
   const clean = sanitizeRecordedText(text);
   const joined = redact(clean);
   if (clean === text) return joined;

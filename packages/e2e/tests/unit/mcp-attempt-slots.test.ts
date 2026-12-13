@@ -12,11 +12,11 @@ describe('claimAttemptSlots', () => {
     expect([first.slots.workerSlot, second.slots.workerSlot]).toEqual([0, 0]);
 
     first.release();
-    // Released twice, as an error path and a close may both do: the slot is freed once.
-    first.release();
     const third = claimAttemptSlots();
     expect(third.slots.parallelIndex).toBe(0);
     expect(third.slots.workerIndex).toBe(second.slots.workerIndex + 1);
+    // Released a second time after `third` claimed slot 0: must not free `third`'s slot.
+    first.release();
     const fourth = claimAttemptSlots();
     expect(fourth.slots.parallelIndex).toBe(2);
 

@@ -307,6 +307,11 @@ describe('redactRecordedText', () => {
     expect(redactRecordedText(`Bearer \u001b[32m${KEY}`, bothOverlap.redact)).toBe('<redacted>');
   });
 
+  it('strips control sequences carried inside a secret name marker', () => {
+    const ledger = ledgerWith([['BAD\u001b[31mNAME', 'top-secret-value']]);
+    expect(redactRecordedText('saw top-secret-value', ledger.redact)).toBe('saw <secret:BADNAME>');
+  });
+
   it('only strips text with nothing to redact', () => {
     expect(redactRecordedText('\u001b[1mbold\u001b[0m text\r\n', ledgerWith([['TOKEN', 'token-value-0123']]).redact)).toBe('bold text\r\n');
   });

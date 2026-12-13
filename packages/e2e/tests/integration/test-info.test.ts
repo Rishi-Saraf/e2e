@@ -529,23 +529,30 @@ test('${title}', async ({}, testInfo) => {
   );
 });
 `;
-    const { outcome, project } = await runProjectWithConfigFile(
-      { 'tests/a.e2e.ts': testFile('a'), 'tests/b.e2e.ts': testFile('b') },
-      { configSource: workerFakeConfigSource(2, "\n  timeout: 30_000 + Number(process.env['TEST_WORKER_INDEX'] ?? 0),") },
-    );
+    const previous = process.env['TEST_WORKER_INDEX'];
+    process.env['TEST_WORKER_INDEX'] = '7';
     try {
-      expect(outcome.report.run.results.map((result) => result.status)).toEqual(['passed', 'passed']);
-      const entries = readFileSync(path.join(project.dir, logPath), 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line) as { workerIndex: number; envWorker: string; timeout: number });
-      expect(entries.map((entry) => entry.workerIndex).toSorted()).toEqual([0, 1]);
-      for (const entry of entries) {
-        expect(entry.envWorker).toBe(String(entry.workerIndex));
-        expect(entry.timeout).toBe(30_000 + Number(process.env['TEST_WORKER_INDEX'] ?? 0));
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/a.e2e.ts': testFile('a'), 'tests/b.e2e.ts': testFile('b') },
+        { configSource: workerFakeConfigSource(2, "\n  timeout: 30_000 + Number(process.env['TEST_WORKER_INDEX'] ?? 0),") },
+      );
+      try {
+        expect(outcome.report.run.results.map((result) => result.status)).toEqual(['passed', 'passed']);
+        const entries = readFileSync(path.join(project.dir, logPath), 'utf8')
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as { workerIndex: number; envWorker: string; timeout: number });
+        expect(entries.map((entry) => entry.workerIndex).toSorted()).toEqual([0, 1]);
+        for (const entry of entries) {
+          expect(entry.envWorker).toBe(String(entry.workerIndex));
+          expect(entry.timeout).toBe(30_007);
+        }
+      } finally {
+        project.cleanup();
       }
     } finally {
-      project.cleanup();
+      if (previous === undefined) delete process.env['TEST_WORKER_INDEX'];
+      else process.env['TEST_WORKER_INDEX'] = previous;
     }
   });
 

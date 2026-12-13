@@ -75,7 +75,8 @@ export interface TestOptions {
   /**
    * Annotations attached to the test (or every test in a group), carried in
    * the report. One `{ type, description? }` or a list; enclosing describe
-   * annotations come first, then the test's own.
+   * annotations come first, then the test's own, and entries past the
+   * per-test limit of 256 are dropped.
    */
   annotation?: TestAnnotation | readonly TestAnnotation[];
 }
