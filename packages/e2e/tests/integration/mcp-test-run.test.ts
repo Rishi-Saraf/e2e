@@ -13,8 +13,9 @@
  * name that selects no test, several, or one a session cannot run alone fails
  * before anything boots. In-process: the replay cache serves a session's test
  * as it serves `e2e run`, both ways, with a scripted model; two sessions
- * collect and run their tests one at a time; and an open cancelled while its
- * test waits for its turn runs none of it.
+ * collect and run their tests one at a time; a worker fixture tears down
+ * with its own session's worker env; and an open cancelled while its test
+ * waits for its turn runs none of it.
  */
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -600,6 +601,24 @@ test('holds its turn', async ({ app }) => {
 `,
         'tests/indexes-a.e2e.ts': INDEXES,
         'tests/indexes-b.e2e.ts': INDEXES,
+        // Its worker fixture's teardown runs at close_session, beside another session's.
+        'tests/worker-teardown.e2e.ts': `import { appendFileSync } from 'node:fs';
+import { test as base } from 'e2e';
+
+const test = base.extend<{}, { tracked: string }>({
+  tracked: [async ({}, use, workerInfo) => {
+    await use('tracked');
+    const { TEST_WORKER_INDEX, TEST_PARALLEL_INDEX } = process.env;
+    const line = [workerInfo.workerIndex, workerInfo.parallelIndex, TEST_WORKER_INDEX, TEST_PARALLEL_INDEX].join('/');
+    appendFileSync(new URL('../worker-teardown.txt', import.meta.url), line + '\\n');
+  }, { scope: 'worker' }],
+});
+
+test('uses a worker fixture', async ({ app, tracked }) => {
+  await app.open('/');
+  test.info().annotations.push({ type: 'fixture', description: tracked });
+});
+`,
         'tests/marked.e2e.ts': `import { writeFileSync } from 'node:fs';
 import { beforeAll, test } from 'e2e';
 
@@ -673,6 +692,29 @@ test('marks', async ({ app }) => {
       }
       expect(process.env['TEST_WORKER_INDEX']).toBe(before.worker);
       expect(process.env['TEST_PARALLEL_INDEX']).toBe(before.parallel);
+    });
+
+    it('tears a worker fixture down with its own session\'s worker env set, beside another open session', async () => {
+      const before = { worker: process.env['TEST_WORKER_INDEX'], parallel: process.env['TEST_PARALLEL_INDEX'] };
+      const sessions = inProcessHost(project);
+      const other = inProcessHost(project);
+      try {
+        const kept = await other.open({ test: 'tests/indexes-a.e2e.ts' });
+        expect(kept).toMatch(/passed/);
+        expect(await sessions.open({ test: 'tests/worker-teardown.e2e.ts' })).toMatch(/passed/);
+        await sessions.closeAll('done');
+        const lines = readFileSync(path.join(project.dir, 'worker-teardown.txt'), 'utf8').trim().split('\n');
+        expect(lines).toHaveLength(1);
+        const [workerIndex, parallelIndex, envWorker, envParallel] = lines[0]!.split('/');
+        expect(parallelIndex).toBe('1');
+        expect(envWorker).toBe(workerIndex);
+        expect(envParallel).toBe(parallelIndex);
+        expect(process.env['TEST_WORKER_INDEX']).toBe(before.worker);
+        expect(process.env['TEST_PARALLEL_INDEX']).toBe(before.parallel);
+      } finally {
+        await sessions.closeAll('done');
+        await other.closeAll('done');
+      }
     });
 
     it('collect and run their tests one at a time, and both pass', async () => {

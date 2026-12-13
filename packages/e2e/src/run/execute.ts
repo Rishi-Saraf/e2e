@@ -143,6 +143,12 @@ export interface TargetExecutorOptions extends WorkerEngineOptions {
   readonly events?: ExecutionEvents;
   /** The virtual file of tests registered in memory, and the agents they run as; see `InMemoryAttempts`. */
   readonly inMemory?: InMemoryAttempts | undefined;
+  /**
+   * Runs the worker fixtures' teardown where the executor's other test code
+   * runs: in `e2e mcp`, in its session's turn with the session's worker env
+   * set. Torn down directly when absent.
+   */
+  readonly testCodeTurn?: ((work: () => Promise<void>) => Promise<void>) | undefined;
 }
 
 /**
@@ -228,7 +234,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
 
   /** Tears the worker fixtures down, then disposes the engine worker. */
   override async dispose(options: { readonly reuseSignal?: AbortSignal } = {}): Promise<void> {
-    await this.suiteHooks.tearDownWorkerFixtures();
+    await this.suiteHooks.tearDownWorkerFixtures(this.options.testCodeTurn);
     await super.dispose(options);
   }
 

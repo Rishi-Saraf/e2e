@@ -17,7 +17,7 @@ import type { StandaloneAttempt, StandaloneSessionOptions } from '@e2e-dev/core/
 import { holdSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { TargetExecutor } from '../run/execute.ts';
 import type { WorkerSlots } from '../run/worker/protocol.ts';
-import { createStandaloneTestRun, type StandaloneTest, type StandaloneTestRun } from '../run/standalone-test.ts';
+import { createStandaloneTestRun, inWorkerTurn, type StandaloneTest, type StandaloneTestRun } from '../run/standalone-test.ts';
 
 export interface StandaloneAttemptOptions extends StandaloneHostOptions, StandaloneSessionOptions {
   /**
@@ -77,7 +77,9 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
   let single: SingleAttempt<TargetExecutor>;
   try {
     single = await openSingleAttempt(options, options, {
-      engine: (engineOptions) => new TargetExecutor({ ...engineOptions, slots: slots.slots, isolated: false }),
+      engine: (engineOptions) => new TargetExecutor({
+        ...engineOptions, slots: slots.slots, isolated: false, testCodeTurn: (work) => inWorkerTurn(slots.slots, work),
+      }),
       identity: (attemptId) => ({
         testId: test?.pair.test.id ?? `session:${target.name}`,
         segments: ['mcp', `${target.name}-${attemptId}`],

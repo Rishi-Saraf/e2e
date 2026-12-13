@@ -28,6 +28,7 @@ import type { AnnotationRecord } from '@e2e-dev/core/lib/run/records';
 import { AttemptVerdict, createAttemptTestInfo, type AttemptTestInfoHandle } from './attempt-verdict.ts';
 import { attemptStep, isRuntimeSkip } from '../internal/skip.ts';
 import { publishTestInfo } from './test-info.ts';
+import type { WorkerSlots } from './worker/protocol.ts';
 import { swapWorkerEnv } from './worker/worker-env.ts';
 import { settleExpectedFailure } from './expected-failure.ts';
 import { withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
@@ -58,6 +59,18 @@ function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T> {
  * nobody handled is charged to the turn it lands in.
  */
 const takeTurn = oneAtATime();
+/** Runs `work` in a turn of its own with `slots` in the worker env, as the hooks and body of a test on that worker run. */
+export function inWorkerTurn<T>(slots: Pick<WorkerSlots, 'workerIndex' | 'parallelIndex'>, work: () => Promise<T>): Promise<T> {
+  return takeTurn(async () => {
+    const restoreEnv = swapWorkerEnv(slots);
+    try {
+      return await work();
+    } finally {
+      restoreEnv();
+    }
+  });
+}
+
 /** Collection takes one slot per process too (`collectModule`), and a file's top-level await can yield it. */
 const collectAlone = oneAtATime();
 

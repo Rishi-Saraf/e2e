@@ -97,17 +97,24 @@ export class SuiteHooks implements SuiteHookRunner {
 
   /**
    * Tears the worker fixtures down, last set up first, each within its own
-   * cleanup budget. A failed teardown is a run error.
+   * cleanup budget, inside `turn` when one is given and any fixture was set
+   * up. A failed teardown is a run error.
    */
-  async tearDownWorkerFixtures(): Promise<void> {
+  async tearDownWorkerFixtures(turn?: (work: () => Promise<void>) => Promise<void>): Promise<void> {
     const { config, workerFixtures, runErrors } = this.context;
-    for (const teardown of workerFixtures.close()) {
-      try {
-        const label = `fixture "${teardown.name}" teardown`;
-        await this.within(label, config.cleanupTimeout, { name: `a worker ${label}`, settable: false }, () => teardown.run());
-      } catch (cause) {
-        runErrors.push({ error: serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: config.projectRoot }) });
+    const teardowns = workerFixtures.close();
+    // A worker no test code ran on waits for no turn: its close may be what the turn's holder waits for.
+    if (teardowns.length === 0) return;
+    const tearDown = async (): Promise<void> => {
+      for (const teardown of teardowns) {
+        try {
+          const label = `fixture "${teardown.name}" teardown`;
+          await this.within(label, config.cleanupTimeout, { name: `a worker ${label}`, settable: false }, () => teardown.run());
+        } catch (cause) {
+          runErrors.push({ error: serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: config.projectRoot }) });
+        }
       }
-    }
+    };
+    await (turn?.(tearDown) ?? tearDown());
   }
 }
