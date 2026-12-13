@@ -255,7 +255,8 @@ test('ran one', async ({}, testInfo) => {
   });
 
   it('redacts a provider key a test exports in its body, after its last step, from its annotations and error', async () => {
-    const key = 'sk-probe-Body-Ql42vN8cXk3Rw7Jm5Ty1';
+    const annotationKey = 'sk-probe-Body-Ql42vN8cXk3Rw7Jm5Ty1';
+    const errorKey = 'sk-probe-Err-Zm91bK4pWs6Vx2Dn8Hq3';
     const previous = process.env['OPENAI_API_KEY'];
     const { engine } = createFakeEngine();
     try {
@@ -270,18 +271,13 @@ test.afterEach(() => {
 });
 
 test('exports a key', async ({}, testInfo) => {
-  process.env.OPENAI_API_KEY = ${JSON.stringify(key)};
+  process.env.OPENAI_API_KEY = ${JSON.stringify(annotationKey)};
   testInfo.annotations.push({ type: 'key', description: 'key ' + process.env.OPENAI_API_KEY });
 });
 
 test('throws a key', async () => {
-  process.env.OPENAI_API_KEY = ${JSON.stringify(key)};
-  try {
-    throw new Error('saw ' + process.env.OPENAI_API_KEY);
-  } finally {
-    if (original === undefined) delete process.env.OPENAI_API_KEY;
-    else process.env.OPENAI_API_KEY = original;
-  }
+  process.env.OPENAI_API_KEY = ${JSON.stringify(errorKey)};
+  throw new Error('saw ' + process.env.OPENAI_API_KEY);
 });
 `,
         },
@@ -291,6 +287,7 @@ test('throws a key', async () => {
         assertValidReport(outcome.report);
         const written = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
         expect(written).not.toContain('Ql42vN8cXk3Rw7Jm5Ty1');
+        expect(written).not.toContain('Zm91bK4pWs6Vx2Dn8Hq3');
         const byTitle = (title: string) => outcome.report.run.results.find((result) => result.titlePath.at(-1) === title)!;
         expect(byTitle('exports a key').annotations).toEqual([{ type: 'key', description: 'key <secret:OPENAI_API_KEY>' }]);
         expect(byTitle('throws a key').attempts[0]!.error!.message).toBe('saw <secret:OPENAI_API_KEY>');

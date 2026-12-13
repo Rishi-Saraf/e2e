@@ -619,6 +619,12 @@ test('uses a worker fixture', async ({ app, tracked }) => {
   test.info().annotations.push({ type: 'fixture', description: tracked });
 });
 `,
+        'tests/skip-secret.e2e.ts': `import { test } from 'e2e';
+
+test('skips with a split secret', () => {
+  test.skip('sk-proj-ABCDEFG\\u001b[32mHIJKLMNOPQRST');
+});
+`,
         'tests/marked.e2e.ts': `import { writeFileSync } from 'node:fs';
 import { beforeAll, test } from 'e2e';
 
@@ -714,6 +720,22 @@ test('marks', async ({ app }) => {
       } finally {
         await sessions.closeAll('done');
         await other.closeAll('done');
+      }
+    });
+
+    it('redacts an escape-split secret whole in a runtime test.skip reason', async () => {
+      const sessions = inProcessHost(project, {
+        secrets: {
+          PREFIX: 'sk-proj-',
+          KEY: 'sk-proj-ABCDEFGHIJKLMNOPQRST',
+        },
+      });
+      try {
+        const opened = await sessions.open({ test: 'tests/skip-secret.e2e.ts' });
+        expect(opened).toContain('Reason: <secret:KEY>');
+        expect(opened).not.toContain('HIJKLMNOPQRST');
+      } finally {
+        await sessions.closeAll('done');
       }
     });
 

@@ -21,7 +21,7 @@ import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import {
-  classifyError, ConfigurationError, E2EError, InfrastructureError, serializeError, TestError, TestTimeoutError, type ErrorPhase, type SerializedError,
+  classifyError, ConfigurationError, E2EError, InfrastructureError, redactRecordedText, serializeError, TestError, TestTimeoutError, truncateUtf8, type ErrorPhase, type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
 import { lateExpectedFailureError, type ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
 import type { AnnotationRecord } from '@e2e-dev/core/lib/run/records';
@@ -457,11 +457,12 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       verdict.note(cause, 'cleanup');
     }
     const error = verdict.serializedFailure();
+    const skipReason = skipped === undefined ? undefined : truncateUtf8(redactRecordedText(skipped.reason, env.redact), 8192);
     // A copy: teardown failures land on the verdict after this outcome is reported.
     const settled: { status: StandaloneTestOutcome['status']; error?: SerializedError; skip?: string; secondaryErrors: SerializedError[]; expectedFailure?: ExpectedFailureInfo } = {
       status,
       ...(error === undefined ? {} : { error }),
-      ...(skipped === undefined ? {} : { skip: skipped.reason }),
+      ...(skipReason === undefined ? {} : { skip: skipReason }),
       secondaryErrors: [...verdict.secondaryErrors],
     };
     settleExpectedFailure(settled, verdict.expectedFailure, { serialize: (expected) => serialize(expected, 'body'), redact: env.redact });
@@ -470,7 +471,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       ...(settled.error === undefined ? {} : { error: settled.error }),
       ...(settled.expectedFailure === undefined ? {} : { expectedFailure: settled.expectedFailure }),
       secondaryErrors: settled.secondaryErrors,
-      ...(skipped === undefined ? {} : { skipReason: skipped.reason }),
+      ...(skipReason === undefined ? {} : { skipReason }),
       ...(evidence === undefined ? {} : { failure: evidence }),
       annotations,
       durationMs: Date.now() - startedMs,

@@ -499,8 +499,13 @@ export function sanitizeRecordedText(text: string): string {
   return stripVTControlCharacters(text).replace(RECORDED_CONTROL_PATTERN, '\uFFFD');
 }
 
-/** A `<secret:name>` marker, for comparing what two redactions left in the open. */
-const ANY_MARKER = /<secret:[^<>]*>/g;
+/**
+ * Standard ECMA-48 VT escape sequences (CSI, OSC, DCS/SOS/PM/APC, 2-byte ESC)
+ * plus any single recorded control character. Each chunk is verified against
+ * `sanitizeRecordedText` so an unrecognized sequence fails closed.
+ */
+// oxlint-disable-next-line no-control-regex -- matching VT escapes and control chars
+const RECORDED_CONTROL_CHUNK = /(?:\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[PX^_][^\u001b]*\u001b\\|[@-Z\\-_])|\u009b[0-?]*[ -/]*[@-~])+|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\r(?!\n)/g;
 
 /** What `redactRecordedText` returns when neither order of redacting and stripping covers what the other does. */
 const REDACTED_WHOLE = '<redacted>';
@@ -512,30 +517,73 @@ const REDACTED_WHOLE = '<redacted>';
  * split one (`sk-proj-` before `sk-proj-...`) take its place and leave the
  * rest. Stripping can also break a value: one that holds an escape sequence
  * itself, or that an escape swallows a character of. So the raw text is
- * redacted too, and its result is kept when it shows only text the other
- * shows. When each shows text the other hides, both are unsafe and nothing
+ * redacted too; when the two orders disagree, `joined` is kept only if the raw
+ * pass matched nothing across a control chunk, `split` is kept only if the
+ * stripped pass matched nothing across a control chunk, and otherwise nothing
  * of the text is kept.
  */
 export function redactRecordedText(text: string, redact: (text: string) => string): string {
   const clean = sanitizeRecordedText(text);
   const joined = redact(clean);
   if (clean === text) return joined;
-  const split = redact(sanitizeRecordedText(redact(text)));
+  const raw = redact(text);
+  if (raw === text) return joined;
+  const split = redact(sanitizeRecordedText(raw));
   if (split === joined) return joined;
-  const shownJoined = joined.replace(ANY_MARKER, '');
-  const shownSplit = split.replace(ANY_MARKER, '');
-  if (isSubsequence(shownJoined, shownSplit)) return joined;
-  if (isSubsequence(shownSplit, shownJoined)) return split;
+  if (joined === clean) return split;
+  const chunks = splitRecordedChunks(text, clean);
+  if (chunks === undefined) return REDACTED_WHOLE;
+  let piecewiseRaw = '';
+  let piecewiseClean = '';
+  for (const chunk of chunks) {
+    if (chunk.control) {
+      piecewiseRaw += chunk.raw;
+      piecewiseClean += chunk.sanitized;
+    } else {
+      const masked = redact(chunk.raw);
+      piecewiseRaw += masked;
+      piecewiseClean += masked;
+    }
+  }
+  if (raw === piecewiseRaw) return joined;
+  if (joined === piecewiseClean) return split;
   return REDACTED_WHOLE;
 }
 
-/** Whether every character of `part` appears in `whole`, in order. */
-function isSubsequence(part: string, whole: string): boolean {
-  let at = 0;
-  for (let index = 0; index < whole.length && at < part.length; index += 1) {
-    if (part.charCodeAt(at) === whole.charCodeAt(index)) at += 1;
+interface RecordedChunk {
+  readonly raw: string;
+  readonly sanitized: string;
+  readonly control: boolean;
+}
+
+/**
+ * Splits `text` into plain runs (untouched by `sanitizeRecordedText`) and
+ * control/escape runs, verifying the reassembled sanitized text equals `clean`.
+ * Returns `undefined` if `stripVTControlCharacters` parsed an escape differently.
+ */
+function splitRecordedChunks(text: string, clean: string): readonly RecordedChunk[] | undefined {
+  const chunks: RecordedChunk[] = [];
+  let cursor = 0;
+  let rebuilt = '';
+  for (const match of text.matchAll(RECORDED_CONTROL_CHUNK)) {
+    const start = match.index;
+    if (start > cursor) {
+      const plain = text.slice(cursor, start);
+      chunks.push({ raw: plain, sanitized: plain, control: false });
+      rebuilt += plain;
+    }
+    const raw = match[0];
+    const sanitized = sanitizeRecordedText(raw);
+    chunks.push({ raw, sanitized, control: true });
+    rebuilt += sanitized;
+    cursor = start + raw.length;
   }
-  return at === part.length;
+  if (cursor < text.length) {
+    const plain = text.slice(cursor);
+    chunks.push({ raw: plain, sanitized: plain, control: false });
+    rebuilt += plain;
+  }
+  return rebuilt === clean ? chunks : undefined;
 }
 
 /** Truncates a string so its UTF-8 encoding fits maxBytes without splitting a code point. */

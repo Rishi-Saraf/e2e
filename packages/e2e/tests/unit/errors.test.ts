@@ -264,6 +264,35 @@ describe('redactRecordedText', () => {
     for (const part of ['HIJKLMNOPQRST', 'colored-tail']) expect(redacted).not.toContain(part);
   });
 
+  it('keeps nothing when an unredacted secret happens to be a subsequence of the other pass', () => {
+    const ledger = ledgerWith([
+      ['PREFIX', 'sk-proj-'],
+      ['KEY', 'sk-proj-p1r2i3v4a5t6e7T8o9k0e1n'],
+      ['TOKEN', 'private\u001b[34mToken'],
+    ]);
+    const text = 'sk-proj-p1r2i3v4\u001b[32ma5t6e7T8o9k0e1nprivate\u001b[34mToken';
+    const redacted = redactRecordedText(text, ledger.redact);
+    expect(redacted).toBe('<redacted>');
+
+    const fable = ledgerWith([['P', 'sk-proj-'], ['K', 'sk-proj-XaYbZc'], ['A', 'X\u001b[31mYZ']]);
+    expect(redactRecordedText('X\u001b[31mYZsk-proj-\u001b[31mXaYbZc tail', fable.redact)).toBe('<redacted>');
+
+    const repeated = ledgerWith([
+      ['PREFIX', 'sk-proj-'],
+      ['KEY', 'sk-proj-1234 AAABBB 5678'],
+      ['TOKEN', 'AAA\u001b[34mBBB'],
+    ]);
+    const textRepeated = 'sk-proj-\u001b[32m1234 AAABBB 5678 AAA\u001b[34mBBB sk-proj-\u001b[32m1234 AAABBB 5678';
+    expect(redactRecordedText(textRepeated, repeated.redact)).toBe('<redacted>');
+  });
+
+  it('redacts an escape-holding secret wrapped in literal marker-shaped input', () => {
+    const token = 'secret-\u001b[32mvalue-0123456789';
+    const ledger = ledgerWith([['TOKEN', token], ['OTHER', 'other-secret-value']]);
+    expect(redactRecordedText(`key <secret:${token}>`, ledger.redact)).toBe('key <secret:<secret:TOKEN>>');
+    expect(redactRecordedText(`other-secret-value key <secret:${token}>`, ledger.redact)).toBe('<secret:OTHER> key <secret:<secret:TOKEN>>');
+  });
+
   it('only strips text with nothing to redact', () => {
     expect(redactRecordedText('\u001b[1mbold\u001b[0m text\r\n', ledgerWith([['TOKEN', 'token-value-0123']]).redact)).toBe('bold text\r\n');
   });
