@@ -29,7 +29,7 @@ function collectFile(value: string, previous: string[] = []): string[] {
 function jsonUsageErrors(argv: readonly string[]): boolean {
   const end = argv.indexOf('--');
   const flags = end === -1 ? argv : argv.slice(0, end);
-  return flags.includes('--json') && !flags.includes('--help') && !flags.includes('-h');
+  return flags.includes('--json');
 }
 
 /** Prints commander's usage error as the failure envelope every `e2e session --json` failure prints. */

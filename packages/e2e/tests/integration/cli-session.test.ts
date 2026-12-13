@@ -612,6 +612,7 @@ describe('e2e session CLI gateway', () => {
     // Commander's own usage errors print the same envelope on stdout, and nothing on stderr.
     const usage: readonly (readonly [args: readonly string[], message: string])[] = [
       [['open', '--max-sessions', '0'], "option '--max-sessions <n>' argument '0' is invalid"],
+      [['open', '--config', '-h', '--max-sessions', '0'], "option '--max-sessions <n>' argument '0' is invalid"],
       [['call'], "missing required argument 'tool'"],
       [['call', '--bogus', 'observe'], "unknown option '--bogus'"],
     ];
