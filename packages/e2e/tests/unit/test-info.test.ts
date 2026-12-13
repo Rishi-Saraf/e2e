@@ -739,6 +739,22 @@ describe('reporter rendering of annotations', () => {
     expect(result!.attempts.at(-1)!.annotations).toEqual(result!.annotations);
   });
 
+  it('keeps no annotations for a test the --last-failed rerun never reached when the run that reached it had none', () => {
+    const previous = sampleReport();
+    const { annotations: _none, ...bare } = previous.run.results[0]!;
+    const failed: ReportResult = { ...bare, status: 'failed' };
+    // Declared since: the rerun lists them though it never reached the test.
+    const unreached: ReportResult = { ...bare, status: 'interrupted', annotations: [{ type: 'issue', description: 'added later' }], attempts: [] };
+    const folded = foldLastRun(
+      { ...previous, run: { ...previous.run, results: [unreached] } },
+      { ...previous, run: { ...previous.run, results: [failed] } },
+    );
+    const [result] = folded.run.results;
+    expect(result!.status).toBe('failed');
+    expect(result!.annotations).toBeUndefined();
+    expect('annotations' in result!).toBe(false);
+  });
+
   it('shows the rerun\'s own annotations for a test it reached', () => {
     const previous = sampleReport();
     const before: ReportResult = { ...previous.run.results[0]!, status: 'failed', annotations: [{ type: 'run', description: 'first' }] };

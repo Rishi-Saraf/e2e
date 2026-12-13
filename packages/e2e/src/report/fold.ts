@@ -57,14 +57,14 @@ function foldRerun(current: ReportResult, history: readonly ReportResult[]): Rep
   const failedBefore = failure !== undefined || flaky !== undefined;
   const kept = unreached(current) ? (failure ?? flaky ?? before.findLast((result) => result.status === 'passed')) : undefined;
   const status = current.status === 'passed' && failedBefore ? 'flaky' : (kept?.status ?? current.status);
-  // The kept verdict's attempts pushed these; the rerun's are only the declared ones.
-  const annotations = kept?.annotations ?? current.annotations;
   const serialGroupId = current.serialGroupId ?? (unreached(current) ? before.findLast((result) => result.serialGroupId !== undefined)?.serialGroupId : undefined);
   const attempts =
     serialGroupId === undefined
       ? [...before.flatMap((result) => result.attempts), ...current.attempts].map((attempt, index) => ({ ...attempt, index }))
       : [];
-  const { skip, ...row } = current;
+  const { skip, annotations: rerunAnnotations, ...row } = current;
+  // The kept verdict's attempts pushed these, or none; the rerun's are only the declared ones.
+  const annotations = kept === undefined ? rerunAnnotations : kept.annotations;
   return {
     ...row,
     status,
