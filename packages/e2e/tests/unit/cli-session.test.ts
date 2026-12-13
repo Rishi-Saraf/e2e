@@ -54,8 +54,9 @@ function makeTemp(prefix: string): string {
 }
 
 /** Exercises the authenticated socket and waits for the daemon to finish shutdown. */
-async function withDaemon(request: (meta: DaemonMeta) => Promise<void>, telemetry?: Telemetry): Promise<void> {
+async function withDaemon(request: (meta: DaemonMeta) => Promise<void>, telemetry?: Telemetry, config?: string): Promise<void> {
   const cwd = makeTemp('e2e-ipc-');
+  if (config !== undefined) fs.writeFileSync(path.join(cwd, 'e2e.config.mjs'), config);
   const env = { E2E_SESSION_DIR: path.join(cwd, 'ipc') };
   const stop = new AbortController();
   let onReady!: (meta: DaemonMeta) => void;
@@ -367,6 +368,23 @@ describe('wire schemas & socket metadata', () => {
     else expect(debug).toEqual([]);
   });
 
+  it.each([true, false])('reads project telemetry (%s) before reporting a standalone open rejected before its config loads', async (enabled) => {
+    const debug: string[] = [];
+    const telemetry = new Telemetry({
+      version: 'test',
+      env: { E2E_TELEMETRY_DEBUG: '1' },
+      configDir: makeTemp('e2e-prefs-'),
+      write: (text) => void debug.push(text),
+      projectId: async () => undefined,
+    });
+    await withDaemon(async (meta) => {
+      await expect(sendDaemonRequest(meta, 'test', { type: 'open', options: { path: '/', test: 'login' } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }, telemetry, `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { telemetry: ${enabled}, targets: [{ name: 'web', engine: defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ open: async () => ({ dispose: async () => {} }), dispose: async () => {} }) }) }] };\n`);
+    await telemetry.flush();
+    if (enabled) expect(debug.join('')).toContain('e2e_session');
+    else expect(debug).toEqual([]);
+  });
+
   it.each(['protocol', 'hello', 'extra hello', 'requestId'])('rejects a daemon reply with an unexpected %s', async (mode) => {
     const cwd = makeTemp('e2e-wire-');
     const address = sessionAddress(cwd, { E2E_SESSION_DIR: path.join(cwd, 'ipc') });
@@ -536,6 +554,14 @@ describe('wire schemas & socket metadata', () => {
       required: ['<secret:key>'],
       dependentRequired: { '<secret:key>': ['<secret:key>'] },
     } });
+  });
+
+  it('redacts a numeric secret in schema literal data', () => {
+    const redact = (text: string): string => text.replaceAll('424242', '<secret:pin>');
+    const tools: ToolSet = { unlock: tool({ description: 'Unlocks.', inputSchema: z.object({ pin: z.number().default(424242), code: z.literal(424242), count: z.number().default(3) }) }) };
+    const { inputSchema } = toolContract('unlock', tools['unlock']!, false, true, redact);
+    expect(inputSchema.properties).toMatchObject({ pin: { default: '<secret:pin>' }, code: { const: '<secret:pin>' }, count: { default: 3 } });
+    expect(JSON.stringify(inputSchema)).not.toContain('424242');
   });
 
   it.skipIf(process.platform === 'win32')('gives a symlinked config and its target one daemon scope', () => {

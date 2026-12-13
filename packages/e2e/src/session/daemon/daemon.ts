@@ -301,10 +301,10 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     onSessionEnd: (summary) => {
       const { telemetry } = options;
       if (telemetry === undefined) return;
-      // An attach-only daemon loads no config, so the project's `telemetry` key is read before its first event leaves.
-      const ready = summary.attached && guard.loadedConfigs.size === 0 ? readTelemetryOnce(telemetry) : Promise.resolve(telemetry.enabled);
+      // Until a session has loaded the config (attach-only, or an open rejected before its load finished), the project's `telemetry` key is read first; a read that fails or times out sends nothing.
+      const ready = guard.loadedConfigs.size === 0 ? readTelemetryOnce(telemetry) : Promise.resolve(telemetry.enabled);
       void ready.then((enabled) => {
-        if (!enabled) return;
+        if (!enabled || !telemetry.enabled) return;
         telemetry.record(liveSessionEvent(summary));
         return telemetry.sendQueued();
       });

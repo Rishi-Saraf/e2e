@@ -231,6 +231,12 @@ export function redactJsonValue(
   mode: 'wire' | 'schema' | 'names' | 'data' = 'wire',
 ): unknown {
   if (typeof value === 'string') return redact(value);
+  // A numeric secret (a PIN) serializes as its digits, so a number holding one becomes its redacted text.
+  if (typeof value === 'number') {
+    const text = String(value);
+    const redacted = redact(text);
+    return redacted === text ? value : redacted;
+  }
   if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, redact, skipKey, mode));
   if (typeof value === 'object' && value !== null) {
     const obj = value as Record<string, unknown>;
