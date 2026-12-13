@@ -8,7 +8,7 @@
 
 import { AppError } from 'agent-device';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { obj, type EnginePrepareResult } from '@e2e-dev/core/engine';
+import type { EnginePrepareResult } from '@e2e-dev/core/engine';
 import type { MobileWorkerData } from '../../src/bindings.ts';
 import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import { createFakeClient, type FakeClient } from '../helpers/fake-client.ts';
@@ -45,7 +45,7 @@ function pool(script: (fake: FakeClient, session: string) => void) {
     }),
   );
   const prepared = (maxWorkers: number, onNotice: (line: string) => void) =>
-    engine.prepare!({ runId: 'run-1', targetName: 'ios', app: { declared: obj({ bundleId: 'Settings' }) }, projectRoot: PROJECT_ROOT, headed: false, maxWorkers, signal: new AbortController().signal, onEvent: (event) => onNotice(event.message) });
+    engine.prepare!({ runId: 'run-1', targetName: 'ios', app: { declared: { bundleId: 'Settings' } }, projectRoot: PROJECT_ROOT, headed: false, maxWorkers, signal: new AbortController().signal, onEvent: (event) => onNotice(event.message) });
   let last: EnginePrepareResult<MobileWorkerData> | undefined;
   return {
     clients,
@@ -238,6 +238,20 @@ describe('a device another agent-device session holds', () => {
       });
       await disposeHarnesses();
     }
+  });
+
+  it('names a session the rollback could not close once, beside the boot refusal, with the recovery', async () => {
+    const h = harness({ device: undefined });
+    h.fake.respond('devices.list', () => [device('A')]);
+    h.fake.respond('devices.boot', refuse(claimed, ['A']));
+    h.fake.respond('sessions.close', () => { throw new AppError('COMMAND_FAILED', 'close refused'); });
+    const session = `e2e-${OWNER}-run_1-${IOS_TARGET}-0`;
+    const failure = await h.prepare().catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({ code: 'ENGINE_FAILURE' });
+    const text = (failure as Error).message;
+    expect(text).toMatch(/^boot failed: ios device A is owned by session/);
+    expect(text).toContain(`\nagent-device could not close session "${session}" (close refused). Release each held device with \`npx agent-device close --session <name>\``);
+    expect(text.split(session)).toHaveLength(2);
   });
 
   it('opens a second context on the next device another session does not hold', async () => {

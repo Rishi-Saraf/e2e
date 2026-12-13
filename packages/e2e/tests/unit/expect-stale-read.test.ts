@@ -1,7 +1,7 @@
 /**
- * A read whose ref another lookup superseded says nothing about the node: a
- * matcher or `waitFor` that accepts absence samples again instead of passing
- * on it.
+ * A lookup another one superseded still answers the node it matched: a
+ * matcher or `waitFor` that accepts absence never passes on a node that is
+ * still there.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -17,8 +17,8 @@ const banner: SemanticNode = { ref: { id: 'banner', revision: '' }, role: 'alert
 
 /**
  * A screen that always shows the banner, with lookups answered together in
- * pairs: the second supersedes the first one's ref before it is read. Only
- * the first `racedPairs` pairs race.
+ * pairs: the second supersedes the first one's ref. Only the first
+ * `racedPairs` pairs race.
  */
 async function racedScreen(racedPairs = 1) {
   let lookups = 0;
@@ -58,14 +58,14 @@ describe('a read superseded by a concurrent lookup', () => {
     expect([first, second]).toEqual(['ASSERTION_FAILED', 'ASSERTION_FAILED']);
   });
 
-  it('reports a last read that went stale as stale, not as a hidden or missing node', async () => {
+  it('reports the node its own lookup answered, whatever a concurrent lookup minted since', async () => {
     const locator = await racedScreen(Number.POSITIVE_INFINITY);
     const message = (promise: Promise<void>) => promise.then(() => 'passed', (error: Error) => error.message);
     const [first, second] = await Promise.all([
       message(expectFixture(locator).toBeHidden()),
       message(expectFixture(locator).toBeHidden()),
     ]);
-    expect(first).toContain('observed: a node that went stale before it was read (match count 1)');
+    expect(first).toContain('observed: visible (match count 1)');
     expect(second).toContain('observed: visible (match count 1)');
   });
 

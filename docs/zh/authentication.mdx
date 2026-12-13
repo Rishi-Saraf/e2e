@@ -276,7 +276,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 
 - 不指定 `session` 时，新上下文以未登录状态启动。
 - 报告会在 `name` 下记录它的步骤和视频，且它随测试结束而关闭。
-- 适用于网页端、bidi 和 Electron 测试目标。Electron 不保存会话，因此其第二个应用进程从空白数据开始。在桌面端或移动端测试目标上，请改为[在测试内打开第二个宿主](/core#open-a-host-inside-a-test)。
+- 适用于网页端、bidi 和 Electron 测试目标。Electron 不保存会话，因此其第二个应用进程从空白数据开始。在桌面端或移动端测试目标上，请改为[在测试内打开第二个宿主](/core)。
 
 名称规则和错误请参阅 [`context.create`](/reference/context#create)。
 

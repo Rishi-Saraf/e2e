@@ -19,9 +19,9 @@ const ENVIRONMENT_TIMEOUT_MS = 1_000;
 
 export class TraceFeed {
   /**
-   * `tab` reads the open tab a screen id names, or the one shown for none,
-   * without touching the error latch: its page, and the registry a screen
-   * is captured against, then let go. `emit` takes each screen.
+   * `tab` reads the open tab a screen id names, or the one shown for none:
+   * its page, and the registry a screen is captured against, then let go.
+   * `emit` takes each screen.
    */
   constructor(
     private readonly emit: (snapshot: EngineSnapshot) => void,

@@ -35,7 +35,7 @@ interface Sample {
   /** How much of `node` is inside the viewport, for a `measuresViewport` matcher. */
   readonly intersection?: ViewportIntersection;
   /**
-   * The ref went stale before it was read or measured. Such a sample is never
+   * The ref went stale before it was measured. Such a sample is never
    * evaluated, negated or not: a node a race superseded is not a gone one.
    */
   readonly stale?: boolean;
@@ -250,17 +250,13 @@ class AsyncExpectationImpl implements AsyncExpectation {
       const { node, count, stale, intersection } = await engine.readViewport(this.internals.expression, reads);
       return { count, node, nodes: [], stale, ...(intersection === undefined ? {} : { intersection }) };
     }
-    if (spec.wholeSet === 'read') {
+    if (spec.wholeSet === 'read' || spec.wholeSet === true) {
       const nodes = await engine.readAllNow(this.internals.expression, reads);
-      return { count: nodes.length, node: null, nodes };
-    }
-    if (spec.wholeSet === true) {
-      const refs = await engine.resolveNow(this.internals.expression, reads);
-      return { count: refs.length, node: null, nodes: [] };
+      return { count: nodes.length, node: null, nodes: spec.wholeSet === 'read' ? nodes : [] };
     }
     const missingFrame = spec.evaluableWithoutNode === true ? 'empty' : 'wait';
-    const { node, count, stale } = await engine.tryRead(this.internals.expression, reads, missingFrame);
-    return { count, node, nodes: [], stale };
+    const { node, count } = await engine.tryRead(this.internals.expression, reads, missingFrame);
+    return { count, node, nodes: [] };
   }
 
   /** A state matcher; its Playwright flag set to `false` expects the opposite state. */
@@ -684,7 +680,7 @@ function editState(node: SemanticNode): 'disabled' | 'read-only' | 'editable' | 
 /** What the failure and the poll readings say a sample saw; a stale one saw nothing of the node. */
 function observedOf(spec: MatcherSpec, sample: Sample): string {
   if (sample.stale !== true) return spec.observed(sample);
-  return `a node that went stale before it was ${spec.measuresViewport === true ? 'measured' : 'read'}`;
+  return 'a node that went stale before it was measured';
 }
 
 function observedState(sample: Sample): string {

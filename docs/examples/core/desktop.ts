@@ -1,9 +1,8 @@
 import { launch } from '@e2e-dev/core';
 import { desktop } from '@e2e-dev/desktop/engine';
 
-await using myApp = await launch(desktop(), { app: { appPath: 'build/MyApp.app' } });
-await using session = await myApp.newSession();
-await session.app.open();
-await session.screen.getByRole('textbox', 'Username').fill('ada');
-await session.screen.getByRole('button', 'Sign in').tap();
-await session.context.closeApp();
+await using context = await launch(desktop(), { app: { appPath: 'build/MyApp.app' } });
+await context.app.open();
+await context.screen.getByRole('textbox', 'Username').fill('ada');
+await context.screen.getByRole('button', 'Sign in').tap();
+await context.closeApp();

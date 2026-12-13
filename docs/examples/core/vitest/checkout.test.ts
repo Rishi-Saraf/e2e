@@ -1,35 +1,24 @@
 import { expect, test as base } from 'vitest';
-import { launch, type Host } from '@e2e-dev/core';
-import { createAgent } from '@e2e-dev/core/agent';
-import { web, type WebContextMembers } from '@e2e-dev/web/engine';
+import { launch, type Context } from '@e2e-dev/core';
+import { web, type WebEngine } from '@e2e-dev/web/engine';
 import { gateway } from 'ai';
 
-const test = base.extend<{ host: Host<WebContextMembers> }>({
-  host: [async ({}, use) => {
-    const host = await launch(web(), {
+const test = base.extend<{ shop: Context<WebEngine> }>({
+  shop: [async ({}, use) => {
+    await using shop = await launch(web(), {
       app: { url: 'http://127.0.0.1:3000' },
-      handleSignals: false,
+      agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+      cache: { dir: '.e2e/cache' },
     });
-    try {
-      await use(host);
-    } finally {
-      await host.close();
-    }
+    await use(shop);
   }, { scope: 'file' }],
 });
 
-test('applies a coupon', async ({ host, signal, task }) => {
-  await using session = await host.newSession({ signal });
-  const agent = createAgent(session, {
-    model: gateway('anthropic/claude-sonnet-5-5'),
-    cache: { dir: '.e2e/cache' },
-  });
-
-  await session.app.open('/products/A-1001');
-  await agent.act('add the item to the cart and apply SAVE10', {
-    cacheKey: task.name,
-  });
-  await session.screen.getByRole('button', /pay now/i).waitFor();
-  const total = await session.screen.getByTestId('order-total').textContent();
+test('applies-a-coupon', async ({ shop, signal, task }) => {
+  await using context = await shop.create({ name: task.name, signal });
+  await context.app.open('/products/A-1001');
+  await context.agent.act('add the item to the cart and apply SAVE10');
+  await context.screen.getByRole('button', /pay now/i).waitFor();
+  const total = await context.screen.getByTestId('order-total').textContent();
   expect(total).toContain('$90');
 });

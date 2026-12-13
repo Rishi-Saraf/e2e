@@ -226,14 +226,22 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 | --- | --- | --- |
 | `name` | `string` | required |
 | `session` | `string` | - |
+| `storage` | `Blob` | - |
+| `signal` | `AbortSignal` | - |
 
 - `name` is what the report calls the context. It is 1 to 64 ASCII letters,
   digits, `_`, `.`, or `-`, and unique among the test's open contexts.
   Names are compared without case: `Reviewer` and `reviewer` are one name,
-  and `default`, `video`, and `launch-<n>` are refused.
+  and `default` and `video` are refused.
 - `session` is a session a setup test saved. The test must list it in its
   [`sessions`](/reference/test#sessions) or `session` option, so the setup
-  test runs first. Without `session` the context starts signed out.
+  test runs first. Without `session` or `storage`, browser and Electron
+  contexts start signed out; mobile takes another free device from the pool
+  with whatever app data that device holds (mobile and Electron save no
+  sessions).
+- From `e2e` 0.27.0, `storage` restores a [storage Blob](/reference/core#storage)
+  from the same engine and app. Passing both `storage` and `session` throws
+  `INVALID_ARGUMENT`. Use `signal` to cancel opening and subsequent operations.
 - On the web engine the new context is a second browser context in the
   test's own browser: no second browser starts, and a browser provider in
   `'worker'` scope leases none. One in `'attempt'` scope leases a fresh
@@ -430,8 +438,9 @@ await agent.act('Pay with the saved card');
 | `context.create({ session })` | yes | - | - | - |
 
 A member marked - is a type error when `test` comes from the engine's
-package, with one exception: `context.create({ session })` compiles on
-Electron, where no setup test can save a session to name.
+package or from [`createTest`](/reference/test#createtest), with one
+exception: `context.create({ session })` compiles on Electron and mobile,
+where no setup test can save a session to name.
 `context.create()` on a web target without a fresh browser context, and
 `close()` on the test's own context, compile and fail at run time.
 
@@ -440,8 +449,12 @@ sessions.
 
 ## Types
 
+Import `Context` from `e2e` for the test fixture. The runner also exports
+it as `TestContext`. For a context returned by [`launch()`](/reference/core#context),
+import `Context` from `@e2e-dev/core`.
+
 ```ts
-export interface Context<Platform extends string = string, Metadata = Readonly<Record<string, unknown>>> {
+export interface Context<Platform extends string = string, Metadata = object> {
   readonly name: string;
   readonly target: string;
   readonly platform: Platform;
@@ -451,6 +464,7 @@ export interface Context<Platform extends string = string, Metadata = Readonly<R
   readonly screen: Screen;
   create(options: ContextOptions): Promise<this>;
   close(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 export interface ContextOptions {
@@ -461,7 +475,7 @@ export interface ContextOptions {
 export interface WindowContext<
   S extends WindowScreen = WindowScreen,
   Platform extends string = string,
-  Metadata = Readonly<Record<string, unknown>>,
+  Metadata = object,
 > extends Context<Platform, Metadata> {
   readonly screen: S;
   screens(match?: ScreenMatcher): Promise<readonly S[]>;

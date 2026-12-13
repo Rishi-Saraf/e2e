@@ -107,7 +107,7 @@ as execuções.
 | Anotação | Significado |
 | --- | --- |
 | `mutates: true` | Altera estado. A chamada ocupa um slot do orçamento de ações do passo antes de rodar, falhe ou não, e roda em ordem com as outras ações. O [cache de replay](/cache) não consegue reproduzi-la, então o agente roda essa parte do passo ao vivo. |
-| `mutates: false` | Somente leitura. Roda sem ocupar um slot de ação e pode observar a tela ou ler propriedades de nós. |
+| `mutates: false` | Somente leitura. Roda sem ocupar um slot de ação e pode observar a tela. |
 | `platforms: ['ios', 'android']` | Oferece a ferramenta só nessas plataformas. Omita essa anotação para oferecer a ferramenta em todos os alvos. |
 
 ## Use um serviço a partir de uma ferramenta
@@ -225,42 +225,6 @@ const captureEvidence = defineTool(
 - `attachScreenshot(pixels, label)` adiciona a imagem aos artefatos do passo
   e retorna o id de artefato da imagem. Um rótulo reutilizado gera um arquivo
   numerado (`evidence-2.png`).
-
-## Leia o estilo computado de um nó
-
-Em uma ferramenta somente leitura, use `context.read` para medir o estilo
-renderizado de um nó listado na engine web:
-
-```ts
-const context = getToolContext(executionOptions);
-await context.observe();
-const result = await context.read({ id: nodeId }, {
-  style: ['color', 'font-weight', 'visibility', 'opacity'],
-});
-return result.style;
-```
-
-Passe o ID do nó da observação mais recente. O resultado contém apenas as
-propriedades pedidas, com os segredos ocultados como na árvore.
-Os valores usam o formato de CSS computado do navegador, como `rgb(255, 0, 0)` para vermelho.
-
-Peça propriedades da [lista de permissões de estilo computado](/reference/engine#rendered-node-properties).
-Propriedades personalizadas, conteúdo gerado, seletores e código da página são rejeitados.
-
-As leituras usam o prazo do passo e rodam em ordem com observações e ações,
-sem ocupar um slot de ação. Elas medem o valor atual no elemento original e
-não atualizam a observação nem esperam um valor mudar.
-Os valores computados de `visibility` e `opacity` descrevem o CSS do
-elemento, não se outro elemento o cobre ou se um ancestral o torna invisível.
-
-| Erro | Quando |
-| --- | --- |
-| `POLICY_DENIED` | Uma ferramenta `mutates: true` chama `read`, ou a engine não tem um método `readStyle`, como acontece com a engine mobile. |
-| `INVALID_ARGUMENT` | As opções ou os nomes das propriedades são inválidos. |
-| `LOCATOR_NOT_FOUND` | Não existe observação semântica, a mais recente não lista o ID, ou o elemento foi desconectado. Observe de novo antes de ler. |
-| `STEP_TIMEOUT` | A leitura esgotou o tempo restante do passo, incluindo um tempo limite da engine no prazo. Capturar o erro da leitura não faz o passo passar. |
-
-Use `platforms` em um teste para pular alvos que não leem estilos.
 
 ## Kits de ferramentas para dispositivos
 

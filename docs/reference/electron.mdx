@@ -256,7 +256,7 @@ Neither layer can set `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS`.
 | `keyboard` | `type` and `press` into whatever has focus in a window: [`screen.keyboard`](/reference/screen#keyboard) on that screen's window, the agent on the active one. |
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `url`, `locator`, `evaluate`, `isClosed`, `activate`, and `close`. No `newScreen`: only the app opens a window. `context.create()` starts a second app process on a user-data directory of its own. |
 | `locate` | Every `screen` query, and CSS selectors through [`screen.locator()`](/reference/context#screen-locator). |
-| `readStyle`, `measureViewportIntersection` | Declared: computed CSS values of a node, and [`toBeInViewport`](/reference/expect#tobeinviewport). |
+| `measureViewportIntersection` | [`toBeInViewport`](/reference/expect#tobeinviewport). |
 | `validate` | See [The app under test](#the-app-under-test). |
 | `back`, `restart`, `reset` | And the agent's tab verbs, which switch between and close windows. No `navigate`: `app.open()` is served with `restart`, a fresh launch. The agent cannot close the app's only window. |
 | `artifacts` | Screenshots of the window, or with `fullPage` of the whole page, with password fields painted black, and video as `video/video.webm`. A recording a test starts later in the same attempt is `video/video-part<n>.webm`. |

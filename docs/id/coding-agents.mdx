@@ -173,7 +173,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **Sesi terpisah untuk setiap pengguna, dan tanpa secret di dalam tes.**
   [Tes setup](/authentication) masuk dengan `credentials.user(name)` dan
   menyimpan sesi pengguna itu. Alur seperti chat
-  [membuka sesi kedua](/core#open-a-host-inside-a-test), yang mendapat
+  [membuka sesi kedua](/reference/context#create), yang mendapat
   secret-nya lewat `launch({ secrets })`.
 
 Selagi beriterasi, agent hanya menjalankan tes yang sedang diedit, berdasarkan

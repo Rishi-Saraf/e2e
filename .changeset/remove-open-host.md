@@ -7,4 +7,4 @@
 
 #### Migration
 
-Replace `openHost` with `launch()` from `@e2e-dev/core` and `createAgent()` from `@e2e-dev/core/agent`. `launch()` sessions no longer expire after 24.9 days.
+Replace `openHost` with `launch()` from `@e2e-dev/core` and `createAgent()` from `@e2e-dev/core/agent`. Contexts from `launch()` no longer expire after 24.9 days.

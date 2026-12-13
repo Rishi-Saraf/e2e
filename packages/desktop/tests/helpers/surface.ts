@@ -8,8 +8,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { EngineApp, EngineCall, ResolvedLaunchArguments } from '@e2e-dev/core/engine';
+import type { EngineApp, EngineCall } from '@e2e-dev/core/engine';
 import { vi } from 'vitest';
+import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
 import { resolveOptions, type DesktopPlatform } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
 import { fakeDriver, killSpawned, type FakeDriver, type Scenario } from './fake-driver.ts';

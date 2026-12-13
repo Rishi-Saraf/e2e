@@ -285,9 +285,9 @@ class ScreenImpl implements Screen {
     // a scroll container pages without the pointer having to hover it first.
     // Every swipe is bounded by the scroll's own deadline, not the action timeout.
     const scope = this.scope;
-    const swipeStep = (deadline: Deadline) =>
+    const swipeStep = (deadline: Deadline, continuation: boolean) =>
       scope === undefined
-        ? engine.session.swipe(direction, momentum, engine.operationWithin(deadline))
+        ? engine.session.swipe(direction, momentum, engine.operationWithin(deadline), continuation)
         : engine.performUntil(scope, { kind: 'swipe', direction, momentum }, deadline);
     const label = describeExpression(internals.expression);
     await this.context.steps.run('screen', 'screen.scrollUntilVisible', label, async () => {
@@ -298,20 +298,20 @@ class ScreenImpl implements Screen {
           ...(cause === undefined ? {} : { cause }),
         });
       const reads = engine.reads(deadline);
-      let sampled = false;
+      let swiped = false;
       for (;;) {
         let node: SemanticNode | null;
         try {
           ({ node } = await engine.tryRead(internals.expression, reads));
         } catch (cause) {
-          if (sampled && reads.cutOff(cause)) throw notVisible(cause);
+          if (swiped && reads.cutOff(cause)) throw notVisible(cause);
           throw cause;
         }
-        sampled = true;
         if (isNodeVisible(node)) return;
         if (deadline.expired()) throw notVisible();
         try {
-          await swipeStep(deadline);
+          await swipeStep(deadline, swiped);
+          swiped = true;
         } catch (cause) {
           // A swipe cut by the scroll's deadline is the scroll timing out. The
           // engine's timer can wake a millisecond before this clock reads the
@@ -768,8 +768,7 @@ class LocatorImpl extends ScreenImpl implements Locator {
   }
 
   async count(): Promise<number> {
-    const refs = await this.context.engine.resolveNow(this.expression);
-    return refs.length;
+    return (await this.context.engine.readAllNow(this.expression)).length;
   }
 
   async all(): Promise<Locator[]> {
@@ -804,8 +803,7 @@ class LocatorImpl extends ScreenImpl implements Locator {
           signal: engine.signal,
           negated: false,
           evaluate: async (reads) => {
-            const { node, stale } = await engine.tryRead(this.expression, reads, ABSENCE_STATES.has(state) ? 'empty' : 'wait');
-            if (stale) return undefined;
+            const { node } = await engine.tryRead(this.expression, reads, ABSENCE_STATES.has(state) ? 'empty' : 'wait');
             absent = node === null;
             samples.add(node === null ? 'absent' : isNodeVisible(node) ? 'visible' : 'hidden');
             return inWaitForState(node, state);

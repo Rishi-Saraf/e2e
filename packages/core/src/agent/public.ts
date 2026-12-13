@@ -30,7 +30,7 @@ export {
   type GrammarToolOptions,
   type VerdictTool,
 } from './primitives.ts';
-export { BASE_RULES, createProjectTools } from './default-agent.ts';
-export { isRuntimeHardStop } from './executor.ts';
+export { BASE_RULES, createBuiltInAgent as builtInAgent, createProjectTools, type BuiltInAgentOptions } from './default-agent.ts';
+export { defineExecutor, isRuntimeHardStop } from './executor.ts';
 export { redactProviderKeys, redactSecrets, redactStepText, registerProviderKey, registerProviderKeys } from './provider-keys.ts';
 export type { ScreenOutput } from './screen-update.ts';

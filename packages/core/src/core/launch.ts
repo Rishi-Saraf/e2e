@@ -1,212 +1,126 @@
 /**
- * `launch` from `@e2e-dev/core`: drive a browser or a device from plain code, with
- * no test runner, config file, or report. A host is one worker scope of an
- * engine: it prepares the engine, starts the scope, and opens sessions on it
- * one at a time. Parallel work is more hosts.
+ * `launch` from `@e2e-dev/core`: drive a browser or a device from plain code,
+ * with no test runner, config file, or report. It prepares the engine,
+ * starts one worker scope, and opens the first context on it; `create()`
+ * opens more beside it, any number at once, on the same worker.
  */
 
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
-import { resolveProjectConfig, type ResolvedConfig, type ResolvedTarget } from '../config/resolve.ts';
-import { isEngineHandle, type AnyEngineExtension, type EngineHandle } from '../engine/index.ts';
-import type { EngineAliasesOf, EngineContextOf } from '../types/fixtures.ts';
+import { createAgentCacheContext, settleStagedTraces } from '../cache/context.ts';
+import { storedRecordingsFor, type StoredRecordings } from '../cache/rekeyed.ts';
+import { checkPlainTools } from '../config/agent.ts';
+import { envName } from '../config/secrets.ts';
+import { resolveConfig, type ResolvedConfig, type ResolvedTarget } from '../config/resolve.ts';
+import { isEngineHandle } from '../engine/manifest.ts';
 import type { SessionEvent } from '../engine/session.ts';
 import { tell } from '../engine/session-routes.ts';
 import { classifyErrors, ConfigurationError, E2EError, InfrastructureError, TestError } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
-import { DEPRECATED_CONTEXT_ALIASES } from '../internal/context-aliases.ts';
-import { builtInFixtures, CORE_FIXTURES } from '../run/fixtures.ts';
-import type { AttemptGuests, GuestHost, GuestSeat } from '../run/guest-steps.ts';
-import { closeGuestSession, closeHost, openWithOutput, throwClosingErrors, type HostOutput } from '../run/host-lifecycle.ts';
+import { waitAtMost } from '../internal/time.ts';
+import { isLaunchedContext } from '../run/context.ts';
+import { checkContextName, checkSignal, checkStorage, contextState } from '../run/context-options.ts';
+import { closeHost, closeSession, openWithOutput, throwClosingErrors, type HostOutput } from '../run/host-lifecycle.ts';
 import { redactOpening } from '../run/redact-opening.ts';
-import { registerProviderKeys, sessionLedger, shareStaticSecrets } from '../run/secrecy.ts';
+import { registerProviderKeys, shareStaticSecrets } from '../run/secrecy.ts';
 import { targetIdentity } from '../run/sessions.ts';
+import { restoredStorage, restorableStorage } from '../run/storage-blob.ts';
 import { openCoreHost, type StandaloneHost } from '../run/standalone.ts';
 import type { StandaloneAttempt } from '../run/standalone-attempt.ts';
-import { secretHandle } from '../secrets.ts';
-import type { App, Context, Screen, Secret, TargetApp } from '../types.ts';
-import type { DeprecatedContextAlias } from '../types/fixtures.ts';
-import { currentGuests, FailureWatch, registerSession, sessionGuest, waitedOut, type SessionGuest } from './internals.ts';
-import { closeOnSignals, engineListeners } from './signals.ts';
-import { restoredStateFor, SessionState, type StateIdentity } from './state.ts';
-
-/**
- * What every session holds: `context` with the members its engine adds
- * (`EngineExtension.context`), flat, and `screen` and `app` as the engine
- * types them on `context`.
- */
-export interface CoreFixtures<Members extends object = {}> {
-  /** Semantic queries and the actions on their matches. */
-  readonly screen: Members extends { readonly screen: infer Own extends Screen } ? Own : Screen;
-  /** App lifecycle: open, restart, clear state, back, screenshot, recording. */
-  readonly app: Members extends { readonly app: infer Own extends App } ? Own : App;
-  /** The engine's platform label: `web`, `ios`, `android`, or an engine's own string. */
-  readonly platform: string;
-  /**
-   * The session as a context: its name, target, `app`, and `screen`, and on
-   * an engine with more than one screen, the others. The engine's own `app`,
-   * `screen`, `platform`, and `metadata` replace core's; an engine typed by
-   * no extension, whose members are any string, keeps core's `name` and
-   * `target`.
-   */
-  readonly context: Omit<SessionContext, Extract<keyof Members, EngineTypedContextKey>> & Members;
-}
-
-/** The members of a session's context an engine types for itself. */
-type EngineTypedContextKey = 'app' | 'screen' | 'platform' | 'metadata';
-
-/**
- * A session's `context`: a test's, without `agent`, `create`, and `close`.
- * A session's agent is `createAgent(session)` from `@e2e-dev/core/agent`,
- * another context is a session on another `launch()` host, and the session's
- * own `close()` ends it.
- */
-export type SessionContext<Of extends object = Context> = Omit<Of, 'agent' | 'create' | 'close'>;
-
-/**
- * The app a host drives: what `app.open()` opens on a browser, or launches on
- * a device. A target's app without what a host has no use for: the app
- * process (`command`, `readyUrl`), which it never runs, and the report's
- * `environment` label. The engine's `validate` checks every field core does
- * not, its own included.
- */
-export type LaunchApp = Omit<TargetApp, (typeof HOSTLESS_APP_KEYS)[number]> & { readonly [Key in (typeof HOSTLESS_APP_KEYS)[number]]?: never } & { readonly [field: string]: unknown };
+import { WorkerModels } from '../run/worker-models.ts';
+import type { AppConfig, CacheConfig, CacheMode, SecretsConfig } from '../types.ts';
+import type { AgentsConfig } from '../types/agent-config.ts';
+import type { Context, LaunchEngine } from '../types/context.ts';
+import { FailureWatch } from './internals.ts';
 
 export interface LaunchOptions {
   /** The app: `url` on a browser; `bundleId` or `appPath` on a device, and `linkBase` for `app.open(path)` there. */
-  readonly app?: LaunchApp | undefined;
+  readonly app?: AppConfig | undefined;
   /**
-   * Secret values by name, at least 6 characters each. Fill one through
-   * `host.secret(name)`; an agent receives it by name only. The values are
+   * Secret values by name, at least 6 characters each. Read one with
+   * `secrets.get(name)` and pass it to `fill`, `app.basicAuth`, or an
+   * agent's params; an agent receives it by name only. The values are
    * redacted from what `screen.tree()` and the agent read, and from the
-   * errors this host throws. A locator read such as `textContent()` returns
-   * the page's text as it is.
+   * errors a context throws. A locator read such as `textContent()` returns
+   * the page's text as it is. A value is a string or, as in `config.secrets`,
+   * a function that returns one; given here, it wins over an
+   * `E2E_SECRET_<NAME>` variable of the same name.
    */
-  readonly secrets?: Readonly<Record<string, string>> | undefined;
+  readonly secrets?: SecretsConfig | undefined;
+  /** Storage `context.storage.get()` read on a context of the same engine and app, restored into the first context. */
+  readonly storage?: Blob | undefined;
+  /**
+   * The agents `context.agent` runs, as `e2e.config.ts` declares them:
+   * `{ default: { model } }`. The AI SDK loads on the first agent call, not
+   * before.
+   */
+  readonly agents?: AgentsConfig | undefined;
+  /** The replay cache of `agent.act`, as `e2e.config.ts` declares it; default `'off'`. */
+  readonly cache?: CacheConfig | CacheMode | undefined;
   /** Shows the browser window; default false. Devices ignore it. */
   readonly headed?: boolean | undefined;
   /**
    * Default timeout of one operation in milliseconds: an action, a wait, a
-   * read, and `app.open()` or `app.restart()`. Without it an action, a wait,
-   * or a read gets 30000, and an app open or restart 120000. A session
-   * changes it with `setDefaultTimeout`. An agent step has its own, `act`'s
-   * `timeout`. There is no session deadline.
+   * read, `app.open()` or `app.restart()`, and the engine's start. Without
+   * it an action, a wait, or a read gets 30000, an app open or restart
+   * 120000, and the engine's start 60000. An agent step has its own, `act`'s
+   * `timeout`.
    */
   readonly timeout?: number | undefined;
-  /** Cancels opening the host, and every session and operation on it. Closing still releases what it opened. */
+  /** Cancels opening, and every context and operation. Disposing still releases what was opened. */
   readonly signal?: AbortSignal | undefined;
-  /**
-   * Closes the host on SIGINT, SIGTERM, and SIGHUP, so the browser or device
-   * session it launched does not outlive the program; default true. The
-   * signal is raised again afterwards unless the program listens for it.
-   */
-  readonly handleSignals?: boolean | undefined;
   /**
    * Where screenshots, downloads, and recordings are written, from `cwd`.
    * Default: a fresh directory under the system temp directory, deleted
-   * when the host closes.
+   * when the first context is disposed of.
    */
   readonly artifactsDir?: string | undefined;
-  /** The directory upload paths and relative files resolve against, `artifactsDir` and an agent's cache directory included; default `process.cwd()`. */
+  /** The directory upload paths and relative files resolve against, `artifactsDir` and the cache directory included; default `process.cwd()`. */
   readonly cwd?: string | undefined;
-  /** The environment the config and its secrets resolve against; default `process.env`. An engine reads `process.env` itself. */
-  readonly env?: NodeJS.ProcessEnv | undefined;
   /**
-   * What happened outside operations, on the host or any session of it:
+   * What happened outside operations, on any context:
    * - `notice`: progress such as provisioning, downloads, device leases.
    * - `console`, `pageError`, `network`, `system`, `navigation`: what the app
    *   did on its own.
    * - `error`: a failure the engine met on a path no call awaited, such as a
-   *   throwing route handler, as a copy without its `cause`. The session's
-   *   close fails with it too, not the next call.
+   *   throwing route handler, as a copy without its `cause`. The context's
+   *   dispose fails with it too, not the next call.
    *
-   * Every event arrives with the host's secrets redacted, the
-   * `app.basicAuth` password among them. What it throws is ignored.
+   * Every event arrives with the secrets redacted, the `app.basicAuth`
+   * password among them. What it throws is ignored.
    */
   readonly onEvent?: ((event: SessionEvent) => void) | undefined;
 }
 
-export interface NewSessionOptions {
-  /** A state `saveState()` captured, or `SessionState.import()` read, on a host of the same engine, platform, and app. */
-  readonly state?: SessionState | undefined;
-  /** Cancels opening the session and every operation on it. */
-  readonly signal?: AbortSignal | undefined;
-}
-
-/**
- * One isolated session: a browser context, or the app on a device. Holds
- * `screen`, `app`, `platform`, and `context` with what the engine adds to it
- * (`Members`). The deprecated fixtures the engine keeps (`Aliases`, such as
- * `session.browser`) are on the session too, for programs written before
- * the engine's members moved onto `context`.
- */
-export type Session<Members extends object = {}, Aliases extends object = {}> = CoreFixtures<Members> & SessionMembers<Aliases> & SessionControls;
-
-/** The deprecated fixtures the engine keeps (`EngineExtension.aliases`), on the session itself. Use `session.context.<fn>()`. */
-export type SessionMembers<Aliases extends object> = Readonly<Pick<Aliases, Extract<keyof Aliases, DeprecatedContextAlias>>>;
-
-/** The methods every session has beside its fixtures. */
-export interface SessionControls extends AsyncDisposable {
-  /** Captures the session's state (cookies, storage, app data) in memory. Persist it only with `export({ key })`. */
-  saveState(): Promise<SessionState>;
-  /** The default timeout of operations started from now on, in milliseconds: actions, waits, reads, and app opens and restarts. */
-  setDefaultTimeout(timeout: number): void;
-  /** Ends the session and cancels the calls still running on it: each fails as `CANCELLED`, an action, wait, or app or agent call naming itself. Idempotent. Throws an `AggregateError` of the failures closing found, such as a cleanup that did not finish. */
-  close(): Promise<void>;
-}
-
-/** One worker scope of an engine, started: the owner of the sessions opened on it, one at a time. */
-export interface Host<Members extends object = {}, Aliases extends object = {}> extends AsyncDisposable {
-  /** The engine's platform label: `web`, `ios`, `android`, or an engine's own string. */
-  readonly platform: string;
-  /** The handle of a secret passed to `launch`, for `fill` or an agent's params. An unknown name throws `SECRET_UNAVAILABLE`. */
-  secret(name: string): Secret;
-  /** Opens a session. One at a time: the previous one must be closed. */
-  newSession(options?: NewSessionOptions): Promise<Session<Members, Aliases>>;
-  /** Closes the open session, then the engine. Idempotent. Throws an `AggregateError` of the failures closing found. */
-  close(): Promise<void>;
-}
-
-const LAUNCH_OPTION_KEYS = ['app', 'secrets', 'headed', 'timeout', 'signal', 'handleSignals', 'artifactsDir', 'cwd', 'env', 'onEvent'] as const;
-/** The core app fields a host refuses: it runs no app process and writes no report. */
-const HOSTLESS_APP_KEYS = ['command', 'readyUrl', 'environment'] as const;
-const SESSION_OPTION_KEYS = ['state', 'signal'] as const;
-/** The finished steps a session keeps, what its agent reads as the steps before its own; a bot's session runs for days. */
+const LAUNCH_OPTION_KEYS = ['app', 'secrets', 'storage', 'agents', 'cache', 'headed', 'timeout', 'signal', 'artifactsDir', 'cwd', 'onEvent'] as const;
+const CREATE_OPTION_KEYS = ['name', 'storage', 'signal'] as const;
+/** The finished steps a context keeps, what its agent reads as the steps before its own; a bot's context runs for days. */
 const RETAINED_STEPS = 500;
-/** The core fixtures a session leaves out (`CoreFixture.launched`); every other built-in fixture is exposed on it. */
-const TEST_FIXTURES = new Set(Object.entries(CORE_FIXTURES).flatMap(([name, fixture]) => (fixture.launched ? [] : [name])));
 
 /**
  * Launches `engine`: prepares it (a first-run browser download, a device
- * lease), starts one worker scope, and returns the host that opens sessions
- * on it. Hosts may share one engine instance: each starts its own scope.
+ * lease), starts one worker scope, and opens the first context on it.
+ * Contexts may share one engine instance across `launch` calls: each call
+ * starts its own scope. Even inside a test, the caller closes the context
+ * with `await using` or `close()`. Its steps and videos stay out of the report.
  */
-export function launch<Engine extends EngineHandle<unknown, string, AnyEngineExtension>>(engine: Engine, options: LaunchOptions = {}): Promise<Host<EngineContextOf<Engine>, EngineAliasesOf<Engine>>> {
+export function launch<Engine extends LaunchEngine>(engine: Engine, options?: LaunchOptions): Promise<Context<Engine>>;
+export function launch(engine: LaunchEngine, options: LaunchOptions = {}): Promise<Context> {
   let checked: CheckedLaunch;
   try {
-    // Checked before the seat is reserved: a launch these refuse opens nothing the test must answer for.
     checked = checkLaunch(engine, options);
   } catch (cause) {
     return Promise.reject(cause);
   }
-  // Reserved before anything is awaited, so the host is the test's that is launching it and no later one's.
-  const owner = currentGuests();
-  const reserved = owner === undefined ? undefined : { owner, seat: owner.host() };
-  return waitedOut(reserved?.seat, launchHost(engine, options, checked, reserved));
+  return launchFamily(engine, options, checked);
 }
 
-/** The seat of a host in the test launching it, with the test's offer it was reserved on. */
-interface HostSeat {
-  readonly owner: AttemptGuests;
-  readonly seat: GuestSeat<GuestHost, true>;
-}
-
-/** What `launch` reads off its arguments before it reserves a seat: a getter that throws among them throws with no seat to give back. */
+/** What `launch` reads off its arguments before it opens anything. */
 interface CheckedLaunch {
   readonly timeout: number | undefined;
   readonly projectRoot: string;
   readonly artifactsDir: string | undefined;
-  readonly handlesSignals: boolean;
+  readonly storage: Blob | undefined;
 }
 
 function checkLaunch(engine: unknown, options: LaunchOptions): CheckedLaunch {
@@ -216,6 +130,9 @@ function checkLaunch(engine: unknown, options: LaunchOptions): CheckedLaunch {
   }
   rejectUnknownOptions('launch', options, LAUNCH_OPTION_KEYS);
   if (options.app !== undefined) checkLaunchApp(options.app);
+  checkSignal('launch', options.signal);
+  // Before anything is prepared: an aborted launch downloads no browser and leases no device.
+  if (options.signal?.aborted === true) throw new E2EError('infrastructure', 'CANCELLED', 'launch was cancelled before it started');
   const timeout = options.timeout;
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout <= 0)) {
     throw new TestError('INVALID_ARGUMENT', 'launch timeout must be a positive integer number of milliseconds');
@@ -225,251 +142,292 @@ function checkLaunch(engine: unknown, options: LaunchOptions): CheckedLaunch {
     // It throws for a `cwd` that is no path, or a working directory deleted under the process.
     projectRoot: path.resolve(options.cwd ?? process.cwd()),
     artifactsDir: options.artifactsDir,
-    handlesSignals: options.handleSignals !== false,
+    storage: checkStorage('launch', options.storage),
   };
 }
 
-/** Refuses an app a host cannot drive. The rest is the engine's `validate`'s to check, when the host resolves the app. */
+/** Refuses an app `launch` cannot drive. The rest is the engine's `validate`'s to check, when the app is resolved. */
 function checkLaunchApp(app: unknown): void {
   if (typeof app !== 'object' || app === null || Array.isArray(app)) {
     throw new TestError('INVALID_ARGUMENT', `launch app must be an object, got ${app === null ? 'null' : Array.isArray(app) ? 'an array' : typeof app}`);
   }
-  const refused = HOSTLESS_APP_KEYS.find((key) => Object.hasOwn(app, key));
-  if (refused === 'environment') throw new TestError('INVALID_ARGUMENT', 'launch app does not take environment: a host writes no report to label');
-  if (refused !== undefined) throw new TestError('INVALID_ARGUMENT', `launch app does not take ${refused}: a host runs no app process, so start the app before launch()`);
+  const refused = ['command', 'readyUrl', 'environment'].find((key) => Object.hasOwn(app, key));
+  if (refused === 'environment') throw new TestError('INVALID_ARGUMENT', 'launch app does not take environment: launch writes no report to label');
+  if (refused !== undefined) throw new TestError('INVALID_ARGUMENT', `launch app does not take ${refused}: launch runs no app process, so start the app before launch()`);
 }
 
-/** Opens the host `launch` checked, on the seat `launch` reserved for it when a test is launching it. */
-async function launchHost<Members extends object, Aliases extends object>(engine: EngineHandle<unknown, string, AnyEngineExtension>, options: LaunchOptions, { timeout, projectRoot, artifactsDir, handlesSignals }: CheckedLaunch, reserved: HostSeat | undefined): Promise<Host<Members, Aliases>> {
-  const owner = reserved?.owner;
-  const seat = reserved?.seat;
-  /** Runs an opening, with the signal listeners the engine registers in it marked as the engine's. */
-  const opening = async <T>(open: () => Promise<T>): Promise<T> => {
-    const mark = handlesSignals ? engineListeners() : () => undefined;
-    try { return await redactOpening(open); } finally { mark(); }
-  };
+/** The worker `launch` opened and what every context on it shares. */
+interface Family {
+  readonly config: ResolvedConfig;
+  readonly target: ResolvedTarget;
+  readonly host: StandaloneHost;
+  readonly recordings: StoredRecordings | undefined;
+  readonly timeout: number | undefined;
+  /** The contexts open or opening, each with what ends it alone. */
+  readonly open: Set<() => Promise<void>>;
+  /** What closing a context that failed to open found: its opener met the opening's failure, so the first context's dispose reports these. */
+  readonly lostCleanups: unknown[];
+  /** Set once the first context's dispose started: no context opens after it. */
+  closing: Promise<void> | undefined;
+}
+
+/** Opens the worker `launch` checked and its first context. */
+async function launchFamily(engine: LaunchEngine, options: LaunchOptions, checked: CheckedLaunch): Promise<Context> {
   let opened: { readonly config: ResolvedConfig; readonly target: ResolvedTarget; readonly host: StandaloneHost };
   let output: HostOutput;
-  /** Stops sharing the host's secrets with the sessions beside it; set once they are shared. */
+  /** Stops sharing the secrets with the contexts beside them; set once they are shared. */
   let withdrawSecrets = (): void => undefined;
   try {
-    // A temporary directory is made inside the try, so a failure to make it gives the seat back too.
-    ({ opened, output } = await openWithOutput(artifactsDir === undefined ? undefined : path.resolve(projectRoot, artifactsDir), 'e2e-core-', ({ dir }) => opening(async () => {
-      const env = options.env ?? process.env;
+    ({ opened, output } = await openWithOutput(checked.artifactsDir === undefined ? undefined : path.resolve(checked.projectRoot, checked.artifactsDir), 'e2e-core-', ({ dir }) => redactOpening(async () => {
+      const env = process.env;
       // Before the engine prepares with it: a failure there can quote a key only this environment holds.
       registerProviderKeys(env);
-      const resolved = resolveProjectConfig(
+      const secrets = options.secrets === undefined ? undefined : Object.fromEntries(
+        Object.entries(options.secrets).map(([name, value]) => [name, value === undefined ? env[envName('E2E_SECRET', name)] : value]),
+      );
+      const resolved = resolveConfig(
         {
           targets: [{ engine, ...(options.app === undefined ? {} : { app: options.app }) }],
           trace: 'off',
           video: 'off',
-          cache: 'off',
-          ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
-          ...(timeout === undefined ? {} : { actionTimeout: timeout, assertionTimeout: timeout }),
+          ...(secrets === undefined ? {} : { secrets }),
+          cache: options.cache ?? 'off',
+          ...(options.agents === undefined ? {} : { agents: options.agents }),
+          ...(checked.timeout === undefined ? {} : { launchTimeout: checked.timeout, actionTimeout: checked.timeout, assertionTimeout: checked.timeout }),
         },
-        { projectRoot, env },
+        { projectRoot: checked.projectRoot, env },
       );
-      // Set past resolution, which keeps a run's output inside its project: a host's lives where the program says.
+      for (const [name, agent] of resolved.agents) {
+        checkPlainTools(agent.tools, `agents.${name}`, (message) => new ConfigurationError('INVALID_CONFIG', message));
+      }
+      // Set past resolution, which keeps a run's output inside its project: a program's lives where it says.
       const config: ResolvedConfig = { ...resolved, output: dir };
-      const withdrawStatic = shareStaticSecrets(config.allSecrets);
-      // What a session of a test's host came to know stays shared as long: the test can close the session and go on reading screens that show it.
-      const held: (() => void)[] = [];
-      withdrawSecrets = () => {
-        withdrawStatic();
-        for (const release of held.splice(0)) release();
-      };
+      withdrawSecrets = shareStaticSecrets(config.allSecrets);
       const target = config.targets[0]!;
+      // Checked before the engine prepares, and again as it restores: an expired or mismatched Blob downloads no browser and leases no device.
+      if (checked.storage !== undefined) restorableStorage('launch()', checked.storage, target);
       const listener = options.onEvent;
       // Wrapped once here, where the program's listener enters: a throw or a rejection of an async one is the program's.
       const onEvent = listener === undefined ? undefined : (event: SessionEvent) => tell(listener, event);
       const host = await openCoreHost({
         config, target, env, headed: options.headed ?? false,
-        // Hosts name their targets alike, so their artifact folders are named after a token per host instead.
-        // Random, so hosts in other processes, worker threads, or copies of this package differ too.
+        // Workers name their targets alike, so their artifact folders are named after a token per worker instead.
+        // Random, so workers in other processes, worker threads, or copies of this package differ too.
         hostId: randomBytes(12).toString('hex'),
-        signal: anySignal(options.signal, seat?.signal),
+        signal: anySignal(options.signal),
         onEvent,
-        ...(seat === undefined ? {} : { holdSecrets: (release: () => void) => held.push(release) }),
         ...(onEvent === undefined ? {} : { notice: (_target: string, message: string) => onEvent({ type: 'notice', message }) }),
       });
       return { config, target, host };
     })));
   } catch (cause) {
     withdrawSecrets();
-    // The seat is settled whatever the opening failed with.
-    if (seat?.signal.aborted === true) owner?.gaveUp(cause);
-    // The caller meets this rejection, so nothing of the opening is left running in the test.
-    else seat?.release();
     throw cause;
   }
-  const { config, target, host } = opened;
-  const identity: StateIdentity = {
-    engine: target.engine.name,
-    platform: target.platform,
-    appIdentity: targetIdentity(target).appIdentity,
-    ...(target.app.identity === undefined ? {} : { app: target.app.identity }),
-  };
-  let closing: Promise<void> | undefined;
-  /** Whether the test that launched the host has taken charge of its end. */
-  let owned = false;
-  /** The open session's close, so the host closes it the way a program would, its agents' recordings settled. */
-  let closeOpen: (() => Promise<void>) | undefined;
-  const close = (): Promise<void> => {
-    closing ??= (async () => {
-      unregister();
+  const family: Family = { config: opened.config, target: opened.target, host: opened.host, recordings: storedRecordingsFor(opened.config.cache), timeout: checked.timeout, open: new Set(), lostCleanups: [], closing: undefined };
+  const disposeAll = (): Promise<void> => published(family, () => (async () => {
       const errors = await closeHost({
-        // The open session's close throws what it found, as a program meets it.
-        session: () => (closeOpen?.() ?? Promise.resolve()).then(() => [], classifyErrors),
+        // Each context's dispose throws what it found, as a program meets it.
+        session: async () => [
+          ...(await Promise.all([...family.open].map((dispose) => dispose().then(() => [], classifyErrors)))).flat(),
+          ...family.lostCleanups.splice(0).flatMap(classifyErrors),
+        ],
         host: {
           close: async () => {
             try {
-              return await host.close();
+              return await family.host.close();
             } finally {
-              // A test that launched the host keeps its secrets shared until the test ends.
-              if (!owned) withdrawSecrets();
+              withdrawSecrets();
             }
           },
         },
         output,
       });
-      throwClosingErrors(errors, 'closing the host');
-    })();
-    return closing;
-  };
-  const unregister = handlesSignals ? closeOnSignals(close) : () => undefined;
-  // A host a test launched is the test's to end: the attempt closes it if the test does not.
-  owned = seat?.take({ close, release: withdrawSecrets }) === true;
-  if (seat !== undefined && !owned) {
-    await close();
-    const gaveUp = new E2EError('infrastructure', 'CANCELLED', 'the test that launched the host ended before it was open');
-    owner?.gaveUp(gaveUp);
-    throw gaveUp;
-  }
-  /** Opens one session on the host, for the guest that was decided when the call was made. */
-  async function openSession(sessionOptions: NewSessionOptions, guest: SessionGuest): Promise<Session<Members, Aliases>> {
-    rejectUnknownOptions('newSession', sessionOptions, SESSION_OPTION_KEYS);
-    if (closing !== undefined) throw new InfrastructureError('WORKER_PROTOCOL', 'the host is closed');
-    const state = sessionOptions.state === undefined ? undefined : restoredStateFor(sessionOptions.state, identity);
-    const failures = new FailureWatch();
-    const attempt = await host.openAttempt({
-      signal: anySignal(sessionOptions.signal, guest.signal),
-      onProgress: failures.onProgress,
-      mirror: guest.mirror,
-      onScreenshot: guest.screenshot,
-      onRecording: guest.recording,
-      onRecordingLink: guest.recordingLink,
-      onDownload: guest.download,
-      // A test that keeps videos keeps one of each session it opens too, when the engine can record it; a program's own session records none.
-      ...(guest.recordsVideo ? { video: { keep: 'always', policy: 'best-effort' } as const } : {}),
-      cancelsOnClose: {
-        closed: () => new E2EError('infrastructure', 'CANCELLED', 'the session is closed'),
-        cut: (call) => new E2EError('infrastructure', 'CANCELLED', `the session closed while ${call} was running`),
-      },
-      // No report stands between an operation's error and the program, so the error itself is classified and redacted.
-      redactThrown: true,
-      retainSteps: RETAINED_STEPS,
-      ...(state === undefined ? {} : { state }),
-      environment: () => ({ contextOwner: { kind: 'session' } }),
-    });
-    failures.watch(attempt.steps);
-    // The engine's `context` members are built now: a failure there ends the session it would have opened.
+      throwClosingErrors(errors, 'disposing of the context');
+    })());
+  try {
+    return await openContext(family, { storage: checked.storage, signal: undefined, api: 'launch()', name: undefined }, disposeAll);
+  } catch (cause) {
     try {
-      attempt.engineMembers();
-    } catch (cause) {
-      await attempt.close();
-      throw cause;
+      await disposeAll();
+    } catch (cleanup) {
+      throw new AggregateError([cause, ...classifyErrors(cleanup)], `launch failed, and so did closing what it opened: ${errorMessage(cause)}`, { cause: cleanup });
     }
-    const session = coreSession<Members, Aliases>(attempt, config, identity, target, failures, guest, timeout, () => {
-      if (closeOpen === session.close) closeOpen = undefined;
-    });
-    closeOpen = session.close;
-    if (!guest.attach({ root: config.projectRoot, busy: () => attempt.steps.busy, abandonRunning: () => attempt.steps.abandonRunning(), close: session.close })) {
-      await session.close();
-      throw new E2EError('infrastructure', 'CANCELLED', 'the test that opened the session ended before it was open');
-    }
-    return session;
+    throw cause;
   }
-
-  return {
-    platform: target.platform,
-    secret: (name: string) => {
-      const registered = typeof name === 'string' ? config.allSecrets.get(name) : undefined;
-      if (registered === undefined) {
-        const known = [...config.allSecrets.keys()];
-        throw new ConfigurationError('SECRET_UNAVAILABLE', `secret ${JSON.stringify(name)} was not passed to launch; ${known.length === 0 ? 'it was given no secrets' : `it has ${known.join(', ')}`}`);
-      }
-      return secretHandle({ name, purpose: registered.purpose });
-    },
-    newSession: (sessionOptions = {}) => {
-      const guest = sessionGuest();
-      return guest.opening(opening(() => openSession(sessionOptions, guest)).catch((cause: unknown) => {
-        guest.failed(cause);
-        throw cause;
-      }));
-    },
-    close,
-    [Symbol.asyncDispose]: close,
-  };
 }
 
-/** The session over one attempt: its fixtures, and the controls a program needs without a test around it. */
-function coreSession<Members extends object, Aliases extends object>(
-  attempt: StandaloneAttempt,
-  config: ResolvedConfig,
-  identity: StateIdentity,
-  target: ResolvedTarget,
-  failures: FailureWatch,
-  guest: SessionGuest,
-  timeout: number | undefined,
-  onClosed: () => void,
-): Session<Members, Aliases> {
-  const { fixtures } = attempt;
-  const engine = attempt.agentRuntime.engine;
-  const setDefaultTimeout = (ms: number): void => engine.setDefaultTimeouts({ action: ms, assertion: ms, lifecycle: ms });
-  if (timeout !== undefined) setDefaultTimeout(timeout);
-  const closers: (() => Promise<void>)[] = [];
-  let closing: Promise<void> | undefined;
-  const close = (): Promise<void> => {
-    closing ??= (async () => {
-      const errors = await closeGuestSession(attempt, guest, closers);
-      onClosed();
-      throwClosingErrors(errors, 'closing the session');
-    })();
-    return closing;
-  };
-  const controls: SessionControls = {
-    // An engine's capture failure reaches the program through the same sanitized boundary as an opening's.
-    saveState: () => redactOpening(async () => {
-      if (attempt.session.captureState === undefined) {
-        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `engine ${identity.engine} has no storage capability, so a session on it cannot be saved`);
-      }
-      const state = await attempt.session.captureState(engine.operation());
-      // Every value the session knows, configured ones too: the state may restore on a host launched without them.
-      return SessionState.captured(identity, state, sessionLedger(attempt.session, config.allSecrets).entries());
-    }),
-    setDefaultTimeout: (ms: number) => {
-      if (!Number.isInteger(ms) || ms <= 0) throw new TestError('INVALID_ARGUMENT', 'setDefaultTimeout takes a positive integer number of milliseconds');
-      setDefaultTimeout(ms);
-    },
-    close,
-    [Symbol.asyncDispose]: close,
-  };
-  // Built property by property: the fixtures are accessors, each acquired on first touch.
-  const session = {} as Session<Members, Aliases>;
-  for (const name of builtInFixtures(target).names) {
-    if (TEST_FIXTURES.has(name)) continue;
-    // An alias is as enumerable as on the fixtures: not at all, so a spread of the session leaves it out.
-    const enumerable = !(DEPRECATED_CONTEXT_ALIASES as readonly string[]).includes(name);
-    Object.defineProperty(session, name, { enumerable, get: () => Reflect.get(fixtures, name) as unknown });
+/**
+ * Sets `family.closing` (or a context's own) to the close `start` begins,
+ * and starts it a microtask later: a cancellation it signals can call
+ * `close()` again synchronously, from an abort listener, and that call must
+ * join this close instead of starting another.
+ */
+function published(holder: { closing: Promise<void> | undefined }, start: () => Promise<void>): Promise<void> {
+  holder.closing ??= Promise.resolve().then(start);
+  return holder.closing;
+}
+
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** Opens a sibling context on the same worker. */
+function createSibling(family: Family, options: unknown): Promise<Context> {
+  let storage: Blob | undefined;
+  let signal: AbortSignal | undefined;
+  let name: string | undefined;
+  try {
+    if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', 'context.create() takes { name, storage, signal }');
+    rejectUnknownOptions('context.create', options, CREATE_OPTION_KEYS);
+    const givenName: unknown = options === undefined ? undefined : Reflect.get(options, 'name');
+    if (givenName !== undefined) checkContextName(givenName);
+    name = givenName;
+    ({ storage, signal } = contextState(options));
+    if (storage !== undefined) restorableStorage('context.create()', storage, family.target);
+  } catch (cause) {
+    return Promise.reject(cause);
   }
-  Object.defineProperties(session, Object.getOwnPropertyDescriptors(controls));
-  Object.freeze(session);
-  registerSession(session, {
-    attempt, config, target, closers,
-    // A cancelled session implicates nothing, so its recordings are neither written nor evicted.
-    settlement: () => attempt.budget.signal.aborted ? undefined : failures.settlement(attempt.steps),
+  return openContext(family, { storage, signal, api: 'context.create()', name }, undefined);
+}
+
+/**
+ * Opens one context of `family`. `disposeAll` is the first
+ * context's: its dispose ends the whole family. A sibling's ends itself.
+ */
+async function openContext(
+  family: Family,
+  options: {
+    readonly storage: Blob | undefined;
+    readonly signal: AbortSignal | undefined;
+    /** The call opening it, as a refused storage names it. */
+    readonly api: string;
+    readonly name: string | undefined;
+  },
+  disposeAll: (() => Promise<void>) | undefined,
+): Promise<Context> {
+  if (family.closing !== undefined) throw disposedOf();
+  const { config, target } = family;
+  const { storage, api } = options;
+  // Checked again past the engine's preparation, which can take long enough for a Blob to expire, and once more as it restores.
+  const restored = storage === undefined ? undefined : restoredStorage(api, storage, target);
+  const failures = new FailureWatch();
+  const cache = createAgentCacheContext({
+    cache: config.cache,
+    projectRoot: config.projectRoot,
+    projectId: '@e2e-dev/core',
+    testId: `core:${options.name ?? 'default'}`,
+    target: targetIdentity(target),
+    attemptIndex: 0,
+    recordings: family.recordings,
   });
-  return session;
+  let attempt: StandaloneAttempt | undefined;
+  const own: { closing: Promise<void> | undefined } = { closing: undefined };
+  let failedToOpen = false;
+  /** Aborts the opening when the context is disposed of before it is open. */
+  const abandoned = new AbortController();
+  const signal = anySignal(options.signal, abandoned.signal);
+  let opening: Promise<StandaloneAttempt> | undefined;
+  const closeOwn = (): Promise<void> => published(own, async () => {
+    try {
+      // Only an opening is cut here: an open context's calls are cancelled by its close, each by name.
+      if (attempt === undefined) abandoned.abort(new E2EError('infrastructure', 'CANCELLED', 'the context was disposed of while it was opening'));
+      // An opening still running is waited out, so what it opened is closed here and not left behind.
+      const opened = attempt ?? await opening?.catch(() => undefined);
+      if (opened === undefined) return;
+      // Cancellation cuts running calls immediately. Only steps verified before close can confirm recordings.
+      const settlement = opened.budget.signal.aborted ? undefined : failures.settlement(opened.steps);
+      opened.cancel();
+      const flush = cache === undefined ? [] : [() => waitAtMost(settleStagedTraces(cache, settlement), config.cleanupTimeout)];
+      throwClosingErrors(await closeSession(opened, flush), 'disposing of the context');
+    } catch (cause) {
+      // The opener and the family may both await this close. Only the close itself records its failure.
+      if (!failedToOpen) throw cause;
+      family.lostCleanups.push(cause);
+    } finally {
+      // Counted among the family's contexts until it is closed: the first context's dispose awaits this same close before it ends the worker.
+      family.open.delete(closeOwn);
+    }
+  });
+  const dispose = disposeAll ?? closeOwn;
+  /** Closes the context that failed to open; what that finds the first context's dispose reports, since the caller meets the opening's failure. */
+  const closeLost = (): Promise<void> => {
+    failedToOpen = true;
+    return closeOwn();
+  };
+  // Counted among the family's contexts while it opens: the first context's dispose ends it too.
+  family.open.add(closeOwn);
+  // An engine's open or storage restore can fail with a cause holding a cookie or a proxy password; none of it leaves core.
+  opening = redactOpening(() => family.host.openAttempt({
+    signal,
+    onProgress: failures.onProgress,
+    cancelsOnClose: {
+      closed: () => new E2EError('infrastructure', 'CANCELLED', 'the context is disposed of'),
+      cut: (call) => new E2EError('infrastructure', 'CANCELLED', `the context was disposed of while ${call} was running`),
+    },
+    // No report stands between an operation's error and the program, so the error itself is classified and redacted.
+    redactThrown: true,
+    retainSteps: RETAINED_STEPS,
+    ...(restored === undefined ? {} : { state: restored }),
+    environment: () => ({
+      ...(cache === undefined ? {} : { cache }),
+      // Its own: a model failure a program caught is that call's, so it neither fails the close nor the other agents.
+      models: new WorkerModels(),
+      contextOwner: {
+        kind: 'launched',
+        create: (createOptions) => {
+          // A context disposed of, or one of a family that is, opens no sibling: the worker is ending or the caller let it go.
+          if (own.closing !== undefined || family.closing !== undefined) return Promise.reject(disposedOf());
+          if (signal.aborted) return Promise.reject(new E2EError('infrastructure', 'CANCELLED', 'the context is cancelled: its signal aborted'));
+          return createSibling(family, createOptions);
+        },
+        close: dispose,
+        dispose,
+      },
+    }),
+  }));
+  try {
+    attempt = await opening;
+  } catch (cause) {
+    family.open.delete(closeOwn);
+    throw cause;
+  }
+  if (own.closing !== undefined) {
+    await own.closing.catch(() => undefined);
+    throw new E2EError('infrastructure', 'CANCELLED', 'the context was disposed of while it was opening');
+  }
+  failures.watch(attempt.steps);
+  const opened = attempt;
+  if (family.timeout !== undefined) {
+    opened.agentRuntime.engine.setDefaultTimeouts({ action: family.timeout, assertion: family.timeout, lifecycle: family.timeout });
+  }
+  let context: Context;
+  try {
+    // The engine's `context` members are built now: a failure there ends the context it would have opened.
+    // Redacted while the session is open, so its secrets are still known; an engine's `extend` can quote one.
+    context = await redactOpening(async () => {
+      opened.engineMembers();
+      const built = opened.fixtures.context;
+      if (!isLaunchedContext(built)) throw new InfrastructureError('WORKER_PROTOCOL', 'the context fixture of a launch() attempt is not a launched context');
+      return built;
+    });
+  } catch (cause) {
+    await closeLost();
+    throw cause;
+  }
+  // The engine's members can take a while to build; a dispose of this context or of the family, or a signal, meanwhile closes it.
+  // The attempt's signal, not the local one: it also follows the worker's, which `launch({ signal })` aborts.
+  if (own.closing !== undefined || family.closing !== undefined || opened.signal.aborted) {
+    await closeLost();
+    throw new E2EError('infrastructure', 'CANCELLED', 'the context was disposed of or cancelled while it was opening');
+  }
+  Object.freeze(context);
+  return context;
+}
+
+/** What every call on a context closed fails with, as the docs promise for each operation after `close()`. */
+function disposedOf(): E2EError {
+  return new E2EError('infrastructure', 'CANCELLED', 'the context is closed');
 }
 
 /** A signal that aborts when any of the given ones does; one that never aborts when none is given. */

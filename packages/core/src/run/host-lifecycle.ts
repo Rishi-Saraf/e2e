@@ -1,14 +1,14 @@
 /**
  * The output directory and the end of a host with a session on it, as a
- * `launch()` host (`core/launch.ts`) and a context `context.create()` makes
+ * `launch()` worker (`core/launch.ts`) and a context `context.create()` makes
  * (`made-contexts.ts`) share them, so the order of the cleanup lives once.
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { SessionGuest } from '../core/internals.ts';
 import { classifyError, E2EError, serializeError, type SerializedError } from '../internal/errors.ts';
+import type { SessionVideo } from './records.ts';
 import { processSecrets } from './secrecy.ts';
 import type { StandaloneHost } from './standalone.ts';
 import type { StandaloneAttempt } from './standalone-attempt.ts';
@@ -46,21 +46,31 @@ export async function openWithOutput<Opened>(given: string | undefined, prefix: 
   }
 }
 
-/**
- * Ends a session a guest takes part in: `closers` in order, then the attempt,
- * then the screenshots and the videos it hands the test, which must hold
- * its copies before the host removes the originals. Returns what it found.
- */
-export async function closeGuestSession(
-  attempt: Pick<StandaloneAttempt, 'close' | 'videos'>,
-  guest: Pick<SessionGuest, 'settleScreenshots' | 'videos'>,
-  closers: readonly (() => Promise<void>)[] = [],
-): Promise<ClosingFailure[]> {
+/** Ends a `launch()` context's session: `closers` in order, then its attempt. Returns what it found. */
+export async function closeSession(attempt: Pick<StandaloneAttempt, 'close'>, closers: readonly (() => Promise<void>)[]): Promise<ClosingFailure[]> {
   const errors: ClosingFailure[] = [];
   for (const closer of closers) {
     try { await closer(); } catch (cause) { errors.push(cleanupFailure(cause)); }
   }
   errors.push(...await attempt.close());
+  return errors;
+}
+
+/** What the session of a context a test made hands the test as it closes. */
+export interface ClosingHandoff {
+  /** Waits for the screenshots, recordings, and downloads still being handed on. */
+  settleScreenshots(): Promise<void>;
+  /** Hands on the videos the session recorded. */
+  videos(recordings: readonly SessionVideo[]): Promise<void>;
+}
+
+/**
+ * Ends the session of a context a test made: its attempt, then the
+ * screenshots and the videos it hands the test, which must hold its copies
+ * before the host removes the originals. Returns what it found.
+ */
+export async function closeGuestSession(attempt: Pick<StandaloneAttempt, 'close' | 'videos'>, guest: ClosingHandoff): Promise<ClosingFailure[]> {
+  const errors: ClosingFailure[] = [...await attempt.close()];
   try { await guest.settleScreenshots(); } catch (cause) { errors.push(cleanupFailure(cause)); }
   try { await guest.videos(attempt.videos()); } catch (cause) { errors.push(cleanupFailure(cause)); }
   return errors;

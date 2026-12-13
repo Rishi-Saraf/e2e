@@ -126,9 +126,9 @@ regras:
 | `spiVersion` | Qualquer valor diferente de `1`. |
 | `platform` | Ausente ou vazio. |
 | `workers` | Não é um inteiro seguro positivo. |
-| `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | Não é uma função. |
+| `observe`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | Não é uma função. |
 | qualquer outra chave de nível superior | Em um objeto literal, incluindo `app`: declare o app no alvo e verifique-o em `validateApp`. Os campos próprios de uma instância de classe não são verificados. |
-| `readStyle`, `perform`, `locate`, `performAt`, `keyboard` | Declarado sem `observe`. |
+| `perform`, `locate`, `performAt`, `keyboard` | Declarado sem `observe`. |
 | `viewportIntersection` | Declarado sem `locate`. |
 | `perform`, `actions` | Um sem o outro. Uma lista `actions` vazia, que repete um tipo ou que nomeia um tipo fora de `KNOWN_LOCATOR_ACTION_KINDS`. |
 | `performAt`, `pointerActions` | Um sem o outro. Uma lista `pointerActions` vazia, que repete um tipo ou que nomeia um tipo fora de `POINTER_ACTION_KINDS`. |
@@ -162,7 +162,6 @@ O corpo de um alvo. Todo membro exceto `name`, `version`, `spiVersion` e
 | `platform` | `string` |
 | `workers` | `number` |
 | [`observe`](#observation) | método |
-| [`readStyle`](#rendered-node-properties) | método |
 | [`viewportIntersection`](#viewport-intersection) | método |
 | [`perform`, `actions`](#actions) | método, tipos |
 | [`locate`](#capabilities) | método |
@@ -194,7 +193,6 @@ export interface Engine {
   readonly platform: string;
   readonly workers?: number;
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
   viewportIntersection?(ref: NodeRef, context: OperationContext): Promise<ViewportIntersection>;
   perform?(ref: NodeRef, action: LocatorAction, context: OperationContext): Promise<void>;
   readonly actions?: readonly LocatorActionKind[];
@@ -284,7 +282,6 @@ qual membro. Duas ausências têm outro desfecho:
 | Membro | Capability | Requer | Libera |
 | --- | --- | --- | --- |
 | `observe` | `observation` | - | A camada de julgamento, os snapshots para o prompt, o replay de traces, a raiz do gesto de deslizar no viewport. |
-| `readStyle` | `computed-style` | `observe` | Propriedades renderizadas da lista de permissões, para ferramentas do projeto somente leitura. |
 | `perform` + `actions` | `actions` | `observe` | Ações em nós dos tipos declarados, com as verificações de acionabilidade da plataforma. |
 | `locate` | `location` | `observe` | `screen`, `Locator`, `expect(locator)`. |
 | `viewportIntersection` | `viewport-intersection` | `locate` | `expect(locator).toBeInViewport()`. |
@@ -302,28 +299,6 @@ qual membro. Duas ausências têm outro desfecho:
 | `artifacts` | `artifacts` | - | Capturas de tela e vídeos. |
 | `validateApp` | - | - | Uma verificação do `app` do alvo ao carregar a configuração. |
 | `session` | - | - | Os métodos de controle de `app` e os verbos `navigate`, `back`, `resize_viewport`, `switch_tab` e `close_tab` do agente. |
-
-#### Propriedades de nós renderizados
-
-`readStyle(ref, properties, context)` retorna strings de CSS calculadas para as
-propriedades pedidas, sem mudar o estado do app. `ref` vem da observação mais
-recente. Retorne uma string para cada propriedade pedida. Lance `NODE_STALE`,
-que permite nova tentativa, se o nó não estiver mais vinculado. O harness
-oculta os valores antes de devolvê-los às ferramentas.
-
-```ts
-export type ComputedStyleProperty =
-  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
-  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
-
-export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
-```
-
-`COMPUTED_STYLE_PROPERTIES` exporta a lista de permissões como um array
-congelado. `validateComputedStyleProperties(properties)` retorna uma cópia sem
-duplicatas e lança `INVALID_ARGUMENT` para uma lista vazia ou uma propriedade
-fora da lista de permissões. Chame essa função antes de acessar a página.
-Veja [Ferramentas do projeto](/tools#read-a-nodes-computed-style) para `ToolContext.read`.
 
 #### Interseção com o viewport
 
@@ -440,7 +415,6 @@ engine.capabilities.has('location'); // true: the engine implements locate
 ```ts
 export type EngineCapability =
   | 'observation'
-  | 'computed-style'
   | 'viewport-intersection'
   | 'actions'
   | 'location'
@@ -1301,7 +1275,7 @@ dois. Um objeto em uma engine sem `launchArgumentValues: true` falha no
 carregamento da configuração com `INVALID_CONFIG`. Uma engine que aceita as duas
 formas lê o que estiver presente e converte um objeto para o comando de
 inicialização da plataforma. Uma engine de iOS ou macOS converte o objeto com
-[`appleUserDefaults`](#appleuserdefaults):
+`appleUserDefaults`:
 
 ```ts
 const launchArguments = info.app.launchArgumentValues ?? info.app.launchArguments;
@@ -1597,20 +1571,20 @@ funções em vez de manter uma cópia própria.
 | --- | --- |
 | [`matchesText`, `toTextPattern`, `describePattern`](#text-patterns) | `boolean`, `TextPattern`, `string` |
 | [`resolveExpression`, `expressionSelectors`](#resolveexpression) | `SemanticNode[]`, `readonly string[]` |
-| [`shownText`](#showntext) | `string \| undefined` |
+| `shownText` | `string \| undefined` |
 | [`urlMatches`](#urlmatches) | `boolean` |
 | [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
-| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| `isRefusedLinkScheme` | `boolean` |
 | [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
-| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
-| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
+| `checkLaunchArguments` | `ResolvedLaunchArguments \| undefined` |
+| `appleUserDefaults` | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
-| [`obj`](#obj) | `WithoutUndefined<T>` |
+| `obj` | `WithoutUndefined<T>` |
 | [`raceAbort`, `withTimeout`, `sleep`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>`, `Promise<void>` |
 | [`isSecret`](#issecret) | `boolean` |
-| [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
+| `isProviderRecording`, `stopProviderRecording` | `boolean`, `Promise<VideoSegment>` |
 
 #### Padrões de texto
 
@@ -1655,7 +1629,7 @@ async locate(expression) {
 ```
 
 - `text` corresponde ao `text` de um nó, ou ao `name` dele quando `text` é
-  omitido ou vazio ([`shownText`](#showntext)); `label` corresponde ao `name`.
+  omitido ou vazio (`shownText`); `label` corresponde ao `name`.
 - Em um `filter`, o `hasText` lê `name`, `text` e `value`, então mantém um nó
   que uma consulta `text` ignora.
 - `text` e `label` respondem com a correspondência mais interna quando um

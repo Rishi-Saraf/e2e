@@ -1,4 +1,4 @@
-import { Deadline, EngineError, isTimeoutReason, ReadWindow, type EngineCall } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, isTimeoutReason, type EngineCall } from '@e2e-dev/core/engine';
 import { DriverFailure } from './driver.ts';
 import { LAUNCH_POLL_MS, sleep } from './launch-ownership.ts';
 import { describeLastRead, handOffClause, type WindowsRead } from './launch-report.ts';
@@ -93,7 +93,7 @@ export async function windowReadable(operation: EngineCall, launched: LaunchedAp
       // The last read ran out of budget: the window never became readable in time.
       if (cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
         // A read that started with less than one poll tick, or the slowest finished read, of the wait left and that gave no answer timed out because the wait did, not because the app stopped answering: the read before it stays the last one reported. A read that started with more and still timed out was slower than every finished read.
-        const waitEnded = current === undefined && answered === undefined && last !== undefined && reads.cutOff(cause);
+        const waitEnded = current === undefined && answered === undefined && last !== undefined && reads.cutOff();
         timedOut = !waitEnded;
         // A read the deadline cut off answered nothing, so the newest read that finished stays the one reported.
         cutOff = current === undefined && answered === undefined && !waitEnded;
@@ -153,4 +153,42 @@ function openedNoWindow(app: string, saw: { readonly statusItems: boolean; reado
   if (!saw.foreground) return `${app} launched in the background and opened no window. ${forward}`;
   // In the foreground there is no background to blame: the app listed no window at all.
   return `${app} launched, but listed no window ${within}: it may open none or take longer to show its first window`;
+}
+
+/**
+ * The reads of one launch wait. Each read runs until the wait's deadline plus
+ * the longest read the wait has finished, capped by `cap` (the open's own
+ * deadline), so a slow last read still finishes. Reads past the deadline
+ * share that extra time instead of each getting it again.
+ */
+class ReadWindow {
+  private readonly deadline: Deadline;
+  private readonly cap: Deadline;
+  private slowestMs = 0;
+  private lastStartedWithMs = Number.POSITIVE_INFINITY;
+
+  constructor(deadline: Deadline, cap: Deadline) {
+    this.deadline = deadline;
+    this.cap = cap;
+  }
+
+  /** Runs one read on the budget left, never under 1 ms, timing it when it answers. */
+  async read<T>(call: (timeoutMs: number) => Promise<T>): Promise<T> {
+    const startedAt = Date.now();
+    this.lastStartedWithMs = this.deadline.remaining(startedAt);
+    const timeoutMs = Math.max(1, Math.min(this.cap.remaining(startedAt), this.deadline.endsAt + this.slowestMs - startedAt));
+    const value = await call(timeoutMs);
+    this.slowestMs = Math.max(this.slowestMs, Date.now() - startedAt);
+    return value;
+  }
+
+  /**
+   * Whether the latest read's timeout is the deadline cutting it off: it
+   * started with less than one poll tick, or the longest read this wait
+   * finished, of the deadline left. A read that started with more and still
+   * timed out hung.
+   */
+  cutOff(): boolean {
+    return this.lastStartedWithMs < Math.max(LAUNCH_POLL_MS, this.slowestMs);
+  }
 }

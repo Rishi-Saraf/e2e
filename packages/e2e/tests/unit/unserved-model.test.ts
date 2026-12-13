@@ -44,7 +44,7 @@ describe('unservedModelError', () => {
   });
 
   it('is told apart from a model that was never configured', () => {
-    expect(isUnservedModelError(new AgentError('MODEL_UNAVAILABLE', 'the agent fixture requires a model'))).toBe(false);
+    expect(isUnservedModelError(new AgentError('MODEL_UNAVAILABLE', 'the agent requires a model'))).toBe(false);
     expect(isUnservedModelError(new Error('MODEL_UNAVAILABLE'))).toBe(false);
   });
 });

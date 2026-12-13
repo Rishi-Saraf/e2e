@@ -329,8 +329,8 @@ describe('tabs', () => {
     try {
       await session.app.open(`${url}/opener`, shown());
       const button: LocatorExpression = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Open window', exact: true } } };
-      const [ref] = await session.locate(button, shown());
-      await session.perform(ref!, { kind: 'tap' }, shown());
+      const [node] = await session.locateNodes(button, shown());
+      await session.perform(node!.ref, { kind: 'tap' }, shown());
       await expect.poll(async () => (await session.observe(shown())).tabs?.count, { timeout: 10_000 }).toBe(2);
       const closes = await Promise.allSettled([session.app.closeTab(1, shown()), session.app.closeTab(0, shown())]);
       expect(closes.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);

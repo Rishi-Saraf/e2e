@@ -9,7 +9,7 @@ import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures, type AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createFixtures, type ArtifactSink, type AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { TargetApp } from '@e2e-dev/core/lib/types';
@@ -33,6 +33,8 @@ export interface AttemptFixturesOptions {
   readonly agentContext?: string;
   /** The attempt's budget in milliseconds; default 10 s. */
   readonly budgetMs?: number;
+  /** Where the attempt keeps its artifacts, the session's videos included; default one that registers nothing under `/tmp`. */
+  readonly artifacts?: ArtifactSink;
 }
 
 export interface AttemptFixturesResult {
@@ -52,7 +54,8 @@ export async function attemptFixtures(
   const config = resolveConfig({ targets: [target], cache: 'off', ...options.config }, { projectRoot: process.cwd(), env: {} });
   const signal = options.signal ?? new AbortController().signal;
   const steps = new StepRecorder('attempt');
-  const session = await openEngineSession(engine, { targetName: ATTEMPT_TARGET, app: engineApp(config.targets[0]!.app), signal });
+  const artifacts: ArtifactSink = options.artifacts ?? { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' };
+  const session = await openEngineSession(engine, { targetName: ATTEMPT_TARGET, app: engineApp(config.targets[0]!.app), signal, artifactsDir: artifacts.dir });
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,
@@ -62,7 +65,7 @@ export async function attemptFixtures(
     runId: 'run',
     attemptId: 'attempt',
     attempt: { testId: 'test', attemptId: 'attempt', titlePath: options.titlePath ?? [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
+    artifacts,
     priorSteps: () => steps.completed(),
     agentContext: options.agentContext,
     saveSession: undefined,

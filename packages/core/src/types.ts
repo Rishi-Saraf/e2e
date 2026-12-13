@@ -14,7 +14,8 @@ import type { StepCacheInfo } from './run/steps.ts';
 import type { EngineBasicAuth, EngineHandle } from './engine/index.ts';
 import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
-import type { AgentConfigEntry } from './types/agent-config.ts';
+import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
+import type { ContextBase, ContextOptions, WindowScreens } from './types/context.ts';
 
 export type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
 export type { CacheReadResult, CacheStore } from './cache/store.ts';
@@ -639,34 +640,14 @@ export interface ScreenMatcher {
 }
 
 /**
- * One isolated client of the app: a browser context, an app process, a
- * device. Its `app`, `screen`, and `agent` are the built-in ones, which a
- * test's `app`, `screen`, and `agent` fixtures are too unless `test.extend`
- * overrides them: an override replaces the fixture, never the context's.
- * What only its engine does (cookies on a browser, a locale on a device) is
- * a member of the context itself, `context.<fn>()`; on a config with
- * targets of several engines, checking `platform` narrows to one engine's.
+ * The runner's context fixture. Each test has its own context and can
+ * create named siblings on the same target, optionally from saved sessions.
  */
-export interface Context<Platform extends string = string, Metadata = object> {
+export interface TestContext<Platform extends string = string, Metadata = object> extends ContextBase<Platform, Metadata> {
   /** `default` for the test's own context. */
   readonly name: string;
   /** The name of the config target the context runs on. */
   readonly target: string;
-  /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
-  readonly platform: Platform;
-  /**
-   * Facts about what the context runs on, as its engine reports them: a
-   * browser's name and version, a device's id. Read when accessed, so a
-   * value the engine learns late is current. Empty on an engine that
-   * reports none.
-   */
-  readonly metadata: Metadata;
-  /** App lifecycle of this context. */
-  readonly app: App;
-  /** Agent steps on this context. */
-  readonly agent: Agent;
-  /** The first screen of this context, for the whole test. */
-  readonly screen: Screen;
   /**
    * Makes another context of the test on the same target: a second user,
    * with cookies, storage, and app data of its own, and its own `app`,
@@ -675,47 +656,32 @@ export interface Context<Platform extends string = string, Metadata = object> {
    * through its `close()`. Rejects with `UNSUPPORTED_CAPABILITY` on an engine
    * that cannot host a second one, and outside a test.
    */
-  create(options: ContextOptions): Promise<this>;
+  create(options: TestContextOptions): Promise<this>;
   /** Closes a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context closes with the test, and throws here. */
   close(): Promise<void>;
+  /** `close()` on a context `create()` made; nothing on the test's own context, which closes with the test. */
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 /** What `context.create()` takes. */
-export interface ContextOptions {
+export interface TestContextOptions extends ContextOptions {
   /**
    * What the context is called: its steps in the report, its video, and its
    * agent's recordings carry it. 1 through 64 ASCII letters, numbers, "_", "-", or ".", unique among the test's open contexts by more than case.
-   * Never `default`, `video`, or `launch-<n>`, in any letter case.
+   * The names `default` and `video` are reserved, ignoring case.
    */
   name: string;
   /**
    * A session a setup test saved, which the context starts from. The test
-   * lists it in its `sessions` option, so that setup runs first. Without
-   * it the context starts signed out.
+   * lists it in its `sessions` option, so that setup runs first. Use either
+   * `session` or `storage` to restore a context.
    */
   session?: string;
 }
 
 /** The context of an engine with more than one screen: the web, Electron, and the desktop. `S` is the engine's screen. */
-export interface WindowContext<S extends WindowScreen = WindowScreen, Platform extends string = string, Metadata = object> extends Context<Platform, Metadata> {
+export interface TestWindowContext<S extends WindowScreen = WindowScreen, Platform extends string = string, Metadata = object> extends TestContext<Platform, Metadata>, WindowScreens<S> {
   readonly screen: S;
-  /** The open screens: `screen` first while it is open, then the others in the order they opened; with `match`, only the ones it picks. */
-  screens(match?: ScreenMatcher): Promise<readonly S[]>;
-  /**
-   * Runs `trigger` and resolves with the screen it opened: a popup, a new
-   * window. The new screen does not become the active one, and `screen`
-   * stays the first. Rejects with `ACTION_FAILED` when none opens in time.
-   * `timeout` runs from the call and never cuts `trigger` short, whose
-   * calls keep their own timeouts: once `trigger` resolves, the screen is
-   * looked for at least once, and waited for only for what is left.
-   */
-  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
-  /**
-   * Resolves with the first open screen `match` picks, waiting for one to
-   * open: for a screen the app opens on its own. It does not become the
-   * active one. Rejects with `ACTION_FAILED` when none is open in time.
-   */
-  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
 }
 
 export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyboard'> {
@@ -1001,7 +967,7 @@ export interface TestFixtures {
   /** Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. */
   readonly screen: Screen;
   /** The test's own context: its `app`, `screen`, and `agent`, and on an engine with tabs or windows, its other screens. */
-  readonly context: Context;
+  readonly context: TestContext;
   /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
   readonly platform: string;
   /** HTTP calls, each one a step; a path resolves against the app URL. */
@@ -1149,33 +1115,15 @@ export type LaunchArgumentValue = string | number | boolean | readonly string[];
  */
 export type LaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumentValue | undefined>>;
 
-/** The object form of launch arguments after the shape check: argument name to value, the `undefined` entries gone. */
-export type LaunchArgumentValues = Readonly<Record<string, LaunchArgumentValue>>;
-
-/** Launch arguments after the shape check: a list of strings, or the object form. */
-export type ResolvedLaunchArguments = readonly string[] | LaunchArgumentValues;
-
-/**
- * The app one target tests, declared on the target and nowhere else: engines
- * only drive it. Every field also accepts `undefined`, so values read straight
- * from `process.env` need no conditional spread. A browser target names the
- * `url` it opens; a device target names the installed app (`bundleId`) or
- * the build (`appPath`) it launches. Each engine checks the fields its
- * platform needs at config load. `command` and `readyUrl` start the app for
- * this target alone. `Services` is the type of `services` passed to a
- * `command.env` function.
- */
-export interface TargetApp<Services = Readonly<Record<string, unknown>>> {
+/** The app an engine drives. Each engine validates the fields it supports. */
+export interface AppConfig {
   /**
    * Base URL of an addressable app: `app.open()` opens it and relative
    * navigation resolves against it. WHATWG-normalized; no userinfo, query, or
    * fragment; a missing scheme becomes `https://`, or `http://` for a
    * loopback host. Plain HTTP is accepted for loopback hosts only. A `file:`
    * URL names one file on this machine, with no host, that a locally
-   * launched browser opens; navigation then stays in its directory. A URL on
-   * `127.0.0.1` or `[::1]` with port 0 asks the run for a free port for
-   * `command`, handed to it as `{port}`; without a command nothing would
-   * serve it, so that is `INVALID_CONFIG`.
+   * launched browser opens; navigation then stays in its directory. A loopback URL with port 0 requires a runner-managed server.
    */
   url?: string | undefined;
   /**
@@ -1216,12 +1164,6 @@ export interface TargetApp<Services = Readonly<Record<string, unknown>>> {
    */
   identity?: string | undefined;
   /**
-   * Labels the target in the report and joins the cache and session identity
-   * digest; never gates a run. Defaults to `test` for loopback, `.localhost`,
-   * and `.test` hosts and for an app without a URL, `production` otherwise.
-   */
-  environment?: 'test' | 'staging' | 'production' | undefined;
-  /**
    * Arguments a device app is launched with on every fresh launch
    * (`app.open()`, `app.restart()`, `app.clearState()`). Arguments that
    * select a build mode change what the app is: give each mode its own
@@ -1238,6 +1180,18 @@ export interface TargetApp<Services = Readonly<Record<string, unknown>>> {
    * the permission left out.
    */
   permissions?: Readonly<Record<string, AppPermissionState | undefined>> | 'all' | undefined;
+  /** Request headers for engines that accept them on the app. */
+  headers?: Readonly<Record<string, string>> | undefined;
+}
+
+/** A test target can label the app and start its server with the project's services. */
+export interface TargetApp<Services = Readonly<Record<string, unknown>>> extends AppConfig {
+  /**
+   * Labels the target in the report and joins the cache and session identity
+   * digest; never gates a run. Defaults to `test` for loopback, `.localhost`,
+   * and `.test` hosts and for an app without a URL, `production` otherwise.
+   */
+  environment?: 'test' | 'staging' | 'production' | undefined;
   /**
    * Process the runner starts before the first test and stops at the end of
    * the run (a dev server, Metro for a debug build). Structured, never
@@ -1530,7 +1484,13 @@ export interface AgentOptions {
  * `defineTool` value or a factory that returns one; `Services` is the type
  * of `services` passed to a factory.
  */
-export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentConfigEntry<AgentToolEntry<Services>>;
+export type AgentConfig<Services = Readonly<Record<string, unknown>>> = CoreAgentConfig<AgentToolEntry<Services>>;
+
+/** The runner can build an agent's tools from service values. */
+export type AgentsConfig<Services = Readonly<Record<string, unknown>>> = CoreAgentsConfig<AgentToolEntry<Services>>;
+
+/** Secrets by name. An undefined entry takes its value from the environment. */
+export type SecretsConfig = Readonly<Record<string, SecretConfig | undefined>>;
 
 /**
  * The project half of `E2EConfig`: targets, agents, the replay cache,
@@ -1629,7 +1589,7 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    * construct their own, exactly like model instances. An `undefined` entry
    * is the agent left out.
    */
-  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
+  agents?: AgentsConfig<Services>;
   /**
    * The adaptive replay cache. Opt-out: unset means
    * `read-write`, and `'off'` disables it, as does the `--no-cache` flag,
@@ -1659,5 +1619,5 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    * redacted from logs and the report. An `undefined` entry takes its value
    * from `E2E_SECRET_<NAME>`.
    */
-  secrets?: Readonly<Record<string, SecretConfig | undefined>>;
+  secrets?: SecretsConfig;
 }

@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ProviderRecordContext, ProviderRecording, ProviderRecordingResult, ProviderRecordingStopContext } from '@e2e-dev/core/engine';
+import type { ProviderRecordContext, ProviderRecording, ProviderRecordingResult, ProviderRecordingStopContext } from '../../src/provider-recording.ts';
 import type { DeviceLease, DeviceProvider } from '../../src/provider.ts';
 import { cleanup, harness, testCall, type Harness } from '../helpers/harness.ts';
 import { deferred } from '../helpers/engine.ts';

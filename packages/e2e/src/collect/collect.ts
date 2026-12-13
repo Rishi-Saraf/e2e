@@ -531,7 +531,7 @@ async function collectFiles(
     const skippable = narrowed && !isSelected(file);
     let registration: ModuleRegistration;
     try {
-      registration = await collectFile(absolutePath, 'collect', redact, graph);
+      registration = await collectFile(absolutePath, 'collect', redact, graph, config);
     } catch (cause) {
       if (isVersionSkewError(cause)) {
         throw cause instanceof ConfigurationError ? cause : new ConfigurationError(cause.code, cause.message, { cause });

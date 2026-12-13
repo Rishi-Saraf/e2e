@@ -46,7 +46,6 @@ describe('electron()', () => {
       'perform',
       'performAt',
       'pointerActions',
-      'readStyle',
       'reset',
       'restart',
       'screens',

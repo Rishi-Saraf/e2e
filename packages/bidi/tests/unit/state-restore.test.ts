@@ -126,7 +126,7 @@ describe('readState', () => {
     } catch (caught) {
       error = caught as Error;
     }
-    expect(error).toMatchObject({ code: 'INVALID_STATE' });
+    expect(error).toMatchObject({ code: 'SESSION_INVALID' });
     expect(error?.message).not.toContain('secret-session');
   });
 });

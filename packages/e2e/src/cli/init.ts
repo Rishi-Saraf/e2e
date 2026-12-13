@@ -2,7 +2,7 @@
 
 import * as clack from '@clack/prompts';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
@@ -61,7 +61,7 @@ import {
   type CiTarget,
 } from './init/ci.ts';
 import { MCP_LOCATIONS, type CiChoice } from './init/choices.ts';
-import { missingConfigDependencies } from './init/config-dependencies.ts';
+import { incompatiblePinnedRunner, missingConfigDependencies } from './init/config-dependencies.ts';
 import { loadConfigModule } from '../config/load.ts';
 import { getEnginePreset, getEnginePresets, DEFAULT_ENGINE_IDS, type EngineId } from './init/engines.ts';
 import { detectFramework, productionScripts, type FrameworkApp, type FrameworkManifest } from './init/frameworks.ts';
@@ -82,7 +82,7 @@ import { isLoopbackHost } from '@e2e-dev/core/lib/internal/urls';
 import { planAgentInstructions } from './init/agent-instructions.ts';
 import { findRegisteredMcpFiles, linkOnPath, planMcpRegistration } from './init/mcp-config.ts';
 import { addDependencies, addScripts, declaresDependency, describeManifestError, readPackage, serializePackage } from './init/package.ts';
-import { createScaffold, runnerDependency, type NonEmpty, type ScaffoldModel } from './init/scaffold.ts';
+import { createScaffold, runnerDependency, TEST_FIXTURE_NAME, type NonEmpty, type ScaffoldModel } from './init/scaffold.ts';
 import { planGitignore, writeChanges, type PlannedFile } from './init/write.ts';
 import { MISSING_SKILL_MESSAGE, readSkillFiles } from './skill.ts';
 import { playWordmark } from './wordmark.ts';
@@ -382,14 +382,54 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   } else if (framework?.kind === 'unsupported') {
     clack.log.warn(`Found ${framework.framework}, but ${framework.reason}; set app.url and app.command in e2e.config.ts, see ${DOCS_URL}${framework.docs}`);
   }
+  // The typed test fixture and examples belong to a new config: beside an existing one, files that are gone were deleted on purpose.
+  const fixturePath = path.join(cwd, 'tests', `${TEST_FIXTURE_NAME}.ts`);
+  const fixtureRelative = posixRelative(cwd, fixturePath);
+  const testsDir = path.dirname(fixturePath);
+  if (example === undefined && newEngines !== undefined) {
+    const pinnedRunner = incompatiblePinnedRunner(pkg.manifest);
+    if (pinnedRunner !== undefined) {
+      clack.log.error(
+        `package.json pins e2e@${pinnedRunner}, which predates createTest(); upgrade e2e to ^0.27.0 or run your project's own e2e init`,
+      );
+      return done('invalid-project', 2);
+    }
+    const fixtureLink = linkOnPath(cwd, fixturePath);
+    if (fixtureLink !== undefined) {
+      clack.log.error(`Cannot write ${fixtureRelative}: symlink at ${fixtureLink.relative} -> ${fixtureLink.target}; remove or replace it before running e2e init`);
+      return done('invalid-project', 2);
+    }
+    if (existsSync(testsDir)) {
+      if (!statSync(testsDir).isDirectory()) {
+        clack.log.error(`Cannot write ${fixtureRelative}: tests is not a directory; move or remove it before running e2e init`);
+        return done('invalid-project', 2);
+      }
+      try {
+        accessSync(testsDir, process.platform === 'win32' ? constants.W_OK : constants.W_OK | constants.X_OK);
+      } catch {
+        clack.log.error(`Cannot write ${fixtureRelative}: tests directory is not writable; fix its permissions before running e2e init`);
+        return done('invalid-project', 2);
+      }
+    }
+    // A sibling with another extension can change which module the generated examples import.
+    for (const extension of ['ts', 'tsx', 'js', 'jsx', 'mts', 'mjs', 'cts', 'cjs']) {
+      const candidate = path.join(testsDir, `${TEST_FIXTURE_NAME}.${extension}`);
+      if (existsSync(candidate) || linkOnPath(cwd, candidate) !== undefined) {
+        clack.log.error(`${posixRelative(cwd, candidate)} already exists; move or remove it before running e2e init`);
+        return done('invalid-project', 2);
+      }
+    }
+  }
   // Only a new config has a scaffold: an existing config keeps its engines, its example tests, and where its app is.
   const scaffold = newEngines === undefined ? undefined : createScaffold(newEngines, model, app === undefined ? undefined : { app, manager });
   // The scaffold's config and example read APP_URL.
   const needsAppUrl = scaffold?.needsAppUrl === true;
-  // The example belongs to a new config: beside an existing one, a test that is gone was deleted on purpose.
+  const plannedFixture: PlannedFile | undefined = scaffold === undefined
+    ? undefined
+    : { relative: fixtureRelative, content: scaffold.fixture, existing: false };
   const tests = scaffold === undefined
     ? []
-    : scaffold.tests.map((test) => ({ relative: path.join('tests', `${test.name}.e2e.ts`), content: test.content }));
+    : scaffold.tests.map((test) => ({ relative: posixRelative(cwd, path.join(cwd, 'tests', `${test.name}.e2e.ts`)), content: test.content }));
   const newTests = tests.filter((test) => !existsSync(path.join(cwd, test.relative)));
   if (example === undefined) {
     for (const test of tests) {
@@ -459,6 +499,7 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
       ? [{ relative: 'package.json', content: serializePackage(manifest, pkg.original), existing: pkg.original !== undefined }]
       : []),
     ...(scaffold === undefined ? [] : [{ relative: 'e2e.config.ts', content: scaffold.config, existing: false }]),
+    ...(plannedFixture === undefined ? [] : [plannedFixture]),
     ...newTests.map((test) => ({ ...test, existing: false })),
   ];
 

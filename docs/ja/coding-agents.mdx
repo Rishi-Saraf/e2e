@@ -162,7 +162,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **ユーザーごとに別のセッションを使い、テストにシークレットを書かない。**
   [セットアップテスト](/authentication) が `credentials.user(name)` でサインインしてそのユーザーの
   セッションを保存します。チャットのようなフローでは
-  [2 つ目のセッションを開き](/core#open-a-host-inside-a-test)、`launch({ secrets })` でシークレットを
+  [2 つ目のセッションを開き](/reference/context#create)、`launch({ secrets })` でシークレットを
   渡します。
 
 修正を繰り返す間、エージェントは `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000` のように

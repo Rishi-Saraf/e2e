@@ -4,8 +4,8 @@
  * from the engine's own modules.
  */
 
-import type { EngineExtension, Expectable, Locator, TextMatch } from '@e2e-dev/core/engine';
-import type { WindowContext, WindowScreen } from '@e2e-dev/core';
+import type { EngineExtension, Expectable, Locator, TextMatch, TestWindowContext } from '@e2e-dev/core/engine';
+import type { WindowScreen } from '@e2e-dev/core';
 import type { DialogHandler } from './dialogs.ts';
 import type { ElectronScreenMembers } from './screen-members.ts';
 
@@ -317,7 +317,7 @@ export type ElectronExtension = EngineExtension<
  * windows as a screen, and what the app does, flat on it:
  * `context.launch()`, `context.evaluate()`, `expect(context).toHaveURL()`.
  */
-export interface ElectronContext extends WindowContext<ElectronScreen, 'electron', ElectronMetadata>, ElectronContextMembers {
+export interface ElectronContext extends TestWindowContext<ElectronScreen, 'electron', ElectronMetadata>, ElectronContextMembers {
   readonly metadata: ElectronMetadata;
 }
 

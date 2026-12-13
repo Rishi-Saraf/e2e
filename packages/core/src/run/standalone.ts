@@ -1,7 +1,7 @@
 /**
- * The standalone workers: one an `@e2e-dev/core` host keeps alive between
- * the sessions it opens one at a time (`openCoreHost`), and one that serves
- * a single attempt and closes with it (`openSingleAttempt`), as a context
+ * The standalone workers: one `launch()` keeps alive under the contexts it
+ * opens, any number at once (`openCoreHost`), and one that serves a single
+ * attempt and closes with it (`openSingleAttempt`), as a context
  * `context.create()` makes (`made-contexts.ts`) and an `e2e mcp` session
  * (`mcp/attempt.ts`) open. What differs by kind is a `WorkerPolicy`.
  */
@@ -43,9 +43,9 @@ export interface StandaloneHostOptions {
   readonly holdSecrets?: ((release: () => void) => void) | undefined;
 }
 
-/** An `@e2e-dev/core` host's worker: one attempt at a time, until it closes. */
+/** The worker of `launch()`: attempts beside each other, until it closes. */
 export interface StandaloneHost {
-  /** One attempt at a time: the next may open once the previous close settled. */
+  /** Opens one more attempt on the worker, beside any already open. */
   openAttempt(options: StandaloneSessionOptions): Promise<StandaloneAttempt>;
   close(): Promise<readonly SerializedError[]>;
 }
@@ -217,72 +217,70 @@ async function startWorker<Engine extends WorkerEngine>(options: StandaloneHostO
 }
 
 /**
- * Where a host's worker is between attempts. `retired` follows an attempt
- * whose engine cleanup failed: its isolation is uncertain, so no later
- * attempt may reuse the worker.
+ * The host over a started worker: attempts beside each other, until one
+ * whose engine cleanup failed retires it. Its isolation is then uncertain,
+ * so no later attempt opens; the ones open go on until they close.
  */
-type HostState =
-  | { readonly phase: 'idle' }
-  | { readonly phase: 'opening'; readonly pending: Promise<StandaloneAttempt> }
-  | { readonly phase: 'live'; readonly attempt: StandaloneAttempt }
-  | { readonly phase: 'retired' };
-
-/** The host over a started worker: one attempt at a time, retired by a cleanup that failed. */
 function hostOn(started: StartedWorker<WorkerEngine>, policy: WorkerPolicy): StandaloneHost {
   const { worker, end, errors, teardown } = started;
-  let state: HostState = { phase: 'idle' };
+  /** Each attempt opening, as its launch; and each open one. */
+  const opening = new Set<Promise<StandaloneAttempt>>();
+  const live = new Set<StandaloneAttempt>();
+  let retired = false;
   let closing: Promise<readonly SerializedError[]> | undefined;
 
-  /** Cancels a launch before awaiting it, then ends the attempt before disposing its worker. */
+  /** Cancels the launches before awaiting them, then ends the attempts before disposing their worker. */
   const close = (): Promise<readonly SerializedError[]> => {
     closing ??= (async () => {
       end.abort();
-      if (state.phase === 'opening') await state.pending.catch(() => undefined);
-      if (state.phase === 'live') {
+      await Promise.all([...opening].map((pending) => pending.catch(() => undefined)));
+      await Promise.all([...live].map(async (attempt) => {
         try {
-          errors.push(...await state.attempt.close());
+          errors.push(...await attempt.close());
         } catch (cause) {
           errors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: worker.config.projectRoot, redact: processSecrets.redact }));
         }
-      }
+      }));
       await teardown();
       return errors;
     })();
     return closing;
   };
 
-  /** Opens one attempt on the idle worker, claiming its slot synchronously so overlapping opens are rejected. */
   const openAttempt = (sessionOptions: StandaloneSessionOptions): Promise<StandaloneAttempt> => {
-    if (closing !== undefined || state.phase === 'retired') return Promise.reject(new InfrastructureError('WORKER_PROTOCOL', 'the e2e host is closed'));
-    if (state.phase !== 'idle') return Promise.reject(new InfrastructureError('WORKER_PROTOCOL', 'the e2e host already has an opening, live, or closing session'));
+    if (closing !== undefined) return Promise.reject(new InfrastructureError('WORKER_PROTOCOL', 'the worker is closed'));
+    if (retired) {
+      return Promise.reject(new InfrastructureError('WORKER_PROTOCOL', "the worker is retired: a context's cleanup failed, so another context on it may not be isolated; close the context launch() returned and launch again"));
+    }
     try {
       checkStandaloneOptions(worker, sessionOptions);
     } catch (cause) { return Promise.reject(cause); }
-    let launchRetires = false;
+    let opened: StandaloneAttempt | undefined;
     const pending = launchAttempt(worker, policy, sessionOptions, async ({ cleanup, launchErrors }) => {
-      if (cleanup === 'complete') {
-        state = { phase: 'idle' };
-        return;
-      }
+      if (opened !== undefined) live.delete(opened);
+      if (cleanup === 'complete') return;
       // Recorded before teardown counts its own failures, which alone decide engine reuse.
       errors.push(...launchErrors ?? []);
-      // A failed launch stays opening until teardown settles, so close() waits for it.
-      if (state.phase === 'opening') launchRetires = true;
-      else state = { phase: 'retired' };
+      retired = true;
+      // The others open on the worker keep it until they close; with none, it is disposed of now.
+      const others = live.size + opening.size - (opened === undefined ? 1 : 0);
+      if (others > 0) return;
       end.abort();
       await teardown();
-    }).then(
+    });
+    opening.add(pending);
+    return pending.then(
       (attempt) => {
-        state = { phase: 'live', attempt };
+        opening.delete(pending);
+        opened = attempt;
+        live.add(attempt);
         return attempt;
       },
       (cause: unknown) => {
-        state = launchRetires ? { phase: 'retired' } : { phase: 'idle' };
+        opening.delete(pending);
         throw cause;
       },
     );
-    state = { phase: 'opening', pending };
-    return pending;
   };
   return { openAttempt, close };
 }

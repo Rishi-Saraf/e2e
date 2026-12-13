@@ -141,12 +141,11 @@ describe('a selector', () => {
   });
 
   it('answers the document\'s element as a node its operations take', async () => {
-    await opened.setContent(`<html style="color: rgb(1, 2, 3)"><body><p>Text</p></body></html>`);
+    await opened.setContent(`<html><body><p>Text</p></body></html>`);
     const [html] = await locate(css('html'));
     expect(html?.ref.id).not.toBe(ROOT_ID);
     const { node } = windows.bind(html!.ref);
     const backend = await devtools.backendNodeOf(window.page, node);
-    expect(await devtools.callOn(window.page, backend, 'readStyle', ['color'])).toEqual({ color: 'rgb(1, 2, 3)' });
     expect((await devtools.callOn(window.page, backend, 'viewportIntersection')).ratio).toBeGreaterThan(0);
   });
 });

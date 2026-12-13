@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareVersions, formatVersion, parseVersion, satisfies, specAccepts } from '../../src/internal/semver.ts';
+import { compareVersions, formatVersion, parseVersion, satisfies, specAccepts, specAdmitsAtLeast } from '../../src/internal/semver.ts';
 
 function version(text: string) {
   const parsed = parseVersion(text);
@@ -183,5 +183,43 @@ describe('specAccepts', () => {
     ['0.24.0', '>=', undefined],
   ] as const)('%s under "%s" is %s', (text, spec, expected) => {
     expect(specAccepts(spec, version(text))).toBe(expected);
+  });
+});
+
+describe('specAdmitsAtLeast', () => {
+  it.each([
+    ['0.26.0', '0.27.0', false],
+    ['^0.26.0', '0.27.0', false],
+    ['~0.26.9', '0.27.0', false],
+    ['<0.27.0', '0.27.0', false],
+    ['<0.27', '0.27.0', false],
+    ['>=0.25.0 <0.27.0', '0.27.0', false],
+    ['>=0.26.0 <=0.26.9', '0.27.0', false],
+    ['0.25 - 0.26', '0.27.0', false],
+    ['0.25.0 || 0.26.0', '0.27.0', false],
+    ['>=0.28.0 <0.27.5', '0.27.0', false],
+    ['0.26.0 || >1 <1', '0.27.0', false],
+    ['0.26.0 || >0.27.0 <0.27.1', '0.27.0', false],
+    ['>0.27.0 <=0.27.1', '0.27.0', true],
+    ['>0.27.0 <0.27.1-beta', '0.27.0', true],
+    ['>0.27.1-beta <0.27.1-beta.0', '0.27.0', false],
+    ['>0.27.1-beta <=0.27.1-beta.0', '0.27.0', true],
+    ['>0.28.0 <=0.28.0', '0.27.0', false],
+    ['=0.28.0 =0.29.0', '0.27.0', false],
+    ['0.27.0', '0.27.0', true],
+    ['^0.27.0', '0.27.0', true],
+    ['>=0.27.0', '0.27.0', true],
+    ['>0.26.0', '0.27.0', true],
+    ['1.2.3', '0.27.0', true],
+    ['*', '0.27.0', true],
+    ['0.26.0 || ^0.27.0', '0.27.0', true],
+    ['0.26.0 - 0.28.0', '0.27.0', true],
+    ['0.27.0 || workspace:*', '0.27.0', true],
+    ['0.26.0 || workspace:*', '0.27.0', undefined],
+    ['workspace:*', '0.27.0', undefined],
+    ['latest', '0.27.0', undefined],
+    ['file:../e2e', '0.27.0', undefined],
+  ] as const)('"%s" admits >= %s: %s', (spec, floor, expected) => {
+    expect(specAdmitsAtLeast(spec, version(floor))).toBe(expected);
   });
 });

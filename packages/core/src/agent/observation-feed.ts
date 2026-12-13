@@ -8,18 +8,16 @@
  * the engine; the dispatcher and the pixel tier ask the feed.
  */
 
-import { EngineError, type SemanticNode } from '../engine/surface.ts';
-import { validateComputedStyleProperties, type ComputedStyleProperty } from '../engine/computed-style.ts';
+import { diagnosticCall, type SemanticNode } from '../engine/surface.ts';
 import { relocateDescriptor } from '../cache/relocate.ts';
-import { asEngineError, TestError } from '../internal/errors.ts';
-import { rejectUnknownOptions } from '../internal/options.ts';
+import { TestError } from '../internal/errors.ts';
 import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import { describeTarget } from './actions.ts';
 import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
-import type { ExecutorObservation, ExecutorObserveOptions, ExecutorReadOptions, ExecutorReadResult, ExecutorTarget } from './executor.ts';
+import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from './executor.ts';
 import type { AgentContext } from './invocation.ts';
 import {
   changeShape,
@@ -57,6 +55,9 @@ const MAX_RECENT_OBSERVATIONS = 8;
 const MAX_SHOWN_TEXTS = 4_096;
 
 
+/** Refinding an old id needs the nodes and viewport, never the screenshot or formatted listing. */
+type PastScreen = Pick<SemanticAgentObservation, 'nodes' | 'viewport'>;
+
 /** A target resolved to a node of the observation it was found in. */
 export interface Resolved {
   readonly node: RedactedNode;
@@ -89,7 +90,7 @@ export class ObservationFeed {
   /** What the step's screens have shown, one string per node, oldest first; see MAX_SHOWN_TEXTS. */
   private readonly shown = new Set<string>();
   /** The newest observations of the step, oldest first; see MAX_RECENT_OBSERVATIONS. */
-  private readonly recent: SemanticAgentObservation[] = [];
+  private readonly recent: PastScreen[] = [];
   /**
    * The screen shape the newest committed action was resolved against, with
    * the window its settle policy allows, kept until the next settled
@@ -168,7 +169,8 @@ export class ObservationFeed {
    */
   probe(mode: SettleMode): Promise<AgentObservation> {
     return this.queue.run(async () => {
-      const observation = await this.observeNow(mode, false);
+      // Cache probes swallow non-hard-stop errors as cache misses, so preserve pending session errors for the step itself.
+      const observation = await this.observeNow(mode, false, true);
       if (this.accounting.metrics.actionSteps === 0) this.opening = observation;
       return observation;
     });
@@ -196,47 +198,8 @@ export class ObservationFeed {
       this.opening = undefined;
       const reusable = opening !== undefined && opening === this.newest && this.accounting.metrics.actionSteps === 0 &&
         (!pixels || opening.pixels !== undefined);
+      if (reusable) this.runtime.engine.session.throwPending();
       return await this.view(reusable ? opening : await this.observeNow('held-still', pixels), options);
-    });
-  }
-
-  /**
-   * Reads a currently listed node in queue order, under the step deadline and
-   * secret redactor. The id is never relocated: a read measures the element
-   * the newest observation listed, or fails.
-   */
-  async read(target: ExecutorTarget, options: ExecutorReadOptions): Promise<ExecutorReadResult> {
-    rejectUnknownOptions('read', options, ['style']);
-    const properties = validateComputedStyleProperties(options?.style);
-    return this.queue.run(async () => {
-      this.accounting.checkpoint();
-      return instrumentPhase(
-        this.runtime,
-        { api: this.accounting.api, kind: 'observation', phase: 'agent.observe', name: 'readStyle' },
-        async () => {
-          const { id, observation } = this.currentTarget(target);
-          const node = observation.nodes.get(id);
-          if (node === undefined) throw nodeGone(id, observation);
-          const result = await this.runtime.engine.session.readStyle(node.ref, properties, this.accounting.operation()).catch((cause: unknown) => {
-            this.accounting.checkpoint(cause);
-            if (asEngineError(cause)?.code === 'NODE_STALE') {
-              throw new AgentError('LOCATOR_NOT_FOUND', `node #${id} left the screen before it was read; observe again`, { cause });
-            }
-            throw cause;
-          });
-          this.accounting.checkpoint();
-          const style: Partial<Record<ComputedStyleProperty, string>> = {};
-          for (const property of properties) {
-            const value = result?.[property];
-            if (typeof value !== 'string') {
-              throw new EngineError('ENGINE_FAILURE', `engine readStyle returned no string for "${property}"`, { retryable: false });
-            }
-            style[property] = this.runtime.redact(value);
-          }
-          return { style };
-        },
-        () => ({ detail: `style: ${properties.join(', ')}` }),
-      );
     });
   }
 
@@ -295,12 +258,6 @@ export class ObservationFeed {
    * (`scroll-target.ts`) starts here.
    */
   lookup(target: ExecutorTarget): Lookup {
-    const { id, observation } = this.currentTarget(target);
-    return { id, node: observation.nodes.get(id) ?? this.refound(id, observation), observation };
-  }
-
-  /** Normalizes a target against the current semantic screen, without relocating its id. */
-  private currentTarget(target: ExecutorTarget): Pick<Lookup, 'id' | 'observation'> {
     if (typeof target?.id !== 'string' || target.id === '') {
       throw new TestError('INVALID_ARGUMENT', 'action target must be { id: string }');
     }
@@ -309,11 +266,11 @@ export class ObservationFeed {
     if (latest.kind === 'pixels') {
       throw new AgentError('LOCATOR_NOT_FOUND', 'semantic capture is unavailable; previous node ids are no longer valid, so use the current screenshot');
     }
-    return { id, observation: latest };
+    return { id, node: latest.nodes.get(id) ?? this.refound(id, latest), observation: latest };
   }
 
   /** What `id` named in the most recent observation that carried it. */
-  lastSeen(id: string): Resolved | undefined {
+  lastSeen(id: string): { readonly node: RedactedNode; readonly observation: PastScreen } | undefined {
     for (let index = this.recent.length - 1; index >= 0; index -= 1) {
       const observation = this.recent[index]!;
       const node = observation.nodes.get(id);
@@ -375,13 +332,13 @@ export class ObservationFeed {
   }
 
   /** One recorded observation, settled as far as `mode` asks. */
-  private async observeNow(mode: SettleMode, pixels: boolean): Promise<AgentObservation> {
+  private async observeNow(mode: SettleMode, pixels: boolean, diagnostic = false): Promise<AgentObservation> {
     this.opening = undefined;
     this.accounting.checkpoint();
     const observation = await instrumentPhase(
       this.runtime,
       { api: this.accounting.api, kind: 'observation', phase: 'agent.observe' },
-      () => this.captureSettled(mode, pixels),
+      () => this.captureSettled(mode, pixels, undefined, diagnostic),
       observationDetail,
     );
     this.publish(observation);
@@ -401,12 +358,13 @@ export class ObservationFeed {
     mode: SettleMode,
     pixels: boolean,
     settledWhen?: (observation: AgentObservation) => boolean,
+    diagnostic = false,
   ): Promise<AgentObservation> {
-    if (mode === 'raw') return this.capture(pixels);
+    if (mode === 'raw') return this.capture(pixels, diagnostic);
     const changedFrom = this.pendingChange;
     this.pendingChange = undefined;
     return settleObservation(
-      () => this.capture(pixels),
+      () => this.capture(pixels, diagnostic),
       observationShape,
       {
         remainingMs: () => this.accounting.remainingMs(),
@@ -432,7 +390,7 @@ export class ObservationFeed {
       this.observationTruncated = true;
     }
     if (observation.kind === 'pixels') this.recent.length = 0;
-    else this.recent.push(observation);
+    else this.recent.push({ nodes: observation.nodes, viewport: observation.viewport });
     if (this.recent.length > MAX_RECENT_OBSERVATIONS) this.recent.shift();
     if (observation.kind === 'semantic') this.noteShown(observation);
     const metrics = this.accounting.metrics;
@@ -461,10 +419,13 @@ export class ObservationFeed {
   }
 
   /** One raw observation capture: retried at the engine, then redacted and bounded. */
-  private async capture(pixels: boolean): Promise<AgentObservation> {
+  private async capture(pixels: boolean, diagnostic = false): Promise<AgentObservation> {
     this.opening = undefined;
     const raw = await retryingObserve({
-      capture: () => this.runtime.engine.session.observe(this.accounting.operation(), { pixels, pixelFallback: this.options.pixelsAllowed }),
+      capture: () => {
+        const operation = this.accounting.operation();
+        return this.runtime.engine.session.observe(diagnostic ? diagnosticCall(operation) : operation, { pixels, pixelFallback: this.options.pixelsAllowed });
+      },
       guard: (cause) => this.accounting.checkpoint(cause),
       signal: this.runtime.engine.signal,
     });

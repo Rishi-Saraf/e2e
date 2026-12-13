@@ -5,7 +5,8 @@
 
 import type { EngineWindowing } from '../engine/index.ts';
 import type { engineExtension, engineSurfaceTypes } from '../internal/brands.ts';
-import type { App, Screen, WindowContext, WindowScreen } from '../types.ts';
+import type { App, Screen, TestContext, WindowScreen } from '../types.ts';
+import type { WindowScreens } from './context.ts';
 
 /**
  * How long one fixture instance lives. `test`, the default, is one instance
@@ -33,6 +34,7 @@ interface DefaultSurface {
   readonly screen: {};
   readonly windowed: false;
   readonly app: App;
+  readonly multiContext: true;
 }
 
 /** Whether an engine's handle holds more than one screen, from its handle's type: an engine that leaves it unset holds one. */
@@ -55,7 +57,7 @@ export type EngineAppOf<Engine> = SurfaceOf<Engine>['app'];
  */
 type EngineScreensOf<Engine, S = EngineScreenOf<Engine>> = WindowedOf<Engine> extends true
   ? S extends WindowScreen
-    ? Pick<WindowContext<S>, 'screen' | 'screens' | 'waitForScreen'> & ('opens' extends SurfaceOf<Engine>['windowed'] ? { newScreen(): Promise<S> } : {})
+    ? { readonly screen: S } & WindowScreens<S> & ('opens' extends SurfaceOf<Engine>['windowed'] ? { newScreen(): Promise<S> } : {})
     : never
   : { readonly screen: S };
 
@@ -69,6 +71,14 @@ export type EngineContextOf<Engine, Platform extends string = EnginePlatformOf<E
   readonly metadata: ExtensionMember<Engine, 'metadata', Readonly<Record<string, unknown>>>;
   readonly app: EngineAppOf<Engine>;
 } & EngineScreensOf<Engine> & ExtensionMember<Engine, 'context', {}>;
+
+/**
+ * Keep TestContext's polymorphic `this` so a sibling has the same engine
+ * members, including in emitted declarations. Only single-context engines
+ * omit `create`.
+ */
+export type EngineTestContextOf<Engine> =
+  (SurfaceOf<Engine>['multiContext'] extends false ? Omit<TestContext, 'create'> : TestContext) & EngineContextOf<Engine>;
 
 /**
  * The top-level fixtures kept so tests written before an engine's members

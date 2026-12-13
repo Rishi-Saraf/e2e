@@ -1,5 +1,5 @@
-import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
   await app.open('/');

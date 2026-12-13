@@ -201,7 +201,7 @@ async function bootstrap(
   let collectCounter = 0;
   const importUnit = (unit: RunUnitMessage): Promise<ModuleRegistration> => {
     collectCounter += 1;
-    return collectFile(unit.absolutePath, `worker-collect-${collectCounter}`, staticSecretLedger(config.allSecrets).redact);
+    return collectFile(unit.absolutePath, `worker-collect-${collectCounter}`, staticSecretLedger(config.allSecrets).redact, undefined, config);
   };
   // A registration serves every unit of its file this worker runs, so its tests are collected one time.
   const testsById = new WeakMap<ModuleRegistration, ReadonlyMap<string, CollectedTest>>();

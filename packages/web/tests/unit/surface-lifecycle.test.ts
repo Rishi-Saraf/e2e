@@ -80,7 +80,6 @@ it('says the context closed when a handle is read after it was disposed', async 
 it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle that registered it', async (kind) => {
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
-  const oldLatch = surface.latch;
   let pending: Promise<void>;
   if (kind === 'dialog') {
     surface.dialogs.add(async () => { await waiting; throw new Error('old handler failed'); });
@@ -97,7 +96,8 @@ it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle tha
   const next = await openHandle(worker);
   release();
   await pending;
-  expect(() => oldLatch.throwPending()).toThrow(/old handler failed/);
+  expect(opened.errors).toEqual([expect.objectContaining({ message: expect.stringMatching(/old handler failed/) })]);
+  expect(next.errors).toEqual([]);
   await expect(next.handle.guard(operation(), 'next handle', async () => 'clean')).resolves.toBe('clean');
 });
 

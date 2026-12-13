@@ -781,7 +781,7 @@ type StepProgress = (
 - नेस्टेड स्टेप समेत start, activity, event, replay, और end फ़ेज़
   मिलाने के लिए `stepId` इस्तेमाल करें।
 - जब स्टेप टेस्ट के अपने सेशन पर न चला हो (बल्कि ऐसे सेशन पर जिसे टेस्ट ने
-  [`launch()`](/core#open-a-host-inside-a-test) से खोला हो), तो `actor` उस सेशन
+  [`context.create()`](/reference/context#create) से खोला हो), तो `actor` उस सेशन
   का नाम बताता है।
 - `parentStepId` उस [`test.step`](/reference/test#test-step) का `stepId` है
   जिसके अंदर स्टेप चलता है। `test.step` खुद `step` काइंड का एक स्टेप है, जिसका

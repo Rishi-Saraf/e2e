@@ -99,7 +99,7 @@ function verdictElement(error: ReportError | undefined): 'failure' | 'error' {
   return error === undefined || error.category === 'test' ? 'failure' : 'error';
 }
 
-/** `CODE (phase): message`; a failure on a step of a session beside the test's own names it, `CODE (phase) on launch-1: message`. */
+/** `CODE (phase): message`; a failure on a step of a session beside the test's own names it, `CODE (phase) on reviewer: message`. */
 export function errorBody(error: ReportError, actor?: string): string {
   const phase = error.phase === undefined ? '' : ` (${error.phase})`;
   return `${error.code}${phase}${actor === undefined ? '' : ` on ${actor}`}: ${error.message}`;

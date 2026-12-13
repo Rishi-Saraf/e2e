@@ -176,7 +176,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **Uma sessão separada para cada usuário, e nenhum segredo no teste.** Um
   [teste de preparação](/authentication) faz login com `credentials.user(name)`
   e salva a sessão desse usuário. Um fluxo como um chat
-  [abre uma segunda sessão](/core#open-a-host-inside-a-test), que recebe os
+  [abre uma segunda sessão](/reference/context#create), que recebe os
   próprios segredos por `launch({ secrets })`.
 
 Enquanto itera, o agente roda só o teste que está editando, pelo número da

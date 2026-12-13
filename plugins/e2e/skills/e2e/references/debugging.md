@@ -66,6 +66,7 @@ Full reference: docs/debugging.mdx.
 | `ASSERTION_FAILED` | Wrong expectation, or the state settles later than 5 s; for `agent.assert`, a false judgment | Compare with `Observed:`; `{ timeout }` on the matcher; rewrite the question |
 | `ASSERTION_INCONCLUSIVE` | `agent.assert` or `agent.extract` asked about what the screen does not show; a failure, never a pass | Wait for the right screen first; ask about what is shown |
 | `ACTION_FAILED` | Element covered, disabled, or detached, or an operation timed out | `waitFor` the condition right before the action; close overlays |
+| `ACTION_FAILED` | `selectOption found no option` on web | Check the requested label, value, or zero-based index against the loaded options. A string matches the label. |
 | `STEP_NOT_AWAITED` | A step, `expect.poll`, or `toPass` without `await` | `await` the call the code frame names |
 | `COLLECTION_ERROR` | `async` describe body, `test.setup` inside `describe`, a fixture that does not destructure its first parameter, an option forbidden in a serial group | Restructure per `writing-tests` |
 | `NO_TESTS` | The glob, a file argument, or a tag matched nothing | Check the config `tests`, the `.e2e.ts` suffix, the tag names |
@@ -95,7 +96,7 @@ Full reference: docs/reference/errors.mdx.
 | `await screen.pause()` in the test | Pause at that line with the app open; resume with `e2e run --step next` from the same directory |
 | `--workers 1 --retries 0` | Take parallelism and retries out of the picture |
 | `--no-cache` | Rule out a stale `agent.act` replay, for one run: a failed run already deletes the replay that failed, so rerun with the cache on first. When the failure repeats after a replay the trace page shows as kept and the `--no-cache` run passes, tighten the next check or wait after that goal: the stale replay then fails it and is deleted |
-| `--debug` | Each agent step's duration, model calls, cost, transcript |
+| `--debug` | Phase timings, including mobile waits, snapshots and swipes, plus agent step durations, model calls, cost and transcripts |
 | `--ai-trace`, then `npx unbox-ai runs .e2e/ai-trace.json` | What the model saw and called |
 | `--video=retain-on-failure` | Watch the failed attempt |
 | `command.log: '.e2e/logs/app.log'` | The app's output when it never gets ready or errors mid-test |

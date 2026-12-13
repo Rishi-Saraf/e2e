@@ -148,7 +148,6 @@ export default {
 | --- | --- |
 | `ctx.step` | `kind`, निर्देश, पैरामीटर, और अटेम्प्ट की टाइमलाइन में `index`। निर्देश या किसी पैरामीटर में कॉन्फ़िगर किए गए सीक्रेट की वैल्यू `<secret:name>` दिखती है। `secrets.get()` का हैंडल सिर्फ़ नाम वाले प्लेसहोल्डर के तौर पर आता है जिसे `typeSecret` भरता है |
 | `ctx.observe({ tree, pixels })` | रेडैक्शन के बाद वाला स्क्रीन टेक्स्ट, ऑप्शनल नोड ट्री और मास्क्ड स्क्रीनशॉट के साथ |
-| `ctx.read({ id }, { style })` | अभी लिस्ट में मौजूद किसी नोड के सीक्रेट-रेडैक्टेड कंप्यूटेड स्टाइल। [प्रोजेक्ट टूल](/tools#read-a-nodes-computed-style) देखें |
 | `ctx.actions` | जाँचे गए और रिकॉर्ड होने वाले एक्शन: `tap`, `doubleTap`, `longPress`, `secondaryTap`, `hover`, `type`, `typeSecret`, `press`, `select`, `check`, `drag`, `scrollTo`, `scrollUntil`, `upload`, `scroll`, `navigate`, `back`, `resize`, `switchTab`, `closeTab`, और नीचे दिए गए पॉइंट और कीबोर्ड एक्शन |
 | `ctx.target` | टारगेट का `name`, `platform`, और `verbs`, यानी वे एक्शन जो उसका इंजन सपोर्ट करता है। मॉडल को सिर्फ़ यही दें। जब `tap`, `doubleTap`, और `secondaryTap` `{ modifiers }` लेते हों, तो `tapModifiers` `true` होता है |
 | `ctx.signal` | कैंसलेशन पर, स्टेप की डेडलाइन पर, या किसी और हार्ड स्टॉप पर अबॉर्ट होता है। जो काम इसे अनदेखा करता है, उसे डेडलाइन रोक नहीं सकती |

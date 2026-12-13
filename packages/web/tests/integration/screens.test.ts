@@ -231,7 +231,6 @@ describe('screens', () => {
       const [sink] = await handle.locate(selector('#sink'), on);
       await handle.perform(source!.ref, { kind: 'dragTo', target: sink!.ref }, on);
       expect(await members(popup.id).evaluate("document.querySelector('#sink').textContent")).toBe('moved');
-      expect(await handle.readStyle(count.ref, ['display'], on)).toEqual({ display: 'inline-block' });
       // The drag scrolled its target into view.
       expect((await handle.measureViewportIntersection(sink!.ref, on)).intersects).toBe(true);
 
@@ -307,7 +306,7 @@ describe('screens', () => {
       await expect(handle.perform(seenSecond.ref, { kind: 'tap' }, at(FIRST_SCREEN))).rejects.toMatchObject({ code: 'NODE_STALE' });
       // No screen named is the tab shown, the first one here.
       await expect(handle.perform(seenSecond.ref, { kind: 'tap' }, at())).rejects.toMatchObject({ code: 'NODE_STALE' });
-      await expect(handle.readStyle(seenSecond.ref, ['display'], at(FIRST_SCREEN))).rejects.toMatchObject({ code: 'NODE_STALE' });
+      await expect(handle.measureViewportIntersection(seenSecond.ref, at(FIRST_SCREEN))).rejects.toMatchObject({ code: 'NODE_STALE' });
       expect(await members(FIRST_SCREEN).evaluate(TAPS)).toBe('0');
       expect(await members(popup.id).evaluate(TAPS)).toBe('0');
     });

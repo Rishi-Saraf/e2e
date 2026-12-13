@@ -1,7 +1,7 @@
 /** What a `desktop()` target adds to a test, as types only. */
 
-import type { WindowContext, WindowScreen } from '@e2e-dev/core';
-import type { EngineExtension } from '@e2e-dev/core/engine';
+import type { App, WindowScreen } from '@e2e-dev/core';
+import type { EngineExtension, TestWindowContext } from '@e2e-dev/core/engine';
 import type { Desktop, DesktopMembers, DesktopMetadata } from './desktop.ts';
 import type { DesktopPlatform } from './options.ts';
 
@@ -17,7 +17,9 @@ export type DesktopExtension = EngineExtension<
     readonly desktop: Desktop;
   },
   {},
-  true
+  true,
+  App,
+  false
 >;
 
 /**
@@ -26,7 +28,7 @@ export type DesktopExtension = EngineExtension<
  * `context.keyboard.press()`. Without `create()`: a desktop worker serves
  * one context at a time.
  */
-export interface DesktopContext<Platform extends DesktopPlatform = DesktopPlatform> extends Omit<WindowContext<WindowScreen, Platform, DesktopMetadata>, 'create'>, DesktopContextMembers {
+export interface DesktopContext<Platform extends DesktopPlatform = DesktopPlatform> extends Omit<TestWindowContext<WindowScreen, Platform, DesktopMetadata>, 'create'>, DesktopContextMembers {
   readonly metadata: DesktopMetadata;
 }
 

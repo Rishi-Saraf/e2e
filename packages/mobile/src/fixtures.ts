@@ -1,6 +1,7 @@
 /** What a `mobile()` target adds to a test's fixtures, as types only. */
 
-import type { ActionOptions, Context, Keyboard, Screen } from '@e2e-dev/core';
+import type { ActionOptions, Keyboard, Screen } from '@e2e-dev/core';
+import type { TestContext } from '@e2e-dev/core/engine';
 import type { Device, MobileMetadata } from './device.ts';
 import type { MobilePlatform } from './options.ts';
 
@@ -22,7 +23,7 @@ export interface MobileScreen extends Screen {
  * device. `create()` makes another context on another free device of the
  * target's pool.
  */
-export interface MobileContext<Platform extends MobilePlatform = MobilePlatform> extends Context<Platform, MobileMetadata>, Device {
+export interface MobileContext<Platform extends MobilePlatform = MobilePlatform> extends TestContext<Platform, MobileMetadata>, Device {
   readonly metadata: MobileMetadata;
   readonly screen: MobileScreen;
 }

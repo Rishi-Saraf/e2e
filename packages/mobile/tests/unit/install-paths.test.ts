@@ -61,26 +61,25 @@ it.each([
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject).listen(0, '127.0.0.1', resolve);
     });
-    await using host = await launch(mobile({ platform: 'android', device }), {
+    await using context = await launch(mobile({ platform: 'android', device }), {
       app: { bundleId: app, appPath: runnerBuild }, cwd, timeout: 5000,
     });
-    await using session = await host.newSession();
 
-    await expect(session.context.installApp('')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(session.context.installApp('daemon.apk', options)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(context.installApp('')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(context.installApp('daemon.apk', options)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(installs).toEqual([]);
     expect(uploads).toEqual([]);
 
     const installed = { app, bundleId: app };
-    await expect(session.context.installApp()).resolves.toEqual(installed);
-    await expect(session.context.installApp('runner.apk', options)).resolves.toEqual(installed);
+    await expect(context.installApp()).resolves.toEqual(installed);
+    await expect(context.installApp('runner.apk', options)).resolves.toEqual(installed);
     expect(installs.map((request) => [request.command, request.positionals.at(-1), request.meta.uploadedArtifactId])).toEqual([
       ['install', runnerBuild, 'runner-build'],
       [command, runnerBuild, 'runner-build'],
     ]);
     expect(uploads.map(String)).toEqual([buildContents, buildContents]);
 
-    await expect(session.context.installApp(daemonBuild, options)).resolves.toEqual(installed);
+    await expect(context.installApp(daemonBuild, options)).resolves.toEqual(installed);
     expect(installs[2]).toMatchObject({
       command,
       positionals: command === 'reinstall' ? [app, daemonBuild] : [daemonBuild],

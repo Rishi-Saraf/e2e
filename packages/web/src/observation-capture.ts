@@ -1,12 +1,11 @@
 /** One observation transaction: settling, semantic capture, masked pixels, and staged refs. */
 
 import type { Page } from 'playwright-core';
-import { EngineError, type EngineObserveOptions, type EngineSnapshot, type EngineCall } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, type EngineObserveOptions, type EngineSnapshot, type EngineCall } from '@e2e-dev/core/engine';
 import { CaptureScope } from './capture-scope.ts';
 import { captureDocument, ROOT_NODE_ID, type CaptureDeps } from './observation.ts';
 import { capturePixels } from './observe.ts';
 import { RefRegistry, type CapturedObservation, type ListedTarget } from './refs.ts';
-import { connectionAbort } from './operation-budget.ts';
 import { currentViewport } from './support.ts';
 
 /** Shared node budget across the main document and its frames. */
@@ -34,7 +33,7 @@ export async function captureObservation(
     await new CaptureScope(settleDeadline, operation.signal).run(() => page.waitForLoadState('domcontentloaded', {
       timeout: Math.max(1, settleDeadline - Date.now()),
     })).catch(() => undefined);
-    if (operation.signal.aborted) throw connectionAbort(operation.signal, 'observe');
+    if (operation.signal.aborted) throw callAborted(operation.signal, 'observe');
     const viewport = await currentViewport(page);
     const capture = { fullPage: options?.fullPage === true };
     const semanticDeadline = options?.pixelFallback === true

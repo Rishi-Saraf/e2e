@@ -1,22 +1,20 @@
 /**
- * The hosts and sessions a test opened beside its own, with `launch()` from
- * `@e2e-dev/core` or with `context.create()`, as one attempt keeps them: their steps in its record, each
- * under the session's name, the videos and screenshots they produced among its
- * artifacts, and their end. What the test opened and left open is closed with
- * it; a session opened outside every test has its steps and screenshots
- * recorded while it runs inside the attempt.
+ * The contexts a test made beside its own with `context.create()`, as one
+ * attempt keeps them: their steps in its record, each under the context's
+ * name, the videos and screenshots they produced among its artifacts, and
+ * their end. What the test made and left open is closed with it.
  */
 
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { hostedVideoUrl } from '@e2e-dev/core/lib/engine/recording';
+import { hostedVideoUrl } from '@e2e-dev/core/lib/internal/urls';
 import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { classifyError, classifyErrors, InfrastructureError, TestError, withHint, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { keeps, type Keep } from '@e2e-dev/core/lib/internal/recording-modes';
 import { withTimeout } from '@e2e-dev/core/lib/internal/time';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
-import { mirrorGuestSteps, type AttemptGuests, type GuestHost, type GuestMirror, type GuestSeat, type GuestSession, type GuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
+import { mirrorGuestSteps, type AttemptGuests, type GuestMirror, type GuestSeat, type GuestSession, type GuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
 import type { AttemptRecord, SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from '@e2e-dev/core/lib/run/records';
 import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 
@@ -29,11 +27,11 @@ const RECORDING_DIR = 'recordings';
 /** Where a session's downloads go, as the test's own do. */
 const DOWNLOAD_DIR = 'downloads';
 
-/** Who a session's steps and files are the attempt's under. */
+/** Who a context's steps and files are the attempt's under. */
 interface GuestName {
-  /** What the session's steps and artifacts are told under in the report. */
+  /** What the context's steps and artifacts are told under in the report: its name. */
   readonly actor: string;
-  /** What its files are named after: the actor, but for a context whose name another had before it (`MadeGuest.key`). */
+  /** What its files are named after: the name, but for a context whose name another had before it (`MadeGuest.key`). */
   readonly key: string;
 }
 
@@ -43,9 +41,9 @@ type HeldVideo = { readonly actor: string } & (
   | { readonly url: string; readonly mediaType: string; readonly startedAt: string }
 );
 
-/** A host or session the attempt closes, with what the test opened it with: a close that fails names it. */
-interface Held<Opened> {
-  readonly opened: Opened;
+/** A context's session the attempt closes, with what the test made it with: a close that fails names it. */
+interface Held {
+  readonly opened: GuestSession;
   readonly label: string;
   /** The close the attempt asked for: asked again, it is the same wait, not a second budget. */
   closing?: Promise<void>;
@@ -56,15 +54,13 @@ export interface AttemptGuestOptions {
   readonly keep: Keep | undefined;
   /** Goes before a video's file name. A serial group's members share one artifact directory and name their sessions alike, so each passes its own. */
   readonly videoPrefix: string;
-  /** How long closing one host or session may take, every phase of its own cleanup included. */
+  /** How long closing one context may take, every phase of its own cleanup included. */
   readonly cleanupTimeout: number;
 }
 
 export class AttemptGuestSessions {
-  /** The sessions the test opened, which the attempt closes. */
-  private readonly sessions: Held<GuestSession>[] = [];
-  /** The hosts the test launched, which the attempt closes. */
-  private readonly hosts: Held<GuestHost>[] = [];
+  /** The sessions of the contexts the test made, which the attempt closes. */
+  private readonly sessions: Held[] = [];
   private readonly mirrors: GuestMirror[] = [];
   /** The openings in flight: seats reserved and not taken yet, by what cancels each, with the call it is. */
   private readonly opening = new Map<AbortController, string>();
@@ -78,38 +74,28 @@ export class AttemptGuestSessions {
   /** Copies still being written; `settle` waits for them, so none outlives it unregistered. */
   private readonly copying = new Set<Promise<void>>();
   private readonly failures: E2EError[] = [];
-  /** Sessions named so far: `launch-1`, `launch-2`, in the order they joined. */
-  private launched = 0;
-  /** Whether the attempt still takes hosts and sessions; false from the start of `settle`. */
+  /** Whether the attempt still takes contexts; false from the start of `settle`. */
   private taking = true;
   /** Whether a session may still hand over a video: until the ones `settle` closes have. */
   private holding = true;
 
-  /** What the attempt publishes for `launch()` to find. */
+  /** What the attempt hands the contexts the test makes (`MadeContexts`). */
   readonly offer: AttemptGuests;
 
   constructor(private readonly steps: StepRecorder, private readonly artifacts: ArtifactSink, private readonly options: AttemptGuestOptions) {
     this.offer = {
       video: options.keep !== undefined,
-      host: () => this.seat('launch()', (host: GuestHost) => {
-        this.hosts.push({ opened: host, label: 'the host the test opened with launch()' });
-        return true as const;
+      session: (made) => this.seat('context.create()', (session: GuestSession) => {
+        this.sessions.push({ opened: session, label: `the context "${made.name}" the test made with context.create()` });
+        return this.mirror({ actor: made.name, key: made.key }, session.root);
       }),
-      session: (made) => {
-        const name = made === undefined ? this.nextLaunch() : { actor: made.name, key: made.key };
-        return this.seat(made === undefined ? 'host.newSession()' : 'context.create()', (session: GuestSession) => {
-          this.sessions.push({ opened: session, label: made === undefined ? 'the session the test opened with host.newSession()' : `the context "${made.name}" the test made with context.create()` });
-          return this.mirror(name, session.root);
-        });
-      },
-      visit: (session) => this.mirror(this.nextLaunch(), session.root),
       gaveUp: markAbandonedRejection,
     };
   }
 
   /**
-   * Fails the steps the body left running on the sessions it opened and
-   * closes those sessions, which cancels the steps: teardown starts with
+   * Fails the steps the body left running on the contexts it made and
+   * closes those contexts, which cancels the steps: teardown starts with
    * none of them running, as it does for the test's own. Returns the errors
    * naming them.
    */
@@ -128,7 +114,7 @@ export class AttemptGuestSessions {
 
   /**
    * Stops what the body left in flight once it is over, however it ended:
-   * an opening still under way is cancelled, and a session the test opened
+   * an opening still under way is cancelled, and a context the test made
    * with a step still running is closed, which cuts the step. A timeout or
    * an interrupt cuts the test's own steps at once, and a session's must not
    * go on driving the app through teardown.
@@ -139,18 +125,16 @@ export class AttemptGuestSessions {
   }
 
   /**
-   * Ends the attempt's part in what the test opened: closes its sessions and
-   * hosts, then keeps or drops the videos they handed over by how the
-   * attempt ended. Returns what closing found. Call it once the status is
-   * set and before the artifacts settle.
+   * Ends the attempt's part in the contexts the test made: closes them, then
+   * keeps or drops the videos they handed over by how the attempt ended.
+   * Returns what closing found. Call it once the status is set and before
+   * the artifacts settle.
    */
   async settle(status: AttemptRecord['status']): Promise<readonly E2EError[]> {
     this.taking = false;
     this.cancelOpenings();
     // A cancelled opening closes what it had opened by itself: the attempt only waits for that, so none of it runs into the next test.
     await Promise.all([...this.sessions.map((session) => this.close(session)), ...[...this.unsettled].map(([opening, call]) => this.waitOut(opening, call))]);
-    // A host closes its open session first, so that session's video is handed over before the copies are waited for.
-    await Promise.all(this.hosts.map((host) => this.close(host)));
     this.holding = false;
     while (this.copying.size > 0) await Promise.all(this.copying);
     for (const mirror of this.mirrors) mirror.cut();
@@ -168,24 +152,16 @@ export class AttemptGuestSessions {
   }
 
   /**
-   * Stops sharing the secrets of the hosts the test launched and the contexts it made. Call it last,
+   * Stops sharing the secrets of the contexts the test made. Call it last,
    * once the artifacts have settled: a download still being rewritten is
    * redacted with them.
    */
   release(): void {
-    for (const { opened } of this.hosts) opened.release();
-    for (const { opened } of this.sessions) opened.release?.();
+    for (const { opened } of this.sessions) opened.release();
   }
 
   private cancelOpenings(): void {
     for (const opening of this.opening.keys()) opening.abort();
-  }
-
-  /** The next `launch()` session's name, which its files are named after too. */
-  private nextLaunch(): GuestName {
-    this.launched += 1;
-    const actor = `launch-${this.launched}`;
-    return { actor, key: actor };
   }
 
   /** A seat whose opening is cancelled when the body ends or the attempt settles before it is taken. */
@@ -235,8 +211,8 @@ export class AttemptGuestSessions {
     };
   }
 
-  /** Closes a host or session within the cleanup budget, once; a failure is the attempt's cleanup failure, not a throw. */
-  private close(held: Held<GuestHost | GuestSession>): Promise<void> {
+  /** Closes a context within the cleanup budget, once; a failure is the attempt's cleanup failure, not a throw. */
+  private close(held: Held): Promise<void> {
     held.closing ??= withTimeout(held.opened.close(), this.options.cleanupTimeout, () => new InfrastructureError('CLEANUP_TIMEOUT', `${held.label} did not close`)).catch(
       (cause: unknown) => {
         // A close throws what it found as one `AggregateError`: each failure keeps its own code.
@@ -275,9 +251,9 @@ export class AttemptGuestSessions {
 
   /**
    * Takes a screenshot a session captured. The file is copied under the
-   * attempt's artifacts first — its host removes the original on close unless
-   * `artifactsDir` was set — then registered on the attempt's sink and
-   * attached to the mirrored step that captured it.
+   * attempt's artifacts first, since its host removes the temporary
+   * directory on close, then registered on the attempt's sink and attached
+   * to the mirrored step that captured it.
    */
   private holdScreenshot({ actor, key }: GuestName, mirror: GuestMirror, capture: SessionScreenshot): Promise<void> {
     if (!this.holding) return Promise.resolve();

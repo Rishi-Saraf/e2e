@@ -423,6 +423,51 @@ describe('prepare', () => {
     ]);
   });
 
+  it.each(['mine', undefined])('names each session still closing at the 30 second rollback deadline once (session prefix: %s)', async (session) => {
+    const h = harness({ device: undefined, session });
+    h.fake.respond('devices.list', () => [booted('A'), booted('B'), booted('C')]);
+    h.fake.respond('devices.boot', (args) => {
+      if ((args as { udid?: string }).udid === 'C') throw new AppError('COMMAND_FAILED', 'simctl boot failed');
+      return {};
+    });
+    // The two slots warmed first never close; the failed one's close goes through.
+    h.fake.respond('sessions.close', vi.fn().mockImplementationOnce(() => new Promise(() => undefined)).mockImplementationOnce(() => new Promise(() => undefined)).mockResolvedValue({}));
+    const prefix = `${session ?? 'e2e'}-${OWNER}-run_1-${IOS_TARGET}`;
+    const pending = [0, 1].map((slot) => `"${prefix}-${slot}" (the close did not finish in time)`).join(', ');
+    const recovery = session === undefined ? '. Release each held device with `npx agent-device close --session <name>`' : '';
+    const detail = `agent-device could not close session ${pending}${recovery}`;
+    const lines: string[] = [];
+    vi.useFakeTimers();
+    try {
+      const preparing = h.prepare({ maxWorkers: 3, onEvent: (event) => lines.push(event.message) }).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await preparing).toHaveProperty('message', expect.stringMatching(new RegExp(`simctl boot failed\\n${detail.replace(/[().`<>]/g, '\\$&')}$`)));
+      expect(lines.filter((line) => line.includes(`${prefix}-0`))).toEqual([`cleanup after failed prepare: ${detail}`]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a failed warm\'s hung close to the 30 second rollback deadline and names it', async () => {
+    const h = harness({ device: undefined });
+    h.fake.respond('devices.list', () => [booted('A')]);
+    h.fake.respond('devices.boot', () => { throw new AppError('COMMAND_FAILED', 'simctl boot failed'); });
+    h.fake.respond('sessions.close', () => new Promise(() => undefined));
+    const session = `e2e-${OWNER}-run_1-${IOS_TARGET}-0`;
+    vi.useFakeTimers();
+    try {
+      const preparing = h.prepare().catch((cause: unknown) => cause);
+      let settled = false;
+      void preparing.then(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await preparing).toHaveProperty('message', expect.stringContaining(`simctl boot failed\nagent-device could not close session "${session}" (the close did not finish in time)`));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('closes what a prepare that fails part-way warmed', async () => {
     const failing = harness({ device: undefined });
     failing.fake.respond('devices.list', () => [booted('E'), booted('F')]);

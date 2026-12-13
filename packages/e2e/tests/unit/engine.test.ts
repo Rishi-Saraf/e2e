@@ -1,7 +1,6 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import {
   defineEngine,
-  isEngineHandle,
   LOCATOR_ACTION_KINDS,
   parseKey,
   type Engine,
@@ -15,6 +14,7 @@ import {
   type ObservationPixels,
   type SemanticNode,
 } from '@e2e-dev/core/lib/engine/index';
+import { isEngineHandle } from '@e2e-dev/core/lib/engine/manifest';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { PNG_1X1, snapshot, TINY_PIXELS } from '../helpers/snapshot.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
@@ -213,7 +213,7 @@ describe('createHandleSession', () => {
     await session.perform({ id: 'n1', revision: 'b1' }, { kind: 'press', key: 'Enter' }, OP);
     expect(calls).toEqual(['tap:n1', 'press:n1']);
     expect(session.actions).toEqual(new Set(LOCATOR_ACTION_KINDS));
-    await expect(session.locate({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
+    await expect(session.locateNodes({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
     expect(session.artifacts.screenshot).toBeUndefined();
     await expect(session.app.open('https://example.test/', OP)).rejects.toThrow(/navigation/);
   });
@@ -457,29 +457,40 @@ describe('createHandleSession', () => {
           actions: { kinds: ['tap'] },
           perform: async (ref) => void performed.push(ref.revision),
         }));
-    const [first] = await session.locate(ROWS, OP);
-    await session.locate(ROWS, OP);
-    await expect(session.perform(first!, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
+    const [first] = await session.locateNodes(ROWS, OP);
+    await session.locateNodes(ROWS, OP);
+    await expect(session.perform(first!.ref, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
     // The same id from an observation is the engine's to check, not the adapter's.
     const observed = await session.observe(OP);
     await session.perform({ id: 'n1', revision: observed.revision }, { kind: 'tap' }, OP);
     expect(performed).toEqual([observed.revision]);
   });
 
-  it('reads back every ref of a locate with more matches than the located-ref bound', async () => {
-    const many = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => node(`${prefix}${i}`, `Row ${i}`));
-    let nodes = many('a', 2100);
-    const session = await sessionOver(observingHandle({ locate: async () => nodes }));
-    const refs = await session.locate(ROWS, OP);
-    expect(refs).toHaveLength(2100);
-    const read = await Promise.all(refs.map((ref) => session.read(ref, OP)));
-    expect(read.map((n) => n.name)).toEqual(nodes.map((n) => n.name));
-    // A later, smaller locate still prunes the older refs back to the bound.
-    nodes = many('b', 10);
-    const later = await session.locate(ROWS, OP);
-    await expect(Promise.all(later.map((ref) => session.read(ref, OP)))).resolves.toHaveLength(10);
-    await expect(session.read(refs[0]!, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
-    await expect(session.read(refs.at(-1)!, OP)).resolves.toMatchObject({ name: 'Row 2099' });
+  it('returns each match once and keeps the original tree for observations', async () => {
+    const child = node('child', 'Save');
+    const parent = { ...node('parent', 'Form'), children: [child] };
+    const session = await sessionOver({ locate: async () => [parent, child], observe: async () => snapshot([parent]) });
+    const matches = await session.locateNodes(ROWS, OP);
+    expect(matches.map((match) => match.name)).toEqual(['Form', 'Save']);
+    expect(matches[0]).not.toHaveProperty('children');
+    const observed = await session.observe(OP);
+    assert(observed.kind === 'semantic');
+    expect(observed.tree.children?.[0]?.ref).toEqual({ id: 'child', revision: observed.revision });
+    expect(child.ref.revision).toBe('');
+  });
+
+  it('guards even the first match when a single lookup exceeds the revision bound', async () => {
+    const nodes = Array.from({ length: 2100 }, (_, i) => node(`a${i}`, `Row ${i}`));
+    const session = await sessionOver(observingHandle({
+      locate: async () => nodes,
+      actions: { kinds: ['tap'] },
+      perform: async () => undefined,
+    }));
+    const [first] = await session.locateNodes(ROWS, OP);
+    const matches = await session.locateNodes(ROWS, OP);
+    expect(matches.map((match) => match.name)).toEqual(nodes.map((match) => match.name));
+    await expect(session.perform(first!.ref, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
+    await session.perform(matches[0]!.ref, { kind: 'tap' }, OP);
   });
 
   it('disposes the handle exactly once on close, under the close call\'s signal', async () => {

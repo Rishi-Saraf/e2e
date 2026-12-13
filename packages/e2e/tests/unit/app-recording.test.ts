@@ -8,9 +8,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { defineEngine, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { EngineCall, SessionVideoSegment, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 
 const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
 
@@ -162,5 +164,59 @@ describe('app recordings', () => {
     await recordings.startSpan(undefined, operation);
     await expect(recordings.stopSpan(operation, sink())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     expect(recordings.spanRunning).toBe(false);
+  });
+});
+
+describe('app.stopRecording with a failure the engine reported', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'e2e-app-recording-'));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('saves and registers the recording, then fails the step with the failure', async () => {
+    let report: ((event: EngineEvent) => void) | undefined;
+    const broke = new Error('unhandled alert dialog: saved');
+    const engine = defineEngine({
+      name: 'toy',
+      version: '1.0.0',
+      platform: 'toy',
+      start: async () => ({
+        open: async (options) => {
+          report = options.onEvent;
+          return {
+            artifacts: {
+              screenshot: async () => new Blob(['png'], { type: 'image/png' }),
+              startVideo: async () => undefined,
+              stopVideo: async () => {
+                report?.({ type: 'error', error: broke });
+                return [{ data: new Blob(['webm'], { type: 'video/webm' }), startedAt: '2026-12-12T10:00:00.000Z' }];
+              },
+            },
+            dispose: async () => undefined,
+          };
+        },
+        dispose: async () => undefined,
+      }),
+    });
+    const registered: { kind: string; path: string }[] = [];
+    const artifacts: ArtifactSink = {
+      dir,
+      register: (kind, relative) => {
+        registered.push({ kind, path: relative });
+        return `artifact-${String(registered.length)}`;
+      },
+      link: () => 'link',
+    };
+    const { fixtures, steps } = await attemptFixtures(engine, { artifacts });
+    await fixtures.app.startRecording({ name: 'span' });
+    await expect(fixtures.app.stopRecording()).rejects.toBe(broke);
+    expect(registered).toEqual([{ kind: 'video', path: path.join('recordings', '001-span.webm') }]);
+    expect(readFileSync(path.join(dir, 'recordings', '001-span.webm'), 'utf8')).toBe('webm');
+    expect(steps.completed().at(-1)).toMatchObject({ api: 'app.stopRecording', status: 'failed', artifacts: ['artifact-1'] });
   });
 });

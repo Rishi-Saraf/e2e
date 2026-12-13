@@ -234,15 +234,27 @@ export function isCiMode(env: NodeJS.ProcessEnv = process.env): boolean {
  * is what identities and the digest key on. `assignPorts` puts a run's
  * ports in.
  */
-export function resolveProjectConfig(
-  raw: ProjectConfig,
-  options: {
-    projectRoot: string;
-    configPath?: string;
-    env?: NodeJS.ProcessEnv;
-    cli?: CliOverrides;
-  },
-): ResolvedConfig {
+export function resolveProjectConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConfig {
+  const env = options.env ?? process.env;
+  return resolveConfig(withProjectSecrets(raw, env), options);
+}
+
+interface ConfigOptions {
+  projectRoot: string;
+  configPath?: string;
+  env?: NodeJS.ProcessEnv;
+  cli?: CliOverrides;
+}
+
+/** Applies a project's environment overrides, including overrides of providers. */
+function withProjectSecrets<Config extends SecretConfig>(raw: Config, env: NodeJS.ProcessEnv): Omit<Config, 'secrets'> & SecretConfig {
+  if (raw?.secrets === undefined) return raw;
+  const secrets = Object.fromEntries(Object.entries(raw.secrets ?? {}).map(([name, value]) => [name, env[envName('E2E_SECRET', name)] ?? value]));
+  return { ...raw, secrets };
+}
+
+/** Validates the common configuration with the secret values selected by its caller. */
+export function resolveConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConfig {
   const env = options.env ?? process.env;
   const cli = options.cli ?? {};
   const ci = isCiMode(env);
@@ -313,7 +325,7 @@ export function resolveProjectConfig(
   checkBasicAuthSecrets(targets, secrets, credentials);
   const { agents, agentNames, agent } = resolveAgents(raw.agents, cli.agents);
   const limits = runLimits(agents.values());
-  const { cache, source: cacheSource } = resolveCacheConfig(raw, ci, options.projectRoot, cli, env);
+  const { cache, source: cacheSource } = resolveCacheConfig(raw.cache, ci, options.projectRoot, cli, env);
   const output = resolveOutput(raw.output, cli.output, options.projectRoot, cache.dir, cacheSource, tests);
 
   const resolved: ResolvedConfig = {
@@ -376,13 +388,12 @@ export function assignPorts<Config extends ResolvedConfig>(config: Config, ports
  * `resolveCacheDir`, with what named it.
  */
 function resolveCacheConfig(
-  raw: ProjectConfig,
+  value: ProjectConfig['cache'],
   ci: boolean,
   projectRoot: string,
   cli: CliOverrides,
   env: NodeJS.ProcessEnv,
 ): { readonly cache: ResolvedCacheConfig; readonly source: CacheDirSource } {
-  const value = raw.cache;
   let mode: CacheMode = 'read-write';
   /** Whether the config named a mode; only a defaulted mode is demoted in CI. */
   let explicit = false;
@@ -819,7 +830,7 @@ function resolveSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: re
 
 /** Publisher jobs can redact each available value, including passwords without usernames. */
 export function resolveAvailableSecrets(raw: SecretConfig & { readonly targets?: unknown }, env: NodeJS.ProcessEnv): ResolvedSecrets['allSecrets'] {
-  const { values, invalid } = collectSecrets(raw, env, declaredBasicAuthPasswords(raw.targets));
+  const { values, invalid } = collectSecrets(withProjectSecrets(raw, env), env, declaredBasicAuthPasswords(raw.targets));
   if (invalid !== undefined) throw invalid.cause;
   return values.allSecrets;
 }
@@ -866,7 +877,7 @@ function collectSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: re
         missing.push({ name: passwordName, cause });
       }
     }
-    for (const [name, entry] of Object.entries(raw.secrets ?? {})) {
+    for (const [name, value] of Object.entries(raw.secrets ?? {})) {
       const owner = credentialOwners.get(name);
       if (owner !== undefined) {
         throw new ConfigurationError(
@@ -874,7 +885,6 @@ function collectSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: re
           `secret "${name}" has the name of credential "${owner}"'s password handle; rename the secret`,
         );
       }
-      const value = env[envName('E2E_SECRET', name)] ?? entry;
       if (isSecretValue(value)) {
         const secret: ResolvedSecret = { name, purpose: 'generic-secret', value };
         secrets.set(name, secret);

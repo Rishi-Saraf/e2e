@@ -46,7 +46,7 @@ export class InputBudget {
   constructor(
     private readonly label: string,
     timeoutMs: number,
-    private readonly track: <T>(pending: Promise<T>) => Promise<T>,
+    private readonly track: <T>(pending: Promise<T>, kind: 'read' | 'input' | 'swipe') => Promise<T>,
     private readonly signal: AbortSignal,
   ) {
     this.endsAt = Date.now() + timeoutMs;
@@ -60,6 +60,11 @@ export class InputBudget {
     return this.send((signal) => client.interactions.press({ ...options, signal }));
   }
 
+  /** One swipe command, including a timed pan or a batch of drags toward an edge. */
+  swipe<T>(dispatch: () => Promise<T>, holdMs = 0): Promise<T> {
+    return this.send(dispatch, holdMs, 'swipe');
+  }
+
   /**
    * Sends one input with what is left of the budget. With none left it sends
    * nothing: `OPERATION_TIMEOUT`, or `ACTION_MAY_HAVE_COMMITTED` once an
@@ -68,7 +73,7 @@ export class InputBudget {
    * it is refused unsent. An input that does not answer in time may have
    * landed, so it is `ACTION_MAY_HAVE_COMMITTED` and the runner never repeats it.
    */
-  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, holdMs = 0): Promise<T> {
+  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, holdMs = 0, kind: 'input' | 'swipe' = 'input'): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
     if (holdMs >= remaining) {
@@ -83,7 +88,7 @@ export class InputBudget {
     const answerMs = Math.max(remaining, MIN_ANSWER_MS);
     const deadline = new AbortController();
     const requestSignal = AbortSignal.any([this.signal, deadline.signal]);
-    const pending = this.track(dispatch(requestSignal));
+    const pending = this.track(dispatch(requestSignal), kind);
     this.sent = true;
     return withTimeout(pending, answerMs, () => {
       deadline.abort();
@@ -100,7 +105,7 @@ export class InputBudget {
   read<T>(dispatch: () => Promise<T>): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
-    return withTimeout(this.track(dispatch()), remaining, () =>
+    return withTimeout(this.track(dispatch(), 'read'), remaining, () =>
       this.sent
         ? this.maybeCommitted()
         : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before the device answered`, { retryable: false }),

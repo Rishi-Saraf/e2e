@@ -24,7 +24,7 @@ agenta, ale bez runnera testów: nie ma pliku konfiguracyjnego, raportu ani
 | Pisać testy i uruchamiać je lokalnie i w CI, z raportami | `e2e`. Zobacz [szybki start](/quickstart). |
 | Udostępnić agentowi kodującemu sesję na żywo w twojej aplikacji | [Serwer MCP](/coding-agents#let-the-agent-use-the-app) |
 | Sterować aplikacją z własnego programu: skryptu, scrapera, bota, przygotowania danych testowych | `@e2e-dev/core` |
-| Otworzyć drugą przeglądarkę albo urządzenie w teście | `@e2e-dev/core`. Zobacz [Otwieranie hosta w teście](#open-a-host-inside-a-test). |
+| Otworzyć drugą przeglądarkę albo urządzenie w teście | [`context.create()`](/reference/context#create) |
 
 ## Instalacja
 
@@ -371,59 +371,6 @@ opisuje, jak działają odtwarzanie i samonaprawianie.
 | `mode` | `read-write` | Ustaw `read-only`, żeby odtwarzać bez zapisywania. |
 | `strict` | `false` | Kończy się błędem przy nieaktualnych albo brakujących nagraniach, zamiast wywoływać model. Brakujące nagranie kończy się błędem od `@e2e-dev/core` 0.27.0; wcześniejsze wersje wykonują krok na żywo. |
 | `store` | - | Własny [`CacheStore`](/cache) zamiast plików lokalnych. |
-
-## Otwieranie hosta w teście
-
-Test może otworzyć drugą sesję dla innego użytkownika albo urządzenia. W
-tym przykładzie z przeglądarką [test przygotowujący](/authentication)
-zapisuje logowanie nadawcy jako `sender`. Odbiorca loguje się na osobnym
-hoście skierowanym na tę samą aplikację. Używaj kont testowych i rozmowy
-zarezerwowanej dla testu.
-
-```ts title="tests/chat.e2e.ts"
-import { randomUUID } from 'node:crypto';
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
-import { launch } from '@e2e-dev/core';
-import { web } from '@e2e-dev/web/engine';
-
-test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
-  const message = `Hello ${randomUUID()}`;
-  await using host = await launch(web(), {
-    app: { url: app.baseUrl },
-    secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
-  });
-  const recipient = await host.newSession();
-  await recipient.app.open('/login');
-  await recipient.screen.getByLabel('Email').fill('recipient@example.test');
-  await recipient.screen.getByLabel('Password').fill(host.secret('RECIPIENT_PASSWORD'));
-  await recipient.screen.getByRole('button', 'Sign in').tap();
-  await recipient.screen.getByRole('heading', 'Chat').waitFor();
-  await app.open('/chat');
-
-  await screen.getByLabel('Message').fill(message);
-  await screen.getByRole('button', 'Send').tap();
-
-  await expect(recipient.screen.getByText(message, { exact: true })).toBeVisible();
-});
-```
-
-Jeśli logowanie odbiorcy masz już zapisane przez `saveState()` w sesji
-core, przywróć je za pomocą [`newSession({ state })`](/reference/core#newsession)
-na hoście dla tej samej aplikacji, silnika i platformy. Nazwane sesje
-runnera z `session.save()` przywraca się przez opcję `session` runnera.
-
-Raport testu obejmuje sesję:
-
-| W raporcie | Zachowanie |
-| --- | --- |
-| Kroki | Każdy krok sesji, pod `launch-1`, `launch-2`, w kolejności, w jakiej test otwierał sesje. |
-| Użycie modelu | Liczone razem z użyciem testu. |
-| Zrzuty ekranu | Dołączone do próby testu i do kroku, który je zrobił, obok zrzutów ekranu samego testu (także gdy ustawiono `artifactsDir`). |
-| Wideo | Zachowywane obok wideo testu, gdy test je nagrywa, jako `video/launch-1.webm`. Sesja musi zostać otwarta w teście, a `app.startRecording()` w niej kończy się błędem, dopóki trwa nagrywanie. |
-| Sekrety | Host maskuje sekrety z konfiguracji, a raport maskuje sekrety hosta do końca testu. |
-| Host albo sesja otwarte przez test | Zamykane po zakończeniu testu, jeśli są nadal otwarte. Te otwarte przez fixture workera albo hook `beforeAll` zostają otwarte i nie nagrywają wideo. |
-| Wywołanie, które nadal trwa | Krok, `launch` albo `newSession`, który nadal trwa, gdy test się kończy, oznacza test jako nieudany z kodem `STEP_NOT_AWAITED`: sesja kroku zostaje zamknięta, a otwieranie anulowane. Wywołanie, które się nie powiodło i którego błąd test przechwycił, nie oznacza testu jako nieudanego. |
 
 ## Co dalej
 

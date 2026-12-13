@@ -141,7 +141,13 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
   newest OS, then name order. A stopped Android emulator reports no OS
   version, so the name decides.
 - A `DeviceProvider` leases hosted devices instead, one per worker slot at
-  `prepare`, and holds each lease until the run ends.
+  `prepare`, and holds each lease until the run ends. If `prepare` fails
+  part-way, it closes the sessions it warmed and releases every lease
+  within 30 seconds. The error names each lease it could not release and
+  each session whose close did not finish; a session whose close was
+  refused is named only when `DeviceProvider.release()` failed too.
+  (Available from `@e2e-dev/mobile` 0.14.0; earlier releases
+  only logged them.)
 - `context.closeApp()` ends the agent-device session, so another session can
   take the device.
 - Two workers never drive the same device, as long as each `device` entry
@@ -173,7 +179,7 @@ mobile({ platform: 'ios', session: 'checkout' }); // default: e2e
   session. A [`context.create()`](/reference/context#create)
   context beside it runs under the worker's session with `-ctx-<id>`
   added, owned by the worker's own pid.
-- Every run and every nested `launch()` host has a run id of its own, so
+- Every run and every `launch()` host has a run id of its own, so
   they never share a session even when `session` is set. If a process is
   killed and leaves an open session behind, the next run on the same
   machine closes sessions of exactly that shape whose owner pid is gone. A
@@ -235,7 +241,12 @@ moved. Raise it for slower transitions.
 
 - An unmoved control is acted on at once only when keyboard visibility is
   unchanged. Opening or closing the keyboard also uses the remaining budget.
-- A screen swipe in a test waits out the remaining budget before scrolling.
+- A screen swipe in a test waits out the remaining budget. Within one
+  `screen.scrollUntilVisible()` call, the first swipe uses that budget and
+  repeat swipes cap it at 500 ms. Checking for the target counts toward
+  the wait. Later taps still use `transition`. Available from
+  `@e2e-dev/mobile` 0.14.0 and `e2e` 0.27.0. Earlier versions used the full
+  budget for every swipe.
 
 If the control changes during the wait, the action finds it again within its timeout before acting.
 
@@ -300,7 +311,9 @@ export default {
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | At config load: no `app.bundleId` and no `app.appPath`; an `app.url` (not supported yet); a link in `bundleId` (a test opens one with `context.openLink`); an unknown permission name; an Apple launch argument such as `AppleLocale`, or a list item `am start` cannot carry, in an object on an Android target. |
-| `UNSUPPORTED_CAPABILITY` | `app.open()`, `app.restart()`, or `app.clearState()` on a target with no `app.bundleId` before its build is installed. |
+| `UNSUPPORTED_CAPABILITY` | `app.open()`, `app.restart()`, or `app.clearState()` before installing a build on a target with no `app.bundleId`. On a physical iPhone, `app.clearState()` and launches that set permissions fail before checking whether the app is installed. |
+| `TEST_SETUP_FAILED` | `app.open()`, `app.restart()`, or `app.clearState()` when the device reports the pinned app as missing. This includes a missing dotted bundle id on a physical iPhone relaunch without permissions, and on an iOS simulator when clearing state or setting permissions. Available from `@e2e-dev/mobile` 0.14.0. Earlier releases report `ENGINE_FAILURE`. |
+| `ENGINE_FAILURE` | On an iOS simulator, `app.open()` and `app.restart()` launch a dotted bundle id without an install check when there are no permissions to set. The launch fails if the app is missing. |
 
 #### Launch arguments and permissions
 
@@ -412,7 +425,7 @@ timeout; the next attempt waits for them to finish.
 | Contract member | On a device |
 | --- | --- |
 | `observe` | The accessibility tree with rects. Element types map onto roles as listed under [Roles](#roles); a `Switch` or `CheckBox`, and an Android `RadioButton`, carry the `checked` state the device reports, and a `SecureTextField` or an Android field flagged as `password` is a secure `textbox`. An iOS field keeps a value equal to its label (an unlabeled field is named by its text); Android's echo of a text view's label as its value is dropped. The accessibility identifier (iOS) or resource id (Android) is the node's `testId`. An Android node is named by the content description its app set (React Native's `accessibilityLabel`), or by its text, and its `text` is what it shows, so a labeled text view or a filled field answers `getByLabel` by its label and `getByText` by its text. Nodes also carry `label`, `resource-id`, `class`, and Android `content-desc` attributes (see [`getAttribute`](/reference/screen#getattribute)). A field's hint is its `placeholder` attribute, showing or not. Compose Multiplatform reports no placeholder on iOS: an empty field appends the text it draws to its label (`Name, Ada Lovelace`) over one `StaticText` child, so that text is the field's `placeholder` and the child is left out. An empty field has no value: an iOS field whose value equals its placeholder (trimmed) reads empty, text typed to match the placeholder exactly included. On Android, `rect` and every point are the screen's physical pixels; the display density is not applied yet. Android's status bar and navigation bar are left out; the notification shade, system dialogs, and a heads-up notification or other popup inset from the sides stay. Pixels on request, with every secure node's bounds painted black. |
-| `perform` | `tap`, `doubleTap`, `multiTap`, `longPress`, `fill`, `clear`, `hover`, `check`, `uncheck`, `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe`, `scrollTo`, `dragTo`, and `focus` on editable fields. `scrollTo` drags the node, or the screen on the root, until the content stops changing. A tap on a `switch` or `checkbox` lands on its innermost control. `check` and `uncheck` need a `checked` state. Switches report one on both platforms, and so does a native Android `CheckBox`; a React Native checkbox or radio reports one only when the app sets `accessibilityState.checked`. A control with no state is `UNSUPPORTED_CAPABILITY`, so tap it instead. `doubleTap` is two presses, 284 to 285 ms apart on iOS. A detector with a window of 300 ms or less can read the pair as two single taps. `multiTap` is `count` presses at the same cadence as `doubleTap`, so the same short-window caveat applies; a `count` above 200 is `UNSUPPORTED_CAPABILITY` before any press. At about 285 ms a press on iOS, 200 presses take about a minute, past the default action timeout of 30 s, so pass a longer `timeout` for a large `count`. `longPress` holds for one second unless the test passes `duration`. `blur`, `selectOption`, `setInputFiles`, `scrollIntoView`, and `secondaryTap` are not declared, and nor `actions.modifiers`, so `tap`, `doubleTap`, or `multiTap` with `modifiers` is `UNSUPPORTED_CAPABILITY`. |
+| `perform` | `tap`, `doubleTap`, `multiTap`, `longPress`, `fill`, `clear`, `hover`, `check`, `uncheck`, `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe`, `scrollTo`, `dragTo`, and `focus` on editable fields. `scrollTo` drags the node, or the screen on the root, until the content stops changing. A node `swipe` runs inside the node's box cut off above the soft keyboard, as `scrollTo` does, and fails with `ACTION_FAILED` before anything is sent when the keyboard covers the whole node or is up with unknown bounds. A tap on a `switch` or `checkbox` lands on its innermost control. `check` and `uncheck` need a `checked` state. Switches report one on both platforms, and so does a native Android `CheckBox`; a React Native checkbox or radio reports one only when the app sets `accessibilityState.checked`. A control with no state is `UNSUPPORTED_CAPABILITY`, so tap it instead. `doubleTap` is two presses, 284 to 285 ms apart on iOS. A detector with a window of 300 ms or less can read the pair as two single taps. `multiTap` is `count` presses at the same cadence as `doubleTap`, so the same short-window caveat applies; a `count` above 200 is `UNSUPPORTED_CAPABILITY` before any press. At about 285 ms a press on iOS, 200 presses take about a minute, past the default action timeout of 30 s, so pass a longer `timeout` for a large `count`. `longPress` holds for one second unless the test passes `duration`. `blur`, `selectOption`, `setInputFiles`, `scrollIntoView`, and `secondaryTap` are not declared, and nor `actions.modifiers`, so `tap`, `doubleTap`, or `multiTap` with `modifiers` is `UNSUPPORTED_CAPABILITY`. |
 | `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at a bare screen point, so `screen.tapAt`, `screen.doubleTapAt`, `tap({ position })`, `screen.swipe({ from, to })`, and the agent's `tap_at` reach a control the tree does not list, and the agent's `swipe_at` runs between two bare points. On iOS, while the soft keyboard is open, a `screen.swipe({ from, to })` with no `duration` has to stay above it, and fails with `ACTION_FAILED` before anything is sent when it doesn't. With `duration` the path goes out as given, across the keyboard, as a test of interactive keyboard dismissal needs. No `hover`, `secondaryTap`, or `dragTo` at a point, so `hover_at` needs a listed control. |
 | `keyboard` | `type` and `press` into the focused field, the agent's `type` and `press` without a target and the fallback of `type_at` and `press_at`, and `dismiss`, the agent's `dismiss_keyboard`. |
 | `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `context.locator('id=…')` is agent-device's selector and takes the full id. |
@@ -603,6 +616,8 @@ await app.open();
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | A permission name outside `DevicePermission` (naming the nearest one when it is a likely typo), or a state other than `grant`, `deny`, or `reset`. Fails before any device command. |
+| `UNSUPPORTED_CAPABILITY` | A physical iPhone. The call fails before checking whether the app is installed. |
+| `TEST_SETUP_FAILED` | The pinned app is missing on Android or an iOS simulator. |
 
 #### `setLocation`
 
@@ -856,6 +871,9 @@ await context.openApp('com.example.app', { relaunch: true, launchArguments: { Ap
 | --- | --- |
 | `POLICY_DENIED` | A `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, or `filesystem:` link. |
 | `INVALID_ARGUMENT` | Any other link, with a message pointing at `openLink`; an invalid permission name or state; or `launchArguments` outside the declared shape, or one Android cannot carry (see [Launch arguments and permissions](#launch-arguments-and-permissions)). |
+| `UNSUPPORTED_CAPABILITY` | Setting permissions on a physical iPhone, before any installation check. |
+| `TEST_SETUP_FAILED` | A missing Android package or display name. For a missing dotted iOS bundle id, this applies on a simulator when setting permissions and on a physical iPhone with `relaunch: true` and no permissions to set. The message names the app and session, and the device if the target selects one. |
+| `ENGINE_FAILURE` | A missing dotted bundle id on an iOS simulator when no permission is set, or on a physical iPhone when both `relaunch` and permission changes are off. |
 
 #### `openLink`
 
@@ -885,6 +903,7 @@ await expect(screen.getByText('Order #42')).toBeVisible();
 | `POLICY_DENIED` | A `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, or `filesystem:` link. |
 | `INVALID_ARGUMENT` | No app on iOS. |
 | `INVALID_ARGUMENT` | A string that does not parse as an absolute URL. The message names no part of the input, which may carry a magic-link token in its query, path, or userinfo. |
+| `TEST_SETUP_FAILED` | A launch agent-device attempts for the link's app (a web link on iOS, a link bound to an app on Android) reports that app as not installed. On an iOS simulator, a custom scheme is handed to the OS rather than launched as the named app, so a missing app is not reported there; on a physical iPhone agent-device launches the named app with the URL, so a missing app by display name is reported. A link bound to a missing dotted package or bundle id is `ENGINE_FAILURE` on Android, on an iOS simulator for a web link, and on a physical iPhone. `app.open(path)` on a target with `app.linkBase` is such a link. |
 
 #### `closeApp`
 
@@ -1296,14 +1315,27 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 | `INVALID_STATE` | An engine that `mobile()` did not return. In the config this fails the load as `CONFIG_LOAD_FAILED`, whose message includes this one. |
 
 A tool that fails during a built-in agent step returns
-`Tool "<name>" failed: <message>` to the model as the call's result; the step
-goes on. `open_app` fails with `INVALID_STATE` when it names no app, the
-target has no `app.bundleId`, and nothing has installed its `app.appPath`
-build yet (no `context.installApp()`, no device provider install); with
-`INVALID_ARGUMENT` when it names an app that is not installed or a link; and
-with `POLICY_DENIED` for a link with a forbidden scheme. Any tool fails with
-`INVALID_STATE` when no device attempt is running, or when several device
-attempts are running in one worker.
+`Tool "<name>" failed: <message>` to the model and the step continues.
+Any tool fails with `INVALID_STATE` if no device attempt is running or if
+several are running in one worker.
+
+`open_app` defaults to `relaunch: false`. It applies `app.permissions` only
+when relaunching the pinned app, whether the model omits `app` or passes the
+pinned id explicitly.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_STATE` | The model omits `app`, the target has no `app.bundleId`, and the build hasn't been installed. |
+| `POLICY_DENIED` | A link with a forbidden scheme. |
+| `INVALID_ARGUMENT` | Any other link, or the device reports that the app the model named is missing. |
+| `TEST_SETUP_FAILED` | The model omits `app` and the device reports the pinned app as missing. |
+| `UNSUPPORTED_CAPABILITY` | A relaunch that sets permissions on a physical iPhone. This fails before any installation check. |
+| `ENGINE_FAILURE` | A missing dotted iOS bundle id without `relaunch: true`, whether the model names the app or omits it. On a simulator this also applies to a relaunch without permissions to set. |
+
+For a missing dotted bundle id, a relaunch checks installation on a physical
+iPhone without permission changes and on a simulator when setting permissions.
+These checks give `TEST_SETUP_FAILED` if the model omits `app` and
+`INVALID_ARGUMENT` if it supplies `app`.
 
 The grammar verbs need no tool pack. The engine's declared actions give the
 agent:
@@ -1601,6 +1633,7 @@ export interface DeviceSelection {
 `MobileEngine`, `MobileOptions`, `MobilePlatform`, `DevicePermission`, `LaunchPermissions`,
 `PermissionState`, `DeviceClientConfig`, `DeviceConnection`, `DeviceDaemon`,
 `DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`,
+`ProviderRecordContext`, `ProviderRecording`, `ProviderRecordingResult`, `ProviderRecordingStopContext`,
 `Device`, `DeviceSession`, `DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`, `BiometricSensor`, `ForegroundApp`,
 `FoldPose`, `InstallAppOptions`, `InstalledApp`, `OpenAppOptions`, `MobileContext`, `MobileMetadata`,
 `MobileScreen`, and `MobileKeyboard` are exported from

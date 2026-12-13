@@ -119,7 +119,6 @@ export default {
 | --- | --- |
 | `ctx.step` | `kind`、指示、パラメーター、試行のタイムライン内の `index`。指示やパラメーター内の設定済みシークレットは `<secret:name>` になります。`secrets.get()` のハンドルは名前だけのプレースホルダーとして届き、`typeSecret` が入力します |
 | `ctx.observe({ tree, pixels })` | 機密情報を秘匿した画面テキスト。任意でノードツリーとマスキング済みスクリーンショットも含む |
-| `ctx.read({ id }, { style })` | 現在列挙されているノードの、シークレットを秘匿した計算済みスタイル。[プロジェクトツール](/tools#read-a-nodes-computed-style)を参照 |
 | `ctx.actions` | 検証・記録される操作: `tap`、`doubleTap`、`longPress`、`secondaryTap`、`hover`、`type`、`typeSecret`、`press`、`select`、`check`、`drag`、`scrollTo`、`scrollUntil`、`upload`、`scroll`、`navigate`、`back`、`resize`、`switchTab`、`closeTab`、および以下の座標・キーボード操作 |
 | `ctx.target` | ターゲットの `name`、`platform`、エンジンが対応する操作を示す `verbs`。モデルにはこれらだけを提供します。`tap`、`doubleTap`、`secondaryTap` が `{ modifiers }` を受け取れる場合、`tapModifiers` は true です |
 | `ctx.signal` | キャンセル、ステップの期限、その他の強制停止で中断されます。期限を無視する処理は止められません |

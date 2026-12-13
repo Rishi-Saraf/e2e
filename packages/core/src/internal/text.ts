@@ -4,7 +4,7 @@ import { types } from 'node:util';
 import type { TextPattern } from '../engine/contract.ts';
 import type { TextMatch } from '../types.ts';
 import { sanitizeText, TestError } from './errors.ts';
-import { testPattern } from './regexp.ts';
+import { compilePattern } from './regexp.ts';
 
 export type { TextPattern };
 
@@ -30,6 +30,8 @@ export function boundIsAmbiguous(text: string, maxChars: number): boolean {
  * nonempty run of Unicode whitespace with one ASCII space.
  */
 export function normalizeText(text: string): string {
+  // Most node labels already use single ASCII spaces.
+  if (!/\s\s|[^\S ]/u.test(text)) return text.trim();
   return text.replace(/\s+/gu, ' ').trim();
 }
 
@@ -108,7 +110,12 @@ export function compileTextMatcher(
   const read = comparison.normalize ? normalizeText : (text: string): string => text;
   if (pattern.kind === 'regexp') {
     const { source, flags } = pattern;
-    return (actual) => testPattern(source, flags, read(actual));
+    // An invalid pattern only fails when a candidate is tested.
+    let test: ((input: string) => boolean) | undefined;
+    return (actual) => {
+      test ??= compilePattern(source, flags);
+      return test(read(actual));
+    };
   }
   if (!pattern.exact) {
     const needle = read(pattern.value).toLowerCase();

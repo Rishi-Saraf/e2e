@@ -76,6 +76,15 @@ included, is in the pixels the model gets. A text download (`.txt`,
 `incomplete`. Sessions are per-run, target-bound, encrypted
 with a memory-only key, and deleted at cleanup.
 
+A `Blob` from `@e2e-dev/core`'s `context.storage.get()` is plaintext, an
+accepted trade-off: a program holds its own storage. Its facts live
+in-process, on the same `Blob` object (`run/storage-blob.ts`): the secrets
+the reading context knew, redacted by the context that restores it, its
+expiry (`SESSION_EXPIRED`), and the engine, version, and app that read it
+(`SESSION_MISMATCH`). Copied or reloaded bytes (`blob.slice()`, a file read
+back) carry none of them and restore unchecked; the restoring context needs
+the `secrets` the app shows (`docs/reference/security.mdx`).
+
 ## Navigation and origins
 
 On the web a test or the agent may open any http(s) URL, and `about:blank`;

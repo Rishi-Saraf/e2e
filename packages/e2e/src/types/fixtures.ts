@@ -6,8 +6,8 @@
 
 import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
 import type { targetAnnotation } from '@e2e-dev/core/lib/internal/brands';
-import type { FixtureScope, TestFixtures } from '@e2e-dev/core/lib/types';
-import type { EngineAliasesOf, EngineAppOf, EngineContextOf, EnginePlatformOf, EngineScreenOf } from '@e2e-dev/core/lib/types/fixtures';
+import type { FixtureScope } from '@e2e-dev/core/lib/types';
+import type { EngineAliasesOf, EngineAppOf, EnginePlatformOf, EngineScreenOf, EngineTestContextOf } from '@e2e-dev/core/lib/types/fixtures';
 import type { ServiceValues } from './services.ts';
 
 /**
@@ -155,7 +155,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends 'test'
         ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine> }
-          & { readonly context: Omit<TestFixtures['context'], 'app' | 'screen' | 'platform' | 'metadata'> & EngineContextOf<Engine, EnginePlatformOf<Engine>> }
+          & { readonly context: EngineTestContextOf<Engine> }
           & EngineAliasesOf<Engine>
           // Another target's aliases, as undefined here, so a test can destructure every alias of the config.
           & { readonly [Name in Exclude<ConfigMemberNames<ConfigEngines<Config>>, keyof EngineAliasesOf<Engine>>]?: undefined }

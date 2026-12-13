@@ -19,7 +19,13 @@ export class WorkerModels {
   private readonly checked = new Set<ResolvedAgentConfig>();
   private failure: E2EError | undefined;
 
-  constructor(private readonly onFailure: (error: E2EError) => void) {}
+  /**
+   * `onFailure` takes a run's first model failure, which every later
+   * preflight rethrows so the run aborts once. Without it, as in a program,
+   * nothing is remembered: a failure is the call's own, and another agent,
+   * or the same one called again, checks its model afresh.
+   */
+  constructor(private readonly onFailure?: (error: E2EError) => void) {}
 
   /**
    * Builds an agent's adapter on its first use and rethrows a failure on
@@ -37,17 +43,22 @@ export class WorkerModels {
           this.build(agent.model, name);
           this.build(agent.judge, name);
         } catch (cause) {
-          this.failure = classifyError(cause);
-          this.onFailure(this.failure);
+          const failure = classifyError(cause);
+          if (this.onFailure === undefined) {
+            this.checked.delete(agent);
+            throw failure;
+          }
+          this.failure = failure;
+          this.onFailure(failure);
         }
       }
     }
     if (this.failure !== undefined) throw this.failure;
   };
 
-  /** A model the provider refused, met by a step's call: reported to the run once, and every later preflight rethrows it. */
+  /** A model the provider refused, met by a step's call: reported to the run once, and every later preflight rethrows it; a program's is not remembered. */
   readonly unservedModel = (error: E2EError): void => {
-    if (this.failure !== undefined) return;
+    if (this.failure !== undefined || this.onFailure === undefined) return;
     this.failure = error;
     this.onFailure(error);
   };

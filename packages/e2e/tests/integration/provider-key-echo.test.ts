@@ -395,11 +395,15 @@ describe('a key only the environment handed to a run or a host holds', () => {
     const { launch } = await import('@e2e-dev/core');
     const { createFakeEngine, FAKE_APP } = await import('../helpers/fake-engine.ts');
     expect(processSecrets.redact(key)).toBe(key);
-    const host = await launch(createFakeEngine().engine, { app: FAKE_APP, env: { XAI_API_KEY: key }, handleSignals: false });
+    const previous = process.env['XAI_API_KEY'];
+    process.env['XAI_API_KEY'] = key;
     try {
+      await using launched = await launch(createFakeEngine().engine, { app: FAKE_APP });
+      void launched;
       expect(processSecrets.redact(key)).toBe('<secret:XAI_API_KEY>');
     } finally {
-      await host.close();
+      if (previous === undefined) delete process.env['XAI_API_KEY'];
+      else process.env['XAI_API_KEY'] = previous;
     }
   });
 });

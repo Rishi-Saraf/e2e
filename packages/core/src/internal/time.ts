@@ -366,6 +366,17 @@ export async function withAbort<T>(
   }
 }
 
+/**
+ * Waits for `promise` up to `timeoutMs`, then stops waiting. A rejection
+ * before then is thrown; what it does after is left to it.
+ */
+export async function waitAtMost(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  const stopped = new Error('stopped waiting');
+  await withTimeout(promise, timeoutMs, () => stopped).catch((cause: unknown) => {
+    if (cause !== stopped) throw cause;
+  });
+}
+
 /** Best-effort cleanup: abandon the wait at cancellation or timeout, absorbing late failures. */
 export function withinCleanupBudget(
   promise: Promise<unknown>,

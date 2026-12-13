@@ -173,7 +173,6 @@ describe('screens', () => {
     expect(await inSecond.evaluate(() => document.querySelector('input')!.value)).toBe('hello!');
     expect(await inFirst.evaluate(() => document.querySelector('input')!.value)).toBe('');
 
-    expect(await handle.readStyle!(field.ref, ['display'], call(second!.id))).toMatchObject({ display: 'inline-block' });
     expect((await handle.measureViewportIntersection!(field.ref, call(second!.id))).ratio).toBeGreaterThan(0);
     await handle.performAt!({ x: button.rect!.x + button.rect!.width / 2, y: button.rect!.y + button.rect!.height / 2 }, { kind: 'tap' }, call(second!.id));
     expect(await inSecond.evaluate(() => (globalThis as { taps?: number }).taps ?? 0)).toBe(2);
@@ -193,7 +192,7 @@ describe('screens', () => {
     const button = await find('button', second!.id);
     await expect(handle.perform!(button.ref, { kind: 'tap' }, call(first!.id))).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/another window than the one the call names/) });
     await expect(handle.perform!(button.ref, { kind: 'tap' }, call(FIRST_SCREEN))).rejects.toMatchObject({ code: 'NODE_STALE' });
-    await expect(handle.readStyle!(button.ref, ['display'], call(first!.id))).rejects.toMatchObject({ code: 'NODE_STALE' });
+    await expect(handle.measureViewportIntersection!(button.ref, call(first!.id))).rejects.toMatchObject({ code: 'NODE_STALE' });
     // A drag from one window never drops in another.
     const source = await find('button', first!.id);
     await expect(handle.perform!(source.ref, { kind: 'dragTo', target: button.ref }, call(first!.id))).rejects.toMatchObject({ message: expect.stringMatching(/another window than the one the call names/) });

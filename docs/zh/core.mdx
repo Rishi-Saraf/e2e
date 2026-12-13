@@ -21,7 +21,7 @@ import { VideoCard } from '../snippets/video-card.jsx';
 | 编写测试，在本地和 CI 中运行并生成报告 | `e2e`。参阅[快速开始](/quickstart)。 |
 | 让编码智能体在你的应用上拥有实时会话 | [MCP 服务器](/coding-agents#let-the-agent-use-the-app) |
 | 从你自己的程序操作应用：脚本、爬虫、机器人、测试数据准备 | `@e2e-dev/core` |
-| 在测试中打开第二个浏览器或设备 | `@e2e-dev/core`。参阅[在测试中打开宿主](#open-a-host-inside-a-test)。 |
+| 在测试中打开第二个浏览器或设备 | [`context.create()`](/reference/context#create) |
 
 ## 安装
 
@@ -281,52 +281,6 @@ if (order.total <= 39_000) {
 | `mode` | `read-write` | 设为 `read-only` 可只回放、不写入。 |
 | `strict` | `false` | 录制记录过期或缺失时直接失败，不调用模型。缺失记录失败自 `@e2e-dev/core` 0.27.0 起生效；更早版本会实时运行。 |
 | `store` | - | 使用自定义 [`CacheStore`](/cache) 替代本地文件。 |
-
-## 在测试中打开宿主
-
-测试可以为另一个用户或设备打开第二个会话。如果要在测试自身的网页端、bidi 或 Electron 测试目标上添加第二个用户，[`context.create()`](/authentication#two-users-in-one-test) 更简洁，且在网页端和 bidi 上可按名称恢复已保存的会话。在这个浏览器示例中，[准备测试](/authentication)将发送方的登录状态保存为 `sender`，接收方则在指向同一应用的独立宿主上登录。请使用测试账号以及专为测试保留的对话。
-
-```ts title="tests/chat.e2e.ts"
-import { randomUUID } from 'node:crypto';
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
-import { launch } from '@e2e-dev/core';
-import { web } from '@e2e-dev/web/engine';
-
-test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
-  const message = `Hello ${randomUUID()}`;
-  await using host = await launch(web(), {
-    app: { url: app.baseUrl },
-    secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
-  });
-  const recipient = await host.newSession();
-  await recipient.app.open('/login');
-  await recipient.screen.getByLabel('Email').fill('recipient@example.test');
-  await recipient.screen.getByLabel('Password').fill(host.secret('RECIPIENT_PASSWORD'));
-  await recipient.screen.getByRole('button', 'Sign in').tap();
-  await recipient.screen.getByRole('heading', 'Chat').waitFor();
-  await app.open('/chat');
-
-  await screen.getByLabel('Message').fill(message);
-  await screen.getByRole('button', 'Send').tap();
-
-  await expect(recipient.screen.getByText(message, { exact: true })).toBeVisible();
-});
-```
-
-如果你已经通过 core 会话上的 `saveState()` 捕获了接收方的登录状态，可以在相同应用、引擎和平台的宿主上使用 [`newSession({ state })`](/reference/core#newsession) 恢复它。通过 `session.save()` 保存的具名运行器会话则通过运行器的 `session` 选项恢复。
-
-测试报告会涵盖该会话：
-
-| 报告内容 | 行为 |
-| --- | --- |
-| 步骤 | 会话的每个步骤，按测试打开各会话的顺序记在 `launch-1`、`launch-2` 名下。 |
-| 模型用量 | 计入测试的用量。 |
-| 截图 | 附加到测试的尝试以及捕获它们的步骤，与测试自身的截图并列（设置 `artifactsDir` 时也是如此）。 |
-| 视频 | 测试录制视频时，与测试的视频一起保存为 `video/launch-1.webm`。会话必须在测试中打开，录制期间对它调用 `app.startRecording()` 会失败。 |
-| 机密值 | 宿主会对配置中的机密值脱敏，报告在测试结束前会对宿主的机密值脱敏。 |
-| 测试打开的宿主或会话 | 若仍未关闭，测试结束时关闭。由 worker 测试夹具或 `beforeAll` 钩子打开的会保持开启，也不录制视频。 |
-| 仍在运行的调用 | 如果测试结束时仍有步骤、`launch` 或 `newSession` 正在运行，测试会以 `STEP_NOT_AWAITED` 失败：步骤对应的会话会被关闭，正在打开的操作会被取消。已经失败且错误被测试捕获的调用不会导致测试失败。 |
 
 ## 下一步
 

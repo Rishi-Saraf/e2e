@@ -1,12 +1,11 @@
 /** When the engine starts this machine's agent-device daemon, and that an interrupt during the start settles at once. */
 
 import { describe, expect, it, vi } from 'vitest';
-import { obj } from '@e2e-dev/core/engine';
 import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import { createFakeClient } from '../helpers/fake-client.ts';
 import { PROJECT_ROOT } from '../helpers/harness.ts';
 
-const app = { declared: obj({ bundleId: 'Settings' }) };
+const app = { declared: { bundleId: 'Settings' } };
 const common = { app, projectRoot: PROJECT_ROOT, headed: false, onEvent: () => undefined };
 
 function engine(startDaemon: () => Promise<void>) {

@@ -119,7 +119,6 @@ export default {
 | --- | --- |
 | `ctx.step` | 本次尝试时间线中的 `kind`、指令、参数和 `index`。指令或参数中已配置的机密值会显示为 `<secret:name>`。`secrets.get()` 句柄会以仅包含名称的占位符传入，由 `typeSecret` 填充 |
 | `ctx.observe({ tree, pixels })` | 脱敏后的屏幕文本，可附带节点树和经过遮罩处理的截图 |
-| `ctx.read({ id }, { style })` | 当前列出的节点的计算样式，已对机密值脱敏。参阅[项目工具](/tools#read-a-nodes-computed-style) |
 | `ctx.actions` | 经过检查并记录的操作：`tap`、`doubleTap`、`longPress`、`secondaryTap`、`hover`、`type`、`typeSecret`、`press`、`select`、`check`、`drag`、`scrollTo`、`scrollUntil`、`upload`、`scroll`、`navigate`、`back`、`resize`、`switchTab`、`closeTab`，以及下面的坐标和键盘操作 |
 | `ctx.target` | 测试目标的 `name`、`platform` 和 `verbs`，即其引擎支持的操作。只向模型提供这些操作。当 `tap`、`doubleTap` 和 `secondaryTap` 接受 `{ modifiers }` 时，`tapModifiers` 为 true |
 | `ctx.signal` | 在取消、到达步骤截止时间或发生其他硬停止时中止。截止时间无法停止忽略该信号的工作 |

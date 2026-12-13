@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { formatNode, prepareObservation, type AgentObservation, type RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
-import type { EngineCall, TargetSession } from '@e2e-dev/core/lib/engine/surface';
+import { diagnosticCall, type EngineCall, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { truncateUtf8, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import type { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { isTypoOf } from '@e2e-dev/core/lib/internal/suggest';
@@ -39,7 +39,7 @@ export interface FailureEvidenceOptions {
   readonly error: E2EError;
   /**
    * Whether the step that failed ran on `session`. False for a step of a
-   * session the test drives beside it (`launch()`): the screen is still the
+   * context the test made beside it (`context.create()`): the screen is still the
    * test's own to show, but the failed locator was never asked of it.
    */
   readonly ownStep: boolean;
@@ -65,7 +65,8 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
   const timeout = AbortSignal.timeout(EVIDENCE_TIMEOUT_MS);
   const signal = AbortSignal.any([options.interrupt, timeout]);
   if (signal.aborted) return finish(evidence);
-  const operation = options.operation(signal, EVIDENCE_TIMEOUT_MS);
+  // Diagnostic: a pending failure stays for the settle, the attempt's verdict.
+  const operation = diagnosticCall(options.operation(signal, EVIDENCE_TIMEOUT_MS));
   const { redact, redactCut } = options.ledger;
 
   // The engine is handed the budget, and the wait is abandoned at its end

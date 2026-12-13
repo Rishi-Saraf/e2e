@@ -24,12 +24,26 @@ import type {
   ViewportSize,
 } from './contract.ts';
 import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
-import type { ComputedStyleProperty, ComputedStyleValues } from './computed-style.ts';
 import type { Screen } from '../types.ts';
 
 export type * from './contract.ts';
 export { EngineError } from './contract.ts';
 export type { EngineObserveOptions, EngineScreen, EngineStorageData } from './index.ts';
+
+/**
+ * An `EngineCall` as the harness hands it to the session. `diagnostic` marks a
+ * best-effort read of the harness's own (failure evidence, a held screen, a
+ * hint, the attempt's video), which leaves a pending `error` event for the
+ * step or the settle it fails. The engine never sees the flag.
+ */
+export interface SessionCall extends EngineCall {
+  readonly diagnostic?: boolean;
+}
+
+/** `operation` as a diagnostic read (`SessionCall.diagnostic`). */
+export function diagnosticCall(operation: EngineCall): SessionCall {
+  return { ...operation, diagnostic: true };
+}
 
 /** Where an app log entry came from. */
 export type AppLogSource = 'console' | 'error' | 'network' | 'system';
@@ -193,7 +207,7 @@ export interface SessionWindows {
   /** Whether the engine opens a blank screen on request (`EngineScreens.open`). */
   readonly opens: boolean;
   /** The open screens, the first one (`EngineScreen.first`) at the front, the rest in the engine's order. */
-  list(operation: EngineCall): Promise<readonly EngineScreen[]>;
+  list(operation: SessionCall): Promise<readonly EngineScreen[]>;
   focus(id: string, operation: EngineCall): Promise<void>;
   close(id: string, operation: EngineCall): Promise<void>;
   open(operation: EngineCall): Promise<EngineScreen>;
@@ -205,13 +219,14 @@ export interface SessionArtifacts {
    * directory, and returns its artifact-relative path. Present only while the
    * open handle declares `artifacts`.
    */
-  readonly screenshot?: ((label: string | undefined, operation: EngineCall, options?: EngineScreenshotOptions) => Promise<string>) | undefined;
+  readonly screenshot?: ((label: string | undefined, operation: SessionCall, options?: EngineScreenshotOptions) => Promise<string>) | undefined;
   /** Starts video recording. */
-  readonly startVideo?: ((operation: EngineCall) => Promise<void>) | undefined;
+  readonly startVideo?: ((operation: SessionCall) => Promise<void>) | undefined;
   /**
    * Stops video recording and returns the segments, each recording written
    * under the attempt's artifact directory. With `discard`, a recording the
    * engine hands over as data is dropped unwritten, and only links return.
+   * Never throws a pending `error` event, so one never costs the recording.
    */
   readonly stopVideo?: ((operation: EngineCall, options?: { readonly discard?: boolean }) => Promise<readonly SessionVideoSegment[]>) | undefined;
 }
@@ -296,13 +311,9 @@ export interface TargetSession {
   /** Whether the engine implements `measureViewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;
   /** Captures one atomic agent observation; the harness redacts it downstream. */
-  observe(operation: EngineCall, options?: EngineObserveOptions): Promise<Observation>;
-  /** Resolves immediately; the runner owns query polling and strictness. */
-  locate(expression: LocatorExpression, operation: EngineCall): Promise<readonly NodeRef[]>;
-  /** Reads one node from the resolution that minted its ref. */
-  read(ref: NodeRef, operation: EngineCall): Promise<SemanticNode>;
-  /** Reads requested rendered properties without changing app state. */
-  readStyle(ref: NodeRef, properties: readonly ComputedStyleProperty[], operation: EngineCall): Promise<ComputedStyleValues>;
+  observe(operation: SessionCall, options?: EngineObserveOptions): Promise<Observation>;
+  /** Returns each match with a fresh ref and its own fields. Only observations include children. */
+  locateNodes(expression: LocatorExpression, operation: SessionCall): Promise<readonly SemanticNode[]>;
   /** Measures how much of a located node is inside the viewport, checked against the contract's shape. */
   viewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection>;
   /** Performs exactly one action on a located or observed node. */
@@ -315,6 +326,7 @@ export interface TargetSession {
     direction: ScrollDirection,
     momentum: Momentum | undefined,
     operation: EngineCall,
+    continuation?: boolean,
   ): Promise<void>;
   /**
    * The observation root's ref, which a screen-wide action such as
@@ -341,11 +353,17 @@ export interface TargetSession {
   /** Reads the handle's persisted storage for a session envelope. */
   readonly captureState?: ((operation: EngineCall) => Promise<EngineStorageData>) | undefined;
   /** Replaces the handle's persisted storage with what `captureState` read. */
-  readonly restoreState?: ((state: EngineStorageData, operation: EngineCall) => Promise<void>) | undefined;
+  readonly restoreState?: ((state: EngineStorageData, operation: SessionCall) => Promise<void>) | undefined;
+  /**
+   * Throws the first failure the engine reported as an `error` event that no
+   * step threw yet, as a step does before it starts: `app.stopRecording()`
+   * does once its recording is saved.
+   */
+  throwPending(): void;
   /**
    * Waits for the engine's background handlers (`EngineSessionHandle.flush`), then
    * rethrows the first failure the engine reported as an `error` event that
-   * no settle threw yet.
+   * no step or settle threw yet.
    */
   settle(operation: EngineCall): Promise<void>;
   /** Disposes the handle within the operation's budget. Idempotent. */

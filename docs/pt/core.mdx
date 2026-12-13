@@ -24,7 +24,7 @@ sem o runner de testes: não há arquivo de configuração, nem relatório, nem
 | Escrever testes e rodá-los localmente e na CI, com relatórios | `e2e`. Veja o [Início rápido](/quickstart). |
 | Dar a um agente de código uma sessão ao vivo no seu app | O [servidor MCP](/coding-agents#let-the-agent-use-the-app) |
 | Controlar um app a partir do seu próprio programa: um script, um scraper, um bot, a preparação de dados de teste | `@e2e-dev/core` |
-| Abrir um segundo navegador ou dispositivo dentro de um teste | `@e2e-dev/core`. Veja [Abra um host dentro de um teste](#open-a-host-inside-a-test). |
+| Abrir um segundo navegador ou dispositivo dentro de um teste | [`context.create()`](/reference/context#create) |
 
 ## Instale
 
@@ -365,62 +365,6 @@ Veja [Cache](/cache) para entender como o replay e a autocorreção funcionam.
 | `mode` | `read-write` | Defina `read-only` para reproduzir sem escrever. |
 | `strict` | `false` | Falha com gravações desatualizadas ou ausentes em vez de chamar o modelo. Uma gravação ausente falha a partir do `@e2e-dev/core` 0.27.0; versões anteriores rodam o passo ao vivo. |
 | `store` | - | [`CacheStore`](/cache) personalizado em vez de arquivos locais. |
-
-## Abra um host dentro de um teste
-
-Um teste pode abrir uma segunda sessão para outro usuário ou dispositivo. Para
-um segundo usuário no próprio alvo web, bidi ou Electron do teste,
-[`context.create()`](/authentication#two-users-in-one-test) é mais curto, e na
-web e no bidi ele restaura uma sessão salva pelo nome. Neste exemplo de
-navegador, um [teste de preparação](/authentication) salva o login do
-remetente como `sender`. O destinatário faz login em um host separado apontado
-para o mesmo app. Use contas de teste e uma conversa reservada para o teste.
-
-```ts title="tests/chat.e2e.ts"
-import { randomUUID } from 'node:crypto';
-import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
-import { launch } from '@e2e-dev/core';
-import { web } from '@e2e-dev/web/engine';
-
-test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
-  const message = `Hello ${randomUUID()}`;
-  await using host = await launch(web(), {
-    app: { url: app.baseUrl },
-    secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
-  });
-  const recipient = await host.newSession();
-  await recipient.app.open('/login');
-  await recipient.screen.getByLabel('Email').fill('recipient@example.test');
-  await recipient.screen.getByLabel('Password').fill(host.secret('RECIPIENT_PASSWORD'));
-  await recipient.screen.getByRole('button', 'Sign in').tap();
-  await recipient.screen.getByRole('heading', 'Chat').waitFor();
-  await app.open('/chat');
-
-  await screen.getByLabel('Message').fill(message);
-  await screen.getByRole('button', 'Send').tap();
-
-  await expect(recipient.screen.getByText(message, { exact: true })).toBeVisible();
-});
-```
-
-Se você já capturou o login do destinatário com `saveState()` em uma sessão do
-core, restaure-o com [`newSession({ state })`](/reference/core#newsession) em
-um host para o mesmo app, a mesma engine e a mesma plataforma. Sessões
-nomeadas do runner, vindas de `session.save()`, são restauradas pela opção
-`session` do runner.
-
-O relatório do teste cobre a sessão:
-
-| No relatório | Comportamento |
-| --- | --- |
-| Passos | Cada passo da sessão, sob `launch-1`, `launch-2`, na ordem em que o teste abriu as sessões. |
-| Uso do modelo | Contado junto com o do teste. |
-| Capturas de tela | Anexadas à tentativa do teste e ao passo que as capturou, ao lado das capturas de tela do próprio teste (também quando `artifactsDir` está definido). |
-| Vídeo | Mantido ao lado do vídeo do teste quando o teste grava um, como `video/launch-1.webm`. A sessão precisa ser aberta dentro do teste, e `app.startRecording()` nela falha enquanto ela grava. |
-| Segredos | O host oculta os segredos da configuração, e o relatório oculta os do host até o teste terminar. |
-| Um host ou uma sessão que o teste abriu | Fechado quando o teste termina, se ainda estiver aberto. Um que uma fixture de worker ou um hook `beforeAll` abriu continua aberto e não grava vídeo. |
-| Uma chamada ainda em andamento | Um passo, `launch` ou `newSession` ainda em andamento quando o teste termina faz o teste falhar com `STEP_NOT_AWAITED`: a sessão de um passo é fechada, e uma abertura é cancelada. Uma chamada que falhou e cujo erro o teste capturou não faz o teste falhar. |
 
 ## Próximos passos
 

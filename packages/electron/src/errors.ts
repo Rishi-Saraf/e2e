@@ -1,6 +1,6 @@
 /** The engine errors this surface raises, and the translation of a protocol failure into them. */
 
-import { ConfigurationError, EngineError, InfrastructureError, isTimeoutReason, raceAbort, TestError } from '@e2e-dev/core/engine';
+import { EngineError, isE2EError, translateCallFailure } from '@e2e-dev/core/engine';
 
 export function stale(message: string, cause?: unknown): EngineError {
   return new EngineError('NODE_STALE', message, { retryable: true, ...(cause === undefined ? {} : { cause }) });
@@ -16,30 +16,6 @@ export function invalidState(message: string): EngineError {
 
 export function unsupported(message: string): EngineError {
   return new EngineError('UNSUPPORTED_CAPABILITY', message, { retryable: false });
-}
-
-/**
- * What a call whose signal aborted fails with: `OPERATION_TIMEOUT` when its
- * budget ran out (`isTimeoutReason`), so `translate` can still make it
- * `ACTION_MAY_HAVE_COMMITTED`, and `CANCELLED` otherwise.
- */
-export function aborted(signal: AbortSignal, label: string): EngineError {
-  return isTimeoutReason(signal.reason)
-    ? new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false })
-    : new EngineError('CANCELLED', `${label} was cancelled`, { retryable: false });
-}
-
-/**
- * `raceAbort`, whose abort is a timeout when the call's budget ran out rather
- * than a cancellation: of the race, and of a wait inside `work` (a sleep, a
- * poll) the same signal ended.
- */
-export async function raceCall<T>(work: Promise<T> | (() => Promise<T>), signal: AbortSignal, label: string): Promise<T> {
-  try {
-    return await raceAbort(work, signal, label);
-  } catch (cause) {
-    throw signal.aborted && isTimeoutReason(signal.reason) && (cause as { readonly code?: unknown }).code === 'CANCELLED' ? aborted(signal, label) : cause;
-  }
 }
 
 export function lostFocus(): EngineError {
@@ -62,15 +38,7 @@ export function closedWindow(cause: unknown): boolean {
  * is `ACTION_MAY_HAVE_COMMITTED`, never something the harness retries.
  */
 export function translate(cause: unknown, label: string, committed: boolean): Error {
-  // A refusal by policy (a screenshot it cannot mask), of the test's own input, or of the machine (a download of ffmpeg
-  // that failed) is the harness's to report as it is.
-  if (cause instanceof ConfigurationError || cause instanceof TestError || cause instanceof InfrastructureError) return cause;
-  if (cause instanceof EngineError) {
-    if (committed && (cause.code === 'OPERATION_TIMEOUT' || cause.code === 'CANCELLED' || cause.retryable)) {
-      return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${label}: ${cause.message}; its input may have reached the app`, { retryable: false, cause });
-    }
-    return cause;
-  }
+  if (cause instanceof EngineError || isE2EError(cause)) return translateCallFailure(cause, label, committed);
   const message = cause instanceof Error ? cause.message : String(cause);
   if (CLOSED.test(message)) {
     // A window that closes because of the input (a "Close" or "Sign out" button) is a committed action, as a node that goes away is.
@@ -81,5 +49,5 @@ export function translate(cause: unknown, label: string, committed: boolean): Er
     if (committed) return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${label}: the node went away while the input was sent`, { retryable: false, cause });
     return stale(`${label}: the node is no longer in the window`, cause);
   }
-  return new EngineError(committed ? 'ACTION_MAY_HAVE_COMMITTED' : 'ENGINE_FAILURE', `${label} failed: ${message.split('\n')[0]}`, { retryable: false, cause });
+  return translateCallFailure(cause, label, committed);
 }
