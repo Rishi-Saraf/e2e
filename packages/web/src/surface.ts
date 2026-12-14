@@ -51,6 +51,7 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import type { AppOpenOptions } from '@e2e-dev/core';
+import { unreachableReason } from '@e2e-dev/dom';
 import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatchPointerAction } from './actions.ts';
 import { isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
@@ -546,7 +547,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   /** Navigate inside the lifecycle queue when this call can open the first tab. */
-  private async navigateTab({ url }: EngineNavigateOptions, operation: EngineCall, waitUntil: NavigationEvent = 'domcontentloaded'): Promise<void> {
+  private async navigateTab({ url, options }: EngineNavigateOptions, operation: EngineCall, waitUntil: NavigationEvent = 'domcontentloaded'): Promise<void> {
+    rejectUnknownOptions('screen.navigate', options as object | undefined, ['timeout']);
     const resolved = urlResolver(this.worker.app)(url);
     await this.acted(operation, this.guard(operation, 'navigation', (currentOperation) =>
       this.navigating(currentOperation, (page) => page.goto(resolved, { waitUntil, timeout: currentOperation.timeoutMs }), { openPage: true }),
@@ -653,8 +655,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         : this.session?.navigatedOffline() === true
           ? "the browser is offline (context.setNetwork('offline'))"
           : undefined;
-      if (reason === undefined) throw cause;
-      throw new TestError('ACTION_FAILED', `navigation failed: ${reason}: ${message(cause)}`, { cause });
+      if (reason !== undefined) throw new TestError('ACTION_FAILED', `navigation failed: ${reason}: ${message(cause)}`, { cause });
+      if (options.openPage === true) {
+        const unreachable = unreachableReason(cause);
+        if (unreachable !== undefined) throw new EngineError('APP_UNREACHABLE', unreachable, { retryable: false, cause });
+      }
+      throw cause;
     } finally {
       this.navigations.delete(watch);
       // Classify offline failures while the page is still live, then discard Chromium's pending error document.

@@ -38,7 +38,7 @@ o que essa engine adiciona.
 | [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
-| [`newScreen`](#newscreen) | `Promise<WebScreen>`, no bidi `Promise<BidiScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>` |
 | [`create`](#create) | `Promise<this>` |
 | [`close`](#dispose) | `Promise<void>` |
 
@@ -127,7 +127,7 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 
 #### `newScreen`
 
-Só web e bidi. Abre uma aba em branco com os cookies e o armazenamento do
+Só web. Abre uma aba em branco com os cookies e o armazenamento do
 contexto. Ela não vira nem a aba ativa nem `screen`.
 
 ```ts
@@ -164,8 +164,8 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   sem login.
 - Na engine web, o novo contexto é um segundo contexto de navegador no próprio
   navegador do teste: nenhum segundo navegador é iniciado, e um provedor de
-  navegadores não reserva nenhum. No bidi é um segundo navegador, e no
-  Electron um segundo processo do app. Usa o app do alvo como configurado e
+  navegadores não reserva nenhum. No Electron, o novo contexto inicia um
+  segundo processo do app. Usa o app do alvo como configurado e
   não roda nenhum comando de app.
 - Tem `app`, `screen` e `agent` próprios, e os mesmos membros de tela que o
   contexto do teste. Não tem a fixture `browser` nem a `electron`: use `url` e
@@ -245,8 +245,8 @@ fechou.
 
 #### `screen.activate`
 
-Torna esta a [tela ativa](#which-screen-a-call-goes-to). O bidi e o Electron
-também a trazem para a frente. Um navegador headed no `@e2e-dev/web` continua
+Torna esta a [tela ativa](#which-screen-a-call-goes-to). O Electron
+também a traz para a frente. Um navegador headed no `@e2e-dev/web` continua
 mostrando a aba que mostrava, e o desktop deixa a janela onde está. É um passo
 registrado com o nome `screen.activate`.
 
@@ -257,22 +257,22 @@ o nome `screen.close`.
 
 #### `screen.url`
 
-Web, bidi e Electron. A URL atual da página.
+Web e Electron. A URL atual da página.
 
 #### `screen.goto`
 
-Web e bidi. Navega a aba, como
+Só web. Navega a aba, como
 [`browser.goto`](/reference/web#goto) navega a ativa, com as mesmas opções.
 
 #### `screen.locator`
 
-Web, bidi e Electron. Um localizador CSS nesta tela, para um elemento que
+Web e Electron. Um localizador CSS nesta tela, para um elemento que
 nenhum papel, rótulo, texto ou test id nomeia. Na web também aceita XPath e
 `{ within }`, como [`browser.locator`](/reference/web#locator) aceita.
 
 #### `screen.evaluate`
 
-Web, bidi e Electron. Roda código de teste confiável na página da tela, com
+Web e Electron. Roda código de teste confiável na página da tela, com
 JSON na entrada e na saída, pelas regras de
 [`browser.evaluate`](/reference/web#evaluate) na web e do
 [`evaluate` de uma janela](/reference/electron#windows-and-the-active-window)
@@ -339,7 +339,7 @@ await agent.act('Pay with the saved card');
 
 ## O que cada engine tem
 
-| Membro | Web, bidi | Electron | Desktop | Mobile |
+| Membro | Web | Electron | Desktop | Mobile |
 | --- | --- | --- | --- | --- |
 | `context.screens`, `context.waitForScreen` | sim | sim | sim | - |
 | `context.newScreen` | sim | - | - | - |
@@ -399,8 +399,8 @@ export interface ScreenMatcher {
 }
 ```
 
-O `@e2e-dev/web` exporta `WebContext` e `WebScreen`, o `@e2e-dev/bidi`
-`BidiContext` e `BidiScreen`, o `@e2e-dev/electron` `ElectronContext` e
+O `@e2e-dev/web` exporta `WebContext` e `WebScreen`,
+o `@e2e-dev/electron` `ElectronContext` e
 `ElectronScreen`, o `@e2e-dev/desktop` `DesktopContext`, e o `@e2e-dev/mobile`
 `MobileContext`, `MobileScreen` e `MobileKeyboard`.
 

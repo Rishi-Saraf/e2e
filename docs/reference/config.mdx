@@ -499,7 +499,7 @@ targets: [
 | Option | Type | Default |
 | --- | --- | --- |
 | [`name`](#name) | `string` | the platform |
-| [`engine`](#engine) | `EngineHandle` | required |
+| [`engine`](#engine) | `Engine` | required |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
@@ -528,7 +528,7 @@ name: 'chromium', // default: the platform
 #### `engine`
 
 The engine driving the surface: `web(...)`, `mobile(...)`, or any
-`defineEngine` handle.
+`Engine` (such as one built with `defineEngine`).
 
 ```ts
 engine: web({ browser: 'firefox' }),
@@ -591,8 +591,7 @@ target. A target with `app` needs an [engine](#engine).
   `app.url` and `app.permissions`. With both, it launches the `appPath`
   build, which `bundleId` must name: its bundle id on macOS, its executable
   name on Windows (with or without `.exe`, in any case).
-- `app.linkBase` is for `mobile()`, which checks it; `web()`, `bidi()`,
-  `electron()`, and `desktop()` refuse it.
+- `app.linkBase` is only available on `mobile()`. Other built-in engines reject it.
 - An unknown key in `app` or `app.command` fails with a did-you-mean.
 
 <Note>
@@ -651,7 +650,7 @@ app: {
   the base64 credential of the `Authorization` header it becomes is redacted
   too.
 - [`web()`](/reference/web#basicauth) sends it, and to the origins in
-  `credentialOrigins` too. `bidi()` refuses it.
+  `credentialOrigins` too.
 
 | Throws | When |
 | --- | --- |
@@ -1890,7 +1889,7 @@ secret, and `CI` switches the defaults below.
 
 | Setting | Order |
 | --- | --- |
-| Base URL | the target's `app.url`, required at config load for `web()` and `bidi()` (`INVALID_CONFIG` if missing); [`app.linkBase`](#linkbase) for `screen.navigate(path)` on a device without `app.url`; a pinned mobile, Electron, or desktop app launches without a URL before the first screen operation |
+| Base URL | the target's `app.url`, required at config load for `web()` (`INVALID_CONFIG` if missing); [`app.linkBase`](#linkbase) for `screen.navigate(path)` on a device without `app.url`; a pinned mobile, Electron, or desktop app launches without a URL before the first screen operation |
 | Built-in agent model | `agents.<name>.model`, then `MODEL_UNAVAILABLE` at `agent` acquisition |
 | Custom executor model | `agents.<name>.model`, or the model the executor brought; two different values is `INVALID_CONFIG` |
 | Model credential | the provider package's own variable or the key passed at construction, read by the provider on the first model call |
@@ -2089,7 +2088,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
 ```ts
 export interface Target<Services = Readonly<Record<string, unknown>>> {
   name?: string;
-  engine: EngineHandle;
+  engine: Engine;
   app?: TargetApp<Services>;
   trace?: RecordingMode;
   video?: RecordingMode;

@@ -4,11 +4,10 @@
  * afterwards, and nothing else.
  */
 
-import type { EngineHandle } from '../engine/index.ts';
-import { isEngineHandle } from '../engine/manifest.ts';
+import type { Engine } from '../engine/index.ts';
+import { engineProblem } from '../engine/results.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 import type { ResolvedRecording } from '../internal/recording-modes.ts';
-import type { TargetSession } from '../engine/surface.ts';
 import type { Target } from '../types.ts';
 import { checkTargetApp, digestTargetApp, resolveTargetApp, TARGET_KEYS, unknownTargetKey, type ResolvedApp, type TargetAppDeclaration } from './app.ts';
 import { isRecord } from '../internal/objects.ts';
@@ -22,7 +21,7 @@ export interface ResolvedTarget {
   readonly index: number;
   readonly platform: string;
   /** The engine that drives the target, as the config declared it. */
-  readonly engine: EngineHandle;
+  readonly engine: Engine;
   /** The app under test, on the run's port once it was assigned. */
   readonly app: ResolvedApp;
   /** The app as declared and checked: what `bindTargets` resolves again on the run's port, and what the digest reads. */
@@ -79,12 +78,16 @@ export function resolveTargets(
         `${where} needs an engine: name the one that drives it, such as web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)`,
       );
     }
-    if (!isEngineHandle(target.engine)) {
-      const got = typeof target.engine === 'string' ? `the string ${JSON.stringify(target.engine)}` : `a ${typeof target.engine}`;
+    if (typeof target.engine !== 'object' || target.engine === null) {
+      const got = typeof target.engine === 'string' ? `the string ${JSON.stringify(target.engine)}` : target.engine === null ? 'null' : `a ${typeof target.engine}`;
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${where} engine must be an engine handle, got ${got}; call the engine's factory: web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)`,
+        `${where} engine must be an engine, got ${got}; call the engine's factory: web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)`,
       );
+    }
+    const problem = engineProblem(target.engine);
+    if (problem !== undefined) {
+      throw new ConfigurationError('INVALID_CONFIG', `${where} ${problem}`);
     }
     const { platform } = target.engine;
     const name = targetName(target, platform);
@@ -125,17 +128,6 @@ export function resolveTargets(
  */
 export function bindTargets(targets: readonly ResolvedTarget[], projectRoot: string, ports: PortAssignments): readonly ResolvedTarget[] {
   return targets.map((target) => ({ ...target, app: resolveTargetApp(target.name, target.declaredApp, projectRoot, Object.hasOwn(ports, target.name) ? ports[target.name] : undefined) }));
-}
-
-/**
- * Whether the engine owns the initial open instead of the caller
- * opening a URL. Engines that can also navigate need an app identity
- * to distinguish a pinned app from a browser without a configured URL.
- */
-export function launchesPinnedApp(target: Pick<ResolvedTarget, 'app'>, session: Pick<TargetSession, 'app' | 'verbs'>): boolean {
-  const { app } = target;
-  if (!session.app.hasOpen) return false;
-  return !session.verbs.has('navigate') || (app.base === undefined && app.appIdentity !== undefined);
 }
 
 /**

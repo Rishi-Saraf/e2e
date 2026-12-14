@@ -65,9 +65,9 @@ export async function startWorker(
   options: WebOptions | WebEngine = {},
   start: Partial<EngineStartOptions<WebWorkerData>> = {},
 ): Promise<StartedWorker> {
-  const engine = 'start' in options ? options : web(options);
+  const engine = 'name' in options ? options : web(options);
   const notices: string[] = [];
-  const worker = await engine.start({
+  const worker = await engine.start!({
     app: appAt(undefined),
     projectRoot: process.cwd(),
     headed: false,

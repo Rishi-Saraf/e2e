@@ -125,9 +125,8 @@ describe('lifecycle', () => {
     const h = harness();
     await h.start();
     const handle = await h.open();
-    const extension = handle.extend!(stepFactory(), UNREAD_SCREEN);
-    const members = extension.screen!(UNREAD_SCREEN, { id: 'first', title: '', first: true, focused: true }, stepFactory()) as { navigate(url: string, options?: object): Promise<void> };
-    const navigate = (url: string, options?: object) => members.navigate(url, options);
+    const navigate = (url: string, options?: object) =>
+      handle.navigate!({ url, ...(options === undefined ? {} : { options }) }, { ...operation(), origin: 'test' });
     await navigate('myapp://orders/42');
     expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
     expect(h.fake.calls.find((call) => call.method === 'apps.open')?.args).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });

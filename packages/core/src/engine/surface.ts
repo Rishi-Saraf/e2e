@@ -177,7 +177,7 @@ interface ObservationMetadata {
 
 export interface SessionApp {
   /** Opens the app at one resolved URL, or one checked link into it (`EngineSessionHandle.navigate`). */
-  navigate(url: string, operation: EngineCall): Promise<void>;
+  navigate(url: string, operation: EngineCall, options?: unknown): Promise<void>;
   /** Navigates back once. */
   back(operation: EngineCall): Promise<void>;
   /** Sets the viewport size in CSS pixels. */

@@ -429,7 +429,7 @@ Available from `e2e` 0.27.0. These methods replace the old
 `screen` method names.
 
 These drive the whole screen, so a locator and a frame scope don't have
-them. Every `Screen` has `navigate` and `back`. Web, bidi, and mobile support
+them. Every `Screen` has `navigate` and `back`. Web and mobile support
 both. Electron supports `back` only. Desktop supports neither. Unsupported
 calls fail with `UNSUPPORTED_CAPABILITY`.
 
@@ -448,7 +448,7 @@ await screen.navigate('/settings/billing'); // a path relative to app.url
 await screen.navigate('https://example.com/login', { timeout: 60_000 }); // default: timeout
 ```
 
-On [web](/reference/web#navigate) and [bidi](/bidi#what-the-browser-covers) it
+On [web](/reference/web#navigate), it
 waits for `DOMContentLoaded`, as does the initial navigation in `app.open()`.
 Images may still be loading. Use a locator to wait for the control you need.
 The only option is `timeout`.

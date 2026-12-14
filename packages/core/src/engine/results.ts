@@ -6,8 +6,31 @@
 import type { engineSurfaceTypes } from '../internal/brands.ts';
 import { DEPRECATED_CONTEXT_ALIASES } from '../internal/context-aliases.ts';
 import { EngineError, KNOWN_LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS } from './contract.ts';
-import type { EngineExtension, EngineSessionHandle, EngineStepFactory, EngineStorageData } from './index.ts';
+import type { Engine, EngineExtension, EngineSessionHandle, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { ViewportIntersection } from './surface.ts';
+
+const ENGINE_FUNCTIONS = ['validate', 'doctor', 'prepare', 'start'] as const;
+
+/** Why an object is not an `Engine`, or undefined when it is one. */
+export function engineProblem(value: object): string | undefined {
+  const candidate = value as Record<string, unknown>;
+  const name = candidate['name'];
+  if (typeof name !== 'string' || name.trim() === '') return 'engine: name must be a non-empty string';
+  const prefix = `engine "${name}"`;
+  for (const key of ['version', 'platform'] as const) {
+    const field = candidate[key];
+    if (typeof field !== 'string' || field.trim() === '') return `${prefix}: ${key} must be a non-empty string`;
+  }
+  for (const key of ENGINE_FUNCTIONS) {
+    if (candidate[key] !== undefined && typeof candidate[key] !== 'function') return `${prefix}: ${key} must be a function`;
+  }
+  return undefined;
+}
+
+/** Structural check for an `Engine` at untyped config, `launch`, and MCP boundaries. */
+export function isEngine(value: unknown): value is Engine {
+  return typeof value === 'object' && value !== null && engineProblem(value) === undefined;
+}
 
 /**
  * What `storage.get` returned, held to `EngineStorageData` at the seam: bytes,

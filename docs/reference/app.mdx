@@ -34,7 +34,7 @@ See [Migrating from 0.26](#migration) for the removed methods.
 
 ### `open`
 
-Opens the app. On web and bidi the first call opens `app.url`. Calling it
+Opens the app. On web, the first call opens `app.url`. Calling it
 again activates the first tab and keeps its current URL. To go home, call
 `screen.navigate('/')`.
 
@@ -54,7 +54,7 @@ await app.open({ timeout: 60_000 }); // default: the config's timeout
 | `restart` | `boolean` | `false` |
 | `timeout` | `number` | the config's [`timeout`](/reference/config#timeout) |
 
-- `restart: true` starts fresh with the same data. Web and bidi replace
+- `restart: true` starts fresh with the same data. On web, it replaces
   every tab with one at `app.url` in the same browser context. Other
   engines quit and relaunch the app.
 - Engines take options of their own beside these: mobile
@@ -85,7 +85,7 @@ await app.open(); // a fresh start, storage kept
 
 | Engine | `close()` |
 | --- | --- |
-| `web()`, `bidi()` | Closes every tab. Cookies, storage, routes, dialog handlers, and init scripts stay. `screen.navigate()` reopens the same `screen`. |
+| `web()` | Closes every tab. Cookies, storage, routes, dialog handlers, and init scripts stay. `screen.navigate()` reopens the same `screen`. |
 | `mobile()` | Terminates the pinned app, even if another app is in front. Its data stays. |
 | `electron()` | Quits the app. Its `userDataDir` stays. |
 | `desktop()` | Quits the app. |
@@ -108,7 +108,7 @@ What the target's engine adds to `app`:
 
 | Engine | Members | Reference |
 | --- | --- | --- |
-| `web()`, `bidi()` | `baseUrl` | [web](/reference/web#app) |
+| `web()` | `baseUrl` | [web](/reference/web#app) |
 | `mobile()` | `install`, `uninstall`, `isInstalled` | [mobile](/reference/mobile#app) |
 | `electron()` | `userDataDir`, `evaluate`, `menu` | [Electron](/reference/electron#app) |
 
@@ -153,14 +153,14 @@ or `context.newScreen()`, or pick one from `context.screens()`.
 
 | Removed from `App` | Replacement |
 | --- | --- |
-| `app.open(path)` (active tab in a browser) | [`screen.navigate(path)`](/reference/screen#screen-navigate) on web, BiDi, and mobile. |
+| `app.open(path)` (active tab in a browser) | [`screen.navigate(path)`](/reference/screen#screen-navigate) on web and mobile. |
 | `app.restart()` | `app.open({ restart: true })` |
 | `app.clearState()` | [`context.storage.clear()`](/reference/context#storage), then `app.open()` |
-| `app.back()` (active tab in a browser) | [`screen.back()`](/reference/screen#screen-back) on web, BiDi, Electron, and mobile. |
+| `app.back()` (active tab in a browser) | [`screen.back()`](/reference/screen#screen-back) on web, Electron, and mobile. |
 | `app.screenshot()` | [`screen.screenshot()`](/reference/screen#screen-screenshot) |
 | `app.startRecording()` | [`screen.startRecording()`](/reference/screen#screen-startrecording) |
 | `app.stopRecording()` | [`screen.stopRecording()`](/reference/screen#screen-stoprecording) |
-| `app.baseUrl` | Only on `WebApp` and `BidiApp`. Import `test` from `@e2e-dev/web` or `@e2e-dev/bidi`, or use `createTest(config)`. |
+| `app.baseUrl` | Only on `WebApp`. Import `test` from `@e2e-dev/web` or use `createTest(config)`. |
 
 ## Types
 
@@ -176,6 +176,6 @@ export interface App<OpenOptions extends AppOpenOptions = AppOpenOptions> {
 }
 ```
 
-The engine packages export `WebApp`, `BidiApp`, `MobileApp`, `ElectronApp`, and
+The engine packages export `WebApp`, `MobileApp`, `ElectronApp`, and
 `DesktopApp`. Mobile and Electron also export `MobileAppOpenOptions` and
 `ElectronAppOpenOptions`.

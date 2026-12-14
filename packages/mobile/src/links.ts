@@ -200,9 +200,4 @@ export function screenLink(input: string, linkBase: string | undefined): URL {
   return linkTarget(joinLink(linkBase, trimmed));
 }
 
-/** Resolve first: joining a path to a bare scheme can turn its first segment into userinfo. */
-export function screenLinkLabel(input: string, linkBase?: string): string {
-  if (typeof input !== 'string') return typeof input;
-  const trimmed = input.trim();
-  return linkLabel(linkBase === undefined ? trimmed : joinLink(linkBase, trimmed));
-}
+

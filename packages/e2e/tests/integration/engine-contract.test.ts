@@ -497,8 +497,8 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
     'names APP_UNREACHABLE, with the URL, when the network refused the navigation',
     async () => {
       const refused = createFakeEngine({
-        onNavigate(url) {
-          throw engineFailure('ENGINE_FAILURE', `navigation failed: page.goto: net::ERR_CONNECTION_REFUSED at ${url}`);
+        onNavigate() {
+          throw engineFailure('APP_UNREACHABLE', 'ERR_CONNECTION_REFUSED');
         },
       });
       const { outcome, project } = await runProject(
@@ -536,7 +536,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
     const url = `http://127.0.0.1:${port}`;
     const refused = createFakeEngine({
       onNavigate() {
-        throw engineFailure('ENGINE_FAILURE', 'navigation failed: net::ERR_CONNECTION_REFUSED');
+        throw engineFailure('APP_UNREACHABLE', 'NS_ERROR_CONNECTION_REFUSED');
       },
     });
     const { outcome, project } = await runProject({ 'tests/refused.e2e.ts': PASSING_TEST }, {

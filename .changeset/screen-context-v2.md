@@ -11,13 +11,13 @@ The `app` fixture and `context.app` now share one `App` type. Passing a string t
 
 | Removed from `App` | Use instead |
 | --- | --- |
-| `app.open(path)` | `screen.navigate(path)` on web, BiDi, or mobile |
+| `app.open(path)` | `screen.navigate(path)` on web or mobile |
 | `app.restart()` | `app.open({ restart: true })` |
 | `app.clearState()` | `await context.storage.clear()`, then `await app.open()` |
-| `app.back()` | `screen.back()` on web, BiDi, Electron, or mobile |
+| `app.back()` | `screen.back()` on web, Electron, or mobile |
 | `app.screenshot()` | `screen.screenshot()` |
 | `app.startRecording()`, `app.stopRecording()` | `screen.startRecording()`, `screen.stopRecording()` |
-| `app.baseUrl` | `app.baseUrl` on `WebApp` or `BidiApp` only |
+| `app.baseUrl` | `app.baseUrl` on `WebApp` only |
 
 Reports use the new method names. Electron and desktop reject `screen.navigate()` with `UNSUPPORTED_CAPABILITY`. Desktop also rejects `screen.back()`.
 

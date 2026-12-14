@@ -321,7 +321,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 - Without `session`, the new context starts signed out on browser and Electron targets.
 - The report lists its steps and video under `name`, and it closes with the
   test.
-- It works on web, bidi, Electron, and mobile targets. Electron and mobile
+- It works on web, Electron, and mobile targets. Electron and mobile
   save no sessions, so `session` does not apply there: Electron's second
   process starts on empty data, and mobile takes another free device from
   the target's pool with whatever app data that device holds. Desktop

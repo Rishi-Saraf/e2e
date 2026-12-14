@@ -10,7 +10,7 @@
 
 **Breaking:** Move engine members flat onto `context`, move `locator()`/`frameLocator()` onto `screen`, move `basicAuth` to `app.basicAuth`, and ship engine contract 2.
 
-Engine methods now live directly on `context` (`context.cookies()`, `context.setLocale()`, `context.waitForDownload()`), with `context.platform` narrowing types across multi-engine configs and `context.metadata` exposing runtime details. Only web and mobile keep deprecated aliases (`browser` and `device`). Electron, desktop, and BiDi have none.
+Engine methods now live directly on `context` (`context.cookies()`, `context.setLocale()`, `context.waitForDownload()`), with `context.platform` narrowing types across multi-engine configs and `context.metadata` exposing runtime details. Only web and mobile keep deprecated aliases (`browser` and `device`).
 
 #### Migration for tests and configs
 

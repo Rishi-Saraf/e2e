@@ -1,18 +1,7 @@
 {
   "name": "@e2e-dev/bidi",
   "version": "0.0.0",
-  "description": "Experimental WebDriver BiDi browser engine for e2e agentic end-to-end testing: Chromium and Firefox, with no automation library",
-  "keywords": [
-    "e2e",
-    "end-to-end",
-    "testing",
-    "ai-testing",
-    "web-testing",
-    "browser-testing",
-    "webdriver-bidi",
-    "chromium",
-    "firefox"
-  ],
+  "description": "Internal browser automation for e2e. Use @e2e-dev/web for browser tests.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,7 +11,7 @@
   "bugs": {
     "url": "https://github.com/e2e-inc/e2e/issues"
   },
-  "homepage": "https://e2e.com/docs/bidi",
+  "homepage": "https://e2e.com/docs/web",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
     "access": "public",

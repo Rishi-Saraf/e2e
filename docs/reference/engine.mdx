@@ -24,10 +24,10 @@ This sketch assumes a `connect` adapter for the platform, whose sessions
 have a `dispose` method:
 
 ```ts title="src/index.ts"
-import { defineEngine, resolveExpression, type EngineHandle } from 'e2e/engine';
+import { defineEngine, resolveExpression, type Engine } from 'e2e/engine';
 import { connect } from './client.ts';
 
-export interface KioskEngine extends EngineHandle<undefined, 'kiosk'> {}
+export interface KioskEngine extends Engine<undefined, 'kiosk'> {}
 
 export function kiosk(options: { host: string }): KioskEngine {
   return defineEngine({
@@ -78,28 +78,22 @@ export default {
 
 ### defineEngine
 
-Validates an engine, freezes it, and returns a branded handle. What a target
-can do is not known yet: the runner reads it off each
+Returns an engine unchanged with its inferred `WorkerData`, `Platform`, and
+`Extension` types, checking at compile time that [`prepare`](#prepare)'s
+worker data survives JSON. What a target can do is read off each
 [session handle](#enginesessionhandle) as it opens.
 
 ```ts
-import { defineEngine, type EngineHandle } from 'e2e/engine';
+import { defineEngine, type Engine } from 'e2e/engine';
 
 export function defineEngine<
   WorkerData = undefined,
   Platform extends string = string,
   Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>,
->(engine: Engine<WorkerData, Platform, Extension>): EngineHandle<WorkerData, Platform, Extension>;
-
-export interface EngineHandle<
-  WorkerData = unknown,
-  Platform extends string = string,
-  Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>,
-> extends Engine<WorkerData, Platform, Extension> {}
+>(engine: Engine<WorkerData, Platform, Extension>): Engine<WorkerData, Platform, Extension>;
 ```
 
-Every function on the engine is bound to the object it came from, so a class
-instance is as valid a body as an object literal.
+Both object literals and class instances work directly.
 
 | Parameter | Types |
 | --- | --- |
@@ -112,24 +106,11 @@ your own types, as the web engine does:
 `defineEngine<WebWorkerData, 'web', WebExtension>(...)`.
 
 Return your own interface from the factory, as `KioskEngine` does above. A
-config that infers its type then names your package. A bare `EngineHandle` can
+config that infers its type then names your package. A bare `Engine` can
 fail with TS2883 in a pnpm project that sets `declaration: true`. To keep the
 literal platform on your interface, give it a `Platform` parameter with a
 default of `string`, like `MobileEngine`, and put the literal in the factory's
 return type.
-
-`defineEngine` throws `INVALID_CONFIG` when the engine breaks one of these
-rules:
-
-| Member | Rejected when |
-| --- | --- |
-| the engine | It is not an object. |
-| `name` | Missing or empty. |
-| `version` | Missing or empty. |
-| `platform` | Missing or empty. |
-| `validate`, `doctor`, `prepare`, `start` | Not a function. |
-| an operation, such as `observe` or `extend` | Declared on an object literal. Operations are members of the handle `worker.open()` returns. |
-| any other top-level key | On an object literal, `app` included: declare the app on the target and check it in `validate`. A tool belongs on the agent or in `extend().agentTools`. A class instance's own fields are not checked. |
 
 ### Engine
 
@@ -153,7 +134,7 @@ const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }
 | [`start`](#start) | method |
 
 ```ts
-export interface Engine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> {
+export interface Engine<WorkerData = unknown, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> {
   readonly name: string;
   readonly version: string;
   readonly platform: Platform;
@@ -1388,12 +1369,13 @@ async closeApp(call) {
 ```ts
 export interface EngineNavigateOptions {
   readonly url: string;
+  readonly options?: unknown;
 }
 ```
 
 | Hook | Description |
 | --- | --- |
-| `navigate` | Opens `url` as the test or the agent wrote it: a path, an absolute URL, or a link into the app under test. The engine resolves it and enforces its own scheme policy: a browser engine with [`resolveNavigationUrl`](#resolvenavigationurl), a device engine against its link base. Throw `APP_URL_REQUIRED` for a path with nothing to resolve against and `POLICY_DENIED` for a refused scheme. Leave it out on a surface without addressable locations. |
+| `navigate` | Opens `url` as the test or the agent wrote it: a path, an absolute URL, or a link into the app under test. Core strips `timeout` from `screen.navigate(url, options)` and forwards any remaining engine-specific keys in `options`; validate them there (reject unknown options when the engine takes none). The engine resolves `url` and enforces its own scheme policy: a browser engine with [`resolveNavigationUrl`](#resolvenavigationurl), a device engine against its link base. Throw `APP_URL_REQUIRED` for a path with nothing to resolve against, `POLICY_DENIED` for a refused scheme, and `EngineError('APP_UNREACHABLE', reason, { retryable: false })` when nothing answers at the target so core attaches its recovery hint. Leave it out on a surface without addressable locations. |
 | `back` | Navigates back once in the surface's history. |
 | `resize` | Sets the viewport to `size` in CSS pixels, for this screen and every one opened after it. |
 | `openApp` | Launches the app or brings it to the foreground. With `{ restart: true }`, relaunch it with the same storage. A browser replaces its tabs and opens the configured URL. Available from `e2e` 0.27.0. |
@@ -1484,6 +1466,7 @@ each code to the error a test sees.
 | `CANCELLED` | infrastructure `CANCELLED` | no |
 | `UNSUPPORTED_CAPABILITY` | configuration `UNSUPPORTED_CAPABILITY` | no |
 | `INVALID_STATE` | `APP_NOT_OPEN` | no |
+| `APP_UNREACHABLE` | infrastructure `APP_UNREACHABLE` (core attaches the `app.url` / `app.command` hint) | no |
 | `ENGINE_FAILURE`, any non-`EngineError` | infrastructure `ENGINE_FAILURE` | no |
 
 #### `EngineError`
@@ -1509,6 +1492,7 @@ export type EngineErrorCode =
   | 'CANCELLED'
   | 'UNSUPPORTED_CAPABILITY'
   | 'INVALID_STATE'
+  | 'APP_UNREACHABLE'
   | 'ENGINE_FAILURE';
 ```
 

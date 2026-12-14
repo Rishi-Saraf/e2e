@@ -30,11 +30,12 @@ retry queries or reject multiple matches.
 
 ## The shape of an engine
 
-Return an engine from `defineEngine`. It validates the engine when the config
-loads. The engine itself holds only static facts and the lifecycle; every
-operation is a member of the handle `worker.open()` returns, and what that
-handle declares is what the target can do while it is open. Contract v2 is
-available from `e2e` 0.27.0.
+Return an engine from `defineEngine`. It preserves the engine's inferred types
+and checks at compile time that `prepare()`'s worker data survives JSON. The
+engine itself holds only static facts and the lifecycle; every operation is a
+member of the handle `worker.open()` returns, and what that handle declares is
+what the target can do while it is open. Contract v2 is available from `e2e`
+0.27.0.
 
 <Note>
 Import types and helpers from `@e2e-dev/core/engine` only; there is no internal

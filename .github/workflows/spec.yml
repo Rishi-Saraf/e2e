@@ -287,10 +287,9 @@ jobs:
         run: pnpm run build
         env:
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      # Each leg runs one or two of the root `test:*` scripts, which
-      # `pnpm test` runs one after another, so the legs and `pnpm test` name
-      # the same packages. `runner n/4` is a shard of e2e's suite: its integration
-      # tests are six of the seven minutes, three files at a time
+      # Each leg runs one or two of the root `test:*` scripts, so the legs
+      # and `pnpm test` name the same packages. `runner n/4` is a shard of
+      # e2e's suite: its integration tests are six of the seven minutes, three files at a time
       # (vitest.config.ts), so more machines is what shortens them. `runner
       # unit` is e2e's unit tests alone, for a pull request that reaches
       # nothing its integration tests read; the shards run them too, so a plan

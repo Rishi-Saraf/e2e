@@ -11,7 +11,7 @@ import type { Unique } from './params.ts';
 import type { RecordedAction } from './cache/trace.ts';
 import type { PROJECT_TOOL_EVENT_PREFIX } from './agent/action-names.ts';
 import type { StepCacheInfo } from './run/steps.ts';
-import type { EngineBasicAuth, EngineHandle } from './engine/index.ts';
+import type { Engine, EngineBasicAuth } from './engine/index.ts';
 import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
 import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
@@ -1232,8 +1232,8 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   readonly [targetAnnotation]?: never;
   /** Label in reports and for `--target`; defaults to the engine's platform. */
   name?: string;
-  /** The engine driving the surface: `web(...)`, `mobile(...)`, or any `defineEngine` handle. Its `platform` is the target's. */
-  engine: EngineHandle;
+  /** The engine driving the surface: `web(...)`, `mobile(...)`, or any `Engine`. Its `platform` is the target's. */
+  engine: Engine;
   /** The app under test: what it is, where it is served, and the command that starts it. */
   app?: TargetApp<Services>;
   /**

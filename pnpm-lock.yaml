@@ -173,6 +173,25 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  apps/argent-testbed:
+    dependencies:
+      '@e2e-dev/argent':
+        specifier: workspace:*
+        version: link:../../packages/argent
+      '@e2e-dev/mobile':
+        specifier: workspace:*
+        version: link:../../packages/mobile
+      e2e:
+        specifier: workspace:*
+        version: link:../../packages/e2e
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   apps/bidi-testbed:
     dependencies:
       '@e2e-dev/bidi':
@@ -436,6 +455,9 @@ importers:
       '@ai-sdk/typesafe-ai':
         specifier: 3.0.50
         version: 3.0.50(zod@4.6.7)
+      '@e2e-dev/argent':
+        specifier: workspace:*
+        version: link:../packages/argent
       '@e2e-dev/browser-run':
         specifier: workspace:*
         version: link:../packages/browser-run
@@ -524,6 +546,31 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.5.0
         version: 2.5.0
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      e2e:
+        specifier: workspace:*
+        version: link:../e2e
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+
+  packages/argent:
+    dependencies:
+      agent-device:
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.1.4(zod@4.6.7))
+      argent-cloud:
+        specifier: 1.5.2
+        version: 1.5.2
+    devDependencies:
+      '@e2e-dev/mobile':
+        specifier: workspace:*
+        version: link:../mobile
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -3900,6 +3947,23 @@ packages:
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
 
+  '@swmansion/argent-cloud-darwin-arm64@1.5.2':
+    resolution: {integrity: sha512-ZBV9cq2fdzRQgpzfL2t9wA6oCNEvTVcM80KSZGafdRPf8S+HdksaSeocy5c49chZ16gMWLTM0KWludfXlCYdKg==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@swmansion/argent-cloud-linux-arm64@1.5.2':
+    resolution: {integrity: sha512-9R+6yngOi+wOqAb4EQFcESDOdEYa3QElC9dU05t/ttxDab8ULFthXDkMdkRlwZTVApm7QD0Bb+/b9RTejbTXrQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swmansion/argent-cloud-linux-x64@1.5.2':
+    resolution: {integrity: sha512-kAi1xxPw8ry0kjRKHWqZcGtVbJu54+WPpl/VXfm/THuyrksn006CT9JSgzdQYs5Hv+lEWj8adNMkAwdMWeTjkA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
 
@@ -4379,6 +4443,11 @@ packages:
 
   arg@5.0.2:
     resolution: {integrity: sha512-PYjyFOLKQ9y57JvQ6QLo8dAgNqswh8M1RMJYdQduT6xbWSgK36P/Z/v+p888pM69jMMfS8Xd8F6I1kQ/I9HUGg==}
+
+  argent-cloud@1.5.2:
+    resolution: {integrity: sha512-18cr4WDRPE8AEq3CKEXBXuPSySrY9aViOzD5mMS8uiJs9c/EZ5THxqxuFyJnyjK0HjXJsd7cb9bg7c9MjuDAiA==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   argparse@2.0.1:
     resolution: {integrity: sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==}
@@ -9433,6 +9502,15 @@ snapshots:
 
   '@swc/helpers@0.5.24': {}
 
+  '@swmansion/argent-cloud-darwin-arm64@1.5.2':
+    optional: true
+
+  '@swmansion/argent-cloud-linux-arm64@1.5.2':
+    optional: true
+
+  '@swmansion/argent-cloud-linux-x64@1.5.2':
+    optional: true
+
   '@tailwindcss/node@4.3.5':
     dependencies:
       '@jridgewell/remapping': 2.3.5
@@ -9800,6 +9878,12 @@ snapshots:
   ansi-styles@5.2.0: {}
 
   arg@5.0.2: {}
+
+  argent-cloud@1.5.2:
+    optionalDependencies:
+      '@swmansion/argent-cloud-darwin-arm64': 1.5.2
+      '@swmansion/argent-cloud-linux-arm64': 1.5.2
+      '@swmansion/argent-cloud-linux-x64': 1.5.2
 
   argparse@2.0.1: {}
 

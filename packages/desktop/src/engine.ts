@@ -12,7 +12,7 @@ import {
   EngineError,
   revocableHandle,
   rejectUnknownOptions,
-  type EngineHandle,
+  type Engine,
   type EngineSessionHandle,
   type LocatorActionKind,
   type PointerActionKind,
@@ -49,7 +49,7 @@ export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface DesktopEngine<Platform extends string = string> extends EngineHandle<DesktopWorkerData, Platform, DesktopExtension> {}
+export interface DesktopEngine<Platform extends string = string> extends Engine<DesktopWorkerData, Platform, DesktopExtension> {}
 
 /**
  * Creates one desktop engine: it drives the target's app on this machine,

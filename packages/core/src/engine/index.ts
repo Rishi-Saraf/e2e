@@ -19,12 +19,10 @@
  * of the handle `open` returns and takes its `EngineCall` last; what the
  * handle declares is what the target can do while it is open.
  *
- * `defineEngine` checks the static engine synchronously at config load, and
- * core checks each handle the same way as it opens: a malformed one fails
- * loudly instead of silently demoting itself to a lower tier.
+ * Core checks each handle as it opens: a malformed one fails loudly instead
+ * of silently demoting itself to a lower tier.
  */
 
-import { engineBrand } from '../internal/brands.ts';
 import type { engineExtension, engineSurfaceTypes } from '../internal/brands.ts';
 // Semantics the spec requires every engine to reproduce exactly, exported so
 // an engine never carries its own copy: the runner error taxonomy,
@@ -42,7 +40,7 @@ export { Deadline, pollCondition, sleep, withTimeout, withinCleanupBudget, type 
 export { navigationLabel, resolveNavigationUrl, sameSite, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
 export { assertScreenLocator, customLocator, expectable, scopeScreen, type CustomLocatorOptions } from './extend.ts';
 import type { NormalizedBaseUrl } from '../internal/urls.ts';
-import type { AgentTool, App, Keyboard, Screen, ScreenScope, Secret } from '../types.ts';
+import type { AgentTool, App, JsonPrimitive, JsonValue, Keyboard, Screen, ScreenScope, Secret } from '../types.ts';
 import type { DeprecatedContextAlias } from '../types/fixtures.ts';
 import type {
   EngineCall,
@@ -110,8 +108,12 @@ export { guardKeyboard, keyLabel } from '../internal/keys.ts';
  * The body of one target: static facts, run setup, and an optional `start`. What a
  * target can do is graded from the handle `worker.open()` returns, so one
  * engine may open handles that differ (a second device without a camera).
+ * `Extension` is what its handles' `extend` returns, so `launch` from
+ * `@e2e-dev/core` and `test.extend` type `context` without a hand-written
+ * argument; it is a type only, and no engine carries a value under
+ * `engineExtension`.
  */
-export interface Engine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> {
+export interface Engine<WorkerData = unknown, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> {
   // ---- static: read at config load ----
 
   /** Engine name, for diagnostics. */
@@ -171,6 +173,7 @@ export interface Engine<WorkerData = undefined, Platform extends string = string
    * no UI.
    */
   start?(options: EngineStartOptions<WorkerData>): Promise<EngineWorker<Extension>>;
+  readonly [engineExtension]?: Extension;
 }
 
 /**
@@ -593,6 +596,8 @@ export type EngineEvent =
 
 export interface EngineNavigateOptions {
   readonly url: string;
+  /** Engine-specific options passed to `screen.navigate(url, options)` after core strips `timeout`. */
+  readonly options?: unknown;
 }
 
 /** What `perform` honors. */
@@ -966,18 +971,43 @@ export interface EngineStepOptions<Args extends unknown[]> {
 }
 
 /**
- * A validated engine: branded and frozen. `Extension` is what its handles'
- * `extend` returns, so `launch` from `@e2e-dev/core` and `test.extend` type
- * `context` without a hand-written argument; it is a type only, and no
- * engine carries a value under `engineExtension`.
+ * `T` when every value in it survives JSON, else a type `T` fails against:
+ * functions, symbols, bigints, and class instances such as `URL`, `Date`, or
+ * `Map` become `never`. `defineEngine` bounds `WorkerData` by it, since a
+ * `prepare` entry crosses to a worker process as JSON.
  */
-export interface EngineHandle<WorkerData = unknown, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> extends Engine<WorkerData, Platform, Extension> {
-  /** The engine's `start`, or one whose worker opens handles that declare nothing when the engine left it out. */
-  start(options: EngineStartOptions<WorkerData>): Promise<EngineWorker<Extension>>;
-  readonly [engineBrand]: true;
-  readonly [engineExtension]?: Extension;
+type JsonShaped<T> = T extends JsonPrimitive | undefined
+  ? T
+  : T extends (...args: never[]) => unknown
+    ? never
+    : T extends readonly unknown[]
+      ? { readonly [K in keyof T]: JsonShaped<T[K]> }
+      : T extends object
+        ? { [K in keyof T]: JsonShaped<T[K]> }
+        : never;
+
+/**
+ * Nothing when `WorkerData` is JSON or `unknown`, else a member no engine has,
+ * so the call fails to compile with the reason as the missing key.
+ */
+type JsonWorkerCheck<WorkerData> = unknown extends WorkerData
+  ? unknown
+  : [WorkerData] extends [JsonValue | undefined]
+    ? unknown
+    : [WorkerData] extends [JsonShaped<WorkerData>]
+      ? unknown
+      : { readonly 'WorkerData must be JSON: each prepare() entry crosses to a worker process': never };
+
+/**
+ * Returns `engine` unchanged with its inferred `WorkerData`, `Platform`, and
+ * `Extension` types, checking at compile time that `prepare()`'s worker data
+ * survives JSON.
+ */
+export function defineEngine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>>(
+  engine: Engine<WorkerData, Platform, Extension> & JsonWorkerCheck<NoInfer<WorkerData>>,
+): Engine<WorkerData, Platform, Extension> {
+  return engine;
 }
 
 export { OperationQueue } from '../internal/operation-queue.ts';
-export { defineEngine } from './manifest.ts';
 export { revocableHandle, type RevocableHandle } from './revocable.ts';

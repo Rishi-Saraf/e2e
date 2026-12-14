@@ -10,12 +10,12 @@
 
 import type {
   AnyEngineExtension,
+  Engine,
   EngineAppDeclaration,
   EngineCall,
   EngineDisposeOptions,
   EngineEvent,
   EngineExtension,
-  EngineHandle,
   EngineObserveOptions,
   EngineOpenOptions,
   EngineScreen,
@@ -36,7 +36,7 @@ import type {
   ViewportPoint,
 } from '@e2e-dev/core/lib/engine/index';
 import type { Locator, Screen } from '@e2e-dev/core/lib/types';
-import { ConfigurationError, customLocator, defineEngine, engineFailure, expectable, LOCATOR_ACTION_KINDS, resolveNavigationUrl, scopeScreen } from './engine-runtime.ts';
+import { ConfigurationError, customLocator, defineEngine, engineFailure, expectable, LOCATOR_ACTION_KINDS, resolveNavigationUrl, scopeScreen, TestError } from './engine-runtime.ts';
 import { createFakeScreens, type FakeScreens } from './fake-screens.ts';
 import { createScene, type Scene, type ScriptedNode, type Stage } from './scripted-scene.ts';
 
@@ -71,7 +71,7 @@ export function startWith(members: Omit<EngineSessionHandle, 'dispose'> | (() =>
  * scope every engine has: the engine a target needs in a test that never
  * opens an attempt on it, such as one of config resolution or test selection.
  */
-export function stubEngine<Platform extends string>(platform: Platform, name = 'stub'): EngineHandle<undefined, Platform> {
+export function stubEngine<Platform extends string>(platform: Platform, name = 'stub'): Engine<undefined, Platform> {
   return defineEngine<undefined, Platform>({ name, version: '1.0.0', platform, start: idleStart });
 }
 
@@ -251,7 +251,7 @@ export interface FakeScreenMembers {
 export type FakeExtension = EngineExtension<{}, {}, {}, FakeScreenMembers, EngineWindowing>;
 
 export interface FakeEngineHandle {
-  readonly engine: EngineHandle<FakeWorkerData, string, FakeExtension>;
+  readonly engine: Engine<FakeWorkerData, string, FakeExtension>;
   /** Ordered event names: `prepare`, `start`, `open:0`, `flush:0`, `close:0`, `dispose`, `prepare.dispose`. */
   readonly events: string[];
   /** What each `start` received, in order. */
@@ -472,7 +472,10 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
               const base = starts.at(-1)?.app.base;
               await this.navigate!({ url: base?.href ?? '' }, call);
             },
-            async navigate({ url }: { readonly url: string }, call: EngineCall) {
+            async navigate({ url, options }: { readonly url: string; readonly options?: unknown }, call: EngineCall) {
+              if (options !== undefined && Object.keys(options as Record<string, unknown>).length > 0) {
+                throw new TestError('INVALID_ARGUMENT', `screen.navigate() has unknown option "${Object.keys(options as Record<string, unknown>)[0]}"`);
+              }
               const resolved = resolveNavigationUrl(url, starts.at(-1)?.app.base).url;
               record(`navigate(${resolved})`, handle, call);
               // With every screen closed, opening the app opens one, which is the first from then on.

@@ -91,10 +91,10 @@ const SOURCE_READS: Readonly<Record<string, readonly string[]>> = {
 /**
  * Workspace packages only e2e's unit tests read by path, so a change to one
  * runs the `runner unit` leg: package-imports.test.ts reads github's, acp's,
- * and limrun's sources (and mobile's, which SOURCE_READS already names), and
+ * limrun's, and argent's sources (and mobile's, which SOURCE_READS already names), and
  * init-gateways.test.ts acp's.
  */
-const RUNNER_UNIT_READS: readonly string[] = ['@e2e-dev/github', '@e2e-dev/acp', '@e2e-dev/limrun'];
+const RUNNER_UNIT_READS: readonly string[] = ['@e2e-dev/github', '@e2e-dev/acp', '@e2e-dev/limrun', '@e2e-dev/argent'];
 
 interface Rule {
   readonly paths: readonly string[];

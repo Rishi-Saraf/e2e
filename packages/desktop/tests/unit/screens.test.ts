@@ -421,7 +421,7 @@ describe('DesktopSurface: screens', () => {
 
   it('declares screens with no open, since only the app opens a window', async () => {
     const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => fakeDriver());
-    const worker = await engine.start({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
+    const worker = await engine.start!({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
     try {
       const { screens } = await worker.open({ signal });
       expect(screens).toBeDefined();

@@ -44,7 +44,7 @@ with what that engine adds.
 | [the engine's members](#engine-members) | the engine's |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
-| [`newScreen`](#newscreen) | `Promise<WebScreen>`, on bidi `Promise<BidiScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>` |
 | [`create`](#create) | `Promise<this>` |
 | [`close`](#close) | `Promise<void>` |
 
@@ -76,9 +76,8 @@ await context.storage.clear();
 await app.open();
 ```
 
-- `get` and `set` need an engine that saves sessions: web and bidi, but not
-  a [persistent web context](/reference/web#recovering-a-cdp-transport).
-  Elsewhere they fail with `UNSUPPORTED_CAPABILITY`.
+- `get` and `set` work only on web. In a [persistent web context](/reference/web#recovering-a-cdp-transport)
+  or on another platform, they fail with `UNSUPPORTED_CAPABILITY`.
 - `get`, `set`, and `clear` are bounded by
   [`timeout`](/reference/config#timeout).
 
@@ -106,13 +105,12 @@ browser and `context.setLocale()` on a device.
 
 | Engine | Members | Reference |
 | --- | --- | --- |
-| `web()`, `bidi()` | routes, cookies, dialogs, downloads | [The browser](/reference/web#the-browser) |
+| `web()` | routes, cookies, dialogs, downloads | [The browser](/reference/web#the-browser) |
 | `mobile()` | device settings, hardware keys | [Device](/reference/mobile#device) |
 | `desktop()` | none | [Desktop](/reference/desktop#context-members) |
 | `electron()` | dialogs, downloads | [Electron](/reference/electron#context-members) |
 
 ```ts
-// web() only: bidi() has no waitForDownload.
 test('exports a report', async ({ screen, context }) => {
   await screen.navigate('/reports');
   const file = await context.waitForDownload(() => screen.getByRole('button', 'Export').tap());
@@ -127,7 +125,7 @@ engine's members.
 
 Web and mobile keep the deprecated `browser` and `device` fixtures.
 The runner warns on first use per target.
-Electron, desktop, and BiDi use `app`, `context`, and `screen` directly.
+Electron and desktop use `app`, `context`, and `screen` directly.
 
 #### `platform`
 
@@ -149,7 +147,7 @@ version, is there once it is known.
 
 | Engine | `metadata` |
 | --- | --- |
-| `web()`, `bidi()` | `{ browser, version }`: `'chromium'`, `'firefox'`, or `'webkit'`, and the version the running browser reports |
+| `web()` | `{ browser, version }`: `'chromium'`, `'firefox'`, or `'webkit'`, and the version the running browser reports |
 | `mobile()` | `{ deviceId, deviceName, session }`: a simulator UDID or Android serial, the device's name, and its agent-device session |
 | `desktop()` | `{ driverVersion }`: the driver's version |
 | `electron()` | `{ version, chromium }`: the Electron and Chromium versions, `undefined` until known |
@@ -248,7 +246,7 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 
 #### `newScreen`
 
-Web and bidi only. Opens a tab with the context's cookies and storage, blank
+Web only. Opens a tab with the context's cookies and storage, blank
 or at `url`. It opens in the background. Call `app.open()` or
 `screen.navigate()` first, or the call fails with `APP_NOT_OPEN`.
 
@@ -296,10 +294,9 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   `'worker'` scope leases none. One in `'attempt'` scope leases a fresh
   browser for it, and one that runs the app beside each browser, such as
   [smol](/integrations/smol) with `app`, gives it a copy of the app of its
-  own. On bidi it is a second user context in the test's browser,
-  on Electron a second app process, and on mobile another free device of
-  the target's pool. It uses the target's app as configured and starts no
-  app command.
+  own. Electron starts a second app process. Mobile uses another free
+  device from the target's pool. The new context uses the configured app
+  without starting another app command.
 - It has its own `app`, `screen`, `agent`, `storage`, and engine members,
   and the same screen members as the test's context. Its app is not open:
   call `app.open()` or `screen.navigate()` on it first.
@@ -384,8 +381,8 @@ once it has closed.
 
 #### `screen.activate`
 
-Makes this the [active screen](#which-screen-a-call-goes-to). Bidi and
-Electron also bring it to the front. A headed browser on `@e2e-dev/web`
+Makes this the [active screen](#which-screen-a-call-goes-to). Electron
+also brings the window to the front. A headed browser on `@e2e-dev/web`
 keeps showing the tab it showed, and the desktop leaves the window where it
 is. A recorded step named `screen.activate`.
 
@@ -396,11 +393,11 @@ recorded step named `screen.close`.
 
 #### `screen.url`
 
-Web, bidi, and Electron. The page's current URL.
+Web and Electron. The page's current URL.
 
 #### `screen.waitForURL`
 
-Web, bidi, and Electron. Waits for this screen's URL to match: a string as a
+Web and Electron. Waits for this screen's URL to match: a string as a
 URL glob against `app.url`, or a RegExp. Electron takes an absolute URL or a
 RegExp. It is bounded by the test's timeout, or its own `timeout` option.
 
@@ -411,7 +408,7 @@ await screen.waitForURL('**/receipt');
 
 #### `screen.locator`
 
-Web, bidi, and Electron. A CSS locator on this screen, for an element no
+Web and Electron. A CSS locator on this screen, for an element no
 role, label, text, or test id names. On the web it also takes XPath and
 `{ within }`: see [`locator`](/reference/web#locator). Available from
 `@e2e-dev/web` 0.18.0 on the test's own `screen`: earlier releases have
@@ -419,14 +416,14 @@ role, label, text, or test id names. On the web it also takes XPath and
 
 #### `screen.evaluate`
 
-Web, bidi, and Electron. Runs trusted test code in the screen's page, JSON
+Web and Electron. Runs trusted test code in the screen's page, JSON
 in and out, by the rules of [`screen.evaluate`](/reference/web#evaluate) on
 the web and of a [window's `evaluate`](/reference/electron#windows-and-the-active-window)
 on Electron.
 
 #### `screen.reload`
 
-Web, BiDi, and Electron. Reloads the page and waits for it to load again.
+Web and Electron. Reloads the page and waits for it to load again.
 Pass `{ timeout }` to override the default for this call.
 
 ```ts
@@ -435,15 +432,14 @@ await popup.reload();
 
 #### `screen.forward`
 
-Web and bidi. Navigates the tab's history forward once.
+Web only. Navigates the tab's history forward once.
 [`screen.back()`](/reference/screen#screen-back) goes the other way.
 
 #### `screen.keyboard`, `screen.mouse`
 
-Web, bidi, and Electron add `down(key)` and `up(key)` to
-[`screen.keyboard`](/reference/screen#keyboard) to hold a key, and Electron
-`insertText(text)`. `screen.mouse` sends pointer input to that screen in
-viewport CSS pixels: `move`, `wheel`, `down`, and `up`.
+On web and Electron, [`screen.keyboard`](/reference/screen#keyboard) adds
+`down(key)`, `up(key)`, and `insertText(text)`. Use `screen.mouse` to send
+pointer input in viewport CSS pixels with `move`, `wheel`, `down`, and `up`.
 
 ```ts
 await screen.keyboard.down('Shift');
@@ -469,7 +465,7 @@ await screen.keyboard.up('Shift');
   `expect(browser)` matchers also check the active tab.
 - When the first screen closes while another is open, `screen` calls fail
   with `ACTION_FAILED`. They never read another screen in its place.
-  On web and bidi, `app.open()` or `screen.navigate(url)` opens a new
+  On web, `app.open()` or `screen.navigate(url)` opens a new
   first tab and keeps the others open.
 - A locator belongs to the screen that made it. Passing it to a method of
   another screen is `INVALID_LOCATOR`. The same applies when combining
@@ -495,7 +491,7 @@ await agent.act('Pay with the saved card');
 
 ## What each engine has
 
-| Member | Web, bidi | Electron | Desktop | Mobile |
+| Member | Web | Electron | Desktop | Mobile |
 | --- | --- | --- | --- | --- |
 | `context.screens`, `context.waitForScreen` | yes | yes | yes | - |
 | `screen.navigate` | yes | - | - | yes |
@@ -583,12 +579,11 @@ export interface ScreenMatcher {
 }
 ```
 
-`@e2e-dev/web` exports `WebContext` and `WebScreen`, `@e2e-dev/bidi`
-`BidiContext` and `BidiScreen`, `@e2e-dev/electron` `ElectronContext` and
-`ElectronScreen`, `@e2e-dev/desktop` `DesktopContext`, and `@e2e-dev/mobile`
-`MobileContext`, `MobileScreen`, and `MobileKeyboard`. Each engine's context
-type extends `Context` with its platform label, its `metadata`, and its
-members, such as `WebContext`, which adds `WebContextMembers`.
+`@e2e-dev/web` exports `WebContext` and `WebScreen`, and `@e2e-dev/electron` exports
+`ElectronContext` and `ElectronScreen`. `@e2e-dev/desktop` exports `DesktopContext`.
+`@e2e-dev/mobile` exports `MobileContext`, `MobileScreen`, and `MobileKeyboard`.
+Each context type extends `Context` with its platform label, `metadata`,
+and engine members. For example, `WebContext` adds `WebContextMembers`.
 
 ## Related
 

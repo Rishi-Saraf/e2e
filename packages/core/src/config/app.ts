@@ -5,7 +5,7 @@
  * asked for a free one.
  */
 
-import type { EngineApp, EngineAppDeclaration, EngineBasicAuth, EngineHandle } from '../engine/index.ts';
+import type { Engine, EngineApp, EngineAppDeclaration, EngineBasicAuth } from '../engine/index.ts';
 import { ConfigurationError, errorMessage, isE2EError } from '../internal/errors.ts';
 import { isRecord, obj } from '../internal/objects.ts';
 import { isSecret } from '../secrets.ts';
@@ -114,7 +114,7 @@ function nonEmptyString(value: unknown, label: string): string | undefined {
  * field but `command` and `readyUrl` to the engine's `validate`, which owns
  * the rest, unknown keys included; its error is prefixed with the target's name.
  */
-export function checkTargetApp(targetName: string, engine: EngineHandle, declared: unknown): TargetAppDeclaration {
+export function checkTargetApp(targetName: string, engine: Engine, declared: unknown): TargetAppDeclaration {
   const where = `target "${targetName}" app`;
   if (declared !== undefined && !isRecord(declared)) throw new ConfigurationError('INVALID_CONFIG', `${where} must be an object`);
   const { command: rawCommand, readyUrl: rawReadyUrl, ...rest } = declared ?? {};
@@ -165,7 +165,7 @@ function withheldPassword(declared: EngineAppDeclaration): EngineAppDeclaration 
  * `appIdentity` it gave. A throw is rethrown as a config error prefixed with
  * the target's name, keeping a runner error's code.
  */
-function validateApp(targetName: string, engine: EngineHandle, declared: EngineAppDeclaration, fileApp: boolean): string | undefined {
+function validateApp(targetName: string, engine: Engine, declared: EngineAppDeclaration, fileApp: boolean): string | undefined {
   let result: unknown;
   try {
     result = engine.validate?.(declared, fileApp ? { fileApp: true } : {});

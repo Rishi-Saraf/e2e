@@ -99,8 +99,9 @@ test('runs the ACP package, whose CLI tests run the web engine, for the web engi
   }
 });
 
-test("runs e2e's unit tests for limrun, whose source e2e's package-imports test reads", () => {
+test("runs e2e's unit tests for limrun and argent, whose sources e2e's package-imports test reads", () => {
   assert.deepEqual(jobs(plan('packages/limrun/src/index.ts')), { suites: [RUNNER_UNIT, 'packages'], packages: ['@e2e-dev/limrun'], ...NOTHING });
+  assert.deepEqual(jobs(plan('packages/argent/src/index.ts')), { suites: [RUNNER_UNIT, 'packages'], packages: ['@e2e-dev/argent'], ...NOTHING });
 });
 
 test('installs a browser for the packages leg only when it tests a package that launches one', () => {
@@ -155,7 +156,7 @@ test("runs the desktop engine and Electron for a platform package of the desktop
 test('runs the mobile leg, its providers, and the runner tests that read its source for the mobile engine', () => {
   assert.deepEqual(jobs(plan('packages/mobile/src/engine.ts')), {
     suites: [...RUNNER, 'desktop and mobile', 'packages'],
-    packages: ['@e2e-dev/browserstack', '@e2e-dev/e2b', '@e2e-dev/eas', '@e2e-dev/limrun', '@e2e-dev/revyl', '@e2e-dev/testmu'],
+    packages: ['@e2e-dev/argent', '@e2e-dev/browserstack', '@e2e-dev/e2b', '@e2e-dev/eas', '@e2e-dev/limrun', '@e2e-dev/revyl', '@e2e-dev/testmu'],
     ...NOTHING,
     install: true,
   });

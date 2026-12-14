@@ -1,6 +1,6 @@
 /** Compile-time assertions for the handle `mobile()` returns: named by this package, accepted wherever an engine handle is. */
 import { launch, type Context } from '@e2e-dev/core';
-import type { EngineHandle, EngineSessionHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
+import type { Engine, EngineSessionHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
 import { createTest, defineConfig, test as baseTest, type Context as TestContext } from 'e2e';
 import type { Locator } from '@e2e-dev/core';
 import { mobile, test, type Device, type MobileContextMembers, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
@@ -15,10 +15,10 @@ import type {
 } from '../../src/engine-entry.ts';
 
 void (mobile({ platform: 'ios' }) satisfies MobileEngine);
-void (mobile({ platform: 'ios' }) satisfies EngineHandle<MobileWorkerData, string, MobileExtension>);
-// Accepted wherever any engine handle is, as `launch()` and a target's `engine` take one.
-void (mobile({ platform: 'ios' }) satisfies EngineHandle<MobileWorkerData>);
-declare const handle: EngineHandle<MobileWorkerData, string, MobileExtension>;
+void (mobile({ platform: 'ios' }) satisfies Engine<MobileWorkerData, string, MobileExtension>);
+// Accepted wherever any engine is, as `launch()` and a target's `engine` take one.
+void (mobile({ platform: 'ios' }) satisfies Engine<MobileWorkerData>);
+declare const handle: Engine<MobileWorkerData, string, MobileExtension>;
 void (handle satisfies MobileEngine);
 void (handle satisfies EntryMobileEngine);
 // What a worker opens is a session handle whose `extend` adds the device's members to `context`, flat.

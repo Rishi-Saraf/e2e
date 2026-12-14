@@ -12,7 +12,7 @@ import { storedRecordingsFor, type StoredRecordings } from '../cache/rekeyed.ts'
 import { checkPlainTools } from '../config/agent.ts';
 import { envName } from '../config/secrets.ts';
 import { resolveConfig, type ResolvedConfig, type ResolvedTarget } from '../config/resolve.ts';
-import { isEngineHandle } from '../engine/manifest.ts';
+import { engineProblem } from '../engine/results.ts';
 import type { SessionEvent } from '../engine/session.ts';
 import { tell } from '../engine/session-routes.ts';
 import { classifyErrors, ConfigurationError, E2EError, InfrastructureError, TestError } from '../internal/errors.ts';
@@ -123,9 +123,13 @@ interface CheckedLaunch {
 }
 
 function checkLaunch(engine: unknown, options: LaunchOptions): CheckedLaunch {
-  if (!isEngineHandle(engine)) {
+  if (typeof engine !== 'object' || engine === null) {
     const got = typeof engine === 'function' ? 'a function' : engine === null ? 'null' : typeof engine;
     throw new TestError('INVALID_ARGUMENT', `launch takes an engine as its first argument and got ${got}: call the engine's factory, such as launch(web()) with web from @e2e-dev/web/engine`);
+  }
+  const problem = engineProblem(engine);
+  if (problem !== undefined) {
+    throw new TestError('INVALID_ARGUMENT', `launch takes an engine as its first argument (${problem})`);
   }
   rejectUnknownOptions('launch', options, LAUNCH_OPTION_KEYS);
   if (options.app !== undefined) checkLaunchApp(options.app);

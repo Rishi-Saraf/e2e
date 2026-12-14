@@ -416,7 +416,7 @@ describe('resolveConfig', () => {
       'unknown config key "testDir"; test files are selected by tests, a glob such as "tests/**/*.e2e.ts"',
     );
     expect(() => resolve({ targets: [{ ...WEB, engine: 'playwright' }] } as never)).toThrow(
-      'target "web" engine must be an engine handle, got the string "playwright"; call the engine\'s factory',
+      'target "web" engine must be an engine, got the string "playwright"; call the engine\'s factory',
     );
   });
 
@@ -578,10 +578,12 @@ describe('resolveConfig', () => {
     );
   });
 
-  it('accepts defineEngine handles and rejects plain objects', () => {
+  it('accepts any object shaped like an engine and names the member an incomplete one lacks', () => {
+    const plain = { name: 'plain', version: '1', platform: 'web' };
+    expect(resolve({ targets: [{ ...WEB, engine: plain }] }).targets[0]?.engine).toBe(plain);
     expect(() =>
       resolve({ targets: [{ ...WEB, engine: { name: 'x', version: '1' } }] } as never),
-    ).toThrow(/defineEngine/);
+    ).toThrow('target "web" engine "x": platform must be a non-empty string');
   });
 
   it('defaults environment to test for loopback/.localhost/.test hosts and production elsewhere', () => {

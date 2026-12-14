@@ -1,5 +1,5 @@
 /** Contexts shared by programs and the test runner. */
-import type { AnyEngineExtension, EngineHandle } from '../engine/index.ts';
+import type { AnyEngineExtension, Engine } from '../engine/index.ts';
 import type { ActionOptions, Agent, App, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
 import type { EngineContextOf } from './fixtures.ts';
 
@@ -58,20 +58,20 @@ export interface ContextOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
-/** An engine handle with or without typed extensions. */
-export type LaunchEngine = EngineHandle<unknown, string, AnyEngineExtension>;
+/** An engine with or without typed extensions. */
+export type LaunchEngine = Engine<unknown, string, AnyEngineExtension>;
 
 /**
  * The context returned by `launch()`. Pass the engine type to keep its
  * platform, metadata, app, screens, and engine-specific methods on siblings.
  */
-export type Context<Engine extends LaunchEngine = LaunchEngine> = Engine extends LaunchEngine ? ContextBase & EngineContextOf<Engine> & {
+export type Context<E extends LaunchEngine = LaunchEngine> = E extends LaunchEngine ? ContextBase & EngineContextOf<E> & {
   /**
    * Opens another context on the same worker with storage of its own.
    * For parallel calls, use `Promise.allSettled` and close each context
    * that opened, even if another call failed.
    */
-  create(options?: ContextOptions): Promise<Context<Engine>>;
+  create(options?: ContextOptions): Promise<Context<E>>;
 } : never;
 
 /** Screen operations shared by launched and test contexts on windowed engines. */

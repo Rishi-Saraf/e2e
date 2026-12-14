@@ -6,12 +6,11 @@
 
 import path from 'node:path';
 import { addMembers } from './context.ts';
-import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
+import { asEngineError, classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { stepTimeout } from '../internal/time.ts';
-import { navigationLabel, printableUrl } from '../internal/urls.ts';
+import { containsSensitiveUrl, hasResidualSensitiveUrl, navigationLabel, printableUrl, redactUrlsInText } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
-import { launchesPinnedApp } from '../config/targets.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
 import type { ActionOptions, App, AppScreenshotOptions, CommandConfig, RecordedVideo, RecordingOptions } from '../types.ts';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from './app-screenshot.ts';
@@ -22,8 +21,8 @@ import { rememberStorage, restorableStorage } from './storage-blob.ts';
 
 /** Lifecycle, screen actions and storage for one session. */
 export interface AppLifecycle extends App {
-  /** Opens the configured URL or pinned app before the first observation. */
-  openInitial(): Promise<void>;
+  /** Opens the configured URL or pinned app before the first observation. Returns whether anything opened. */
+  openInitial(): Promise<boolean>;
   /** Opens `url` as written on the first screen, as the engine's `navigate` resolves it. */
   navigate(url: string, options?: ActionOptions): Promise<void>;
   /** Closes the app when it runs and clears persisted storage; the app stays closed. */
@@ -39,38 +38,69 @@ export interface AppLifecycle extends App {
 }
 
 /**
- * Network-level failures a browser or device reports when nothing is
- * listening where the app should be. Anything else that fails a navigation
- * (a certificate, a 500, a crash mid-load) stays an engine failure.
- */
-const NOTHING_LISTENING =
-  /ERR_CONNECTION_REFUSED|ECONNREFUSED|ERR_NAME_NOT_RESOLVED|ENOTFOUND|ERR_ADDRESS_UNREACHABLE|EHOSTUNREACH|ERR_CONNECTION_TIMED_OUT|ETIMEDOUT/;
-
-/**
- * Adds a recovery hint to navigation connection errors using the target's
- * command configuration. A `reuseExisting` command may have attached to a
- * process the runner did not start, whose output `app.command.log` never
+ * Adds a recovery hint to an engine's `APP_UNREACHABLE` failure using the
+ * target's command configuration. A `reuseExisting` command may have attached
+ * to a process the runner did not start, whose output `app.command.log` never
  * holds, so its hint does not promise that output.
  */
 function unreachableApp(cause: unknown, url: string, command: CommandConfig | undefined): InfrastructureError | undefined {
-  if (isE2EError(cause)) return undefined;
-  const match = NOTHING_LISTENING.exec(errorMessage(cause));
-  if (match === null) return undefined;
+  const engineUnreachable = asEngineError(cause);
+  const reason =
+    isE2EError(cause) && cause.code === 'APP_UNREACHABLE'
+      ? cause.message
+      : engineUnreachable?.code === 'APP_UNREACHABLE'
+        ? engineUnreachable.message
+        : undefined;
+  if (reason === undefined) return undefined;
   const hint =
     command === undefined
       ? "start the app there, point the target's app.url at where it runs, or give the target an app.command so the runner starts it"
       : command.reuseExisting === true
         ? "check that the process serving the target's app.url still runs. With reuseExisting the runner may use a process it did not start, and app.command.log captures only a command the runner started"
         : "check the target's app.command output and app.url. Set app.command.log if output is not captured";
+  const trimmed = reason.trim();
+  // Only echo a bare network error token (never free-form messages or relative paths that could carry query tokens).
+  const detail = /^[A-Za-z0-9_.-]{1,64}$/.test(trimmed) ? trimmed : '';
   return new InfrastructureError(
     'APP_UNREACHABLE',
-    `nothing answered at ${url} (${match[0]}); ${hint}`,
+    detail === '' ? `nothing answered at ${url}; ${hint}` : `nothing answered at ${url} (${detail}); ${hint}`,
     // Driver errors and nested causes can echo the original URL.
-    { cause: new Error(match[0]) },
+    { cause: new Error(detail === '' ? 'APP_UNREACHABLE' : detail) },
   );
 }
 
-/** Preserve the error category without carrying a credential-bearing driver log, stack or nested cause into the report. */
+/** The target's navigation base for step labels: `app.url`, else a declared deep-link base such as `app.linkBase`. */
+function labelBaseOf(app: ResolvedTarget['app']): string | undefined {
+  if (app.base !== undefined) return app.base.href;
+  const linkBase = app.declared['linkBase'];
+  return typeof linkBase === 'string' && linkBase.trim() !== '' ? linkBase : undefined;
+}
+
+/** Strips only the `file://...:line:col` module location on JS stack-frame lines so loader query params do not look like navigation URLs. */
+function stackWithoutModuleFrames(stack: string): string {
+  return stack
+    .split('\n')
+    .map((line) => (/^\s+at\s/.test(line) ? line.replace(/file:\/\/[^\s)]+:\d+:\d+/g, '') : line))
+    .join('\n');
+}
+
+/** True when an error message, stack text, or nested cause quotes a URL carrying credentials, query parameters, or a fragment. */
+function causeHasSensitiveUrl(cause: unknown, seen = new WeakSet<object>()): boolean {
+  if (cause === null || cause === undefined) return false;
+  if (typeof cause === 'object') {
+    if (seen.has(cause)) return false;
+    seen.add(cause);
+  }
+  if (containsSensitiveUrl(errorMessage(cause))) return true;
+  if (cause instanceof Error) {
+    if (cause.stack !== undefined && containsSensitiveUrl(stackWithoutModuleFrames(cause.stack))) return true;
+    if ('cause' in cause && cause.cause !== undefined && causeHasSensitiveUrl(cause.cause, seen)) return true;
+    if (cause instanceof AggregateError && cause.errors.some((each) => causeHasSensitiveUrl(each, seen))) return true;
+  }
+  return false;
+}
+
+/** Preserve the error category and scrubbed diagnostic without carrying a credential-bearing driver stack or nested cause into the report. */
 function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unknown): unknown {
   const { base } = target.app;
   const resolved = URL.parse(url, base?.href);
@@ -78,10 +108,30 @@ function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unk
     const unreachable = unreachableApp(cause, printableUrl(resolved.href), target.app.command);
     if (unreachable !== undefined) return unreachable;
   }
-  const label = navigationLabel(url, base?.href);
-  if (label === url) return cause;
+  const label = navigationLabel(url, labelBaseOf(target.app));
+  const trimmed = url.trim();
+  const resolvedSensitive =
+    resolved !== null && (resolved.username !== '' || resolved.password !== '' || resolved.search !== '' || resolved.hash !== '');
+  if (label === trimmed && !resolvedSensitive && !causeHasSensitiveUrl(cause)) return cause;
+  // Keep URL-free configuration/setup diagnostics (e.g. APP_URL_REQUIRED, TEST_SETUP_FAILED) when they never echo the raw input.
+  if (
+    isE2EError(cause) &&
+    (cause.code === 'APP_URL_REQUIRED' || cause.code === 'TEST_SETUP_FAILED' || cause.code === 'POLICY_DENIED' || cause.code === 'INVALID_ARGUMENT') &&
+    !cause.message.includes(trimmed) &&
+    !causeHasSensitiveUrl(cause) &&
+    (trimmed.indexOf('?') === -1 || !cause.message.includes(trimmed.slice(trimmed.indexOf('?')))) &&
+    (trimmed.indexOf('#') === -1 || !cause.message.includes(trimmed.slice(trimmed.indexOf('#'))))
+  ) {
+    return cause;
+  }
   const { category, code, retryable } = classifyError(cause);
-  return new E2EError(category, code, label === '' ? 'navigation failed' : `navigation to ${label} failed`, { retryable });
+  const fallback = label === '' ? 'navigation failed' : `navigation to ${label} failed`;
+  // When the caller's own input or base URL carried sensitive parts, never echo driver text (prevents partial-match leaks on malformed/spaced inputs).
+  if (label !== trimmed || resolvedSensitive) return new E2EError(category, code, fallback, { retryable });
+  // For clean inputs whose driver error quoted a sensitive redirect URL, keep the scrubbed diagnostic if no residual query/fragment/userinfo remains; otherwise fail closed.
+  const scrubbed = redactUrlsInText(errorMessage(cause));
+  const safe = scrubbed.trim() === '' || hasResidualSensitiveUrl(scrubbed) ? fallback : scrubbed;
+  return new E2EError(category, code, safe, { retryable });
 }
 
 /** What the app lifecycle of a session is built from. */
@@ -111,18 +161,33 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
   return {
     async openInitial() {
       const { base } = target.app;
-      if (base === undefined) {
-        if (launchesPinnedApp(target, engine.session)) await this.open();
-      } else if (engine.session.app.hasOpen) {
-        await this.open();
-      } else if (engine.session.verbs.has('navigate')) {
-        await this.navigate(base.href);
-      } else {
+      if (engine.session.app.hasOpen) {
+        try {
+          await this.open();
+          return true;
+        } catch (cause) {
+          // An engine with no configured app.url and no pinned app has nothing to open yet (APP_URL_REQUIRED on browsers, UNSUPPORTED_CAPABILITY on unpinned devices).
+          if (
+            base === undefined &&
+            isE2EError(cause) &&
+            (cause.code === 'APP_URL_REQUIRED' || (target.app.appIdentity === undefined && cause.code === 'UNSUPPORTED_CAPABILITY'))
+          ) {
+            return false;
+          }
+          throw cause;
+        }
+      }
+      if (base !== undefined) {
+        if (engine.session.verbs.has('navigate')) {
+          await this.navigate(base.href);
+          return true;
+        }
         throw new ConfigurationError(
           'UNSUPPORTED_CAPABILITY',
           `target "${target.name}" sets app.url, but engine ${target.engine.name} can neither open the app nor navigate to ${base.href}`,
         );
       }
+      return false;
     },
     async open(options) {
       if (typeof options === 'string') {
@@ -148,17 +213,23 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
     },
     navigate: (url, options) => {
       const api = 'screen.navigate';
-      return steps.run('app', api, navigationLabel(url, target.app.base?.href), async () => {
+      return steps.run('app', api, navigationLabel(url, labelBaseOf(target.app)), async () => {
         if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
-        rejectUnknownOptions(api, options, ['timeout']);
+        if (options !== undefined && !isPlainObject(options)) throw new TestError('INVALID_ARGUMENT', `${api} takes an options object`);
         if (!engine.session.verbs.has('navigate')) {
           throw new ConfigurationError(
             'UNSUPPORTED_CAPABILITY',
             `${api}() cannot run on target "${target.name}": engine ${target.engine.name} opens no URL or link, it launches the app and takes no path`,
           );
         }
+        const { timeout: requested, ...given } = (options ?? {}) as ActionOptions & Record<string, unknown>;
+        const extra = Object.keys(given).length > 0 ? given : undefined;
         try {
-          await engine.session.app.navigate(url, engine.operation(stepTimeout(options?.timeout, api) ?? engine.navigationTimeout ?? lifecycleMs()));
+          await engine.session.app.navigate(
+            url,
+            engine.operation(stepTimeout(requested, api) ?? engine.navigationTimeout ?? lifecycleMs()),
+            extra,
+          );
         } catch (cause) {
           throw failedOpen(target, url, cause);
         }
@@ -220,9 +291,9 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
 /** The lifecycle behind each app fixture, including the handle's opening capabilities. */
 const lifecycles = new WeakMap<object, AppLifecycle>();
 
-/** Opens the exploration target when its handle can launch the app or navigate to its URL. */
-export async function openInitialApp(app: App): Promise<void> {
-  await lifecycles.get(app)?.openInitial();
+/** Opens the initial target app or URL when the handle can; returns whether anything opened. */
+export async function openInitialApp(app: App): Promise<boolean> {
+  return (await lifecycles.get(app)?.openInitial()) ?? false;
 }
 
 /** Bind the handle's lifecycle and copy the engine's additional app members. */

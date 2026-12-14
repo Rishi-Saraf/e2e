@@ -6,7 +6,7 @@
 
 import type { AgentCacheContext } from '@e2e-dev/core/lib/cache/context';
 import { engineApp } from '@e2e-dev/core/lib/config/app';
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
@@ -50,7 +50,7 @@ export interface AttemptFixturesResult {
 
 /** The fixtures of one attempt on `engine`, its session's handle open. */
 export async function attemptFixtures(
-  engine: EngineHandle,
+  engine: Engine,
   options: AttemptFixturesOptions = {},
 ): Promise<AttemptFixturesResult> {
   const target = { name: ATTEMPT_TARGET, engine, ...(options.app === undefined ? {} : { app: options.app }) };

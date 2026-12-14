@@ -28,7 +28,7 @@ import type { Device } from '../../src/device.ts';
 import type { AgentDeviceSurface } from '../../src/surface.ts';
 import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
 import { obj } from '../../src/objects.ts';
-import type { MobileNavigateOptions, MobileScreenMembers } from '../../src/fixtures.ts';
+import type { MobileNavigateOptions } from '../../src/fixtures.ts';
 import { surfaceOf, type MobileHandle } from '../../src/handle.ts';
 import { MobileWorkerScope, type MobileRuntime } from '../../src/worker.ts';
 
@@ -194,7 +194,7 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
     start: async ({ worker: data, signal = new AbortController().signal, onEvent = () => undefined } = {}) => {
       const binding = firstBinding(engineOptions.device);
       const own = data === null ? undefined : (data ?? { binding, session: runtime.pool.sessionFor('run-1', 0, 'ios'), runId: 'run-1', targetName: 'ios' });
-      worker = track(await engine.start({ app, projectRoot: PROJECT_ROOT, headed: false, signal, onEvent, ...(own === undefined ? {} : { worker: own }) }));
+      worker = track(await engine.start!({ app, projectRoot: PROJECT_ROOT, headed: false, signal, onEvent, ...(own === undefined ? {} : { worker: own }) }));
       return worker;
     },
     open: async (overrides = {}) => {
@@ -249,8 +249,7 @@ export function recordedDevices(): RecordedDevices {
 
 /** `screen.navigate` on the first screen of `h`'s open handle, as a test holds it. */
 export function navigatorFor(h: Harness): (url: string, options?: MobileNavigateOptions) => Promise<void> {
-  const members = h.handle.extend!(stepFactory(), UNREAD_SCREEN).screen!(UNREAD_SCREEN, { id: 'first', title: '', first: true, focused: true }, stepFactory()) as Pick<MobileScreenMembers, 'navigate'>;
-  return (url, options) => members.navigate(url, options);
+  return (url, options) => h.handle.navigate!({ url, ...(options === undefined ? {} : { options }) }, { ...operation(), origin: 'test' });
 }
 
 /** Starts a worker and opens a handle, and launches the pinned app the way a test's `app.open()` does. */

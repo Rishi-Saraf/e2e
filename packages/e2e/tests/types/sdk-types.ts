@@ -79,7 +79,6 @@ import type {
   EngineCall,
   EngineDisposeOptions,
   EngineExtension,
-  EngineHandle,
   EngineObserveOptions,
   EngineOpenOptions,
   EngineSessionHandle,
@@ -117,7 +116,7 @@ import { mobile } from '../../../mobile/dist/engine-entry.js';
 import { electron } from '../../../electron/dist/engine-entry.js';
 import { web as webEngine, type FrameScreen, type WebFixtures, type WebScreen } from '@e2e-dev/web';
 import type { WindowScreen } from '@e2e-dev/core';
-import { engineBrand, expectationBrand, locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
+import { expectationBrand, locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
 import { callAborted, CallBudget, defineEngine, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from '../../src/engine/index.ts';
 // @ts-expect-error isDefinedTool left e2e/agent: config loading checks each tools entry itself
 import { isDefinedTool } from '../../src/agent/public.ts';
@@ -182,7 +181,7 @@ void toolContext.observe({ tree: true });
 void toolContext.read;
 declare const asyncExpectation: AsyncExpectation;
 declare const screen: Screen;
-declare const engine: EngineHandle;
+declare const engine: Engine;
 declare const targets: readonly Target[];
 // The worker of the toy engines below: an engine's start returns a worker, and its open, a handle with the operations.
 declare const toyWorker: EngineWorker<EngineExtension<{}, {}, {}>>;
@@ -348,7 +347,7 @@ const leasedEngine = defineEngine({
     return toyWorker;
   },
 });
-void (leasedEngine satisfies EngineHandle<{ slot: number }, 'ios', {}>);
+void (leasedEngine satisfies Engine<{ slot: number }, 'ios', {}>);
 // A prepare() entry crosses to a worker process as JSON, so worker data that JSON loses does not compile.
 // @ts-expect-error a URL is a class instance: JSON writes it as a string, and the worker reads no URL
 defineEngine({
@@ -2358,7 +2357,7 @@ declare const engineTool: ReturnType<typeof defineTool>;
 defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startExtending(() => ({ agentTools: { engineTool } })) });
 // @ts-expect-error an engine's agent tool is a defineTool value, never a factory
 defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startExtending(() => ({ agentTools: { engineTool: () => engineTool } })) });
-void (gadgetEngine satisfies EngineHandle);
+void (gadgetEngine satisfies Engine);
 // launch() opens a context typed with the engine's members, flat.
 const gadgetContext = await launch(gadgetEngine);
 void (gadgetContext satisfies Context<typeof gadgetEngine>);
@@ -2407,8 +2406,7 @@ void launch(gadgetEngine, { storage: new Blob(), agents: { default: { model } },
 void launch(gadgetEngine, { agents: { default: { model, tools: { readInbox: () => defineTool({ inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false }) } } } });
 void (coreSecrets satisfies CoreSecrets);
 // A brand's key is typed by its name, never `unique symbol`: a project that updates `e2e` or an engine alone holds two
-// copies of @e2e-dev/core, and their branded types (an engine handle, a locator under `expect`) must still agree.
-void (engineBrand satisfies 'e2e.engine.v2');
+// copies of @e2e-dev/core, and their branded types (a locator under `expect`, secrets) must still agree.
 void (expectationBrand satisfies 'e2e.expectation.v1');
 void (locatorBrand satisfies 'e2e.locator');
 void (secretBrand satisfies 'e2e.secret');

@@ -328,6 +328,8 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
         return new E2EError('configuration', 'UNSUPPORTED_CAPABILITY', engineError.message, { cause });
       case 'INVALID_STATE':
         return new TestError('APP_NOT_OPEN', engineError.message, { cause });
+      case 'APP_UNREACHABLE':
+        return new InfrastructureError('APP_UNREACHABLE', engineError.message, { cause });
       case 'ENGINE_FAILURE':
         return new E2EError('infrastructure', 'ENGINE_FAILURE', engineError.message, { cause });
     }

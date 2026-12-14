@@ -825,4 +825,46 @@ require('./server.cjs');
       await shared.close('done', first).catch(() => undefined);
     }
   });
+
+  it('redacts URL credentials, query strings, and fragments when open_session fails to navigate', async () => {
+    const failing = host(
+      engines({
+        onNavigate: () => {
+          throw new Error('net::ERR_ABORTED at /login?token=secret123#frag and https://user:hunter2@app.test/login?token=secret123#frag');
+        },
+      }).next,
+    );
+    const opened = await failing.open({ path: '/login?token=secret123#frag' });
+    const id = sessionId(opened);
+    try {
+      expect(opened).toContain('Opening /login failed:');
+      expect(opened).not.toMatch(/hunter2|secret123|frag/);
+    } finally {
+      await failing.close('done', id);
+    }
+
+    // Redirected URL extending the input query (with & or ;) and bracketed echoes must all be redacted.
+    const redirected = host(
+      engines({
+        onNavigate: () => {
+          throw new Error('net::ERR_ABORTED at https://app.test/login?token=abc&session=SECRET_SESSION and /login?token=abc;session=SECRET_SEMI and /login?token=abc&filter[x]=1&session=SECRET_BRACKET and (/login?token=abc&next=(a)&session=SECRET_PAREN) and [/login?token=abc]');
+        },
+      }).next,
+    );
+    const redirOpened = await redirected.open({ path: '/login?token=abc' });
+    const redirId = sessionId(redirOpened);
+    try {
+      expect(redirOpened).not.toMatch(/SECRET_SESSION|SECRET_SEMI|SECRET_BRACKET|SECRET_PAREN|token=abc/);
+    } finally {
+      await redirected.close('done', redirId);
+    }
+
+    // Without app.url, configuration refusals (APP_URL_REQUIRED) must redact whitespace-padded, spaced, and userinfo paths too.
+    const noBase = host(engines().next, { app: {} });
+    for (const badPath of [' /reset?token=secret999#frag ', '/cb?q=a b&token=secret999', ' /user:secret999@sso.test/cb?code=xyz ']) {
+      const refusal = await noBase.open({ path: badPath }).then(() => undefined, (cause: unknown) => cause as Error);
+      expect(refusal).toMatchObject({ code: 'APP_URL_REQUIRED' });
+      expect(refusal?.message).not.toMatch(/secret999|frag|code=xyz/);
+    }
+  });
 });

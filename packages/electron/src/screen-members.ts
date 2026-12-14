@@ -35,7 +35,7 @@ export function createScreenMembers(surface: ElectronSurface, screen: ScreenScop
     ),
     locator: (selector) => selectorLocator(screen, selector),
     evaluate: <R, A>(fn: (arg: A) => R | Promise<R>, arg?: A): Promise<R> => evaluate(fn as (arg: unknown) => unknown, arg) as Promise<R>,
-    reload: step<[options?: ActionOptions], void>({ name: 'screen.reload', timeout: (options) => timeoutOption(options) ?? 'lifecycle' }, async (call, options) => {
+    reload: step<[options?: ActionOptions], void>({ name: 'screen.reload', timeout: (options) => timeoutOption(options) ?? 'navigation' }, async (call, options) => {
       rejectUnknownOptions('screen.reload', options, ['timeout']);
       await surface.reloadWindow(surface.screenWindow(call.screenId), call);
     }),

@@ -113,7 +113,7 @@ own `SIGINT` handler and close each context with `await using` or in `finally`.
 | `SESSION_MISMATCH` | `storage` is a `Blob` this process read on another engine, engine version, or app. |
 | `SESSION_EXPIRED` | `storage` is a `Blob` this process read whose storage has expired. |
 | `SESSION_INVALID` | `storage` holds no storage the engine wrote. |
-| `INVALID_CONFIG` | The engine refuses the app: `web()` or `bidi()` without `app.url`, `mobile()` or `desktop()` without `app.bundleId` or `app.appPath`, `desktop()` with `app.url`, `app.permissions`, or an `app.appPath` that isn't a macOS `.app` or Windows `.exe`, or an `app` key the engine doesn't take. |
+| `INVALID_CONFIG` | The engine refuses the app: `web()` without `app.url`, `mobile()` or `desktop()` without `app.bundleId` or `app.appPath`, `desktop()` with `app.url`, `app.permissions`, or an `app.appPath` that isn't a macOS `.app` or Windows `.exe`, or an `app` key the engine doesn't take. |
 
 <a id="app" />
 
@@ -124,7 +124,7 @@ a computer.
 
 | Field | For | Meaning |
 | --- | --- | --- |
-| `url` | `web()`, `bidi()` | The app's URL. `screen.navigate(path)` resolves against it. |
+| `url` | `web()` | The app's URL. `screen.navigate(path)` resolves against it. |
 | `basicAuth` | `web()` | HTTP Basic credentials for the origin of `url`. See [config](/reference/config#basicauth). |
 | `bundleId` | `mobile()`, `desktop()` | The installed app to launch. |
 | `appPath` | `mobile()`, `desktop()`, `electron()` | A mobile build, a macOS `.app` or Windows `.exe` on desktop, or an Electron app directory or entry file. See [config](/reference/config#apppath). |

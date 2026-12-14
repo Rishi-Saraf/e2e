@@ -28,10 +28,10 @@ import { pollDelay, sleep, withAbort } from '../internal/time.ts';
 import { pixelsProvenMasked } from '../run/secrecy.ts';
 import { screenPixels } from './screen-pixels.ts';
 import type {
+  Engine,
   EngineDisposeOptions,
   EngineEvent,
   EngineOpenOptions,
-  EngineHandle,
   EngineScreen,
   EngineScreenshotOptions,
   EngineSessionHandle,
@@ -62,7 +62,7 @@ import {
 } from './surface.ts';
 
 export interface HandleSessionOptions {
-  readonly engine: EngineHandle;
+  readonly engine: Engine;
   readonly targetName: string;
   /** Absolute directory of the attempt's artifacts: screenshots and videos are written under it. */
   readonly artifactsDir: string;
@@ -472,7 +472,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     open: guard('opening the app', onHandle, (h) => h.openApp, { bound: true }),
     close: guard('closing the app', onHandle, (h) => h.closeApp),
-    navigate: (url, operation) => navigateRaw(operation, { url }),
+    navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
     back: guard('back navigation', onHandle, (h) => h.back),
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {

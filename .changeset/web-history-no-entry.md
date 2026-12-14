@@ -4,7 +4,7 @@
 
 **Breaking:** Change `screen.back()`, `screen.forward()`, and the agent's `back` to fail with `ACTION_FAILED` when a `web()` tab has no page in that direction.
 
-The URL stays the same, and `web()` now matches `bidi()`. Before, these calls resolved without moving, so a test could pass on the wrong page.
+The URL stays the same. Before, these calls resolved without moving, so a test could pass on the wrong page.
 
 #### Migration
 

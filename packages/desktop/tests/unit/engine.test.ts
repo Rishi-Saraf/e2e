@@ -27,7 +27,7 @@ const steps: EngineStepFactory = <Args extends unknown[], Result>(options: Engin
 async function started(fake: FakeDriver = fakeDriver({ snapshot: [snapshotAnswer('macos/sign-in-form')] }), options: Parameters<typeof resolveOptions>[0] = {}) {
   const engine = defineDesktop(resolveOptions({ settle: false, ...options }), 'macos', () => fake);
   const notices: string[] = [];
-  const worker = await engine.start({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: (event) => notices.push(event.message) });
+  const worker = await engine.start!({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: (event) => notices.push(event.message) });
   workers.push(worker);
   return { engine, worker, fake, notices };
 }
@@ -128,7 +128,7 @@ describe('desktop()', () => {
       const engine = desktop();
       const unsupported = { code: 'UNSUPPORTED_CAPABILITY', message: `desktop() is not supported on ${platform}: it drives macOS and Windows apps only` };
       await expect(Promise.resolve().then(() => engine.prepare?.({} as never))).rejects.toMatchObject(unsupported);
-      await expect(Promise.resolve().then(() => engine.start({} as never))).rejects.toMatchObject(unsupported);
+      await expect(Promise.resolve().then(() => engine.start!({} as never))).rejects.toMatchObject(unsupported);
       await expect(engine.doctor?.({} as never)).resolves.toEqual([{ id: 'platform', status: 'fail', message: unsupported.message }]);
     });
   });
@@ -159,7 +159,7 @@ describe('desktop(): worker and handles', () => {
   it('attaches to a running copy on macOS in any session, and refuses attach on Windows', async () => {
     await expect(started(undefined, { attach: true })).resolves.toBeDefined();
     const windows = defineDesktop(resolveOptions({ attach: true }), 'windows', () => fakeDriver());
-    await expect(windows.start({ app: { declared: { bundleId: 'notepad' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined })).rejects.toMatchObject({
+    await expect(windows.start!({ app: { declared: { bundleId: 'notepad' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined })).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringMatching(/attaches on macOS only/),
     });

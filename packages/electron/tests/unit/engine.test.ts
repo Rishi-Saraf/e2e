@@ -14,7 +14,7 @@ describe('electron()', () => {
   /** A worker over the running Node binary, disposed with the test. */
   async function startWorker(): Promise<EngineWorker<ElectronExtension>> {
     const root = mkdtempSync(path.join(tmpdir(), 'e2e-electron-worker-'));
-    const worker = await electron({ executablePath: process.execPath }).start({ app: { declared: {} }, projectRoot: root, headed: false, signal, onEvent: () => undefined });
+    const worker = await electron({ executablePath: process.execPath }).start!({ app: { declared: {} }, projectRoot: root, headed: false, signal, onEvent: () => undefined });
     onTestFinished(async () => {
       await worker.dispose({ signal });
       rmSync(root, { recursive: true, force: true });

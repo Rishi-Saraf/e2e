@@ -11,8 +11,8 @@ import {
   ConfigurationError,
   defineEngine,
   rejectUnknownKeys,
+  type Engine,
   type EngineAppDeclaration,
-  type EngineHandle,
   type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
 import { createRequire } from 'node:module';
@@ -73,7 +73,7 @@ export function surfaceOf(engine: unknown): PlaywrightLiveSurface | undefined {
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface WebEngine extends EngineHandle<WebWorkerData, 'web', WebExtension> {}
+export interface WebEngine extends Engine<WebWorkerData, 'web', WebExtension> {}
 
 /** Creates one Playwright engine: one browser per worker, one browser context per open handle. */
 export function web(options: WebOptions = {}): WebEngine {

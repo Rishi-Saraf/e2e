@@ -4,7 +4,7 @@
  * and state stay the engine's.
  */
 
-import { expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
+import { expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, rejectUnknownOptions, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
 import { browserExpectation, contextMembers, waitForUrlStep } from './browser.ts';
 import type { BidiExpectation, BidiExtension, BidiScreenMembers } from './fixtures.ts';
 import { screenKeyboard, screenMembers, urlResolver } from './page-members.ts';
@@ -22,7 +22,10 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),
     info: async () => surface.info(),
     // Resolved here, so screen and agent navigations follow the same scheme policy.
-    navigate: async ({ url }, call) => surface.navigate(resolveUrl(url), 'interactive', call, 'navigation'),
+    navigate: async ({ url, options }, call) => {
+      rejectUnknownOptions('screen.navigate', options as object | undefined, ['timeout']);
+      await surface.navigate(resolveUrl(url), 'interactive', call, 'navigation');
+    },
     back: (call) => surface.back(call),
     resize: (size, call) => surface.resize(size, call),
     openApp: (options, call) => surface.openApp(options, call),

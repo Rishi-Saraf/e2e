@@ -1,14 +1,14 @@
 /** Compile-time assertions for the handle `web()` returns: named by this package, accepted wherever an engine handle is. */
-import type { EngineHandle } from '@e2e-dev/core/engine';
+import type { Engine } from '@e2e-dev/core/engine';
 import { createTest, defineConfig, test as baseTest } from 'e2e';
 import { test, web, type WebEngine, type WebExtension } from '../../src/index.ts';
 import type { WebEngine as EntryWebEngine } from '../../src/engine-entry.ts';
 import type { WebWorkerData } from '../../src/provider.ts';
 
 void (web() satisfies WebEngine);
-void (web() satisfies EngineHandle);
-void (web() satisfies EngineHandle<WebWorkerData, 'web', WebExtension>);
-declare const handle: EngineHandle<WebWorkerData, 'web', WebExtension>;
+void (web() satisfies Engine);
+void (web() satisfies Engine<WebWorkerData, 'web', WebExtension>);
+declare const handle: Engine<WebWorkerData, 'web', WebExtension>;
 void (handle satisfies WebEngine);
 void (handle satisfies EntryWebEngine);
 void (web().platform satisfies 'web');

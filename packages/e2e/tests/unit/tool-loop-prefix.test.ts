@@ -13,7 +13,7 @@ import { tool } from 'ai';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createToolLoopExecutor } from '@e2e-dev/core/lib/agent/tool-loop';
-import { defineEngine, type EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import { defineEngine, type Engine } from '@e2e-dev/core/lib/engine/index';
 import type { ModelInstance } from '@e2e-dev/core/lib/types';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
@@ -31,7 +31,7 @@ runAgentStepsOnFakeTime();
  * short ones never reach it. The first row is a button, so the opening
  * prompt looks once.
  */
-function changingScreen(rows: number, variant: () => number): EngineHandle {
+function changingScreen(rows: number, variant: () => number): Engine {
   return defineEngine({
     name: 'fake',
     version: '1',

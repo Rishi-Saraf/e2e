@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import { ANDROID_APP_PACKAGE, SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { screenLinkLabel } from '../../src/links.ts';
+import { navigationLabel } from '@e2e-dev/core/engine';
 import { cleanup, harness, navigatorFor, openHandle, operation, recordedDevices, stepFactory, UNREAD_SCREEN } from '../helpers/harness.ts';
 import { deferred, remoteTool } from '../helpers/engine.ts';
 
@@ -29,7 +29,7 @@ describe('context apps and settings', () => {
     expect(Object.keys(extension.app ?? {})).toEqual(['install', 'uninstall', 'isInstalled']);
     const info = { id: 'first', title: '', first: true, focused: true };
     const screen = extension.screen!(UNREAD_SCREEN, info, stepFactory()) as { locator(selector: string): unknown };
-    expect(Object.keys(screen)).toEqual(['navigate', 'locator']);
+    expect(Object.keys(screen)).toEqual(['locator']);
     expect(() => screen.locator('id=ABOUT')).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR' }));
     // The keyboard keeps core's keys and adds isShown beside them.
     const core = { type: async () => undefined, press: async () => undefined };
@@ -392,7 +392,7 @@ describe('context apps and settings', () => {
   it.each(['myapp://reset?token=SECRET#HASH', '/reset?token=SECRET#HASH', '/reset#HASH', 'myapp://user:secret@example/test', '/user:secret@example/test'])('redacts the label and driver failure for %s', async (link) => {
     const h = harness({ linkBase: 'myapp://' });
     await openHandle(h);
-    expect(screenLinkLabel(link, 'myapp://')).toBe(link.includes('example') ? 'myapp://example/test' : 'myapp://reset');
+    expect(navigationLabel(link, 'myapp://')).toBe(link.includes('example') ? 'myapp://example/test' : 'myapp://reset');
     h.fake.respond('apps.open', () => { throw new Error(`ECONNREFUSED ${link}`); });
     const error = await navigatorFor(h)(link).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ code: 'ENGINE_FAILURE' });
@@ -924,9 +924,10 @@ describe('context apps and settings', () => {
     deviceFor(h);
     expect(labelOf('device.openApp', 'https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('<link>');
     expect(labelOf('device.openApp', 'com.apple.Preferences')).toBe('com.apple.Preferences');
-    expect(screenLinkLabel('myapp://orders/42?ref=mail')).toBe('myapp://orders/42');
-    expect(screenLinkLabel('https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('https://app.example.com/magic');
-    expect(screenLinkLabel('/verify?token=s3cret#frag', 'myapp://')).toBe('myapp://verify');
+    expect(navigationLabel('myapp://orders/42?ref=mail')).toBe('myapp://orders/42');
+    expect(navigationLabel('https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('https://app.example.com/magic');
+    expect(navigationLabel('/verify?token=s3cret#frag', 'myapp://')).toBe('myapp://verify');
+    expect(navigationLabel('/example-credential@orders/42', 'myapp://')).toBe('myapp://orders/42');
     // Clipboard text is often a code or token the test copied, never a configured secret the ledger would redact.
     expect(labelOf('context.setClipboard', '482913')).toBe('6 chars');
   });

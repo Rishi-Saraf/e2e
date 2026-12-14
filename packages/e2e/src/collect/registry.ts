@@ -23,7 +23,7 @@ import { checkDeclaredFixtures, describeFixture, describeUser } from './fixture-
 import { evaluatingModule } from './evaluating-module.ts';
 import { fixtureIdentities } from './fixture-identity.ts';
 import { checkParallel, checkParallelNesting, configuredParallel } from './parallel.ts';
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import type { FixtureScope, TestFixtures } from '@e2e-dev/core/lib/types';
 import type { ConfigBase, ConfigFixtures, FixtureFn, InferredConfig, WorkerFixtures } from '../types/fixtures.ts';
 import { displayPath } from '@e2e-dev/core/lib/internal/paths';
@@ -1096,7 +1096,7 @@ export const test: TestAPI = createTestAPI([]);
  * `.extend(...)` on the result to add custom fixtures.
  */
 export function createTest<
-  const Config extends { readonly targets: readonly { readonly engine: EngineHandle }[] } & InferredConfig<Config>,
+  const Config extends { readonly targets: readonly { readonly engine: Engine }[] } & InferredConfig<Config>,
 >(
   config: Config,
 ): TestAPI<

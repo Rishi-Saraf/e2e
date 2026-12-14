@@ -495,10 +495,9 @@ await screen.navigate('/orders'); // the same screen, open again
 
 Available from `@e2e-dev/web` 0.18.0.
 
-Only `WebApp` and `BidiApp` expose `app.baseUrl`. Import `test` from
-`@e2e-dev/web` or `@e2e-dev/bidi`, or use `createTest(config)`, to read
-the target's `app.url` with the
-run's port and no trailing slash. Both engines require `app.url`.
+`app.baseUrl` returns the target's required `app.url` with the run's port
+and no trailing slash. To access it on `WebApp`, import `test` from
+`@e2e-dev/web` or use `createTest(config)`.
 
 ```ts
 const response = await request.get(`${app.baseUrl}/api/users`);

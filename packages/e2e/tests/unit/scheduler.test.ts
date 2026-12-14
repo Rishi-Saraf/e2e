@@ -13,7 +13,7 @@ import type {
 } from '../../src/collect/select.ts';
 import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import { classifyError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import type { AttemptRecord, ResultRecord, RunError, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord } from '@e2e-dev/core/lib/run/records';
 import { runUnits, type RunUnitsOptions, type TargetFailure } from '../../src/run/scheduler.ts';
@@ -60,7 +60,7 @@ const EMPTY_DECLARED: ResolvedTarget['declaredApp'] = {
   appIdentity: undefined,
   declared: {},
 };
-function makeTarget(name: string, index: number, engine: EngineHandle = stubEngine('web')): ResolvedTarget {
+function makeTarget(name: string, index: number, engine: Engine = stubEngine('web')): ResolvedTarget {
   return {
     name,
     index,

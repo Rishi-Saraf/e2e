@@ -27,6 +27,19 @@ describe('a screen of an app that is not running', () => {
     expect(() => surface.screenWindow('1')).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
     await expect(surface.pressKey('Enter', call(1_000, undefined, FIRST_SCREEN))).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/the app is not running/) });
   });
+
+  it('declares the navigation timeout budget for screen.reload()', async () => {
+    const surface = testSurface();
+    const declared: unknown[] = [];
+    const capturing: Parameters<typeof createScreenMembers>[2] = (step, run) => (...args) => {
+      if (step.name === 'screen.reload') {
+        declared.push(typeof step.timeout === 'function' ? step.timeout(...args) : step.timeout);
+      }
+      return run(call(1_000, undefined, FIRST_SCREEN), ...args);
+    };
+    await expect(createScreenMembers(surface, {} as Screen, capturing).reload()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(declared).toEqual(['navigation']);
+  });
 });
 
 describe('a screen\'s waitForURL while the app quits', () => {

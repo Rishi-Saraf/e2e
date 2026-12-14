@@ -207,9 +207,10 @@ const STARTUP: readonly { readonly dir: string; readonly entry: string; readonly
   { dir: 'e2e', entry: 'run/worker/entry.ts', lazy: ['@modelcontextprotocol/server', '@clack/prompts', 'zod', 'commander', '@swc/anyfiles-image'] },
   // Every test file imports this entry.
   { dir: 'e2e', entry: 'index.ts', lazy: ['@swc/anyfiles-image'] },
-  // A config imports these in every process, and only a worker that runs an ACP step or leases a Limrun device calls them.
+  // A config imports these in every process, and only a worker that runs an ACP step or leases a Limrun or Argent Cloud device calls them.
   { dir: 'acp', entry: 'index.ts', lazy: ['@agentclientprotocol/sdk', '@modelcontextprotocol/server'] },
   { dir: 'limrun', entry: 'index.ts', lazy: ['@limrun/api'] },
+  { dir: 'argent', entry: 'index.ts', lazy: ['agent-device'] },
   // `e2e list`, and a run whose browsers a provider hosts, read the config without ever launching a browser.
   { dir: 'web', entry: 'index.ts', lazy: ['playwright-core'] },
   // A program that only drives a browser never decodes a PNG or runs the agent.

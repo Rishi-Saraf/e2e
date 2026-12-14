@@ -17,8 +17,8 @@ import {
   LOCATOR_ACTION_KINDS,
   POINTER_ACTION_KINDS,
   rejectUnknownKeys,
+  type Engine,
   type EngineAppDeclaration,
-  type EngineHandle,
   type EngineSessionHandle,
   type EngineValidateOptions,
   type EngineValidateResult,
@@ -35,7 +35,7 @@ import { ElectronSurface } from './surface.ts';
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface ElectronEngine extends EngineHandle<undefined, 'electron', ElectronExtension> {}
+export interface ElectronEngine extends Engine<undefined, 'electron', ElectronExtension> {}
 
 /**
  * Each Electron context starts with an empty user-data directory.
