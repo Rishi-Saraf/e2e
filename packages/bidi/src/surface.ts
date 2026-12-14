@@ -639,8 +639,22 @@ export class BidiSurface implements EngineDisposable {
    * the screen it left for the trace.
    */
   private async act(call: EngineCall, label: string, tab: Tab, input: (budget: Budget) => Promise<void>): Promise<void> {
+    const navBefore = tab.navigations;
     await withBudget(call, label, (budget) => tab.exclusive(() => this.worker.foreground.hold(tab, () => this.worker.sharesFront(), budget, () => this.tabs.shown, () => input(budget))));
-    if (call.origin === 'agent' && this.worker.options.settleMs > 0) await sleep(Math.min(this.worker.options.settleMs, call.timeoutMs), call.signal).catch(() => undefined);
+    if (call.origin === 'agent') {
+      if (this.worker.options.settleMs > 0) {
+        await sleep(Math.min(this.worker.options.settleMs, call.timeoutMs), call.signal).catch(() => undefined);
+      }
+      if (tab.navigations > navBefore && !tab.closed) {
+        // Wait for the new document's DOM to parse (up to 5s beyond settle, bounded by the call timeout) before the agent observes again.
+        const settleDeadline = Date.now() + Math.min(5_000, call.timeoutMs);
+        while (!tab.closed && !call.signal.aborted && Date.now() < settleDeadline) {
+          const state = await answerWithin(tab.call('readyState'), Math.max(1, settleDeadline - Date.now())).catch(() => undefined);
+          if (state === 'interactive' || state === 'complete') break;
+          await sleep(50, call.signal).catch(() => undefined);
+        }
+      }
+    }
     await this.traceScreen(tab);
   }
 

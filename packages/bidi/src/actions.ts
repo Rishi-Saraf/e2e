@@ -184,11 +184,19 @@ export async function swipeTab(tab: Tab, action: ActionOf<'swipe'>, budget: Budg
   await swipe(budget, tab, inside ? { x, y } : whole({ x: metrics.width / 2, y: metrics.height / 2 }), metrics, action);
 }
 
-/** `scrollTo` on the tab itself: the document's scrolling, to an edge. */
+/** `scrollTo` on the tab itself: the document's scrolling, or the app-shell scroll container under the viewport centre, following lazy-loaded content until settled. */
 export async function scrollTabTo(tab: Tab, edge: ActionOf<'scrollTo'>['edge'], budget: Budget): Promise<void> {
   if (tab.rootPageId === undefined) throw stale('the page has not been read yet');
   const home: NodeHome = { tab, context: tab.context, pageId: tab.rootPageId };
-  await budget.send(() => tab.op(home, 'scrollToEdge', edge));
+  const first = await budget.send(() => tab.op(home, 'scrollToEdge', edge));
+  if (first?.atEdge === undefined) return;
+  await pollCondition({
+    deadline: budget.waits,
+    signal: budget.call.signal,
+    negated: false,
+    evaluate: async () => (await budget.send(() => tab.op(home, 'scrollToEdgeSettle', edge))).atEdge !== false,
+    onTimeout: () => new EngineError('OPERATION_TIMEOUT', `the page did not stay at its ${edge} edge`, { retryable: false }),
+  });
 }
 
 /** Types into the focused element, one character at a time: no key goes out once the caller stopped waiting. */
@@ -556,11 +564,13 @@ async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
 /** Scrolls the node's container to an edge, then waits for it to stay there, as content that loads on reaching the edge may move it. */
 async function scrollTo(step: Step, action: ActionOf<'scrollTo'>): Promise<void> {
   await waitReady(step, 'checkConnected');
+  const first = await step.budget.send(() => op(step, 'scrollToEdge', action.edge));
+  if (first?.atEdge === undefined) return;
   await pollCondition({
     deadline: step.deadline,
     signal: step.call.signal,
     negated: false,
-    evaluate: async () => (await step.budget.send(() => op(step, 'scrollToEdge', action.edge))).atEdge,
+    evaluate: async () => (await step.budget.send(() => op(step, 'scrollToEdgeSettle', action.edge))).atEdge !== false,
     onTimeout: () => new EngineError('OPERATION_TIMEOUT', `the container did not stay at its ${action.edge} edge`, { retryable: false }),
   });
 }
@@ -603,14 +613,15 @@ async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () =>
   const { mouse } = tab;
   await budget.send(() => mouse.move(from.x, from.y));
   if (html) {
+    // On Chromium, attempt a trusted HTML5 drag via CDP `Input.setInterceptDrags` + `Input.dispatchDragEvent` so `event.isTrusted` is true.
     const to = await target();
+    const trusted = await tryChromiumTrustedDrag(budget, tab, from, to);
+    if (trusted) return;
     const dragged = await budget.send(() => tab.call('htmlDrag', from.x, from.y, to.x, to.y));
     if (dragged === 'dropped' || dragged === 'refused') {
       await budget.send(() => mouse.move(to.x, to.y));
       return;
     }
-    // An app that cancels `dragstart` follows the pointer itself (a sortable list), so the drag is the pointer's. The pointer's own
-    // drag fires `dragstart` once more, which the app cancels again.
   }
   await budget.send(() => mouse.down());
   try {
@@ -624,6 +635,74 @@ async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () =>
     await budget.send(() => mouse.move(to.x, to.y));
   } finally {
     await mouse.up();
+  }
+}
+
+/**
+ * Performs a trusted Chromium HTML5 drag using CDP `Input.setInterceptDrags`
+ * and `Input.dispatchDragEvent` so `event.isTrusted` is true. Returns `false`
+ * when CDP is unavailable (Firefox) or the element at `from` is not draggable
+ * / cancelled `dragstart`.
+ */
+async function tryChromiumTrustedDrag(budget: Budget, tab: Tab, from: ViewportPoint, to: ViewportPoint): Promise<boolean> {
+  let session: string | undefined;
+  try {
+    const res = (await tab.connection.send('goog:cdp.getSession' as never, { context: tab.context } as never)) as { session?: unknown };
+    if (typeof res?.session === 'string') session = res.session;
+  } catch {
+    return false;
+  }
+  if (session === undefined) return false;
+  const cdpSession = session;
+  const sub = await tab.connection
+    .send('session.subscribe', { events: ['goog:cdp.Input.dragIntercepted'], contexts: [tab.context] })
+    .catch(() => undefined);
+  const subId = (sub as { subscription?: string } | undefined)?.subscription;
+
+  let resolveIntercepted!: (data: unknown) => void;
+  const intercepted = new Promise<unknown>((resolve) => {
+    resolveIntercepted = resolve;
+  });
+  const off = tab.connection.on('goog:cdp.Input.dragIntercepted' as never, ((payload: { readonly session?: string; readonly params?: { readonly data: unknown } }) => {
+    if (payload.session === cdpSession && payload.params !== undefined) resolveIntercepted(payload.params.data);
+  }) as never);
+
+  try {
+    await tab.connection.send('goog:cdp.sendCommand' as never, {
+      method: 'Input.setInterceptDrags',
+      params: { enabled: true },
+      session: cdpSession,
+    } as never);
+    await budget.send(() => tab.mouse.down());
+    const midX = Math.round(from.x + (to.x - from.x) * 0.25);
+    const midY = Math.round(from.y + (to.y - from.y) * 0.25);
+    await budget.send(() => tab.mouse.move(midX === from.x && midY === from.y ? from.x + 6 : midX, midY));
+    const data = await answerOr(intercepted, 200, undefined);
+    if (data === undefined) {
+      await tab.mouse.up().catch(() => undefined);
+      await tab.mouse.move(from.x, from.y).catch(() => undefined);
+      return false;
+    }
+    const sendDrag = (type: 'dragEnter' | 'dragOver' | 'drop') =>
+      tab.connection.send('goog:cdp.sendCommand' as never, {
+        method: 'Input.dispatchDragEvent',
+        params: { type, x: Math.round(to.x), y: Math.round(to.y), data },
+        session: cdpSession,
+      } as never);
+    await budget.send(() => sendDrag('dragEnter'));
+    await budget.send(() => sendDrag('dragOver'));
+    await budget.send(() => sendDrag('drop'));
+    await tab.mouse.up().catch(() => undefined);
+    return true;
+  } catch {
+    await tab.mouse.up().catch(() => undefined);
+    return false;
+  } finally {
+    off();
+    await tab.connection
+      .send('goog:cdp.sendCommand' as never, { method: 'Input.setInterceptDrags', params: { enabled: false }, session: cdpSession } as never)
+      .catch(() => undefined);
+    if (subId !== undefined) await tab.connection.send('session.unsubscribe', { subscriptions: [subId] }).catch(() => undefined);
   }
 }
 
@@ -641,6 +720,6 @@ async function swipe(budget: Budget, tab: Tab, at: ViewportPoint, box: { readonl
 /** A key as the keyboard presses it: the key and the modifiers held with it. */
 function keyChord(key: string): { readonly key: string; readonly modifiers: readonly string[] } {
   const parsed = parseChord(key);
-  if (parsed === undefined) throw unsupported(`Unknown key: ${JSON.stringify(key)}`);
+  if (parsed === undefined) throw new TestError('INVALID_ARGUMENT', 'Unknown key: the key name is not recognized');
   return parsed;
 }

@@ -64,16 +64,24 @@ export interface BidiMouse {
   up(): Promise<void>;
 }
 
+/** Options for `screen.keyboard.type`. */
+export interface BidiTypeOptions extends ActionOptions {
+  /** Milliseconds between keys. Default: 0. */
+  delay?: number;
+}
+
 /** Keys sent to one tab, for whatever holds focus there. None takes a secret: fill one with `locator.fill`. */
 export interface BidiKeyboard extends Keyboard {
   /** Sends one key, with its modifiers: `'Escape'`, `'ControlOrMeta+A'`, `'Shift+Tab'`. */
   press(key: string, options?: ActionOptions): Promise<void>;
-  /** Types plain text key by key. */
-  type(text: string, options?: ActionOptions): Promise<void>;
+  /** Types plain text key by key, optionally `delay` milliseconds apart. */
+  type(text: string, options?: BidiTypeOptions): Promise<void>;
   /** Holds one key until `up`. */
   down(key: string): Promise<void>;
   /** Releases a held key. */
   up(key: string): Promise<void>;
+  /** Inserts text as an IME commit would: fires an `input` event and no key events. */
+  insertText(text: string): Promise<void>;
 }
 
 /**

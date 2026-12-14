@@ -115,8 +115,10 @@ export interface NodeOps {
    * the document. Whether anything moved.
    */
   scrollBy(dx: number, dy: number): { readonly moved: boolean };
-  /** Scrolls the element's container to an edge, as far as it goes; whether it is there now. */
+  /** Scrolls the element's container (or viewport center app-shell for the document root) to an edge; whether it is there now. */
   scrollToEdge(edge: 'top' | 'bottom' | 'left' | 'right'): { readonly atEdge: boolean };
+  /** Waits one rendered frame and checks whether the container stayed at `edge` without lazy-loaded extent growth, jumping again if it grew. */
+  scrollToEdgeSettle(edge: 'top' | 'bottom' | 'left' | 'right'): Promise<{ readonly atEdge: boolean }>;
   /** Checks enabled/visible, scrolls into view, waits for a stable box, re-checks enabled, clips to the document viewport, and hit-tests in one call. */
   probeActionable(enabled: boolean, center: boolean): Promise<ActionableProbe>;
   /** Runs `setValue`, else `selectContents` + `insertText`, in one call. */
@@ -664,14 +666,28 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     },
     scrollToEdge(edge) {
       const horizontal = edge === 'left' || edge === 'right';
+      const doc = live().ownerDocument;
+      const scrolling = doc?.scrollingElement ?? doc?.documentElement ?? null;
       const scrolls = (at: Element): boolean => {
         const style = getComputedStyle(at);
         const overflow = horizontal ? style.overflowX : style.overflowY;
         const room = horizontal ? at.scrollWidth - at.clientWidth : at.scrollHeight - at.clientHeight;
-        const page = at === at.ownerDocument.scrollingElement;
-        return room > 1 && (page ? overflow !== 'hidden' : overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay');
+        const page = at === scrolling;
+        return room > 1 && (page ? overflow !== 'hidden' && overflow !== 'clip' : overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay');
       };
-      let container: Element | null = live();
+      let start: Element | null = live();
+      if (doc !== null && start === doc.documentElement && scrolling !== null && !scrolls(scrolling) && typeof doc.elementFromPoint === 'function' && typeof innerWidth === 'number') {
+        const closed = Reflect.get(globalThis, Symbol.for('e2e.closedShadowRoots')) as WeakMap<Element, ShadowRoot> | undefined;
+        let at: Element | null = doc.elementFromPoint(innerWidth / 2, innerHeight / 2);
+        for (let depth = 0; at !== null && depth < 32; depth += 1) {
+          const shadow = at.shadowRoot ?? closed?.get(at) ?? null;
+          const inner = shadow?.elementFromPoint(innerWidth / 2, innerHeight / 2) ?? null;
+          if (inner === null || inner === at) break;
+          at = inner;
+        }
+        if (at !== null) start = at;
+      }
+      let container: Element | null = start;
       while (container !== null && !scrolls(container)) container = flatParent(container);
       if (container === null) return { atEdge: true };
       const max = horizontal ? container.scrollWidth - container.clientWidth : container.scrollHeight - container.clientHeight;
@@ -684,6 +700,65 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const now = horizontal ? container.scrollLeft : container.scrollTop;
       const goal = toward < 0 ? (now < -1 ? -max : 0) : now > 1 ? max : 0;
       return { atEdge: Math.abs(now - goal) <= 1 };
+    },
+    async scrollToEdgeSettle(edge) {
+      const horizontal = edge === 'left' || edge === 'right';
+      const doc = live().ownerDocument;
+      const scrolling = doc?.scrollingElement ?? doc?.documentElement ?? null;
+      const scrolls = (at: Element): boolean => {
+        const style = getComputedStyle(at);
+        const overflow = horizontal ? style.overflowX : style.overflowY;
+        const room = horizontal ? at.scrollWidth - at.clientWidth : at.scrollHeight - at.clientHeight;
+        const page = at === scrolling;
+        return room > 1 && (page ? overflow !== 'hidden' && overflow !== 'clip' : overflow === 'auto' || overflow === 'scroll' || overflow === 'overlay');
+      };
+      let start: Element | null = live();
+      if (doc !== null && start === doc.documentElement && scrolling !== null && !scrolls(scrolling) && typeof doc.elementFromPoint === 'function' && typeof innerWidth === 'number') {
+        const closed = Reflect.get(globalThis, Symbol.for('e2e.closedShadowRoots')) as WeakMap<Element, ShadowRoot> | undefined;
+        let at: Element | null = doc.elementFromPoint(innerWidth / 2, innerHeight / 2);
+        for (let depth = 0; at !== null && depth < 32; depth += 1) {
+          const shadow = at.shadowRoot ?? closed?.get(at) ?? null;
+          const inner = shadow?.elementFromPoint(innerWidth / 2, innerHeight / 2) ?? null;
+          if (inner === null || inner === at) break;
+          at = inner;
+        }
+        if (at !== null) start = at;
+      }
+      let container: Element | null = start;
+      while (container !== null && !scrolls(container)) container = flatParent(container);
+      if (container === null) return { atEdge: true };
+      const beforeExtent = horizontal ? container.scrollWidth : container.scrollHeight;
+      const beforeOffset = horizontal ? container.scrollLeft : container.scrollTop;
+      if (doc !== null && doc.visibilityState !== 'hidden' && typeof requestAnimationFrame === 'function') {
+        const clock = Reflect.get(globalThis, Symbol.for('e2e.bidi.clock')) as
+          | { readonly builtins?: { readonly setTimeout: typeof setTimeout; readonly clearTimeout: typeof clearTimeout; readonly requestAnimationFrame: typeof requestAnimationFrame; readonly cancelAnimationFrame: typeof cancelAnimationFrame } }
+          | undefined;
+        const nativeSetTimeout = clock?.builtins?.setTimeout ?? setTimeout;
+        const nativeClearTimeout = clock?.builtins?.clearTimeout ?? clearTimeout;
+        const nativeRaf = clock?.builtins?.requestAnimationFrame ?? requestAnimationFrame;
+        const nativeCancelRaf = clock?.builtins?.cancelAnimationFrame ?? cancelAnimationFrame;
+        await new Promise<void>((resolve) => {
+          const timer = nativeSetTimeout(() => {
+            nativeCancelRaf(req);
+            resolve();
+          }, 100);
+          const req = nativeRaf(() => {
+            nativeClearTimeout(timer);
+            nativeSetTimeout(resolve, 0);
+          });
+        });
+      }
+      const afterExtent = horizontal ? container.scrollWidth : container.scrollHeight;
+      const afterOffset = horizontal ? container.scrollLeft : container.scrollTop;
+      const max = horizontal ? container.scrollWidth - container.clientWidth : container.scrollHeight - container.clientHeight;
+      const toward = edge === 'top' || edge === 'left' ? -1 : 1;
+      const goal = toward < 0 ? (afterOffset < -1 ? -max : 0) : afterOffset > 1 ? max : 0;
+      if (afterExtent === beforeExtent && afterOffset === beforeOffset && Math.abs(afterOffset - goal) <= 1) {
+        return { atEdge: true };
+      }
+      const past = toward * 2 * (max + 1);
+      container.scrollTo(horizontal ? { left: past, behavior: 'instant' } : { top: past, behavior: 'instant' });
+      return { atEdge: false };
     },
     takesText() {
       const active = live();
@@ -723,6 +798,18 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     fillValue(value) {
       const set = ops.setValue(value);
       if (set !== null) return { kind: 'set', result: set };
+      const target = live();
+      // Firefox exposes <input type="month"> and <input type="week"> as `type === 'text'`; setting directly ensures both `input` and `change` fire.
+      if (target instanceof HTMLInputElement) {
+        const declared = (target.getAttribute('type') ?? '').toLowerCase();
+        if (declared === 'month' || declared === 'week') {
+          target.focus();
+          live();
+          target.value = value;
+          fire(target);
+          return { kind: 'set', result: { ok: true } };
+        }
+      }
       if (!ops.selectContents()) return { kind: 'lostFocus' };
       return ops.insertText(value) ? { kind: 'inserted' } : { kind: 'type' };
     },

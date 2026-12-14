@@ -6,6 +6,7 @@
  */
 
 import {
+  sleep,
   timeoutOption,
   ConfigurationError,
   customLocator,
@@ -25,9 +26,8 @@ import {
   type ScreenScope,
 } from '@e2e-dev/core/engine';
 import type { Budget } from './budget.ts';
-import { unsupported } from './errors.ts';
 import { decodeEvaluation, evaluationDeclaration, localValue, pageFunctionSource } from './evaluation.ts';
-import type { BidiExpectation, BidiKeyboard, BidiScreenMembers, FrameScreen } from './fixtures.ts';
+import type { BidiExpectation, BidiKeyboard, BidiScreenMembers, BidiTypeOptions, FrameScreen } from './fixtures.ts';
 import { hasKey } from './input.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
@@ -116,9 +116,11 @@ export function screenKeyboard(surface: BidiSurface, step: EngineStepFactory): B
   };
   const keyName = (value: unknown, method: string): string => {
     const name = plainText(value, method);
-    if (!hasKey(name)) throw unsupported(`the keyboard has no key ${JSON.stringify(name)}: name a key such as "Shift" or "Enter", or a character of a US keyboard`);
+    if (!hasKey(name)) throw new TestError('INVALID_ARGUMENT', 'Unknown key: the key name is not recognized');
     return name;
   };
+  const paced = (options: BidiTypeOptions | undefined): boolean =>
+    typeof options?.delay === 'number' && Number.isFinite(options.delay) && options.delay > 0;
   return {
     press: step<[key: string, options?: Options], void>({ name: 'screen.keyboard.press', label: keyLabel, timeout: (_key, options) => timeoutOption(options) }, async (call, key, options) => {
       const pressed = plainText(key, 'press');
@@ -133,12 +135,40 @@ export function screenKeyboard(surface: BidiSurface, step: EngineStepFactory): B
       const name = keyName(key, 'up');
       return budget.send(() => tab.keyboard.up(name));
     }),
-    type: step<[text: string, options?: Options], void>(
-      { name: 'screen.keyboard.type', label: (text) => `${typeof text === 'string' ? [...text].length : 0} chars`, timeout: (_text, options) => timeoutOption(options) },
+    type: step<[text: string, options?: BidiTypeOptions], void>(
+      { name: 'screen.keyboard.type', label: (text) => `${typeof text === 'string' ? [...text].length : 0} chars`, timeout: (_text, options) => timeoutOption(options) ?? (paced(options) ? 'test' : 'action') },
       async (call, text, options) => {
         const typed = plainText(text, 'type');
-        rejectUnknownOptions('screen.keyboard.type', options, ['timeout']);
-        await surface.input('keyboard.type', (tab, budget) => budget.send(() => tab.keyboard.type(typed)), call);
+        rejectUnknownOptions('screen.keyboard.type', options, ['delay', 'timeout']);
+        const delay = options?.delay ?? 0;
+        if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) {
+          throw new TestError('INVALID_ARGUMENT', 'screen.keyboard.type({ delay }) takes a number of milliseconds');
+        }
+        await surface.input(
+          'keyboard.type',
+          async (tab, budget) => {
+            if (delay === 0) {
+              await budget.send(() => tab.keyboard.type(typed));
+              return;
+            }
+            let first = true;
+            for (const ch of typed) {
+              if (!first) await sleep(delay, budget.call.signal);
+              first = false;
+              await budget.send(() => tab.keyboard.type(ch));
+            }
+          },
+          call,
+        );
+      },
+    ),
+    insertText: step<[text: string], void>(
+      { name: 'screen.keyboard.insertText', label: (text) => `${typeof text === 'string' ? [...text].length : 0} chars` },
+      async (call, text) => {
+        const inserted = plainText(text, 'insertText');
+        await surface.input('keyboard.insertText', async (tab, budget) => {
+          await budget.send(() => tab.focused('insertText', inserted));
+        }, call);
       },
     ),
   };

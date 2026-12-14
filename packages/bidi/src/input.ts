@@ -80,7 +80,100 @@ const KEY_CODES: Readonly<Record<string, string>> = {
   NumpadSubtract: '\uE027',
   NumpadDecimal: '\uE028',
   NumpadDivide: '\uE029',
+  CapsLock: 'CapsLock',
+  NumLock: 'NumLock',
+  ScrollLock: 'ScrollLock',
+  PrintScreen: 'PrintScreen',
+  ContextMenu: 'ContextMenu',
+  F13: 'F13',
+  F14: 'F14',
+  F15: 'F15',
+  F16: 'F16',
+  F17: 'F17',
+  F18: 'F18',
+  F19: 'F19',
+  F20: 'F20',
+  F21: 'F21',
+  F22: 'F22',
+  F23: 'F23',
+  F24: 'F24',
+  AudioVolumeMute: 'AudioVolumeMute',
+  AudioVolumeDown: 'AudioVolumeDown',
+  AudioVolumeUp: 'AudioVolumeUp',
+  MediaTrackNext: 'MediaTrackNext',
+  MediaTrackPrevious: 'MediaTrackPrevious',
+  MediaStop: 'MediaStop',
+  MediaPlayPause: 'MediaPlayPause',
+  BrowserBack: 'BrowserBack',
+  BrowserForward: 'BrowserForward',
+  BrowserRefresh: 'BrowserRefresh',
 };
+
+/** CDP key descriptors for keys that BiDi's WebDriver key-code table lacks or maps differently from Playwright (such as NumpadDecimal -> Delete and media keys). */
+interface CdpKeyDescriptor {
+  readonly key: string;
+  readonly code: string;
+  readonly keyCode: number;
+  readonly location?: number;
+}
+
+const CDP_KEY_DESCRIPTORS: Readonly<Record<string, CdpKeyDescriptor>> = {
+  NumpadDecimal: { key: 'Delete', code: 'NumpadDecimal', keyCode: 46, location: 3 },
+  CapsLock: { key: 'CapsLock', code: 'CapsLock', keyCode: 20 },
+  NumLock: { key: 'NumLock', code: 'NumLock', keyCode: 144 },
+  ScrollLock: { key: 'ScrollLock', code: 'ScrollLock', keyCode: 145 },
+  PrintScreen: { key: 'PrintScreen', code: 'PrintScreen', keyCode: 44 },
+  ContextMenu: { key: 'ContextMenu', code: 'ContextMenu', keyCode: 93 },
+  F13: { key: 'F13', code: 'F13', keyCode: 124 },
+  F14: { key: 'F14', code: 'F14', keyCode: 125 },
+  F15: { key: 'F15', code: 'F15', keyCode: 126 },
+  F16: { key: 'F16', code: 'F16', keyCode: 127 },
+  F17: { key: 'F17', code: 'F17', keyCode: 128 },
+  F18: { key: 'F18', code: 'F18', keyCode: 129 },
+  F19: { key: 'F19', code: 'F19', keyCode: 130 },
+  F20: { key: 'F20', code: 'F20', keyCode: 131 },
+  F21: { key: 'F21', code: 'F21', keyCode: 132 },
+  F22: { key: 'F22', code: 'F22', keyCode: 133 },
+  F23: { key: 'F23', code: 'F23', keyCode: 134 },
+  F24: { key: 'F24', code: 'F24', keyCode: 135 },
+  AudioVolumeMute: { key: 'AudioVolumeMute', code: 'AudioVolumeMute', keyCode: 173 },
+  AudioVolumeDown: { key: 'AudioVolumeDown', code: 'AudioVolumeDown', keyCode: 174 },
+  AudioVolumeUp: { key: 'AudioVolumeUp', code: 'AudioVolumeUp', keyCode: 175 },
+  MediaTrackNext: { key: 'MediaTrackNext', code: 'MediaTrackNext', keyCode: 176 },
+  MediaTrackPrevious: { key: 'MediaTrackPrevious', code: 'MediaTrackPrevious', keyCode: 177 },
+  MediaStop: { key: 'MediaStop', code: 'MediaStop', keyCode: 178 },
+  MediaPlayPause: { key: 'MediaPlayPause', code: 'MediaPlayPause', keyCode: 179 },
+  BrowserBack: { key: 'BrowserBack', code: 'BrowserBack', keyCode: 166 },
+  BrowserForward: { key: 'BrowserForward', code: 'BrowserForward', keyCode: 167 },
+  BrowserRefresh: { key: 'BrowserRefresh', code: 'BrowserRefresh', keyCode: 168 },
+};
+
+/** macOS editing commands sent via CDP `Input.dispatchKeyEvent({ commands })` on Chromium, matching Playwright's macEditingCommands. */
+const MAC_EDITING_COMMANDS: Readonly<Record<string, readonly string[]>> = {
+  'Alt+Control+Shift+KeyB': ['moveWordBackwardAndModifySelection'],
+  'Alt+Control+Shift+KeyF': ['moveWordForwardAndModifySelection'],
+  'Alt+Control+KeyB': ['moveWordBackward'],
+  'Alt+Control+KeyF': ['moveWordForward'],
+  'Meta+Shift+ArrowUp': ['moveToBeginningOfDocumentAndModifySelection'],
+  'Meta+Shift+ArrowDown': ['moveToEndOfDocumentAndModifySelection'],
+  'Meta+ArrowUp': ['moveToBeginningOfDocument'],
+  'Meta+ArrowDown': ['moveToEndOfDocument'],
+  'Meta+ArrowLeft': ['moveToLeftEndOfLine'],
+  'Meta+ArrowRight': ['moveToRightEndOfLine'],
+  'Meta+Shift+ArrowLeft': ['moveToLeftEndOfLineAndModifySelection'],
+  'Meta+Shift+ArrowRight': ['moveToRightEndOfLineAndModifySelection'],
+  'Alt+ArrowLeft': ['moveWordLeft'],
+  'Alt+ArrowRight': ['moveWordRight'],
+  'Alt+Shift+ArrowLeft': ['moveWordLeftAndModifySelection'],
+  'Alt+Shift+ArrowRight': ['moveWordRightAndModifySelection'],
+  'Alt+Backspace': ['deleteWordBackward'],
+  'Meta+Backspace': ['deleteToBeginningOfLine'],
+  'Control+KeyA': ['moveToBeginningOfParagraph'],
+  'Control+KeyE': ['moveToEndOfParagraph'],
+  'Control+KeyK': ['deleteToEndOfParagraph'],
+};
+
+const CDP_MODIFIER_BITS: Readonly<Record<string, number>> = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 
 /**
  * The physical keys of a US keyboard named by their code, as the character
@@ -224,8 +317,20 @@ export class Keyboard {
     this.held.delete(value);
   }
 
-  /** Presses and releases `name` while holding any unheld `modifiers`, in one protocol call. */
+  /** Presses and releases `name` while holding any unheld `modifiers`, in one protocol call (or via CDP for keys/shortcuts BiDi cannot encode). */
   async pressChord(name: string, modifiers: readonly string[]): Promise<void> {
+    const resolvedMods = modifiers.map(platformModifier);
+    const codeName = name.length === 1 && /^[a-zA-Z]$/.test(name) ? `Key${name.toUpperCase()}` : name;
+    const macKey = process.platform === 'darwin' ? `${[...new Set(resolvedMods)].toSorted().join('+')}+${codeName}` : '';
+    const macCommands = process.platform === 'darwin' ? own(MAC_EDITING_COMMANDS, macKey) : undefined;
+    const cdpKey = name === 'NumpadDecimal' && resolvedMods.includes('Shift') ? undefined : own(CDP_KEY_DESCRIPTORS, name);
+    if (cdpKey !== undefined || macCommands !== undefined) {
+      const dispatched = await this.dispatchCdpKey(cdpKey, name, codeName, resolvedMods, macCommands);
+      if (dispatched) {
+        this.held.delete(keyValue(name));
+        return;
+      }
+    }
     const value = keyValue(name);
     const mods = this.unheldValues(modifiers);
     const actions: KeyAction[] = [];
@@ -241,6 +346,58 @@ export class Keyboard {
       throw cause;
     }
     this.held.delete(value);
+  }
+
+  /** Dispatches a key press via Chromium CDP `Input.dispatchKeyEvent` when available; returns false on non-Chromium browsers. */
+  private async dispatchCdpKey(
+    descriptor: CdpKeyDescriptor | undefined,
+    name: string,
+    rawKey: string | undefined,
+    modifiers: readonly string[],
+    commands: readonly string[] | undefined,
+  ): Promise<boolean> {
+    let session: string | undefined;
+    try {
+      const res = (await this.connection.send('goog:cdp.getSession' as never, { context: this.context() } as never)) as { session?: unknown };
+      if (typeof res?.session === 'string') session = res.session;
+    } catch {
+      return false;
+    }
+    if (session === undefined) return false;
+    let modBits = 0;
+    for (const mod of modifiers) modBits |= CDP_MODIFIER_BITS[mod] ?? 0;
+    const key = descriptor?.key ?? name;
+    const code = descriptor?.code ?? rawKey ?? name;
+    const keyCode = descriptor?.keyCode ?? (code === 'ArrowUp' ? 38 : code === 'ArrowDown' ? 40 : code === 'ArrowLeft' ? 37 : code === 'ArrowRight' ? 39 : code === 'Backspace' ? 8 : key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+    const isKeypad = descriptor?.location === 3;
+    await this.connection.send('goog:cdp.sendCommand' as never, {
+      method: 'Input.dispatchKeyEvent',
+      params: {
+        type: 'rawKeyDown',
+        modifiers: modBits,
+        key,
+        code,
+        ...(isKeypad ? { isKeypad: true } : {}),
+        windowsVirtualKeyCode: keyCode,
+        nativeVirtualKeyCode: keyCode,
+        ...(commands === undefined ? {} : { commands: [...commands] }),
+      },
+      session,
+    } as never);
+    await this.connection.send('goog:cdp.sendCommand' as never, {
+      method: 'Input.dispatchKeyEvent',
+      params: {
+        type: 'keyUp',
+        modifiers: modBits,
+        key,
+        code,
+        ...(isKeypad ? { isKeypad: true } : {}),
+        windowsVirtualKeyCode: keyCode,
+        nativeVirtualKeyCode: keyCode,
+      },
+      session,
+    } as never);
+    return true;
   }
 
   /** Types `text` as key presses, one per character, in one call. */

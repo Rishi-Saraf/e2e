@@ -45,6 +45,13 @@ describe('parseChord', () => {
     expect(parseChord('a+b')).toBeUndefined();
   });
 
+  it('recognizes extended lock, function, context menu, and media keys', () => {
+    for (const key of ['CapsLock', 'NumLock', 'ScrollLock', 'ContextMenu', 'F13', 'F24', 'AudioVolumeMute', 'MediaPlayPause', 'BrowserBack']) {
+      expect(hasKey(key)).toBe(true);
+      expect(parseChord(key)).toEqual({ key, modifiers: [] });
+    }
+  });
+
   it('refuses a name every object inherits, which is no key', () => {
     for (const key of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
       expect(hasKey(key)).toBe(false);

@@ -164,8 +164,12 @@ export class Tab {
     }
   }
 
+  /** Counts navigations started in this tab, so agent actions can wait for DOMContentLoaded when an action triggers a navigation. */
+  navigations = 0;
+
   /** Takes a navigation that started in the tab's own document. */
   navigationStarted(navigation: string | null): void {
+    this.navigations += 1;
     if (navigation !== null && this.engineNavigations > 0) this.ownNavigation = navigation;
   }
 
