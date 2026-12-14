@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -32,7 +32,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -51,7 +51,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e3",
       "kind": "text"
@@ -70,7 +70,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e4",
       "kind": "scroll-area"
@@ -91,7 +91,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e5",
       "kind": "other"
@@ -112,7 +112,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e6",
       "kind": "other"
@@ -133,7 +133,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e7",
       "kind": "other"
@@ -154,7 +154,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e8",
       "kind": "other"
@@ -175,7 +175,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e9",
       "kind": "other"
@@ -196,7 +196,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e10",
       "kind": "other"
@@ -217,7 +217,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e11",
       "kind": "other"
@@ -238,7 +238,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e12",
       "kind": "other"
@@ -259,7 +259,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e13",
       "kind": "other"
@@ -280,7 +280,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e14",
       "kind": "other"
@@ -301,7 +301,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e15",
       "kind": "other"
@@ -322,7 +322,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e16",
       "kind": "other"
@@ -343,7 +343,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e17",
       "kind": "other"
@@ -364,7 +364,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e18",
       "kind": "other"
@@ -385,7 +385,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e19",
       "kind": "other"
@@ -406,7 +406,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e20",
       "kind": "other"
@@ -427,7 +427,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e21",
       "kind": "other"
@@ -448,7 +448,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e22",
       "kind": "other"
@@ -469,7 +469,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e23",
       "kind": "other"
@@ -490,7 +490,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e24",
       "kind": "other"
@@ -511,7 +511,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e25",
       "kind": "other"
@@ -532,7 +532,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e26",
       "kind": "other"
@@ -553,7 +553,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e27",
       "kind": "other"
@@ -574,7 +574,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e28",
       "kind": "other"
@@ -585,7 +585,7 @@
       "type": "Other",
       "role": "RCTViewComponentView",
       "subrole": "UIView",
-      "label": "Stack Transitions. Push a step inside a tab and act at once: tap a Continue button that sits where the previous step had one, with or without a header, or switch tabs while the push runs.",
+      "label": "Stack Transitions. Push a step and act at once: tap a Continue button that sits where the previous step had one, with or without a header.",
       "identifier": "Stack Transitions",
       "rect": {
         "x": 0,
@@ -595,7 +595,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e29",
       "kind": "other"
@@ -616,7 +616,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e30",
       "kind": "other"
@@ -636,7 +636,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e31",
       "kind": "other"
@@ -656,7 +656,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e32",
       "kind": "other"
@@ -676,7 +676,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e33",
       "kind": "other"
@@ -696,7 +696,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 57949,
+      "pid": 19809,
       "hittable": true,
       "ref": "e34",
       "kind": "other"

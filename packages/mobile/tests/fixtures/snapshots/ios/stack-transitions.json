@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -32,7 +32,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -52,7 +52,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e3",
       "kind": "button"
@@ -71,7 +71,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e4",
       "kind": "text"
@@ -90,7 +90,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e5",
       "kind": "navigation-bar"
@@ -109,7 +109,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e6",
       "kind": "text"
@@ -129,7 +129,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e7",
       "kind": "other"
@@ -149,7 +149,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e8",
       "kind": "text"
@@ -169,7 +169,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e9",
       "kind": "text"
@@ -189,7 +189,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e10",
       "kind": "text"
@@ -209,7 +209,7 @@
       },
       "enabled": true,
       "depth": 2,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e11",
       "kind": "text"
@@ -230,7 +230,7 @@
       },
       "enabled": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e12",
       "kind": "other"
@@ -241,18 +241,18 @@
       "type": "Button",
       "role": "RCTViewComponentView",
       "subrole": "UIView",
-      "label": "Steps, tab, 1 of 3",
+      "label": "Steps, tab, 1 of 2",
       "identifier": "tab-steps",
       "rect": {
         "x": 0,
         "y": 791.3333536883194,
-        "width": 134,
+        "width": 201,
         "height": 48.66668701171875
       },
       "enabled": true,
       "selected": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
       "ref": "e13",
       "kind": "button"
@@ -263,40 +263,19 @@
       "type": "Button",
       "role": "RCTViewComponentView",
       "subrole": "UIView",
-      "label": "Inbox, tab, 2 of 3",
-      "identifier": "tab-inbox",
-      "rect": {
-        "x": 134,
-        "y": 791.3333536883194,
-        "width": 134,
-        "height": 48.66668701171875
-      },
-      "enabled": true,
-      "depth": 1,
-      "pid": 32007,
-      "hittable": true,
-      "ref": "e14",
-      "kind": "button"
-    },
-    {
-      "index": 14,
-      "parentIndex": 0,
-      "type": "Button",
-      "role": "RCTViewComponentView",
-      "subrole": "UIView",
-      "label": "Plain, tab, 3 of 3",
+      "label": "Plain, tab, 2 of 2",
       "identifier": "tab-plain",
       "rect": {
-        "x": 268,
+        "x": 201,
         "y": 791.3333536883194,
-        "width": 134,
+        "width": 201,
         "height": 48.66668701171875
       },
       "enabled": true,
       "depth": 1,
-      "pid": 32007,
+      "pid": 20499,
       "hittable": true,
-      "ref": "e15",
+      "ref": "e14",
       "kind": "button"
     }
   ],

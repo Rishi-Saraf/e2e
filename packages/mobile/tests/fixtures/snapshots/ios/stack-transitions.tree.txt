@@ -11,6 +11,5 @@ screen
     text "Continue pushes step two."
       text "Continue pushes step two."
     other "Continue" #stack-continue
-    button "Steps, tab, 1 of 3" [selected] #tab-steps
-    button "Inbox, tab, 2 of 3" #tab-inbox
-    button "Plain, tab, 3 of 3" #tab-plain
+    button "Steps, tab, 1 of 2" [selected] #tab-steps
+    button "Plain, tab, 2 of 2" #tab-plain

@@ -27,7 +27,7 @@ screen
       other "Sequential Onboarding. Multi-step signup wizard where each step auto-focuses a field, so the keyboard covers the Continue button (and the second name field) from the moment the screen opens — occluded taps land on keyboard keys and corrupt the values, and the success screen echoes them exactly." #Sequential Onboarding
       other "Apple Pay. Start an Apple Pay payment and authorize it inside the out-of-process PassKit sheet." #Apple Pay
       other "Apple Pay Billing Address. PassKit requires a billing address before authorizing — fill the in-sheet address form from vision, then pay." #Apple Pay Billing Address
-      other "Stack Transitions. Push a step inside a tab and act at once: tap a Continue button that sits where the previous step had one, with or without a header, or switch tabs while the push runs." #Stack Transitions
+      other "Stack Transitions. Push a step and act at once: tap a Continue button that sits where the previous step had one, with or without a header." #Stack Transitions
       other "Control Inventory. The deterministic contract surface: plain controls with every state exposed, one exercise per runner verb. Not a hard surface." #Control Inventory
       other "Vertical scroll bar, 1 page" value="0%"
       other "Horizontal scroll bar, 1 page" value="0%"
