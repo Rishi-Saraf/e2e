@@ -23,7 +23,9 @@ const SIBLING_VERSIONS = readJson(import.meta.url, './sibling-versions.json') as
  */
 export function dependencyRange(version: string | undefined): string {
   if (version === undefined) return '0.x';
-  return version.includes('-') ? version : `^${version}`;
+  if (version.includes('-')) return version;
+  // A caret on `0.0.x` pins one exact patch in semver; a tilde admits patches within `0.0.x`.
+  return version.startsWith('0.0.') ? `~${version}` : `^${version}`;
 }
 
 /** The range init writes for a sibling `@e2e-dev/*` package released alongside this runner. */

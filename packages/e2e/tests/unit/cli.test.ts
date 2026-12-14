@@ -717,8 +717,8 @@ describe('e2e init argument parsing', () => {
   });
 
   it.each([
-    [['--engine', 'playwright'], 'error: --engine: unknown engine "playwright"; expected web, mobile, electron, desktop'],
-    [['--engine', 'none'], 'error: --engine: unknown engine "none"; expected web, mobile, electron, desktop'],
+    [['--engine', 'playwright'], 'error: --engine: unknown engine "playwright"; expected web, bidi, mobile, electron, desktop'],
+    [['--engine', 'none'], 'error: --engine: unknown engine "none"; expected web, bidi, mobile, electron, desktop'],
     [['--gateway', 'anthropic'], 'Allowed choices are vercel, openrouter, openai-compatible, claude-code, codex, chatgpt, copilot, opencode-console, grok, none.'],
     [['--example'], 'error: --example without a name asks which example, and --yes skips the prompts; name one of with-vite'],
     [['--example', 'my-app'], 'unknown example "my-app"; expected with-vite'],

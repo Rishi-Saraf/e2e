@@ -456,7 +456,7 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   // Only engines a pipeline has a job for: init writes none for an Electron target, which needs a display, or a macOS one, which needs a Mac with the Accessibility permission.
   const engineInstalled = existingConfig === undefined
     ? engines.some((id) => hasJob(getEnginePreset(id).platform))
-    : declaresDependency(manifest, '@e2e-dev/web') || declaresDependency(manifest, '@e2e-dev/mobile');
+    : declaresDependency(manifest, '@e2e-dev/web') || declaresDependency(manifest, '@e2e-dev/bidi') || declaresDependency(manifest, '@e2e-dev/mobile');
   // Asked once: a later run finds e2e already running in some service's pipeline and leaves the question out.
   const setUp = CI_SERVICES.some((service) => service.locate(repositoryRoot).existing);
   let ci: CiChoice = 'none';
@@ -550,7 +550,10 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
       model,
       existingConfig,
       existingConfigText,
-      newTargets: engines.map((id) => getEnginePreset(id).platform).map((platform) => ({ name: platform, platform })),
+      newTargets: engines.map((id) => {
+        const preset = getEnginePreset(id);
+        return { name: preset.id === 'bidi' ? 'bidi' : preset.platform, platform: preset.platform };
+      }),
       newStartsApp: scaffold?.startsApp === true,
       webBuild: existingConfigText === undefined ? app?.production?.build : servedBuild(manifest, existingConfigText),
       dependsOn: (name) => declaresDependency(manifest, name),
@@ -667,6 +670,7 @@ function planWorkflow(input: {
   readonly jobSuffix: string | undefined;
   readonly newStartsApp: boolean;
   readonly webBuild: string | undefined;
+  readonly webEngine?: 'web' | 'bidi' | 'both';
 }): PlannedWorkflow {
   const { cwd, repositoryRoot } = input;
   // A workspace member installs and caches at the workspace root, with the root's manager.
@@ -692,6 +696,7 @@ function planWorkflow(input: {
     secrets,
     jobs: input.jobs,
     ...(input.webBuild === undefined ? {} : { webBuild: input.webBuild }),
+    ...(input.webEngine === undefined ? {} : { webEngine: input.webEngine }),
     ...(input.jobSuffix === undefined ? {} : { jobSuffix: input.jobSuffix }),
   });
   return {
@@ -749,7 +754,7 @@ async function writePipeline(input: {
   let jobs: CiJobs;
   if (targets !== undefined) {
     jobs = ciJobs(targets, detectMobileBuilds(cwd, input.dependsOn));
-  } else if (input.dependsOn('@e2e-dev/web') && !input.dependsOn('@e2e-dev/mobile') && !noJobEngines().some(input.dependsOn)) {
+  } else if ((input.dependsOn('@e2e-dev/web') || input.dependsOn('@e2e-dev/bidi')) && !input.dependsOn('@e2e-dev/mobile') && !noJobEngines().some(input.dependsOn)) {
     clack.log.warn(`The pipeline runs every target in one web job; run e2e init again once ${input.existingConfig} loads to split them`);
     jobs = { web: 'all' };
   } else {
@@ -763,6 +768,9 @@ async function writePipeline(input: {
     clack.log.warn(`No web, iOS, or Android target to run in CI, so no pipeline; see ${DOCS_URL}/ci`);
     return;
   }
+  const hasWeb = input.dependsOn('@e2e-dev/web');
+  const hasBidi = input.dependsOn('@e2e-dev/bidi');
+  const webEngine = hasBidi && !hasWeb ? 'bidi' : hasBidi && hasWeb ? 'both' : 'web';
   const workflow = planWorkflow({
     service,
     cwd,
@@ -773,6 +781,7 @@ async function writePipeline(input: {
     jobSuffix: file.jobSuffix,
     newStartsApp: input.newStartsApp,
     webBuild: input.webBuild,
+    webEngine,
   });
   const absolute = path.join(input.repositoryRoot, file.file);
   mkdirSync(path.dirname(absolute), { recursive: true });

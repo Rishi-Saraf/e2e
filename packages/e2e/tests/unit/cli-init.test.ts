@@ -336,6 +336,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
       required: true,
       options: [
         expect.objectContaining({ value: 'web', label: 'Web', hint: 'Chrome, Firefox, WebKit' }),
+        expect.objectContaining({ value: 'bidi', label: 'Web (BiDi, experimental)', hint: 'Chromium, Firefox over WebDriver BiDi' }),
         expect.objectContaining({ value: 'mobile', label: 'Mobile', hint: 'iOS, Android' }),
         expect.objectContaining({ value: 'electron', label: 'Electron', hint: 'macOS, Windows, Linux' }),
         expect.objectContaining({ value: 'desktop', label: 'Desktop', hint: 'macOS' }),
@@ -696,8 +697,26 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 
   it('refuses a new config with no engine and writes nothing', async () => {
     expect(await init(dir, { yes: true, engines: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
-    expect(output()).toContain('A new config needs at least one engine: pick one, or pass --engine with web, mobile, electron, desktop');
+    expect(output()).toContain('A new config needs at least one engine: pick one, or pass --engine with web, bidi, mobile, electron, desktop');
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('scaffolds the bidi preset and scopes web+bidi examples by target', async () => {
+    expect(await init(dir, { yes: true, engines: ['bidi'], gateway: 'none', skills: [], mcp: [], ci: 'github-actions' })).toMatchObject({ exitCode: 0, engine: 'bidi' });
+    expect(read('e2e.config.ts')).toContain("import { bidi } from '@e2e-dev/bidi';");
+    expect(read('e2e.config.ts')).toContain("name: 'bidi'");
+    expect(read('e2e.config.ts')).toContain('engine: bidi()');
+    expect(read('.github/workflows/e2e.yml')).toContain('e2e-bidi install chromium --with-deps --only-shell');
+    expect(read('.github/workflows/e2e.yml')).toContain('~/.cache/e2e-bidi');
+
+    const both = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-web-bidi-'));
+    try {
+      expect(await init(both, { yes: true, engines: ['web', 'bidi'], gateway: 'none', skills: [], mcp: [], ci: 'none' })).toMatchObject({ exitCode: 0, engine: 'web,bidi' });
+      expect(readFileSync(path.join(both, 'tests/web.e2e.ts'), 'utf8')).toContain("{ targets: ['web'] }");
+      expect(readFileSync(path.join(both, 'tests/bidi.e2e.ts'), 'utf8')).toContain("{ targets: ['bidi'] }");
+    } finally {
+      rmSync(both, { recursive: true, force: true });
+    }
   });
 
   it('writes no model, skill, or MCP config when each flag says none', async () => {

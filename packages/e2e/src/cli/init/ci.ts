@@ -194,6 +194,8 @@ export interface WorkflowContext {
    * production build, which the config serves in CI.
    */
   readonly webBuild?: string;
+  /** Which browser engine(s) the web job installs: `'web'` (default), `'bidi'`, or `'both'`. */
+  readonly webEngine?: 'web' | 'bidi' | 'both';
   /** Appended to every GitLab job name; see {@link CiFile.jobSuffix}. */
   readonly jobSuffix?: string;
 }
@@ -542,8 +544,24 @@ export function renderGithubWorkflow(context: WorkflowContext): string {
   if (isScalar(firstJob)) firstJob.spaceBefore = false;
   if (context.jobs.web !== undefined) {
     const job = jobs.get('web') as YAMLMap;
+    const webEngine = context.webEngine ?? 'web';
     const browsers = byName(job, 'Install browsers');
-    browsers.set('run', templateCommand(context.manager, String(browsers.get('run'))));
+    if (webEngine === 'bidi') {
+      const steps = job.get('steps') as YAMLSeq;
+      const cache = steps.items.find((step): step is YAMLMap => isMap(step) && String(step.get('uses') ?? '').startsWith('actions/cache@'));
+      if (cache !== undefined) {
+        const withMap = cache.get('with') as YAMLMap | undefined;
+        if (withMap !== undefined) {
+          withMap.set('path', '~/.cache/e2e-bidi');
+          withMap.set('key', String(withMap.get('key')).replace(/^playwright-/, 'e2e-bidi-'));
+        }
+      }
+      browsers.set('run', templateCommand(context.manager, 'npx e2e-bidi install chromium --with-deps --only-shell'));
+    } else if (webEngine === 'both') {
+      browsers.set('run', `${templateCommand(context.manager, String(browsers.get('run')))}\n${templateCommand(context.manager, 'npx e2e-bidi install chromium --with-deps --only-shell')}`);
+    } else {
+      browsers.set('run', templateCommand(context.manager, String(browsers.get('run'))));
+    }
     const run = byName(job, 'Run e2e');
     if (context.webBuild !== undefined) {
       const steps = job.get('steps') as YAMLSeq;
@@ -645,21 +663,37 @@ export function renderGitlabPipeline(context: WorkflowContext): string {
     root.delete('e2e-web');
   } else {
     const job = root.get('e2e-web') as YAMLMap;
+    const webEngine = context.webEngine ?? 'web';
     // Yarn 2 and later keep their own cache and ignore --cache-folder.
     const store = manager === 'yarn' && context.yarnBerry === true ? undefined : GITLAB_STORE[manager];
     const usesCorepack = (manager === 'pnpm' && context.pnpmVersion === undefined) || (manager === 'yarn' && context.yarnBerry === true);
     job.set('image', `node:${context.nodeMajor ?? DEFAULT_NODE}`);
-    if (usesCorepack) (job.get('variables') as YAMLMap).set('COREPACK_ENABLE_DOWNLOAD_PROMPT', '0');
+    const variables = job.get('variables') as YAMLMap;
+    if (webEngine === 'bidi') {
+      variables.delete('PLAYWRIGHT_BROWSERS_PATH');
+      variables.set('E2E_BIDI_BROWSERS_PATH', '$CI_PROJECT_DIR/.cache/e2e-bidi');
+    } else if (webEngine === 'both') {
+      variables.set('E2E_BIDI_BROWSERS_PATH', '$CI_PROJECT_DIR/.cache/e2e-bidi');
+    }
+    if (usesCorepack) variables.set('COREPACK_ENABLE_DOWNLOAD_PROMPT', '0');
     (job.getIn(['cache', 'key', 'files']) as YAMLSeq).set(0, join(installDir, context.lockfile ?? LOCKFILE[manager]));
     const cachePaths = job.getIn(['cache', 'paths']) as YAMLSeq;
-    if (store === undefined) cachePaths.delete(1);
-    else cachePaths.set(1, `${join(installDir, store)}/`);
+    if (webEngine === 'bidi') cachePaths.set(0, '.cache/e2e-bidi/');
+    else if (webEngine === 'both') cachePaths.items.splice(1, 0, doc.createNode('.cache/e2e-bidi/') as Scalar<string>);
+    const storeIndex = webEngine === 'both' ? 2 : 1;
+    if (store === undefined) cachePaths.delete(storeIndex);
+    else cachePaths.set(storeIndex, `${join(installDir, store)}/`);
     const [, browsers, run] = (job.get('script') as YAMLSeq<Scalar<string>>).items;
+    const browserInstalls = webEngine === 'bidi'
+      ? [templateCommand(manager, 'npx e2e-bidi install chromium --with-deps --only-shell')]
+      : webEngine === 'both'
+        ? [templateCommand(manager, browsers!.value), templateCommand(manager, 'npx e2e-bidi install chromium --with-deps --only-shell')]
+        : [templateCommand(manager, browsers!.value)];
     job.set('script', doc.createNode([
       ...cd(installDir),
       ...gitlabInstall(context),
       ...(installDir === projectDir ? [] : projectDir === '' ? ['cd "$CI_PROJECT_DIR"'] : cd(projectDir)),
-      templateCommand(manager, browsers!.value),
+      ...browserInstalls,
       ...(context.webBuild === undefined ? [] : [runScriptCommand(manager, context.webBuild)]),
       templateCommand(manager, run!.value, context.jobs.web),
     ]));

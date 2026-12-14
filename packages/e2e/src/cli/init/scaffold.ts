@@ -60,7 +60,7 @@ function scriptCommand(manager: PackageManager, script: string, reuse: boolean):
  * port; in CI, when the project has a production build, it serves the build
  * the pipeline made.
  */
-function appTarget({ app, manager }: ScaffoldApp): string {
+function appTarget({ app, manager }: ScaffoldApp, preset: Pick<EnginePreset, 'id'>): string {
   const dev = scriptCommand(manager, app.dev, true);
   const command = app.production === undefined
     ? [
@@ -74,7 +74,8 @@ function appTarget({ app, manager }: ScaffoldApp): string {
       `      ? ${scriptCommand(manager, app.production.start, false)}`,
       `      : ${dev},`,
     ];
-  return ['{', '  engine: web(),', '  app: {', `    url: '${app.url}',`, ...command, '  },', '}'].join('\n');
+  const engineLines = preset.id === 'bidi' ? ["  name: 'bidi',", '  engine: bidi(),'] : ['  engine: web(),'];
+  return ['{', ...engineLines, '  app: {', `    url: '${app.url}',`, ...command, '  },', '}'].join('\n');
 }
 
 /** Every line of `text` after the first indented by `prefix`, for a block nested one level deeper. */
@@ -88,7 +89,7 @@ function indentTail(text: string, prefix: string): string {
  * is written once.
  */
 function targetsConfig(engines: NonEmpty<EnginePreset>, app: ScaffoldApp | undefined): string {
-  const target = (preset: EnginePreset): string => (preset.id === 'web' && app !== undefined ? appTarget(app) : preset.target);
+  const target = (preset: EnginePreset): string => ((preset.id === 'web' || preset.id === 'bidi') && app !== undefined ? appTarget(app, preset) : preset.target);
   const [engine, ...others] = engines;
   const settings = [...new Set(engines.flatMap((preset) => preset.settings))];
   if (others.length === 0) {
@@ -122,11 +123,17 @@ function exampleTests(engines: NonEmpty<EnginePreset>, ai: boolean): ScaffoldTes
 import { test } from './${TEST_FIXTURE_NAME}.js';
 
 `;
+  const platformCount = new Map<string, number>();
+  for (const preset of engines) platformCount.set(preset.platform, (platformCount.get(preset.platform) ?? 0) + 1);
   return engines.map((preset) => {
-    const options = engines.length === 1 ? '' : `{ platforms: ['${preset.platform}'] }, `;
+    const scope = engines.length === 1
+      ? ''
+      : (platformCount.get(preset.platform) ?? 0) > 1
+        ? `{ targets: ['${preset.id === 'bidi' ? 'bidi' : preset.platform}'] }, `
+        : `{ platforms: ['${preset.platform}'] }, `;
     return {
       name: engines.length === 1 ? 'example' : preset.file,
-      content: imports + preset.example(options) + (ai ? preset.aiExample(options) : ''),
+      content: imports + preset.example(scope) + (ai ? preset.aiExample(scope) : ''),
     };
   });
 }
@@ -162,8 +169,8 @@ export function createScaffold(engineIds: NonEmpty<EngineId>, model: ScaffoldMod
     ...(model === undefined ? [] : [agentConfig(model)]),
     targetsConfig(engines, app),
   ];
-  // Only the web target reads the detected app, and only one with a production build switches on CI.
-  const webApp = engines.some((engine) => engine.id === 'web') ? app : undefined;
+  // Only browser targets read the detected app, and only one with a production build switches on CI.
+  const webApp = engines.some((engine) => engine.id === 'web' || engine.id === 'bidi') ? app : undefined;
   const preamble = webApp?.app.production === undefined ? '' : `${CI_CONSTANT}\n\n`;
 
   return {
@@ -184,7 +191,7 @@ ${configFields.join('\n')}
     fixture: TEST_FIXTURE,
     tests: exampleTests(engines, gateway !== undefined),
     // A detected app's target has its own URL.
-    needsAppUrl: engines.some((engine) => engine.needsAppUrl && !(engine.id === 'web' && webApp !== undefined)),
+    needsAppUrl: engines.some((engine) => engine.needsAppUrl && !((engine.id === 'web' || engine.id === 'bidi') && webApp !== undefined)),
     /** Whether the config starts the app, which a fresh CI machine needs. */
     startsApp: webApp !== undefined,
   };

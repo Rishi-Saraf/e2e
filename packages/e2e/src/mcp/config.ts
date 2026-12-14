@@ -22,7 +22,7 @@ export function locateProjectConfig(options: ProjectOptions): string {
   if (configPath === undefined) {
     throw missingConfigError(
       options.cwd,
-      'pass engine to open_session to open a session without one: {engine: "@e2e-dev/web", app: {url: "<app URL>"}}, or {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "<app>"}}',
+      'pass engine to open_session to open a session without one: {engine: "@e2e-dev/web", app: {url: "<app URL>"}} (or "@e2e-dev/bidi"), or {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "<app>"}}',
     );
   }
   return configPath;

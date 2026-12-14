@@ -6,6 +6,10 @@ describe('dependencyRange', () => {
     expect(dependencyRange('0.7.0')).toBe('^0.7.0');
   });
 
+  it('uses a tilde range for 0.0.x sibling packages', () => {
+    expect(dependencyRange('0.0.1')).toBe('~0.0.1');
+  });
+
   it('pins a canary engine to the exact build recorded next to the runner', () => {
     expect(dependencyRange('0.8.0-canary-20260910135247')).toBe('0.8.0-canary-20260910135247');
   });

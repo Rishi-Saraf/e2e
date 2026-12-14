@@ -67,6 +67,39 @@ export function getEnginePresets() {
       platform: 'web',
     },
     {
+      id: 'bidi',
+      label: 'Web (BiDi, experimental)',
+      hint: 'Chromium, Firefox over WebDriver BiDi',
+      dependencies: siblingDependency('@e2e-dev/bidi'),
+      imports: ["import { bidi } from '@e2e-dev/bidi';"],
+      target: `{
+  name: 'bidi',
+  engine: bidi(),
+  app: {
+    url: process.env.APP_URL ?? 'http://localhost:3000',
+    // Or let the runner start the dev server:
+    // command: { executable: 'npm', args: ['run', 'dev'] },
+  },
+}`,
+      settings: [],
+      file: 'bidi',
+      example: (options: string) => `test('app opens', ${options}async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen.locator('body')).toBeVisible();
+});
+`,
+      aiExample: (options: string) => `
+// With the model key in the environment, uncomment:
+// test('the agent drives a flow', ${options}async ({ agent, screen }) => {
+//   await screen.navigate('/');
+//   await agent.act('one goal in natural language');
+//   await agent.assert('one question about the screen');
+// });
+`,
+      needsAppUrl: true,
+      platform: 'web',
+    },
+    {
       id: 'mobile',
       label: 'Mobile',
       hint: 'iOS, Android',
