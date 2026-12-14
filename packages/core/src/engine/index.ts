@@ -99,6 +99,32 @@ export {
 export type { AppPermissionState, Expectable, JsonValue, Locator, Screen, ScreenScope, Secret, WebResponse } from '../types.ts';
 export { isSecret } from '../secrets.ts';
 export { guardKeyboard, keyLabel } from '../internal/keys.ts';
+export {
+  asBrowserProvider,
+  prepareLeases,
+  WorkerLeases,
+  type BrowserDownloadContext,
+  type BrowserLease,
+  type BrowserProvider,
+  type BrowserProviderDownloads,
+  type BrowserProviderScope,
+  type BrowserReleaseContext,
+  type BrowserRequest,
+  type BrowserWorkerData,
+  type CdpTarget,
+  type LeaseDownloads,
+  type LeaseRecording,
+} from './provider.ts';
+export {
+  isProviderRecording,
+  stopProviderRecording,
+  type ProviderRecordContext,
+  type ProviderRecording,
+  type ProviderRecordingResult,
+  type ProviderRecordingStopContext,
+  type ProviderRecordingTarget,
+} from './provider-recording.ts';
+export { releaseEach, type SweepOutcome } from './sweep.ts';
 
 // =====================================================================
 // The engine
