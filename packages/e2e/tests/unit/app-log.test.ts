@@ -116,14 +116,14 @@ describe('StepRecorder.recordAppEvent', () => {
     ]);
   });
 
-  it('strips URL userinfo and redacts network metadata, URLs, and response bodies before clipping', async () => {
+  it('strips URL userinfo, query, and fragment and redacts network metadata, URLs, and response bodies before clipping', async () => {
     const steps = new StepRecorder('attempt', { redact: (text) => text.replaceAll('s3cr3t-token', '<secret:tok>') });
     await steps.run('app', 'app.open', '/', async () => {
       steps.recordAppEvent({
         kind: 'network',
         network: {
           method: 'x-s3cr3t-token',
-          url: 'https://alice:hunter2@app.test/api/login?token=s3cr3t-token',
+          url: 'https://alice:hunter2@app.test/api/login/s3cr3t-token?token=unregistered-query#private-frag',
           status: 400,
           resourceType: 'fetch-s3cr3t-token',
           contentType: 'application/vnd.s3cr3t-token+json',
@@ -133,12 +133,12 @@ describe('StepRecorder.recordAppEvent', () => {
     });
     const net = steps.all()[0]!.events[0]!.network!;
     expect(net.method).toBe('x-<secret:tok>');
-    expect(net.url).toBe('https://app.test/api/login?token=<secret:tok>');
+    expect(net.url).toBe('https://app.test/api/login/<secret:tok>');
     expect(net.resourceType).toBe('fetch-<secret:tok>');
     expect(net.contentType).toBe('application/vnd.<secret:tok>+json');
     expect(net.responseBody).not.toContain('s3cr3t');
     expect(net.responseBody!.startsWith(`${'a'.repeat(1020)}<se`)).toBe(true);
-    expect(steps.appLog()[0]!.text).toBe('x-<secret:tok> https://app.test/api/login?token=<secret:tok> 400');
+    expect(steps.appLog()[0]!.text).toBe('x-<secret:tok> https://app.test/api/login/<secret:tok> 400');
   });
 
   it('caps per-step network events while allowing errors to evict 2xx entries and reserves error body budget', async () => {
@@ -266,7 +266,7 @@ describe('the session app log route', () => {
     fake.emit(0, {
       type: 'network',
       method: 'POST-topsecret',
-      url: '/broken?k=topsecret',
+      url: '/broken/topsecret?k=topsecret',
       status: 503,
       resourceType: 'fetch-topsecret',
       contentType: 'application/vnd.topsecret+json',
@@ -283,7 +283,7 @@ describe('the session app log route', () => {
         kind: 'network',
         network: {
           method: 'POST-topsecret',
-          url: '/broken?k=topsecret',
+          url: '/broken/topsecret',
           status: 503,
           resourceType: 'fetch-topsecret',
           contentType: 'application/vnd.topsecret+json',
@@ -298,7 +298,7 @@ describe('the session app log route', () => {
     expect(heardNet).toEqual({
       type: 'network',
       method: 'POST-<secret:k>',
-      url: '/broken?k=<secret:k>',
+      url: '/broken/<secret:k>?k=<secret:k>',
       status: 503,
       resourceType: 'fetch-<secret:k>',
       contentType: 'application/vnd.<secret:k>+json',

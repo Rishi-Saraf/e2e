@@ -15,6 +15,7 @@ import { asEngineError, classifyError, redactErrorDetails, serializeError, TestE
 import { timestamp } from '../internal/ids.ts';
 import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
+import { navigationLabel } from '../internal/urls.ts';
 import type { PhaseTimeout } from './budget.ts';
 import type { GuestRecord } from './guest-steps.ts';
 import type { AppEvent, AppLogEntry, AppLogSource, AppNetworkEvent } from '../engine/surface.ts';
@@ -478,19 +479,6 @@ export interface AppLogRecord {
 export const MAX_NETWORK_URL_CHARS = 1_024;
 /** Characters of a network event's metadata tokens (`method`, `resourceType`, `contentType`). */
 const MAX_NETWORK_META_CHARS = 128;
-
-/** Strips `user:pass@` from a parseable URL before redaction or storage; leaves other strings untouched. */
-function stripUrlUserinfo(url: string): string {
-  try {
-    const parsed = new URL(url);
-    if (parsed.username === '' && parsed.password === '') return url;
-    parsed.username = '';
-    parsed.password = '';
-    return parsed.toString();
-  } catch {
-    return url;
-  }
-}
 
 /** Whether two network events on the same step represent identical repeated calls that fold together. */
 function sameNetworkFold(a: StepEventNetwork, b: StepEventNetwork): boolean {
@@ -1179,7 +1167,10 @@ export class StepRecorder {
       return;
     }
     if (event.kind === 'network') {
-      const { network } = event;
+      // Strip userinfo, query, and fragment from every recorded network URL, matching `appLogEntry` and navigation labels.
+      const safeUrl = navigationLabel(event.network.url).trim();
+      if (safeUrl === '') return;
+      const network = safeUrl === event.network.url ? event.network : { ...event.network, url: safeUrl };
       // File delayed async network events under the step active when the request started, not when the body read finished.
       const networkTarget = this.stepForTime(network.startedAt) ?? target;
       if (isNetworkErrorOrWarning(network)) {
@@ -1277,7 +1268,7 @@ export class StepRecorder {
     const body = network.responseBody === undefined ? undefined : bound(this.redactText(network.responseBody).trim(), bodyLimit);
     return obj({
       method,
-      url: clean(stripUrlUserinfo(network.url), MAX_NETWORK_URL_CHARS),
+      url: clean(navigationLabel(network.url), MAX_NETWORK_URL_CHARS),
       status: network.status,
       error: network.error === undefined ? undefined : clean(network.error, MAX_EVENT_DETAIL_CHARS),
       resourceType: network.resourceType === undefined ? undefined : clean(network.resourceType, MAX_NETWORK_META_CHARS),
@@ -1315,7 +1306,7 @@ export class StepRecorder {
     const statusPart = network.status === undefined ? undefined : `${network.status}${reason}`;
     const outcome = [statusPart, network.error].filter((part) => part !== undefined && part !== '').join(' ');
     const method = this.redactMethod(network.method);
-    return `${method} ${stripUrlUserinfo(network.url)}${outcome === '' ? '' : ` ${outcome}`}`.replace(/\s+/g, ' ').trim();
+    return `${method} ${navigationLabel(network.url)}${outcome === '' ? '' : ` ${outcome}`}`.replace(/\s+/g, ' ').trim();
   }
 
   private fileNetwork(target: StepRecord, raw: AppNetworkEvent, at: string): void {
