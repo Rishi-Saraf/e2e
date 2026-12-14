@@ -20,6 +20,7 @@ import PermissionPrompt from "./Examples/PermissionPrompt";
 import PhotoPicker from "./Examples/PhotoPicker";
 import ProductCatalog from "./Examples/ProductCatalog";
 import SequentialOnboarding from "./Examples/SequentialOnboarding";
+import StackTransitions from "./Examples/StackTransitions";
 import StickyChrome from "./Examples/StickyChrome";
 import StripePaymentSheet from "./Examples/StripePaymentSheet";
 import TextInputs from "./Examples/TextInputs";
@@ -180,6 +181,12 @@ export const examples: Example[] = [
     description:
       "PassKit requires a billing address before authorizing — fill the in-sheet address form from vision, then pay.",
     platform: "ios",
+  },
+  {
+    component: StackTransitions,
+    name: "Stack Transitions",
+    description:
+      "Push a step inside a tab and act at once: tap a Continue button that sits where the previous step had one, or switch tabs while the push runs.",
   },
   {
     component: ControlInventory,

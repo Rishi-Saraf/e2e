@@ -31,8 +31,8 @@ from the directory it runs in.
 - `e2e.config.ts` + `tests/`: the deterministic suite, locators only.
 - `e2e.agent.config.ts` + `tests-agent/`: the agentic suite, derived from the
   deterministic config. One `agent.act` per scenario (Control Inventory
-  excepted) with the catalog description as its goal and a deterministic
-  check on the success message.
+  and Stack Transitions excepted) with the catalog description as its goal
+  and a deterministic check on the success message.
   A scenario whose tree is merged or hidden on purpose tells the model so
   and is judged from a screenshot; one whose surface renders out of process
   (PassKit, the photo picker) says the sheet is not in the tree, and the
@@ -138,6 +138,14 @@ success state. It holds plain controls with every state exposed, for the
 deterministic suite (`tests/controls.e2e.ts`, `tests/device-fixture.e2e.ts`);
 the agentic suite leaves it out.
 
+Stack Transitions is ours, not copied from the e2e-inc monorepo. It gates
+the runner, not an agent: a test's tap sent while a native stack push
+is still running, on a control that did not move (the tab bar outside the
+stack, and a Continue button the pushed step places where the old step had
+one). Its deterministic tests are in `tests/stack-transitions.e2e.ts`. An
+agent's step waits for the screen to settle before it reads it, so it never
+sends that tap, and the agentic suite leaves the scenario out.
+
 The Login Form and Flattened Login account is declared as the `benchmark`
 credential in `e2e.config.ts`, so tests reach it through
 `credentials.user('benchmark')`.
@@ -168,6 +176,7 @@ credential in `e2e.config.ts`, so tests reach it through
 | Sequential Onboarding       | Auto-focused wizard steps where the keyboard covers Continue                |
 | Apple Pay (iOS)             | Out-of-process PassKit sheet the agent must authorize                       |
 | Apple Pay Billing (iOS)     | PassKit sheet requiring a billing address filled from vision before paying  |
+| Stack Transitions           | A test's tap during a native stack push, on a control that did not move     |
 | Control Inventory           | Plain controls, one exercise per runner verb, read, and matcher             |
 
 ### Apple Pay fixture

@@ -5,10 +5,11 @@
  * (`tests/<slug>.e2e.ts`), and `apps/mobile-benchmark/README.md` promises one
  * `agent.act` per scenario. The web side checks the deterministic twin only,
  * since the web agentic suite is intentionally partial; the mobile side
- * checks the agentic list with one documented exception, the Control
- * Inventory the agentic suite deliberately leaves out (a new exception needs
- * a written reason). A catalog whose parse finds no scenarios fails too, so a
- * format change cannot pass the check by checking nothing.
+ * checks the agentic list with two documented exceptions the agentic suite
+ * deliberately leaves out, Control Inventory and Stack Transitions (a new
+ * exception needs a written reason). A catalog whose parse finds no
+ * scenarios fails too, so a format change cannot pass the check by checking
+ * nothing.
  *
  * Usage: `node scripts/check-benchmark-coverage.ts`, part of `pnpm check`.
  * Exits 1 listing every gap.
@@ -22,7 +23,7 @@ import { mobileNames, mobileProblems, unreadableMobileNames, unreadableWebSlugs,
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /** Mobile names the agentic suite deliberately leaves out, from `apps/mobile-benchmark/README.md`. */
-const MOBILE_WITHOUT_AGENT = ['Control Inventory'];
+const MOBILE_WITHOUT_AGENT = ['Control Inventory', 'Stack Transitions'];
 
 const webDir = join(ROOT, 'apps', 'web-benchmark');
 const mobileDir = join(ROOT, 'apps', 'mobile-benchmark');
