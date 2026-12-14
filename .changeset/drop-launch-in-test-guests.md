@@ -14,6 +14,9 @@ For automatic cleanup and reporting, use the test's `launch` fixture. Names can 
 ```diff
 - import { launch } from '@e2e-dev/core';
 - import { web } from '@e2e-dev/web/engine';
-- await using second = await launch(web(), { app: { url: app.baseUrl } });
-+ await using second = await launch({ name: 'second' });
+- test('chat', async ({ app }) => {
+-   await using second = await launch(web(), { app: { url: app.baseUrl } });
++ test('chat', async ({ launch }) => {
++   await using second = await launch({ name: 'second' });
+  });
 ```
