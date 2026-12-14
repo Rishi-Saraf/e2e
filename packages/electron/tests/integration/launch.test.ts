@@ -207,7 +207,16 @@ describe('launch', () => {
 
   it('quotes a last stderr line that has no newline', async () => {
     const { launch } = appWith(`process.stderr.write('license failure'); process.exit(3);`);
-    expect(String(await launch().then(() => undefined, (error: unknown) => error))).toMatch(/license failure/);
+    expect(String(await launch().then(() => undefined, (error: unknown) => error))).toMatch(/\(with exit code 3\)\. The app wrote to stderr:\n(.*\n)*license failure$/);
+  });
+
+  it('sees the app quit when its last stderr write had no newline, before the inspector says it waits', async () => {
+    const { directory, launch } = appWith(`app.whenReady().then(() => { process.stderr.write('bye'); app.exit(4); });`);
+    const started = Date.now();
+    const failure = await launch().then(() => undefined, (error: unknown) => error);
+    expect(String(failure)).toMatch(/the app quit before it opened a window \(with exit code 4\)\. The app wrote to stderr:\n(.*\n)*bye$/);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(await gone(directory)).toBe(true);
   });
 
   it('quotes no part of a long stderr line, which could cut a secret that holds white space', async () => {
@@ -503,13 +512,15 @@ app.whenReady().then(() => {
   spaces.setVisibleOnAllWorkspaces(true); spaces.visibleOnAllWorkspaces = true;
   app.on('browser-window-created', (_event, window) => watch('popup', window));
   app.focus({ steal: true });
-  if (process.platform === 'darwin') { app.show(); app.dock.show(); app.setActivationPolicy('regular'); }
+  if (process.platform === 'darwin') { app.show(); app.dock.show(); app.setActivationPolicy('regular'); main.setEnabled(false); }
 });`, [], true);
     await launch();
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'const popup = window.open(""); popup.document.write("<title>Popup</title>"); popup.document.close()', userGesture: true });
     await expect.poll(() => windows.open().length).toBe(2);
     expect(await seenBy(app)).toEqual([]);
     expect(await app.evaluate(() => (globalThis as unknown as { kinds: boolean[] }).kinds, undefined)).toEqual([true, true, true, true, true, true, true]);
+    // macOS disables a window under a sheet, which would show it: the window stays enabled.
+    if (process.platform === 'darwin') expect(await app.evaluate(({ BrowserWindow: Window }) => Window.getAllWindows().every((window) => window.isEnabled()), undefined)).toBe(true);
     expect(await app.evaluate(({ BrowserWindow: Window }) => Window.getAllWindows().map((window) => window.isFullScreenable()), undefined)).not.toContain(true);
     await expect.poll(() => dockShown(app)).toBe(false);
   });
@@ -629,7 +640,7 @@ app.whenReady().then(() => {
 
   it('shows no error box for an error the main process does not catch, and quotes it when the launch fails', async () => {
     const failure = await appWith('this is not JavaScript', [], true).launch(5000).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the app opened no window within .*Uncaught exception in the main process: SyntaxError: Unexpected identifier 'is'$/s) });
+    expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the app opened no window within .*Uncaught exception in the main process: SyntaxError: Unexpected identifier 'is'/s) });
   });
 
   it('keeps the app running after an error its main process does not catch, whatever was thrown, and writes it to the app\'s log', async () => {
@@ -642,10 +653,20 @@ app.whenReady().then(() => {
       setTimeout(() => {
         throw new Error('thrown later');
       }, 10);
+      setTimeout(() => {
+        const error = new Error('no stack');
+        Object.defineProperty(error, 'stack', {
+          get: () => {
+            throw new Error('stack getter');
+          },
+        });
+        throw error;
+      }, 20);
     }, undefined);
     await expect.poll(() => logs.filter((line) => line.includes('Uncaught exception in the main process'))).toEqual([
       '[main] Uncaught exception in the main process: null',
       expect.stringMatching(/^\[main\] Error: thrown later\n.*\nUncaught exception in the main process: Error: thrown later$/s),
+      '[main] Uncaught exception in the main process, of a value the engine could not describe',
     ]);
     expect(await app.evaluate(() => 'running', undefined)).toBe('running');
   });
@@ -689,6 +710,27 @@ app.whenReady().then(() => ${LOADED});`, [], true);
     const failure = await launch(5000).then(() => undefined, (error: unknown) => error);
     expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/electron\(\{ hidden \}\) needs the app's main process to open an inspector, and it opened none, so nothing kept its windows hidden/) });
     expect(await gone(appDirectory)).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('says the app did not start, rather than that it opened no inspector, when the launch runs out of time before either', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-slow-start-'));
+    directories.push(directory);
+    const wrapper = path.join(directory, 'electron-slow-to-start');
+    writeFileSync(wrapper, `#!/bin/sh\nsleep 30\nexec ${JSON.stringify(electronBinary())} "$@"\n`, { mode: 0o755 });
+    const failure = await appWith(`app.whenReady().then(() => ${LOADED});`, [], true, wrapper).launch(3000).then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the app did not start within \d+ms: its main process printed no inspector address/) });
+    expect(await gone(directory)).toBe(true);
+  });
+
+  // An inspector that never stops at a first line, as Electron's does not when a packaged app's main script fails to load.
+  it.skipIf(process.platform === 'win32')('says the main script may have failed to load when the app never stops for the engine', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-never-stops-'));
+    directories.push(directory);
+    const wrapper = path.join(directory, 'node-never-stops');
+    writeFileSync(wrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} --inspect=0 -e "setInterval(() => undefined, 1000)"\n`, { mode: 0o755 });
+    const failure = await appWith('', [], true, wrapper).launch(3000).then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the engine could not hide the app's windows within \d+ms: the app's main script may have failed to load/) });
+    expect(await gone(directory)).toBe(true);
   });
 
   // A binary whose main process stops for the inspector but has no Electron in it: the engine's code fails while the app waits.

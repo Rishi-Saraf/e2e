@@ -336,13 +336,26 @@ export class AppProcess {
       let hookRan = false;
       hiding = new Promise<void>((resolve, reject) => {
         const timeoutMs = deadline.remaining();
+        let settled = false;
+        const timedOut = async (): Promise<EngineError> => {
+          // The main script never stopped for the engine, as one that fails to load before its first line does.
+          if (process.inspectorSeen) return new EngineError('INVALID_STATE', `the engine could not hide the app's windows within ${timeoutMs}ms: the app's main script may have failed to load${stderrQuote(process)}`, { retryable: false });
+          // The browser answers only once the main process is past where it prints its inspector's address: an app that
+          // opened no inspector, and no window in time or only a BaseWindow. One that answers nothing is still starting.
+          if ((await answerWithin(process.browser.root.send('Browser.getVersion'), ANSWER_MS)) !== undefined) return unsupported(NO_INSPECTOR_HIDDEN);
+          return new EngineError('INVALID_STATE', `the app did not start within ${timeoutMs}ms: its main process printed no inspector address${stderrQuote(process)}`, { retryable: false });
+        };
         // The launch's one bound on its hidden phase: the app's code, and so its first window, waits for it.
         const timer = setTimeout(() => {
-          process.killNow();
-          // An app that printed no inspector address never waited for one: it opened no window in time, or only a BaseWindow.
-          reject(process.inspectorSeen ? new EngineError('INVALID_STATE', `the engine could not hide the app's windows within ${timeoutMs}ms, while the app's code waited for it${stderrQuote(process)}`, { retryable: false }) : unsupported(NO_INSPECTOR_HIDDEN));
+          void timedOut().then((error) => {
+            if (settled) return;
+            process.killNow();
+            settle(error);
+          });
         }, timeoutMs);
         settle = (cause) => {
+          if (settled) return;
+          settled = true;
           clearTimeout(timer);
           if (cause === undefined) resolve();
           else reject(cause);

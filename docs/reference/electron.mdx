@@ -217,7 +217,7 @@ What a hidden run doesn't hide, or reports differently:
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does. Nothing kept its windows hidden, and the launch fails. |
 | `ENGINE_FAILURE` | The engine could not keep the windows hidden before the app's code ran, such as on Electron older than 30 or with an inspector it cannot connect to. The launch fails and the app is killed. |
-| `APP_NOT_OPEN` | The launch's time ran out while the app's code waited for the engine to hide its windows. The app is killed. |
+| `APP_NOT_OPEN` | The launch's time ran out before the engine could hide the app's windows, such as when the app starts slowly or its main script fails to load. The app is killed. |
 
 #### The app under test
 
@@ -282,8 +282,9 @@ them.
 | `-ApplePersistenceIgnoreState YES` | On macOS only, after your arguments: an app the engine killed is not asked, in a modal alert, whether to reopen its windows. macOS reads the setting only as two arguments, so the app's `process.argv` ends with both, `-ApplePersistenceIgnoreState` and then `YES`, which is no switch. An app that opens its leftover arguments as files or URLs must skip both. |
 
 `app.launchArguments` and `launch({ launchArguments })` must not set `--user-data-dir`,
-`--inspect`, `--inspect-brk`, `--inspect-port`, `--inspect-publish-uid`,
-`--remote-debugging-port`, or `--remote-debugging-pipe`: the engine owns them.
+`--inspect`, `--inspect-brk`, `--inspect-brk-node`, `--inspect-port`,
+`--inspect-publish-uid`, `--debug-port`, `--remote-debugging-port`, or
+`--remote-debugging-pipe`: the engine owns them.
 
 #### Environment
 

@@ -76,7 +76,7 @@ export interface ResolvedElectronOptions {
  */
 export function ownedArgument(argument: string): string | undefined {
   if (/^--user-data-dir(=|$)/.test(argument)) return 'must not set --user-data-dir: the engine gives every attempt an empty one of its own';
-  const port = /^(--inspect(-brk|-port|-publish-uid)?|--remote-debugging-port|--remote-debugging-pipe)(=|$)/.exec(argument);
+  const port = /^(--inspect(-brk|-brk-node|-port|-publish-uid)?|--debug-port|--remote-debugging-port|--remote-debugging-pipe)(=|$)/.exec(argument);
   if (port !== null) return `must not set ${port[1]}: the engine opens the inspector and the DevTools pipe it drives the app through itself`;
   return undefined;
 }

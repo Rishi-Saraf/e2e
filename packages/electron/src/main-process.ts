@@ -230,15 +230,15 @@ function keepHidden(electron: ElectronMainModule): void {
   process.removeListener('uncaughtException', errorBox);
   process.on('uncaughtException', (error: unknown) => {
     if (process.listenerCount('uncaughtException') > 1) return;
-    let thrown: string;
+    let report = 'Uncaught exception in the main process, of a value the engine could not describe';
     try {
-      thrown = String(error);
+      const stack = error instanceof Error && error.stack !== undefined ? `${error.stack}\n` : '';
+      report = `${stack}Uncaught exception in the main process: ${String(error)}`;
     } catch {
-      // An object with no prototype has no string form.
-      thrown = Object.prototype.toString.call(error);
+      // A handler that throws ends the process: an object with no prototype, a revoked proxy, or a stack getter that
+      // throws gets the fixed line.
     }
-    const stack = error instanceof Error && error.stack !== undefined ? `${error.stack}\n` : '';
-    console.error(`${stack}Uncaught exception in the main process: ${thrown}`);
+    console.error(report);
   });
   app.focus = () => undefined;
   if (app.dock !== undefined) {

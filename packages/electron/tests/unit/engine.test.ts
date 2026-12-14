@@ -153,6 +153,11 @@ describe('resolveOptions', () => {
     // A uid published only over HTTP leaves the engine no inspector address to read.
     expect(() => checkLaunchArguments(['--inspect-publish-uid=http'])).toThrow(/--inspect-publish-uid/);
     expect(() => checkLaunchArguments(['--inspect-port=9229'])).toThrow(/--inspect-port/);
+    // Holds the app at Node's own first line, which the engine does not let go of.
+    expect(() => checkLaunchArguments(['--inspect-brk-node'])).toThrow(/--inspect-brk-node/);
+    expect(() => checkLaunchArguments(['--debug-port=9229'])).toThrow(/--debug-port/);
+    // Electron leaves it out of the switches it passes to Node.
+    expect(() => checkLaunchArguments(['--inspect-wait'])).not.toThrow();
     expect(() => checkLaunchArguments(['--remote-debugging-port=9222'])).toThrow(/--remote-debugging-port/);
     expect(() => checkLaunchArguments(['--lang=de', '--no-update-check'])).not.toThrow();
     expect(() => resolveOptions({ env: { ELECTRON_RUN_AS_NODE: '1' } })).toThrow(/ELECTRON_RUN_AS_NODE/);

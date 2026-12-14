@@ -20,8 +20,12 @@ const STDERR_DRAIN_MS = 500;
 const INSPECTOR_LISTENING = /^Debugger listening on (ws:\/\/\S+)/;
 /** What the Node inspector prints about itself, which is not the app's output. */
 const INSPECTOR_NOISE = /^(Debugger listening on |For help, see: https:\/\/nodejs\.org\/|Debugger attached\.|Waiting for the debugger to disconnect)/;
-/** Printed when the process is done and only the inspector's client keeps it alive. */
-const INSPECTOR_WAITING = /^Waiting for the debugger to disconnect/;
+/**
+ * Printed when the process is done and only the inspector's client keeps it
+ * alive: at the end of the line, since the app's last write may have had no
+ * newline, and that text stays the app's.
+ */
+const INSPECTOR_WAITING = /Waiting for the debugger to disconnect\.\.\.\s*$/;
 
 export interface LaunchCommand {
   readonly executable: string;
@@ -154,9 +158,11 @@ export class ElectronProcess {
             this.inspectorSeen = true;
             resolve(address);
           }
-          if (INSPECTOR_WAITING.test(line)) for (const handler of this.waitingHandlers) handler();
-          if (line.trim() === '' || INSPECTOR_NOISE.test(line)) continue;
-          this.stderr.push(line.trim());
+          const waiting = INSPECTOR_WAITING.exec(line);
+          if (waiting !== null) for (const handler of this.waitingHandlers) handler();
+          const text = waiting === null ? line : line.slice(0, waiting.index);
+          if (text.trim() === '' || INSPECTOR_NOISE.test(text)) continue;
+          this.stderr.push(text.trim());
           if (this.stderr.length > STDERR_LINES) this.stderr.shift();
         }
       };
