@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { BrowserDownloadContext, BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
+import type { BrowserDownloadContext, BrowserReleaseContext, BrowserRequest } from 'e2e/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { notte } from '../../src/index.ts';
 

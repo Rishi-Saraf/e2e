@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { BrowserLease, BrowserProvider, BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
+import type { BrowserLease, BrowserProvider, BrowserReleaseContext, BrowserRequest } from 'e2e/engine';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { moli } from '../../src/index.ts';
 

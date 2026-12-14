@@ -39,6 +39,7 @@ it('keeps the root entry off @e2e-dev/web', () => {
 it('keeps the ./web entry off @e2e-dev/mobile and agent-device', () => {
   const imported = packagesImportedBy('web.ts');
 
-  expect(imported).toContain('@e2e-dev/web');
+  expect(imported).toContain('e2e/engine');
+  expect(imported).not.toContain('@e2e-dev/web');
   expect([...imported].filter((name) => name === '@e2e-dev/mobile' || name.includes('agent-device'))).toEqual([]);
 });

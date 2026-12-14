@@ -47,7 +47,13 @@
     "test:unit": "vitest run tests/unit"
   },
   "peerDependencies": {
-    "@e2e-dev/web": ">=0.15.6 <1"
+    "@e2e-dev/web": ">=0.15.6 <1",
+    "e2e": ">=0.26.1 <1"
+  },
+  "peerDependenciesMeta": {
+    "@e2e-dev/web": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@e2e-dev/web": "workspace:*",

@@ -1,4 +1,4 @@
-import type { BrowserProvider } from '@e2e-dev/web';
+import type { BrowserProvider } from 'e2e/engine';
 import { moli, type MoliOptions } from '../../src/index.ts';
 
 const options: MoliOptions = { binary: '/usr/local/bin/moli', layout: true, loadResources: false, args: ['--log-level', 'warn'] };

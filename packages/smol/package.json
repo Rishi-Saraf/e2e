@@ -56,6 +56,11 @@
     "e2e": ">=0.15.0 <1",
     "smolmachines": ">=1.25.1 <2"
   },
+  "peerDependenciesMeta": {
+    "@e2e-dev/web": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@e2e-dev/web": "workspace:*",
     "@types/node": "26.6.12",

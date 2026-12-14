@@ -1,5 +1,5 @@
 /** Leases Cloudflare Browser Run sessions over the public CDP HTTP API. */
-import type { BrowserLease, BrowserProvider, BrowserProviderScope, BrowserRequest, BrowserReleaseContext } from '@e2e-dev/web';
+import type { BrowserLease, BrowserProvider, BrowserProviderScope, BrowserRequest, BrowserReleaseContext } from 'e2e/engine';
 import { request } from './http.ts';
 import { LeaseJournal, SESSION_ID } from './journal.ts';
 

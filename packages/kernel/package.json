@@ -56,6 +56,11 @@
     "@onkernel/sdk": ">=0.113.0 <1",
     "e2e": ">=0.15.0 <1"
   },
+  "peerDependenciesMeta": {
+    "@e2e-dev/web": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@e2e-dev/web": "workspace:*",
     "@onkernel/sdk": "0.160.0",

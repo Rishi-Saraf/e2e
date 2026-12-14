@@ -5,7 +5,7 @@
  * carry the access key.
  */
 
-import type { BrowserRequest } from '@e2e-dev/web';
+import type { BrowserRequest } from 'e2e/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testmuBrowsers, type TestmuBrowsersOptions } from '../../src/web.ts';
 

@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { BrowserLease, BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
+import type { BrowserLease, BrowserReleaseContext, BrowserRequest } from 'e2e/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { lightpanda } from '../../src/index.ts';
 

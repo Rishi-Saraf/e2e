@@ -9,7 +9,7 @@ import type {
   BrowserRequest,
   ProviderRecordContext,
   ProviderRecording,
-} from '@e2e-dev/web';
+} from 'e2e/engine';
 import { envValue } from './env.ts';
 import { kernelBrowsers, type KernelBrowserParams, type KernelBrowsers, type KernelReplayParams } from './client.ts';
 

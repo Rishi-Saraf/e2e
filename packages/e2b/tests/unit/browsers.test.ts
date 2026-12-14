@@ -7,7 +7,7 @@
  * and target, downloads read back from the sandbox, and refused options.
  */
 
-import type { BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
+import type { BrowserReleaseContext, BrowserRequest } from 'e2e/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { e2bBrowsers } from '../../src/web.ts';
 

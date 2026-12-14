@@ -7,7 +7,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { BrowserLease, BrowserReleaseContext, BrowserRequest, ProviderRecordContext } from '@e2e-dev/web';
+import type { BrowserLease, BrowserReleaseContext, BrowserRequest, ProviderRecordContext } from 'e2e/engine';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { kernel } from '../../src/index.ts';
 

@@ -1,7 +1,6 @@
 /** Chromium in E2B sandboxes as a `BrowserProvider` for the web engine. */
 
-import type { BrowserLease, BrowserProvider, BrowserProviderScope, BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
-import { rejectUnknownKeys } from 'e2e/engine';
+import { rejectUnknownKeys, type BrowserLease, type BrowserProvider, type BrowserProviderScope, type BrowserReleaseContext, type BrowserRequest } from 'e2e/engine';
 import { sandboxClients, type E2BSandbox } from './client.ts';
 import { leaseMetadata, messageOf, poll, sandboxLeases, templateOption, timeoutOption, withLog } from './lease.ts';
 import type { Tunnel } from './tunnel.ts';
