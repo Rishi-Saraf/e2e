@@ -4,7 +4,6 @@
  * console is read. An app that opens no inspector has none of this.
  */
 
-import { Deadline, withTimeout } from '@e2e-dev/core/engine';
 import { Connection, webSocketTransport } from './cdp/connection.ts';
 import { consoleText } from './console-text.ts';
 import { callForPlainData, checkJsonArgument, describeException, functionSource } from './evaluate.ts';
@@ -17,8 +16,11 @@ export type MainConsole = (type: string, text: string) => void;
 export interface HideHooks {
   /** `keepHidden` ran, and the app's code is about to. */
   readonly ran: () => void;
-  /** Connecting failed: called while the app's code still waits, before the inspector is let go. */
-  readonly failed: () => void;
+  /**
+   * Connecting failed, `ended` when the connection had closed first, as it
+   * does for an app that is ending: called before the inspector is let go.
+   */
+  readonly failed: (cause: unknown, ended: boolean) => void;
 }
 
 export class MainProcess {
@@ -27,38 +29,39 @@ export class MainProcess {
   private constructor(private readonly connection: Connection) {}
 
   /**
-   * Connects to the inspector at `url` and starts reading the main process's
-   * console, all within `timeoutMs`. With `hide`, the app's code is held at
-   * its start (`--inspect-brk`): `keepHidden` runs first, then the app's code.
+   * Connects to the inspector at `url`, within `connectMs`, and starts
+   * reading the main process's console. `signal` lets go of the inspector,
+   * at any point. With `hide`, the app's code is held at its start
+   * (`--inspect-brk`): `keepHidden` runs first, then the app's code.
    */
-  static async connect(url: string, options: { readonly timeoutMs: number; readonly onConsole: MainConsole; readonly hide?: HideHooks }): Promise<MainProcess> {
-    const { timeoutMs, onConsole, hide } = options;
-    const deadline = new Deadline(timeoutMs);
-    const connection = new Connection(await webSocketTransport(url, timeoutMs));
-    const { root } = connection;
-    root.on('Runtime.consoleAPICalled', (event) => {
-      // Context 0 is the inspector's own; the app's console calls come from its default context.
-      if (event.executionContextId !== 0) onConsole(event.type, consoleText(event.args));
-    });
+  static async connect(url: string, options: { readonly connectMs: number; readonly onConsole: MainConsole; readonly signal: AbortSignal; readonly hide?: HideHooks }): Promise<MainProcess> {
+    const { connectMs, onConsole, signal, hide } = options;
+    let connection: Connection | undefined;
     let closed = false;
-    connection.onClose(() => {
-      closed = true;
-    });
-    const main = new MainProcess(connection);
-    const start = async (): Promise<void> => {
+    try {
+      connection = new Connection(await webSocketTransport(url, connectMs));
+      const opened = connection;
+      opened.onClose(() => {
+        closed = true;
+      });
+      if (signal.aborted) opened.close();
+      else signal.addEventListener('abort', () => opened.close(), { once: true });
+      const { root } = opened;
+      root.on('Runtime.consoleAPICalled', (event) => {
+        // Context 0 is the inspector's own; the app's console calls come from its default context.
+        if (event.executionContextId !== 0) onConsole(event.type, consoleText(event.args));
+      });
+      const main = new MainProcess(opened);
+      // Not bounded: an app whose code runs for long before it yields still answers, and is connected, once it does.
       await root.send('Runtime.enable');
       if (hide !== undefined) await main.startHidden(hide);
-    };
-    try {
-      await withTimeout(start(), Math.max(1, deadline.remaining()), () => new Error(`no answer from the main process within ${timeoutMs}ms`));
+      return main;
     } catch (cause) {
-      // Letting go of the inspector would run the app's code with nothing hidden: the app goes first. A connection that
-      // closed has let go already, as an app that quit does.
-      if (!closed) hide?.failed();
-      connection.close();
+      // Letting go of the inspector would run the app's code with nothing hidden: the launch ends the app first.
+      hide?.failed(cause, closed);
+      connection?.close();
       throw cause;
     }
-    return main;
   }
 
   /** Lets the app's code run, which `--inspect-brk` holds at its first line, once `keepHidden` ran. */
@@ -81,6 +84,13 @@ export class MainProcess {
     const objectId = await this.electronModule();
     const { exceptionDetails } = await root.send('Runtime.callFunctionOn', { objectId, functionDeclaration: keepHidden.toString(), arguments: [{ objectId }] });
     if (exceptionDetails !== undefined) throw new Error(describeException(exceptionDetails));
+    // A worker thread of a process started with `--inspect-brk` waits for a debugger at its own first line, the
+    // `waitForDebuggerOnStart` flag aside: each is let go as it is attached, for as long as this connection lives.
+    root.on('NodeWorker.attachedToWorker', ({ sessionId }) => {
+      const message = JSON.stringify({ id: 1, method: 'Runtime.runIfWaitingForDebugger' });
+      void root.send('NodeWorker.sendMessageToWorker', { sessionId, message }).catch(() => undefined);
+    });
+    await root.send('NodeWorker.enable', { waitForDebuggerOnStart: false });
     hide.ran();
     await root.send('Debugger.resume');
     await root.send('Debugger.disable');
@@ -126,20 +136,22 @@ export class MainProcess {
  * every window starts hidden whatever its options say, and every call that
  * would show one, bring the app forward, or put the app in the macOS Dock
  * does nothing. Maximizing, minimizing, restoring, and full screen can show
- * a window, so they do nothing too. A window's page opens no native
- * message box for `alert` or `confirm`, which would show the window: the
- * engine answers it over the DevTools protocol. Electron's exports are
- * getters that cannot be replaced, so the window classes are replaced in its
- * native bindings, which its own code reads on first use, the windows
- * `window.open` creates included: a proxy that changes the options, keeping
- * the class's prototype, statics, and `instanceof`. Anything that cannot be
- * done throws, and the launch fails: strict mode makes a write that does
- * nothing throw too.
+ * a window, so they do nothing too, and no window can be made full screen:
+ * a page's HTML full screen fills its window and leaves the window as it is.
+ * A page's `alert` or `confirm` opens no native message box, which would
+ * show its window: the engine answers it over the DevTools protocol.
+ * Electron's exports are getters that cannot be replaced, so the window
+ * classes are replaced in its native bindings, which its own code reads on
+ * first use, the windows `window.open` creates included: a proxy that
+ * changes the options, keeping the class's prototype, statics, and
+ * `instanceof`. Anything that cannot be done throws, and the launch fails:
+ * strict mode makes a write that does nothing throw too.
  */
 function keepHidden(electron: ElectronMainModule): void {
   'use strict';
   const version = process.versions.electron ?? '';
-  if (Number(version.split('.')[0]) < 30) throw new Error(`it needs Electron 30 or newer, and this app runs Electron ${version}`);
+  const major = Number.parseInt(version, 10);
+  if (Number.isNaN(major) || major < 30) throw new Error(`it needs Electron 30 or newer, and this app runs ${version === '' ? 'an Electron that reports no version' : `Electron ${version}`}`);
   const native = process as { _linkedBinding?: (name: string) => Record<string, unknown> };
   const isWindowClass = (value: unknown): value is typeof Electron.BaseWindow => typeof value === 'function';
   const replace = (binding: string, name: string): typeof Electron.BaseWindow => {
@@ -147,11 +159,10 @@ function keepHidden(electron: ElectronMainModule): void {
     const exports = native._linkedBinding?.(binding);
     const Window = exports?.[name];
     if (exports === undefined || !isWindowClass(Window)) throw new Error(`Electron has no ${name} to keep hidden`);
+    // A window that is not fullscreenable never goes full screen, whatever asks: Electron checks that first.
+    const shown = { show: false, fullscreen: false, fullscreenable: false, simpleFullscreen: false, kiosk: false };
     const hidden = new Proxy(Window, {
-      construct: (target, [options], newTarget) => {
-        const shown = { show: false, fullscreen: false, simpleFullscreen: false, kiosk: false };
-        return Reflect.construct(target, [{ ...options, ...shown, webPreferences: { ...options?.webPreferences, disableHtmlFullscreenWindowResize: true } }], newTarget);
-      },
+      construct: (target, [options], newTarget) => Reflect.construct(target, [{ ...options, ...shown }], newTarget),
     });
     exports[name] = hidden;
     return hidden;
@@ -160,7 +171,7 @@ function keepHidden(electron: ElectronMainModule): void {
   const baseWindow = replace('electron_browser_base_window', 'BaseWindow');
   if (electron.BrowserWindow !== browserWindow || electron.BaseWindow !== baseWindow) throw new Error('Electron read its window classes before the engine could replace them');
   const window = baseWindow.prototype;
-  for (const method of ['show', 'showInactive', 'focus', 'moveTop', 'maximize', 'minimize', 'restore', 'setFullScreen', 'setSimpleFullScreen', 'setKiosk'] satisfies (keyof Electron.BaseWindow)[]) {
+  for (const method of ['show', 'showInactive', 'focus', 'moveTop', 'moveAbove', 'maximize', 'minimize', 'restore', 'setFullScreen', 'setFullScreenable', 'setSimpleFullScreen', 'setKiosk'] satisfies (keyof Electron.BaseWindow)[]) {
     window[method] = () => undefined;
   }
   const { setVisibleOnAllWorkspaces } = window;
@@ -168,23 +179,33 @@ function keepHidden(electron: ElectronMainModule): void {
   window.setVisibleOnAllWorkspaces = function (this: Electron.BaseWindow, visible, options) {
     setVisibleOnAllWorkspaces.call(this, visible, { ...options, skipTransformProcessType: true });
   };
-  const setters: Record<string, (this: Electron.BaseWindow, value: boolean) => void> = {
-    fullScreen: () => undefined,
-    simpleFullScreen: () => undefined,
-    kiosk: () => undefined,
-    visibleOnAllWorkspaces(value) {
-      this.setVisibleOnAllWorkspaces(value);
-    },
-  };
-  for (const [property, set] of Object.entries(setters)) {
+  const setters = {
+    fullScreen: 'setFullScreen',
+    fullScreenable: 'setFullScreenable',
+    simpleFullScreen: 'setSimpleFullScreen',
+    kiosk: 'setKiosk',
+    visibleOnAllWorkspaces: 'setVisibleOnAllWorkspaces',
+  } satisfies Record<string, keyof Electron.BaseWindow>;
+  for (const [property, method] of Object.entries(setters)) {
     const descriptor = Object.getOwnPropertyDescriptor(window, property);
     if (descriptor?.get === undefined) throw new Error(`Electron has no ${property} property to keep hidden`);
-    Object.defineProperty(window, property, { ...descriptor, set });
+    // Before Electron 45, the property is defined in JavaScript, cannot be redefined, and its setter calls the method.
+    if (descriptor.configurable === true) {
+      Object.defineProperty(window, property, {
+        ...descriptor,
+        set(this: Electron.BaseWindow, value: boolean) {
+          this[method](value);
+        },
+      });
+    } else if (!String(descriptor.set).includes(method)) {
+      throw new Error(`Electron's ${property} property no longer sets the window through ${method}`);
+    }
   }
   const { app } = electron;
-  // `-run-dialog` is the internal event Electron's own handler opens the message box from. Only a window's page and a
-  // view's are attached by the engine, which answers their dialogs; a <webview> guest keeps Electron's message box.
-  // An error thrown once the app runs would open Electron's error box, a window, so the handler is checked for here.
+  // `-run-dialog` is the internal event Electron's own handler opens the message box from. The engine attaches every
+  // page target, a window's page, a view's, and an offscreen window's, and answers their dialogs; a <webview> guest is
+  // not a page target, and keeps Electron's message box. An error thrown once the app runs would open Electron's error
+  // box, a window, so the handler is checked for here.
   // oxlint-disable-next-line eslint/no-underscore-dangle -- Electron's own name for its native bindings
   const webContents = native._linkedBinding?.('electron_browser_web_contents').WebContents;
   // oxlint-disable-next-line eslint/no-underscore-dangle -- Electron's own name for the method that adds the handler
@@ -193,11 +214,14 @@ function keepHidden(electron: ElectronMainModule): void {
   }
   app.on('web-contents-created', (_event, contents) => {
     const type = contents.getType();
-    if (type === 'window' || type === 'browserView') contents.removeAllListeners('-run-dialog');
+    if (type === 'window' || type === 'browserView' || type === 'offscreen') contents.removeAllListeners('-run-dialog');
   });
+  // Electron shows an error box, a window, for an error the main process does not catch, unless something else listens:
+  // the error goes to stderr instead, the error itself last, since a launch that fails quotes the last lines.
+  process.on('uncaughtException', (error) => console.error(`${error.stack ?? ''}\nUncaught exception in the main process: ${String(error)}`));
   app.focus = () => undefined;
-  app.show = () => undefined;
   if (app.dock !== undefined) {
+    app.show = () => undefined;
     app.dock.hide();
     app.dock.show = () => Promise.resolve();
     const { setActivationPolicy } = app;

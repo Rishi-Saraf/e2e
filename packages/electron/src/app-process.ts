@@ -8,7 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
-import { Deadline, EngineError, pollCondition, raceAbort, TestError, withTimeout, type EngineAppInfo, type EngineAttemptContext, type OperationContext } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, pollCondition, raceAbort, TestError, type EngineAppInfo, type EngineAttemptContext, type OperationContext } from '@e2e-dev/core/engine';
 import { answerWithin, Budget } from './budget.ts';
 import type { Connection, Session } from './cdp/connection.ts';
 import { HeldInput } from './cdp/input.ts';
@@ -19,8 +19,8 @@ import { closedWindow, invalidState, unsupported } from './errors.ts';
 import { appDirectory } from './file-bound.ts';
 import { ElectronProcess, type ProcessExit } from './launcher.ts';
 import { EvaluateError } from './evaluate.ts';
-import { MainProcess } from './main-process.ts';
-import { REFUSED_ENV, type ElectronAppDeclaration, type ResolvedElectronOptions } from './options.ts';
+import { MainProcess, type HideHooks } from './main-process.ts';
+import { REFUSED_ENV, type ResolvedElectronOptions } from './options.ts';
 import { PageTarget } from './page.ts';
 import type { Windows } from './windows.ts';
 
@@ -236,15 +236,19 @@ export class AppProcess {
       throw new Error('the app quit');
     });
     quitEarly.catch(() => undefined);
+    const quit = new AbortController();
+    void app.process.exited.then(() => quit.abort());
     try {
       // The app's code, and so its first window, waits until its windows are kept hidden.
       const { hiding } = app;
       if (hiding !== undefined) {
-        await raceAbort(() => Promise.race([withTimeout(hiding, deadline.remaining(), () => new Error('no window loaded')), quitEarly]), operation.signal, 'hiding the app\'s windows');
+        await raceAbort(() => Promise.race([hiding, quitEarly]), operation.signal, 'hiding the app\'s windows');
       }
       // Any window counts, not the first one opened: a splash screen may close, or never finish loading, before the app's real window is there.
       const open = (): PageTarget[] => this.windows.open().map((window) => window.page);
-      const window = (): Promise<PageTarget> => raceAbort(() => Promise.race([loaded(open, deadline, operation.signal), quitEarly]), operation.signal, 'waiting for the first window to load');
+      // A wait that lost to the app's quit stops polling, rather than keep the runner's process alive until the deadline.
+      const polling = AbortSignal.any([operation.signal, quit.signal]);
+      const window = (): Promise<PageTarget> => raceAbort(() => Promise.race([loaded(open, deadline, polling), quitEarly]), operation.signal, 'waiting for the first window to load');
       let first = await window();
       opened = true;
       // Still inside the launch: an app that quits here, or a caller that stopped waiting, fails it. A window that loaded
@@ -320,42 +324,61 @@ export class AppProcess {
     const log = (type: string, text: string): void => {
       if (this.app === undefined || this.app.process === process) setup.events.log({ type: 'console', level: levelOf(type), text: `[main] ${text}` });
     };
-    let hookRan = false;
-    let killed = false;
-    const hide = {
-      ran: () => {
-        hookRan = true;
-      },
-      failed: () => {
-        killed = true;
-        process.killNow();
-      },
-    };
-    // A hidden launch's connection gets the launch's time: the app's code waits for it.
-    const connecting = process.inspector.then((address) => MainProcess.connect(address, { onConsole: log, ...(hidden ? { timeoutMs: deadline.remaining(), hide } : { timeoutMs: INSPECTOR_CONNECT_MS }) }));
-    const connected = connecting.catch(() => undefined);
-    const main = Promise.race([connected, none]);
-    // Node keeps a finished process alive for its inspector's client: let go, or the app never exits.
-    process.onWaitingForInspector(() => void connected.then((client) => client?.close()));
-    void process.exited.then(() => connected.then((client) => client?.close()));
-    const hiding = hidden
-      ? new Promise<void>((resolve, reject) => {
-          connecting.then(
-            () => resolve(),
-            async (cause: unknown) => {
-              // An app that quit on its own is reported as such, with how it ended and what it wrote.
-              const exit = killed ? undefined : await answerWithin(process.exited, ANSWER_MS);
-              reject(exit === undefined ? notHidden(cause) : new Error('the app quit'));
-            },
-          );
-          // A window that appears before the engine ran its code shows: the app did not wait for the inspector.
-          process.browser.root.on('Target.targetCreated', ({ targetInfo }) => {
-            if (targetInfo.type !== 'page' || hookRan) return;
-            reject(process.inspectorSeen ? notHidden(new Error('the app ran its code before the engine could hide its windows')) : unsupported(NO_INSPECTOR_HIDDEN));
-          });
-        })
-      : undefined;
-    hiding?.catch(() => undefined);
+    // Node keeps a finished process alive for its inspector's client: let go, or the app never exits. That includes a
+    // launch still connecting, which waits for an app that has ended before its code ran, as a syntax error ends it.
+    const letGo = new AbortController();
+    process.onWaitingForInspector(() => letGo.abort());
+    void process.exited.then(() => letGo.abort());
+    let hide: HideHooks | undefined;
+    const connecting = process.inspector.then((address) => MainProcess.connect(address, { connectMs: INSPECTOR_CONNECT_MS, onConsole: log, signal: letGo.signal, ...(hide === undefined ? {} : { hide }) }));
+    const main = Promise.race([connecting.catch(() => undefined), none]);
+    let hiding: Promise<void> | undefined;
+    if (hidden) {
+      let hookRan = false;
+      hiding = new Promise<void>((resolve, reject) => {
+        const timeoutMs = deadline.remaining();
+        // The launch's one bound on its hidden phase: the app's code, and so its first window, waits for it.
+        const timer = setTimeout(() => {
+          process.killNow();
+          reject(new EngineError('INVALID_STATE', `the engine could not hide the app's windows within ${timeoutMs}ms, while the app's code waited for it${stderrQuote(process)}`, { retryable: false }));
+        }, timeoutMs);
+        const settle = (cause?: Error): void => {
+          clearTimeout(timer);
+          if (cause === undefined) resolve();
+          else reject(cause);
+        };
+        // An app that quit on its own is reported as such, with how it ended and what it wrote.
+        void process.exited.then(() => settle(new Error('the app quit')));
+        hide = {
+          ran: () => {
+            hookRan = true;
+          },
+          failed: (cause, ended) => {
+            // A connection that closed first is an app that is ending: its exit says why, unless it does not come.
+            if (!ended) {
+              settle(notHidden(cause));
+              process.killNow();
+              return;
+            }
+            void answerWithin(process.exited, ANSWER_MS).then((exit) => {
+              if (exit !== undefined) return;
+              settle(notHidden(cause));
+              process.killNow();
+            });
+          },
+        };
+        // A window that appears before the engine ran its code shows: the app did not wait for the inspector.
+        process.browser.root.on('Target.targetCreated', ({ targetInfo }) => {
+          if (targetInfo.type !== 'page' || hookRan) return;
+          settle(process.inspectorSeen ? notHidden(new Error('the app ran its code before the engine could hide its windows')) : unsupported(NO_INSPECTOR_HIDDEN));
+        });
+        connecting.then(
+          () => settle(),
+          () => undefined,
+        );
+      });
+      hiding.catch(() => undefined);
+    }
     return { process, main, withoutMain, ...(hiding === undefined ? {} : { hiding }), pages: new Map() };
   }
 
@@ -616,7 +639,7 @@ function quotedLine(line: string): string {
 }
 
 const NO_INSPECTOR_HIDDEN =
-  'electron({ hidden }) needs the app\'s main process to open an inspector, and it opened none, so its windows were shown: a packaged app built with the EnableNodeCliInspectArguments fuse off ignores --inspect-brk. Remove hidden from this app\'s electron() options';
+  'electron({ hidden }) needs the app\'s main process to open an inspector, and it opened none, so nothing kept its windows hidden: a packaged app built with the EnableNodeCliInspectArguments fuse off ignores --inspect-brk. Remove hidden from this app\'s electron() options';
 
 /** Why a hidden launch failed: the engine could not run its code in the app before the app's own. */
 function notHidden(cause: unknown): EngineError {

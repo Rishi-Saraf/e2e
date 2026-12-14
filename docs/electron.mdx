@@ -68,7 +68,7 @@ The `credentials` block is the test user for the sign-in test below. See
 [Credentials](/authentication#credentials).
 
 To keep the app's windows off your screen while tests run, set
-`electron({ hidden: true })`. A run with `--headed` shows them. See
+`electron({ hidden: true })`. A run with `--headed` turns hiding off. See
 [`hidden`](/reference/electron#hidden).
 
 The app doesn't inherit the runner's environment, so model keys and CI tokens
@@ -450,8 +450,8 @@ details.
 - **`prompt()`:** Electron doesn't implement `window.prompt()` and throws in
   the page.
 - **Headless mode:** Electron has no headless mode. `electron({ hidden: true })`
-  keeps the windows hidden, and `--headed` shows them. Use `xvfb-run` on Linux
-  CI.
+  keeps the windows hidden, and `--headed` turns hiding off. Use `xvfb-run` on
+  Linux CI.
 - **Menu accelerators:** keyboard events go straight to the page, so menu
   shortcuts and `before-input-event` don't receive them. See
   [Use the menu bar](#use-the-menu-bar) for a native press on macOS.

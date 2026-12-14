@@ -7,8 +7,19 @@
 import type { Readable, Writable } from 'node:stream';
 import type { ProtocolMapping } from 'devtools-protocol/types/protocol-mapping.js';
 
-type Commands = ProtocolMapping.Commands;
-type Events = ProtocolMapping.Events;
+type Commands = ProtocolMapping.Commands & NodeCommands;
+type Events = ProtocolMapping.Events & NodeEvents;
+
+/** The Node inspector's `NodeWorker` commands, which `devtools-protocol` leaves out. */
+type NodeCommands = {
+  'NodeWorker.enable': { paramsType: [{ waitForDebuggerOnStart: boolean }]; returnType: Record<string, never> };
+  'NodeWorker.sendMessageToWorker': { paramsType: [{ sessionId: string; message: string }]; returnType: Record<string, never> };
+};
+
+/** The Node inspector's `NodeWorker` events, which `devtools-protocol` leaves out. */
+type NodeEvents = {
+  'NodeWorker.attachedToWorker': [{ sessionId: string; waitingForDebugger: boolean }];
+};
 
 /** A protocol command's failure: the method that failed and the protocol's own error code. */
 export class ProtocolError extends Error {

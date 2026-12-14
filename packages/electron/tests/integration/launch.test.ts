@@ -435,15 +435,42 @@ describe('dialogs', () => {
   });
 });
 
+it('reaches the main process of an app whose code runs for longer than connecting may take before it yields', async () => {
+  // Past the 5 s the engine gives the inspector's socket to connect: the main process answers only once it yields.
+  const { app, launch } = appWith(`const until = Date.now() + 6000;
+while (Date.now() < until);
+app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Slow</title>'));`);
+  await launch(30_000);
+  expect(await app.evaluate(() => 'answered', undefined)).toBe('answered');
+}, 40_000);
+
 describe('hidden', () => {
-  /** Records, from the app's first line on, every window that shows or takes focus. */
+  /** Records, from the app's first line on, every window that shows, takes focus, or goes full screen. */
   const WATCHED = `const seen = []; globalThis.seen = seen;
 const see = (what) => { if (!seen.includes(what)) seen.push(what); };
 const watch = (label, window) => {
   window.on('show', () => see(label + ' show'));
   window.on('focus', () => see(label + ' focus'));
-  const timer = setInterval(() => { if (window.isDestroyed()) clearInterval(timer); else if (window.isVisible()) see(label + ' visible'); }, 5);
+  window.on('enter-full-screen', () => see(label + ' full screen'));
+  const timer = setInterval(() => {
+    if (window.isDestroyed()) clearInterval(timer);
+    else {
+      if (window.isVisible()) see(label + ' visible');
+      if (window.isFullScreen()) see(label + ' full screen');
+    }
+  }, 5);
 };`;
+
+  /** What the app's windows did, read once whatever they were asked to do has had its time to happen. */
+  const seenBy = async (app: AppProcess): Promise<readonly string[]> => {
+    // Nothing marks the end of what could show a window: macOS enters and leaves full screen, and restores a window,
+    // in an animation that ends well within a second.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return await app.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined);
+  };
+
+  /** `dock.isVisible()` reads true for a moment now and then while the app runs, with no Dock icon behind it. */
+  const dockShown = (app: AppProcess): Promise<boolean> => app.evaluate(({ app: electronApp }) => electronApp.dock?.isVisible() ?? false, undefined);
 
   it('shows no window and no Dock icon, whatever the app asks for, through the whole launch', async () => {
     const { app, windows, launch } = appWith(`const { BaseWindow } = require('electron');
@@ -458,11 +485,13 @@ app.whenReady().then(() => {
   watch('simple fullscreen option', new BrowserWindow({ simpleFullscreen: true }));
   const setters = new BrowserWindow();
   watch('setters', setters);
+  setters.fullScreenable = true; setters.setFullScreenable(true);
   setters.fullScreen = true; setters.kiosk = true; setters.simpleFullScreen = true;
   setters.setFullScreen(true); setters.setKiosk(true); setters.setSimpleFullScreen(true);
   const base = new BaseWindow({ show: true });
   watch('base', base);
   base.show();
+  main.moveAbove(base.getMediaSourceId());
   const spaces = new BrowserWindow();
   watch('all workspaces', spaces);
   spaces.setVisibleOnAllWorkspaces(true); spaces.visibleOnAllWorkspaces = true;
@@ -471,16 +500,49 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin') { app.show(); app.dock.show(); app.setActivationPolicy('regular'); }
 });`, [], true);
     await launch();
-    const page = windows.require().page;
-    await page.session.send('Runtime.evaluate', { expression: 'void window.open("data:text/html,<title>Popup</title>")', userGesture: true });
+    await windows.require().page.session.send('Runtime.evaluate', { expression: 'const popup = window.open(""); popup.document.write("<title>Popup</title>"); popup.document.close()', userGesture: true });
     await expect.poll(() => windows.open().length).toBe(2);
-    await page.session.send('Runtime.evaluate', { expression: 'document.documentElement.requestFullscreen()', userGesture: true, awaitPromise: true });
-    // A window goes full screen, or is restored, a moment after it is asked to.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(await app.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined)).toEqual([]);
-    // `dock.isVisible()` reads true for a moment now and then while the app runs, with no Dock icon behind it, so only the
-    // state the app is left in counts.
-    expect(await app.evaluate(({ app: electronApp }) => electronApp.dock?.isVisible() ?? false, undefined)).toBe(false);
+    expect(await seenBy(app)).toEqual([]);
+    expect(await app.evaluate(({ BrowserWindow: Window }) => Window.getAllWindows().map((window) => window.isFullScreenable()), undefined)).not.toContain(true);
+    await expect.poll(() => dockShown(app)).toBe(false);
+  });
+
+  it('keeps a page\'s HTML full screen inside its window: a window\'s, a popup\'s, a view\'s, and a <webview>\'s', async () => {
+    const { app, launch } = appWith(`const { BaseWindow } = require('electron');
+${WATCHED}
+globalThis.entered = {};
+const enter = (label, contents, loaded = false) => {
+  const request = () => contents.executeJavaScript('document.documentElement.requestFullscreen().then(() => document.fullscreenElement === document.documentElement)', true).then(
+    (value) => { globalThis.entered[label] = value; },
+    (error) => { globalThis.entered[label] = String(error); },
+  );
+  if (loaded) request();
+  else contents.once('did-finish-load', request);
+};
+app.whenReady().then(() => {
+  const main = new BrowserWindow();
+  watch('main', main);
+  enter('window', main.webContents);
+  main.webContents.setWindowOpenHandler(() => ({ action: 'allow' }));
+  // Written into, since a page cannot open a data: URL in a new window.
+  main.webContents.on('did-create-window', (popup) => { watch('popup', popup); enter('popup', popup.webContents, true); });
+  main.webContents.once('did-finish-load', () => main.webContents.executeJavaScript('const popup = window.open(""); popup.document.write("<title>Popup</title>"); popup.document.close()', true));
+  main.loadURL('data:text/html,<title>Main</title>');
+  const base = new BaseWindow();
+  watch('base', base);
+  const view = new WebContentsView();
+  base.contentView.addChildView(view);
+  enter('view', view.webContents);
+  view.webContents.loadURL('data:text/html,<title>View</title>');
+  const host = new BrowserWindow({ webPreferences: { webviewTag: true } });
+  watch('host', host);
+  host.webContents.on('did-attach-webview', (_event, guest) => enter('webview', guest));
+  host.loadURL('data:text/html,<title>Host</title><webview src="data:text/html,<title>Guest</title>"></webview>');
+});`, [], true);
+    await launch();
+    // The pages are full screen, each in its own window, so nothing passes for want of a page that asked.
+    await expect.poll(() => app.evaluate(() => (globalThis as unknown as { entered: Record<string, unknown> }).entered, undefined)).toEqual({ window: true, popup: true, view: true, webview: true });
+    expect(await seenBy(app)).toEqual([]);
   });
 
   it('answers a page\'s dialogs without showing its window, one the page opens as it loads included', async () => {
@@ -494,7 +556,53 @@ app.whenReady().then(() => { const window = new BrowserWindow(); watch('window',
     expect(await app.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined)).toEqual([]);
   });
 
-  it('shows the windows of a --headed run', async () => {
+  it('runs the worker threads the main process starts, at its first line and later', async () => {
+    const { app, directory, launch } = appWith(`const { Worker } = require('node:worker_threads');
+globalThis.ran = [];
+const start = (label) => new Worker(require('node:path').join(__dirname, 'worker.js')).on('message', () => globalThis.ran.push(label));
+start('first line');
+app.whenReady().then(() => {
+  new BrowserWindow().loadURL('data:text/html,<title>Workers</title>');
+  setTimeout(() => start('later'), 200);
+});`, [], true);
+    writeFileSync(path.join(directory, 'worker.js'), 'require(\'node:worker_threads\').parentPort.postMessage(\'ran\');\n');
+    await launch();
+    await expect.poll(() => app.evaluate(() => (globalThis as unknown as { ran: string[] }).ran.toSorted(), undefined)).toEqual(['first line', 'later']);
+  });
+
+  it.each([true, false])('switches between two windows, each kept hidden in a hidden run (hidden: %s)', async (hidden) => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-switch-'));
+    directories.push(directory);
+    writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow } = require('electron');
+${WATCHED}
+app.whenReady().then(() => {
+  for (const title of ['First', 'Second']) {
+    const window = new BrowserWindow({ show: false });
+    watch(title, window);
+    window.loadURL('data:text/html,<title>' + title + '</title>');
+  }
+});\n`);
+    writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'switch-test', main: 'main.js' }));
+    const surface = new ElectronSurface(resolveOptions({ hidden, executablePath: electronBinary() }));
+    await surface.init({ projectRoot: directory, app: { appPath: '.' }, env: process.env, headed: false } as EngineInitInfo);
+    await surface.startAttempt({ appLog: () => undefined, navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext);
+    const operation = { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    try {
+      await surface.restart(operation);
+      const titles = async (): Promise<string[]> => (await Promise.all(surface.openWindows().map((window) => window.page.title()))).toSorted();
+      await expect.poll(titles).toEqual(['First', 'Second']);
+      const [first, second] = surface.openWindows();
+      await surface.switchTab(1, operation);
+      expect(surface.isActiveWindow(second!)).toBe(true);
+      await surface.activateWindow(first!, operation);
+      expect(surface.isActiveWindow(first!)).toBe(true);
+      if (hidden) expect(await surface.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined, operation)).toEqual([]);
+    } finally {
+      await surface.endAttempt({ timeoutMs: 5000 } as EngineCleanupContext);
+    }
+  });
+
+  it('turns hiding off in a --headed run', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-headed-'));
     directories.push(directory);
     writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow } = require('electron'); app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Headed</title>'));\n`);
@@ -516,16 +624,34 @@ app.whenReady().then(() => { const window = new BrowserWindow(); watch('window',
     }
   });
 
+  it('shows no error box for an error the main process does not catch, and quotes it when the launch fails', async () => {
+    const failure = await appWith('this is not JavaScript', [], true).launch(5000).then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the app opened no window within .*Uncaught exception in the main process: SyntaxError: Unexpected identifier 'is'$/s) });
+  });
+
+  // A process that ends before it stops for the engine, as Node does with a script that does not parse, waits for the
+  // engine to let go of its inspector before it exits.
+  it.skipIf(process.platform === 'win32')('reports a process that ends before it stops for the engine as the app quitting, with what it wrote', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-ends-early-'));
+    directories.push(directory);
+    writeFileSync(path.join(directory, 'broken.js'), 'this is not JavaScript\n');
+    const wrapper = path.join(directory, 'node-that-ends');
+    writeFileSync(wrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} --inspect-brk=0 ${JSON.stringify(path.join(directory, 'broken.js'))}\n`, { mode: 0o755 });
+    const started = Date.now();
+    const failure = await appWith('', [], true, wrapper).launch().then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the app quit before it opened a window .*SyntaxError/s) });
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
   // A packaged app built with the EnableNodeCliInspectArguments fuse off ignores the switch, as this wrapper does.
   it.skipIf(process.platform === 'win32')('fails the launch, and leaves no process, for an app that opens no inspector', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-no-inspector-'));
     directories.push(directory);
     const wrapper = path.join(directory, 'electron-without-inspector');
     writeFileSync(wrapper, `#!/bin/sh\nfor argument; do shift; [ "$argument" = --inspect-brk=0 ] || set -- "$@" "$argument"; done\nexec ${JSON.stringify(electronBinary())} "$@"\n`, { mode: 0o755 });
-    // The window shows as the app asks: nothing ran in the app to keep it hidden.
-    const { directory: appDirectory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ width: 200, height: 100 }).loadURL('data:text/html,<title>Shown</title>'));`, [], true, wrapper);
+    const { directory: appDirectory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Unhidden</title>'));`, [], true, wrapper);
     const failure = await launch().then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/electron\(\{ hidden \}\) needs the app's main process to open an inspector, and it opened none, so its windows were shown/) });
+    expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/electron\(\{ hidden \}\) needs the app's main process to open an inspector, and it opened none, so nothing kept its windows hidden/) });
     expect(await gone(appDirectory)).toBe(true);
   });
 

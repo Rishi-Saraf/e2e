@@ -175,17 +175,19 @@ electron({ hidden: true }); // default: false
 ```
 
 Keeps the app's windows hidden and the app out of the macOS Dock, so a run
-never brings the app to the front. A run with `--headed` turns hiding off and
-shows the windows. Reads and input work the same on a hidden window. Needs
-Electron 30 or newer.
+never brings the app to the front. A run with `--headed` turns hiding off: the
+windows show as the app shows them. Reads and input work the same on a hidden
+window. Needs Electron 30 or newer.
 
 - Every `BrowserWindow` and `BaseWindow` stays hidden, whatever its options
   say or the app calls, the windows `window.open()` creates included.
 - Maximizing, minimizing, restoring, and full screen do nothing. A page's
   HTML full screen fills its window and leaves the window as it is.
 - The app can't bring itself to the front or back into the Dock.
-- A window's `alert()` or `confirm()` opens no native message box. The engine
+- A page's `alert()` or `confirm()` opens no native message box. The engine
   answers it as it does any dialog, see [`onDialog`](#ondialog).
+- An error the main process doesn't catch opens no error box. Its stack goes
+  to stderr, and a launch that fails quotes it.
 - On macOS, the app's Dock icon can appear for a moment as it starts, before
   its code runs.
 
@@ -193,15 +195,20 @@ What a hidden run doesn't hide, or reports differently:
 
 - Native UI the app opens itself still shows: `dialog.showMessageBox()` and
   `dialog.showMessageBoxSync()`, file choosers, `dialog.showErrorBox()`,
-  context menus from `Menu.popup()`, a detached DevTools window, and a dialog
-  from a `<webview>`.
-- In the app, a window's `isVisible()` and `isFocused()` return `false`, and
-  its `show` and `focus` events don't fire.
+  context menus from `Menu.popup()`, tray icons, notifications, a detached
+  DevTools window, and a dialog from a `<webview>`.
+- In the app, a window's `isVisible()`, `isFocused()`, and
+  `isFullScreenable()` return `false`, `BrowserWindow.getFocusedWindow()`
+  returns `null`, and a window's `show` and `focus` events don't fire.
+- A dialog a page opens before the engine has attached to the page, such as
+  one a script writes into a new `about:blank` window, is not answered and
+  blocks the page. A run without `hidden` blocks the same way.
 
 | Throws | When |
 | --- | --- |
-| `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does. Its windows were shown, and the launch fails. |
-| `ENGINE_FAILURE` | The engine could not keep the windows hidden before the app's code ran: the app runs Electron older than 30, or the engine could not connect to the inspector or change Electron in the app. The launch fails and the app is killed. |
+| `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does. Nothing kept its windows hidden, and the launch fails. |
+| `ENGINE_FAILURE` | The engine could not keep the windows hidden before the app's code ran, such as on Electron older than 30 or with an inspector it cannot connect to. The launch fails and the app is killed. |
+| `APP_NOT_OPEN` | The launch's time ran out while the app's code waited for the engine to hide its windows. The app is killed. |
 
 #### The app under test
 
