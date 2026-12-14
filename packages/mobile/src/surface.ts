@@ -291,8 +291,6 @@ interface NodeBinding {
   readonly takesText: boolean;
   /** What the capture the node came from read. */
   readonly read: ScreenRead;
-  /** Every node of that capture, so a later one can tell whether alike controls moved. */
-  readonly index: readonly ProjectedNode[];
 }
 
 /**
@@ -1815,7 +1813,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       takesText: mayTakeText(entry.node),
       refsGeneration: snapshot.refsGeneration,
       read: snapshot.read,
-      index: snapshot.index,
     };
   }
 
@@ -1838,39 +1835,30 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /**
    * The node a binding stands for, in a fresh snapshot: same role, same test
-   * id, same name and text, and of those the one closest to where it was. A
-   * node listed inside an alike one, as iOS lists a text inside its own
-   * StaticText and Android nests unnamed wrappers, is the same control.
-   * Which one it is is unknown, so none is returned, when two separate ones
-   * are about as close, or, with `strict`, when there are separate ones at
-   * all and the alike controls are not where they were in the capture the
-   * binding came from: another one may have taken its place.
+   * id, same name and text, and of those the one closest to where it was.
    */
-  private refind(entry: NodeBinding, index: readonly ProjectedNode[], strict = false): ProjectedNode | undefined {
-    const alike = (nodes: readonly ProjectedNode[]): ProjectedNode[] =>
-      nodes.filter(
-        (candidate) =>
-          candidate.node.role === entry.node.role &&
-          candidate.node.testId === entry.node.testId &&
-          candidate.node.name === entry.node.name &&
-          candidate.node.text === entry.node.text,
-      );
-    const places = (nodes: readonly ProjectedNode[]): string =>
-      nodes.map(({ node: { rect } }) => (rect === undefined ? '' : `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`)).toSorted().join(' ');
-    const candidates = alike(index);
-    const nested = (a: ProjectedNode, b: ProjectedNode): boolean => a === b || isWithin(a, b) || isWithin(b, a);
-    const moved = strict && places(candidates) !== places(alike(entry.index));
-    if (moved && !candidates.every((a) => candidates.every((b) => nested(a, b)))) return undefined;
+  private refind(entry: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode | undefined {
+    const candidates = index.filter(
+      (candidate) =>
+        candidate.node.role === entry.node.role &&
+        candidate.node.testId === entry.node.testId &&
+        candidate.node.name === entry.node.name &&
+        candidate.node.text === entry.node.text,
+    );
     if (candidates.length <= 1 || entry.node.rect === undefined) return candidates[0];
     const was = centreOf(entry.node.rect);
-    const distance = ({ node: { rect } }: ProjectedNode): number =>
-      rect === undefined ? Number.POSITIVE_INFINITY : Math.hypot(centreOf(rect).x - was.x, centreOf(rect).y - was.y);
-    const sorted = candidates.toSorted((a, b) => distance(a) - distance(b));
-    const nearest = sorted[0];
-    if (nearest === undefined) return undefined;
-    const tied = sorted.filter((candidate) => distance(candidate) - distance(nearest) < 1);
-    if (!tied.every((a) => tied.every((b) => nested(a, b)))) return undefined;
-    return tied.find((candidate) => sameRect(candidate.node.rect, entry.node.rect)) ?? nearest;
+    let best = candidates[0];
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const candidate of candidates) {
+      if (candidate.node.rect === undefined) continue;
+      const at = centreOf(candidate.node.rect);
+      const distance = Math.hypot(at.x - was.x, at.y - was.y);
+      if (distance < bestDistance) {
+        best = candidate;
+        bestDistance = distance;
+      }
+    }
+    return best;
   }
 
   /** Waits for the transition without exceeding the action's remaining budget. */
@@ -1939,9 +1927,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const wait = this.transitionWait(current);
       if (wait === 0 && fresh) return current;
       await this.waitOutTransition(operation, budget, wait);
-      // After the short wait the control is expected where it was: when
-      // alike controls moved, another one may have taken its place.
-      current = await this.relocated(current, operation, budget, input, wait > 0 && wait < this.transitionMs);
+      current = await this.relocated(current, operation, budget, input);
       fresh = true;
     }
   }
@@ -1953,10 +1939,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * pause and a read as long as the last one fit before `deadline` and
    * before the action's budget ends. When `deadline` comes first the action
    * goes ahead on the latest read; when the budget does, it fails with
-   * nothing sent. A read that finds alike controls moved, the last one
-   * too, is a retryable NODE_STALE when they are listed apart (see
-   * {@link refind}): the nearest one may be another that moved into its
-   * place. An input action keeps the checks `relocated` makes on every read.
+   * nothing sent. An input action keeps the checks `relocated` makes on
+   * every read.
    */
   private async steadied(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, deadline: number): Promise<NodeBinding> {
     let current = entry;
@@ -1969,7 +1953,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       await this.timed('wait.stability', sleep(STEADY_POLL_MS, operation.signal));
       if (operation.signal.aborted) throw new EngineError('CANCELLED', 'stability wait cancelled', { retryable: false });
-      const next = await this.relocated(current, operation, budget, input, true);
+      const next = await this.relocated(current, operation, budget, input);
       const steady =
         current.read.complete &&
         next.read.complete &&
@@ -1982,20 +1966,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /**
    * The same control in a fresh snapshot. A snapshot that no longer lists it
-   * is a retryable NODE_STALE, so the locator resolves again, and so is one
-   * where {@link refind} cannot tell which alike control it is, `strict`
-   * when alike controls moved; input mutations also
-   * refuse a truncated snapshot or changed security facts.
+   * is a retryable NODE_STALE, so the locator resolves again; input mutations
+   * also refuse a truncated snapshot or changed security facts.
    */
-  private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false, strict = false): Promise<NodeBinding> {
-    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input, strict));
+  private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false): Promise<NodeBinding> {
+    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input));
   }
 
   /** Resolves the binding against a fresh device snapshot, including the checks before mutation. */
-  private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, strict: boolean): Promise<NodeBinding> {
+  private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
-    const found = this.refind(entry, projected.index, strict);
+    const found = this.refind(entry, projected.index);
     if (input && (isTruncated(raw) || found === undefined ||
       entry.node.inputPurpose !== found.node.inputPurpose ||
       entry.node.states?.disabled !== found.node.states?.disabled ||
@@ -2245,9 +2227,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       rect = viewport === undefined ? undefined : { x: 0, y: 0, width: viewport.width, height: viewport.height };
     } else {
       const found = this.refind(entry, first.projected.index);
-      if (found === undefined) {
-        throw new EngineError('NODE_STALE', `node ${entry.id} is gone from the screen, or alike nodes make it ambiguous; re-resolve`, { retryable: true });
-      }
+      if (found === undefined) throw new EngineError('NODE_STALE', `node ${entry.id} is gone from the screen; re-resolve`, { retryable: true });
       const { read } = first.projected;
       if (recheck && !(read.complete && read.layout === entry.read.layout && read.keyboardVisible === entry.read.keyboardVisible && sameRect(found.node.rect, entry.node.rect))) {
         throw new EngineError('NODE_STALE', 'the screen changed after the transition check; re-resolve', { retryable: true });

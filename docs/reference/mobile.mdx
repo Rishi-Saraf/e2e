@@ -303,15 +303,7 @@ changed. Raise it for slower transitions.
   `ACTION_FAILED` and sends nothing. Point actions wait from
   `@e2e-dev/mobile` 0.14.0. Earlier versions sent them at once.
 
-If the control changes during the wait, the action finds it again within its
-timeout before acting. Of several alike controls (same role, test id, name,
-and text), it finds the one nearest where the control was. A control listed
-inside an alike one counts as one, as iOS lists a text inside its own text
-element and Android nests unnamed wrappers. When two separate ones are about
-as near, it can't tell which one is meant, so it sends nothing and the
-locator resolves again. The same happens when there are separate ones at all
-and they moved since the control was located, as read after the 100 ms wait
-or by the Android check that the screen rests.
+If the control changes during the wait, the action finds it again within its timeout before acting.
 
 `back`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
 `setOrientation`, and `fold` on [`context`](#device), and `screen.keyboard`'s `type`, `press`, and `dismiss`, change the screen, so they count as actions for this

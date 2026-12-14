@@ -972,43 +972,6 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e20' });
   });
 
-  it('sends nothing and asks for the locator again when an alike control moved into its place within 100 ms of the last action', async () => {
-    const h = harness({ transition: 500 });
-    await openHandle(h);
-    const remove = (ref: string, y: number, index: number) => ({ ref, index, parentIndex: 0, depth: 1, type: 'button', label: 'Delete', identifier: 'delete', rect: { x: 0, y, width: 390, height: 44 } });
-    await sleep(600);
-    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove('@e11', 200, 10), remove('@e12', 300, 11)] }));
-    const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
-    if (second === undefined) throw new Error('second Delete not located');
-    // The rows slide down by one row, so the first Delete takes the second's place.
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove('@e20', 300, 10), remove('@e21', 400, 11)] }));
-
-    await expect(h.handle.perform!(second.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
-
-    expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(1);
-  });
-
-  it.each([
-    ['iOS', 'ios', 'StaticText'],
-    ['Android', 'android', 'android.widget.TextView'],
-  ] as const)('sends nothing and asks for the locator again when an alike %s text row moved into its place within 100 ms of the last action', async (_name, platform, type) => {
-    const h = harness({ platform, transition: 500 });
-    await openHandle(h);
-    const row = (ref: string, y: number, index: number) => ({ ref, index, parentIndex: 0, depth: 1, type, label: 'Delete', identifier: 'delete', rect: { x: 0, y, width: 390, height: 44 } });
-    await sleep(600);
-    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, row('@e11', 200, 10), row('@e12', 300, 11)] }));
-    const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
-    if (second === undefined) throw new Error('second Delete not located');
-    // The rows slide down by one row, so the first Delete takes the second's place.
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, row('@e20', 300, 10), row('@e21', 400, 11)] }));
-
-    await expect(h.handle.perform!(second.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
-
-    expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(1);
-  });
-
   it('swipes an Android scroll view when only an unrelated control moved while the screen settled after a launch', async () => {
     const h = harness({ platform: 'android', transition: 0 });
     const captured = golden('android', 'choice-controls') as { nodes: RawNode[] };
@@ -1056,21 +1019,6 @@ describe('deterministic actions', () => {
       expect(h.fake.methods()).toContain('interactions.swipe');
     });
   }
-
-  it('sends nothing and asks for the locator again when two alike controls are as close to where it was', async () => {
-    const h = harness({ transition: 120 });
-    await openHandle(h);
-    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
-    const add = (ref: string, y: number) => ({ ref, index: 10, parentIndex: 0, depth: 1, type: 'button', label: 'Add', rect: { x: 0, y, width: 390, height: 44 } });
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, add('@e11', 600)] }));
-    const arriving = await observed(h, 'Add');
-    // A pushed screen brings an identical Add button while the old one is still listed.
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, add('@e20', 600), { ...add('@e21', 600), index: 11 }] }));
-
-    await expect(h.handle.perform!(arriving.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
-
-    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e3' });
-  });
 
   it('gives a control that moved with the last action the budget too, and skips it once the budget has elapsed', async () => {
     const h = harness({ transition: 120 });
@@ -1583,43 +1531,6 @@ describe('deterministic actions', () => {
     const about = await observed(h, 'About');
 
     await expect(h.handle.perform!(about.ref, { kind: 'tap' }, { ...test(), timeoutMs: 1_800 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
-
-    expect(h.fake.methods()).not.toContain('interactions.press');
-  });
-
-  it('sends nothing and asks for the locator again when an alike control moved into its place while the Android screen settled after a launch', async () => {
-    const h = harness({ platform: 'android', transition: 0 });
-    const ys = [200, 300, 300];
-    // Two identical Delete buttons 100 points apart; the list then slides down by that much and rests.
-    h.fake.respond('capture.snapshot', () => {
-      const y = ys.length > 1 ? ys.shift() : ys[0];
-      const remove = (ref: string, at: number, index: number) => ({ ref, index, parentIndex: 0, depth: 1, type: 'android.widget.Button', label: 'Delete', identifier: 'delete', rect: { x: 0, y: at, width: 390, height: 44 } });
-      return { ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove(`@d${y}`, y ?? 0, 10), remove(`@d${(y ?? 0) + 100}`, (y ?? 0) + 100, 11)] };
-    });
-    await openHandle(h);
-    const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
-    if (second === undefined) throw new Error('second Delete not located');
-
-    await expect(h.handle.perform!(second.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
-
-    expect(h.fake.methods()).not.toContain('interactions.press');
-  });
-
-  it('sends nothing and asks for the locator again when the only read the Android launch check fits finds an alike control moved into its place', async () => {
-    const h = harness({ platform: 'android', transition: 0 });
-    await openHandle(h);
-    const ys = [200, 300];
-    // Each capture takes 950 ms, so after the first read of the check the next would end past 2 seconds.
-    h.fake.respond('capture.snapshot', async () => {
-      await sleep(950);
-      const y = ys.length > 1 ? ys.shift() : ys[0];
-      const remove = (ref: string, at: number, index: number) => ({ ref, index, parentIndex: 0, depth: 1, type: 'android.widget.Button', label: 'Delete', identifier: 'delete', rect: { x: 0, y: at, width: 390, height: 44 } });
-      return { ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove(`@d${y}`, y ?? 0, 10), remove(`@d${(y ?? 0) + 100}`, (y ?? 0) + 100, 11)] };
-    });
-    const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
-    if (second === undefined) throw new Error('second Delete not located');
-
-    await expect(h.handle.perform!(second.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
 
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
