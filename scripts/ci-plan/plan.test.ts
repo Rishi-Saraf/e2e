@@ -167,8 +167,10 @@ test('runs the Electron jobs and the DOM conformance for the Electron engine and
   assert.deepEqual(jobs(plan('apps/electron-testbed/tests/window.e2e.ts')), { suites: [], packages: [], ...NOTHING, electron: true });
 });
 
-test('runs the DOM conformance, its package, the testbed, and the bidi testbed for the bidi engine', () => {
-  assert.deepEqual(jobs(plan('packages/bidi/src/read.ts')), { suites: ['web', 'packages'], packages: ['@e2e-dev/bidi'], ...NOTHING, testbed: true, bidiTestbed: true });
+test('runs the DOM conformance, its package, the testbed, and the bidi testbed for the bidi engine and its integration tests', () => {
+  for (const file of ['packages/bidi/src/read.ts', 'packages/bidi/tests/integration/viewport.test.ts', 'packages/bidi/vitest.config.ts']) {
+    assert.deepEqual(jobs(plan(file)), { suites: ['web', 'packages'], packages: ['@e2e-dev/bidi'], ...NOTHING, testbed: true, bidiTestbed: true }, file);
+  }
 });
 
 test('runs the web leg alone for the DOM conformance app, the testbed job alone for the testbed, and the bidi testbed job alone for the bidi testbed', () => {

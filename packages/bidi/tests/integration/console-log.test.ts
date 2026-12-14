@@ -14,6 +14,7 @@ import path from 'node:path';
 import { run, type RunResult } from 'e2e/runner';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bidi } from '../../src/engine-entry.ts';
+import { BROWSERS } from './browsers.ts';
 
 const SECRET = 'k7Qp2Lx9Vm4Tz8Wc1Rb6Ny3Hd5Fj0Gs'.repeat(6);
 const DATABASE = 'postgres://admin:pw@db/app';
@@ -39,7 +40,7 @@ test('logs', async ({ screen }) => {
 });
 `;
 
-describe('console output on Chromium', () => {
+describe.skipIf(!BROWSERS.includes('chromium'))('console output on Chromium', () => {
   let server: Server;
   let project: string;
   let origin: string;

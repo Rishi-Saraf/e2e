@@ -197,8 +197,9 @@ jobs:
         if: ${{ matrix.part == 1 }}
         run: pnpm --filter @e2e-dev/testbed test:scroll
 
-  # The BiDi engine on its standalone testbed app, in real Chromium and Firefox
-  # builds that @e2e-dev/bidi pins and downloads into ~/.cache/e2e-bidi.
+  # The BiDi engine on its standalone testbed app, and its own integration
+  # tests, in real Chromium and Firefox builds that @e2e-dev/bidi pins and
+  # downloads into ~/.cache/e2e-bidi.
   bidi-testbed:
     name: bidi-testbed (${{ matrix.browser }})
     needs: changes
@@ -234,6 +235,13 @@ jobs:
         run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter e2e --filter @e2e-dev/bidi run build
       - name: BiDi testbed (${{ matrix.browser }})
         run: pnpm --filter @e2e-dev/bidi-testbed run test:${{ matrix.browser }}
+      # Each leg runs the suites in the browser E2E_BIDI_BROWSER names. A
+      # suite only Chromium supports, such as the console output one, runs on
+      # the Chromium leg alone.
+      - name: BiDi integration tests (${{ matrix.browser }})
+        env:
+          E2E_BIDI_BROWSER: ${{ matrix.browser }}
+        run: pnpm --filter @e2e-dev/bidi run test:integration
 
   test:
     needs: changes
