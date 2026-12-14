@@ -23,6 +23,7 @@ import {
   type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
 import type { BidiExtension } from './fixtures.ts';
+import { missingHostLibraries, missingLibrariesMessage } from './host-libraries.ts';
 import { describeBrowser, ensureBrowser } from './install/index.ts';
 import { isExecutableFile } from './launch/executable.ts';
 import { resolveOptions, type BidiOptions, type ResolvedBidiOptions } from './options.ts';
@@ -80,14 +81,20 @@ function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions)
   if (app.basicAuth !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.basicAuth, which a bidi() target cannot send yet');
 }
 
-/** For `e2e doctor`: whether a run has a browser to start. */
-async function doctor(options: ResolvedBidiOptions, { projectRoot, headed }: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]> {
+/** For `e2e doctor`: whether a run has a browser to start and its system libraries on Linux. */
+async function doctor(options: ResolvedBidiOptions, { projectRoot, headed, signal }: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]> {
   if (options.executablePath !== undefined) {
     const executable = path.resolve(projectRoot, options.executablePath);
     if (!isExecutableFile(executable)) return [{ id: 'browser', status: 'fail', message: `bidi({ executablePath }) names ${executable}, which is not an executable file` }];
+    const missing = await missingHostLibraries(executable, process.env, { signal });
+    if (missing.length > 0) return [{ id: 'browser', status: 'fail', message: missingLibrariesMessage(options.browser, missing) }];
     return [{ id: 'browser', status: 'pass', message: `${options.browser} at ${executable}` }];
   }
   const found = describeBrowser(options.browser, headed, process.env);
+  if (found.status === 'pass' && found.executable !== undefined) {
+    const missing = await missingHostLibraries(found.executable, process.env, { signal });
+    if (missing.length > 0) return [{ id: 'browser', status: 'fail', message: missingLibrariesMessage(options.browser, missing) }];
+  }
   return [{ id: 'browser', status: found.status, message: found.message }];
 }
 

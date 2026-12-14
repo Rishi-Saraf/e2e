@@ -69,13 +69,13 @@ export function describeBrowser(
   browser: BrowserName,
   headed: boolean,
   env: Readonly<Record<string, string | undefined>>,
-): { readonly status: 'pass' | 'warn' | 'fail'; readonly message: string } {
+): { readonly status: 'pass' | 'warn' | 'fail'; readonly message: string; readonly executable?: string } {
   const lookup = hostBuild(browser, headed);
   if (!('build' in lookup)) return { status: 'fail', message: lookup.unsupported };
   const { build } = lookup;
   const root = rootFor(env);
   const executable = installedExecutableIn(root, build);
-  if (executable !== undefined) return { status: 'pass', message: `${build.product} ${build.version} is installed at ${executable}` };
+  if (executable !== undefined) return { status: 'pass', message: `${build.product} ${build.version} is installed at ${executable}`, executable };
   return {
     status: 'warn',
     message: `${build.product} ${build.version} is not installed; the first run downloads it (${build.platform}, ${Math.round(build.size / 1_000_000)} MB) into ${installDir(root, build)}`,

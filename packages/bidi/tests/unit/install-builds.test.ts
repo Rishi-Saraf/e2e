@@ -57,16 +57,13 @@ describe('pinned builds', () => {
     ['darwin', 'x64', 'https://archive.mozilla.org/pub/firefox/releases/161.0.1/mac/en-US/Firefox%20161.0.1.dmg', 'Firefox.app/Contents/MacOS/firefox'],
     ['linux', 'x64', 'https://archive.mozilla.org/pub/firefox/releases/161.0.1/linux-x86_64/en-US/firefox-161.0.1.tar.xz', 'firefox/firefox'],
     ['linux', 'arm64', 'https://archive.mozilla.org/pub/firefox/releases/161.0.1/linux-aarch64/en-US/firefox-161.0.1.tar.xz', 'firefox/firefox'],
+    ['win32', 'x64', 'https://archive.mozilla.org/pub/firefox/releases/161.0.1/win64/en-US/Firefox%20Setup%20161.0.1.exe', 'core/firefox.exe'],
+    ['win32', 'arm64', 'https://archive.mozilla.org/pub/firefox/releases/161.0.1/win64-aarch64/en-US/Firefox%20Setup%20161.0.1.exe', 'core/firefox.exe'],
   ] as const)('maps Firefox on %s-%s', (platform, arch, url, executable) => {
     const build = found('firefox', platform, arch);
     expect(build.url).toBe(url);
     expect(build.executable).toBe(executable);
     expect(build.sha256).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it('refuses Windows Firefox, which ships as an installer only, and names executablePath', () => {
-    const lookup = buildFor('firefox', 'win32', 'x64');
-    expect(lookup).toEqual({ unsupported: expect.stringMatching(/installer only.*executablePath/) });
   });
 
   it('refuses a host with no pinned build', () => {
@@ -136,7 +133,7 @@ describe('installed builds', () => {
       writeFileSync(executable, '');
       writeFileSync(path.join(dir, '.complete'), hostChrome.sha256);
       expect(installedExecutable('chromium', true, env)).toBe(executable);
-      expect(describeBrowser('chromium', true, env)).toEqual({ status: 'pass', message: expect.stringContaining(executable) });
+      expect(describeBrowser('chromium', true, env)).toEqual({ status: 'pass', message: expect.stringContaining(executable), executable });
       // A headless run takes the headless shell, which full Chrome's install does not provide.
       expect(installedExecutable('chromium', false, env)).toBeUndefined();
       expect(describeBrowser('chromium', false, env)).toEqual({ status: 'warn', message: expect.stringContaining('headless shell') });

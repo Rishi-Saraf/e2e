@@ -28,6 +28,9 @@
       "default": "./dist/engine-entry.js"
     }
   },
+  "bin": {
+    "e2e-bidi": "./dist/bin.js"
+  },
   "files": [
     "dist",
     "NOTICE"

@@ -25,7 +25,7 @@ export type BrowserName = 'chromium' | 'firefox';
 export type BuildName = 'chromium' | 'chromium-headless-shell' | 'firefox';
 
 /** How a build's archive is unpacked. */
-type ArchiveKind = 'zip' | 'tar.xz' | 'dmg';
+type ArchiveKind = 'zip' | 'tar.xz' | 'dmg' | 'exe';
 
 /** One pinned build for one host: where it comes from, its checksum, and where its executable lands. */
 export interface BuildRecord {
@@ -93,6 +93,22 @@ function firefoxLinux(platform: string, sha256: string, size: number): BuildReco
   };
 }
 
+/** The Windows Firefox release installer (7-Zip SFX) for one upstream platform; unpacked without running the installer. */
+function firefoxWindows(platform: string, sha256: string, size: number): BuildRecord {
+  const version = PINNED_VERSIONS.firefox;
+  return {
+    browser: 'firefox',
+    product: FIREFOX,
+    version,
+    platform,
+    url: `https://archive.mozilla.org/pub/firefox/releases/${version}/${platform}/en-US/Firefox%20Setup%20${version}.exe`,
+    sha256,
+    size,
+    archive: 'exe',
+    executable: 'core/firefox.exe',
+  };
+}
+
 const MAC_CHROME = 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 
 /** A Chrome for Testing `chrome-headless-shell` build, the same version as `chrome`, for one upstream platform. */
@@ -146,6 +162,8 @@ const BUILDS: Readonly<Record<BuildName, Readonly<Partial<Record<string, BuildRe
     'darwin-x64': FIREFOX_MAC,
     'linux-x64': firefoxLinux('linux-x86_64', '9ea2b36e5d7e5d2b73893d632dee3a74a6d3f35216a2f609b938cb1a8f5f91e9', 91_149_568),
     'linux-arm64': firefoxLinux('linux-aarch64', '8823be72d0b519f73061d3010728d6eaf2be49ab5c28b310c59cd9efbd391a6d', 81_525_144),
+    'win32-x64': firefoxWindows('win64', '49a1848f084113096369bb5ad24747a0adbc1aedc308218fd3b0af29349849c2', 96_453_600),
+    'win32-arm64': firefoxWindows('win64-aarch64', 'eec49e45799ab5b9849376aa8bf25e877c524b3c889617ce81dccc0377fa5cff', 92_401_824),
   },
 };
 
@@ -161,11 +179,6 @@ export function buildFor(name: BuildName, platform: NodeJS.Platform, arch: strin
   const browser: BrowserName = name === 'firefox' ? 'firefox' : 'chromium';
   const product = name === 'chromium' ? CHROME : name === 'chromium-headless-shell' ? HEADLESS_SHELL : FIREFOX;
   const version = PINNED_VERSIONS[browser];
-  if (browser === 'firefox' && platform === 'win32') {
-    return {
-      unsupported: `${product} ${version} has no build for Windows the engine can install (Mozilla ships Windows Firefox as an installer only); install Firefox and set executablePath to its firefox.exe`,
-    };
-  }
   return {
     unsupported: `${product} ${version} has no pinned build for ${platform}-${arch}; install ${browser === 'chromium' ? 'Chromium or Chrome' : 'Firefox'} and set executablePath to it`,
   };
@@ -346,6 +359,10 @@ async function unpack(build: BuildRecord, archive: string, staging: string, moun
     await run('tar', ['-xJf', archive, '-C', staging], what, build, signal);
     return;
   }
+  if (build.archive === 'exe') {
+    await unpackSevenZipSfx(archive, staging, what, build, signal);
+    return;
+  }
   const bundle = build.bundle ?? '';
   mkdirSync(mountPoint, { recursive: true });
   try {
@@ -355,6 +372,36 @@ async function unpack(build: BuildRecord, archive: string, staging: string, moun
   } finally {
     // After a failed or cancelled attach too, which can have attached the image before it ended.
     await detach(mountPoint, build);
+  }
+}
+
+/** 7-Zip archive header magic bytes embedded after the Windows SFX stub. */
+const SEVEN_ZIP_MAGIC = Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]);
+
+/**
+ * Unpacks a 7-Zip self-extracting installer (such as Mozilla's Windows Firefox
+ * Setup `.exe`) without executing it. Strips the SFX prefix to a `.7z` payload
+ * for Windows's built-in `tar`, falling back to `7z` when `tar` cannot read it.
+ */
+async function unpackSevenZipSfx(archive: string, staging: string, what: string, build: BuildRecord, signal: AbortSignal): Promise<void> {
+  const bytes = readFileSync(archive);
+  const offset = bytes.indexOf(SEVEN_ZIP_MAGIC);
+  if (offset < 0) {
+    throw installFailed(`the installer from ${build.url} is not a 7-Zip archive; install Firefox and set executablePath to its firefox.exe`);
+  }
+  const payload = `${archive}.7z`;
+  writeFileSync(payload, bytes.subarray(offset));
+  try {
+    await run('tar', ['-xf', payload, '-C', staging], what, build, signal);
+  } catch (tarError) {
+    if (signal.aborted) throw tarError;
+    try {
+      await run('7z', ['x', '-y', `-o${staging}`, archive], what, build, signal);
+    } catch {
+      throw tarError;
+    }
+  } finally {
+    rmSync(payload, { force: true });
   }
 }
 

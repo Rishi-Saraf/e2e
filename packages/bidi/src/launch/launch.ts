@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { InfrastructureError, raceAbort, withTimeout } from '@e2e-dev/core/engine';
+import { missingHostLibraries, missingLibrariesMessage } from '../host-libraries.ts';
 import type { BrowserName } from '../install/index.ts';
 import { BidiConnection, type BidiTransport } from '../protocol/connection.ts';
 import { openSocket, socketTransport } from '../protocol/socket.ts';
@@ -135,6 +136,10 @@ async function spawnBrowser(options: LaunchOptions, profile: string, watchdogs: 
     return { child, endpoint: url, output: () => output };
   } catch (cause) {
     killTree(child);
+    if (!options.signal.aborted) {
+      const missing = await missingHostLibraries(options.executable, options.env, { signal: options.signal }).catch(() => []);
+      if (missing.length > 0) throw launchFailed(missingLibrariesMessage(options.browser, missing), cause);
+    }
     throw cause;
   }
 }
