@@ -431,4 +431,62 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     expect(loserBodyCalls).toBe(0);
     expect(loserReadError).toMatchObject({ code: 'CANCELLED' });
   });
+
+  it('marks waitFor as verifies: true so a throwing registration filter aborts an in-flight wait immediately', async () => {
+    const activeVerifying = new Set<AbortController>();
+    const handlers = new BackgroundHandlers((error) => {
+      for (const controller of activeVerifying) controller.abort(error);
+    });
+    const hub = new RequestTrackerHub(handlers);
+    const steps: RecordedStep[] = [];
+    const baseStep = testStep(steps);
+    const step: typeof baseStep = (options, run) => {
+      const verifies = options.verifies ?? options.kind === 'assertion';
+      return baseStep(options, (call, ...args) => {
+        if (!verifies) return run(call, ...args);
+        const reported = new AbortController();
+        activeVerifying.add(reported);
+        return run({ ...call, signal: AbortSignal.any([call.signal, reported.signal]) }, ...args).finally(() => {
+          activeVerifying.delete(reported);
+        });
+      });
+    };
+    const fake = makeFakeContext();
+    hub.attach(fake.context);
+
+    let seen = 0;
+    const tracker = createRequestTracker(
+      hub,
+      step,
+      {
+        matches: (req) => {
+          seen += 1;
+          if (seen === 1) throw new Error('mid-wait filter boom');
+          return req.url.includes('/api/second');
+        },
+        label: 'predicate',
+      },
+      { captureBodies: false },
+    );
+
+    const startedAt = Date.now();
+    const waiting = tracker.waitFor({ timeout: 2_000 });
+    const rejection = expect(waiting).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('trackRequests predicate failed: mid-wait filter boom'),
+    });
+    // Let testStep's microtask enter waitFor so the step is actively running when the filter throws.
+    await Promise.resolve();
+
+    // First request throws in the registration filter; second would otherwise match.
+    const first = fakeRequest('http://localhost/api/first');
+    const second = fakeRequest('http://localhost/api/second');
+    fake.emitter.emit('request', first);
+    fake.emitter.emit('request', second);
+    fake.emitter.emit('response', fakeResponse(second, 200));
+
+    await rejection;
+    expect(Date.now() - startedAt).toBeLessThan(500);
+    expect(steps.find((s) => s.name === 'context.trackRequests.waitFor')?.verifies).toBe(true);
+  });
 });

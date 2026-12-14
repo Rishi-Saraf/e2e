@@ -664,8 +664,9 @@ describe('context.trackRequests and route times', () => {
     );
     expect(concurrent).toEqual(['mocked:1', 'mocked:2']);
     await expect(browser.evaluate(() => fetch('/api/echo?third=3').then((r) => r.text()))).resolves.toBe('network:2');
-    // No latched handler error from premature detachment.
-    await expect(browser.title()).resolves.toBe('Home');
+    // No handler error from premature detachment.
+    await surface.flush(call());
+    expect(opened.errors).toHaveLength(0);
   });
 
   it('does not let a timed-out predicate consume entries, invalidates pre-clear predicates, lets pending entries settle after stop(), and labels throwing filter predicates', async () => {

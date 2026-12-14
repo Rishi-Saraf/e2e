@@ -64,4 +64,22 @@ test.describe('trackRequests', { platforms: ['web'], tags: ['network'] }, () => 
     expect(await first.response!.json<{ name: string }[]>()).toEqual([{ name: 'Mocked' }]);
     expect(await second.response!.json<{ name: string }[]>()).toHaveLength(3);
   });
+
+  test('interrupts an in-flight waitFor immediately when a registration filter throws', async ({ screen, context }) => {
+    let calls = 0;
+    const tracker = await context.trackRequests((req) => {
+      if (!req.url.includes('/api/users')) return false;
+      calls += 1;
+      if (calls === 1) throw new Error('mid-wait filter boom');
+      return true;
+    });
+
+    const startedAt = Date.now();
+    const [error] = await Promise.all([
+      tracker.waitFor({ timeout: 5_000 }).then(() => undefined, (caught: Error) => caught),
+      screen.getByRole('button', 'Load users').tap(),
+    ]);
+    expect(error?.message).toContain('trackRequests predicate failed: mid-wait filter boom');
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+  });
 });

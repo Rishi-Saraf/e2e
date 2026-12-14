@@ -453,9 +453,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   /**
-   * Detaches an exhausted `{ times }` route without reading `this.latch`:
-   * calling `unroute()` from a route handler's cleanup would consume and
-   * swallow any error the handler just latched.
+   * Detaches an exhausted `{ times }` route from the attempt and current context.
+   * Unlike `unroute()`, never throws when the context is already closed or replacing.
    */
   async detachRoute(predicate: RoutePredicate, handler: RouteHandler): Promise<void> {
     const index = this.routes.findIndex(

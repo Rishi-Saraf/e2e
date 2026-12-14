@@ -706,6 +706,7 @@ export function createRequestTracker(
     {
       name: 'context.trackRequests.waitFor',
       label: (first) => (typeof first === 'function' ? 'predicate' : pattern.label),
+      verifies: true,
       timeout: (first, second) => {
         const opts = typeof first === 'function' ? second : first;
         return typeof opts === 'object' && opts !== null ? timeoutOption(opts as { timeout?: number }) : undefined;
