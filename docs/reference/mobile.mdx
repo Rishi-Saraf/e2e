@@ -244,18 +244,23 @@ changed. Raise it for slower transitions.
   unchanged. Text that changes in place, like a counter or a status label,
   doesn't count, and neither do the keyboard's keys. A screen that gained or
   lost controls (a pushed screen, a sheet, a dismissed alert) uses the
-  remaining budget, even for a tab bar that didn't move, and so does an
-  action that follows another with no read of the screen in between. Opening
-  or closing the keyboard also uses the remaining budget. Available from
-  `@e2e-dev/mobile` 0.14.0. Earlier versions acted at once on any control
-  that hadn't moved.
+  remaining budget, even for a tab bar that didn't move. Opening or closing
+  the keyboard also uses the remaining budget. Available from
+  `@e2e-dev/mobile` 0.14.0. Earlier versions acted at once on a control that
+  hadn't moved, as long as keyboard visibility was unchanged.
+- That comparison needs the screen read both before and after the last
+  action. An action on a control with no read since the last action waits,
+  and so does the action after one that was sent with no read since the one
+  before it: in a tap, `alert('dismiss')`, tap sequence, the second tap
+  waits.
 - After `app.open()` or `screen.navigate()`, the budget counts from the first
-  screen the engine can read, not from the launch. On Android, a test's first
-  action on a control after a launch, other than `fill` and `clear`, also
-  waits until two reads of the screen agree, up to 2 seconds, so a list still
-  sliding in doesn't take the tap. Past 2 seconds the action goes ahead. A
-  timeout that runs out first fails the action with nothing sent. Available
-  from `@e2e-dev/mobile` 0.14.0.
+  screen the engine can read, not from the launch. On Android, when a test's
+  first action after a launch is on a control and isn't `fill` or `clear`,
+  it also waits until two reads of the screen at least 100 ms apart agree,
+  up to 2 seconds, so a list still sliding in doesn't take the tap. Any other
+  action first, `fill` included, skips this check. Past 2 seconds the action
+  goes ahead. A timeout that runs out first fails the action with nothing
+  sent. Available from `@e2e-dev/mobile` 0.14.0.
 - A screen swipe in a test waits out the remaining budget. Within one
   `screen.scrollUntilVisible()` call, the first swipe uses that budget and
   repeat swipes cap it at 500 ms. Checking for the target counts toward

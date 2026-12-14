@@ -123,18 +123,21 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * so this budget is the only thing that keeps a test from tapping a point
    * the control has not reached. A control is acted on immediately only when
    * it did not move, the rest of the screen kept its layout (text changing in
-   * place and the keyboard's keys do not count), the screen was read since
-   * the action before, and keyboard visibility is unchanged: a screen that
-   * gained or lost controls uses the remaining budget, even for a control
-   * that stayed put. After `app.open()` or `screen.navigate()` the budget
-   * counts from the first screen the engine can read, and on Android a
-   * test's first action on a control other than `fill` and `clear` also
-   * waits, up to 2 seconds, until two reads of the screen agree. Opening or
-   * closing the keyboard and swiping the screen also use the remaining
-   * budget. Within one `screen.scrollUntilVisible()` call, only the first
-   * swipe uses the full budget. Repeat swipes cap it at 500 ms. Actions at a
-   * point chosen blind, with no read since the last action, wait out the
-   * remaining budget first in tests. Raise it for slower transitions.
+   * place and the keyboard's keys do not count), and keyboard visibility is
+   * unchanged: a screen that gained or lost controls uses the remaining
+   * budget, even for a control that stayed put. An action on a control also
+   * waits with no read of the screen since the last action, or when the last
+   * action was sent with no read since the one before it (tap,
+   * `alert('dismiss')`, tap). After `app.open()` or `screen.navigate()` the
+   * budget counts from the first screen the engine can read, and on Android,
+   * when a test's first action after a launch is on a control and is not
+   * `fill` or `clear`, it also waits, up to 2 seconds, until two reads of the
+   * screen agree. Opening or closing the keyboard and swiping the screen also
+   * use the remaining budget. Within one `screen.scrollUntilVisible()` call,
+   * only the first swipe uses the full budget. Repeat swipes cap it at 500
+   * ms. Actions at a point chosen blind, with no read since the last action,
+   * wait out the remaining budget first in tests. Raise it for slower
+   * transitions.
    */
   readonly transition?: number | undefined;
   /**
