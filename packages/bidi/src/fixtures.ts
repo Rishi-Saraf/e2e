@@ -12,6 +12,7 @@ import type { BrowserClock } from './clock.ts';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
 import type { BidiMedia } from './media.ts';
+import type { PageResponse, RouteMatcher, WebRequest, WebRoute } from './network.ts';
 import type { WebMcp } from './webmcp.ts';
 
 /** What a session on a `bidi()` target holds, typed for it. */
@@ -90,8 +91,8 @@ export interface BidiScreen extends WindowScreen, BidiScreenMembers {
 }
 
 /**
- * What a bidi target adds to `context`: cookies, dialogs, and the viewport.
- * Navigation, page reads, the keyboard, and the mouse are on `screen`.
+ * What a bidi target adds to `context`: routes, waits, cookies, dialogs,
+ * media emulation, network state, clock, WebMCP, and the viewport.
  */
 export interface BidiContextMembers {
   /**
@@ -102,6 +103,24 @@ export interface BidiContextMembers {
   addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
   /** Adds an init script function called with one JSON argument. */
   addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
+  /** Adds a context-scoped network route, optionally narrowed to one HTTP method. */
+  route(pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>): Promise<void>;
+  /** Removes routes registered with the structurally equal pattern. */
+  unroute(pattern: string | RegExp | RouteMatcher): Promise<void>;
+  /** Removes all routes registered on this context. */
+  unrouteAll(): Promise<void>;
+  /** Waits for a response in any tab matching a URL pattern, `{ method, url }`, or predicate. */
+  waitForResponse(
+    pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>),
+    options?: { timeout?: number },
+  ): Promise<PageResponse>;
+  /** Waits for a request from any tab matching a URL pattern, `{ method, url }`, or predicate. */
+  waitForRequest(
+    pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>),
+    options?: { timeout?: number },
+  ): Promise<WebRequest>;
+  /** Takes the context offline or back online. */
+  setNetwork(state: 'online' | 'offline'): Promise<void>;
   /**
    * Returns every cookie of the context, or only those a request to `urls`
    * (one URL or several) would carry. A relative URL resolves against the

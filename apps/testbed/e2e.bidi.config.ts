@@ -60,6 +60,13 @@ export default {
     'tests/context.e2e.ts',
     'tests/console.e2e.ts',
     'tests/clock.e2e.ts',
+    'tests/network.e2e.ts',
+    'tests/route.e2e.ts',
+    'tests/request-continue.e2e.ts',
+    'tests/request-fallback.e2e.ts',
+    'tests/request-fulfill.e2e.ts',
+    'tests/wait-for-request.e2e.ts',
+    'tests/wait-for-response.e2e.ts',
   ],
   // The target keeps the name `web`: tests/screenshot.e2e.ts writes the stored screenshots it compares against under `-web-`.
   targets: base.targets.map((target) => ({ ...target, engine: bidi({ browser }) })),

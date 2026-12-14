@@ -42,7 +42,9 @@ import type { DialogHandler } from './dialogs.ts';
 import type { BidiExpectation, BidiContextMembers, BidiScreenMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type BidiMedia } from './media.ts';
+import type { PageResponse, RouteMatcher, WebRequest, WebRoute } from './network.ts';
 import { isSize } from './options.ts';
+import { patternLabel, toRoutePattern, toWaitPattern } from './route-pattern.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
 import { createWebMcp } from './webmcp.ts';
@@ -261,8 +263,63 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
     })),
   };
 
+  const readBodyStep = step<[start: () => Promise<() => Promise<Buffer>>], () => Promise<Buffer>>(
+    { name: 'context.waitForResponse.body' },
+    (call, start) => {
+      const waitMs = Math.round(waitDeadline(call.timeoutMs).remaining());
+      return raceAbort(
+        withTimeout(start(), waitMs, () => new TestError('ACTION_FAILED', `waitForResponse: response body did not finish within ${waitMs}ms`)),
+        call.signal,
+        'waitForResponse body',
+      );
+    },
+  );
+
   const members: BidiContextMembers = {
     addInitScript,
+    route: step<[pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>], void>(
+      { name: 'context.route', label: patternLabel },
+      async (call, pattern, handler) => {
+        const normalized = toRoutePattern('context.route', pattern);
+        if (typeof handler !== 'function') throw new TestError('INVALID_ARGUMENT', 'context.route requires a handler function');
+        await surface.network.addRoute(normalized, handler, resolveUrl, call.timeoutMs);
+      },
+    ),
+    unroute: step<[pattern: string | RegExp | RouteMatcher], void>(
+      { name: 'context.unroute', label: patternLabel },
+      async (_call, pattern) => {
+        const normalized = toRoutePattern('context.unroute', pattern);
+        await surface.network.removeRoutes(normalized);
+      },
+    ),
+    unrouteAll: step({ name: 'context.unrouteAll' }, async () => {
+      await surface.network.removeAllRoutes();
+    }),
+    waitForResponse: step<[pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>), options?: Options], PageResponse>(
+      { name: 'context.waitForResponse', label: patternLabel, timeout: (_pattern, options) => timeoutOption(options) },
+      async (call, pattern, options) => {
+        rejectUnknownOptions('context.waitForResponse', options, ['timeout']);
+        const wanted = toWaitPattern('context.waitForResponse', pattern);
+        return await surface.network.waitForResponse(wanted, () => resolveUrl(''), patternLabel(pattern), call, readBodyStep);
+      },
+    ),
+    waitForRequest: step<[pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>), options?: Options], WebRequest>(
+      { name: 'context.waitForRequest', label: patternLabel, timeout: (_pattern, options) => timeoutOption(options) },
+      async (call, pattern, options) => {
+        rejectUnknownOptions('context.waitForRequest', options, ['timeout']);
+        const wanted = toWaitPattern('context.waitForRequest', pattern);
+        return await surface.network.waitForRequest(wanted, () => resolveUrl(''), patternLabel(pattern), call);
+      },
+    ),
+    setNetwork: step<[state: 'online' | 'offline'], void>(
+      { name: 'context.setNetwork', label: (state) => String(state) },
+      async (call, state) => {
+        if (state !== 'online' && state !== 'offline') {
+          throw new TestError('INVALID_ARGUMENT', `context.setNetwork takes 'online' or 'offline', got ${JSON.stringify(state)}`);
+        }
+        await surface.setNetwork(state, call);
+      },
+    ),
     clock,
     cookies: step({ name: 'context.cookies', label: cookieUrlsLabel }, async (call, urls?: string | readonly string[]) => {
       const targets = resolveCookieUrls(urls, resolveUrl);

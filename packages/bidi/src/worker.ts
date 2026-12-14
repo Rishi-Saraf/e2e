@@ -69,9 +69,36 @@ const LOG_EVENTS: Readonly<Record<BrowserName, readonly string[]>> = {
 const OPTIONAL_EVENTS: readonly (readonly [string, ...string[]])[] = [
   // A file chooser a control opens, which `setInputFiles` waits for.
   ['input.fileDialogOpened'],
-  // A request that failed or was answered with an error status, for the handle's log.
-  ['network.fetchError', 'network.responseCompleted'],
+  // Network traffic for routes, request/response waits, networkidle, and the handle's app log.
+  ['network.beforeRequestSent', 'network.responseStarted', 'network.fetchError', 'network.responseCompleted'],
 ];
+
+function isCancelledRequest(errorText: string): boolean {
+  return errorText === 'net::ERR_ABORTED' || errorText === 'NS_BINDING_ABORTED' || errorText.includes('cancelled');
+}
+
+function isMissingFavicon(url: string, status: number): boolean {
+  if (status !== 404) return false;
+  try {
+    return new URL(url).pathname === '/favicon.ico';
+  } catch {
+    return false;
+  }
+}
+
+function formatBidiLogEntry(entry: {
+  readonly type: string;
+  readonly text: string | null;
+  readonly stackTrace?: { readonly callFrames: readonly { readonly url: string; readonly functionName: string; readonly lineNumber: number; readonly columnNumber: number }[] } | undefined;
+}): string {
+  const text = entry.text ?? '';
+  const top = entry.stackTrace?.callFrames[0];
+  if (top === undefined || top.url === '') return text;
+  if (entry.type === 'javascript') {
+    return `${text} at ${top.functionName || '<anonymous>'} (${top.url}:${String(top.lineNumber + 1)}:${String(top.columnNumber + 1)})`;
+  }
+  return `${text} (at ${top.url}:${String(top.lineNumber + 1)})`;
+}
 
 /** Open surfaces by the resolved options of the `bidi()` engine that created them, for `surfaceOf()`. */
 const activeSurfaces = new WeakMap<ResolvedBidiOptions, Set<BidiSurface>>();
@@ -102,6 +129,10 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
   private windowSize: { width: number; height: number } | undefined;
   /** Serializes Firefox client-window queries and resizes so concurrent handles never undo a larger enlargement. */
   private windowResize: Promise<void> = Promise.resolve();
+  /** Ref-counted global `beforeRequestSent` intercept shared across handles that have active routes or headers. */
+  private interceptRefs = 0;
+  private interceptId: string | undefined;
+  private interceptOp: Promise<void> = Promise.resolve();
 
   private constructor(
     readonly options: ResolvedBidiOptions,
@@ -269,6 +300,40 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     }
   }
 
+  /** Acquires the shared `beforeRequestSent` intercept and requests HTTP cache bypass while any handle routes requests. */
+  async acquireBeforeRequestIntercept(): Promise<void> {
+    const run = this.interceptOp.then(async () => {
+      this.interceptRefs += 1;
+      if (this.interceptId !== undefined || this.browser?.running !== true) return;
+      const connection = this.browser.connection;
+      try {
+        const { intercept } = await connection.send('network.addIntercept', { phases: ['beforeRequestSent'] });
+        this.interceptId = intercept;
+        await connection.send('network.setCacheBehavior', { cacheBehavior: 'bypass' }).catch(() => undefined);
+      } catch (cause) {
+        this.interceptRefs = Math.max(0, this.interceptRefs - 1);
+        throw cause;
+      }
+    });
+    this.interceptOp = run.catch(() => undefined);
+    await run;
+  }
+
+  /** Releases one reference to the shared `beforeRequestSent` intercept, removing it when the last holder releases. */
+  async releaseBeforeRequestIntercept(): Promise<void> {
+    const run = this.interceptOp.then(async () => {
+      this.interceptRefs = Math.max(0, this.interceptRefs - 1);
+      if (this.interceptRefs > 0 || this.interceptId === undefined || this.browser?.running !== true) return;
+      const id = this.interceptId;
+      this.interceptId = undefined;
+      const connection = this.browser.connection;
+      await connection.send('network.removeIntercept', { intercept: id }).catch(() => undefined);
+      await connection.send('network.setCacheBehavior', { cacheBehavior: 'default' }).catch(() => undefined);
+    });
+    this.interceptOp = run.catch(() => undefined);
+    await run;
+  }
+
   /** Makes a user context. */
   async createUserContext(): Promise<string> {
     const { userContext } = await this.connection().send('browser.createUserContext', {});
@@ -309,6 +374,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     this.browser = browser;
     this.foreground.resetPointer();
     this.windowSize = undefined;
+    this.interceptId = undefined;
     try {
       await raceAbort(() => this.follow(browser), signal, 'initializing the browser session');
       if (this.disposed) throw invalidState('the worker has closed');
@@ -399,15 +465,41 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
         ? this.followCdpLogs(connection)
         : [
             connection.on('log.entryAdded', (entry) => {
-              this.owner(entry.source.context)?.logged({ type: entry.type, level: entry.level, text: entry.text ?? '' });
+              this.owner(entry.source.context)?.logged({ type: entry.type, level: entry.level, text: formatBidiLogEntry(entry) });
             }),
           ]),
+      connection.on('network.beforeRequestSent', (event) => {
+        const handle = this.owner(event.context);
+        if (handle === undefined) {
+          if (event.isBlocked) {
+            void connection.send('network.continueRequest', { request: event.request.request }).catch(() => undefined);
+          }
+          return;
+        }
+        handle.onBeforeRequestSent(event);
+      }),
+      connection.on('network.responseStarted', (event) => {
+        this.owner(event.context)?.onResponseStarted(event);
+      }),
       connection.on('network.fetchError', (event) => {
-        this.owner(event.context)?.emit({ type: 'network', method: event.request.method, url: event.request.url, error: event.errorText });
+        const handle = this.owner(event.context);
+        handle?.onFetchError(event);
+        if (!isCancelledRequest(event.errorText)) {
+          handle?.emit({ type: 'network', method: event.request.method, url: event.request.url, error: event.errorText });
+        }
       }),
       connection.on('network.responseCompleted', (event) => {
-        if (event.response.status < 400) return;
-        this.owner(event.context)?.emit({ type: 'network', method: event.request.method, url: event.request.url, status: event.response.status });
+        const handle = this.owner(event.context);
+        handle?.onResponseCompleted(event);
+        if (event.response.status < 400 || isMissingFavicon(event.response.url, event.response.status)) return;
+        const statusText = event.response.statusText;
+        handle?.emit({
+          type: 'network',
+          method: event.request.method,
+          url: event.request.url,
+          status: event.response.status,
+          ...(statusText === '' ? {} : { statusText }),
+        });
       }),
       connection.onClose((reason) => {
         for (const handle of this.handles) handle.browserLost(reason);

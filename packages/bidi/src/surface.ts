@@ -52,8 +52,9 @@ import { closedTab, invalidState, isGone, notActionable, stale, superseded, unre
 import { traverseHistory } from './history.ts';
 import { preloadDeclaration } from './init-scripts.ts';
 import { toBidiMediaFeatures, type BidiMedia } from './media.ts';
+import { NetworkController, type NavigationEvent } from './network.ts';
 import { applyPermissions, grantedPermissions } from './permissions.ts';
-import type { BidiConnection } from './protocol/connection.ts';
+import type { BidiConnection, BidiEventParams } from './protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from './read.ts';
 import { captureState, readState, restoreState } from './state.ts';
 import { ROOT_ID, Tab, type NodeHome } from './tab.ts';
@@ -94,6 +95,7 @@ export class BidiSurface implements EngineDisposable {
   private readonly initScripts: string[];
   private media: BidiMedia;
   private readonly clockState = new ContextClock();
+  readonly network: NetworkController;
   /** Event subscriptions registered via `surfaceOf(engine).on()`, stopped when this handle closes. */
   private readonly liveListeners = new Set<() => void>();
   /**
@@ -117,6 +119,15 @@ export class BidiSurface implements EngineDisposable {
       ...(worker.options.reducedMotion === undefined ? {} : { reducedMotion: worker.options.reducedMotion }),
     };
     this.dialogs = new DialogRouter((error) => this.emit({ type: 'error', error }));
+    this.network = new NetworkController({
+      projectRoot: worker.projectRoot,
+      connection: () => this.connection(),
+      userContext: () => this.userContext,
+      acquireIntercept: () => this.worker.acquireBeforeRequestIntercept(),
+      releaseIntercept: () => this.worker.releaseBeforeRequestIntercept(),
+      emitError: (error) => this.emit({ type: 'error', error }),
+      isClosed: () => this.closed,
+    });
   }
 
   /** The app the worker was started for. */
@@ -191,13 +202,14 @@ export class BidiSurface implements EngineDisposable {
     this.tabs.endAttempt();
     this.ownContexts.clear();
     this.dialogs.close();
+    await this.network.dispose().catch(() => undefined);
     this.worker.release(this);
     await this.worker.removeUserContexts(userContext, options.signal);
   }
 
-  /** Waits for the dialog handlers still running, within the call's budget: what they fail with goes out as `error` events. */
+  /** Waits for the dialog and route handlers still running, within the call's budget: what they fail with goes out as `error` events. */
   async flush(call: EngineCall): Promise<void> {
-    await answerWithin(this.dialogs.settled(), call.timeoutMs);
+    await answerWithin(Promise.all([this.dialogs.settled(), this.network.settled()]), call.timeoutMs);
   }
 
   /** Facts about the browser, for the trace page. */
@@ -247,12 +259,29 @@ export class BidiSurface implements EngineDisposable {
   contextDestroyed(context: string): void {
     this.heldCreations = this.heldCreations.filter((held) => held.context !== context);
     this.ownContexts.delete(context);
+    this.network.onContextDestroyed(context);
     const tab = this.tabs.open.find((each) => each.context === context);
     if (tab === undefined) {
       this.topLevelOf(context)?.dropFrame(context);
       return;
     }
     this.tabs.drop(tab);
+  }
+
+  onBeforeRequestSent(event: BidiEventParams<'network.beforeRequestSent'>): void {
+    this.network.onBeforeRequestSent(event);
+  }
+
+  onResponseStarted(event: BidiEventParams<'network.responseStarted'>): void {
+    this.network.onResponseStarted(event);
+  }
+
+  onResponseCompleted(event: BidiEventParams<'network.responseCompleted'>): void {
+    this.network.onResponseCompleted(event);
+  }
+
+  onFetchError(event: BidiEventParams<'network.fetchError'>): void {
+    this.network.onFetchError(event);
   }
 
   promptOpened(dialog: OpenedDialog): void {
@@ -369,6 +398,7 @@ export class BidiSurface implements EngineDisposable {
     if (this.clockState.active) {
       tasks.push(this.clockState.installOnUserContext(connection, userContext));
     }
+    tasks.push(this.network.configureUserContext(connection, userContext));
     await Promise.all(tasks);
   }
 
@@ -547,14 +577,15 @@ export class BidiSurface implements EngineDisposable {
     });
   }
 
-  /** `goto()` and `navigate`: the call's tab navigates to `url` and the step named `label` ends once the page loaded (`complete`) or its DOM is parsed (`interactive`). */
-  navigate(url: string, wait: 'complete' | 'interactive', call: EngineCall, label: string): Promise<void> {
-    const run = (budget: Budget) => this.navigateTab(url, wait, call, budget);
+  /** `goto()` and `navigate`: navigates the call's tab to `url` and waits for `waitUntil` (`'domcontentloaded'`, `'load'`, or `'networkidle'`). */
+  navigate(url: string, waitUntil: 'complete' | 'interactive' | NavigationEvent, call: EngineCall, label: string): Promise<void> {
+    const run = (budget: Budget) => this.navigateTab(url, waitUntil, call, budget);
     return call.screenId === undefined || call.screenId === FIRST_SCREEN ? this.mutate(call, label, run) : withBudget(call, label, run);
   }
 
   /** Navigate inside the lifecycle queue when this call can open the first tab. */
-  private async navigateTab(url: string, wait: 'complete' | 'interactive', call: EngineCall, budget: Budget): Promise<void> {
+  private async navigateTab(url: string, waitUntil: 'complete' | 'interactive' | NavigationEvent, call: EngineCall, budget: Budget): Promise<void> {
+    const wait: 'complete' | 'interactive' = waitUntil === 'interactive' || waitUntil === 'domcontentloaded' ? 'interactive' : 'complete';
     const tab = await this.tabToNavigate(call, budget);
     await tab.exclusive(() =>
       tab.navigating(async () => {
@@ -568,11 +599,16 @@ export class BidiSurface implements EngineDisposable {
           await (tab.needsNavigation ? raceAbort(navigate, call.signal, 'initial navigation') : navigate());
           budget.check();
           tab.needsNavigation = false;
+          if (waitUntil === 'networkidle') {
+            await this.network.waitForNetworkIdle((ctx) => tab.holds(ctx), budget);
+          }
         } catch (cause) {
           if (tab.needsNavigation) {
             this.tabs.drop(tab);
             await this.closeContext(tab).catch(() => undefined);
           }
+          const routeError = this.network.takeNavigationError(url);
+          if (routeError !== undefined) throw routeError;
           throw unreachable(cause);
         } finally {
           call.signal.removeEventListener('abort', dropUncommitted);
@@ -1012,6 +1048,19 @@ export class BidiSurface implements EngineDisposable {
       }
     }
     return found;
+  }
+
+  /** `context.setNetwork`: takes the user context offline or back online. */
+  async setNetwork(state: 'online' | 'offline', call: EngineCall): Promise<void> {
+    if (this.closed) throw invalidState('the browser context has closed');
+    await withBudget(call, 'context.setNetwork', async (budget) => {
+      while (this.replacing !== undefined) {
+        await this.replacing.catch(() => undefined);
+        budget.check();
+      }
+      const userContext = this.requireUserContext();
+      await this.network.setNetwork(state, this.connection(), userContext, budget);
+    });
   }
 
   /** `context.onDialog()`: answers the page's dialogs from now on, until what it returns is called. */
