@@ -291,6 +291,8 @@ interface NodeBinding {
   readonly takesText: boolean;
   /** What the capture the node came from read. */
   readonly read: ScreenRead;
+  /** Every node of that capture, so a later one can tell whether alike controls moved. */
+  readonly index: readonly ProjectedNode[];
 }
 
 /**
@@ -1813,6 +1815,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       takesText: mayTakeText(entry.node),
       refsGeneration: snapshot.refsGeneration,
       read: snapshot.read,
+      index: snapshot.index,
     };
   }
 
@@ -1839,18 +1842,24 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * node listed inside an alike one, as iOS lists a text inside its own
    * StaticText and Android nests unnamed wrappers, is the same control.
    * Which one it is is unknown, so none is returned, when two separate ones
-   * are about as close, or, with `moved`, when there are separate ones at
-   * all: on a screen that moved, another one may have taken its place.
+   * are about as close, or, with `strict`, when there are separate ones at
+   * all and the alike controls are not where they were in the capture the
+   * binding came from: another one may have taken its place.
    */
-  private refind(entry: NodeBinding, index: readonly ProjectedNode[], moved = false): ProjectedNode | undefined {
-    const candidates = index.filter(
-      (candidate) =>
-        candidate.node.role === entry.node.role &&
-        candidate.node.testId === entry.node.testId &&
-        candidate.node.name === entry.node.name &&
-        candidate.node.text === entry.node.text,
-    );
+  private refind(entry: NodeBinding, index: readonly ProjectedNode[], strict = false): ProjectedNode | undefined {
+    const alike = (nodes: readonly ProjectedNode[]): ProjectedNode[] =>
+      nodes.filter(
+        (candidate) =>
+          candidate.node.role === entry.node.role &&
+          candidate.node.testId === entry.node.testId &&
+          candidate.node.name === entry.node.name &&
+          candidate.node.text === entry.node.text,
+      );
+    const places = (nodes: readonly ProjectedNode[]): string =>
+      nodes.map(({ node: { rect } }) => (rect === undefined ? '' : `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`)).toSorted().join(' ');
+    const candidates = alike(index);
     const nested = (a: ProjectedNode, b: ProjectedNode): boolean => a === b || isWithin(a, b) || isWithin(b, a);
+    const moved = strict && places(candidates) !== places(alike(entry.index));
     if (moved && !candidates.every((a) => candidates.every((b) => nested(a, b)))) return undefined;
     if (candidates.length <= 1 || entry.node.rect === undefined) return candidates[0];
     const was = centreOf(entry.node.rect);
@@ -1930,8 +1939,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const wait = this.transitionWait(current);
       if (wait === 0 && fresh) return current;
       await this.waitOutTransition(operation, budget, wait);
-      // After the short wait the control is expected where it was: on a
-      // screen that moved, an alike control may have taken its place.
+      // After the short wait the control is expected where it was: when
+      // alike controls moved, another one may have taken its place.
       current = await this.relocated(current, operation, budget, input, wait > 0 && wait < this.transitionMs);
       fresh = true;
     }
@@ -1944,8 +1953,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * pause and a read as long as the last one fit before `deadline` and
    * before the action's budget ends. When `deadline` comes first the action
    * goes ahead on the latest read; when the budget does, it fails with
-   * nothing sent. A read that finds the screen moved, the last one too, is
-   * a retryable NODE_STALE when alike controls are listed apart (see
+   * nothing sent. A read that finds alike controls moved, the last one
+   * too, is a retryable NODE_STALE when they are listed apart (see
    * {@link refind}): the nearest one may be another that moved into its
    * place. An input action keeps the checks `relocated` makes on every read.
    */
@@ -1975,7 +1984,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * The same control in a fresh snapshot. A snapshot that no longer lists it
    * is a retryable NODE_STALE, so the locator resolves again, and so is one
    * where {@link refind} cannot tell which alike control it is, `strict`
-   * counting a changed layout as a screen that moved; input mutations also
+   * when alike controls moved; input mutations also
    * refuse a truncated snapshot or changed security facts.
    */
   private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false, strict = false): Promise<NodeBinding> {
@@ -1986,7 +1995,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, strict: boolean): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
-    const found = this.refind(entry, projected.index, strict && projected.read.layout !== entry.read.layout);
+    const found = this.refind(entry, projected.index, strict);
     if (input && (isTruncated(raw) || found === undefined ||
       entry.node.inputPurpose !== found.node.inputPurpose ||
       entry.node.states?.disabled !== found.node.states?.disabled ||

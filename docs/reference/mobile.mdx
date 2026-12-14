@@ -310,8 +310,8 @@ inside an alike one counts as one, as iOS lists a text inside its own text
 element and Android nests unnamed wrappers. When two separate ones are about
 as near, it can't tell which one is meant, so it sends nothing and the
 locator resolves again. The same happens when there are separate ones at all
-and the screen moved since the control was located, as read after the 100 ms
-wait or by the Android check that the screen rests.
+and they moved since the control was located, as read after the 100 ms wait
+or by the Android check that the screen rests.
 
 `back`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
 `setOrientation`, and `fold` on [`context`](#device), and `screen.keyboard`'s `type`, `press`, and `dismiss`, change the screen, so they count as actions for this

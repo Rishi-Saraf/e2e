@@ -989,6 +989,46 @@ describe('deterministic actions', () => {
     expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(1);
   });
 
+  it.each([
+    ['iOS', 'ios', 'StaticText'],
+    ['Android', 'android', 'android.widget.TextView'],
+  ] as const)('sends nothing and asks for the locator again when an alike %s text row moved into its place within 100 ms of the last action', async (_name, platform, type) => {
+    const h = harness({ platform, transition: 500 });
+    await openHandle(h);
+    const row = (ref: string, y: number, index: number) => ({ ref, index, parentIndex: 0, depth: 1, type, label: 'Delete', identifier: 'delete', rect: { x: 0, y, width: 390, height: 44 } });
+    await sleep(600);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, row('@e11', 200, 10), row('@e12', 300, 11)] }));
+    const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
+    if (second === undefined) throw new Error('second Delete not located');
+    // The rows slide down by one row, so the first Delete takes the second's place.
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, row('@e20', 300, 10), row('@e21', 400, 11)] }));
+
+    await expect(h.handle.perform!(second.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(1);
+  });
+
+  it('swipes an Android scroll view when only an unrelated control moved while the screen settled after a launch', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    const captured = golden('android', 'choice-controls') as { nodes: RawNode[] };
+    let captures = 0;
+    // Every capture takes 55 ms; from the third on, the Small radio button sits 12 pixels lower.
+    h.fake.respond('capture.snapshot', async () => {
+      await sleep(55);
+      captures += 1;
+      if (captures < 3) return captured;
+      return { ...captured, nodes: captured.nodes.map((node) => node.identifier === 'size-small' && node.rect !== undefined ? { ...node, rect: { ...node.rect, y: node.rect.y + 12 } } : node) };
+    });
+    await openHandle(h);
+    const scroller = [...walk(await screenRootOf(h))].find((node) => node.attributes?.['class'] === 'android.widget.ScrollView' && node.rect?.y === 210);
+    if (scroller === undefined) throw new Error('scroll view not observed');
+
+    await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'up' }, { ...test(), timeoutMs: 430 });
+
+    expect(h.fake.methods()).toContain('interactions.swipe');
+  });
+
   it('taps an iOS text listed inside an alike StaticText at the same bounds', async () => {
     const h = harness({ transition: 120 });
     h.fake.respond('capture.snapshot', () => golden('ios', 'login-form'));
