@@ -480,6 +480,7 @@ export class ElectronSurface {
     // Refused before it waits its turn; the modifiers held when the turn comes are added then.
     nativeCombo(key);
     const driver = nativeDriver('a native key press');
+    if (this.setup.hidden === true) throw notActionable('a native key goes to a window on screen, and the window is not on screen: electron({ hidden }) keeps the app\'s windows off screen, and --headed turns hiding off');
     await this.act(operation, 'keyboard.press', window, async (budget) => {
       const combo = nativeCombo(key, window.page.keyboard.modifiers());
       const windowId = await this.app.osWindowId(window.page);

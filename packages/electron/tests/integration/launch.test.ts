@@ -617,6 +617,18 @@ app.whenReady().then(() => {
     if (hidden) expect(await surface.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined, operation)).toEqual([]);
   });
 
+  it.skipIf(process.platform !== 'darwin')('refuses a native key press, which needs a window on screen, and names --headed', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-native-'));
+    directories.push(directory);
+    writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow } = require('electron'); app.whenReady().then(() => ${LOADED});\n`);
+    writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'native-test', main: 'main.js' }));
+    const surface = new ElectronSurface(resolveOptions({ hidden: true, executablePath: electronBinary() }), { projectRoot: directory, app: { appPath: '.' }, executable: electronBinary(), env: process.env, hidden: true });
+    surfaces.push(surface);
+    const operation = { signal: new AbortController().signal, timeoutMs: 20_000, origin: 'test' } satisfies EngineCall;
+    await surface.openApp({}, operation);
+    await expect(surface.pressNativeKey('Meta+K', operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('--headed turns hiding off') });
+  });
+
   it('turns hiding off in a --headed run', async () => {
     const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-headed-'));
     directories.push(directory);
