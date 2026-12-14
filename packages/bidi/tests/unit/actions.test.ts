@@ -352,9 +352,21 @@ describe('type with replace', () => {
   });
 
   it('reports OPERATION_TIMEOUT rather than ACTION_MAY_HAVE_COMMITTED if focusedFrame lookup hangs', async () => {
+    let receive: (message: string) => void = () => undefined;
+    let sawFocusedFrame = false;
     const transport: BidiTransport = {
-      send: () => undefined,
-      onMessage: () => undefined,
+      send: (message) => {
+        const { id, params } = JSON.parse(message) as { id: number; params: { arguments?: { value: string }[] } };
+        // Answer the library install so the call actually reaches `focusedFrame` and hangs there.
+        if (params.arguments === undefined) {
+          queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'object', handle: 'library' } } })));
+          return;
+        }
+        if (params.arguments[0]?.value === 'focusedFrame') sawFocusedFrame = true;
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
       onClose: () => undefined,
       close: () => undefined,
     };
@@ -363,6 +375,7 @@ describe('type with replace', () => {
     await expect(budget.run(() => typeText(tab, 'new', true, budget))).rejects.toMatchObject({
       code: 'OPERATION_TIMEOUT',
     });
+    expect(sawFocusedFrame).toBe(true);
   });
 });
 
