@@ -479,8 +479,10 @@ export class ElectronSurface {
     const window = this.requireWindow(operation);
     // Refused before it waits its turn; the modifiers held when the turn comes are added then.
     nativeCombo(key);
+    // Before the driver: a press it could never make needs no driver or Accessibility permission. Off macOS, the
+    // driver's refusal stays the answer.
+    if (this.setup.hidden === true && process.platform === 'darwin') throw notActionable('a native key goes to a window on screen, and the window is not on screen: electron({ hidden }) keeps the app\'s windows off screen, and --headed turns hiding off');
     const driver = nativeDriver('a native key press');
-    if (this.setup.hidden === true) throw notActionable('a native key goes to a window on screen, and the window is not on screen: electron({ hidden }) keeps the app\'s windows off screen, and --headed turns hiding off');
     await this.act(operation, 'keyboard.press', window, async (budget) => {
       const combo = nativeCombo(key, window.page.keyboard.modifiers());
       const windowId = await this.app.osWindowId(window.page);
