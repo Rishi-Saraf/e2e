@@ -32,9 +32,9 @@ describe('device node attributes', () => {
       class: 'TextField',
       placeholder: 'Type your name',
     });
-    expect(attributesOf('ios', 'control-inventory', 'BackButton')).toEqual({
-      label: 'Benchmark Examples',
-      'resource-id': 'BackButton',
+    expect(attributesOf('ios', 'control-inventory', 'show-focus-fields')).toEqual({
+      label: 'Show focus fields',
+      'resource-id': 'show-focus-fields',
       class: 'Button',
     });
   });
