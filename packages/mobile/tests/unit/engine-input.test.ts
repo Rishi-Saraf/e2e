@@ -7,7 +7,7 @@ import type { RawNode } from '../../src/nodes.ts';
 import { ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING } from '../../src/errors.ts';
 import { swipeWithin } from '../../src/support.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { harness, openHandle, operation, type Harness } from '../helpers/harness.ts';
+import { harness, openHandle, operation, recordedDevices, type Harness } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, screenRootOf, sleep, walk } from '../helpers/engine.ts';
 
 afterEach(() => {
@@ -1165,11 +1165,14 @@ describe('deterministic actions', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(presses);
   });
 
-  it('counts the transition after a launch from the first screen the app shows, not from the launch', async () => {
+  it.each([
+    ['app.open()', (h: Harness) => h.handle.openApp!({ restart: true }, test())],
+    ['screen.navigate()', (h: Harness) => h.handle.navigate!({ url: 'https://example.com/orders/42' }, test())],
+  ] as const)('counts the transition after %s from the first screen the app shows, not from the launch', async (_name, launch) => {
     const h = harness({ transition: 120 });
     await openHandle(h);
     await sleep(150);
-    // The relaunched app shows its splash first, a sparse tree the capture retries.
+    // The app shows its splash first, a sparse tree the capture retries.
     let shownAt = 0;
     let captures = 0;
     h.fake.respond('capture.snapshot', () => {
@@ -1178,7 +1181,7 @@ describe('deterministic actions', () => {
       if (shownAt === 0) shownAt = Date.now();
       return SETTINGS_SNAPSHOT;
     });
-    await h.handle.openApp!({ restart: true }, test());
+    await launch(h);
     const launchedAt = Date.now();
 
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
@@ -1220,8 +1223,157 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
 
-    expect(Date.now() - startedAt).toBe(2_000);
+    // The reads stop once the next one would not fit inside the 2 s limit.
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_900);
+    expect(Date.now() - startedAt).toBeLessThanOrEqual(2_000);
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: `@a${y}` });
+  });
+
+  /** The settings screen with its About cell at `y`, under a ref that names the place, so a tap shows which read it was aimed from. */
+  function aboutAt(y: number, changes: Record<string, unknown> = {}) {
+    return {
+      ...SETTINGS_SNAPSHOT,
+      ...changes,
+      nodes: SETTINGS_NODES.map((node) => node.ref === '@e4' ? { ...node, ref: `@a${y}`, rect: { x: 0, y, width: 390, height: 44 } } : node),
+    };
+  }
+
+  it('ends the reads after an Android launch at the limit even when the captures come back sparse', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    let y = 120;
+    let launched = false;
+    h.fake.respond('capture.snapshot', () => {
+      y += 1;
+      // Each sparse capture asks for a retry after a pause, which the limit must also bound.
+      return aboutAt(y, launched ? { snapshotQuality: { state: 'sparse' } } : {});
+    });
+    await openHandle(h);
+    const about = await observed(h, 'About');
+    launched = true;
+    const startedAt = Date.now();
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - startedAt).toBeLessThanOrEqual(2_000);
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: `@a${y}` });
+  });
+
+  it('sends nothing when the action\'s timeout runs out before an Android screen rests after a launch', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    let y = 120;
+    h.fake.respond('capture.snapshot', () => {
+      y += 1;
+      return aboutAt(y);
+    });
+    await openHandle(h);
+
+    await expect(h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, { ...test(), timeoutMs: 500 }))
+      .rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+
+    expect(h.fake.methods()).not.toContain('interactions.press');
+  });
+
+  it('checks the Android screen rests again when the first tap after a launch found its control gone', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    let captures = 0;
+    h.fake.respond('capture.snapshot', () => {
+      captures += 1;
+      // The second read, the first check that the screen rests, no longer lists the cell.
+      return captures === 2 ? { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.filter((node) => node.ref !== '@e4') } : SETTINGS_SNAPSHOT;
+    });
+    await openHandle(h);
+    await expect(h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    const about = await observed(h, 'About');
+    const startedAt = Date.now();
+    const reads = captures;
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - startedAt).toBe(100);
+    expect(captures).toBe(reads + 1);
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4' });
+  });
+
+  it('taps a text row after an Android launch only once the row itself stops moving', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    // Only the row moves, and Android reads a TextView as text, which the screen's layout leaves out.
+    const ys = [400, 300, 200, 120];
+    h.fake.respond('capture.snapshot', () => {
+      const y = ys.length > 1 ? ys.shift() : ys[0];
+      return {
+        ...SETTINGS_SNAPSHOT,
+        nodes: [
+          { ref: '@f1', index: 0, depth: 0, type: 'android.widget.FrameLayout', rect: { x: 0, y: 0, width: 390, height: 844 } },
+          { ref: `@t${y}`, index: 1, parentIndex: 0, depth: 1, type: 'android.widget.TextView', label: 'Inbox', rect: { x: 0, y, width: 390, height: 44 } },
+        ],
+      };
+    });
+    await openHandle(h);
+
+    await h.handle.perform!((await observed(h, 'Inbox')).ref, { kind: 'tap' }, test());
+
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@t120' });
+  });
+
+  it('taps at once after a waited tap once the screen came to rest', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    // Android reports the sheet in flight: below the screen when the cell is located, landed after the wait.
+    const sheet = (y: number) => settingsWith({ ...SHEET_BUTTON, type: 'android.widget.Button', rect: { x: 0, y, width: 390, height: 44 } });
+    h.fake.respond('capture.snapshot', () => sheet(2000));
+    const about = await observed(h, 'About');
+    h.fake.respond('capture.snapshot', () => sheet(600));
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
+  });
+
+  it('waits before a tap after an alert closed when nothing read the screen in between', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    // The tap opens an alert the test never reads; dismissing it brings the same screen back.
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+    await sleep(150);
+    await recordedDevices().deviceFor(h).alert('dismiss');
+    const dismissedAt = Date.now();
+
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - dismissedAt).toBe(120);
+  });
+
+  it('acts at once with the keyboard up when only its keys changed', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    // The keyboard swaps letter keys for a number pad when another field takes focus.
+    const keyboard = (keyWidth: number) => settingsWith(
+      { ref: '@k0', index: 11, parentIndex: 0, depth: 1, type: 'keyboard', rect: { x: 0, y: 583, width: 390, height: 261 } },
+      { ref: '@k1', index: 12, parentIndex: 11, depth: 2, type: 'key', label: '1', rect: { x: 0, y: 640, width: keyWidth, height: 44 } },
+      { ref: '@k2', index: 13, parentIndex: 0, depth: 1, type: 'other', identifier: 'SystemInputAssistantView', rect: { x: 0, y: 540, width: 390, height: keyWidth === 39 ? 44 : 0 } },
+    );
+    h.fake.respond('capture.snapshot', () => keyboard(39));
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'Search')).ref, { kind: 'tap' }, test());
+    h.fake.respond('capture.snapshot', () => keyboard(130));
+
+    await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
+  });
+
+  it.each(['fill', 'clear'] as const)('waits before a %s on a field that stayed in place when the last action added controls', async (kind) => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    h.fake.respond('capture.snapshot', () => settingsWith(SHEET_BUTTON));
+
+    await h.handle.perform!((await observed(h, 'Search')).ref, kind === 'fill' ? { kind, value: 'wifi', sensitive: false } : { kind }, test());
+
+    expect(Date.now() - tappedAt).toBe(120);
+    expect(h.fake.lastArgs('interactions.fill')).toEqual({ ref: '@e7', text: kind === 'fill' ? 'wifi' : '' });
   });
 
   it('does not read until an iOS screen rests after a launch', async () => {

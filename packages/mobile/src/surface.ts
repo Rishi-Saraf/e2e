@@ -194,19 +194,27 @@ function keyboardTop(raw: RawSnapshot, viewport: ViewportSize): number | undefin
  * across an action. `originUnknown` is set when the capture could not place
  * its window on the screen, so its rects may be window-local.
  */
-type ProjectedScreen = ProjectedSnapshot & { readonly keyboardVisible: boolean; readonly originUnknown: boolean; readonly layout: string };
+type ProjectedScreen = ProjectedSnapshot & {
+  readonly keyboardVisible: boolean;
+  readonly originUnknown: boolean;
+  /** Which capture this is, counting up per projection, so a binding can name it without keeping its layout alive. */
+  readonly capture: number;
+  readonly layout: string;
+};
 
 /**
  * Where a screen's nodes are, as one string two captures of the same layout
- * share: the rounded rect of every node but static text, sorted. Text and
- * values are left out, so a counter or a spinner changing its label is no
- * transition; a label's rect goes too, since a label sized to its text
- * changes width with it.
+ * share: the rounded rect of every node but static text and the soft
+ * keyboard's, sorted. Text and values are left out, so a counter or a
+ * spinner changing its label is no transition; a label's rect goes too,
+ * since a label sized to its text changes width with it. The keyboard's keys
+ * and suggestion bar change with every field it types into, and keyboard
+ * visibility is compared on its own.
  */
 function layoutOf(index: readonly ProjectedNode[]): string {
   return index
-    .flatMap(({ node: { role, rect } }) =>
-      role === 'text' || rect === undefined
+    .flatMap(({ onKeyboard, node: { role, rect } }) =>
+      onKeyboard || role === 'text' || rect === undefined
         ? []
         : [`${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`])
     .toSorted()
@@ -265,8 +273,8 @@ interface NodeBinding {
   readonly captureViewport: ViewportSize | undefined;
   /** Whether `fill` and `clear` may type into the node, judged with the children `node` leaves out. */
   readonly takesText: boolean;
-  /** The layout of the capture the node came from, see {@link layoutOf}. */
-  readonly layout: string;
+  /** The capture the node came from, whose layout the surface keeps while it is one of the two newest. */
+  readonly capture: number;
 }
 
 /**
@@ -288,10 +296,11 @@ interface NodeBinding {
 const DEFAULT_TRANSITION_MS = 500;
 
 /**
- * How long a test's first action on a control after an Android launch reads
- * the screen until two reads agree on its layout. Android reports frames in
- * flight, so a list still sliding in reads as moving. An app may animate for
- * as long as it likes, so at this cap the action goes ahead on the latest read.
+ * How long a test's first action on a control after an Android launch, other
+ * than a fill or a clear, reads the screen until two reads agree on its
+ * layout and the control's bounds. Android reports frames in flight, so a
+ * list still sliding in reads as moving. An app may animate for as long as
+ * it likes, so at this cap the action goes ahead on the latest read.
  */
 const LAUNCH_REST_MS = 2_000;
 
@@ -584,10 +593,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private launching = false;
   /** True from a launch until a capture shows more than a sparse tree, where the transition budget starts again, or the next action. */
   private awaitingLaunchScreen = false;
-  /** On Android, true from a launch until a test's first action on a control has seen the screen rest, or another action went first; see LAUNCH_REST_MS. */
+  /** On Android, true from a launch until the next action is sent: a test's first action on a control reads until the screen rests; see LAUNCH_REST_MS. */
   private launchRestPending = false;
-  /** How long the last capture took, so the reads after an Android launch stop while the budget still fits the action. */
-  private lastCaptureMs = 0;
   /** The app the build `appPath` installed, once `start` has, itself or through a lease. */
   private installedApp: string | undefined;
   /** The target's app, as `start` received it. */
@@ -630,6 +637,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private latestScreen: ProjectedScreen | undefined;
   /** Whether the screen was projected since the last action, so a point placed from it is current. */
   private observedSinceAction = false;
+  /** How many captures this surface projected, numbering each one. */
+  private captures = 0;
+  /** The layout of the capture before `latestScreen`, the one a control located just before a fresh read came from. */
+  private previousLayout: { readonly capture: number; readonly layout: string } | undefined;
   /** Budget a control that came with the last action gets to finish arriving; see DEFAULT_TRANSITION_MS. */
   private readonly transitionMs: number;
   /** Whether snapshots keep interactive nodes only, from the `snapshot` option. */
@@ -1501,14 +1512,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const startedAt = Date.now();
       last = await this.capture(signal, interactiveOnly, budget);
       captureMs = Date.now() - startedAt;
-      this.lastCaptureMs = captureMs;
       this.launching = false;
       if (last.appBundleId !== undefined || last.appName !== undefined) {
         this.appIdentity = last.appBundleId ?? last.appName;
       }
       if (last.snapshotQuality?.state !== 'sparse') {
-        // A splash or a sparse tree spent the time since the launch; the
-        // app's own screen starts its transition now.
+        // An unreadable or sparse capture spent the time since the launch;
+        // the first screen the engine can read starts the transition now.
         if (this.awaitingLaunchScreen) this.lastActionAt = Date.now();
         this.awaitingLaunchScreen = false;
         return last;
@@ -1588,12 +1598,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       refsGeneration: raw.refsGeneration,
       keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
+    this.captures += 1;
     const projected = {
       ...snapshot,
       keyboardVisible: keyboardShowing(raw),
       originUnknown: raw.warnings?.includes(ORIGIN_WARNING) === true,
+      capture: this.captures,
       layout: layoutOf(snapshot.index),
     };
+    if (this.latestScreen !== undefined) this.previousLayout = { capture: this.latestScreen.capture, layout: this.latestScreen.layout };
     this.latestScreen = projected;
     this.observedSinceAction = true;
     const read = projected.viewport;
@@ -1792,8 +1805,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       captureViewport: snapshot.viewport,
       takesText: mayTakeText(entry.node),
       refsGeneration: snapshot.refsGeneration,
-      layout: snapshot.layout,
+      capture: snapshot.capture,
     };
+  }
+
+  /** The layout of a binding's capture while it is one of the two newest; undefined once it is older. */
+  private layoutAt(entry: NodeBinding): string | undefined {
+    if (this.latestScreen?.capture === entry.capture) return this.latestScreen.layout;
+    return this.previousLayout?.capture === entry.capture ? this.previousLayout.layout : undefined;
   }
 
   /** The same control in the newest capture: the binding itself when it came from that capture, else found there again where it was. */
@@ -1883,7 +1902,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (
       before !== undefined &&
       before.keyboardVisible === entry.keyboardVisible &&
-      before.layout === entry.layout &&
+      before.layout === this.layoutAt(entry) &&
       this.samePlace(entry, before.index) !== undefined
     ) {
       return false;
@@ -1925,26 +1944,44 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * After an Android launch, re-reads the control's screen before a test's
-   * first action on a control until two reads LAUNCH_REST_POLL_MS apart
-   * agree on its layout. It never fails the action: at LAUNCH_REST_MS, or
-   * once the budget could not fit another read and the action after it, the
-   * action goes ahead on the latest read.
+   * After an Android launch, reads the control's screen again before a test's
+   * first action on a control (a fill or a clear keeps its one read) until
+   * two reads LAUNCH_REST_POLL_MS or more apart agree on the screen's layout
+   * and the control's bounds. `earlier` and
+   * `latest` are the reads the action already took; when the transition wait
+   * read the screen again, they are the first pair compared. At
+   * LAUNCH_REST_MS the action goes ahead on the latest read; an action
+   * budget that runs out first fails it with nothing sent.
    */
-  private async rested(entry: NodeBinding, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
-    if (!this.launchRestPending) return entry;
-    this.launchRestPending = false;
-    const deadline = Date.now() + LAUNCH_REST_MS;
-    let current = entry;
-    while (Date.now() < deadline && budget.remainingMs() > LAUNCH_REST_POLL_MS + 2 * this.lastCaptureMs) {
-      await this.timed('wait.stability', sleep(LAUNCH_REST_POLL_MS, operation.signal));
-      if (operation.signal.aborted) throw new EngineError('CANCELLED', 'launch wait cancelled', { retryable: false });
-      const next = await this.relocated(current, operation, budget);
-      const resting = next.layout === current.layout;
-      current = next;
-      if (resting) break;
+  private async rested(earlier: NodeBinding, latest: NodeBinding, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
+    const capped = budget.remainingMs() > LAUNCH_REST_MS;
+    // The reads, sparse retries included, end at the cap or with the action's budget, whichever comes first.
+    const reads = this.inputBudget('launch rest check', { timeoutMs: Math.min(LAUNCH_REST_MS, budget.remainingMs()), signal: operation.signal });
+    let previous = earlier;
+    let current = latest;
+    while (previous === current || !this.resting(previous, current)) {
+      if (reads.remainingMs() > LAUNCH_REST_POLL_MS) {
+        await this.timed('wait.stability', sleep(LAUNCH_REST_POLL_MS, operation.signal));
+        if (operation.signal.aborted) throw new EngineError('CANCELLED', 'launch wait cancelled', { retryable: false });
+        try {
+          const next = await this.relocated(current, operation, reads);
+          previous = current;
+          current = next;
+          continue;
+        } catch (cause) {
+          if (operation.signal.aborted || !(cause instanceof EngineError) || cause.code !== 'OPERATION_TIMEOUT') throw cause;
+        }
+      }
+      if (capped) return current;
+      throw new EngineError('OPERATION_TIMEOUT', 'the screen kept moving until the action budget ran out', { retryable: false });
     }
     return current;
+  }
+
+  /** Whether two reads of a control show the same screen layout and the control at the same bounds. */
+  private resting(previous: NodeBinding, current: NodeBinding): boolean {
+    const layout = this.layoutAt(previous);
+    return layout !== undefined && layout === this.layoutAt(current) && sameBounds(previous.node.rect, current.node.rect);
   }
 
   /** Refreshes a control after a transition wait, keeping the binding when no wait was needed. */
@@ -1983,12 +2020,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /**
    * Records an action the device received: the screen as it was projected
    * before it, and when it returned. The transition budget counts from the
-   * return, since the input lands late in the command's own round trip. An
+   * return, since the input lands late in the command's own round trip.
+   * With no read since the previous action, `before` shows the screen from
+   * before that one, which may have changed it unseen (a tap that opened an
+   * alert, then a dismiss), so there is no screen to compare against. An
    * action also ends the waits a launch left pending: the screen after it is
    * the action's, not the launch's.
    */
   private markAction(before: ProjectedScreen | undefined): void {
-    this.screenBeforeAction = before;
+    this.screenBeforeAction = this.observedSinceAction ? before : undefined;
     this.lastActionAt = Date.now();
     this.observedSinceAction = false;
     this.awaitingLaunchScreen = false;
@@ -2056,7 +2096,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if ((action.kind === 'check' || action.kind === 'uncheck') && entry.node.states?.checked === (action.kind === 'check')) {
       return;
     }
-    const before = this.latestScreen;
+    let before = this.latestScreen;
     const run = async (): Promise<unknown> => {
       let target = entry;
       if (filling) {
@@ -2065,12 +2105,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (!target.takesText) throw refuseFill(target);
       } else if (deterministic) {
         target = await this.settled(entry, operation, input);
-        target = await this.rested(target, operation, input);
+        if (this.launchRestPending) target = await this.rested(entry, target, operation, input);
       }
       if (deterministic) {
         target = await this.steadied(target, operation, input, filling);
         if (filling && !target.takesText) throw refuseFill(target);
       }
+      // The screen the action is aimed from, after any read above, is the
+      // one the next action compares against.
+      before = this.latestScreen;
       switch (action.kind) {
         case 'tap':
           return input.press(client, { ...this.actionTarget(target, true), ...settle });
