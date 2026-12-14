@@ -63,8 +63,8 @@ test('an inconclusive judgment after a pixel judgment names vision outright', as
   await agent.assert('the order total equals the sum of the line items');
 });
 
-test('a waitFor whose rounds stay inconclusive times out pointing at vision', async ({ app, agent, screen }) => {
-  await app.open('/about');
+test('a waitFor whose rounds stay inconclusive times out pointing at vision', async ({ agent, screen }) => {
+  await screen.navigate('/about');
   await expect(screen.getByRole('heading')).toHaveText('About');
   await agent.waitFor('the order total on the About page adds up', { interval: 100, timeout: 1500 });
 });
@@ -74,7 +74,7 @@ test('waits without re-judging a page that has not changed', async ({
   agent,
   screen,
 }) => {
-  await app.open('/about');
+  await screen.navigate('/about');
   // Settle first, and assert it. Otherwise the first observation can catch a
   // document still being parsed, and the tree filling in afterwards is a real
   // change that legitimately earns a second judgment — which is not what this
@@ -89,37 +89,37 @@ test('waits without re-judging a page that has not changed', async ({
   });
 });
 
-test('a judgment reads the current path', async ({ app, agent }) => {
-  await app.open('/about');
+test('a judgment reads the current path', async ({ screen, agent }) => {
+  await screen.navigate('/about');
   await agent.assert('the URL path is /about');
 });
 
-test('judges again when only the URL changed', async ({ app, agent, screen }) => {
-  await app.open('/moves?key=tree');
+test('judges again when only the URL changed', async ({ agent, screen }) => {
+  await screen.navigate('/moves?key=tree');
   await expect(screen.getByRole('heading')).toHaveText('Moves');
   await agent.waitFor('the URL path is /moved', { interval: 100, timeout: 3000, maxModelCalls: 4 });
 });
 
-test('judges a change at once instead of waiting out the interval', async ({ app, agent, screen }) => {
-  await app.open('/moves?key=prompt');
+test('judges a change at once instead of waiting out the interval', async ({ agent, screen }) => {
+  await screen.navigate('/moves?key=prompt');
   await expect(screen.getByRole('heading')).toHaveText('Moves');
   await agent.waitFor('the address reads /moved', { interval: 60_000, timeout: 5000, maxModelCalls: 4 });
 });
 
-test('judges a screen that keeps changing at most once per interval', async ({ app, agent, screen }) => {
-  await app.open('/ticking');
+test('judges a screen that keeps changing at most once per interval', async ({ agent, screen }) => {
+  await screen.navigate('/ticking');
   await expect(screen.getByRole('heading')).toHaveText('Ticking');
   await agent.waitFor('the clock reads stop', { interval: 1500, timeout: 2500 });
 });
 
-test('a slow judgment does not count as the screen holding still', async ({ app, agent, screen }) => {
-  await app.open('/ticking');
+test('a slow judgment does not count as the screen holding still', async ({ agent, screen }) => {
+  await screen.navigate('/ticking');
   await expect(screen.getByRole('heading')).toHaveText('Ticking');
   await agent.waitFor('the slow clock reads stop', { interval: 1500, timeout: 6000 });
 });
 
-test('a vision-only wait does not judge again on a URL it is not shown', async ({ app, agent, screen }) => {
-  await app.open('/moves?key=pixels');
+test('a vision-only wait does not judge again on a URL it is not shown', async ({ agent, screen }) => {
+  await screen.navigate('/moves?key=pixels');
   await expect(screen.getByRole('heading')).toHaveText('Moves');
   await agent.waitFor('the chart moved', { interval: 100, timeout: 1500, maxModelCalls: 4, vision: 'only' });
 });

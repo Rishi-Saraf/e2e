@@ -19,16 +19,16 @@ import type { FinishedRun, StoredArtifact, StoredArtifactLink } from '../../src/
 
 const PASSING_TEST = `import { test } from 'e2e';
 
-test('taps a node', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a node', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit' }).tap();
 });
 `;
 
 const FAILING_TEST = `import { test } from 'e2e';
 
-test('fails on purpose', async ({ app }) => {
-  await app.open('/');
+test('fails on purpose', async ({ screen }) => {
+  await screen.navigate('/');
   throw new Error('nope');
 });
 `;
@@ -163,8 +163,8 @@ describe('output', () => {
 import { test } from 'e2e';
 
 const counter = new URL('../counter.txt', import.meta.url);
-test('checkout', async ({ app }) => {
-  await app.open('/');
+test('checkout', async ({ screen }) => {
+  await screen.navigate('/');
   let runs = 0;
   try { runs = Number(readFileSync(counter, 'utf8')); } catch {}
   writeFileSync(counter, String(runs + 1));
@@ -235,8 +235,8 @@ test('checkout', async ({ app }) => {
 import { test } from 'e2e';
 
 const counter = new URL('../${title}.count', import.meta.url);
-test('${title}', async ({ app }) => {
-  await app.open('/');
+test('${title}', async ({ screen }) => {
+  await screen.navigate('/');
   let runs = 0;
   try { runs = Number(readFileSync(counter, 'utf8')); } catch {}
   writeFileSync(counter, String(runs + 1));

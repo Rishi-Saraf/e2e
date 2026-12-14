@@ -1,6 +1,6 @@
 /**
  * Trusted input over `Input.*`: a keyboard and a mouse for one page, sharing
- * what `context.keyboard.down` and `context.mouse.down` hold across the
+ * what `screen.keyboard.down` and `screen.mouse.down` hold across the
  * app's windows while keeping a gesture's own chords and presses on its page.
  */
 
@@ -64,7 +64,7 @@ function modifierOf(code: string): Modifier | undefined {
   return key !== undefined && isModifier(key) ? key : undefined;
 }
 
-/** Keys and mouse buttons `context.keyboard.down` and `context.mouse.down` hold across an app's windows. */
+/** Keys and mouse buttons `screen.keyboard.down` and `screen.mouse.down` hold across an app's windows. */
 export class HeldInput {
   readonly modifiers = new Map<Modifier, Set<InputTarget>>();
   readonly keys = new Map<string, Set<InputTarget>>();

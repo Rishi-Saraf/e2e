@@ -27,11 +27,11 @@ const TITLE = 'reads the allocated base URL';
 
 /** Appends what the test saw, one line per attempt: the fixture's base URL beside where the browser landed. */
 const TEST = `import { appendFileSync } from 'node:fs';
-import { test } from 'e2e';
+import { test } from '@e2e-dev/web';
 
-test('${TITLE}', async ({ app, context }) => {
-  await app.open('/');
-  appendFileSync(process.env.PORT_URLS!, JSON.stringify({ baseUrl: app.baseUrl, current: await context.url() }) + '\\n');
+test('${TITLE}', async ({ app, screen }) => {
+  await screen.navigate('/');
+  appendFileSync(process.env.PORT_URLS!, JSON.stringify({ baseUrl: app.baseUrl, current: await screen.url() }) + '\\n');
 });
 `;
 

@@ -19,6 +19,7 @@ export type {
   ActOptions,
   Agent,
   App,
+  AppOpenOptions,
   AppScreenshotOptions,
   CacheConfig,
   CacheMode,

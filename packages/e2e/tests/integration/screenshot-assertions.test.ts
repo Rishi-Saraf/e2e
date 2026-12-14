@@ -133,8 +133,8 @@ function readPng(file: string): { width: number; height: number; data: Uint8Arra
 
 const SCREEN_TEST = `import { test, expect } from 'e2e';
 
-test('home', async ({ app, screen }) => {
-  await app.open('/');
+test('home', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home.png', { timeout: 1000 });
 });
 `;
@@ -193,8 +193,8 @@ describe('toHaveScreenshot', () => {
       const { fake } = screenEngine(() => screenPng(WHITE, BLUE, 2));
       const test = `import { test, expect } from 'e2e';
 
-test('crops and masks', async ({ app, screen }) => {
-  await app.open('/');
+test('crops and masks', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('full', { mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
   await expect(screen.getByRole('button')).toHaveScreenshot();
   await expect(screen.getByRole('button')).toHaveScreenshot();
@@ -231,8 +231,8 @@ test('crops and masks', async ({ app, screen }) => {
       const { fake } = screenEngine(() => screen);
       const test = `import { test, expect } from 'e2e';
 
-test('tolerant', async ({ app, screen }) => {
-  await app.open('/');
+test('tolerant', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 800, timeout: 0 });
   await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0.001, timeout: 1000 });
   await expect(screen).not.toHaveScreenshot('home', { timeout: 1000 });
@@ -258,23 +258,23 @@ test('tolerant', async ({ app, screen }) => {
       const { fake } = screenEngine(() => screen);
       const test = `import { test, expect } from 'e2e';
 
-test('from the config', async ({ app, screen }) => {
-  await app.open('/');
+test('from the config', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { timeout: 1000 });
 });
 
-test('stricter pixels', async ({ app, screen }) => {
-  await app.open('/');
+test('stricter pixels', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 0, timeout: 1000 });
 });
 
-test('stricter ratio', async ({ app, screen }) => {
-  await app.open('/');
+test('stricter ratio', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0, timeout: 1000 });
 });
 
-test('looser pixels', async ({ app, screen }) => {
-  await app.open('/');
+test('looser pixels', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { maxDiffPixels: ${BUTTON.width * BUTTON.height}, timeout: 1000 });
 });
 `;
@@ -339,8 +339,8 @@ test('looser pixels', async ({ app, screen }) => {
       const { fake: plain } = screenEngine(() => screenPng(WHITE, BLUE));
       const filled = `import { test, expect, secrets } from 'e2e';
 
-test('after a fill', async ({ app, screen }) => {
-  await app.open('/');
+test('after a fill', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button').fill(secrets.get('token'));
   await expect(screen).toHaveScreenshot('home');
 });
@@ -519,8 +519,8 @@ test('after a fill', async ({ app, screen }) => {
       const { fake } = screenEngine(() => screenPng(WHITE, BLUE, 2));
       const test = `import { test, expect } from 'e2e';
 
-test('clipped', async ({ app, screen }) => {
-  await app.open('/');
+test('clipped', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('top', { clip: { x: 90, y: 0, width: 300, height: 100 }, mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
 });
 `;
@@ -544,8 +544,8 @@ test('clipped', async ({ app, screen }) => {
       const { fake, asked } = screenEngine(() => pagePng(HEIGHT * 3, 600), { fullPage: true });
       const test = `import { test, expect } from 'e2e';
 
-test('page', async ({ app, screen }) => {
-  await app.open('/');
+test('page', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('page', { fullPage: true, mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
   await expect(screen).toHaveScreenshot('footer', { fullPage: true, clip: { x: 0, y: ${HEIGHT * 3 - 100}, width: 200, height: 500 } });
 });
@@ -576,18 +576,18 @@ test('page', async ({ app, screen }) => {
       const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE));
       const test = `import { test, expect } from 'e2e';
 
-test('no full page', async ({ app, screen }) => {
-  await app.open('/');
+test('no full page', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('page', { fullPage: true });
 });
 
-test('locator clip', async ({ app, screen }) => {
-  await app.open('/');
+test('locator clip', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button')).toHaveScreenshot('button', { clip: { x: 0, y: 0, width: 10, height: 10 } });
 });
 
-test('clip below the viewport', async ({ app, screen }) => {
-  await app.open('/');
+test('clip below the viewport', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('below', { clip: { x: 0, y: ${HEIGHT + 10}, width: 10, height: 10 }, timeout: 20000 });
 });
 `;
@@ -619,8 +619,8 @@ test('clip below the viewport', async ({ app, screen }) => {
       const { fake } = screenEngine(() => screenPng(WHITE, BLUE));
       const test = `import { test, expect } from 'e2e';
 
-test('masked button', async ({ app, screen }) => {
-  await app.open('/');
+test('masked button', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button')).toHaveScreenshot('button', { mask: [screen.getByRole('button')], maskColor: '#00ff00' });
 });
 `;
@@ -644,18 +644,18 @@ test('masked button', async ({ app, screen }) => {
       const { fake } = screenEngine(() => screen, { observe: () => new Promise((resolve) => setTimeout(resolve, delayMs)) });
       const test = `import { test, expect } from 'e2e';
 
-test('size', async ({ app, screen }) => {
-  await app.open('/');
+test('size', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('small', { timeout: 500 });
 });
 
-test('negated', async ({ app, screen }) => {
-  await app.open('/');
+test('negated', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).not.toHaveScreenshot('home', { timeout: 500 });
 });
 
-test('threshold', async ({ app, screen }) => {
-  await app.open('/');
+test('threshold', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { timeout: 500 });
   await expect(screen).toHaveScreenshot('home', { threshold: 0, timeout: 500 });
 });
@@ -736,14 +736,14 @@ test('threshold', async ({ app, screen }) => {
       const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE));
       const test = `import { test, expect } from 'e2e';
 
-test('ignored', async ({ app, screen }) => {
-  await app.open('/');
+test('ignored', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home.png');
   await expect(screen.getByRole('button')).not.toHaveScreenshot('home.png');
 });
 
-test('still checked', async ({ app, screen }) => {
-  await app.open('/');
+test('still checked', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home.png', { treshold: 0.1 } as never);
 });
 `;
@@ -796,8 +796,8 @@ test('still checked', async ({ app, screen }) => {
           path.join(project.dir, 'tests', 'home.e2e.ts'),
           `import { test, expect } from 'e2e';
 
-test('home', async ({ app, screen }) => {
-  await app.open('/');
+test('home', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).not.toHaveScreenshot('home.png', { timeout: 1000 });
 });
 `,
@@ -821,8 +821,8 @@ test('home', async ({ app, screen }) => {
       const title = 'スクリーンショット'.repeat(10);
       const test = `import { test, expect } from 'e2e';
 
-test('${title}', async ({ app, screen }) => {
-  await app.open('/');
+test('${title}', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot({ timeout: 1000 });
 });
 `;
@@ -850,8 +850,8 @@ test('${title}', async ({ app, screen }) => {
       const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE), { screens: true });
       const test = `import { test, expect } from 'e2e';
 
-test('frame', async ({ app, screen }) => {
-  await app.open('/');
+test('frame', async ({ screen }) => {
+  await screen.navigate('/');
   await expect((screen as unknown as { frame(): typeof screen }).frame()).toHaveScreenshot('pay.png');
 });
 `;
@@ -880,8 +880,8 @@ test('frame', async ({ app, screen }) => {
     const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE));
     const test = `import { test, expect } from 'e2e';
 
-test('invalid', async ({ app, screen }) => {
-  await app.open('/');
+test('invalid', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot(${args});
 });
 `;
@@ -902,8 +902,8 @@ test('invalid', async ({ app, screen }) => {
       const { fake } = screenEngine(() => screenPng(WHITE, BLUE));
       const test = `import { test, expect } from 'e2e';
 
-test('negated', async ({ app, screen }) => {
-  await app.open('/');
+test('negated', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).not.toHaveScreenshot('home');
 });
 `;
@@ -926,13 +926,13 @@ test('negated', async ({ app, screen }) => {
       const { fake } = screenEngine(() => shown);
       const test = `import { test, expect } from 'e2e';
 
-test('button', async ({ app, screen }) => {
-  await app.open('/');
+test('button', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Submit' }), 'the button kept its style').toHaveScreenshot('button', { timeout: 1000 });
 });
 
-test('page', async ({ app, screen }) => {
-  await app.open('/');
+test('page', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen, 'the page kept its look').toHaveScreenshot('page', { timeout: 1000 });
 });
 `;
@@ -972,13 +972,13 @@ test('page', async ({ app, screen }) => {
       const { fake } = screenEngine(() => screenPng(WHITE, BLUE));
       const test = `import { test, expect } from 'e2e';
 
-test('labelled', async ({ app, screen }) => {
-  await app.open('/');
+test('labelled', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Submit' }), 'the button restyled').not.toHaveScreenshot('button');
 });
 
-test('labelled screen', async ({ app, screen }) => {
-  await app.open('/');
+test('labelled screen', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen, 'the page changed').not.toHaveScreenshot('page');
 });
 `;
@@ -1004,8 +1004,8 @@ test('labelled screen', async ({ app, screen }) => {
       const { fake } = screenEngine(() => raw);
       const suite = `import { test, expect } from 'e2e';
 
-test('home', async ({ app, screen }) => {
-  await app.open('/');
+test('home', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { timeout: 1000 });
 });
 `;
@@ -1035,8 +1035,8 @@ test('home', async ({ app, screen }) => {
       const { fake } = screenEngine(() => ({ data: truncated, mediaType: 'image/png', scale: 1 }));
       const suite = `import { test, expect } from 'e2e';
 
-test('corrupt', async ({ app, screen }) => {
-  await app.open('/');
+test('corrupt', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('corrupt', { timeout: 1000 });
 });
 `;

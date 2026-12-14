@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasKey, Keyboard, parseChord } from '../../src/input.ts';
+import { hasKey, Keyboard, Mouse, parseChord } from '../../src/input.ts';
 import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
 
 /** A keyboard over a connection that answers every command with success. */
@@ -86,5 +86,163 @@ describe('Keyboard', () => {
     await keys.down('a');
     await keys.type('ab');
     expect(keys.holds('a')).toBe(false);
+  });
+
+  it('batches modifier chords into one input.performActions call and skips modifiers already held', async () => {
+    const sent: unknown[] = [];
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const parsed = JSON.parse(message) as { id: number; params: unknown };
+        sent.push(parsed.params);
+        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id: parsed.id, result: {} })));
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const keys = new Keyboard(new BidiConnection(transport), () => 'context');
+    await keys.pressChord('a', ['Control', 'Shift']);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toEqual({
+      context: 'context',
+      actions: [
+        {
+          type: 'key',
+          id: 'e2e-keyboard',
+          actions: [
+            { type: 'keyDown', value: '\uE009' },
+            { type: 'keyDown', value: '\uE008' },
+            { type: 'keyDown', value: 'a' },
+            { type: 'keyUp', value: 'a' },
+            { type: 'keyUp', value: '\uE008' },
+            { type: 'keyUp', value: '\uE009' },
+          ],
+        },
+      ],
+    });
+    await keys.down('Shift');
+    await keys.pressChord('a', ['Control', 'Shift']);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual({
+      context: 'context',
+      actions: [
+        {
+          type: 'key',
+          id: 'e2e-keyboard',
+          actions: [
+            { type: 'keyDown', value: '\uE009' },
+            { type: 'keyDown', value: 'a' },
+            { type: 'keyUp', value: 'a' },
+            { type: 'keyUp', value: '\uE009' },
+          ],
+        },
+      ],
+    });
+    expect(keys.holds('Shift')).toBe(true);
+  });
+
+  it('deduplicates resolved modifier key codes in pressChord', async () => {
+    const sent: unknown[] = [];
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const parsed = JSON.parse(message) as { id: number; params: unknown };
+        sent.push(parsed.params);
+        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id: parsed.id, result: {} })));
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const keys = new Keyboard(new BidiConnection(transport), () => 'context');
+    await keys.pressChord('Enter', ['Meta', 'MetaLeft']);
+    expect(sent).toEqual([
+      {
+        context: 'context',
+        actions: [
+          {
+            type: 'key',
+            id: 'e2e-keyboard',
+            actions: [
+              { type: 'keyDown', value: '\uE03D' },
+              { type: 'keyDown', value: '\uE006' },
+              { type: 'keyUp', value: '\uE006' },
+              { type: 'keyUp', value: '\uE03D' },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+});
+
+describe('Mouse', () => {
+  it('releases modifiers on a failed batched modified click before rethrowing', async () => {
+    const sent: unknown[] = [];
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const parsed = JSON.parse(message) as { id: number; params: unknown };
+        sent.push(parsed.params);
+        if (sent.length === 1) {
+          queueMicrotask(() => receive(JSON.stringify({ type: 'error', id: parsed.id, error: 'move target out of bounds', message: 'out of bounds' })));
+        } else {
+          queueMicrotask(() => receive(JSON.stringify({ type: 'success', id: parsed.id, result: {} })));
+        }
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const mouse = new Mouse(new BidiConnection(transport), () => 'context');
+    await expect(mouse.click(9999, 9999, 'left', 1, ['\uE009', '\uE008'])).rejects.toThrow(/out of bounds/);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual({
+      context: 'context',
+      actions: [
+        {
+          type: 'key',
+          id: 'e2e-keyboard',
+          actions: [
+            { type: 'keyUp', value: '\uE008' },
+            { type: 'keyUp', value: '\uE009' },
+          ],
+        },
+      ],
+    });
+  });
+
+  it('preserves pressed-button pressure on pointerMove in wheelAt', async () => {
+    const sent: unknown[] = [];
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const parsed = JSON.parse(message) as { id: number; params: unknown };
+        sent.push(parsed.params);
+        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id: parsed.id, result: {} })));
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const mouse = new Mouse(new BidiConnection(transport), () => 'context');
+    await mouse.down('left');
+    await mouse.wheelAt(20, 30, 0, 120);
+    expect(sent[1]).toEqual({
+      context: 'context',
+      actions: [
+        { type: 'pointer', id: 'e2e-mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', x: 20, y: 30, origin: 'viewport', pressure: 0.5 }] },
+        { type: 'wheel', id: 'e2e-wheel', actions: [{ type: 'pause', duration: 0 }, { type: 'scroll', x: 20, y: 30, deltaX: 0, deltaY: 120, origin: 'viewport' }] },
+      ],
+    });
   });
 });

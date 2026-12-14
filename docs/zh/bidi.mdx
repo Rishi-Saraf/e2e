@@ -4,7 +4,7 @@ description: "使用实验性的 @e2e-dev/bidi 引擎，通过 W3C WebDriver BiD
 keywords: [WebDriver BiDi, Firefox, Chromium, cross-browser]
 ---
 
-`@e2e-dev/bidi` 是一个浏览器引擎，通过 Chromium 和 Firefox 共同支持的 W3C 协议 [WebDriver BiDi](https://w3c.github.io/webdriver-bidi/) 驱动浏览器。测试使用与[网页端引擎](/web)相同的 `agent`、`screen` 和 `expect` API，以及同名的 `browser` 测试夹具。自 `@e2e-dev/bidi` 0.0.1 起可用。
+`@e2e-dev/bidi` 是一个浏览器引擎，通过 Chromium 和 Firefox 共同支持的 W3C 协议 [WebDriver BiDi](https://w3c.github.io/webdriver-bidi/) 驱动浏览器。测试使用与[网页端引擎](/web)相同的 `agent`、`screen` 和 `expect` API，以及同名的 `browser` 测试夹具。自 `@e2e-dev/bidi` 0.1.0 起可用。
 
 <Warning>
   **BiDi 引擎处于实验阶段**。它覆盖的 `browser` 功能少于 `@e2e-dev/web`，且其选项和行为可能在任何版本（包括补丁版本）中发生变化。请将 `@e2e-dev/bidi` 固定到精确版本，并在升级前阅读[发布说明](https://github.com/e2e-inc/e2e/releases)。生产测试套件请使用 [`@e2e-dev/web`](/web)。

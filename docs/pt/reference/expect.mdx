@@ -968,9 +968,8 @@ await expect.poll(() => readStatus(), { message: 'the batch never finished' }).n
   Ele é limitado pelo prazo do teste no corpo, ou pelo `cleanupTimeout` do hook
   durante `afterEach`. Em `beforeAll`, `afterAll` e na desmontagem de fixtures
   de worker, ele é limitado pelo prazo do hook. `0` faz polling até esse
-  limite, então, fora de um teste, hook ou sessão hospedada, é
-  `INVALID_CONFIG`. O tempo limite máximo é 2147483647 ms. Uma sessão
-  hospedada (`openHost()`) também usa `config.expect.timeout` como padrão.
+  limite, então, fora de um teste ou hook, é `INVALID_CONFIG`. O tempo limite
+  máximo é 2147483647 ms.
 - `interval` é a pausa entre leituras em milissegundos, um número finito
   maior que 0. Ele está obsoleto: passe `intervals: [<ms>]`. Ele não será
   removido antes de 1º de abril de 2027.
@@ -989,9 +988,9 @@ Todos os matchers de valor estão disponíveis e retornam uma promise.
   teste como pulado.
 - `toMatchSchema` resolve para a saída do schema na leitura que passou.
 - Quando a tentativa é cancelada, o loop é encerrado com `CANCELLED`. No
-  prazo da tentativa, o teste ou a sessão hospedada falha com `TEST_TIMEOUT`.
+  prazo da tentativa, o teste falha com `TEST_TIMEOUT`.
   Se uma amostra falhou, a última falha é registrada em `secondaryErrors`
-  para o corpo de um teste ou uma sessão hospedada. Para um hook de suíte ou
+  para o corpo de um teste. Para um hook de suíte ou
   a desmontagem de uma fixture de worker, a última falha entra na mensagem
   de tempo limite.
   Um `read` em andamento é abandonado, não interrompido: o trabalho que ele
@@ -1053,8 +1052,7 @@ await expect(async () => {
 
 - `timeout` é o prazo em milissegundos, de 0 a 2147483647. Com `0` não há
   tempo limite, e o bloco é tentado novamente até o prazo do teste ou do hook.
-  Fora de um teste, hook ou sessão hospedada (`openHost()`), um `timeout`
-  positivo é obrigatório.
+  Fora de um teste ou hook, um `timeout` positivo é obrigatório.
 - `intervals` é a lista de pausas entre as rodadas, em milissegundos. Cada
   entrada precisa ser um inteiro seguro positivo. A última entrada se repete.
 
@@ -1101,9 +1099,9 @@ A última linha é `last: no try completed` quando nenhuma rodada terminou, e
 Sem `timeout`, um bloco que nunca passa roda até o teste exceder o tempo
 limite. O erro passa a ser `TEST_TIMEOUT` ou, em um hook, o erro de tempo
 limite do hook. Se uma rodada falhou, o último erro do bloco é registrado em
-`secondaryErrors` para o corpo de um teste ou uma sessão hospedada. Para um
-hook de suíte ou a desmontagem de uma fixture de worker, o último erro entra
-na mensagem de tempo limite.
+`secondaryErrors` para o corpo de um teste. Para um hook de suíte ou a
+desmontagem de uma fixture de worker, o último erro entra na mensagem de tempo
+limite.
 
 | Lança | Quando |
 | --- | --- |

@@ -156,7 +156,7 @@ describe('defineEngine', () => {
     expect(session.actions).toEqual(new Set(['tap']));
     await session.observe(OP);
     await session.perform({ id: 'n1', revision: 'b1' }, { kind: 'tap' }, OP);
-    await session.app.open('https://example.test/', OP);
+    await session.app.navigate('https://example.test/', OP);
     expect(body.observed).toBe(111);
   });
 });
@@ -215,7 +215,7 @@ describe('createHandleSession', () => {
     expect(session.actions).toEqual(new Set(LOCATOR_ACTION_KINDS));
     await expect(session.locateNodes({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
     expect(session.artifacts.screenshot).toBeUndefined();
-    await expect(session.app.open('https://example.test/', OP)).rejects.toThrow(/navigation/);
+    await expect(session.app.navigate('https://example.test/', OP)).rejects.toThrow(/navigation/);
   });
 
   it('refuses an undeclared action kind before it reaches the engine', async () => {
@@ -444,8 +444,8 @@ describe('createHandleSession', () => {
     expect(await verbs({ keyboard })).toEqual(['pressKey', 'typeText']);
     expect(await verbs({ keyboard: { ...keyboard, dismiss: async () => undefined } })).toEqual(['dismissKeyboard', 'pressKey', 'typeText']);
     expect(await verbs({ navigate: async () => undefined })).toEqual(['navigate']);
-    expect(await verbs({ back: async () => undefined, restart: async () => undefined })).toEqual(['back']);
-    expect(await verbs({ restart: async () => undefined, reset: async () => undefined })).toEqual([]);
+    expect(await verbs({ back: async () => undefined, openApp: async () => undefined })).toEqual(['back']);
+    expect(await verbs({ openApp: async () => undefined, reset: async () => undefined })).toEqual([]);
     expect(await verbs({ resize: async () => undefined })).toEqual(['resize']);
     expect(await verbs({ screens: { list: async () => [], focus: async () => undefined, close: async () => undefined } })).toEqual(['closeTab', 'switchTab']);
   });

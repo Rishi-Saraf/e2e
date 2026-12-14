@@ -3,7 +3,10 @@
  * minted as verification steps, whatever their kind or api name.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { StepRecorder, type StepCacheInfo } from '@e2e-dev/core/lib/run/steps';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
@@ -214,6 +217,106 @@ describe('async step ownership', () => {
       expect(step.artifacts).toEqual([]);
       expect(step.events).toEqual([]);
       expect(step.viewport).toBeUndefined();
+    }
+  });
+
+  it('keeps each recorder\'s own step and test.step where two recorders nest', async () => {
+    const outer = new StepRecorder('outer');
+    const inner = new StepRecorder('inner');
+    const gate = deferred();
+    await outer.group('outer group', () => outer.run('resource', 'outer step', '', async () => {
+      expect(inner.currentStepId).toBeUndefined();
+      await inner.group('inner group', async () => {
+        await Promise.all([
+          inner.run('resource', 'left', '', async () => {
+            await gate.promise;
+            expect([outer.currentStepId, inner.currentStepId]).toEqual(['outer:1', 'inner:1']);
+            outer.attachArtifact('for the outer step');
+            inner.attachArtifact('for left');
+          }),
+          inner.run('resource', 'right', '', async () => {
+            await outer.run('resource', 'outer nested', '', async () => {
+              expect([outer.currentStepId, inner.currentStepId]).toEqual(['outer:2', 'inner:2']);
+              await inner.run('resource', 'right nested', '', pass);
+            });
+            gate.resolve();
+          }),
+        ]);
+        expect([outer.currentStepId, inner.currentStepId]).toEqual(['outer:1', undefined]);
+      });
+    }));
+    const told = (steps: StepRecorder): unknown => steps.all().map((step) => [step.api, step.parent, step.artifacts]);
+    expect(told(outer)).toEqual([['test.step', undefined, []], ['outer step', 0, ['for the outer step']], ['outer nested', 0, []]]);
+    expect(told(inner)).toEqual([['test.step', undefined, []], ['left', 0, ['for left']], ['right', 0, []], ['right nested', 0, []]]);
+  });
+
+  it('keeps what a finished attempt left running out of the attempt running now', async () => {
+    const finished = new StepRecorder('finished');
+    const running = new StepRecorder('running');
+    const gate = deferred();
+    let late: Promise<void> | undefined;
+    await finished.group('old group', () => finished.run('resource', 'old', '', async () => {
+      late = gate.promise.then(async () => {
+        expect([finished.currentStepId, running.currentStepId]).toEqual([undefined, undefined]);
+        finished.attachArtifact('late');
+        await finished.run('resource', 'late', '', async () => {
+          expect([finished.currentStepId, running.currentStepId]).toEqual(['finished:2', undefined]);
+        });
+      });
+    }));
+    await running.group('new group', () => running.run('resource', 'new', '', async () => {
+      gate.resolve();
+      await late;
+      expect(running.currentStepId).toBe('running:1');
+      running.attachArtifact('new');
+      finished.attachArtifact('cleanup');
+    }));
+    const told = (steps: StepRecorder): unknown => steps.all().map((step) => [step.api, step.parent, step.artifacts]);
+    expect(told(finished)).toEqual([['test.step', undefined, []], ['old', 0, []], ['late', undefined, ['cleanup']]]);
+    expect(told(running)).toEqual([['test.step', undefined, []], ['new', 0, ['new']]]);
+  });
+
+  it('keeps the step a test.step is called in current inside the test.step', async () => {
+    const steps = new StepRecorder('attempt');
+    await steps.run('resource', 'hook', '', () => steps.group('inside the hook', async () => {
+      expect(steps.currentStepId).toBe('attempt:0');
+    }));
+  });
+
+  it('is not kept in memory by what its step left pending', async () => {
+    const left: unknown[] = [];
+    const leave = async (): Promise<void> => {
+      const pending = new Promise(pass);
+      void pending.then(pass);
+      left.push(pending);
+    };
+    const attempt = (): [WeakRef<StepRecorder>, Promise<void>] => {
+      const steps = new StepRecorder('finished');
+      return [new WeakRef(steps), steps.run('resource', 'step', '', leave)];
+    };
+    const [recorder, ended] = attempt();
+    await ended;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    setFlagsFromString('--expose-gc');
+    (runInNewContext('gc') as () => void)();
+    expect(left).toHaveLength(1);
+    expect(recorder.deref()).toBeUndefined();
+  });
+
+  it('enters no async-local store of its own, which Node 22 would copy into every promise from then on', async () => {
+    const run = vi.spyOn(AsyncLocalStorage.prototype, 'run');
+    try {
+      const attempt = (id: string): Promise<void> => {
+        const steps = new StepRecorder(id);
+        return steps.group('group', () => steps.run('resource', 'step', '', pass));
+      };
+      await attempt('first');
+      const stores = new Set(run.mock.contexts).size;
+      await attempt('second');
+      await attempt('third');
+      expect(new Set(run.mock.contexts).size).toBe(stores);
+    } finally {
+      run.mockRestore();
     }
   });
 });

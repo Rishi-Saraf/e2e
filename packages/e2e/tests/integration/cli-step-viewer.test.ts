@@ -46,9 +46,9 @@ process.channel.unref();
 
 const STEPS = `import { test } from 'e2e';
 
-test('checks out', async ({ app }) => {
-  await app.open('/cart');
-  await app.open('/receipt');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
+  await screen.navigate('/receipt');
   console.log('The test reached the receipt.');
 });
 `;
@@ -56,19 +56,19 @@ test('checks out', async ({ app }) => {
 const TIMED_STEPS = `import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'e2e';
 
-test('checks out', async ({ app }) => {
-  await app.open('/cart');
-  await app.open('/receipt');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
+  await screen.navigate('/receipt');
   await sleep(${ACTIVE_WORK_MS});
 });
 `;
 
 const PAUSE = `import { test } from 'e2e';
 
-test('checks out', async ({ app, screen }) => {
-  await app.open('/cart');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
   await screen.pause();
-  await app.open('/receipt');
+  await screen.navigate('/receipt');
   console.log('The test reached the receipt.');
 });
 `;
@@ -276,8 +276,8 @@ describe('the terminal run duration', () => {
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'e2e';
 
-test('keeps working during the pause', async ({ app }) => {
-  await app.open('/cart');
+test('keeps working during the pause', async ({ screen }) => {
+  await screen.navigate('/cart');
   while (!existsSync(new URL('../work', import.meta.url))) {
     await sleep(20);
   }
@@ -310,8 +310,8 @@ test('keeps working during the pause', async ({ app }) => {
     const suite = `import { existsSync, writeFileSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('checks out', async ({ app, screen }) => {
-  await app.open('/cart');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
   const receipt = new URL('../.e2e/has-paused', import.meta.url);
 
   if (!existsSync(receipt)) {
@@ -319,7 +319,7 @@ test('checks out', async ({ app, screen }) => {
     writeFileSync(receipt, '');
   }
 
-  await app.open('/receipt');
+  await screen.navigate('/receipt');
 });
 `;
     const run = await heldRun(context, { suite, args: ['--watch'], prompt: PAUSE_PROMPT });
@@ -357,10 +357,10 @@ export default { targets: [{ name: 'fake', engine, app: FAKE_APP }], agents: { d
 `;
     const suite = `import { test } from 'e2e';
 
-test('checks out', async ({ app, agent, screen }) => {
-  await app.open('/');
-  await agent.act('submit', { onAction: () => app.open('/cart') });
-  await app.open('/receipt');
+test('checks out', async ({ agent, screen }) => {
+  await screen.navigate('/');
+  await agent.act('submit', { onAction: () => screen.navigate('/cart') });
+  await screen.navigate('/receipt');
   await screen.pause();
 });
 `;
@@ -534,14 +534,14 @@ test('checks out', async ({ app, agent, screen }) => {
     const suite = `import { existsSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('checks out', async ({ app }) => {
-  await app.open('/cart');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
   const timer = setInterval(() => {
     if (existsSync(new URL('../exit-worker', import.meta.url))) process.exit(7);
   }, 20);
 
   try {
-    await app.open('/receipt');
+    await screen.navigate('/receipt');
   } finally {
     clearInterval(timer);
   }

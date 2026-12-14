@@ -72,6 +72,72 @@ describe('observeTab', () => {
     expect(snapshot.truncated).toBe(true);
     expect(snapshot.root.children?.[0]?.role).toBe('iframe');
   });
+
+  it('fetches multiple sibling frame URLs with one maxDepth:1 getTree call', async () => {
+    const getTrees: unknown[] = [];
+    let receive: (message: string) => void = () => undefined;
+    const docs: Record<string, FakeDocument> = {
+      top: {
+        nodes: [
+          node({ parent: -1, role: 'document' }),
+          node({ parent: 0, role: 'iframe', frameSelector: '#a', frame: 0, frameInset: { x: 0, y: 0, width: 300, height: 150 } }),
+          node({ parent: 0, role: 'iframe', frameSelector: '#b', frame: 1, frameInset: { x: 0, y: 160, width: 300, height: 150 } }),
+        ],
+        ids: ['1', '2', '3'],
+        frames: ['frame-a', 'frame-b'],
+      },
+      'frame-a': { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'button', name: 'A' })], ids: ['4', '5'], href: 'http://localhost/a' },
+      'frame-b': { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'button', name: 'B' })], ids: ['6', '7'], href: 'http://localhost/b' },
+    };
+    const transport: BidiTransport = {
+      send: (message) => {
+        const { id, method, params } = JSON.parse(message) as { id: number; method: string; params: { target?: { context: string }; root?: string; maxDepth?: number } };
+        if (method === 'browsingContext.getTree') {
+          getTrees.push(params);
+          const result = {
+            contexts: [
+              {
+                context: 'top',
+                url: 'http://localhost/',
+                children: [
+                  { context: 'frame-a', url: 'http://localhost/a', children: null },
+                  { context: 'frame-b', url: 'https://offsite.example/b', children: null },
+                ],
+              },
+            ],
+          };
+          queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result })));
+          return;
+        }
+        const doc = docs[params.target!.context]!;
+        const meta = {
+          nodes: doc.nodes,
+          ids: doc.ids,
+          truncated: false,
+          href: doc.href ?? 'http://localhost/',
+          title: '',
+          baseURI: doc.href ?? 'http://localhost/',
+          viewport: { width: 800, height: 600 },
+          selected: {},
+          invalid: {},
+        };
+        const windows = (doc.frames ?? []).map((context) => ({ type: 'window', value: { context } }));
+        queueMicrotask(() =>
+          receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'array', value: [{ type: 'string', value: JSON.stringify(meta) }, ...windows] } } })),
+        );
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const snapshot = await observeTab(new Tab(new BidiConnection(transport), 'top'), readContext(), Date.now() + 5_000);
+    expect(getTrees).toEqual([{ root: 'top', maxDepth: 1 }]);
+    // frame-a was entered, frame-b was skipped as off-site.
+    expect(snapshot.root.children?.[0]?.children?.[0]?.children?.[0]?.name).toBe('A');
+    expect(snapshot.root.children?.[1]?.children).toBeUndefined();
+  });
 });
 
 /** One document a fake page answers a read of: its nodes, their ids, and what each selector matched. */
@@ -326,9 +392,127 @@ describe('locateInTab', () => {
   });
 
   it('answers with the matches a truncated read found', async () => {
-    const page = fakePage({ top: { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'button', name: 'Go' })], ids: ['1', '2'], truncated: true } });
-    const { nodes, screen } = await locateInTab(new Tab(new BidiConnection(page), 'top'), readContext(), button, Date.now() + 5_000);
+    const page = fakePage({ top: { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'button', name: 'Go', text: 'Go' })], ids: ['1', '2'], truncated: true } });
+    // Unfiltered query (text) still returns the full screen snapshot with its truncated flag.
+    const textQuery: LocatorExpression = { kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Go', exact: true } } };
+    const { nodes, screen } = await locateInTab(new Tab(new BidiConnection(page), 'top'), readContext(), textQuery, Date.now() + 5_000);
     expect(nodes.map((found) => found.name)).toEqual(['Go']);
-    expect(screen.truncated).toBe(true);
+    expect(screen?.truncated).toBe(true);
+  });
+
+  it('passes candidate filters for direct queries and pure frame chains and omits sparse trace screens', async () => {
+    const seen: { context: string; filter: unknown; selectors: string[] }[] = [];
+    const page = fakePage({
+      top: {
+        nodes: [
+          node({ parent: -1, role: 'document' }),
+          node({ parent: 0, role: 'iframe', frameSelector: '#wanted', frame: 0, frameInset: { x: 0, y: 0, width: 300, height: 150 } }),
+        ],
+        ids: ['1', '2'],
+        frames: ['frame-wanted'],
+        selected: { '#wanted': ['2'] },
+      },
+      'frame-wanted': { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'button', name: 'Target' })], ids: ['4', '5'] },
+    });
+    const tracking: BidiTransport = {
+      ...page,
+      send: (message) => {
+        const parsed = JSON.parse(message) as { method: string; params: { target?: { context: string }; arguments?: { value: string }[] } };
+        if (parsed.method === 'script.callFunction' && parsed.params.arguments?.[0]?.value === 'read' && parsed.params.target?.context !== undefined) {
+          const [options, selectors] = JSON.parse(parsed.params.arguments[1]!.value) as [{ mode: { filter?: unknown } }, string[]];
+          seen.push({ context: parsed.params.target.context, filter: options.mode.filter, selectors });
+        }
+        page.send(message);
+      },
+    };
+    const { nodes, screen } = await locateInTab(new Tab(new BidiConnection(tracking), 'top'), readContext(), { kind: 'custom', type: 'frame', value: '#wanted', source: button }, Date.now() + 5_000);
+    expect(nodes.map((found) => found.name)).toEqual(['Target']);
+    expect(screen).toBeUndefined();
+    expect(seen).toEqual([
+      { context: 'top', filter: { kind: 'keep' }, selectors: ['#wanted'] },
+      { context: 'frame-wanted', filter: { kind: 'role', role: 'button' }, selectors: [] },
+    ]);
+  });
+
+  it('skips reading unrelated iframes that do not match any frame selector in the expression', async () => {
+    const readContexts: string[] = [];
+    const page = fakePage({
+      top: {
+        nodes: [
+          node({ parent: -1, role: 'document' }),
+          node({ parent: 0, role: 'iframe', frameSelector: '#wanted', frame: 0, frameInset: { x: 0, y: 0, width: 300, height: 150 } }),
+          node({ parent: 0, role: 'iframe', frameSelector: '#other', frame: 1, frameInset: { x: 0, y: 0, width: 300, height: 150 } }),
+        ],
+        ids: ['1', '2', '3'],
+        frames: ['frame-wanted', 'frame-other'],
+        selected: { '#wanted': ['2'] },
+      },
+      'frame-wanted': { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'button', name: 'Target' })], ids: ['4', '5'] },
+      'frame-other': { nodes: [], ids: [], fails: { error: 'unknown error', message: 'unrelated frame must not be read' } },
+    });
+    const tracking: BidiTransport = {
+      ...page,
+      send: (message) => {
+        const parsed = JSON.parse(message) as { method: string; params: { target?: { context: string }; arguments?: { value: string }[] } };
+        if (parsed.method === 'script.callFunction' && parsed.params.arguments?.[0]?.value === 'read' && parsed.params.target?.context !== undefined) {
+          readContexts.push(parsed.params.target.context);
+        }
+        page.send(message);
+      },
+    };
+    const { nodes } = await locateInTab(new Tab(new BidiConnection(tracking), 'top'), readContext(), { kind: 'custom', type: 'frame', value: '#wanted', source: button }, Date.now() + 5_000);
+    expect(nodes.map((found) => found.name)).toEqual(['Target']);
+    expect(readContexts).toEqual(['top', 'frame-wanted']);
+  });
+
+  it('validates inner selector syntax with INVALID_STATE even when an outer frame is missing', async () => {
+    let receive: (message: string) => void = () => undefined;
+    const seenSelectors: string[][] = [];
+    const transport: BidiTransport = {
+      send: (message) => {
+        const { id, params } = JSON.parse(message) as { id: number; params: { arguments?: { value: string }[] } };
+        if (params.arguments?.[0]?.value !== 'read') {
+          queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'object', handle: 'library' } } })));
+          return;
+        }
+        const [, selectors] = JSON.parse(params.arguments[1]!.value) as [unknown, string[]];
+        seenSelectors.push(selectors);
+        const invalid: Record<string, string> = {};
+        for (const selector of selectors) {
+          if (selector === '[') invalid[selector] = "Failed to execute 'querySelectorAll': '[' is not a valid selector.";
+        }
+        const meta = {
+          nodes: [node({ parent: -1, role: 'document' })],
+          ids: ['1'],
+          truncated: false,
+          href: 'http://localhost/',
+          title: '',
+          baseURI: 'http://localhost/',
+          viewport: { width: 800, height: 600 },
+          selected: {},
+          invalid,
+        };
+        queueMicrotask(() =>
+          receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'array', value: [{ type: 'string', value: JSON.stringify(meta) }] } } })),
+        );
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const invalidInner: LocatorExpression = { kind: 'custom', type: 'frame', value: '#missing', source: { kind: 'custom', type: 'selector', value: '[' } };
+    await expect(locateInTab(new Tab(new BidiConnection(transport), 'top'), readContext(), invalidInner, Date.now() + 5_000)).rejects.toMatchObject({
+      code: 'INVALID_STATE',
+      retryable: false,
+    });
+    expect(seenSelectors).toEqual([['#missing'], ['[']]);
+
+    const validInner: LocatorExpression = { kind: 'custom', type: 'frame', value: '#missing', source: { kind: 'custom', type: 'selector', value: 'button' } };
+    await expect(locateInTab(new Tab(new BidiConnection(transport), 'top'), readContext(), validInner, Date.now() + 5_000)).rejects.toMatchObject({
+      code: 'FRAME_NOT_FOUND',
+      retryable: true,
+    });
   });
 });

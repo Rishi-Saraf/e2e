@@ -6,8 +6,8 @@
  */
 
 import type { AgentDeviceClient as DeviceSessionClient } from 'agent-device';
-import { customLocator, parseKey, TestError, type EngineCall, type EngineStepFactory, type Locator, type RevocableHandle, type Screen, type ViewportSize } from '@e2e-dev/core/engine';
-import { appLabel, linkLabel, linkTarget } from './links.ts';
+import { customLocator, guardKeyboard, parseKey, TestError, type EngineCall, type EngineStepFactory, type Locator, type RevocableHandle, type ScreenScope, type ViewportSize } from '@e2e-dev/core/engine';
+import { appLabel } from './links.ts';
 import { pressRemote, requireRemoteKey, type RemoteKey } from './remote.ts';
 import { pressButton, requireHardwareButton, type HardwareButton } from './buttons.ts';
 import type { DevicePermission, MobilePlatform, PermissionState } from './options.ts';
@@ -25,6 +25,12 @@ import type { AgentDeviceSurface, FoldPose, InstallAppOptions, InstalledApp, Ope
  */
 const IOS_OFFLINE =
   "on iOS agent-device can only repaint a simulator's status bar, since the simulator shares the Mac's network, and cannot switch an iPhone's radios, so the app would stay online";
+
+/** The `Device` members `screen` holds on `context`: its selector queries, its keyboard, and `back`. */
+export type DeviceScreenMember = 'locator' | 'keyboard' | 'dismissKeyboard' | 'isKeyboardShown' | 'back';
+
+/** The `Device` members `app` holds on `context`: closing the app, and installing it. */
+export type DeviceAppMember = 'openApp' | 'closeApp' | 'installApp' | 'uninstallApp' | 'isAppInstalled';
 
 /** Orientations `setOrientation` accepts. */
 export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
@@ -68,6 +74,7 @@ export interface Device {
    * A locator from an agent-device selector (`'id=SW_VERSION_SPECIFIER'`,
    * `'role=text label="26.2"'`), for nodes the closed `screen` query
    * vocabulary cannot name. Same polling and strictness as any locator.
+   * @deprecated Use `screen.locator()`.
    */
   locator(selector: string): Locator;
   /**
@@ -158,6 +165,7 @@ export interface Device {
    * plain install replaces the binary and keeps its data. Resolves to the
    * identity to `openApp` it by, which becomes the app `app.open()` launches
    * when the target's build is installed and no `app.bundleId` is pinned.
+   * @deprecated Use `app.install()`.
    */
   installApp(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
   /**
@@ -166,40 +174,34 @@ export interface Device {
    * id that is not there passes. Without `app.bundleId` on the target,
    * removing the build `installApp` pinned unpins it: `app.open()` then
    * needs another install.
+   * @deprecated Use `app.uninstall()`.
    */
   uninstallApp(app?: string): Promise<boolean>;
   /**
    * Whether an app, by bundle id or package, is on the device, system apps
    * included (Android: launchable apps only); without one, the pinned app.
+   * @deprecated Use `app.isInstalled()`.
    */
   isAppInstalled(app?: string): Promise<boolean>;
   /**
    * Brings an app to the foreground; `relaunch` restarts it fresh.
    * `launchArguments` and `permissions` apply to this launch alone; the
    * target's `app.launchArguments` and `app.permissions` apply to a
-   * `relaunch` of the pinned app, and to no foreground-only open.
+   * `relaunch` of the pinned app, and to no foreground-only open. Open the
+   * pinned app with `app.open()`.
+   * @deprecated Use `app.open({ app })` for another app or `screen.navigate(url, { app })` for a link.
    */
   openApp(app: string, options?: OpenAppOptions): Promise<void>;
-  /**
-   * Opens a deep link (`myapp://orders/42`) or a web link (`https://...`)
-   * into `app` (default: the pinned app), which the session observes
-   * afterwards. iOS launches the app for a web link and then opens the URL;
-   * a web link the app does not claim goes to Safari, and the next
-   * observation brings the app back. Android starts the link on that
-   * package. Without an app, Android lets the OS route the link; iOS needs
-   * one (`INVALID_ARGUMENT` without). `file:`, `data:`, `javascript:`,
-   * `view-source:`, `blob:`, and `filesystem:` links are `POLICY_DENIED`.
-   */
-  openLink(url: string, options?: { app?: string }): Promise<void>;
   /**
    * Terminates the session's app and ends the session, so the next
    * `openApp` launches it fresh. Until then the screen is unobservable and
    * `foregroundApp` is `APP_NOT_OPEN`.
+   * @deprecated Use `app.close()`.
    */
   closeApp(): Promise<void>;
   /**
    * Resets the simulator's keychain, every app's, since simctl has no
-   * per-app reset: what `app.clearState()` leaves behind (a session token, a
+   * per-app reset: what `context.storage.clear()` leaves behind (a session token, a
    * Firebase sign-in). iOS simulator only; Android is
    * `UNSUPPORTED_CAPABILITY`. Launch the app afterwards to see it signed out.
    */
@@ -213,7 +215,10 @@ export interface Device {
   foregroundApp(): Promise<ForegroundApp>;
   /** Sends the device to its home screen. */
   home(): Promise<void>;
-  /** Navigates back once (in-app back). */
+  /**
+   * Navigates back once (in-app back).
+   * @deprecated Use `screen.back()`.
+   */
   back(): Promise<void>;
   /**
    * Presses one TV remote button: the D-pad's `'up'`, `'down'`, `'left'`,
@@ -293,25 +298,12 @@ export interface Device {
    * to be above it), or a keyboard that outlives both drags, fails with
    * `UNSUPPORTED_CAPABILITY`; the message names the alternatives (the app's
    * own Done or close control, or pressing Enter on the field).
+   * @deprecated Use `screen.keyboard.dismiss()`.
    */
   dismissKeyboard(): Promise<void>;
   /**
-   * Whether the soft keyboard is on screen, from a capture (taken again,
-   * within the action timeout, while the keyboard is still moving): what
-   * agent-device reported for it (a visibility probe, a measured or derived
-   * keyboard frame, or proof that there is none), else the keyboard or a key
-   * drawn on screen in the accessibility tree (the suggestion strip alone,
-   * as with a hardware keyboard, is not one). Only agent-device's proof
-   * answers `false`. Fails when the capture cannot answer: `ENGINE_FAILURE`
-   * while the keyboard is moving or the tree is still incomplete,
-   * `UNSUPPORTED_CAPABILITY` when agent-device did not prove the keyboard
-   * absent and the tree lists none. It reads the screen as it is now, so
-   * right after an action that opens or closes the keyboard, poll it with
-   * `expect.poll`. A poll reads again after any error: an `ENGINE_FAILURE`
-   * clears once the keyboard settles, while an `UNSUPPORTED_CAPABILITY`
-   * that lasts (a provider that cannot read the keyboard at all) makes the
-   * poll wait out its whole timeout before it fails.
-   * Changes nothing on the device.
+   * Whether the soft keyboard is on screen.
+   * @deprecated Use `screen.keyboard.isShown()`.
    */
   isKeyboardShown(): Promise<boolean>;
   /**
@@ -319,6 +311,7 @@ export interface Device {
    * on the soft keyboard once a field has it. Prefer `fill` and `press` on
    * the field's locator when the tree lists it; these are for a field it
    * leaves out, or for input after the app moved focus on its own.
+   * @deprecated Use `screen.keyboard`.
    */
   readonly keyboard: {
     /** Types plain text into the focused field through the device's text input, never a `Secret`. */
@@ -404,12 +397,14 @@ export function deviceMetadata(held: RevocableHandle<AgentDeviceSurface>): Mobil
  * Each call reads the handle's surface, so a `device` kept past its handle's
  * dispose fails with `INVALID_STATE` rather than driving the next handle.
  */
-export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: EngineStepFactory, screen: Screen): Device {
-  const resource = <Args extends unknown[], Result>(
+export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: EngineStepFactory, screen: ScreenScope): Device {
+  const stepsFor = (owner: 'device' | 'context') => <Args extends unknown[], Result>(
     name: string,
     run: (call: EngineCall, ...args: Args) => Promise<Result>,
     label?: (...args: Args) => string,
-  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, run);
+  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `${owner}.${name}`, ...(label === undefined ? {} : { label }) }, run);
+  const resource = stepsFor('context');
+  const legacy = stepsFor('device');
   const setting = (call: EngineCall, label: string, update: (client: DeviceSessionClient) => Promise<unknown>): Promise<unknown> =>
     held.value.command(label, update, call.signal);
   return {
@@ -477,13 +472,11 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     ),
     uninstallApp: resource('uninstallApp', (call, app?: string) => held.value.uninstallApp(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
     isAppInstalled: resource('isAppInstalled', (call, app?: string) => held.value.isAppInstalled(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
-    openApp: resource('openApp', async (call, app: string, options?: OpenAppOptions) => {
-      await held.value.openApp(app, options ?? {}, call.signal);
-    }, (app) => appLabel(app)),
-    openLink: resource('openLink', async (call, url: string, options?: { app?: string }) => {
-      await held.value.openLink(linkTarget(url), options?.app, call.signal);
-    }, (url) => linkLabel(url)),
-    closeApp: resource('closeApp', (call) => held.value.closeApp(call.signal)),
+    // Opens an app in the session, so screen reads and actions run on it after.
+    openApp: step({ name: 'device.openApp', label: (app: string) => appLabel(app) }, async (call, app: string, options?: OpenAppOptions) => {
+      await held.value.openApp(app, options ?? {}, call.signal, 'device.openApp');
+    }),
+    closeApp: step({ name: 'device.closeApp' }, (call) => held.value.closeApp(call.signal, true)),
     clearKeychain: resource('clearKeychain', (call) => held.value.clearKeychain(call.signal)),
     foregroundApp: resource('foregroundApp', async (call): Promise<ForegroundApp> => {
       const state = await held.value.command('context.foregroundApp', (client) => client.command.appState({}), call.signal);
@@ -496,8 +489,8 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     home: resource('home', async (call) => {
       await held.value.screenCommand('context.home', (client) => client.command.home(held.value.selection()), call.signal);
     }),
-    back: resource('back', async (call) => {
-      await held.value.screenCommand('context.back', (client) => client.command.back({ ...held.value.settleOptions }), call.signal);
+    back: legacy('back', async (call) => {
+      await held.value.screenCommand('device.back', (client) => client.command.back({ ...held.value.settleOptions }), call.signal);
     }),
     pressRemote: resource('pressRemote', async (call, key: RemoteKey) => {
       requireRemoteKey(key);
@@ -522,23 +515,23 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     alert: resource('alert', async (call, action: 'accept' | 'dismiss') => {
       await held.value.screenCommand('context.alert', (client) => client.command.alert({ ...held.value.selection(), action }), call.signal);
     }, (action) => action),
-    dismissKeyboard: resource('dismissKeyboard', (call) => held.value.dismissKeyboard(call.signal, held.value.inputBudget('context.dismissKeyboard', call))),
-    isKeyboardShown: resource('isKeyboardShown', (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('context.isKeyboardShown', call))),
-    keyboard: {
-      type: resource('keyboard.type', async (call, text: string) => {
-        if (typeof text !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.keyboard.type(text): text must be a string; fill a Secret into its field with locator.fill');
-        await held.value.typeText(text, { replace: false }, call, held.value.inputBudget('context.keyboard.type', call));
+    dismissKeyboard: legacy('dismissKeyboard', (call) => held.value.dismissKeyboard(call.signal, held.value.inputBudget('device.dismissKeyboard', call))),
+    isKeyboardShown: legacy('isKeyboardShown', (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('device.isKeyboardShown', call))),
+    keyboard: guardKeyboard({
+      type: legacy('keyboard.type', async (call, text: string) => {
+        if (typeof text !== 'string') throw new TestError('INVALID_ARGUMENT', 'device.keyboard.type(text): text must be a string; fill a Secret into its field with locator.fill');
+        await held.value.typeText(text, { replace: false }, call, held.value.inputBudget('device.keyboard.type', call));
       }, (text) => (typeof text === 'string' ? `${text.length} chars` : typeof text)),
-      press: resource('keyboard.press', async (call, key: string) => {
+      press: legacy('keyboard.press', async (call, key: string) => {
         if (typeof key !== 'string' || parseKey(key) === undefined) {
           throw new TestError(
             'INVALID_ARGUMENT',
-            `context.keyboard.press(${typeof key === 'string' ? `a string of ${key.length} chars` : typeof key}): not a key; press Enter, Space, Backspace, or one character`,
+            `device.keyboard.press(${typeof key === 'string' ? `a string of ${key.length} chars` : typeof key}): not a key; press Enter, Space, Backspace, or one character`,
           );
         }
-        await held.value.pressFocusedKey(key, call, held.value.inputBudget('context.keyboard.press', call));
+        await held.value.pressFocusedKey(key, call, held.value.inputBudget('device.keyboard.press', call));
       }, pressLabel),
-    },
+    }, 'device'),
     clipboard: resource('clipboard', async (call) => {
       const result = await held.value.command('context.clipboard', (client) => client.command.clipboard({ ...held.value.selection(), action: 'read' }), call.signal);
       return result.action === 'read' ? result.text : '';
@@ -550,7 +543,7 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
 }
 
 /**
- * The step label of `context.keyboard.press`: a named key as written, since
+ * The step label of `device.keyboard.press`: a named key as written, since
  * it says nothing of what was typed; a character, or a string that is no
  * key, by its length only, like `keyboard.type`, so a run of single presses
  * never spells a value into the report. The recorder labels a step before

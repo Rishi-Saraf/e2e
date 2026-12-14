@@ -7,9 +7,9 @@ test.describe('login form', () => {
   // "valid" value below comes from here; only the invalid ones are literals.
   let account: Credential;
 
-  test.beforeEach(async ({ app }) => {
+  test.beforeEach(async ({ screen }) => {
     account = credentials.user('benchmark');
-    await app.open('/e/login-form');
+    await screen.navigate('/e/login-form');
   });
 
   test('rejects a malformed email', async ({ screen }) => {

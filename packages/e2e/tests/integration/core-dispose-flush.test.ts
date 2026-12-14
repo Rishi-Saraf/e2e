@@ -29,17 +29,17 @@ describe('dispose() with a stalled cache flush', { timeout: 60_000 }, () => {
         },
       } },
     });
-    await context.app.open('/');
+    await context.screen.navigate('/');
     await context.agent.act('checkout with the coupon');
     await context.screen.getByRole('status', 'Paid').waitFor();
-    const running = context.app.open('/slow').then(() => undefined, (cause: unknown) => cause);
+    const running = context.screen.navigate('/slow').then(() => undefined, (cause: unknown) => cause);
     let settled = false;
     const disposed = context.close().finally(() => {
       settled = true;
     });
     const timer = new Promise((resolve) => setTimeout(() => resolve('still running'), 5_000).unref());
     // A flush that ran first would leave the navigation running until the store answered.
-    expect(await Promise.race([running, timer])).toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('app.open') });
+    expect(await Promise.race([running, timer])).toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('screen.navigate') });
     await expect.poll(() => flushing).toBe(true);
     expect(settled).toBe(false);
     release.open();

@@ -22,6 +22,10 @@ const NAV_LINKS = [
   { path: '/tabs', label: 'Tabs' },
   { path: '/dialogs', label: 'Dialogs' },
   { path: '/visual', label: 'Visual' },
+  { path: '/app-patterns', label: 'App Patterns' },
+  { path: '/forms', label: 'Forms' },
+  { path: '/components', label: 'Components' },
+  { path: '/spa-and-session', label: 'SPA & Session' },
 ];
 
 /** Render one page inside the shared layout. */
@@ -67,17 +71,18 @@ export function layout({ title, body, activePath = '/', head = '' }) {
     nav[aria-label="Main"] {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.5rem 0.9rem;
+      gap: 0.35rem 0.5rem;
       align-items: center;
-      max-width: 1040px;
+      max-width: 1200px;
       margin: 0 auto;
     }
     nav[aria-label="Main"] a {
       color: var(--muted);
       text-decoration: none;
-      font-size: 0.9rem;
-      padding: 0.25rem 0.5rem;
+      font-size: 0.85rem;
+      padding: 0.2rem 0.4rem;
       border-radius: 6px;
+      white-space: nowrap;
     }
     nav[aria-label="Main"] a:hover { background: var(--accent-soft); color: var(--accent); }
     nav[aria-label="Main"] a[aria-current="page"] {

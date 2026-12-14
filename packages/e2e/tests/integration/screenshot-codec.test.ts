@@ -25,8 +25,8 @@ afterAll(() => hooks.deregister());
 
 const SCREEN_TEST = `import { test, expect } from 'e2e';
 
-test('home', async ({ app, screen }) => {
-  await app.open('/');
+test('home', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home.png', { timeout: 1000 });
 });
 `;

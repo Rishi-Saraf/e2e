@@ -23,7 +23,7 @@ import { READ_ONLY_GRAMMAR, RECORDED_BY_HARNESS } from './action-names.ts';
 import { isRuntimeHardStop, BLOCKABLE_CODES, type PointDragResult, type StepExecutorContext, type StepVerdict } from './executor.ts';
 import { cacheTokenFields, readCost } from './model/sdk.ts';
 import { markWaitingTool } from './loop-guards.ts';
-import { OperationQueue } from './operation-queue.ts';
+import { OperationQueue } from '../internal/operation-queue.ts';
 import { imagePointToViewport, POINT_VERBS } from './point-tap.ts';
 import { SAMPLE_NAMES, SAMPLE_PREFIX } from './sample-files.ts';
 import { ScreenPresenter, type ScreenOutput, type ScreenUpdateOptions } from './screen-update.ts';

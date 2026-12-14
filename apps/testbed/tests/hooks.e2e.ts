@@ -12,9 +12,9 @@ test.describe('hooks with a worker fixture', { tags: ['hooks'] }, () => {
     fromBeforeAll = account;
   });
 
-  test.beforeEach(async ({ app, screen, todo }) => {
+  test.beforeEach(async ({ screen, todo }) => {
     events.push('beforeEach');
-    await app.open('/todos');
+    await screen.navigate('/todos');
     await screen.getByLabel('New todo').fill(todo);
     await screen.getByLabel('New todo').press('Enter');
   });
@@ -51,11 +51,11 @@ test.describe('hooks in a serial group', { serial: true, tags: ['hooks'] }, () =
     fromBeforeAll = account;
   });
 
-  test('step 1: adds a todo', async ({ app, screen, account }) => {
+  test('step 1: adds a todo', async ({ screen, account }) => {
     // The group re-imports this file; the account comes from the worker, not a new setup.
     expect(fromBeforeAll).toBe(account);
     expect(account.setups).toBe(1);
-    await app.open('/todos');
+    await screen.navigate('/todos');
     await screen.getByLabel('New todo').fill('Serial todo');
     await screen.getByLabel('New todo').press('Enter');
   });

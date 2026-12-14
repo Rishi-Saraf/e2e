@@ -266,7 +266,7 @@ describe('deterministic actions', () => {
     const timings: [string, number][] = [];
     await h.start();
     await h.open({ onTiming: (phase, ms) => timings.push([phase, ms]) });
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     const root = await screenRootOf(h);
     await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
     await sleep(2_000);
@@ -286,7 +286,7 @@ describe('deterministic actions', () => {
     await h.start();
     const listener = vi.fn(() => { throw new Error('diagnostic failure'); });
     await h.open({ onTiming: listener });
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     const root = await screenRootOf(h);
     h.fake.respond('interactions.scroll', () => { throw new Error('scroll failed'); });
     await expect(h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, operation())).rejects.toThrow('scroll failed');
@@ -876,8 +876,9 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
     await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test());
-    // The control moved from y 320 to 350 after the gesture, then rested.
-    expect(reads).toBe(2);
+    // The control moved from y 320 to 350 after the gesture, then rested; the
+    // third read is the swipe's own read of the keyboard-aware region.
+    expect(reads).toBe(3);
     expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { y: expect.any(Number) } });
   });
 
@@ -987,6 +988,44 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.swipe')).toMatchObject(swipeWithin(placed.rect!, 'down', undefined));
   });
 
+  it('swipes a node inside the part of its box above the soft keyboard', async () => {
+    const h = harness({ settle: false, transition: 0 });
+    await openHandle(h);
+    // The keyboard covers the screen from y 583, while the Scroller runs y 320..720.
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      viewport: { width: 390, height: 844 },
+      keyboard: { kind: 'visible', frame: { x: 0, y: 583, width: 390, height: 261 } },
+    }));
+    const scroller = await observed(h, 'Scroller');
+
+    await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test());
+
+    // The swipe runs in the box cut off at the keyboard, y 320..583: both
+    // ends of the gesture stay above it.
+    expect(h.fake.lastArgs('interactions.swipe')).toEqual({
+      from: { x: 195, y: 517.25 },
+      to: { x: 195, y: 385.75 },
+      postGestureStabilization: false,
+    });
+  });
+
+  it.each([
+    ['a keyboard that covers the whole node', { kind: 'visible', frame: { x: 0, y: 300, width: 390, height: 544 } }, /the soft keyboard covers node/],
+    ['a keyboard that is up with no bounds', { kind: 'visibility-only', visible: true }, /keyboard is up and its bounds are unknown/],
+  ])('refuses a node swipe with %s, and sends nothing', async (_name, keyboard, message) => {
+    const h = harness({ settle: false, transition: 0 });
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, viewport: { width: 390, height: 844 }, keyboard }));
+    const scroller = await observed(h, 'Scroller');
+
+    await expect(h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(message),
+    });
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
+  });
+
   it('leaves a screen swipe and a ref tap on a capture without the window origin to agent-device', async () => {
     const h = harness({ settle: false, transition: 0 });
     await openHandle(h);
@@ -1031,7 +1070,7 @@ describe('deterministic actions', () => {
     await sleep(150);
     await observed(h, 'About');
     // A relaunch: the same About cell at the same place is on the new screen too.
-    await h.handle.restart!(test());
+    await h.handle.openApp!({ restart: true }, test());
     const startedAt = Date.now();
     await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);

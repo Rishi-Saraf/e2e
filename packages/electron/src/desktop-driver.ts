@@ -196,7 +196,7 @@ const UNSUPPORTED_CODES = new Set(['ACTION_NOT_SUPPORTED', 'POLICY_DENIED']);
  */
 function backgroundRefusal(menuItem: unknown): string {
   const item = Array.isArray(menuItem) && menuItem.every((title) => typeof title === 'string') ? `"${menuItem.join(' › ')}"` : 'of the shortcut';
-  return `the menu item ${item} is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front, as context.evaluate(({ app }) => app.focus({ steal: true })) does, and press again`;
+  return `the menu item ${item} is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front, as app.evaluate(({ app }) => app.focus({ steal: true })) does, and press again`;
 }
 
 /** The engine error for a failure the driver reported. */

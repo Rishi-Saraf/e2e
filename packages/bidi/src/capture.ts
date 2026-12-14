@@ -45,34 +45,42 @@ function maskedCapture(tab: Tab, region: EngineScreenshotOptions | undefined): P
 
 async function captureUnderMasks(tab: Tab, region: EngineScreenshotOptions | undefined): Promise<MaskedCapture> {
   const documents = await documentsOf(tab);
-  const placed: MaskState[] = [];
+  let placed: MaskState[] = [];
   // Frames that took no masks: harmless only when they are gone by the time the pixels are taken.
   const unmasked = new Set<string>();
   let shot: Shot;
   let frames: string[] | undefined;
-  const after: (MaskState | undefined)[] = [];
+  let after: (MaskState | undefined)[] = [];
+  let placing: Promise<MaskState[]> | undefined;
   try {
-    for (const context of documents) {
-      placed.push(
-        await pageCall(tab.connection, context, 'placeMasks', SECURE_FIELD_SELECTOR).catch(() => {
+    placing = Promise.all(
+      documents.map((context) =>
+        pageCall(tab.connection, context, 'placeMasks', SECURE_FIELD_SELECTOR).catch(() => {
           unmasked.add(context);
           return { count: 0, boxes: '', placed: context !== tab.context };
         }),
-      );
-    }
-    shot = region === undefined ? await captureViewport(tab) : await capturePage(tab, region);
+      ),
+    );
+    const [maskedStates, metrics] = await Promise.all([placing, tab.call('metrics')]);
+    placed = maskedStates;
+    shot = region === undefined ? await captureViewport(tab, metrics) : await capturePage(tab, region, metrics);
     frames = await documentsOf(tab).catch(() => undefined);
   } finally {
-    for (const context of documents) after.push(await pageCall(tab.connection, context, 'removeMasks', SECURE_FIELD_SELECTOR).catch(() => undefined));
+    // Wait for every in-flight placeMasks call to settle so a failed metrics read cannot remove masks before a late frame places one.
+    await placing;
+    after = await Promise.all(documents.map((context) => pageCall(tab.connection, context, 'removeMasks', SECURE_FIELD_SELECTOR).catch(() => undefined)));
   }
   const masked = placed.reduce((sum, state) => sum + state.count, 0);
   if (placed.some((state) => !state.placed)) return { masked, withheld: 'a mask did not cover the password field it was placed over, so the screenshot is withheld' };
   if (frames === undefined) return { masked, withheld: "the tab's frames could not be read after the screenshot, so it is withheld" };
   if (frames.some((context) => unmasked.has(context))) return { masked, withheld: 'a frame that could not be masked was still on the page, so the screenshot is withheld' };
-  for (const context of frames.filter((frame) => !documents.includes(frame))) {
+  const appeared = frames.filter((frame) => !documents.includes(frame));
+  if (appeared.length > 0) {
     // A frame that appeared during the capture had no masks: its pixels are safe only when it has no password field.
-    const fields = await pageCall(tab.connection, context, 'removeMasks', SECURE_FIELD_SELECTOR).catch(() => undefined);
-    if (fields === undefined || fields.count > 0) return { masked, withheld: 'a frame appeared while the screenshot was taken, with no mask on it, so the screenshot is withheld' };
+    const checked = await Promise.all(appeared.map((context) => pageCall(tab.connection, context, 'removeMasks', SECURE_FIELD_SELECTOR).catch(() => undefined)));
+    if (checked.some((fields) => fields === undefined || fields.count > 0)) {
+      return { masked, withheld: 'a frame appeared while the screenshot was taken, with no mask on it, so the screenshot is withheld' };
+    }
   }
   for (let index = 0; index < documents.length; index += 1) {
     const before = placed[index]!;
@@ -91,15 +99,13 @@ async function captureUnderMasks(tab: Tab, region: EngineScreenshotOptions | und
   return { masked, ...shot };
 }
 
-async function captureViewport(tab: Tab): Promise<Shot> {
-  const metrics = await tab.call('metrics');
+async function captureViewport(tab: Tab, metrics: PageMetrics): Promise<Shot> {
   const { data } = await tab.connection.send('browsingContext.captureScreenshot', { context: tab.context, origin: 'viewport', format: { type: 'image/png' } });
   return { image: Buffer.from(data, 'base64'), logicalWidth: metrics.width };
 }
 
 /** The whole page, cut to the region's clip. */
-async function capturePage(tab: Tab, region: EngineScreenshotOptions): Promise<Shot> {
-  const metrics: PageMetrics = await tab.call('metrics');
+async function capturePage(tab: Tab, region: EngineScreenshotOptions, metrics: PageMetrics): Promise<Shot> {
   const whole = { x: 0, y: 0, width: Math.ceil(metrics.pageWidth), height: Math.ceil(metrics.pageHeight) };
   let kept = whole;
   if (region.clip !== undefined) {

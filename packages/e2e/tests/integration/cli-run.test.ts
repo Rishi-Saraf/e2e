@@ -150,6 +150,52 @@ test('x', async () => { if (!existsSync('x-ready')) throw new Error('x failed');
     expect(ran.output).not.toContain(key);
   });
 
+  it('lists tests without loading the worker executor', () => {
+    const hook = `import { registerHooks } from 'node:module';
+registerHooks({ load(url, context, next) {
+  if (url.endsWith('/dist/run/execute.js')) throw new Error('loaded the executor while listing');
+  return next(url, context);
+} });
+`;
+    const listed = cli(
+      { 'e2e.config.ts': fakeConfig(), 'tests/one.e2e.ts': test('listed') },
+      ['list'],
+      { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}` },
+    );
+    expect(listed.exitCode, listed.output).toBe(0);
+    expect(listed.stdout).toContain('listed');
+  });
+
+  it('bounds worker semi-spaces on large hosts and respects NODE_OPTIONS', () => {
+    const project = fixture({
+      'e2e.config.ts': fakeConfig(),
+      'memory.mjs': `import os from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+os.totalmem = () => Number(process.env.HOST_GIB) * 1024 ** 3;
+syncBuiltinESMExports();
+process.constrainedMemory = () => Number(process.env.LIMIT_GIB) * 1024 ** 3;
+`,
+      'tests/args.e2e.ts': `import { writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+test('records worker flags', () => writeFileSync('flags', process.execArgv.join(' ')));
+`,
+    });
+    const flags = (hostGiB: number, limitGiB: number, options = '') => {
+      const run = rerun(project, ['run'], {
+        NODE_OPTIONS: `--import=./memory.mjs ${options}`,
+        HOST_GIB: String(hostGiB),
+        LIMIT_GIB: String(limitGiB),
+      });
+      expect(run.exitCode, run.output).toBe(0);
+      return readFileSync(path.join(project.dir, 'flags'), 'utf8');
+    };
+    expect(flags(8, 0)).toContain('--max-semi-space-size=8');
+    expect(flags(8, 1)).not.toContain('--max-semi-space-size');
+    expect(flags(8, 2)).toContain('--max-semi-space-size=8');
+    expect(flags(1, 8)).not.toContain('--max-semi-space-size');
+    expect(flags(8, 0, '--max-semi-space-size=16')).not.toContain('--max-semi-space-size');
+  });
+
   it('exits 3 when a worker dies under a test', () => {
     const { project, exitCode } = cli(
       { 'e2e.config.ts': fakeConfig(), 'tests/crash.e2e.ts': test('crashes the worker', 'process.exit(7);') },
@@ -498,7 +544,7 @@ export const test = base.extend<{ workspace: string }>({
       /^tests\/a\.e2e\.ts:4: afterEach hook takes the rest property "\.\.\.rest"/,
     );
     expect(collectionError({ 'tests/a.e2e.ts': `${header}test('one', () => {});\n\ntest.afterAll(({ workspce }) => void workspce);\n` })).toMatch(
-      /^tests\/a\.e2e\.ts:5: afterAll hook names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, desktop, device, electron, platform, request, screen, services, session, workspace; did you mean "workspace"\?$/,
+      /^tests\/a\.e2e\.ts:5: afterAll hook names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, device, platform, request, screen, services, session, workspace; did you mean "workspace"\?$/,
     );
     expect(collectionError({ 'tests/a.e2e.ts': `${header}test.beforeAll(({ platform }) => void platform);\n\ntest.beforeAll(({ app }) => void app);\ntest('one', () => {});\n` })).toMatch(
       /^tests\/a\.e2e\.ts:5: beforeAll hook names "app", a test fixture on target "fake"/,

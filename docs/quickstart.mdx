@@ -104,8 +104,8 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 import { expect } from 'e2e';
 import { test } from './e2e-fixtures.js';
 
-test('app opens', async ({ app, screen }) => {
-  await app.open('/');
+test('app opens', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.locator('body')).toBeVisible();
 });
 ```
@@ -228,8 +228,8 @@ check the result. Adapt the example to a flow in your app:
 import { expect } from 'e2e';
 import { test } from './e2e-fixtures.js';
 
-test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
-  await app.open('/');
+test('a visitor signs up for a trial', async ({ agent, screen }) => {
+  await screen.navigate('/');
 
   await agent.act('sign up for a free trial as {name} with email {email}', {
     params: { name: 'Ada Lovelace', email: 'ada@example.test' },
@@ -245,17 +245,18 @@ test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
 import { expect } from 'e2e';
 import { test } from './e2e-fixtures.js';
 
-test('the agent opens General', async ({ agent, app, context }) => {
+test('the agent opens General', async ({ app, agent, screen }) => {
   await app.open();
   await agent.act('open {section} settings', { params: { section: 'General' } });
 
   await agent.assert('the General settings screen is showing');
-  await expect(context.locator('role=navigation-bar id=General')).toBeVisible();
+  await expect(screen.locator('role=navigation-bar id=General')).toBeVisible();
 });
 ```
 
-  `app.open()` launches the app fresh so each test starts cleanly instead of
-  picking up where the previous one left off. `context.locator` accepts
+  Each test launches the app fresh before its first step, so it starts
+  cleanly instead of picking up where the previous one left off.
+  `screen.locator` accepts
   [agent-device selectors](/mobile#control-the-device).
   </Tab>
 </Tabs>

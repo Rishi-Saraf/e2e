@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('control inventory', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/control-inventory');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/control-inventory');
   });
 
   test('check sets the checkbox and the radio without flipping a set one', async ({ screen }) => {
@@ -52,12 +52,12 @@ test.describe('control inventory', () => {
     await expect(screen.getByLabel('Attachments state')).toHaveText('attachment.txt, second.txt');
   });
 
-  test('the details view is left through the browser history', async ({ app, screen, context }) => {
+  test('the details view is left through the browser history', async ({ screen }) => {
     await screen.getByRole('button', 'Open details').tap();
-    await expect(context).toHaveURL('/e/control-inventory?view=details');
+    await expect(screen).toHaveURL('/e/control-inventory?view=details');
     await expect(screen.getByLabel('Navigation state')).toHaveText('on details');
-    await app.back();
-    await expect(context).toHaveURL('/e/control-inventory');
+    await screen.back();
+    await expect(screen).toHaveURL('/e/control-inventory');
     await expect(screen.getByLabel('Navigation state')).toHaveText('back on the inventory');
   });
 
@@ -67,7 +67,7 @@ test.describe('control inventory', () => {
     await expect(screen.getByLabel('Footnote state')).toHaveText('in view');
   });
 
-  test('every exercise done shows the success message', async ({ app, screen }) => {
+  test('every exercise done shows the success message', async ({ screen }) => {
     await screen.getByLabel('Agree to terms').check();
     await screen.getByRole('radio', 'Medium').check();
     await screen.getByRole('radio', 'Express').check();
@@ -78,7 +78,7 @@ test.describe('control inventory', () => {
     await screen.getByLabel('Attachments').setInputFiles('fixtures/attachment.txt');
     await screen.getByRole('button', 'Open details').tap();
     await expect(screen.getByLabel('Navigation state')).toHaveText('on details');
-    await app.back();
+    await screen.back();
     await expect(screen.getByLabel('Navigation state')).toHaveText('back on the inventory');
     await screen.getByText('Footnote', { exact: true }).scrollIntoView();
     await expect(screen.getByTestId('success-message')).toHaveText('All exercises done');

@@ -495,10 +495,10 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('signing up sends a welcome email through Resend', async ({ app, screen, services }) => {
+test('signing up sends a welcome email through Resend', async ({ screen, services }) => {
   const address = `ada+${randomUUID()}@example.com`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
   await expect(screen.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
@@ -522,10 +522,10 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('reporting a bug opens a GitHub issue', async ({ app, screen, services }) => {
+test('reporting a bug opens a GitHub issue', async ({ screen, services }) => {
   const title = `Checkout fails ${randomUUID()}`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Title' }).fill(title);
   await screen.getByRole('button', { name: 'Report bug' }).click();
   await expect(screen.getByRole('heading', { name: 'Thanks for the report' })).toBeVisible();
@@ -550,10 +550,10 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('subscribing creates a Stripe customer', async ({ app, screen, services }) => {
+test('subscribing creates a Stripe customer', async ({ screen, services }) => {
   const email = `ada+${randomUUID()}@example.com`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(email);
   await screen.getByRole('button', { name: 'Subscribe' }).click();
   await expect(screen.getByRole('heading', { name: 'You are subscribed' })).toBeVisible();
@@ -576,8 +576,8 @@ Sign in as the seeded user on the emulator's sign-in page, then check that the a
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('signing in with Google shows the account name', async ({ app, screen }) => {
-  await app.open('/');
+test('signing in with Google shows the account name', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('link', { name: 'Sign in with Google' }).click();
   await screen.getByRole('button', { name: /ada@example\.com/ }).click();
 
@@ -594,10 +594,10 @@ Request a code for a phone number, read it from the emulator, then enter it in t
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('verifying a phone number checks the code Twilio sent', async ({ app, screen, services }) => {
+test('verifying a phone number checks the code Twilio sent', async ({ screen, services }) => {
   const phone = '+15550002222';
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Phone number' }).fill(phone);
   await screen.getByRole('button', { name: 'Send code' }).click();
   await expect(screen.getByRole('textbox', { name: 'Code' })).toBeVisible();
@@ -624,10 +624,10 @@ import { randomUUID } from 'node:crypto';
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('sending feedback posts it to #feedback', async ({ app, screen, services }) => {
+test('sending feedback posts it to #feedback', async ({ screen, services }) => {
   const feedback = `The new search is great ${randomUUID()}`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Feedback' }).fill(feedback);
   await screen.getByRole('button', { name: 'Send' }).click();
   await expect(screen.getByRole('heading', { name: 'Thanks for your feedback' })).toBeVisible();
@@ -659,8 +659,8 @@ Summarize an article, then check that the page shows the seeded rule's reply:
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test("summarizing an article shows the model's reply", async ({ app, screen }) => {
-  await app.open('/');
+test("summarizing an article shows the model's reply", async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Article' }).fill('A long article about local testing.');
   await screen.getByRole('button', { name: 'Summarize' }).click();
 

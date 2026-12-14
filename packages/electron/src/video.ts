@@ -97,13 +97,14 @@ export class Recorder {
       const taken = this.allowed(page) ? encoder.frame(Buffer.from(frame.data, 'base64')) : Promise.resolve();
       void taken.then(() => session.send('Page.screencastFrameAck', { sessionId: frame.sessionId })).catch(() => undefined);
     });
-    page.recording = true;
+    page.setRecording(true);
     this.source = {
       page,
       stop: async () => {
         off();
-        page.recording = false;
-        await answerWithin(session.send('Page.stopScreencast'), STOP_SCREENCAST_MS);
+        const stopped = session.send('Page.stopScreencast');
+        page.setRecording(false);
+        await answerWithin(stopped, STOP_SCREENCAST_MS);
       },
     };
     const source = this.source;
@@ -112,7 +113,7 @@ export class Recorder {
     } catch {
       // A window that closed as it was shown: the next one shown is recorded.
       off();
-      page.recording = false;
+      page.setRecording(false);
       this.source = undefined;
       return;
     }

@@ -45,7 +45,6 @@ import { foldLastRun } from '../report/fold.ts';
 import { writeJsonReport } from '../report/write.ts';
 import { toEventAttempt, toEventResult, type CollectedTestInfo, type RunEventSink, type RunExitCode, type RunStatus, type RunEventFact, type SetupOutcome, type SetupStep } from './events.ts';
 import { allocateAppPorts } from './app-ports.ts';
-import { inProcessSpawner } from './in-process.ts';
 import { cleanupErrorsOf, someSkippedAfterFailure, tracedResultIds, type ResultRecord, type RunError, type SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
 import { runUnits, type TargetFailure } from './scheduler.ts';
 import { applyLoadWarning, ranUnstable, startSystemLoadMonitor } from './system-load.ts';
@@ -1245,7 +1244,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     const holdSteps = options.hold?.steps === true;
     const spawn =
       workerConfigPath === undefined
-        ? inProcessSpawner({
+        ? (await import('./in-process.ts')).inProcessSpawner({
             config,
             selection,
             inMemory: options.tests,

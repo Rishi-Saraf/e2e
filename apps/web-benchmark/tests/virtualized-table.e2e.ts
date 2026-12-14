@@ -15,8 +15,8 @@ const SCROLL_TIMEOUT_MS = 140_000;
 test(
   'scrolls the windowed table to the Golden Row and claims it',
   { timeout: SCROLL_TIMEOUT_MS + 30_000 },
-  async ({ app, screen }) => {
-    await app.open('/e/virtualized-table');
+  async ({ screen }) => {
+    await screen.navigate('/e/virtualized-table');
     const viewport = screen.getByTestId('table-viewport');
     const rows = viewport.getByTestId('table-row');
     const claim = screen.getByRole('button', 'Claim');

@@ -22,45 +22,45 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('selectors get by', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('getByTestId should work', async ({ screen, context }) => {
-    await context.goto(content('<div><div data-testid="Hello">Hello world</div></div>'));
+  test('getByTestId should work', async ({ screen }) => {
+    await screen.navigate(content('<div><div data-testid="Hello">Hello world</div></div>'));
     await expect(screen.getByTestId('Hello')).toHaveText('Hello world');
     await expect(screen.locator('div').getByTestId('Hello')).toHaveText('Hello world');
   });
 
-  test('getByTestId should escape id', async ({ screen, context }) => {
-    await context.goto(content(`<div><div data-testid='He"llo'>Hello world</div></div>`));
+  test('getByTestId should escape id', async ({ screen }) => {
+    await screen.navigate(content(`<div><div data-testid='He"llo'>Hello world</div></div>`));
     await expect(screen.getByTestId('He"llo')).toHaveText('Hello world');
   });
 
-  test('getByTestId should work for regex', async ({ screen, context }) => {
-    await context.goto(content('<div><div data-testid="Hello">Hello world</div></div>'));
+  test('getByTestId should work for regex', async ({ screen }) => {
+    await screen.navigate(content('<div><div data-testid="Hello">Hello world</div></div>'));
     await expect(screen.getByTestId(/He[l]*o/)).toHaveText('Hello world');
     await expect(screen.locator('div').getByTestId('Hello')).toHaveText('Hello world');
   });
 
-  test('getByText should work', async ({ screen, context }) => {
-    await context.goto(content(`<div>yo</div><div>ya</div><div>\nye  </div>`));
+  test('getByText should work', async ({ screen }) => {
+    await screen.navigate(content(`<div>yo</div><div>ya</div><div>\nye  </div>`));
     expect(await screen.getByText('ye', { exact: false }).textContent()).toBe('ye');
     expect(await screen.getByText(/ye/).textContent()).toBe('ye');
     expect(await screen.getByText(/e/).textContent()).toBe('ye');
 
-    await context.goto(content(`<div> ye </div><div>ye</div>`));
+    await screen.navigate(content(`<div> ye </div><div>ye</div>`));
     expect(await screen.getByText('ye').first().boundingBox()).toEqual(await screen.locator('div').first().boundingBox());
 
-    await context.goto(content(`<div>Hello world</div><div>Hello</div>`));
+    await screen.navigate(content(`<div>Hello world</div><div>Hello</div>`));
     expect(await screen.getByText('Hello').textContent()).toBe('Hello');
   });
 
-  test('getByLabel should work', async ({ screen, context }) => {
-    await context.goto(content(`<div><label for=target>Name</label><input id=target type=text></div>`));
+  test('getByLabel should work', async ({ screen }) => {
+    await screen.navigate(content(`<div><label for=target>Name</label><input id=target type=text></div>`));
     expect(await screen.getByText('Name', { exact: false }).getAttribute('for')).toBe('target');
     expect(await screen.getByLabel('Name', { exact: false }).getAttribute('id')).toBe('target');
     expect(await screen.locator('div').getByLabel('Name', { exact: false }).getAttribute('id')).toBe('target');
   });
 
-  test('getByLabel should work with nested elements', async ({ screen, context }) => {
-    await context.goto(content(`<label for=target>Last <span>Name</span></label><input id=target type=text>`));
+  test('getByLabel should work with nested elements', async ({ screen }) => {
+    await screen.navigate(content(`<label for=target>Last <span>Name</span></label><input id=target type=text>`));
 
     await expect(screen.getByLabel('last name', { exact: false })).toHaveAttribute('id', 'target');
     await expect(screen.getByLabel('st na', { exact: false })).toHaveAttribute('id', 'target');
@@ -75,55 +75,55 @@ test.describe('selectors get by', { platforms: ['web'], tags: ['playwright'] }, 
     expect(await screen.getByLabel(/last name/).count()).toBe(0);
   });
 
-  test('getByLabel should work with multiply-labelled input', async ({ screen, context }) => {
-    await context.goto(content(`<label for=target>Name</label><input id=target type=text><label for=target>First or Last</label>`));
+  test('getByLabel should work with multiply-labelled input', async ({ screen }) => {
+    await screen.navigate(content(`<label for=target>Name</label><input id=target type=text><label for=target>First or Last</label>`));
     expect(await screen.getByLabel('Name', { exact: false }).getAttribute('id')).toBe('target');
     expect(await screen.getByLabel('First or Last', { exact: false }).getAttribute('id')).toBe('target');
   });
 
-  test('getByLabel should work with ancestor label and multiple controls', async ({ screen, context }) => {
-    await context.goto(content(`<label>Name<button id=target>Click me</button><input type=text></label>`));
+  test('getByLabel should work with ancestor label and multiple controls', async ({ screen }) => {
+    await screen.navigate(content(`<label>Name<button id=target>Click me</button><input type=text></label>`));
     expect(await screen.getByLabel('Name', { exact: false }).getAttribute('id')).toBe('target');
   });
 
-  test('getByLabel should work with ancestor label and for', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('getByLabel should work with ancestor label and for', async ({ screen }) => {
+    await screen.navigate(content(`
       <label for=target>Name<input type=text id=nontarget></label>
       <input type=text id=target>
     `));
     expect(await screen.getByLabel('Name', { exact: false }).getAttribute('id')).toBe('target');
   });
 
-  test('getByLabel should work with aria-labelledby', async ({ screen, context }) => {
-    await context.goto(content(`<label id=name-label>Name</label><button aria-labelledby=name-label>Click me</button>`));
+  test('getByLabel should work with aria-labelledby', async ({ screen }) => {
+    await screen.navigate(content(`<label id=name-label>Name</label><button aria-labelledby=name-label>Click me</button>`));
     expect(await screen.getByLabel('Name', { exact: false }).textContent()).toBe('Click me');
   });
 
-  test('getByLabel should prioritize aria-labelledby over native label', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('getByLabel should prioritize aria-labelledby over native label', async ({ screen }) => {
+    await screen.navigate(content(`
       <label id=name-label>Name</label>
       <label>Wrong<button aria-labelledby=name-label>Click me</button></label>
     `));
     expect(await screen.getByLabel('Name', { exact: false }).textContent()).toBe('Click me');
   });
 
-  test('getByLabel should work with aria-label', async ({ screen, context }) => {
-    await context.goto(content(`<input id=target aria-label="Name">`));
+  test('getByLabel should work with aria-label', async ({ screen }) => {
+    await screen.navigate(content(`<input id=target aria-label="Name">`));
     expect(await screen.getByLabel('Name', { exact: false }).getAttribute('id')).toBe('target');
   });
 
-  test('getByLabel should ignore empty aria-label', async ({ screen, context }) => {
-    await context.goto(content(`<label for=target>Last Name</label><input id=target type=text aria-label>`));
+  test('getByLabel should ignore empty aria-label', async ({ screen }) => {
+    await screen.navigate(content(`<label for=target>Last Name</label><input id=target type=text aria-label>`));
     expect(await screen.getByLabel('Last Name', { exact: false }).getAttribute('id')).toBe('target');
   });
 
-  test('getByLabel should prioritize aria-labelledby over aria-label', async ({ screen, context }) => {
-    await context.goto(content(`<label id=other-label>Other</label><input id=target aria-label="Name" aria-labelledby=other-label>`));
+  test('getByLabel should prioritize aria-labelledby over aria-label', async ({ screen }) => {
+    await screen.navigate(content(`<label id=other-label>Other</label><input id=target aria-label="Name" aria-labelledby=other-label>`));
     expect(await screen.getByLabel('Other', { exact: false }).getAttribute('id')).toBe('target');
   });
 
-  test('getByPlaceholder should work', async ({ screen, context }) => {
-    await context.goto(content(`<div>
+  test('getByPlaceholder should work', async ({ screen }) => {
+    await screen.navigate(content(`<div>
       <input placeholder='Hello'>
       <input placeholder='Hello World'>
     </div>`));
@@ -134,27 +134,27 @@ test.describe('selectors get by', { platforms: ['web'], tags: ['playwright'] }, 
     await expect(screen.locator('div').getByPlaceholder('hello', { exact: false })).toHaveCount(2);
   });
 
-  test('getBy escaping', async ({ screen, context }) => {
+  test('getBy escaping', async ({ screen }) => {
     const setAttributes = "(value) => { const input = document.querySelector('input'); for (const name of ['placeholder', 'title', 'alt']) input.setAttribute(name, value); }";
 
-    await context.goto(content(`<label id=label for=control>Hello my
+    await screen.navigate(content(`<label id=label for=control>Hello my
 wo"rld</label><input id=control />`));
-    await context.evaluate(setAttributes, 'hello my\nwo"rld');
+    await screen.evaluate(setAttributes, 'hello my\nwo"rld');
     await expect.soft(screen.getByText('hello my\nwo"rld', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByText('hello       my     wo"rld', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByLabel('hello my\nwo"rld', { exact: false })).toHaveAttribute('id', 'control');
     await expect.soft(screen.getByPlaceholder('hello my\nwo"rld', { exact: false })).toHaveAttribute('id', 'control');
 
-    await context.goto(content(`<label id=label for=control>Hello my
+    await screen.navigate(content(`<label id=label for=control>Hello my
 world</label><input id=control />`));
-    await context.evaluate(setAttributes, 'hello my\nworld');
+    await screen.evaluate(setAttributes, 'hello my\nworld');
     await expect.soft(screen.getByText('hello my\nworld', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByText('hello        my    world', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByLabel('hello my\nworld', { exact: false })).toHaveAttribute('id', 'control');
     await expect.soft(screen.getByPlaceholder('hello my\nworld', { exact: false })).toHaveAttribute('id', 'control');
 
-    await context.goto(content(`<label for=target>foo &gt;&gt; bar</label><input id=target>`));
-    await context.evaluate(setAttributes, 'foo >> bar');
+    await screen.navigate(content(`<label for=target>foo &gt;&gt; bar</label><input id=target>`));
+    await screen.evaluate(setAttributes, 'foo >> bar');
     expect.soft(await screen.getByText('foo >> bar', { exact: false }).textContent()).toBe('foo >> bar');
     await expect.soft(screen.locator('label')).toHaveText('foo >> bar');
     await expect.soft(screen.getByText('foo >> bar', { exact: false })).toHaveText('foo >> bar');
@@ -165,8 +165,8 @@ world</label><input id=control />`));
     await expect.soft(screen.getByPlaceholder(/foo >> bar/)).toHaveAttribute('id', 'target');
   });
 
-  test('getByRole escaping', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('getByRole escaping', async ({ screen }) => {
+    await screen.navigate(content(`
       <a href="https://playwright.dev">issues 123</a>
       <a href="https://playwright.dev">he llo 56</a>
       <button>Click me</button>
@@ -187,15 +187,15 @@ world</label><input id=control />`));
     expect.soft(await screen.getByRole('button', { name: 'Click \\\\me' }).allTextContents()).toEqual([]);
   });
 
-  test('getByRole should accept regexp with v flag', async ({ screen, context }) => {
-    await context.goto(content(`<button>Click me</button><button>Submit</button>`));
+  test('getByRole should accept regexp with v flag', async ({ screen }) => {
+    await screen.navigate(content(`<button>Click me</button><button>Submit</button>`));
     await expect(screen.getByRole('button', { name: new RegExp('Click me', 'v') })).toHaveCount(1);
     await expect(screen.getByRole('button', { name: new RegExp('click me', 'iv') })).toHaveCount(1);
     await expect(screen.getByRole('button', { name: new RegExp('Missing', 'v') })).toHaveCount(0, { timeout: 1000 });
   });
 
-  test('locators should not be affected by global and sticky regex flags', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('locators should not be affected by global and sticky regex flags', async ({ screen }) => {
+    await screen.navigate(content(`
       <div>foo</div><div>foo</div><div>foo</div>
       <label>foo<input></label><label>foo<input></label><label>foo<input></label>
       <button>foo</button><button>foo</button><button>foo</button>

@@ -13,8 +13,8 @@ async function waitForRebuild(target: Locator): Promise<void> {
     .not.toBe(before);
 }
 
-test('taps the moving target three times across rebuilds of the list', async ({ app, screen }) => {
-  await app.open('/e/stale-dom');
+test('taps the moving target three times across rebuilds of the list', async ({ screen }) => {
+  await screen.navigate('/e/stale-dom');
   const target = screen.getByRole('button', 'Tap me');
   const progress = screen.getByTestId('progress');
   await expect(progress).toHaveText('Progress: 0 / 3');

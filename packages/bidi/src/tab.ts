@@ -6,6 +6,7 @@
  * document or a frame's, holds each one.
  */
 
+import { answerWithin, type Budget } from './budget.ts';
 import { frameGone, stale } from './errors.ts';
 import { Keyboard, Mouse } from './input.ts';
 import type { NodeOps } from './in-page/node-ops.ts';
@@ -17,6 +18,13 @@ export const MAX_FRAME_DEPTH = 4;
 
 /** The id of every observation's root: the tab's document element, stable across reads and navigations. */
 export const ROOT_ID = 'root';
+
+/** Isolated sandbox for pre-wheel frame sync so fake timers or overridden globals in the page realm cannot stall it. */
+const FRAME_SANDBOX = 'e2e-frame';
+/** Resolves after one painted frame in the sandbox, or immediately when hidden. */
+const NEXT_FRAME = "() => (document.visibilityState === 'hidden' ? undefined : new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))))";
+/** Upper bound on pre-wheel frame sync so a stalled paint never starves the wheel input itself. */
+const WHEEL_FRAME_CAP_MS = 200;
 
 /** Where one node lives: the browsing context whose document holds it, and its id in that document's registry. */
 export interface NodeHome {
@@ -32,6 +40,8 @@ interface FrameLink {
 }
 
 export class Tab {
+  /** A navigation created this tab but has not yet succeeded. */
+  needsNavigation = false;
   readonly keyboard: Keyboard;
   readonly mouse: Mouse;
   /** Set once the browser says the tab closed. */
@@ -52,9 +62,30 @@ export class Tab {
     readonly connection: BidiConnection,
     readonly context: string,
     onPointerMove?: (atOrigin: boolean) => void,
+    private readonly syncFrameBeforeWheel = false,
   ) {
     this.keyboard = new Keyboard(connection, () => this.context);
     this.mouse = new Mouse(connection, () => this.context, onPointerMove);
+  }
+
+  /**
+   * On Firefox, waits briefly for a painted frame in an isolated BiDi sandbox
+   * before wheel input so APZ hit-tests against the latest scroll tree. No-op
+   * on Chromium, and capped below the full call budget so a stalled paint
+   * never prevents the wheel event from dispatching.
+   */
+  async syncWheelFrame(budget: Budget): Promise<void> {
+    if (!this.syncFrameBeforeWheel || !budget.live()) return;
+    const capMs = Math.min(WHEEL_FRAME_CAP_MS, Math.max(1, Math.floor(budget.deadline.remaining() / 2)));
+    await answerWithin(
+      this.connection.send('script.callFunction', {
+        functionDeclaration: NEXT_FRAME,
+        target: { context: this.context, sandbox: FRAME_SANDBOX },
+        awaitPromise: true,
+        resultOwnership: 'none',
+      }),
+      capMs,
+    );
   }
 
   /** Runs `work` after every earlier piece of work on this tab: one gesture at a time. */

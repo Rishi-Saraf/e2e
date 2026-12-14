@@ -95,7 +95,8 @@ Android. Real and virtual devices have separate catalogs.
 an `https` URL, or a local path, resolved against the directory of
 `e2e.config.ts` and uploaded. Use an `.apk` or `.aab` on Android, a zipped
 `.app` on an iOS simulator, and a signed `.ipa` on a real iOS device. Leave
-the target's `app.appPath` out, and keep `app.bundleId` for `app.open()`.
+the target's `app.appPath` out, and keep `app.bundleId` so the test knows
+which app to launch.
 
 <Accordion title="Example test">
 
@@ -239,7 +240,7 @@ An attempt that records [video](/reference/config#video) gets:
   agent-device, and port reverse are not available. Read logs on the TestMu
   AI dashboard, and use TestMu AI Tunnel to reach a server on your network.
 - **Backspace on Android devices.** `press('Backspace')` and
-  `context.keyboard.press('Backspace')` fail with `UNSUPPORTED_CAPABILITY`:
+  `screen.keyboard.press('Backspace')` fail with `UNSUPPORTED_CAPABILITY`:
   these devices take text through WebDriver, and agent-device sends no delete
   key there. Use `clear()` or `fill()`.
 - **60-second browser connect.** The web engine waits at most 60 seconds for

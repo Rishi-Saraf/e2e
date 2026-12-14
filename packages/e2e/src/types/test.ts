@@ -343,7 +343,7 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    *
    *   export const test = base.extend({
    *     app: async ({ app }, use) => {
-   *       await app.open('/dashboard');
+   *       await app.open();
    *       await use(app);
    *     },
    *   });

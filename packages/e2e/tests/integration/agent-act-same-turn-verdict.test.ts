@@ -30,16 +30,16 @@ const COUNTER_SUITE = counterSuite(1);
 
 const DEAD_END_SUITE = `import { test } from 'e2e';
 
-test('taps the dead end button', async ({ app, agent }) => {
-  await app.open('/delayed');
+test('taps the dead end button', async ({ screen, agent }) => {
+  await screen.navigate('/delayed');
   await agent.act('tap the dead end button');
 });
 `;
 
 const CONTINUE_SUITE = `import { test, expect } from 'e2e';
 
-test('taps through to the second view', async ({ app, agent, screen }) => {
-  await app.open('/delayed');
+test('taps through to the second view', async ({ agent, screen }) => {
+  await screen.navigate('/delayed');
   await agent.act('tap the dead end button, then tap Continue');
   await expect(screen.getByRole('heading', { name: 'Second view' })).toBeVisible();
 });

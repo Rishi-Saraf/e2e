@@ -22,9 +22,10 @@ runner: &runner
   - 'pnpm-workspace.yaml'
   - 'tsconfig.base.json'
   - 'turbo.json'
-  # Every package build stamps its dist; the other scripts build nothing the
-  # suites run.
+  # Every package build stamps its dist, and browser builds compact dist/in-page;
+  # the other scripts build nothing the suites run.
   - 'scripts/stamp-dist.ts'
+  - 'scripts/compact-in-page.ts'
   - '.github/filters.yml'
 
 web:

@@ -138,6 +138,25 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(fake.stats()).toMatchObject({ opens: 2, closes: 2, disposes: 2 });
   });
 
+  it('opens an app.url through openApp when the handle cannot navigate', async () => {
+    const fake = createFakeEngine({ device: true });
+    const reader = host(() => fake, { app: { url: 'https://example.test/store/' } });
+    try {
+      expect(await reader.open({})).toContain('Screen: revision');
+      expect(fake.operations.map(({ method }) => method).filter((name) => name === 'restart' || name === 'observe').slice(0, 2)).toEqual(['restart', 'observe']);
+    } finally {
+      await reader.close('done');
+    }
+  });
+
+  it('drafts the configured URL on a handle with navigate and no openApp', async () => {
+    const browser = host(engines({ navigateOnly: true }).next, { app: { url: 'https://example.test/store/' } });
+    const id = sessionId(await browser.open({}));
+    const draft = await browser.call(id, 'test_lines', {}, { signal: new AbortController().signal });
+    expect(draft.content).toEqual([expect.objectContaining({ text: expect.stringContaining('await screen.navigate("/store/");') })]);
+    await browser.close('done');
+  });
+
   it('says how the engine opened the pinned app when it logged that, not that it launched it fresh', async () => {
     const fake = createFakeEngine({ device: true, restartLog: 'attached to the copy of Greeter the user already runs (process 42)' });
     const device = host(() => fake, { app: { bundleId: 'com.example.greeter' } });
@@ -647,12 +666,32 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(summaries[0]).toMatchObject({ projectToolCalls: 2, failedCalls: 1, errorCodes: new Map([['CANCELLED', 1]]) });
   });
 
+  it('keeps the app timeout while run_code overrides screen navigation on the same context', async () => {
+    let extensions = 0;
+    const fake = createFakeEngine({ extend: () => () => { extensions += 1; return {}; } });
+    const coded = host(() => fake);
+    const id = sessionId(await coded.open({}));
+    const signal = new AbortController().signal;
+    for (const timeout of [undefined, 1234]) {
+      const code = "await app.open(); await screen.navigate('/next'); return context.screen === screen;";
+      const result = await coded.call(id, 'run_code', { code, timeout }, { signal });
+      expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Returned: true') })]);
+      const calls = fake.operations.filter(({ method }) => method.startsWith('navigate('));
+      expect(calls.slice(-2).map((call) => call.timeoutMs)).toEqual([120_000, timeout ?? 5_000]);
+    }
+    expect(extensions).toBe(1);
+    await coded.close('done');
+  });
+
   it("gives run_code an engine's deprecated alias by name and its members through context, and lists none of core's own", async () => {
-    const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ context: { default: 'kept', 'my-api': 'kept too', gadget: 'gadget' }, aliases: { device: { name: 'device' } } }) });
+    const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ screen: () => ({ advance: () => 5 }), context: { default: 'kept', 'my-api': 'kept too', gadget: 'gadget' }, aliases: { device: { name: 'device' } } }) });
     const coded = host(() => fake);
     const opened = await coded.open({});
     const line = /^ {2}context: a test body's context: (.*); what the engine adds: (.*)\.$/m.exec(opened);
-    expect(line?.[1]).toBe('platform, metadata, app, screen, screens(), waitForScreen(), newScreen()');
+    expect(opened).toMatch(/^  screen: .*startRecording\(options\?\), stopRecording\(\)/m);
+    expect(opened).toMatch(/^  screen: .*navigate\(url\).*advance\(\)/m);
+    expect(opened).not.toMatch(/^  screen: .*\b(back|waitForURL)\(/m);
+    expect(line?.[1]).toBe('platform, metadata, app, screen, storage, screens(), waitForScreen(), newScreen()');
     expect(line?.[2]?.split(', ').toSorted()).toEqual(['default', 'gadget', 'my-api']);
     const id = sessionId(opened);
     const ran = await coded.call(id, 'run_code', { code: "return [typeof newScreen, typeof gadget, device.name, context.default, context['my-api'], context.platform].join(' ');" }, { signal: new AbortController().signal });

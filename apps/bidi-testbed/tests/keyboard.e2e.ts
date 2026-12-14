@@ -2,11 +2,11 @@ import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
 test.describe('keyboard input and focus traversal', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/keyboard');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/keyboard');
   });
 
-  test('dispatches locator.press chords and context.keyboard press/down/up/type', async ({ screen, context }) => {
+  test('dispatches locator.press chords and screen.keyboard press/down/up/type', async ({ screen }) => {
     const keyInput = screen.getByLabel('Key target');
     const lastKey = screen.getByRole('status', 'Last key');
 
@@ -20,14 +20,14 @@ test.describe('keyboard input and focus traversal', () => {
     await expect(lastKey).toHaveText('Escape');
 
     await keyInput.focus();
-    await context.keyboard.down('Shift');
-    await context.keyboard.press('ArrowRight');
-    await context.keyboard.up('Shift');
+    await screen.keyboard.down('Shift');
+    await screen.keyboard.press('ArrowRight');
+    await screen.keyboard.up('Shift');
     await expect(lastKey).toHaveText('Shift+ArrowRight');
 
     await keyInput.clear();
     await keyInput.focus();
-    await context.keyboard.type('BiDi keys');
+    await screen.keyboard.type('BiDi keys');
     await expect(keyInput).toHaveValue('BiDi keys');
   });
 

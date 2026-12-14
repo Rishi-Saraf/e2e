@@ -282,6 +282,8 @@ translation moves or goes with it in the same change.
 | engine spec (`defineEngine`) | especificação (da engine) |
 | handle (`EngineHandle`), factory | handle, factory (keep in English, o handle, a factory) |
 | capability (an engine's) | capability (keep in English, a capability) |
+| capability group (a handle's members that come as a set) | grupo de capabilities |
+| narrow (a type, on `context.platform`) | restringir (o tipo) |
 | retryable (an error code) | que permite nova tentativa |
 | drive (an app or device) | controlar |
 | steering (hooks, methods) | de controle (hooks de controle) |
@@ -432,3 +434,9 @@ translation moves or goes with it in the same change.
 | sibling (an engine's `sibling()`), members | sibling (keep in English), membros |
 | digital twin (an API emulator) | gêmeo digital |
 | deprecated from X, removed no earlier than | obsoleto a partir do X, será removido não antes de |
+| locale (`device.setLocale`) | localidade |
+| frame (a window's next frame) | quadro |
+| system load | carga do sistema |
+| outline (macOS list control) | lista hierárquica (outline) |
+| cached run (a step replayed with its read-only tool calls) | execução em cache |
+| read-only (a tool) | somente leitura |

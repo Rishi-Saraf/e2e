@@ -17,6 +17,6 @@
     "Run npx e2e guide to print the e2e skill, or npx e2e guide <topic> for one of: setup, writing-tests, agent, running, explore, debugging, mcp, bug-bash.",
     "Run npx e2e doctor to check the config, engines and model before debugging a setup that does not start.",
     "npx e2e mcp starts an MCP server that gives a coding agent a live session on the app under test.",
-    "Migration guides from Playwright, Cypress, Selenium, Appium, Detox, Maestro, XCUITest and TesterArmy are at https://e2e.com/docs/migrate."
+    "Migration guides from Playwright, Cypress, Selenium, Appium, Detox, Espresso, Maestro, XCUITest and TesterArmy are at https://e2e.com/docs/migrate."
   ]
 }

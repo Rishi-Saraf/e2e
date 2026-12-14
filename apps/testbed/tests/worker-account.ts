@@ -1,4 +1,4 @@
-import { test as base } from 'e2e';
+import { test as base } from '@e2e-dev/web';
 
 /** A stand-in for state that is expensive to build, such as a seeded account. */
 export type Account = { readonly name: string; readonly setups: number };
@@ -38,8 +38,8 @@ export const unnamedSetupCount = (): number => unnamedSetups;
  */
 export const todosTest = test.extend<{ todosPage: void; unnamed: string }>({
   todosPage: [
-    async ({ app }, use) => {
-      await app.open('/todos');
+    async ({ screen }, use) => {
+      await screen.navigate('/todos');
       await use();
     },
     { auto: true },
@@ -55,8 +55,8 @@ export const todosTest = test.extend<{ todosPage: void; unnamed: string }>({
  * one, and a test that names `app` starts on the todos page.
  */
 export const onTodos = base.extend({
-  app: async ({ app }, use) => {
-    await app.open('/todos');
+  app: async ({ app, screen }, use) => {
+    await screen.navigate('/todos');
     await use(app);
   },
 });

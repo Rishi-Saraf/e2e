@@ -102,7 +102,11 @@ export class TraceRecorder {
 
   /** Records one committed grammar action. */
   record(action: RecordableAction): void {
-    if (!this.endsAtGap) this.push(this.toRecorded(action, describeAction(action, { redact: this.redact, redactCut: this.redactCut })));
+    if (!this.endsAtGap) {
+      const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
+      if (described.regrouped === true) this.truncated = true;
+      this.push(this.toRecorded(action, described));
+    }
     this.lastActionAt = Date.now();
   }
 

@@ -34,6 +34,17 @@ function createProject(manifest: Record<string, unknown>): void {
   createTypeScriptProject(dir, manifest);
 }
 
+/** Makes the CLI and its workers see a missing native binding for one package. */
+function withoutBinding(name: string): NodeJS.ProcessEnv {
+  const hook = `import { registerHooks } from 'node:module';
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier === ${JSON.stringify(name)}) throw new Error('Cannot find native binding');
+  return next(specifier, context);
+} });
+`;
+  return { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(hook)}` };
+}
+
 /**
  * Runs the CLI in the project, with `env` added to this process's; resolves
  * with its output, colors stripped (CI turns them on), whatever the exit code.
@@ -128,9 +139,7 @@ describe('the TypeScript loader', () => {
 
   it('runs --version without oxc, and fails a run with TYPESCRIPT_COMPILER_UNAVAILABLE naming the binding', async () => {
     createProject({ type: 'module' });
-    const hook = "import { registerHooks } from 'node:module';\nregisterHooks({ resolve(specifier, context, nextResolve) {\n  if (specifier === 'oxc-transform') throw new Error('Cannot find native binding. npm has a bug related to optional dependencies');\n  return nextResolve(specifier, context);\n} });\n";
-    write({ 'no-oxc.mjs': hook });
-    const env = { NODE_OPTIONS: `--import ${pathToFileURL(path.join(dir, 'no-oxc.mjs')).href}` };
+    const env = withoutBinding('oxc-transform');
     const version = await execFileAsync(process.execPath, [CLI, '--version'], { cwd: dir, env: { ...process.env, ...env } });
     expect(version.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
     const { code, stdout } = await runCli(['tests/features.e2e.ts'], env);
@@ -140,14 +149,22 @@ describe('the TypeScript loader', () => {
     expect(output).toContain(`@oxc-transform/binding-${process.platform}-${process.arch}`);
   });
 
+  it('loads the separate oxc parser only for files that need it', async () => {
+    createProject({ type: 'module' });
+    write({ 'tests/plain.e2e.ts': "import { expect, test } from 'e2e';\ntest('plain', () => expect(1 as number).toBe(1));\n" });
+    const env = withoutBinding('oxc-parser');
+    const plain = await runCli(['tests/plain.e2e.ts'], env);
+    expect(plain.code, plain.stdout).toBe(0);
+    const commonJs = await runCli(['tests/features.e2e.ts'], env);
+    expect(commonJs.code).toBe(3);
+    expect(commonJs.stdout).toContain('TYPESCRIPT_COMPILER_UNAVAILABLE');
+    expect(commonJs.stdout).toContain(`@oxc-parser/binding-${process.platform}-${process.arch}`);
+  });
+
   it('runs --version, --help, and a test that takes no screenshot without @swc/anyfiles-image', async () => {
     createProject({ type: 'module' });
-    const hook = "import { registerHooks } from 'node:module';\nregisterHooks({ resolve(specifier, context, nextResolve) {\n  if (specifier === '@swc/anyfiles-image') throw new Error('Cannot find native binding. npm has a bug related to optional dependencies');\n  return nextResolve(specifier, context);\n} });\n";
-    write({
-      'no-image.mjs': hook,
-      'tests/plain.e2e.ts': "import { expect, test } from 'e2e';\n\ntest('runs', () => {\n  expect(1 as number).toBe(1);\n});\n",
-    });
-    const env = { NODE_OPTIONS: `--import ${pathToFileURL(path.join(dir, 'no-image.mjs')).href}` };
+    write({ 'tests/plain.e2e.ts': "import { expect, test } from 'e2e';\ntest('runs', () => expect(1 as number).toBe(1));\n" });
+    const env = withoutBinding('@swc/anyfiles-image');
     for (const flag of ['--version', '--help']) {
       const { stdout } = await execFileAsync(process.execPath, [CLI, flag], { cwd: dir, env: { ...process.env, ...env } });
       expect(stdout.length).toBeGreaterThan(0);

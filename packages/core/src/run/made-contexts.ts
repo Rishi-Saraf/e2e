@@ -63,6 +63,13 @@ export class ContextNames {
   /** How many contexts the test made under each name, in lower case. */
   private readonly made = new Map<string, number>();
 
+  /** Skips explicit names and contexts previously opened in this test. */
+  private nextName(): string {
+    let count = 1;
+    while ((this.made.get(`context-${count}`) ?? 0) > 0) count += 1;
+    return `context-${count}`;
+  }
+
   /**
    * Takes `name` for a context opening now, with its key: the name, and from
    * the second context of that name on, its count too. The agent's
@@ -70,7 +77,7 @@ export class ContextNames {
    * the key, so a name taken again after its context closed starts apart
    * from the first in each. `~` is in no name, so no key is another's.
    */
-  take(name: string): NamedContext {
+  take(name = this.nextName()): NamedContext {
     const lower = name.toLowerCase();
     if (this.open.has(lower)) {
       throw new TestError('INVALID_ARGUMENT', `context.create() already made a context named "${name}" in this test, and it is still open (case does not tell two names apart): give this one another name, or close that one first`);
@@ -183,7 +190,7 @@ export class MadeContexts implements ContextMaker {
   /** `environment` is the one the test's own fixtures are built from, without its owner, which holds this. */
   constructor(private readonly environment: Omit<AttemptEnvironment, 'contextOwner'>, private readonly hosting: ContextHosting) {}
 
-  create(options: unknown): Promise<TestContext> {
+  create(options: unknown = {}): Promise<TestContext> {
     let checked: TestContextOptions;
     let made: NamedContext;
     try {
@@ -207,12 +214,12 @@ export class MadeContexts implements ContextMaker {
 
   private checkOptions(options: unknown): TestContextOptions {
     if (typeof options !== 'object' || options === null) {
-      throw new TestError('INVALID_ARGUMENT', 'context.create() takes { name }, and { session } to start from a saved session');
+      throw new TestError('INVALID_ARGUMENT', 'context.create() takes an options object');
     }
     rejectUnknownOptions('context.create', options, ['name', 'session', 'storage', 'signal']);
     const name: unknown = Reflect.get(options, 'name');
     const session: unknown = Reflect.get(options, 'session');
-    checkContextName(name);
+    if (name !== undefined) checkContextName(name);
     const { storage, signal } = contextState(options);
     if (session === undefined) return { name, storage, signal };
     if (storage !== undefined) throw new TestError('INVALID_ARGUMENT', 'context.create() takes either storage or session, never both');
@@ -221,7 +228,7 @@ export class MadeContexts implements ContextMaker {
       throw new ConfigurationError(
         'INVALID_CONFIG',
         withHint(
-          `context.create({ name: "${name}", session: "${session}" }) starts from a session the test does not list, so the setup test that saves it may not have run`,
+          `context.create({ ${name === undefined ? '' : `name: "${name}", `}session: "${session}" }) starts from a session the test does not list, so the setup test that saves it may not have run`,
           `add sessions: ["${session}"] to the test's options`,
         ),
       );

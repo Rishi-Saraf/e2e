@@ -264,7 +264,7 @@ export interface OperationContext {
 | --- | --- |
 | `screen` | A [tela](#screens) que a chamada lê ou sobre a qual age: um id que `screens.list` deu, ou `FIRST_SCREEN`. Quando omitido, a chamada vai para a tela ativa. Só uma engine que declara `screens` recebe esse campo. |
 | `signal` | Aborta quando a tentativa, ou o hook que roda a chamada, termina. Não aborta em `timeoutMs`: limite você mesmo cada chamada a esse orçamento. |
-| `timeoutMs` | O orçamento da operação que resta quando a chamada começa. O último locate ou a última leitura de uma chamada que espera pode receber mais do que o prazo dela deixa: tanto quanto o mais lento que ela já viu. |
+| `timeoutMs` | O orçamento da operação que resta quando a chamada começa. O último locate ou a última leitura de uma chamada que espera pode receber mais do que o prazo dela deixa: tanto quanto o mais lento que ela já viu. Sempre finito, no máximo 2147483647 ms. |
 | `origin` | `'test'` para um passo determinístico do próprio teste, `'agent'` para o agente agindo sobre uma tela que observou. Um passo determinístico verifica o resultado com `expect`, então uma engine pode agir assim que o alvo ficar parado. Um agente lê a tela logo depois de agir, então uma engine pode esperar a transição terminar primeiro. |
 
 ### Capabilities
@@ -2392,6 +2392,7 @@ export interface SemanticNode {
   readonly origin?: ViewportPoint;
   readonly selector?: string;
   readonly framePath?: readonly string[];
+  readonly childrenOutOfView?: number;
   readonly children?: readonly SemanticNode[];
 }
 ```
@@ -2414,6 +2415,7 @@ export interface SemanticNode {
 | `origin` | O ponto a partir do qual um deslocamento dentro do nó é medido, no espaço de `rect`, quando não é o canto superior esquerdo de `rect`: a padding box de um elemento de documento, dentro da borda, ou o canto de uma caixa da qual um frame recortou `rect`. `tap({ position })` soma o deslocamento a esse ponto. |
 | `selector` | Um seletor da plataforma que endereça o nó dentro do próprio documento, quando a plataforma tem um. Ele é estrutural, não semântico: sobrevive às mudanças de conteúdo que renomeiam um nó, e um runner pode armazená-lo para encontrar o nó de novo em uma execução posterior. Ele nunca faz parte da identidade do nó, então o resultado da resolução ainda é verificado antes do uso. Ancore o seletor em um atributo que nomeia o nó ou um dos ancestrais dele. Deixe o seletor de fora em vez de torná-lo posicional até a raiz do documento, já que qualquer coisa inserida acima do nó desloca um caminho assim. |
 | `framePath` | A cadeia de documentos aninhados que envolve o nó, como o seletor de cada nó de fronteira, do mais externo para o mais interno. Ausente para nós no documento principal. |
+| `childrenOutOfView` | Quantos filhos a engine deixou de fora de `children` porque estão inteiramente fora de vista, como as linhas de uma lista longa que saíram da área visível com a rolagem; uma rolagem os traz para uma observação posterior. Ausente quando todo filho lido está listado. O harness mostra o valor na linha do nó, `(1125 more out of view)`, para que o modelo não tome as linhas listadas pela lista inteira. Disponível a partir do `e2e` 0.27.0. |
 
 ### Limites dos campos observados
 

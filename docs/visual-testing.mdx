@@ -21,8 +21,8 @@ checks a browser, an iOS simulator, and an Android emulator.
 ```ts title="tests/checkout.e2e.ts"
 import { test, expect } from 'e2e';
 
-test('checkout looks right', async ({ app, screen }) => {
-  await app.open('/checkout');
+test('checkout looks right', async ({ screen }) => {
+  await screen.navigate('/checkout');
   await expect(screen).toHaveScreenshot('checkout.png');
   await expect(screen.getByRole('button', 'Pay')).toHaveScreenshot('pay-button.png');
 });

@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
 test.describe('frames and Shadow DOM', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/frames');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/frames');
   });
 
   test('locates and acts inside same-origin, nested, and cross-origin iframes', async ({ screen }) => {

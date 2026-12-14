@@ -130,7 +130,7 @@ nele:
 | --- | --- | --- |
 | Um build do Expo Build | `buildId`: um build de simulador (`"ios": { "simulator": true }` em `eas.json`) ou um APK. O Expo instala e inicia o build antes de a sessão ficar pronta. O build nunca sai do Expo. | `bundleId`, para que `app.open()` saiba o que iniciar. Não defina `appPath`, senão a reserva falha. |
 | Uma URL | `applicationArchiveUrl`: um pacote do app que o Expo baixa e instala da mesma forma. | `bundleId`, sem `appPath`. |
-| Um build local | Nenhuma das duas opções. | `appPath`. O provedor faz upload do build para cada simulador, pelo daemon da sessão, e instala o app. Não chame também `device.installApp()` para esse build: isso faz o upload uma segunda vez. |
+| Um build local | Nenhuma das duas opções. | `appPath`. O provedor faz upload do build para cada simulador, pelo daemon da sessão, e instala o app. Não chame também `context.installApp()` para esse build: isso faz o upload uma segunda vez. |
 
 ## Opções
 

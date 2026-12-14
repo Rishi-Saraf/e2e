@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('audit log', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/audit-log');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/audit-log');
   });
 
   test('page 1 lists the ten newest events', async ({ screen }) => {

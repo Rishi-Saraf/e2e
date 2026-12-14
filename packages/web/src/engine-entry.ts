@@ -46,6 +46,6 @@ export type {
 } from './browser.ts';
 export type { WebMcpTool } from './webmcp.ts';
 
-export type { FrameScreen, WebApp, WebContext, WebContextMembers, WebExtension, WebFixtures, WebScreen, WebScreenMembers } from './fixtures.ts';
+export type { FrameScreen, WebApp, WebContext, WebContextMembers, WebExtension, WebFixtures, WebKeyboard, WebMouse, WebScreen, WebScreenMembers, WebTypeOptions } from './fixtures.ts';
 export type { GotoOptions } from './page-members.ts';
 

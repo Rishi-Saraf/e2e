@@ -198,7 +198,9 @@ the end of the line above it, but it cannot detect a silently dropped sentence.
 | screenshot | знімок екрана |
 | snapshot | снепшот |
 | semantic tree | семантичне дерево |
+| accessibility tree | accessibility-дерево |
 | viewport | в'юпорт |
+| popup | попап |
 | headed, headless | режим headed, режим headless |
 | hydration | гідрація |
 | origin | origin |

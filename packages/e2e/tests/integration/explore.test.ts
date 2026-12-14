@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { defineTool } from '@e2e-dev/core/lib/agent/public';
 import type { ExecutorExtension, StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
@@ -20,7 +20,9 @@ import type { ModelInstance } from '@e2e-dev/core/lib/types';
 import { installFakeLoopModel, loopCalls, nodeIdFor, type LoopCall, type LoopToolCall } from '../helpers/fake-loop-model.ts';
 import { extracted, fakeCalls, installFakeModel, type FakeCall } from '../helpers/fake-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { createFakeEngine, stubEngine } from '../helpers/fake-engine.ts';
+import { defineEngine } from '@e2e-dev/core/lib/engine/index';
+import { createFakeEngine, startWith, stubEngine } from '../helpers/fake-engine.ts';
+import { snapshot } from '../helpers/snapshot.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
 import { createProject, type FixtureProject } from '../helpers/run-project.ts';
@@ -536,6 +538,19 @@ describe('e2e explore', () => {
     });
   }, 120_000);
 
+  it('never observes the previous screen when the engine cannot open the configured URL', async () => {
+    const observe = vi.fn(async () => snapshot([]));
+    const engine = defineEngine({ name: 'observer', platform: 'custom', version: '1', start: startWith({ observe }) });
+    const model = installExploreModel({ plan: () => ({ decision: 'finish', summary: 'Done.' }), loop: () => [] });
+    const outcome = await explore({
+      cwd: project.dir,
+      rawConfig: { targets: [{ name: 'observer', engine, app: { url: app.url } }], agents: { default: { model } } },
+      notice: () => {},
+    });
+    expect(outcome.report.run.results[0]!.attempts[0]!.error?.code).toBe('UNSUPPORTED_CAPABILITY');
+    expect(observe).not.toHaveBeenCalled();
+  });
+
   it("launches a device target's pinned app before the planner's first look", async () => {
     const model = installExploreModel({
       plan: () => ({ decision: 'finish', summary: 'Looked around.' }),
@@ -749,20 +764,20 @@ describe('e2e explore --session', () => {
    */
   const files = {
     'tests/acted.setup.e2e.ts': `import { test } from 'e2e';
-test.setup('has the agent save the marker', { sessions: ['acted'] }, async ({ app, agent, session }) => {
-  await app.open('/storage');
+test.setup('has the agent save the marker', { sessions: ['acted'] }, async ({ screen, agent, session }) => {
+  await screen.navigate('/storage');
   await agent.act('Tap Save marker');
   await session.save('acted');
 });`,
     'tests/marker.setup.e2e.ts': `import { test } from 'e2e';
-test.setup('saves the marker', { sessions: ['marker'] }, async ({ app, screen, session }) => {
-  await app.open('/storage');
+test.setup('saves the marker', { sessions: ['marker'] }, async ({ screen, session }) => {
+  await screen.navigate('/storage');
   await screen.getByRole('button', { name: 'Save marker' }).tap();
   await session.save('marker');
 });`,
     'tests/password.setup.e2e.ts': `import { test, credentials } from 'e2e';
-test.setup('fills the password', { sessions: ['signed-in'] }, async ({ app, screen, session }) => {
-  await app.open('/');
+test.setup('fills the password', { sessions: ['signed-in'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await screen.getByLabel('Password').fill(credentials.user('ada').password);
   await session.save('signed-in');
 });`,

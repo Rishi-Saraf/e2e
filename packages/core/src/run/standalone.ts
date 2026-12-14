@@ -250,7 +250,7 @@ function hostOn(started: StartedWorker<WorkerEngine>, policy: WorkerPolicy): Sta
   const openAttempt = (sessionOptions: StandaloneSessionOptions): Promise<StandaloneAttempt> => {
     if (closing !== undefined) return Promise.reject(new InfrastructureError('WORKER_PROTOCOL', 'the worker is closed'));
     if (retired) {
-      return Promise.reject(new InfrastructureError('WORKER_PROTOCOL', "the worker is retired: a context's cleanup failed, so another context on it may not be isolated; close the context launch() returned and launch again"));
+      return Promise.reject(new InfrastructureError('WORKER_PROTOCOL', "the worker is retired: a context's cleanup failed, so another context on it may not be isolated. Close the remaining contexts and launch again"));
     }
     try {
       checkStandaloneOptions(worker, sessionOptions);

@@ -4,6 +4,7 @@
  * unit tests of what a test body receives.
  */
 
+import type { AgentCacheContext } from '@e2e-dev/core/lib/cache/context';
 import { engineApp } from '@e2e-dev/core/lib/config/app';
 import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
@@ -35,6 +36,8 @@ export interface AttemptFixturesOptions {
   readonly budgetMs?: number;
   /** Where the attempt keeps its artifacts, the session's videos included; default one that registers nothing under `/tmp`. */
   readonly artifacts?: ArtifactSink;
+  /** The attempt's trace-cache context; omitted when caching is off. */
+  readonly cache?: AgentCacheContext;
 }
 
 export interface AttemptFixturesResult {
@@ -71,6 +74,7 @@ export async function attemptFixtures(
     saveSession: undefined,
     models: new WorkerModels(() => {}),
     contextOwner: { kind: 'none' },
+    ...(options.cache === undefined ? {} : { cache: options.cache }),
   });
   return { fixtures, steps, config, session };
 }

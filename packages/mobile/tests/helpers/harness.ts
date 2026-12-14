@@ -28,6 +28,7 @@ import type { Device } from '../../src/device.ts';
 import type { AgentDeviceSurface } from '../../src/surface.ts';
 import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
 import { obj } from '../../src/objects.ts';
+import type { MobileNavigateOptions, MobileScreenMembers } from '../../src/fixtures.ts';
 import { surfaceOf, type MobileHandle } from '../../src/handle.ts';
 import { MobileWorkerScope, type MobileRuntime } from '../../src/worker.ts';
 
@@ -209,9 +210,9 @@ export function stepFactory(signal = new AbortController().signal, timeoutMs = 3
   return (_options, run) => (...args) => run({ signal, timeoutMs, origin: 'test' }, ...args);
 }
 
-/** What a handle adds to `context`, flat, as a test reads it: the device's members. */
+/** The deprecated `device` alias a handle adds, as a test reads it: the context's members with the screen's keyboard and locator. */
 export function deviceOn(handle: MobileHandle, step: EngineStepFactory = stepFactory(), screen: Screen = UNREAD_SCREEN): Device {
-  return handle.extend!(step, screen).context!;
+  return handle.extend!(step, screen).aliases!.device;
 }
 
 /** The screen `extend` gets in a test that builds no locator: never read, so no core screen is needed. */
@@ -246,11 +247,17 @@ export function recordedDevices(): RecordedDevices {
   };
 }
 
+/** `screen.navigate` on the first screen of `h`'s open handle, as a test holds it. */
+export function navigatorFor(h: Harness): (url: string, options?: MobileNavigateOptions) => Promise<void> {
+  const members = h.handle.extend!(stepFactory(), UNREAD_SCREEN).screen!(UNREAD_SCREEN, { id: 'first', title: '', first: true, focused: true }, stepFactory()) as Pick<MobileScreenMembers, 'navigate'>;
+  return (url, options) => members.navigate(url, options);
+}
+
 /** Starts a worker and opens a handle, and launches the pinned app the way a test's `app.open()` does. */
 export async function openHandle(h: Harness, options: StartOptions = {}): Promise<MobileHandle> {
   await h.start(options);
   const handle = await h.open();
   const { declared } = h.app;
-  if (declared['bundleId'] !== undefined || declared['appPath'] !== undefined) await handle.restart!(operation());
+  if (declared['bundleId'] !== undefined || declared['appPath'] !== undefined) await handle.openApp!(undefined, operation());
   return handle;
 }

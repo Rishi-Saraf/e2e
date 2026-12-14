@@ -85,7 +85,7 @@ export function deferred<T>() {
 }
 
 export const signal = new AbortController().signal;
-const startOptions: EngineStartOptions<undefined> = { projectRoot: process.cwd(), app: { declared: {} }, headed: false, signal, onEvent: () => undefined };
+const startOptions: EngineStartOptions<undefined> = { projectRoot: process.cwd(), app: { declared: {}, base: { origin: 'http://localhost', href: 'http://localhost/', basePath: '/' } }, headed: false, signal, onEvent: () => undefined };
 export const operation = (timeoutMs = 5_000, screenId?: string): EngineCall => ({ signal, timeoutMs, origin: 'test', ...(screenId === undefined ? {} : { screenId }) });
 export const cleanup = { signal };
 
@@ -109,5 +109,12 @@ export async function startedWorker(fake: ReturnType<typeof fakeBrowser>, option
 /** A handle open on a worker started on the fake, with what it reports kept in `heard`. */
 export async function started(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}, open: EngineOpenOptions = listening()): Promise<BidiSurface> {
   const worker = await startedWorker(fake, options);
-  return await worker.openSurface(open);
+  return await withTab(worker, open);
+}
+
+/** A surface with one tab ready for input. */
+export async function withTab(worker: BidiWorker, open: EngineOpenOptions = listening()): Promise<BidiSurface> {
+  const surface = await worker.openSurface(open);
+  await surface.openTab(operation());
+  return surface;
 }

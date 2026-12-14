@@ -482,6 +482,26 @@ describe('a tap on a locator that never appears', () => {
   });
 });
 
+describe('a selectOption for an option the select does not have', () => {
+  it('names the missing option and keeps the call log, in real Chromium', async () => {
+    await page.setContent('<select id="country"><option>Germany</option><option>France</option></select>');
+    const target: ActionTarget = { kind: 'locator', locator: page.locator('#country') };
+    const missing = await perform(target, { kind: 'selectOption', value: 'Poland' }, REFUSAL_TIMEOUT_MS);
+    expect(missing).toMatchObject({ code: 'NOT_ACTIONABLE', retryable: false });
+    expect(missing?.message).toMatch(/^selectOption found no option labeled "Poland": .*Timeout \d+ms exceeded/s);
+    // Playwright's own words for the cause: the headline above is chosen from this line.
+    expect(missing?.message).toContain('did not find some options');
+    // A select that was disabled while its options loaded still lacks the option once it is enabled.
+    await page.setContent('<select id="late" disabled><option>Germany</option></select>');
+    void page.evaluate(() => setTimeout(() => ((document.getElementById('late') as HTMLSelectElement).disabled = false), 150));
+    const late = await perform({ kind: 'locator', locator: page.locator('#late') }, { kind: 'selectOption', value: 'Poland' }, 1000);
+    expect(late?.message).toMatch(/^selectOption found no option labeled "Poland": /);
+    await page.setContent('<select id="country"><option>Germany</option><option>France</option></select>');
+    // An option the select has is still selected.
+    expect(await perform(target, { kind: 'selectOption', value: 'France' }, REFUSAL_TIMEOUT_MS)).toBeUndefined();
+  });
+});
+
 describe('a control its own label covers, inside a frame', () => {
   it('checks an Element Plus radio-button', async () => {
     await page.setContent(`<p>Outer</p><iframe srcdoc="${ELEMENT_PLUS_PAGE.replaceAll('"', '&quot;')}"></iframe>`);

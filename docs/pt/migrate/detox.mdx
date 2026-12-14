@@ -174,7 +174,7 @@ deixado de fora de propósito.
 | `.setDatePickerDate()`, `.setColumnToValue()`, `.adjustSliderToPosition()` | Um objetivo `agent.act`, ou `screen.swipe({ from, to })` em um slider |
 | `permissions` para `health`, `homekit`, `speech`, `faceid`, `userTracking`; valores `always`, `inuse`, `limited` | Toque no botão do prompt ou use `device.alert('accept')` |
 | `device.sendUserNotification()`, `.pinch()` | `client.apps.push()`, `client.interactions.pinch()` em [`unstable_raw`](/reference/mobile#unstable_raw) |
-| `launchApp({ languageAndLocale })` | No iOS, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`, veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
+| `launchApp({ languageAndLocale })` | `device.setLocale('fr-FR')` antes de `app.open()` (a partir do `@e2e-dev/mobile` 0.14.0), veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
 | `device.reverseTcpPort()` | Rode `adb reverse` em um step da CI |
 | `.getAttributes()` | `.textContent()`, `.inputValue()`, `.getAttribute()`, `.isEnabled()`, `.isVisible()`, `.isChecked()`, `.boundingBox()` |
 | `device.setStatusBar()` | `xcrun simctl status_bar`. `toHaveScreenshot` mantém a barra de status fixa |

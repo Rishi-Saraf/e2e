@@ -37,7 +37,7 @@ export default {
 ```
 
 The target declares the app; the engine only drives it. The target's `app`
-takes `url` (the base URL `app.open()` opens; required on a `web()` target),
+takes `url` (the base URL `screen.navigate()` resolves against; required on a `web()` target),
 `command` (a process the runner starts before the run and stops after it,
 with `readyUrl` to poll, default `url`), `environment` (`test`, `staging`,
 `production`; inferred from the host), and `identity` (a stable cache and
@@ -116,11 +116,12 @@ engine: web({
 
 ## Browser members on `context`
 
-The engine adds browser members to `context`, flat: navigation, routes, cookies, dialogs,
-downloads, keyboard and mouse, the page clock (`context.clock`), plus
-`expect(context).toHaveURL()` and `toHaveTitle()` and `toHaveClass()`. CSS and
-XPath selectors and frames are on the screen: `screen.locator()` and
-`screen.frameLocator()`. Import `test` from this package to have it typed; it is
+The engine adds browser members to `context`, flat: routes, cookies, dialogs,
+downloads, the page clock (`context.clock`), plus
+`expect(screen).toHaveURL()` and `toHaveTitle()` and `toHaveClass()`.
+Navigation (`navigate`, `reload`, `back`, `forward`), the keyboard and mouse,
+CSS and XPath selectors, and frames are on the screen: `screen.keyboard`,
+`screen.mouse`, `screen.locator()`, and `screen.frameLocator()`. Import `test` from this package to have it typed; it is
 the same runtime `test` as `e2e`'s. `context.metadata` names the browser and
 its version. The `browser` fixture still works, deprecated, with the same
 members.
@@ -129,10 +130,10 @@ members.
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('signs in', async ({ app, screen, context }) => {
-  await app.open('/login');
+test('signs in', async ({ screen, context }) => {
+  await screen.navigate('/login');
   await screen.getByLabel('Email').fill('user@example.test');
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
 });
 ```
 

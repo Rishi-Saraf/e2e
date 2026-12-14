@@ -78,6 +78,20 @@ describe('Keyboard', () => {
   });
 });
 
+describe('drawing hidden windows', () => {
+  it('shares a screencast across a gesture and screenshot, yielding to video until it stops', async () => {
+    const { target, events } = recorder();
+    const page = new PageTarget('1', target.session, 'file:///1.html');
+    const release = page.keepDrawing();
+    await page.captured(async () => {
+      page.setRecording(true);
+      release();
+      page.setRecording(false);
+    });
+    expect(events.map((event) => event['method'])).toEqual(['Page.startScreencast', 'Page.stopScreencast', 'Page.startScreencast', 'Page.stopScreencast']);
+  });
+});
+
 describe('Mouse', () => {
   it('clicks as a move, a press, and a release at the point, once per click, with the held modifiers', async () => {
     const { target, events } = recorder();

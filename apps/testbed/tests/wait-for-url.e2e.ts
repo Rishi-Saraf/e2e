@@ -19,57 +19,57 @@ import { content, PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page wait for url', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.evaluate('(url) => { window.location.href = url; }', `${PREFIX}/grid.html`);
-    await context.waitForURL('**/grid.html');
+  test('should work', async ({ screen }) => {
+    await screen.navigate(EMPTY_PAGE);
+    await screen.evaluate('(url) => { window.location.href = url; }', `${PREFIX}/grid.html`);
+    await screen.waitForURL('**/grid.html');
   });
 
-  test('should respect timeout', async ({ context }) => {
+  test('should respect timeout', async ({ screen }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
-    await context.goto(EMPTY_PAGE);
-    const promise = context.waitForURL('**/frame.html', { timeout: 2500 }).catch((caught: Error) => caught);
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
+    const promise = screen.waitForURL('**/frame.html', { timeout: 2500 }).catch((caught: Error) => caught);
+    await screen.navigate(EMPTY_PAGE);
     const error = await promise;
     expect((error as Error).message).toContain('frame.html');
   });
 
-  test('should work with clicking on anchor links', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content("<a href='#foobar'>foobar</a>"));
+  test('should work with clicking on anchor links', async ({ screen }) => {
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content("<a href='#foobar'>foobar</a>"));
     await screen.locator('a').tap();
-    await context.waitForURL('**/*#foobar');
+    await screen.waitForURL('**/*#foobar');
   });
 
-  test('should work with history.pushState()', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content(`
+  test('should work with history.pushState()', async ({ screen }) => {
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content(`
       <a onclick='javascript:pushState()'>SPA</a>
       <script>
         function pushState() { history.pushState({}, '', 'wow.html') }
       </script>
     `));
     await screen.locator('a').tap();
-    await context.waitForURL('**/wow.html');
-    expect(await context.url()).toBe(`${PREFIX}/wow.html`);
+    await screen.waitForURL('**/wow.html');
+    expect(await screen.url()).toBe(`${PREFIX}/wow.html`);
   });
 
-  test('should work with history.replaceState()', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content(`
+  test('should work with history.replaceState()', async ({ screen }) => {
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content(`
       <a onclick='javascript:replaceState()'>SPA</a>
       <script>
         function replaceState() { history.replaceState({}, '', '/replaced.html') }
       </script>
     `));
     await screen.locator('a').tap();
-    await context.waitForURL('**/replaced.html');
-    expect(await context.url()).toBe(`${PREFIX}/replaced.html`);
+    await screen.waitForURL('**/replaced.html');
+    expect(await screen.url()).toBe(`${PREFIX}/replaced.html`);
   });
 
-  test('should work with DOM history.back()/history.forward()', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content(`
+  test('should work with DOM history.back()/history.forward()', async ({ screen }) => {
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content(`
       <a id=back onclick='javascript:goBack()'>back</a>
       <a id=forward onclick='javascript:goForward()'>forward</a>
       <script>
@@ -79,27 +79,27 @@ test.describe('page wait for url', { platforms: ['web'], tags: ['playwright'] },
         history.pushState({}, '', '/second.html');
       </script>
     `));
-    expect(await context.url()).toBe(`${PREFIX}/second.html`);
+    expect(await screen.url()).toBe(`${PREFIX}/second.html`);
 
     await screen.locator('a#back').tap();
-    await context.waitForURL('**/first.html');
-    expect(await context.url()).toBe(`${PREFIX}/first.html`);
+    await screen.waitForURL('**/first.html');
+    expect(await screen.url()).toBe(`${PREFIX}/first.html`);
 
     await screen.locator('a#forward').tap();
-    await context.waitForURL('**/second.html');
-    expect(await context.url()).toBe(`${PREFIX}/second.html`);
+    await screen.waitForURL('**/second.html');
+    expect(await screen.url()).toBe(`${PREFIX}/second.html`);
   });
 
-  test('should work with url match for same document navigations', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work with url match for same document navigations', async ({ screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     let resolved = false;
-    const waitPromise = context.waitForURL(/third\.html/).then(() => (resolved = true));
+    const waitPromise = screen.waitForURL(/third\.html/).then(() => (resolved = true));
     expect(resolved).toBe(false);
-    await context.evaluate("() => { history.pushState({}, '', '/first.html'); }");
+    await screen.evaluate("() => { history.pushState({}, '', '/first.html'); }");
     expect(resolved).toBe(false);
-    await context.evaluate("() => { history.pushState({}, '', '/second.html'); }");
+    await screen.evaluate("() => { history.pushState({}, '', '/second.html'); }");
     expect(resolved).toBe(false);
-    await context.evaluate("() => { history.pushState({}, '', '/third.html'); }");
+    await screen.evaluate("() => { history.pushState({}, '', '/third.html'); }");
     await waitPromise;
     expect(resolved).toBe(true);
   });

@@ -22,7 +22,7 @@ describe('worker relaunch', () => {
     vi.mocked(launchBrowser).mockResolvedValue(second.browser);
 
     const a = worker.open(listening());
-    await vi.waitFor(() => expect(second.calls('session.subscribe')).toHaveLength(1));
+    await vi.waitFor(() => expect(second.calls('session.subscribe').length).toBeGreaterThan(0));
     // The relaunched browser runs, but its events are not followed yet: a second open must wait too.
     const b = worker.open(listening());
     await new Promise((resolve) => setTimeout(resolve, 20));

@@ -6,7 +6,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/stamp-dist.ts"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/stamp-dist.ts", "$TURBO_ROOT$/scripts/compact-in-page.ts"],
       "outputs": ["dist/**"]
     },
     "typecheck": {

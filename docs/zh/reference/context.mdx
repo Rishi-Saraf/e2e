@@ -28,12 +28,12 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 | 成员 | 返回值 |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
-| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>`，在 bidi 上为 `Promise<BidiScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `screens`、`waitForScreen` 和 `newScreen` 仅在[支持它们的引擎](#what-each-engine-has)上存在。
 
@@ -132,7 +132,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 - 它拥有专属的 `app`、`screen` 和 `agent`，以及与测试上下文相同的屏幕成员。它没有 `browser` 或 `electron` 测试夹具：请使用其屏幕上的 `url` 和 `evaluate`，在网页端还可使用 `goto`。
 - 报告会将它的步骤归类在 `name` 下。如果测试录制视频，其视频保存为 `video/<name>.webm`，后续分段为 `video/<name>~part<n>.webm`。它的智能体步骤也有各自独立的录制记录。
 - 上下文关闭后再次使用同一名称时，文件会分别保存为 `<name>~2`、`<name>~3` 等。
-- 它会在测试结束时关闭，也可通过 [`close`](#close) 提前关闭。
+- 它会在测试结束时关闭，也可通过 [`close`](#dispose) 提前关闭。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -164,7 +164,7 @@ await reviewer.close();
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |

@@ -304,22 +304,22 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
     [
       'a suite hook that names a fixture no target has',
       `${IMPORT}test.beforeAll(async ({ databse }: { databse: unknown }) => void databse);\ntest('one', () => {});\n`,
-      'beforeAll hook names "databse": target "fake" has no "databse" fixture; available: agent, app, browser, context, database, desktop, device, electron, platform, request, screen, services, session, workspace; did you mean "database"?',
+      'beforeAll hook names "databse": target "fake" has no "databse" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; did you mean "database"?',
     ],
     [
       'a test.for body that names a fixture the target does not have',
       `${IMPORT}test.for([[1, 2]])('pair %#', async ([a, b], { workspace, workspce }: { workspace: string; workspce: unknown }) => void [a, b, workspace, workspce]);\n`,
-      'test "pair 0" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, database, desktop, device, electron, platform, request, screen, services, session, workspace; did you mean "workspace"?',
+      'test "pair 0" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; did you mean "workspace"?',
     ],
     [
       'an unknown fixture name',
       `${IMPORT}test('typo', async ({ workspace, workspce }: { workspace: string; workspce: unknown }) => void [workspace, workspce]);\n`,
-      'test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, database, desktop, device, electron, platform, request, screen, services, session, workspace; did you mean "workspace"?',
+      'test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; did you mean "workspace"?',
     ],
     [
       "another runner's fixture",
       `${IMPORT}test.afterEach(async ({ workspace, page }: { workspace: string; page: unknown }) => void [workspace, page]);\ntest('ported', () => {});\n`,
-      'afterEach hook names "page": target "fake" has no "page" fixture; available: agent, app, browser, context, database, desktop, device, electron, platform, request, screen, services, session, workspace; there is no Playwright page: open the app with app.open() and find elements through screen; what only a browser does is on context, as the engine adds it',
+      'afterEach hook names "page": target "fake" has no "page" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; there is no Playwright page: open the app with app.open() and find elements through screen; what only a browser does is on context, as the engine adds it',
     ],
     [
       'a suite hook that names a test fixture',

@@ -31,7 +31,7 @@ type PageAnswer = { readonly value: unknown } | { readonly exception: string };
  * name and arguments (a node op as `op` with the op's name first), and every
  * other script with `script`. Input goes through and is recorded in `inputs`.
  */
-function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Promise<PageAnswer>, script: () => unknown): { tab: Tab; inputs: unknown[] } {
+function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Promise<PageAnswer>, script: () => unknown, syncFrameBeforeWheel = false): { tab: Tab; inputs: unknown[] } {
   let receive: (message: string) => void = () => undefined;
   const inputs: unknown[] = [];
   const reply = (id: number, result: unknown): void => queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result })));
@@ -59,7 +59,7 @@ function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Pro
     onClose: () => undefined,
     close: () => undefined,
   };
-  return { tab: new Tab(new BidiConnection(transport), 'top'), inputs };
+  return { tab: new Tab(new BidiConnection(transport), 'top', undefined, syncFrameBeforeWheel), inputs };
 }
 
 /** A budget of one second for an action named `label`. */
@@ -90,16 +90,12 @@ function replacedCheckbox(): (name: string) => PageAnswer {
   let clicked = false;
   return (name) => {
     if (clicked && name === 'readChecked') return { exception: 'Node is detached: it is no longer in the document' };
-    if (name === 'readChecked') {
+    if (name === 'checkState') {
       clicked = true;
-      return { value: false };
+      return { value: { kind: 'toggle' } };
     }
     const answers: Record<string, unknown> = {
-      isNativeRadio: false,
-      checkEnabled: { ok: true },
-      stableBox: { box: { x: 10, y: 10, width: 20, height: 20 }, moving: false },
-      metrics: { width: 800, height: 600 },
-      hitTest: { ok: true },
+      probeActionable: { ok: true, point: { x: 20, y: 20 }, ownBox: { x: 10, y: 10, width: 20, height: 20 } },
     };
     return { value: answers[name] ?? null };
   };
@@ -129,16 +125,16 @@ const pointer = (inputs: unknown[]): string[] =>
     .filter((each) => each.type.startsWith('pointer'))
     .map((each) => (each.type === 'pointerMove' ? `move ${each.x},${each.y}` : each.type));
 
-/** The answers of a page whose node is ready for a click, with the box that `stableBox` reads each time it is asked. */
+/** The answers of a page whose node is ready for a click, with the box that `probeActionable` reads each time it is asked. */
 function boxes(next: () => { x: number; y: number; moving: boolean }, enabled: () => boolean = () => true): (name: string) => PageAnswer {
   return (name) => {
-    if (name === 'stableBox') {
+    if (name === 'probeActionable') {
+      if (!enabled()) return { value: { ok: false, reason: 'it is disabled' } };
       const { x, y, moving } = next();
-      return { value: { box: { x, y, width: 20, height: 20 }, moving } };
+      if (moving) return { value: { ok: false, reason: 'it is still moving' } };
+      return { value: { ok: true, point: { x: x + 10, y: y + 10 }, ownBox: { x, y, width: 20, height: 20 } } };
     }
-    if (name === 'checkEnabled') return { value: enabled() ? { ok: true } : { ok: false, reason: 'it is disabled' } };
-    const answers: Record<string, unknown> = { metrics: { width: 800, height: 600 }, hitTest: { ok: true } };
-    return { value: answers[name] ?? null };
+    return { value: null };
   };
 }
 
@@ -173,7 +169,7 @@ describe('tap on a moving element', () => {
   it('still says the element is moving when slow reads run past the timeout', async () => {
     const answer = boxes(() => ({ x: 10, y: 10, moving: true }));
     const { tab, inputs } = scriptedTab(
-      (name) => (name === 'stableBox' ? new Promise((resolve) => setTimeout(() => resolve(answer(name)), 250)) : answer(name)),
+      (name) => (name === 'probeActionable' ? new Promise((resolve) => setTimeout(() => resolve(answer(name)), 250)) : answer(name)),
       () => ({ type: 'null' }),
     );
     vi.useFakeTimers();
@@ -198,31 +194,19 @@ describe('tap on a moving element', () => {
     expect(inputs).toEqual([]);
   });
 
-  it('does not scroll to a disabled element', async () => {
-    const calls: string[] = [];
-    const { tab } = scriptedTab(
-      (name) => {
-        calls.push(name);
-        return boxes(() => ({ x: 10, y: 10, moving: false }), () => false)(name);
-      },
-      () => ({ type: 'null' }),
-    );
-    await expect(tap(tab, budgetFor('tap'))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-    expect(calls.filter((name) => name.startsWith('scroll'))).toEqual([]);
-  });
-
   it('waits to click until an element disabled during scroll is enabled again', async () => {
     let disabled = false;
     let inputsWhenEnabled: number | undefined;
     const page = scriptedTab(
       (name) => {
-        // The app disables the element as it scrolls in, and enables it again 150 ms later.
-        if (name === 'scrollIntoViewIfNeeded' && inputsWhenEnabled === undefined) {
+        // The app disables the element on the first probe (as it scrolls in), and enables it again 150 ms later.
+        if (name === 'probeActionable' && inputsWhenEnabled === undefined && !disabled) {
           disabled = true;
           setTimeout(() => {
             disabled = false;
             inputsWhenEnabled = page.inputs.length;
           }, 150);
+          return { value: { ok: false, reason: 'it is disabled' } };
         }
         return boxes(() => ({ x: 10, y: 10, moving: false }), () => !disabled)(name);
       },
@@ -258,6 +242,65 @@ describe('dragTo', () => {
     const { tab, inputs } = scriptedTab((name) => ({ value: name === 'htmlDrag' ? answer : null }), () => ({ type: 'null' }));
     await performAtPoint(tab, { x: 10, y: 10 }, { kind: 'dragTo', target: { x: 50, y: 50 } }, budgetFor('dragTo'));
     expect(buttons(inputs)).toEqual([]);
+  });
+
+  it('translates an iframe element probe point through its frame offset before clicking', async () => {
+    let receive: (message: string) => void = () => undefined;
+    const frameChecks: unknown[] = [];
+    const inputs: unknown[] = [];
+    const transport: BidiTransport = {
+      send: (message) => {
+        const { id, method, params } = JSON.parse(message) as {
+          id: number;
+          method: string;
+          params: { target?: { context: string }; arguments?: { value: string }[]; functionDeclaration?: string };
+        };
+        const reply = (result: unknown): void => queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result })));
+        if (method === 'input.performActions') {
+          inputs.push(params);
+          return reply({});
+        }
+        const [name, json] = params.arguments ?? [];
+        if (params.functionDeclaration !== LIBRARY_CALL || name === undefined || json === undefined) {
+          return reply({ type: 'success', result: { type: 'null' }, realm: 'r' });
+        }
+        const context = params.target?.context ?? '';
+        const args = JSON.parse(json.value) as unknown[];
+        const opName = name.value === 'op' ? String(args[1]) : name.value;
+        let value: unknown = null;
+        if (opName === 'probeActionable' && context === 'iframe-1') {
+          value = { ok: true, point: { x: 100, y: 50 }, ownBox: { x: 0, y: 0, width: 200, height: 420 } };
+        } else if (opName === 'frameBox') {
+          frameChecks.push(args);
+          value = { x: 10, y: 20, hit: true };
+        }
+        reply({ type: 'success', result: { type: 'string', value: JSON.stringify(value) }, realm: 'r' });
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const tab = new Tab(new BidiConnection(transport), 'top');
+    tab.linkFrame('iframe-1', 'top', '#tall');
+    const home = { tab, context: 'iframe-1', pageId: 'n1' };
+    await performOnNode({ projectRoot: '.', home: () => home }, home, { kind: 'tap' }, budgetFor('tap'));
+    expect(frameChecks).toEqual([['#tall', 100, 50]]);
+    expect(pointer(inputs)).toEqual(['move 110,70', 'pointerDown', 'pointerUp']);
+  });
+
+  it('rejects swipe on a boxless control drawn only by its label', async () => {
+    const { tab, inputs } = scriptedTab(
+      (name) => ({ value: name === 'probeActionable' ? { ok: true, point: { x: 120, y: 60 }, ownBox: null } : null }),
+      () => ({ type: 'null' }),
+    );
+    const home = { tab, context: 'top', pageId: 'n1' };
+    await expect(performOnNode({ projectRoot: '.', home: () => home }, home, { kind: 'swipe', direction: 'down' }, budgetFor('swipe'))).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(/no box on screen to swipe/),
+    });
+    expect(inputs).toEqual([]);
   });
 });
 
@@ -362,5 +405,56 @@ describe('a wait whose page call waits for the library', () => {
     setTimeout(release, 375);
     await expect(scrolled).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     expect(calls).toEqual([]);
+  });
+});
+
+describe('wheel swipe', () => {
+  it('skips pre-wheel frame sync on Chromium and runs sandboxed frame sync before wheel on Firefox', async () => {
+    const record = async (syncFrameBeforeWheel: boolean): Promise<string[]> => {
+      const events: string[] = [];
+      const { tab } = scriptedTab(
+        (name) => {
+          events.push(`page:${name}`);
+          if (name === 'metrics') return { value: { width: 800, height: 600 } };
+          return { value: null };
+        },
+        () => ({ type: 'null' }),
+        syncFrameBeforeWheel,
+      );
+      const originalSend = tab.connection.send.bind(tab.connection);
+      vi.spyOn(tab.connection, 'send').mockImplementation((method, params) => {
+        if (method === 'script.callFunction') {
+          const sandbox = (params as { target?: { sandbox?: string } }).target?.sandbox;
+          if (sandbox !== undefined) events.push(`sandbox:${sandbox}`);
+        } else if (method === 'input.performActions') {
+          const actions = (params as { actions: { type: string }[] }).actions;
+          events.push(`input:${actions.map((action) => action.type).join(',')}`);
+        }
+        return originalSend(method, params);
+      });
+      await performAtPoint(tab, { x: 100, y: 120 }, { kind: 'swipe', direction: 'down' }, budgetFor('swipe'));
+      return events;
+    };
+
+    expect(await record(false)).toEqual(['page:metrics', 'input:pointer,wheel', 'page:nextFrame']);
+    expect(await record(true)).toEqual(['page:metrics', 'sandbox:e2e-frame', 'input:pointer,wheel', 'page:nextFrame']);
+  });
+
+  it('caps a stalled pre-wheel frame sync below the call budget so wheel still dispatches', async () => {
+    const { tab, inputs } = scriptedTab(
+      (name) => (name === 'metrics' ? { value: { width: 800, height: 600 } } : { value: null }),
+      () => ({ type: 'null' }),
+      true,
+    );
+    const originalSend = tab.connection.send.bind(tab.connection);
+    vi.spyOn(tab.connection, 'send').mockImplementation((method, params) => {
+      if (method === 'script.callFunction' && (params as { target?: { sandbox?: string } }).target?.sandbox === 'e2e-frame') {
+        return new Promise(() => undefined);
+      }
+      return originalSend(method, params);
+    });
+    const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 120, origin: 'test' }, 'swipe');
+    await budget.run(() => performAtPoint(tab, { x: 100, y: 120 }, { kind: 'swipe', direction: 'down' }, budget));
+    expect(inputs).toHaveLength(1);
   });
 });

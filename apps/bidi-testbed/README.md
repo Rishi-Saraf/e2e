@@ -40,12 +40,16 @@ To override targets with `--target` or `E2E_BIDI_BROWSER` (`chromium`, `firefox`
 | Path | Surface |
 | --- | --- |
 | `/` | Navigation hub linking every test page |
-| `/navigation` | `goto` (`load` / `domcontentloaded`), `reload`, `back`, `forward`, `url`, `title`, `waitForURL`, `toHaveURL`, `toHaveTitle`, `toHaveClass`, `evaluate` |
+| `/navigation` | `navigate` (`load` / `domcontentloaded`), `reload`, `back`, `forward`, `url`, `title`, `waitForURL`, `toHaveURL`, `toHaveTitle`, `toHaveClass`, `evaluate` |
 | `/login`, `/dashboard`, `/cookies` | `cookies`, `setCookies`, `clearCookies`, `HttpOnly` + `localStorage` session save/restore, `context.create()` multi-user isolation |
 | `/controls` | Inputs, secrets, checkboxes, switches, radios, `<select>`, delayed enabled, disclosure, tabs, locators, `focus`/`blur`, `setInputFiles` (direct & file chooser) |
 | `/interactions` | `tap`, `doubleTap`, `secondaryTap`, multi-tap, modifiers, `hover`, `longPress`, pointer & HTML5 drag-and-drop, viewport point actions, `scrollIntoView`, `scrollTo`, `swipe`, `mouse.wheel`, `toBeInViewport` |
-| `/keyboard` | `locator.press`, `context.keyboard` (`press`/`down`/`up`/`type`), `screen.keyboard`, `contenteditable` |
+| `/keyboard` | `locator.press`, `screen.keyboard` (`press`/`down`/`up`/`type`), `contenteditable` |
 | `/frames` | Same-origin iframe, nested iframe, cross-origin iframe (`frameLocator`), Open Shadow DOM, `aria-disabled` shadow host |
 | `/tabs` | `context.screens()`, `newScreen()`, `waitForScreen()`, popup lifecycle, background-tab actions, `window.opener` & `localStorage` sync |
 | `/dialogs` | `onDialog` (`accept`, `dismiss`, custom), `alert`, `confirm`, `prompt`, chained & delayed dialogs, `beforeunload` |
 | `/visual` | `setViewport` breakpoints, viewport/full-page/clipped/locator screenshots, password masking (main document & iframe), console error & 500 fetch triggers |
+| `/app-patterns` | Sticky header occlusion, async skeletons, mid-action stale-node re-renders, optimistic & rejected detached checkboxes, animated drawer, ARIA combobox, dropdown menus, SVG targets, transforms, wrapped links |
+| `/forms` | Special HTML5 inputs (`number`, `date`, `time`, `datetime-local`, `color`, `range`), multiline textarea, rich `contenteditable`, Unicode/emoji, `display:none` & wrapped `.sr-only` checkboxes, optgroups, async select, disabled fieldset, validation, label/button/Shadow DOM file uploads |
+| `/components` | Closed & Nested Shadow DOM, `delegatesFocus`, Shadow `contenteditable`, `srcdoc`/dynamic/shadow-hosted/shadow-containing iframes, below-the-fold cross-origin iframe |
+| `/spa-and-session` | SPA `pushState`/`replaceState`/`hashchange` back & forward, immediate `scrollTo`, iframe/popup/onload dialogs, auth failure & logout, `app.open({ restart: true })`/`context.storage.clear()`, cookie attributes, Open & Closed Shadow DOM password masking |

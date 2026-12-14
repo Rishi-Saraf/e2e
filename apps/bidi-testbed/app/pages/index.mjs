@@ -10,6 +10,10 @@ import { renderFrames } from './frames.mjs';
 import { renderPopup, renderTabs } from './tabs.mjs';
 import { renderDialogs } from './dialogs.mjs';
 import { renderVisual } from './visual.mjs';
+import { renderAppPatterns } from './app-patterns.mjs';
+import { renderForms } from './forms.mjs';
+import { renderComponents } from './components.mjs';
+import { renderSpaAndSession } from './spa-and-session.mjs';
 
 export const pages = {
   '/': renderHome,
@@ -25,4 +29,8 @@ export const pages = {
   '/tabs/popup': renderPopup,
   '/dialogs': renderDialogs,
   '/visual': renderVisual,
+  '/app-patterns': renderAppPatterns,
+  '/forms': renderForms,
+  '/components': renderComponents,
+  '/spa-and-session': renderSpaAndSession,
 };

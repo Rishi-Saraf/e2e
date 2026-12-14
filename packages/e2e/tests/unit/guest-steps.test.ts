@@ -309,11 +309,11 @@ describe('what an attempt offers the contexts a test makes', () => {
         const firstPng = path.join(srcDir, 'fake.png');
         writeFileSync(firstPng, Buffer.from('png-one'));
         const theirs = new StepRecorder('guest-attempt', { mirror: guest.progress });
-        await theirs.run('app', 'app.screenshot', 'first', async () => {
+        await theirs.run('app', 'screen.screenshot', 'first', async () => {
           await guest.screenshot!({ path: firstPng, relativePath: 'screenshots/fake.png', stepId: theirs.currentStepId });
         });
         writeFileSync(firstPng, Buffer.from('png-two'));
-        await theirs.run('app', 'app.screenshot', 'second', async () => {
+        await theirs.run('app', 'screen.screenshot', 'second', async () => {
           await guest.screenshot!({ path: firstPng, relativePath: 'screenshots/fake.png', stepId: theirs.currentStepId });
         });
         expect(await guests.settle('passed')).toEqual([]);

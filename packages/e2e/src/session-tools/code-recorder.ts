@@ -339,8 +339,8 @@ function own(real: object, key: symbol): unknown {
   return typeof value === 'function' ? (value.bind(real) as unknown) : value;
 }
 
-/** Test API calls that give a value back and still act: a locator's screenshot scrolls the app and leaves a file. */
-const ANSWERING_ACTIONS: ReadonlySet<string> = new Set(['screenshot']);
+/** Test API calls that give a value back and still act: a locator's screenshot scrolls the app and leaves a file, `stopRecording` ends a recording, and a page script may change the page. */
+const ANSWERING_ACTIONS: ReadonlySet<string> = new Set(['screenshot', 'stopRecording', 'evaluate']);
 
 /** The first name of a line's text: the object in scope it starts from. */
 function rootOf(text: string): string {

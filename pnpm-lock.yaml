@@ -148,6 +148,9 @@ importers:
       '@sindresorhus/slugify':
         specifier: 4.0.1
         version: 4.0.1
+      '@swc-next/transformer':
+        specifier: 0.10.1
+        version: 0.10.1
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -558,6 +561,9 @@ importers:
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+      devtools-protocol:
+        specifier: 0.0.1768055
+        version: 0.0.1768055
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -3708,6 +3714,92 @@ packages:
       expo:
         optional: true
       react-native-webview:
+        optional: true
+
+  '@swc-next/transformer-binding-darwin-arm64@0.10.1':
+    resolution: {integrity: sha512-3ib9qdvHe79wa5Ruswrmblkkb0PMLX7PGnRSHb/q9fCWeSA/wHTOJBjlCJEAN3cvgONjPdEAc4Zn2F4CI+o7ag==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@swc-next/transformer-binding-darwin-x64@0.10.1':
+    resolution: {integrity: sha512-rRtVCjO6pZYM2+1hRT//3TlFdVIo/vlTd71evCnoNwPJTOzkMZXat53YFBfXQb+wmgr6OAxuGE9YAVIdYh0A3g==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@swc-next/transformer-binding-linux-arm-gnueabihf@0.10.1':
+    resolution: {integrity: sha512-Q/QgXbJiUBpIS6r2HnEGL7bXMYyZWcVin+f4gvd94u18SjtL1UdGfM6rgb6ilk88GrcHHjaL5KnxrXMsQe9Vuw==}
+    cpu: [arm]
+    os: [linux]
+
+  '@swc-next/transformer-binding-linux-arm64-gnu@0.10.1':
+    resolution: {integrity: sha512-OHyJ2N9hsbmxN3N7QxrODK/YVZ04Xw0lP+r9S4DXpnwJnTa/PeWRGDlU7iStcD1ZuXx+T+w/vEUOdHhWeleQug==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/transformer-binding-linux-arm64-musl@0.10.1':
+    resolution: {integrity: sha512-kQbPOU4bNigRm+eR8jH96ucxCBGfJimIImkKXhPU/MNFiwKJSFPwn27O5I5fjqDfqFxGW0KH655bp16YcmXzaQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@swc-next/transformer-binding-linux-ppc64-gnu@0.10.1':
+    resolution: {integrity: sha512-t1l4mO06h9AMH1LPb6k0kh1XXOtaRhIZA+kh8z1Ok5S6ZS7yDtUOlKDeLB0m1REcCi0YFg/1URSLIme8TVTRfQ==}
+    cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/transformer-binding-linux-riscv64-gnu@0.10.1':
+    resolution: {integrity: sha512-BUdTLxSAqpJM4z8eegPvQktDzOHReoV7BkuPGj16CjxWKY36VbJaNp6fbGOVR9TiVA7qlnL1H3q3t4YPqTWFvQ==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/transformer-binding-linux-riscv64-musl@0.10.1':
+    resolution: {integrity: sha512-BI3UwkBMsSmn2ABVt4gaMubuFQQC16lZF4YX9mGatKOkUvQIFFExyGfw2/29yxtOUhLRnuUThvXb1NZKZ8qd/w==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [musl]
+
+  '@swc-next/transformer-binding-linux-s390x-gnu@0.10.1':
+    resolution: {integrity: sha512-N56CJUDie8LXvTo9uKgLC2eILmSGMaviIiW8rxE9uDnvxEUh6lNV0WpzBToHgk0r5zZWMiVIeY2O7zPFyaNyIw==}
+    cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/transformer-binding-linux-x64-gnu@0.10.1':
+    resolution: {integrity: sha512-lv+e9Npqi8Yo3DdbnbUG5eKwEcWlEvZc3J6aESyfHV8lsCYbCiW4uPRnChr3/J7W5jMmTAuGcmrDFSYLPnm4dQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/transformer-binding-linux-x64-musl@0.10.1':
+    resolution: {integrity: sha512-gPI29kSn9J9tgnhuzHwEE5fcJ8+/cXGQosQv7AHMfXM7uisz5yv/ytN/1bnLi3A/xYWZQHx+fg2flsMK/NH19Q==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@swc-next/transformer-binding-win32-arm64-msvc@0.10.1':
+    resolution: {integrity: sha512-SKTntE0ls1mFnfapbKo2snqxYSUyl1JGkUoJyk1wDKM2fsP8BNFAsdq43EJ6ev3ijL/jXLfUv9L+VfUilwzX5A==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@swc-next/transformer-binding-win32-ia32-msvc@0.10.1':
+    resolution: {integrity: sha512-rH18BncZquup7n9zdItQZoU6pqiBIa86ih1cp9QjxOT7rpILybtsgdSn3Ac9tPYy39Xa64xbJ7zRhAOXNaYD4g==}
+    cpu: [ia32]
+    os: [win32]
+
+  '@swc-next/transformer-binding-win32-x64-msvc@0.10.1':
+    resolution: {integrity: sha512-5Ei6cLBpzXHHM4G0vrJd8m/+1AIkH422f9WKHQ+H2PexWT6lv9T10Y/KIcnXglu/oQ4RxIdSBhDO03z17ab94A==}
+    cpu: [x64]
+    os: [win32]
+
+  '@swc-next/transformer@0.10.1':
+    resolution: {integrity: sha512-TBFRTFe5NaQdygK8uf2QIMuFP3QEuETZ17ke9/EncPuYoWrwfCPXes9mwFRhdqhAkyfrQ7TtXOMynS0kUhLYJg==}
+    peerDependencies:
+      '@swc-next/transformer-binding-wasm': 0.10.1
+    peerDependenciesMeta:
+      '@swc-next/transformer-binding-wasm':
         optional: true
 
   '@swc/anyfiles-image-android-arm-eabi@0.3.1':
@@ -9212,6 +9304,65 @@ snapshots:
     optionalDependencies:
       expo: 57.0.34(@babel/core@7.29.7(supports-color@8.1.1))(@expo/dom-webview@57.0.1)(react-dom@19.3.0(react@19.2.3))(react-native-webview@13.16.1(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@7.0.2)
       react-native-webview: 13.16.1(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
+
+  '@swc-next/transformer-binding-darwin-arm64@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-darwin-x64@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-arm-gnueabihf@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-arm64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-arm64-musl@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-ppc64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-riscv64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-riscv64-musl@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-s390x-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-x64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-linux-x64-musl@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-win32-arm64-msvc@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-win32-ia32-msvc@0.10.1':
+    optional: true
+
+  '@swc-next/transformer-binding-win32-x64-msvc@0.10.1':
+    optional: true
+
+  '@swc-next/transformer@0.10.1':
+    optionalDependencies:
+      '@swc-next/transformer-binding-darwin-arm64': 0.10.1
+      '@swc-next/transformer-binding-darwin-x64': 0.10.1
+      '@swc-next/transformer-binding-linux-arm-gnueabihf': 0.10.1
+      '@swc-next/transformer-binding-linux-arm64-gnu': 0.10.1
+      '@swc-next/transformer-binding-linux-arm64-musl': 0.10.1
+      '@swc-next/transformer-binding-linux-ppc64-gnu': 0.10.1
+      '@swc-next/transformer-binding-linux-riscv64-gnu': 0.10.1
+      '@swc-next/transformer-binding-linux-riscv64-musl': 0.10.1
+      '@swc-next/transformer-binding-linux-s390x-gnu': 0.10.1
+      '@swc-next/transformer-binding-linux-x64-gnu': 0.10.1
+      '@swc-next/transformer-binding-linux-x64-musl': 0.10.1
+      '@swc-next/transformer-binding-win32-arm64-msvc': 0.10.1
+      '@swc-next/transformer-binding-win32-ia32-msvc': 0.10.1
+      '@swc-next/transformer-binding-win32-x64-msvc': 0.10.1
 
   '@swc/anyfiles-image-android-arm-eabi@0.3.1':
     optional: true

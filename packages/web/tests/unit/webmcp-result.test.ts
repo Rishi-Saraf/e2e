@@ -49,11 +49,15 @@ function webmcpOver(modelContext: object): WebMcp {
   vi.stubGlobal('document', { modelContext });
   vi.stubGlobal('navigator', {});
   vi.stubGlobal('isSecureContext', true);
-  const page = { evaluate: (ask: (call: unknown) => unknown, call: unknown) => ask(call) };
+  const page = {
+    evaluate: (ask: (call: unknown) => unknown, call: unknown) => ask(call),
+    // The page never navigates, so the watch for a replaced document sees nothing.
+    on: () => page,
+    off: () => page,
+  };
   const surface = {
     requirePage: () => page,
     guard: (operation: unknown, _label: string, run: (operation: unknown) => unknown) => run(operation),
-    throughNavigation: (_page: unknown, _operation: unknown, run: () => unknown) => run(),
   } as unknown as PlaywrightSurface;
   return createWebMcp(surface, testStep([], { action: 1_000 }));
 }

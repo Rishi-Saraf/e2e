@@ -29,14 +29,18 @@ function target(app?: TargetApp) {
 }
 
 /** A session whose handle restarts, or not, and answers `verbs`. */
-function session(restarts: boolean, verbs: readonly GrammarVerb[]): Pick<TargetSession, 'app' | 'verbs'> {
-  const app: Partial<TargetSession['app']> = restarts ? { restart: () => Promise.resolve() } : {};
+function session(canOpen: boolean, verbs: readonly GrammarVerb[]): Pick<TargetSession, 'app' | 'verbs'> {
+  const app: Partial<TargetSession['app']> = { hasOpen: canOpen };
   return { app: app as TargetSession['app'], verbs: new Set(verbs) };
 }
 
 const browser = session(true, ['navigate']);
 
 describe('launchesPinnedApp', () => {
+  it('uses openApp for a configured URL when the handle cannot navigate', () => {
+    expect(launchesPinnedApp(target({ url: 'https://app.example.com' }), session(true, []))).toBe(true);
+  });
+
   it('leaves a browser with no URL alone: it restarts, but has nothing to open', () => {
     expect(launchesPinnedApp(target(), browser)).toBe(false);
   });
@@ -46,11 +50,11 @@ describe('launchesPinnedApp', () => {
     expect(launchesPinnedApp(target({ appPath: 'build/App.app' }), browser)).toBe(true);
   });
 
-  it('launches the app of a handle that cannot navigate, which its restart relaunches itself', () => {
+  it('launches the app of a handle that cannot navigate, which its openApp launches itself', () => {
     expect(launchesPinnedApp(target(), session(true, []))).toBe(true);
   });
 
-  it('opens the URL of a target that has one, and launches nothing on a handle with no restart', () => {
+  it('opens the URL of a target that has one, and launches nothing on a handle with no openApp', () => {
     expect(launchesPinnedApp(target({ url: 'https://app.example.com' }), browser)).toBe(false);
     expect(launchesPinnedApp(target({ bundleId: 'com.example.app' }), session(false, ['navigate']))).toBe(false);
   });

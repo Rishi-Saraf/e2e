@@ -19,7 +19,7 @@ export type ClientFactory = (session: string, connection?: DeviceConnection) => 
 
 export type MobilePlatform = 'ios' | 'android';
 
-/** Every permission agent-device can grant, deny, or reset on an app: what a target's `app.permissions` and `context.openApp` may name. */
+/** Every permission agent-device can grant, deny, or reset on an app: what a target's `app.permissions` and `app.open` may name. */
 export const DEVICE_PERMISSIONS = [
   'camera',
   'microphone',
@@ -78,7 +78,7 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * instead: one per worker slot at `prepare`, each driven through the daemon
    * and client configuration the lease names. A replacement worker resumes a
    * healthy agent-device session on the same lease. Forced worker shutdown
-   * can close the session. `context.closeApp()` ends the agent-device session,
+   * can close the session. `app.close()` ends the agent-device session,
    * allowing another session to take the device. If agent-device has not
    * confirmed a recording stop, the engine resets the recording before the
    * next attempt. This reset also ends the session. The provider lease stays

@@ -1,15 +1,15 @@
 /**
- * The browser members on `context`: what a test asks of the browser rather than of a
- * control on the page. Each call is a `browser.<method>` step bounded by the
- * action timeout, or by the test's for a navigation.
+ * The browser members on `context`: what a test asks of the browser rather
+ * than of a control on the page. Each call is a `context.<method>` step
+ * bounded by the action timeout, or by the test's for a wait.
  */
 
 import {
-  ConfigurationError,
+  timeoutOption,
   describePattern,
   EngineError,
-  expectable,
-  isSecret,
+  assertScreenLocator,
+  type ScreenScope,
   matchesText,
   pollCondition,
   raceAbort,
@@ -21,22 +21,17 @@ import {
   withTimeout,
   type EngineCall,
   type EngineStepFactory,
-  type Expectable,
   type Locator,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
-import type { Budget } from './budget.ts';
 import { cookieMatchesUrl, cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
 import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
-import type { BidiBrowser, BidiBrowserExpectation, BidiBrowserMembers, BidiBrowserTab, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
-import { hasKey } from './input.ts';
-import { unsupported } from './errors.ts';
+import type { BidiExpectation, BidiContextMembers, BidiScreenMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
 import { isSize } from './options.ts';
-import { pageMembers, timeoutOption } from './page-members.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
-import { urlPattern, describeExpectedUrl } from './url-glob.ts';
+import { urlPattern, describeExpectedUrl } from '@e2e-dev/dom';
 
 /** One read of a matcher poll: whether the condition holds (undefined: nothing to read yet), and what was seen. */
 interface Sample {
@@ -52,65 +47,67 @@ interface PollCall {
 
 type Options = { timeout?: number } | undefined;
 
-/** Builds the browser members on `context` for one handle. */
-/** What a bidi handle adds over a context: its flat members, its metadata, and the deprecated `browser` fixture. */
-export interface BidiBrowserParts {
-  readonly members: BidiBrowserMembers;
+/** What a bidi handle adds over a context: its flat members and its metadata. */
+export interface BidiContextParts {
+  readonly members: BidiContextMembers;
   readonly metadata: BidiMetadata;
-  readonly browser: BidiBrowser;
 }
 
-/** Builds what a bidi handle adds over a context: the members `context` and the deprecated `browser` share. */
-export function createBrowser(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiBrowserParts {
-  /** One object per tab, so the same tab is the same object for the context. */
-  const handles = new WeakMap<Tab, BidiBrowserTab>();
-  /** The tab a call that names no screen goes to, which a browser member never names. */
-  const shown = (call: EngineCall): Tab => surface.tabFor(call);
-  const handle = (tab: Tab): BidiBrowserTab => {
-    const known = handles.get(tab);
-    if (known !== undefined) return known;
-    const made: BidiBrowserTab = {
-      url: step({ name: 'tab.url' }, (call) => surface.currentUrl(tab, call)),
-      title: step({ name: 'tab.title' }, (call) => surface.titleOf(tab, call)),
-      isActive: () => !tab.closed && surface.openTabs().includes(tab) && surface.shownTab() === tab,
-      isClosed: () => tab.closed,
-      activate: step({ name: 'tab.activate' }, (call) => surface.showTab(tab, call)),
-      close: step({ name: 'tab.close' }, (call) => surface.closeOne(tab, call)),
-    };
-    handles.set(tab, made);
-    return made;
-  };
+/** A read within what is left of a poll's deadline. */
+function within(call: EngineCall, remaining: number): EngineCall {
+  return { ...call, timeoutMs: Math.max(1, remaining) };
+}
 
+
+/** Polls `read` until it matches, or fails with the last read a little before the call's own timeout. */
+async function pollBrowser(call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> {
+  const deadline = waitDeadline(call.timeoutMs);
+  let last: Sample | undefined;
+  await pollCondition({
+    deadline,
+    signal: call.signal,
+    negated: what.negated,
+    evaluate: async () => {
+      try {
+        last = await read(deadline.remaining());
+      } catch (cause) {
+        // A read under a navigation finds no document: the next one reads the page that replaced it.
+        if (!(cause instanceof EngineError && cause.retryable)) throw cause;
+        last = { matches: undefined, observed: last?.observed ?? 'nothing: the page was loading' };
+      }
+      return last.matches;
+    },
+    onTimeout: (cause) =>
+      new TestError('ASSERTION_FAILED', `${what.name} failed\nexpected: ${what.negated ? 'not ' : ''}${label}\nobserved: ${last?.observed ?? 'nothing'}`, cause === undefined ? undefined : { cause }),
+  });
+}
+
+/** `screen.waitForURL`: waits for the URL of the tab the call names to match, a string as a URL glob resolved against the base URL. */
+export function waitForUrlStep(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiScreenMembers['waitForURL'] {
+  return step<[url: string | RegExp, options?: Options], void>(
+    { name: 'screen.waitForURL', label: (url) => String(url), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
+    async (call, url, options) => {
+      rejectUnknownOptions('screen.waitForURL', options, ['timeout']);
+      const { matches, label } = urlPattern(toTextPattern(url), () => resolveUrl(''));
+      await pollBrowser(call, { name: 'screen.waitForURL', negated: false }, `URL ${label}`, async (remaining) => {
+        const current = await surface.currentUrl(surface.tabFor(call), within(call, remaining));
+        return { matches: matches(current), observed: `URL ${current}` };
+      });
+    },
+  );
+}
+
+/**
+ * `toHaveURL`, `toHaveTitle`, and `toHaveClass` over the tab each call
+ * names through `expect(screen)`.
+ */
+export function browserExpectation(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string, screen: ScreenScope): (negated: boolean) => BidiExpectation {
+  /** The tab the call names: the screen's, or the one shown for a call that names none. */
+  const shown = (call: EngineCall): Tab => surface.tabFor(call);
   /** Relative URLs and URL matching need the configured base; resolving the empty reference yields it, or raises `APP_URL_REQUIRED`. */
   const baseHref = (): string => resolveUrl('');
 
-  /** A read within what is left of a poll's deadline. */
-  const within = (call: EngineCall, remaining: number): EngineCall => ({ ...call, timeoutMs: Math.max(1, remaining) });
-
-  /** Polls `read` until it matches, or fails with the last read a little before the call's own timeout. */
-  const poll = async (call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> => {
-    const deadline = waitDeadline(call.timeoutMs);
-    let last: Sample | undefined;
-    await pollCondition({
-      deadline,
-      signal: call.signal,
-      negated: what.negated,
-      evaluate: async () => {
-        try {
-          last = await read(deadline.remaining());
-        } catch (cause) {
-          // A read under a navigation finds no document: the next one reads the page that replaced it.
-          if (!(cause instanceof EngineError && cause.retryable)) throw cause;
-          last = { matches: undefined, observed: last?.observed ?? 'nothing: the page was loading' };
-        }
-        return last.matches;
-      },
-      onTimeout: (cause) =>
-        new TestError('ASSERTION_FAILED', `${what.name} failed\nexpected: ${what.negated ? 'not ' : ''}${label}\nobserved: ${last?.observed ?? 'nothing'}`, cause === undefined ? undefined : { cause }),
-    });
-  };
-
-  const expectation = (negated: boolean): BidiBrowserExpectation => {
+  const expectation = (negated: boolean): BidiExpectation => {
     const prefix = `expect.${negated ? 'not.' : ''}`;
     const what = (api: string): PollCall => ({ name: `${prefix}${api}`, negated });
     const validate = (api: string, options: object | undefined, keys: readonly string[] = ['timeout']): void => rejectUnknownOptions(`${prefix}${api}`, options, keys);
@@ -125,7 +122,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
           const ignoreCase = options?.ignoreCase;
           if (ignoreCase !== undefined && typeof ignoreCase !== 'boolean') throw new TestError('INVALID_ARGUMENT', `${prefix}toHaveURL option ignoreCase must be a boolean`);
           const target = baseHref();
-          await poll(call, what('toHaveURL'), `URL ${describeExpectedUrl(expected, target)}${ignoreCase === true ? ' (ignoring case)' : ''}`, async (remaining) => {
+          await pollBrowser(call, what('toHaveURL'), `URL ${describeExpectedUrl(expected, target)}${ignoreCase === true ? ' (ignoring case)' : ''}`, async (remaining) => {
             const url = await surface.currentUrl(shown(call), within(call, remaining));
             return { matches: urlMatches(url, expected, target, ignoreCase), observed: `URL ${url}` };
           });
@@ -136,7 +133,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
         async (call, expected, options) => {
           validate('toHaveTitle', options);
           const pattern = toTextPattern(expected, { exact: true });
-          await poll(call, what('toHaveTitle'), `title ${describePattern(pattern)}`, async (remaining) => {
+          await pollBrowser(call, what('toHaveTitle'), `title ${describePattern(pattern)}`, async (remaining) => {
             const title = await surface.titleOf(shown(call), within(call, remaining));
             return { matches: matchesText(title, pattern), observed: `title ${JSON.stringify(title)}` };
           });
@@ -146,8 +143,9 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
         { name: `${prefix}toHaveClass`, kind: 'assertion', label: (_target, expected) => String(expected), timeout: (_target, _expected, options) => timeoutOption(options) ?? 'assertion' },
         async (call, target, expected, options) => {
           validate('toHaveClass', options);
+          assertScreenLocator(screen, target, 'expect(screen).toHaveClass');
           const pattern = toTextPattern(expected, { exact: true });
-          await poll(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (remaining) => {
+          await pollBrowser(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (remaining) => {
             let value: string | null | undefined;
             try {
               // A locator read takes the action timeout; the poll's deadline and verifier abort signal are the tighter bounds.
@@ -166,29 +164,11 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
     };
   };
 
-  const plainText = (value: unknown, method: string): string => {
-    if (isSecret(value)) throw new ConfigurationError('POLICY_DENIED', `context.keyboard.${method} cannot take a secret: fill it into a field with locator.fill`);
-    if (typeof value !== 'string') throw new TestError('INVALID_ARGUMENT', `context.keyboard.${method} takes a string`);
-    return value;
-  };
-  const keyName = (value: unknown, method: string): string => {
-    const name = plainText(value, method);
-    if (!hasKey(name)) throw unsupported(`the keyboard has no key ${JSON.stringify(name)}: name a key such as "Shift" or "Enter", or a character of a US keyboard`);
-    return name;
-  };
-  const numbers = (call: string, ...values: readonly unknown[]): void => {
-    if (values.some((value) => typeof value !== 'number' || !Number.isFinite(value))) throw new TestError('INVALID_ARGUMENT', `context.mouse.${call} takes two numbers`);
-  };
-  /** One keyboard or mouse step: input to the shown tab, in turn with the gestures before it. */
-  const input = <Args extends unknown[]>(name: string, label: ((...args: Args) => string) | undefined, send: (tab: Tab, budget: Budget, ...args: Args) => Promise<void>) =>
-    step<Args, void>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, (call, ...args) => surface.input(name, (tab, budget) => send(tab, budget, ...args), call));
-  /** A navigation step of the shown tab: the test's budget unless its options name one. */
-  const navigation = (name: 'reload' | 'back' | 'forward', run: (tab: Tab, call: EngineCall) => Promise<void>) =>
-    step<[options?: Options], void>({ name: `context.${name}`, timeout: (options) => timeoutOption(options) ?? 'test' }, async (call, options) => {
-      rejectUnknownOptions(`context.${name}`, options, ['timeout']);
-      await run(shown(call), call);
-    });
+  return expectation;
+}
 
+/** Builds what a bidi handle adds over a context. */
+export function contextMembers(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiContextParts {
   const resize = step<[size: ViewportSize], void>(
     { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: 1 }) },
     async (call, size) => {
@@ -197,23 +177,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
     },
   );
 
-  const members: Omit<BidiBrowser, 'name' | 'version' | keyof Expectable<BidiBrowserExpectation>> = {
-    ...pageMembers(surface, step, resolveUrl, 'context'),
-    reload: navigation('reload', (tab, call) => surface.reload(tab, call)),
-    back: navigation('back', (tab, call) => surface.traverse(tab, -1, call)),
-    forward: navigation('forward', (tab, call) => surface.traverse(tab, 1, call)),
-    title: step({ name: 'context.title' }, (call) => surface.titleOf(shown(call), call)),
-    waitForURL: step<[url: string | RegExp, options?: Options], void>(
-      { name: 'context.waitForURL', label: (url) => String(url), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
-      async (call, url, options) => {
-        rejectUnknownOptions('context.waitForURL', options, ['timeout']);
-        const { matches, label } = urlPattern(toTextPattern(url), baseHref);
-        await poll(call, { name: 'context.waitForURL', negated: false }, `URL ${label}`, async (remaining) => {
-          const current = await surface.currentUrl(shown(call), within(call, remaining));
-          return { matches: matches(current), observed: `URL ${current}` };
-        });
-      },
-    ),
+  const members = {
     cookies: step({ name: 'context.cookies', label: cookieUrlsLabel }, async (call, urls?: string | readonly string[]) => {
       const targets = resolveCookieUrls(urls, resolveUrl);
       const all = await surface.cookies(call);
@@ -233,7 +197,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
     }),
     setCookies: step({ name: 'context.setCookies' }, async (call, cookies: readonly Cookie[]) => {
       validateCookies(cookies);
-      const scheme = new URL(baseHref()).protocol === 'https:' ? 'https' : 'http';
+      const scheme = new URL(resolveUrl('')).protocol === 'https:' ? 'https' : 'http';
       // The harness's URL rule decides which cookie targets are admitted; a domain cookie is checked as the origin it would be sent to.
       const stored = cookies.map((cookie): BrowserCookie => {
         const target = resolveCookieUrl(cookie.url === undefined ? `${scheme}://${cookie.domain.replace(/^\./, '')}` : cookie.url, resolveUrl);
@@ -263,7 +227,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
       const all = await surface.cookies(call);
       await surface.clearCookies(all.filter((cookie) => cookieFilterMatches(options, cookie)), call);
     }),
-    setViewport: (size) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
+    setViewport: (size: ViewportSize) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
     // A step, so the registration is recorded as `context.onDialog`.
     onDialog: step({ name: 'context.onDialog' }, async (_call, handler: DialogHandler) => {
       if (handler !== 'accept' && handler !== 'dismiss' && typeof handler !== 'function') {
@@ -275,66 +239,16 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
         return Promise.resolve();
       };
     }),
-    tabs: () => surface.openTabs().map(handle),
-    waitForPopup: step(
-      { name: 'browser.waitForPopup', timeout: (_trigger, options) => timeoutOption(options) },
-      async (call, trigger: () => Promise<void>, options?: Options) => {
-        rejectUnknownOptions('browser.waitForPopup', options, ['timeout']);
-        if (typeof trigger !== 'function') throw new TestError('INVALID_ARGUMENT', 'browser.waitForPopup() takes the function that opens the tab');
-        return handle(await surface.waitForPopup(trigger, { ...call, timeoutMs: waitDeadline(call.timeoutMs).remaining() }));
-      },
-    ),
-    newTab: step({ name: 'browser.newTab' }, async (call) => handle(await surface.openTab(call))),
-    keyboard: {
-      press: step({ name: 'context.keyboard.press', label: (key) => String(key) }, (call, key: string) => surface.pressKey(plainText(key, 'press'), call)),
-      down: input('keyboard.down', (key: string) => String(key), (tab, budget, key) => {
-        const name = keyName(key, 'down');
-        return budget.send(() => tab.keyboard.down(name));
-      }),
-      up: input('keyboard.up', (key: string) => String(key), (tab, budget, key) => {
-        const name = keyName(key, 'up');
-        return budget.send(() => tab.keyboard.up(name));
-      }),
-      type: input('keyboard.type', (text: string) => `${typeof text === 'string' ? [...text].length : 0} chars`, (tab, budget, text) => {
-        const typed = plainText(text, 'type');
-        return budget.send(() => tab.keyboard.type(typed));
-      }),
-    },
-    mouse: {
-      move: input('mouse.move', undefined, (tab, budget, x: number, y: number) => {
-        numbers('move(x, y)', x, y);
-        return budget.send(() => tab.mouse.move(x, y));
-      }),
-      wheel: input('mouse.wheel', undefined, (tab, budget, deltaX: number, deltaY: number) => {
-        numbers('wheel(deltaX, deltaY)', deltaX, deltaY);
-        return budget.send(() => tab.mouse.wheel(deltaX, deltaY));
-      }),
-      down: input('mouse.down', undefined, (tab, budget) => budget.send(() => tab.mouse.down())),
-      up: input('mouse.up', undefined, (tab, budget) => budget.send(() => tab.mouse.up())),
-    },
   };
   const metadata: BidiMetadata = {
     get browser() {
-      return surface.identity().name as BidiBrowser['name'];
+      return surface.identity().name as BidiMetadata['browser'];
     },
     get version() {
       return surface.identity().version;
     },
   };
-  const browser = expectable(
-    {
-      get name() {
-        return metadata.browser;
-      },
-      get version() {
-        return metadata.version;
-      },
-      ...members,
-    },
-    () => expectation(false),
-  );
-  const { tabs: _tabs, newTab: _newTab, waitForPopup: _waitForPopup, ...contextMembers } = members;
-  return { members: expectable(contextMembers, () => expectation(false)), metadata, browser };
+  return { members, metadata };
 }
 
 /**

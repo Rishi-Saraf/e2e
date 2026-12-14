@@ -35,12 +35,12 @@ tambahan dari engine tersebut.
 | Anggota | Mengembalikan |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
-| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>`, di bidi `Promise<BidiScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `screens`, `waitForScreen`, dan `newScreen` hanya ada di tempat
 [engine memilikinya](#what-each-engine-has).
@@ -175,7 +175,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   sendiri.
 - Nama yang dipakai lagi setelah context-nya ditutup menjaga file-nya tetap
   terpisah, di bawah `<name>~2`, lalu `<name>~3`.
-- Context ini ditutup bersama tes, atau lebih awal dengan [`close`](#close).
+- Context ini ditutup bersama tes, atau lebih awal dengan [`close`](#dispose).
 
 | Melempar | Ketika |
 | --- | --- |
@@ -213,7 +213,7 @@ anggota berikut juga, masing-masing pada engine
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |

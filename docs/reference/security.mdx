@@ -103,12 +103,12 @@ These calls fail with `POLICY_DENIED`.
 
 | Entry point | Accepts | Refuses |
 | --- | --- | --- |
-| `app.open`, `context.goto`, the agent's `navigate` verb on a browser target | `http:`, `https:`, and the exact `about:blank`; for the agent, with no credentials in the URL. The engine enforces it | Every other scheme |
+| `screen.navigate`, the agent's `navigate` verb on a browser target | `http:`, `https:`, and the exact `about:blank`; for the agent, with no credentials in the URL. The engine enforces it | Every other scheme |
 | The [`request`](/reference/request) fixture | `http:` and `https:`, with no credentials in the URL | Every other scheme, `about:blank` included |
-| `app.open(path)` and the agent's `navigate` verb on a device target with `app.linkBase` | The joined link, or an absolute link on `http:`, `https:`, or the link base's own scheme; for the agent, with no credentials in it | Every other scheme (`tel:`, `sms:`, another app's scheme) |
-| `app.open(path)` and the agent's `navigate` verb on a device target without `app.linkBase` | `http:` and `https:`; for the agent, with no credentials in the URL | Every other scheme and a relative path; use `context.openLink` for a deep link |
-| `context.openLink` | Any absolute URL: an app's custom scheme, or `http:` and `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:` |
-| `context.openApp`, the `open_app` tool | An app id | A link |
+| The agent's `navigate` verb on a device target with `app.linkBase` | The joined link, or an absolute link on `http:`, `https:`, or the link base's own scheme, with no credentials in it | Every other scheme (`tel:`, `sms:`, another app's scheme) |
+| The agent's `navigate` verb on a device target without `app.linkBase` | `http:` and `https:`, with no credentials in the URL | Every other scheme and a relative path |
+| `screen.navigate` on a device target | A path joined to `app.linkBase`, or any absolute URL: an app's custom scheme, or `http:` and `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, `content:` |
+| `device.openApp`, the `open_app` tool | An app id | A link |
 | The browser `e2e login` opens | `http:` and `https:` | Every other scheme; the link is printed instead, for you to open yourself |
 
 - The runner doesn't re-check redirects or attach to popup pages. Register
@@ -116,7 +116,7 @@ These calls fail with `POLICY_DENIED`.
 - On a file target, a link or a script in the page can still take the
   browser to any file it can read. No model observation, trace screen, or
   failure screen text is taken there. Your test's own reads
-  (`textContent()`, `screen.tree()`, `app.screenshot()`) still work, as test
+  (`textContent()`, `screen.tree()`, `screen.screenshot()`) still work, as test
   code is trusted.
 - No screenshot of a file app is sent to a model or kept on its own.
   `agent.assert` and a failure keep none, and `vision: 'only'` is
@@ -179,7 +179,8 @@ that declares it.
 ```ts title="tests/stripe.e2e.ts"
 import { secrets, test } from 'e2e';
 
-test('connect Stripe', async ({ screen, agent }) => {
+test('connect Stripe', async ({ app, screen, agent }) => {
+  await app.open();
   await screen.getByLabel('Secret key').fill(secrets.get('stripe-key'));
   await agent.act('Connect Stripe with the given key', {
     params: { apiKey: secrets.get('stripe-key') },
@@ -260,8 +261,8 @@ The runner replaces every registered secret value with `<secret:name>` in:
   config and test files, test filters, and reporters.
 
 It also redacts a value passed as a plain string instead of a
-`secrets.get()` handle: test and `describe` titles, step labels (an
-`app.open` URL, a locator's text), a `fill`, an `agent.act` or `agent.assert`
+`secrets.get()` handle: test and `describe` titles, step labels (a
+`screen.navigate` URL, a locator's text), a `fill`, an `agent.act` or `agent.assert`
 instruction, the strings in `agent.act` params, `agentContext`, the built-in
 agent's `system`, and an `e2e explore` goal.
 
@@ -535,8 +536,8 @@ a test drive a copy of a macOS app that you started. Before `@e2e-dev/desktop`
 | --- | --- |
 | Who may attach | A worker on macOS whose target sets `attach: true`, in an `e2e mcp` session or a test run. On Windows the worker fails to start with `INVALID_CONFIG`. A test that attaches reads and changes the copy's data, so keep it out of CI. |
 | Which copy | Only one you started. A copy that another e2e run or session launched carries that run's launch token, and the engine never attaches to it, since that run quits it at its end. |
-| Quitting | The engine never quits an attached copy. Closing the session lets it go, `context.closeApp()` refuses with `UNSUPPORTED_CAPABILITY`, and no launch record names it, so no later run's cleanup ends it. |
+| Quitting | The engine never quits an attached copy. Closing the session lets it go, `app.close()` refuses with `UNSUPPORTED_CAPABILITY`, and no launch record names it, so no later run's cleanup ends it. |
 | Environment | The copy keeps the environment you started it with. Nothing of the run's environment reaches it, so the [environment rule](/reference/desktop#environment) has nothing to cut. |
-| Launch arguments | A running copy cannot be given the target's `launchArguments`, so `app.open()` fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
+| Launch arguments | A running copy cannot be given the target's `launchArguments`, so launching it fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
 | Model input | The same as for a launched app: the redacted tree, and screenshots with secure fields masked or withheld. What the copy shows outside a secure field, such as your messages and documents, reaches your model provider. |
 | Secret fills | Authorized as in any session. See [secret fills](#secret-fills). |

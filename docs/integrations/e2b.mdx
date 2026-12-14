@@ -20,7 +20,7 @@ provider fails with `INVALID_CONFIG`.
 
 Each worker gets its own Android sandbox, ready with your `.apk` in about
 15 to 45 seconds. The provider installs the `.apk` through agent-device,
-like `context.installApp()`, and deletes the sandbox when the run ends.
+like `app.install()`, and deletes the sandbox when the run ends.
 
 <Tip>
 No Android SDK, emulator, or `adb` is required on the machine running e2e.
@@ -61,7 +61,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-`bundleId` is optional: without it, `app.open()` opens the package that
+`bundleId` is optional: without it, the test launches the package that
 agent-device reports for the `.apk`.
 
 ## Run web targets in browsers

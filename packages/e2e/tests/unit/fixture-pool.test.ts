@@ -234,7 +234,7 @@ describe('planning', () => {
     const chain = [logged([], 'a', 'A', { uses: ['b'] }), logged([], 'b', 'B', { uses: ['c'] }), logged([], 'c', 'C', { uses: ['a'] }), logged([], 'd', 'D', { uses: ['d'] })];
     expect(() => planAttempt(toyTarget(), testNaming(chain, ['b']), [])).toThrow(planError('fixtures depend on each other in a cycle: "b" -> "c" -> "a" -> "b"'));
     // A fixture that names itself extends the one before it, and here there is none.
-    expect(() => planAttempt(toyTarget(), testNaming(chain, ['d']), [])).toThrow(planError('fixture "d" names "d": target "toy" has no "d" fixture; available: a, agent, app, b, browser, c, context, desktop, device, electron, platform, request, screen, services, session; did you mean "a"?'));
+    expect(() => planAttempt(toyTarget(), testNaming(chain, ['d']), [])).toThrow(planError('fixture "d" names "d": target "toy" has no "d" fixture; available: a, agent, app, b, browser, c, context, device, platform, request, screen, services, session; did you mean "a"?'));
     // Found where the fixtures are declared too, before any target is known.
     expect(() => checkDeclaredFixtures(chain, chain)).toThrow(planError('cycle: "a" -> "b" -> "c" -> "a"'));
     // A cycle nothing names is not this test's.
@@ -243,14 +243,14 @@ describe('planning', () => {
 
   it("hands the test's own context the overrides it holds, and sets them up for code that names only context", async () => {
     const log: string[] = [];
-    const chain = [logged(log, 'app', 'the app override', { uses: ['app'] }), logged(log, 'screen', 'the screen override', { uses: ['screen'] })];
-    const builtIns = { context: { name: 'default', app: 'built-in app', screen: 'built-in screen', agent: 'built-in agent' }, platform: 'toy' };
+    const chain = [logged(log, 'agent', 'the agent override', { uses: ['agent'] }), logged(log, 'screen', 'the screen override', { uses: ['screen'] })];
+    const builtIns = { context: { name: 'default', screen: 'built-in screen', agent: 'built-in agent' }, platform: 'toy' };
     const hook = hookNaming('beforeEach', chain, ['context', 'screen']);
     const bound = attempt(chain, ['context'], { builtIns, hooks: [hook] });
     await bound.setUp();
-    expect(log).toEqual(['setup:app', 'setup:screen']);
+    expect(log).toEqual(['setup:agent', 'setup:screen']);
     const { context } = await bound.body();
-    expect(context).toEqual({ name: 'default', app: 'the app override', screen: 'the screen override', agent: 'built-in agent' });
+    expect(context).toEqual({ name: 'default', screen: 'the screen override', agent: 'the agent override' });
     // Every function handed the same overrides gets the same context.
     expect((await call(bound, hook))['context']).toBe(context);
     // With no override, the context is the built-in one.
@@ -263,12 +263,12 @@ describe('planning', () => {
     const boom = fixture('boom', async () => {
       throw new Error('boom');
     });
-    const chain = [boom, logged([], 'app', 'the app override', { uses: ['app'] })];
-    const builtIns = { context: { name: 'default', app: 'built-in app' }, platform: 'toy' };
+    const chain = [boom, logged([], 'screen', 'the screen override', { uses: ['screen'] })];
+    const builtIns = { context: { name: 'default', screen: 'built-in screen' }, platform: 'toy' };
     const after = hookNaming('afterEach', chain, ['context']);
     const bound = attempt(chain, ['boom', 'context'], { builtIns, hooks: [after] });
     await expect(bound.setUp()).rejects.toThrow('boom');
-    // The hook names no fixture that failed, so it runs, as it did before context held overrides; the override never ran, so its context holds the built-in app.
+    // The hook names no fixture that failed, so it runs, as it did before context held overrides; the override never ran, so its context holds the built-in screen.
     expect(bound.ready(after)).toBe(true);
     expect((await call(bound, after))['context']).toBe(builtIns.context);
   });
@@ -303,22 +303,21 @@ describe('planning', () => {
   it('hands an override that names context a context holding only the overrides it names itself', async () => {
     const seen: unknown[] = [];
     const screenOverride = logged([], 'screen', 'the screen override', { uses: ['screen'] });
-    const appOverride = fixture(
-      'app',
+    const agentOverride = fixture(
+      'agent',
       async ({ context }, use) => {
         seen.push(context);
-        await use('the app override');
+        await use('the agent override');
       },
-      { uses: ['app', 'screen', 'context'] },
+      { uses: ['agent', 'screen', 'context'] },
     );
-    const agentOverride = logged([], 'agent', 'the agent override', { uses: ['agent'] });
-    const chain = [screenOverride, appOverride, agentOverride];
-    const builtIns = { context: { name: 'default', app: 'built-in app', screen: 'built-in screen', agent: 'built-in agent' }, platform: 'toy' };
+    const chain = [screenOverride, agentOverride];
+    const builtIns = { context: { name: 'default', screen: 'built-in screen', agent: 'built-in agent' }, platform: 'toy' };
     const bound = attempt(chain, ['context'], { builtIns });
     await bound.setUp();
-    // It names screen, so its context.screen is the override it got; it names no agent override, so its context.agent is the built-in.
-    expect(seen).toEqual([{ name: 'default', app: 'built-in app', screen: 'the screen override', agent: 'built-in agent' }]);
-    expect((await bound.body())['context']).toEqual({ name: 'default', app: 'the app override', screen: 'the screen override', agent: 'the agent override' });
+    // It names screen, so its context.screen is the override it got; its own context.agent is the built-in it extends.
+    expect(seen).toEqual([{ name: 'default', screen: 'the screen override', agent: 'built-in agent' }]);
+    expect((await bound.body())['context']).toEqual({ name: 'default', screen: 'the screen override', agent: 'the agent override' });
   });
 
   it('hands a fixture that names context no override that needs it, so wrapping an engine member closes no cycle', async () => {
@@ -331,34 +330,34 @@ describe('planning', () => {
       },
       { uses: ['context'] },
     );
-    const appOverride = logged([], 'app', 'the app override', { uses: ['app', 'gadget'] });
-    const chain = [gadget, appOverride];
+    const screenOverride = logged([], 'screen', 'the screen override', { uses: ['screen', 'gadget'] });
+    const chain = [gadget, screenOverride];
     expect(plannedNames(planAttempt(toyTarget(), testNaming(chain, ['gadget']), []))).toEqual(['gadget']);
-    expect(plannedNames(planAttempt(toyTarget(), testNaming(chain, ['context']), []))).toEqual(['gadget', 'app']);
-    const builtIns = { context: { name: 'default', app: 'built-in app' }, platform: 'toy' };
+    expect(plannedNames(planAttempt(toyTarget(), testNaming(chain, ['context']), []))).toEqual(['gadget', 'screen']);
+    const builtIns = { context: { name: 'default', screen: 'built-in screen' }, platform: 'toy' };
     const bound = attempt(chain, ['gadget', 'context'], { builtIns });
     await bound.setUp();
-    // The app override needs the gadget, so the gadget's context holds the built-in app; the test's own holds the override.
+    // The screen override needs the gadget, so the gadget's context holds the built-in screen; the test's own holds the override.
     expect(seen).toEqual([builtIns.context]);
-    expect(((await bound.body())['context'] as { app: unknown }).app).toBe('the app override');
+    expect(((await bound.body())['context'] as { screen: unknown }).screen).toBe('the screen override');
     // A cycle the fixtures name themselves is still one.
-    const named = [logged([], 'a', 'A', { uses: ['context', 'app'] }), logged([], 'app', 'APP', { uses: ['app', 'a'] })];
+    const named = [logged([], 'a', 'A', { uses: ['context', 'screen'] }), logged([], 'screen', 'SCREEN', { uses: ['screen', 'a'] })];
     expect(() => planAttempt(toyTarget(), testNaming(named, ['a']), [])).toThrow(
-      planError('fixtures depend on each other in a cycle: "a" -> "app" -> "a". A fixture cannot name one that needs it'),
+      planError('fixtures depend on each other in a cycle: "a" -> "screen" -> "a". A fixture cannot name one that needs it'),
     );
     // An override that names context gets the context of the fixture it extends: no cycle.
-    const extending = [logged([], 'app', 'APP', { uses: ['app', 'context'] })];
-    expect(plannedNames(planAttempt(toyTarget(), testNaming(extending, ['context']), []))).toEqual(['app']);
-    // Nor does it get the other overrides, so an agent override that names app closes no cycle through it.
-    const paired = [logged([], 'app', 'APP', { uses: ['app', 'context'] }), logged([], 'agent', 'AGENT', { uses: ['agent', 'app'] })];
-    expect(plannedNames(planAttempt(toyTarget(), testNaming(paired, ['app']), []))).toEqual(['app']);
-    expect(plannedNames(planAttempt(toyTarget(), testNaming(paired, ['context']), [])).toSorted()).toEqual(['agent', 'app']);
+    const extending = [logged([], 'screen', 'SCREEN', { uses: ['screen', 'context'] })];
+    expect(plannedNames(planAttempt(toyTarget(), testNaming(extending, ['context']), []))).toEqual(['screen']);
+    // Nor does it get the other overrides, so an agent override that names screen closes no cycle through it.
+    const paired = [logged([], 'screen', 'SCREEN', { uses: ['screen', 'context'] }), logged([], 'agent', 'AGENT', { uses: ['agent', 'screen'] })];
+    expect(plannedNames(planAttempt(toyTarget(), testNaming(paired, ['screen']), []))).toEqual(['screen']);
+    expect(plannedNames(planAttempt(toyTarget(), testNaming(paired, ['context']), [])).toSorted()).toEqual(['agent', 'screen']);
   });
 
   it('refuses a name a suite hook or worker fixture reads that no fixture has, with the nearest name or the e2e way', () => {
     const chain = [logged([], 'workspace', 'W', { scope: 'worker' })];
     expect(() => planSuiteHook(toyTarget(), suiteHook(chain, ['workspce']))).toThrow(
-      planError('beforeAll hook names "workspce": target "toy" has no "workspce" fixture; available: agent, app, browser, context, desktop, device, electron, platform, request, screen, services, session, workspace; did you mean "workspace"?'),
+      planError('beforeAll hook names "workspce": target "toy" has no "workspce" fixture; available: agent, app, browser, context, device, platform, request, screen, services, session, workspace; did you mean "workspace"?'),
     );
     expect(() => planSuiteHook(toyTarget(), suiteHook(chain, ['page']))).toThrow(planError('there is no Playwright page: open the app with app.open()'));
     expect(() => planSuiteHook(toyTarget(), suiteHook([logged([], 'a', 'A', { scope: 'worker', uses: ['nope'] })], ['a']))).toThrow(planError('worker fixture "a" names "nope": target "toy" has no "nope" fixture'));

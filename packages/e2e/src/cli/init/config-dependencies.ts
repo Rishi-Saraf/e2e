@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { aliasedFile } from '../../config/esm-hooks.ts';
-import { oxc } from '../../config/typescript.ts';
+import { oxcParser } from '../../config/typescript.ts';
 import { installedPackage } from '../../internal/installed-package.ts';
 import { execCommand, type PackageManager } from '../../internal/package-manager.ts';
 import { parseVersion, specAccepts, specAdmitsAtLeast } from '../../internal/semver.ts';
@@ -28,7 +28,7 @@ const PACKAGE_NAME = /^(@[^/]+\/[^/]+|[^@./][^/]*)(?:\/|$)/u;
  * partial, and `TYPESCRIPT_COMPILER_UNAVAILABLE` when oxc cannot load.
  */
 function readImports(file: string, source: string): { readonly specifiers: string[]; readonly names: ReadonlySet<string> } {
-  const { errors, module } = oxc().parser.parseSync(file, source);
+  const { errors, module } = oxcParser().parseSync(file, source);
   const error = errors.find(({ severity }) => severity === 'Error');
   if (error !== undefined) throw new Error(`syntax error: ${error.message}`);
   return {

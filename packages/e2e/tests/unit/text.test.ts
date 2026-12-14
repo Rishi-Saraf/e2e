@@ -1,11 +1,23 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { bound, boundIsAmbiguous, compareText, matchesText, normalizeRegexpFlags, normalizeText, toTextPattern } from '@e2e-dev/core/lib/internal/text';
+import { bound, boundIsAmbiguous, compareText, compileTextMatcher, matchesText, normalizeRegexpFlags, normalizeText, toTextPattern } from '@e2e-dev/core/lib/internal/text';
 
 describe('normalizeText', () => {
   it('trims and collapses unicode whitespace runs to one ASCII space', () => {
     expect(normalizeText('  a \t\n b\u00a0c ')).toBe('a b c');
     expect(normalizeText('\u2003x\u2003')).toBe('x');
+  });
+});
+
+describe('compileTextMatcher', () => {
+  it.each(['g', 'y'])('starts each candidate at the beginning with flag %s', (flags) => {
+    const matches = compileTextMatcher({ kind: 'regexp', source: '^Buy now$', flags });
+    expect([' Buy now ', 'Buy\u00a0now', 'Buy  now', 'Buy later', 'Buy now'].map(matches)).toEqual([true, true, true, false, true]);
+  });
+
+  it('only rejects an invalid expression when a candidate is tested', () => {
+    const matches = compileTextMatcher({ kind: 'regexp', source: '(', flags: '' });
+    expect(() => matches('candidate')).toThrow(SyntaxError);
   });
 });
 

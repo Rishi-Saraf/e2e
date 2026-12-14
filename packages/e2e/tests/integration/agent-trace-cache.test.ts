@@ -381,8 +381,8 @@ describe('trace cache: a model that never answered implicates nothing', () => {
 
 const STORAGE_SUITE = `import { test, expect } from 'e2e';
 
-test('saves the marker', async ({ app, agent, screen }) => {
-  await app.open('/storage');
+test('saves the marker', async ({ agent, screen }) => {
+  await screen.navigate('/storage');
   await agent.act('save the marker');
   await expect(screen.getByLabel('Marker')).toHaveText('saved');
 });
@@ -688,8 +688,8 @@ describe('trace cache: --strict-cache never writes the cache', () => {
 
 const PIN_SUITE = `import { test, expect } from 'e2e';
 
-test('picks the red pin', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('picks the red pin', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('pick the red pin on the map');
   await expect(screen.getByRole('status')).toHaveText('red');
 });
@@ -759,8 +759,8 @@ describe('trace cache: a bare-point tap replays like a coordinate-driven tool', 
 
 const OFFER_SUITE = `import { test, expect } from 'e2e';
 
-test('reserves offer A at a point', async ({ app, agent, screen }) => {
-  await app.open('/repeats?still=1');
+test('reserves offer A at a point', async ({ agent, screen }) => {
+  await screen.navigate('/repeats?still=1');
   await agent.act('reserve offer A');
   await expect(screen.getByRole('status', { name: 'Picked' })).toHaveText('A');
 });
@@ -836,8 +836,8 @@ describe('trace cache: a point tap on a repeated control replays in its row', ()
 
 const TODOS_SUITE = `import { test, expect } from 'e2e';
 
-test('adds a todo', async ({ app, agent, screen }) => {
-  await app.open('/todos');
+test('adds a todo', async ({ agent, screen }) => {
+  await screen.navigate('/todos');
   await agent.act('add a todo for groceries');
   await expect(screen.getByRole('list', { name: 'Todos' })).toContainText('Buy milk');
 });
@@ -945,8 +945,8 @@ describe('trace cache: a replayed typed value is the flow\'s data on an app that
 
 const ROW_FIELDS_SUITE = `import { test, expect } from 'e2e';
 
-test('fills both row fields', async ({ app, agent, screen }) => {
-  await app.open('/row-fields');
+test('fills both row fields', async ({ agent, screen }) => {
+  await screen.navigate('/row-fields');
   await agent.act('fill the two fields with short words of your choice');
   await expect(screen.getByRole('status')).toHaveText('one+two');
 });

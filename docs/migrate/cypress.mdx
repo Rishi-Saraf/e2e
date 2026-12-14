@@ -17,7 +17,7 @@ export const migrationPrompt = `Migrate this project's Cypress tests to e2e, one
 6. Install dependencies.
 7. List the Cypress end-to-end specs and ask me which one to move first. Suggest one that breaks often or waits with \`cy.wait(ms)\`. Component tests have no e2e equivalent; leave them in Cypress.
 8. Rewrite that spec as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default) with the guide's tables, one awaited call per line. Before you port a test, check "What e2e doesn't have yet": use the "Use today" workaround, or leave the test in Cypress and say why. Where \`cy.contains\` matched a fragment, pass \`{ exact: false }\`. Replace each \`cy.wait(ms)\` with an assertion on the state the test waits for.
-9. Keep navigation and the final assertions deterministic, with \`app.open()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
+9. Keep navigation and the final assertions deterministic, with \`screen.navigate()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
 10. Run the new file with \`npx e2e run <file>\` and fix it until it passes. Keep the Cypress spec until I confirm it can go.
 11. Summarize which tests moved, which stayed in Cypress, and why.`;
 
@@ -77,8 +77,8 @@ import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 describe('todos', () => {
-  test('completes one', async ({ app, agent, screen }) => {
-    await app.open('/todos');
+  test('completes one', async ({ agent, screen }) => {
+    await screen.navigate('/todos');
     await agent.act('add todos "Buy milk" and "Walk the dog"');
     await expect(screen.getByTestId('todo')).toHaveCount(2);
     await agent.act('complete "Buy milk"');
@@ -91,8 +91,8 @@ describe('todos', () => {
 
 | Cypress | e2e |
 | --- | --- |
-| `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `app.open(path)`, `context.reload()`, `context.setViewport({ width, height })`, `context.setCookies()` |
-| `cy.screenshot()`, `cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`, `locator.screenshot('label')`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
+| `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `screen.navigate(path)`, `screen.reload()`, `context.setViewport({ width, height })`, `context.setCookies()` |
+| `cy.screenshot()`, `cy.get(selector).screenshot()` | `screen.screenshot('label', { fullPage: true })`, `locator.screenshot('label')`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
 | `cy.get('[data-cy=x]')`, `.find('[data-cy=x]')` | `screen.getByTestId('x')`, `row.getByTestId('x')` |
 | `cy.get('css')` | `screen.locator('css')`, web only; prefer a role or label |
 | `.find('css')` | `screen.locator('css', { within: subject })`, where `subject` is a locator, available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0. Earlier releases take one selector on the `browser` fixture: `browser.locator('li.active >> .title')` |
@@ -100,13 +100,13 @@ describe('todos', () => {
 | `.click()`, `.dblclick()`, `.clear()`, `.check()`, `.uncheck()`, `.focus()`, `.blur()`, `.first()`, `.last()`, `.scrollIntoView()` | The same |
 | `.rightclick()`, `.eq(n)`, `.selectFile(path)` | `.secondaryTap()`, `.nth(n)`, `.setInputFiles(path)` |
 | `.selectFile({ contents: Cypress.Buffer.from('...'), fileName, mimeType })` | `.setInputFiles({ name: fileName, mimeType, buffer: Buffer.from('...') })`. `name` and `mimeType` are required, and `lastModified` is rejected |
-| `cy.scrollTo('bottom')`, `cy.get('.feed').scrollTo('right')` | `screen.scrollTo('bottom')`, `screen.getByTestId('feed').scrollTo('right')`. An edge only: for a position such as `cy.scrollTo(0, 500)`, use `context.evaluate(() => { scrollTo(0, 500); return null; })` |
+| `cy.scrollTo('bottom')`, `cy.get('.feed').scrollTo('right')` | `screen.scrollTo('bottom')`, `screen.getByTestId('feed').scrollTo('right')`. An edge only: for a position such as `cy.scrollTo(0, 500)`, use `screen.evaluate(() => { scrollTo(0, 500); return null; })` |
 | `.type('text')`, `.type('{enter}')`, `.clear().type('text')` | `.pressSequentially('text')` appends with key events, `.press('Enter')`, `.fill('text')` |
 | `.select('Pro')` | `.selectOption('Pro')` matches the label; a value needs `{ value: 'pro' }`, an index `{ index: 1 }` |
 | `.should('be.visible')`, `be.checked`, `be.disabled`, `be.focused`, `exist` | `await expect(locator).toBeVisible()`, `toBeChecked()`, `toBeDisabled()`, `toBeFocused()`, `toBeAttached()` |
 | `.should($el => ...)` | Use [`expect(fn).toPass()`](/reference/expect#retrying-a-block) for several assertions. Use [`expect.poll`](/reference/expect#polling-a-value) for a single changing value |
 | `have.text`, `contain`, `have.value`, `have.attr`, `have.length`, `not.exist` | `toHaveText`, `toContainText`, `toHaveValue`, `toHaveAttribute`, `toHaveCount(n)`, `toHaveCount(0)` |
-| `cy.url().should('include', p)`, `cy.title()` | `expect(context).toHaveURL(/p/)`, `expect(context).toHaveTitle(t)` |
+| `cy.url().should('include', p)`, `cy.title()` | `expect(screen).toHaveURL(/p/)`, `expect(screen).toHaveTitle(t)` |
 | `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`context.metadata.browser`](/reference/web#metadata), `context.metadata.browser === 'firefox'`, `context.metadata.version`. Chrome, Edge, and Electron are all `chromium`. To skip, `test.skip(context.metadata.browser === 'firefox', reason)` in the body |
 | `Cypress.platform`, `Cypress.arch` | `process.platform`, `process.arch`. Tests run in Node |
 | `cy.intercept('/api/users', body)` | `context.route('**/api/users', route => route.fulfill({ json: body }))`, a URL glob resolved against the app URL |
@@ -126,12 +126,12 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 | Cypress | Use today |
 | --- | --- |
 | `.filter('css')`, `.not('css')` | Write one selector: `screen.locator('li.active')`, `screen.locator('li:not(.disabled)')` |
-| `.invoke()`, `.its()`, `.then($el => ...)` | `getAttribute()`, `textContent()`, `inputValue()`, or `context.evaluate`; wrap in `expect.poll` to retry |
-| `have.class`, `have.css`, `have.prop`, `be.empty` | `expect(context).toHaveClass(locator, /regexp/)`, `expect(locator).toBeEmpty()` for an empty field or node with no text (Cypress's `be.empty` means no child nodes), or `expect.poll(() => context.evaluate(...))` |
-| `.trigger()` | `hover()`, `dragTo()`; for other synthetic events use `context.evaluate` |
+| `.invoke()`, `.its()`, `.then($el => ...)` | `getAttribute()`, `textContent()`, `inputValue()`, or `screen.evaluate`; wrap in `expect.poll` to retry |
+| `have.class`, `have.css`, `have.prop`, `be.empty` | `expect(screen).toHaveClass(locator, /regexp/)`, `expect(locator).toBeEmpty()` for an empty field or node with no text (Cypress's `be.empty` means no child nodes), or `expect.poll(() => screen.evaluate(...))` |
+| `.trigger()` | `hover()`, `dragTo()`; for other synthetic events use `screen.evaluate` |
 | `cy.intercept({ headers })` and other header matchers | Check `route.request.headers` in the handler, otherwise call `route.fallback()` |
 | `cy.wait('@alias')`, `.its('request.body')`, `@alias.all` | Start `context.waitForResponse` or `context.waitForRequest` before the action with a pattern or predicate, then parse the raw `postData` string on `response.request` or the returned `WebRequest`. For `@alias.all`, record each request in a `context.route` handler |
-| `Cypress.on('uncaught:exception')` | An app error doesn't fail a test. To fail on one, collect `window.onerror` in `context.addInitScript`, then assert the list is empty with `context.evaluate` |
+| `Cypress.on('uncaught:exception')` | An app error doesn't fail a test. To fail on one, collect `window.onerror` in `context.addInitScript`, then assert the list is empty with `screen.evaluate` |
 | `--browser chrome`, `edge`, `electron`, `before:browser:launch` | `web({ browser: 'chromium' })`, or attach to your own Chrome with `web({ connect: { cdpEndpoint } })` |
 | `cypress open`, time-travel snapshots | `npx e2e run --headed --watch`, or `--step`; the [trace page](/debugging#traces) shows each step after the run |
 | `before()` and `after()` that drive the app | UI setup in `beforeEach`, cleanup in `afterEach`; sign-in in a top-level `test.setup` that saves a session |
@@ -144,8 +144,8 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 | --- | --- |
 | `supportFile`, `blockHosts` | A shared `test` from `test.extend` that every file imports; abort hosts there with `context.route` |
 | `cypress run --record --parallel`, Cypress Cloud | `--shard` on each CI job, the `junit` and `github()` reporters, `.e2e` uploaded as an artifact |
-| `cy.visit()` failing on a 4xx or 5xx page | `app.open` ignores the status. Assert on the page content |
-| `cy.stub()`, `cy.spy()`, `cy.clearLocalStorage()` | Wrap the function in `context.addInitScript`; read calls or clear storage with `context.evaluate` |
+| `cy.visit()` failing on a 4xx or 5xx page | `screen.navigate` ignores the status. Assert on the page content |
+| `cy.stub()`, `cy.spy()`, `cy.clearLocalStorage()` | Wrap the function in `context.addInitScript`; read calls or clear storage with `screen.evaluate` |
 | `.selectFile(file, { action: 'drag-drop' })` | `.setInputFiles(path)`, or the in-memory form, on the dropzone's file input or on the control that opens the file chooser. This skips the drop handlers: to test the drop itself, or a dropzone with neither, leave the test in Cypress |
 
 ### Not planned
@@ -155,7 +155,7 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 | `cy.wait(ms)` | A locator assertion on the state the test waits for |
 | `it`, `context`, `specify`, `xit` | `test`, `describe`, `test.skip` |
 | chai `expect(x).to...`, `assert.*` | `toEqual`, `toStrictEqual`, `toContain`, `toMatchObject`, `toBeInstanceOf`, `toThrow` on `expect(value)`, or import `chai` yourself. `toStrictEqual`, `toBeInstanceOf`, and `toThrow` are available from `e2e` 0.27.0 |
-| `cy.window()`, `cy.document()`, `onBeforeLoad(win)` | `context.evaluate` and `context.addInitScript` with JSON values. Tests run in Node, not in the page |
+| `cy.window()`, `cy.document()`, `onBeforeLoad(win)` | `screen.evaluate` and `context.addInitScript` with JSON values. Tests run in Node, not in the page |
 | Mocha reporters, `reporterOptions` | `list`, `dot`, `line`, `json`, `junit`, `markdown`, `ctrf`, `htmlReporter()`, `github()`, or your own [reporter](/reference/reporters) |
 | Cucumber `.feature` files, `file:preprocessor` | Rewrite features as tests. TypeScript needs no preprocessor |
 | Component testing | Keep it in Cypress. e2e tests a running app |

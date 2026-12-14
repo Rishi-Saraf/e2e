@@ -33,35 +33,35 @@ const waitForFunction = (expression: string): string =>
   `() => new Promise((resolve) => { const check = () => (${expression}) ? resolve(true) : setTimeout(check, 20); check(); })`;
 
 test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ context }) => {
+  test('should work', async ({ context, screen }) => {
     await context.route('**/*', (route) => route.fulfill({ status: 201, headers: { foo: 'bar' }, contentType: 'text/html', body: 'Yo, page!' }));
-    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), context.goto(EMPTY_PAGE)]);
+    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), screen.navigate(EMPTY_PAGE)]);
     expect(response.status).toBe(201);
     expect(response.headers['foo']).toBe('bar');
-    expect(await context.evaluate('() => document.body.textContent')).toBe('Yo, page!');
+    expect(await screen.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should work with buffer as body', async ({ context }) => {
+  test('should work with buffer as body', async ({ context, screen }) => {
     await context.route('**/*', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: Buffer.from('Yo, page!') }));
-    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), context.goto(EMPTY_PAGE)]);
+    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), screen.navigate(EMPTY_PAGE)]);
     expect(response.status).toBe(200);
-    expect(await context.evaluate('() => document.body.textContent')).toBe('Yo, page!');
+    expect(await screen.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should work with status code 422', async ({ context }) => {
+  test('should work with status code 422', async ({ context, screen }) => {
     await context.route('**/*', (route) => route.fulfill({ status: 422, body: 'Yo, page!' }));
-    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), context.goto(EMPTY_PAGE)]);
+    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), screen.navigate(EMPTY_PAGE)]);
     expect(response.status).toBe(422);
-    expect(await context.evaluate('() => document.body.textContent')).toBe('Yo, page!');
+    expect(await screen.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should fulfill with unuassigned status codes', async ({ context }) => {
+  test('should fulfill with unuassigned status codes', async ({ context, screen }) => {
     const fulfilled = deferred<Error | undefined>();
     await context.route('**/data.json', async (route) => {
       fulfilled.resolve(await route.fulfill({ status: 430, body: 'Yo, page!' }).then(() => undefined, (caught: Error) => caught));
     });
-    await context.goto(EMPTY_PAGE);
-    const response = await context.evaluate<{ status: number; statusText: string }, string>(
+    await screen.navigate(EMPTY_PAGE);
+    const response = await screen.evaluate<{ status: number; statusText: string }, string>(
       'async (url) => { const { status, statusText } = await fetch(url); return { status, statusText }; }',
       `${PREFIX}/data.json`,
     );
@@ -71,7 +71,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(response.statusText).toBe('Unknown');
   });
 
-  test('should not throw if request was cancelled by the page', async ({ context }) => {
+  test('should not throw if request was cancelled by the page', async ({ context, screen }) => {
     const routed = deferred();
     const release = deferred();
     await context.route('**/data.json', async (route) => {
@@ -79,24 +79,24 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
       await release.promise;
       await route.fulfill({ status: 200 });
     });
-    await context.goto(EMPTY_PAGE);
-    await context.evaluate(`(url) => {
+    await screen.navigate(EMPTY_PAGE);
+    await screen.evaluate(`(url) => {
       globalThis.controller = new AbortController();
       globalThis.failure = fetch(url, { signal: globalThis.controller.signal }).then(() => 'loaded', (error) => error.name);
     }`, `${PREFIX}/data.json`);
     await routed.promise;
-    expect(await context.evaluate('() => { globalThis.controller.abort(); return globalThis.failure; }')).toBe('AbortError');
+    expect(await screen.evaluate('() => { globalThis.controller.abort(); return globalThis.failure; }')).toBe('AbortError');
     release.resolve();
-    await context.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
+    await screen.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
-  test('should allow mocking svg with charset', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should allow mocking svg with charset', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     await context.route('**/*', (route) => route.fulfill({
       contentType: 'image/svg+xml ; charset=utf-8',
       body: '<svg width="50" height="50" version="1.1" xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10" width="30" height="30" stroke="black" fill="transparent" stroke-width="5"/></svg>',
     }));
-    const size = await context.evaluate(`(PREFIX) => {
+    const size = await screen.evaluate(`(PREFIX) => {
       const img = document.createElement('img');
       img.src = PREFIX + '/does-not-exist.svg';
       document.body.appendChild(img);
@@ -105,10 +105,10 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(size).toEqual([50, 50]);
   });
 
-  test('should work with file path', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work with file path', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     await context.route('**/*', (route) => route.fulfill({ contentType: 'shouldBeIgnored', path: asset('pptr.png') }));
-    const size = await context.evaluate(`(PREFIX) => {
+    const size = await screen.evaluate(`(PREFIX) => {
       const img = document.createElement('img');
       img.src = PREFIX + '/does-not-exist.png';
       document.body.appendChild(img);
@@ -117,52 +117,52 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(size).toEqual([69, 100]);
   });
 
-  test('should stringify intercepted request response headers', async ({ context }) => {
+  test('should stringify intercepted request response headers', async ({ context, screen }) => {
     await context.route('**/*', (route) => route.fulfill({ status: 200, headers: { foo: 'true' }, body: 'Yo, page!' }));
-    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), context.goto(EMPTY_PAGE)]);
+    const [response] = await Promise.all([context.waitForResponse('**/empty.html'), screen.navigate(EMPTY_PAGE)]);
     expect(response.status).toBe(200);
     expect(response.headers['foo']).toBe('true');
-    expect(await context.evaluate('() => document.body.textContent')).toBe('Yo, page!');
+    expect(await screen.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should not modify the headers sent to the server', async ({ context }) => {
-    await context.goto('/empty.html');
+  test('should not modify the headers sent to the server', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
     await context.route(`${PREFIX}/unused`, (route) => route.continue());
     const fetchServed = 'async (url) => { const data = await fetch(url); return data.text(); }';
-    const served = await context.evaluate<string, string>(fetchServed, `${CROSS}/cors-echo`);
+    const served = await screen.evaluate<string, string>(fetchServed, `${CROSS}/cors-echo`);
     const before = JSON.parse(served) as { method: string; headers: Record<string, string> };
     expect(before.method).toBe('GET');
 
     await context.route(`${CROSS}/cors-echo`, (route) => route.continue({ headers: { ...route.request.headers } }));
-    const servedAfterRoute = await context.evaluate<string, string>(fetchServed, `${CROSS}/cors-echo`);
+    const servedAfterRoute = await screen.evaluate<string, string>(fetchServed, `${CROSS}/cors-echo`);
     const after = JSON.parse(servedAfterRoute) as { method: string; headers: Record<string, string> };
     expect(after.method).toBe('GET');
     expect(after.headers).toEqual(before.headers);
   });
 
-  test('should include the origin header', async ({ context }) => {
-    await context.goto('/empty.html');
+  test('should include the origin header', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
     let origin: string | undefined;
     await context.route(`${CROSS}/something`, async (route) => {
       origin = route.request.headers['origin'];
       await route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'text/plain', body: 'done' });
     });
-    const text = await context.evaluate('async (url) => { const data = await fetch(url); return data.text(); }', `${CROSS}/something`);
+    const text = await screen.evaluate('async (url) => { const data = await fetch(url); return data.text(); }', `${CROSS}/something`);
     expect(text).toBe('done');
     expect(origin).toEqual(PREFIX);
   });
 
-  test('should fetch original request and fulfill', async ({ context }) => {
+  test('should fetch original request and fulfill', async ({ context, screen }) => {
     await context.route('**/*', async (route) => {
       const response = await route.fetch();
       await route.fulfill({ status: response.status, headers: { ...response.headers }, body: await response.text() });
     });
-    const [response] = await Promise.all([context.waitForResponse('**/title.html'), context.goto('/title.html')]);
+    const [response] = await Promise.all([context.waitForResponse('**/title.html'), screen.navigate('/title.html')]);
     expect(response.status).toBe(200);
-    expect(await context.title()).toEqual('Woof-Woof');
+    expect(await screen.title()).toEqual('Woof-Woof');
   });
 
-  test('should fulfill with multiple set-cookie', async ({ context }) => {
+  test('should fulfill with multiple set-cookie', async ({ context, screen }) => {
     const cookies = ['a=b', 'c=d'];
     await context.route('**/multiple-set-cookie.html', (route) => route.fulfill({
       status: 200,
@@ -171,26 +171,26 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     }));
     const [response] = await Promise.all([
       context.waitForResponse('**/multiple-set-cookie.html'),
-      context.goto('/multiple-set-cookie.html'),
+      screen.navigate('/multiple-set-cookie.html'),
     ]);
-    const cookie = await context.evaluate<string>('() => document.cookie');
+    const cookie = await screen.evaluate<string>('() => document.cookie');
     expect(cookie.split(';').map((s) => s.trim()).toSorted()).toEqual(cookies);
     expect(response.headers['x-header-1']).toBe('v1');
     expect(response.headers['x-header-2']).toBe('v2');
   });
 
-  test('should fulfill with fetch response that has multiple set-cookie', async ({ context }) => {
+  test('should fulfill with fetch response that has multiple set-cookie', async ({ context, screen }) => {
     await context.route('**/respond?*', async (route) => {
       const response = await route.fetch();
       await route.fulfill({ status: response.status, headers: { ...response.headers }, body: await response.text() });
     });
     const headers = JSON.stringify({ 'set-cookie': ['a=b', 'c=d'], 'content-type': 'text/html' });
-    await context.goto(`/respond?headers=${encodeURIComponent(headers)}`);
-    const cookie = await context.evaluate<string>('() => document.cookie');
+    await screen.navigate(`/respond?headers=${encodeURIComponent(headers)}`);
+    const cookie = await screen.evaluate<string>('() => document.cookie');
     expect(cookie.split(';').map((s) => s.trim()).toSorted()).toEqual(['a=b', 'c=d']);
   });
 
-  test('should fulfill preload link requests', async ({ context }) => {
+  test('should fulfill preload link requests', async ({ context, screen }) => {
     let intercepted = false;
     await context.route('**/one-style.css', async (route) => {
       intercepted = true;
@@ -200,44 +200,44 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
         body: 'body { background-color: green; }',
       });
     });
-    const [response] = await Promise.all([context.waitForResponse('**/one-style.css'), context.goto('/preload.html')]);
+    const [response] = await Promise.all([context.waitForResponse('**/one-style.css'), screen.navigate('/preload.html')]);
     expect(response.headers['custom']).toBe('value');
-    await context.evaluate(waitForFunction('window.preloadedStyles'));
+    await screen.evaluate(waitForFunction('window.preloadedStyles'));
     expect(intercepted).toBe(true);
     // preload.html sets the flag before switching the link to a stylesheet, which applies a task later.
-    await expect.poll(() => context.evaluate('() => window.getComputedStyle(document.body).backgroundColor')).toBe('rgb(0, 128, 0)');
+    await expect.poll(() => screen.evaluate('() => window.getComputedStyle(document.body).backgroundColor')).toBe('rgb(0, 128, 0)');
   });
 
-  test('should fulfill json', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should fulfill json', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     await context.route('**/data.json', (route) => route.fulfill({ status: 201, headers: { foo: 'bar' }, json: { bar: 'baz' } }));
     const [response, body] = await Promise.all([
       context.waitForResponse('**/*'),
-      context.evaluate("() => fetch('./data.json').then((r) => r.text())"),
+      screen.evaluate("() => fetch('./data.json').then((r) => r.text())"),
     ]);
     expect(response.status).toBe(201);
     expect(response.headers['content-type']).toBe('application/json');
     expect(body).toBe(JSON.stringify({ bar: 'baz' }));
   });
 
-  test('should not go to the network for fulfilled requests body', async ({ context }) => {
+  test('should not go to the network for fulfilled requests body', async ({ context, screen }) => {
     const key = `fulfilled-${Date.now()}-${Math.random()}`;
     await context.route(`**/count?key=${key}`, (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found! (mocked)' }));
     const [response] = await Promise.all([
       context.waitForResponse(`**/count?key=${key}`),
-      context.goto(content(`<link rel="stylesheet" href="/count?key=${key}"><div>hello, world!</div>`)),
+      screen.navigate(content(`<link rel="stylesheet" href="/count?key=${key}"><div>hello, world!</div>`)),
     ]);
     expect(await response.text()).toBe('Not Found! (mocked)');
     await context.unrouteAll();
-    const serverHits = await context.evaluate("(key) => fetch('/count?key=' + key).then((r) => r.text())", key);
+    const serverHits = await screen.evaluate("(key) => fetch('/count?key=' + key).then((r) => r.text())", key);
     expect(serverHits).toBe('11');
   });
 
-  test('should return body for fulfilled responses', async ({ context }) => {
+  test('should return body for fulfilled responses', async ({ context, screen }) => {
     for (const status of [100, 200, 404, 500]) {
       const bodyOverride = `Custom body ${status}`;
       await context.route('**/one-style.css', (route) => route.fulfill({ status, contentType: 'text/plain', body: bodyOverride }));
-      const [response] = await Promise.all([context.waitForResponse('**/one-style.css'), context.goto('/one-style.html')]);
+      const [response] = await Promise.all([context.waitForResponse('**/one-style.css'), screen.navigate('/one-style.html')]);
       expect(await response.text()).toBe(bodyOverride);
       await context.unrouteAll();
     }

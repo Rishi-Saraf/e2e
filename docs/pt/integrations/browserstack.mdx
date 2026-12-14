@@ -153,7 +153,7 @@ link dos vídeos umas das outras; com os valores padrão, isso nunca acontece.
   redirecionamento reverso de portas não estão disponíveis. Leia os logs no
   dashboard do BrowserStack e use o BrowserStack Local para acessar um
   servidor na sua rede.
-- No Android, `press('Backspace')` e `device.keyboard.press('Backspace')`
+- No Android, `press('Backspace')` e `context.keyboard.press('Backspace')`
   falham com `UNSUPPORTED_CAPABILITY`: esses dispositivos recebem texto pelo
   WebDriver, e o agent-device não envia tecla de apagar ali. Use `clear()` ou
   `fill()`.

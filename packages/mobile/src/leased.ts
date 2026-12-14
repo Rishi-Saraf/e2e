@@ -10,7 +10,7 @@
  */
 
 import path from 'node:path';
-import { ConfigurationError, EngineError, isE2EError, raceAbort, type EngineDisposeOptions, type EnginePrepareResult } from '@e2e-dev/core/engine';
+import { callAborted, ConfigurationError, EngineError, isE2EError, raceAbort, type EngineDisposeOptions, type EnginePrepareResult } from '@e2e-dev/core/engine';
 import { isSlotBinding, type MobileWorkerData, type PoolPrepareInfo, type SlotBinding } from './bindings.ts';
 import { message } from './errors.ts';
 import { installedPackage } from './lease/package.ts';
@@ -89,13 +89,30 @@ export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProv
 
   try {
     // Every lease checked before any is warmed: one the engine refuses fails the run before a device boots.
-    const bindings = leases.map((lease) => leaseBinding(provider, lease, appPath, log));
-    const workers: MobileWorkerData[] = [];
-    for (const [slot, binding] of bindings.entries()) {
+    const bindings = leases.map((lease, slot) => {
+      const binding = leaseBinding(provider, lease, appPath, log);
       const session = runtime.pool.sessionFor(runId, slot, targetName);
-      await warmSession(sessions, runtime.createClient(session, binding), { platform, binding, session, slot, slots, movable: false }, info);
-      workers.push({ binding: obj({ ...binding, session }), session, runId, targetName });
-    }
+      return { binding, session };
+    });
+
+    const siblings = new AbortController();
+    const signal = AbortSignal.any([info.signal, siblings.signal]);
+    let failure: { cause: unknown } | undefined;
+    // Join even cancelled slots before rollback snapshots the closes for abandoned boots.
+    await Promise.all(bindings.map(async ({ binding, session }, slot) => {
+      if (signal.aborted) return;
+      try {
+        const client = runtime.createClient(session, binding);
+        await warmSession(sessions, client, { platform, binding, session, slot, slots, movable: false }, { ...info, signal });
+      } catch (cause) {
+        if (signal.aborted) return;
+        failure = { cause };
+        siblings.abort();
+      }
+    }));
+    if (failure !== undefined) throw failure.cause;
+    if (info.signal.aborted) throw isE2EError(info.signal.reason) ? info.signal.reason : callAborted(info.signal, 'device warm-up');
+    const workers = bindings.map(({ binding, session }) => ({ binding: obj({ ...binding, session }), session, runId, targetName }));
     return { workers, dispose };
   } catch (cause) {
     throw await rollback(cause, undo, info.log);

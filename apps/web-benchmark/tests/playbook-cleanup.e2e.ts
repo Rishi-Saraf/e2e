@@ -4,8 +4,8 @@ import { expect } from 'e2e';
 const TARGET = 'Launch Approval Draft';
 
 test.describe('playbook cleanup', () => {
-  test.beforeEach(async ({ app, screen }) => {
-    await app.open('/e/playbook-cleanup');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/playbook-cleanup');
     await expect(screen.getByRole('heading', { level: 3 })).toHaveText([
       'NDA Review',
       TARGET,

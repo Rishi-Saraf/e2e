@@ -18,10 +18,10 @@ export function storageOf(surface: PlaywrightSurface): EngineStorage {
       const state = await surface.requireContext().storageState({ indexedDB: true });
       return { data: new Blob([JSON.stringify({ format: STATE_FORMAT, version: 1, state })], { type: 'application/json' }) };
     }),
-    set: async (storage, call) => {
+    set: (storage, call) => surface.mutate(call, 'storage write', async (current) => {
       const state = storageStateOf(await storage.data.text());
-      await surface.guard(call, 'storage write', (currentOperation) => surface.requireSession().replace(state, currentOperation));
-    },
+      await surface.replaceStorage(state, current);
+    }),
   };
 }
 

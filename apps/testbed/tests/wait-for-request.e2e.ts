@@ -23,11 +23,11 @@ import { PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(`${PREFIX}/digits/2.png`),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -36,11 +36,11 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     expect(request.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should work with predicate', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work with predicate', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest((candidate) => candidate.url === `${PREFIX}/digits/2.png`),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -61,11 +61,11 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     expect((error as Error).message).toContain(`"${pattern}"`);
   });
 
-  test('should work with no timeout', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work with no timeout', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(`${PREFIX}/digits/2.png`, { timeout: 0 }),
-      context.evaluate(`() => setTimeout(() => {
+      screen.evaluate(`() => setTimeout(() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -74,25 +74,25 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     expect(request.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should work with url match', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work with url match', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(/digits\/\d\.png/),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
       }`),
     ]);
     expect(request.url).toBe(`${PREFIX}/digits/1.png`);
   });
 
-  test('should work with url match regular expression from a different context', async ({ context }) => {
+  test('should work with url match regular expression from a different context', async ({ context, screen }) => {
     const vmContext = vm.createContext();
     const regexp = vm.runInContext('new RegExp(/digits\\/\\d\\.png/)', vmContext) as RegExp;
 
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(regexp),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
       }`),
     ]);

@@ -1,10 +1,10 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { centerOf } from './support.ts';
+import { centerOf, openInteractiveExample } from './support.ts';
 
 test.describe('kanban board', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/kanban-board');
+  test.beforeEach(async ({ screen }) => {
+    await openInteractiveExample(screen, '/e/kanban-board');
   });
 
   test('pointer drags move both cards into the goal layout', async ({ screen }) => {

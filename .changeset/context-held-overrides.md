@@ -3,4 +3,4 @@
 'e2e': patch
 ---
 
-Fix `context.app`, `context.screen`, and `context.agent` bypassing `test.extend()` overrides.
+Fix `context.screen` and `context.agent` bypassing `test.extend()` overrides.

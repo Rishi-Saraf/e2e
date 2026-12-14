@@ -3,7 +3,7 @@
 import path from 'node:path';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
-import { classifyError, ConfigurationError, E2EError, serializeError, sanitizeRecordedText, truncateUtf8, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, E2EError, recordedText, serializeError, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { attemptStep, isRuntimeSkip, type CaughtRuntimeSkip } from '../internal/skip.ts';
 import { lateExpectedFailureError } from '@e2e-dev/core/lib/internal/expected-failure';
 import { settleExpectedFailure } from './expected-failure.ts';
@@ -655,6 +655,8 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     let evidenceTried = false;
     const captureEvidence = async (): Promise<void> => {
       if (failure === undefined || evidenceTried || openSession === null || this.interruptSignal.aborted) return;
+      // An exploration refused before its first step would capture an unrelated screen.
+      if (inMemory !== undefined && failure.code === 'UNSUPPORTED_CAPABILITY' && steps.all().length === 0) return;
       evidenceTried = true;
       const evidence = await captureFailureEvidence({
         session: openSession,
@@ -787,6 +789,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       };
       const { fixtures: builtIns, agentRuntime } = createFixtures({
         ...environment,
+        onDeprecatedFixture: this.options.onTargetNotice ?? notice,
         contextOwner: { kind: 'test', contexts: new MadeContexts(environment, {
           guests: guests.offer,
           sessions: consumedSessions(pair.options),
@@ -912,7 +915,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           // poll it left running is not one.
           const notAwaited = await abandonNotAwaited();
           if (isRuntimeSkip(cause)) throw cause;
-          for (const secondary of [...notAwaited, soft.close()]) {
+          for (const secondary of [...notAwaited, soft.close(redact)]) {
             if (secondary !== undefined) {
               secondaryErrors.push(serializeError(secondary, { phase: 'body', projectRoot: this.config.projectRoot, redact }));
             }
@@ -926,7 +929,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         if (notAwaited !== undefined) throw notAwaited;
         // Soft failures fail the attempt once the body has settled, before
         // `afterEach`; a soft matcher in a hook finds collection closed and throws.
-        const softFailure = soft.close();
+        const softFailure = soft.close(redact);
         if (softFailure !== undefined) throw softFailure;
       };
 
@@ -988,7 +991,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       // with the collection closed either way, and a soft matcher in a hook
       // throws. A soft failure is sticky: it fails an attempt that then
       // skipped, and sits beside a timeout or interrupt that came first.
-      const lateSoft = soft.close();
+      const lateSoft = soft.close(redact);
       if (lateSoft !== undefined) {
         recordFailure(lateSoft, 'body');
         await captureEvidence();
@@ -1036,14 +1039,14 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       // recording is worth.
       if (failure === undefined && skipped !== undefined) {
         record.status = 'skipped';
-        record.skip = { cause: skipped.cause, reason: truncateUtf8(sanitizeRecordedText(redact(skipped.reason)), 8192) };
+        record.skip = { cause: skipped.cause, reason: recordedText(skipped.reason, redact, 8192) };
       } else if (failure === undefined) {
         record.status = 'passed';
       } else {
         record.status = classifyAttemptStatus(failure, timedOut, this.interruptSignal.aborted);
         record.error = serializeError(failure, { phase: failurePhase ?? phase, projectRoot: this.config.projectRoot, redact });
         // A failure outranks the skip; the reason stays beside it.
-        if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: truncateUtf8(sanitizeRecordedText(redact(skipped.reason)), 8192) };
+        if (skipped !== undefined) record.skip = { cause: skipped.cause, reason: recordedText(skipped.reason, redact, 8192) };
         // A failure that first landed in teardown has had no look yet.
         await captureEvidence();
       }

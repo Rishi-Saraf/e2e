@@ -72,13 +72,14 @@ await app.open('https://example.com/login'); // any http(s) URL
 Em um alvo de dispositivo, que não tem URL, `open()` inicia o app fixado do zero.
 Um caminho abre como um link no app quando o alvo declara
 [`app.linkBase`](/reference/config#linkbase), e resulta em `APP_URL_REQUIRED`
-sem essa chave. Com uma base de link, um link absoluto abre como foi passado,
-incluindo esquemas personalizados de app.
+sem essa chave. Um link absoluto em `http:`, `https:` ou no próprio esquema da
+base de link abre como foi passado; abra qualquer outro link com
+[`context.openLink`](/reference/mobile#openlink).
 
 | Lança | Quando |
 | --- | --- |
 | `APP_URL_REQUIRED` | Um caminho, em um alvo que não declara `app.url` (ou, em um dispositivo, não declara `app.linkBase`). |
-| `POLICY_DENIED` | Uma URL cujo esquema não é `http:` nem `https:`. `about:blank` é permitida. Em um alvo cujo [`app.url` é um arquivo](/reference/config#a-file-as-the-app), uma URL `file:` fora do diretório desse arquivo, ou que indique um diretório. Em um dispositivo com `app.linkBase`, um link cujo esquema é `file:`, `data:`, `javascript:`, `view-source:`, `blob:` ou `filesystem:`. |
+| `POLICY_DENIED` | Uma URL cujo esquema não é `http:` nem `https:`. `about:blank` é permitida. Em um alvo cujo [`app.url` é um arquivo](/reference/config#a-file-as-the-app), uma URL `file:` fora do diretório desse arquivo, ou que indique um diretório. Em um dispositivo, um link em qualquer esquema que não seja `http:`, `https:` nem o esquema de `app.linkBase`. |
 | `APP_UNREACHABLE` | Não foi possível alcançar a URL do app. |
 | `ACTION_FAILED` | A operação falhou ou excedeu o tempo limite. |
 | `UNSUPPORTED_CAPABILITY` | Não há `session.open` em um alvo com URL, ou não há `session.restart` em um alvo sem URL. Em um dispositivo sem `app.bundleId`, também quando o build do alvo ainda não foi instalado ([mobile](/reference/mobile#the-app-under-test)). |
@@ -152,8 +153,8 @@ const header = await app.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 8
 - `fullPage` e `clip` estão disponíveis a partir do `e2e` 0.27.0. `fullPage`
   também precisa do `@e2e-dev/web` 0.18.0 ou do `@e2e-dev/electron` 0.2.0.
 - `fullPage` captura a página rolável inteira. A opção precisa de uma engine
-  que declare [`fullPageScreenshots`](/reference/engine#capabilities): as
-  engines web e Electron declaram, as engines mobile e desktop não.
+  que consiga capturar além do viewport: as engines web e Electron conseguem,
+  as engines mobile e desktop não.
 - `clip` mantém um retângulo em pixels CSS, medido a partir do canto superior
   esquerdo do viewport, ou da página com `fullPage`. A parte fora da captura
   de tela fica de fora. Um recorte do viewport não precisa de flag: o e2e o
@@ -172,7 +173,7 @@ const header = await app.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 8
 | Lança | Quando |
 | --- | --- |
 | `INVALID_ARGUMENT` | Uma opção desconhecida, um `clip` que não é um retângulo de tamanho positivo, ou um `clip` sem nada dentro do viewport ou da página. |
-| `UNSUPPORTED_CAPABILITY` | A engine não faz capturas de tela, `fullPage` em uma engine que não declara `fullPageScreenshots`, `clip` em uma engine sem `observe` ou cuja captura de tela não é PNG, ou, no Electron, uma página inteira com mais de 16.384 pixels de imagem em um dos lados (recorte a captura). |
+| `UNSUPPORTED_CAPABILITY` | A engine não faz capturas de tela, `fullPage` em uma engine que não consegue capturar além do viewport, `clip` em uma engine sem `observe` ou cuja captura de tela não é PNG, ou, no Electron, uma página inteira com mais de 16.384 pixels de imagem em um dos lados (recorte a captura). |
 | `POLICY_DENIED` | No iOS e no Android, um campo seguro na tela não informa os limites (a área) a mascarar. |
 | `ENGINE_FAILURE` | A captura falhou. |
 

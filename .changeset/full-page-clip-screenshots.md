@@ -5,10 +5,10 @@
 '@e2e-dev/electron': patch
 ---
 
-Add `{ fullPage, clip }` options to `app.screenshot()` and `expect(screen).toHaveScreenshot()`.
+Add `{ fullPage, clip }` options to `screen.screenshot()` and `expect(screen).toHaveScreenshot()`.
 
 ```ts
-await app.screenshot('checkout', { fullPage: true });
+await screen.screenshot('checkout', { fullPage: true });
 await expect(screen).toHaveScreenshot('header.png', { clip: { x: 0, y: 0, width: 800, height: 120 } });
 ```
 

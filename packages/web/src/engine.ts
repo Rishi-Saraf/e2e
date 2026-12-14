@@ -41,7 +41,8 @@ const settingsOf = new WeakMap<object, WebSettings>();
  * The live browser objects behind a `web()` context, for agent-side code
  * that replaces the toolset wholesale and drives the page with its own
  * Playwright tooling. Both accessors read the context when they are called:
- * the page exists from the first `app.open()` or `context.goto()`, and either
+ * the page exists from the first navigation (`screen.navigate()`,
+ * `browser.goto()`, or `app.open()`), and either
  * throws `INVALID_STATE` when the context has closed. The harness remains the
  * notary for what it witnesses; a caller here acts out of band.
  */

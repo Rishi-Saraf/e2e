@@ -143,7 +143,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
 }
 
 /**
- * Saves the engine's masked screenshot, the one `app.screenshot` keeps, to
+ * Saves the engine's masked screenshot, the one `screen.screenshot` keeps, to
  * `file` resolved against the project root, and returns the absolute path.
  * As with `upload`, the path is checked as the filesystem spells it
  * (`projectEntry`) and the file is written to that spelling; a path outside

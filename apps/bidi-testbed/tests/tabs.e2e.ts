@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
 test.describe('tabs, popups, and multi-screen control', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/tabs');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/tabs');
   });
 
   test('manages popups via waitForScreen, background-tab actions, activation, and close', async ({ screen, context }) => {
@@ -26,7 +26,7 @@ test.describe('tabs, popups, and multi-screen control', () => {
     // Activate the popup, then act on the background opener screen.
     await popup.activate();
     expect([await screen.isActive(), await popup.isActive()]).toEqual([false, true]);
-    await expect(context).toHaveTitle('Popup Receipt · BiDi Testbed');
+    await expect(popup).toHaveTitle('Popup Receipt · BiDi Testbed');
 
     await screen.getByRole('button', 'Main tab ping').tap();
     await expect(screen.getByRole('status', 'Main tab ping')).toHaveText('1');
@@ -35,12 +35,12 @@ test.describe('tabs, popups, and multi-screen control', () => {
     await popup.close();
     expect(await popup.isClosed()).toBe(true);
     expect((await context.screens()).length).toBe(1);
-    await expect(context).toHaveTitle('Tabs · BiDi Testbed');
+    await expect(screen).toHaveTitle('Tabs · BiDi Testbed');
   });
 
   test('opens a new screen with context.newScreen and navigates it independently', async ({ screen, context }) => {
     const blank = await context.newScreen();
-    await blank.goto('/navigation?step=second-tab');
+    await blank.navigate('/navigation?step=second-tab');
     await expect.poll(() => blank.title()).toBe('Navigation · second-tab');
     expect(await blank.url()).toContain('/navigation?step=second-tab');
 

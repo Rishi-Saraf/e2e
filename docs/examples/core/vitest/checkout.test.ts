@@ -16,7 +16,7 @@ const test = base.extend<{ shop: Context<WebEngine> }>({
 
 test('applies-a-coupon', async ({ shop, signal, task }) => {
   await using context = await shop.create({ name: task.name, signal });
-  await context.app.open('/products/A-1001');
+  await context.screen.navigate('/products/A-1001');
   await context.agent.act('add the item to the cart and apply SAVE10');
   await context.screen.getByRole('button', /pay now/i).waitFor();
   const total = await context.screen.getByTestId('order-total').textContent();

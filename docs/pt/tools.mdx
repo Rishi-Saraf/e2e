@@ -89,16 +89,8 @@ nome, incluindo uma [factory de serviço](#use-a-service-from-a-tool). Passe
 valores de `defineTool` aqui, não factories: um teste lê os serviços da
 fixture `services` dele. Um executor personalizado precisa
 [declarar `tools: true`](/executors#what-the-executor-handles) para recebê-las.
-
-Um valor que o agente digita depois que uma ferramenta o retornou, ou falhou
-com ele, não é [reproduzido](/cache#limits-and-gaps): essa parte do passo
-roda ao vivo em toda execução. Versões anteriores ao `e2e` 0.27.0 reproduzem
-o valor gravado, e uma gravação feita por elas ainda o reproduz. Para gravar
-o passo de novo, apague o arquivo dele no
-[diretório do cache](/reference/config#cache), ou a entrada dele em um
-`cache.store` personalizado. `npx e2e cache clear` apaga todos os arquivos do
-diretório. Em vez disso, passe em `params` um valor que se mantém igual entre
-as execuções.
+As ferramentas somente leitura passadas aqui são reproduzidas como as
+ferramentas configuradas em [execuções em cache](#cached-runs).
 
 ## Declare o que uma ferramenta faz
 
@@ -107,8 +99,105 @@ as execuções.
 | Anotação | Significado |
 | --- | --- |
 | `mutates: true` | Altera estado. A chamada ocupa um slot do orçamento de ações do passo antes de rodar, falhe ou não, e roda em ordem com as outras ações. O [cache de replay](/cache) não consegue reproduzi-la, então o agente roda essa parte do passo ao vivo. |
-| `mutates: false` | Somente leitura. Roda sem ocupar um slot de ação e pode observar a tela. |
+| `mutates: false` | Somente leitura. Roda sem ocupar um slot de ação e pode observar a tela. Uma [execução em cache](#cached-runs) a roda de novo. |
 | `platforms: ['ios', 'android']` | Oferece a ferramenta só nessas plataformas. Omita essa anotação para oferecer a ferramenta em todos os alvos. |
+
+## Execuções em cache
+
+Um passo que chama uma ferramenta somente leitura (`mutates: false`) pode ser
+reproduzido do [cache](/cache#limits-and-gaps) sem chamar o modelo.
+Disponível a partir do `e2e` 0.27.0. Versões anteriores pulam as ferramentas
+somente leitura durante o replay.
+
+No replay, o e2e roda a ferramenta de novo com a entrada gravada e compara a
+nova saída com a gravada. Se a saída corresponde, o replay continua, inclusive
+o texto gravado que o agente digitou a partir dessa saída. Se a saída muda, a
+ferramenta lança um erro ou a saída não pode ir para o cache, o replay passa o
+resto do passo para o agente, ou falha com `REPLAY_MISSING` no modo
+[`cache.strict`](/cache#fail-on-a-stale-recording). Se uma ferramenta gravada
+foi renomeada, removida, mudou para `mutates: true` ou o schema dela rejeita a
+entrada gravada, o replay é interrompido como desatualizado (`action-failed`).
+Uma execução `read-write` substitui a gravação assim que a execução passa e o
+passo é confirmado.
+
+Quando o agente assume, ele recebe a saída de cada ferramenta somente leitura
+que já rodou, inclusive uma saída que mudou. O agente nunca recebe uma saída de
+ferramenta que contém um segredo, mesmo que esse valor vire segredo mais tarde
+no replay. Se a saída de uma ferramenta contém um segredo configurado quando
+ela retorna, o replay é interrompido nessa chamada. No modo `read-write`, uma
+saída que mudou substitui a gravação assim que a execução passa e o passo é
+confirmado. Se uma ferramenta gravada lança um erro durante o replay, o e2e
+mantém a entrada existente quando o passo falha, ou quando ele passa sem que o
+agente chame essa ferramenta de novo. Se o próprio agente chama essa
+ferramenta depois de assumir, a nova gravação substitui a entrada no modo
+`read-write` assim que a execução passa e o passo é confirmado. Se uma
+ferramenta lança um erro durante a gravação, ou retorna uma saída que não pode
+ir para o cache, o e2e grava até essa chamada.
+
+Mantenha as ferramentas somente leitura sem efeitos colaterais (sem cursor,
+sem “marcar como lido”, sem estado que avança) e dependentes só da entrada
+delas. O replay passa um array `messages` vazio para `execute` e chama a
+ferramenta logo depois que a ação anterior termina, então uma ferramenta que lê
+outro sistema precisa esperar os dados que essa ação disparou. Uma ferramenta
+que retorna um valor novo em toda execução (como um código de uso único) passa
+o passo para o agente em toda execução e substitui a gravação no modo
+`read-write` assim que a execução passa e o passo é confirmado.
+
+<Accordion title="Exemplo: esperar um código de uso único">
+```ts
+const readCode = defineTool(
+  tool({
+    description: 'Read the sign-in code last sent to an address',
+    inputSchema: z.object({ address: z.string() }),
+    execute: async ({ address }) => {
+      const message = await inbox.waitForCodeSince(address, inbox.lastSendTime(address));
+      return { code: message.code };
+    },
+  }),
+  { mutates: false },
+);
+```
+
+Esse serviço de caixa de entrada registra quando enviou o último código e
+espera uma mensagem recebida depois disso, então a entrada da ferramenta
+continua sendo o endereço e chamá-la de novo retorna a mesma mensagem. Uma
+ferramenta que retorna o e-mail mais recente que encontra pode retornar o
+e-mail da execução anterior.
+</Accordion>
+
+Para manter uma ferramenta somente leitura reproduzível:
+
+- **Use entradas estáveis em JSON simples.** Passe valores que se mantêm iguais
+  entre as execuções, como o texto da instrução ou um parâmetro
+  [`unique()`](/reference/agent#unique). Um valor `unique()` passado como
+  número torna a chamada uma lacuna, então passe-o como texto para o passo
+  continuar sendo reproduzido. A entrada precisa ser JSON simples de no máximo
+  16 KB, com cada string de no máximo 4.096 caracteres, sem instâncias de
+  classe (como um `Date`) e sem valores lidos da tela, de uma captura de tela
+  ou da data atual. Caso contrário, o e2e grava a chamada como uma lacuna e
+  encerra a gravação ali.
+- **Retorne saídas estáveis em JSON simples.** Deixe de fora campos que mudam
+  em toda execução e não importam para o passo, como timestamps ou ids
+  gerados. Um valor [`unique()`](/reference/agent#unique) na saída de uma
+  ferramenta só corresponde entre execuções quando é a string inteira, não
+  parte de uma string maior como `order-<id>`. Uma saída que contém um segredo
+  configurado, ou valores que o JSON não comporta (como um ciclo ou um
+  `bigint`), torna a chamada uma lacuna.
+- **Evite opções e padrões que forçam uma lacuna.** O e2e grava a chamada como
+  uma lacuna e encerra a gravação ali para uma ferramenta com `needsApproval`
+  ou `toModelOutput`, sem `inputSchema`, com um schema `jsonSchema()` sem
+  `validate`, para uma chamada que rodou ao mesmo tempo que uma ação ou uma
+  ferramenta que altera o estado, ou para uma ferramenta que um
+  [executor personalizado](/executors#replay-cache) traz por conta própria.
+
+<Accordion title="Casos extremos de entrada, saída e schema">
+- **Só JSON simples.** Passe e retorne JSON simples para que o e2e consiga
+  armazenar a chamada. Retornar `undefined` armazena `null`.
+- **Chamadas que não podem ser armazenadas.** Se o `inputSchema` lança um erro
+  ao conferir a entrada, a chamada roda mesmo assim, e o e2e encerra a gravação
+  ali. Qualquer chamada que o e2e não consegue armazenar encerra a gravação
+  como uma lacuna e ali passa o passo para o modelo.
+</Accordion>
 
 ## Use um serviço a partir de uma ferramenta
 
@@ -152,11 +241,8 @@ Retorne o valor de `defineTool` de forma síncrona e chame o serviço dentro de
 `execute`. O e2e pode chamar a função mais de uma vez, então não inicie nada
 nem guarde estado nela.
 
-Um passo que chama uma ferramenta que lê `services` é reproduzido do
-[cache](/cache#limits-and-gaps) só até essa chamada, então o agente roda a
-ferramenta ao vivo e lê dados atualizados, mesmo com `mutates: false`. Com
-`cache.strict`, essa chamada faz o passo falhar com `REPLAY_MISSING`, como
-qualquer lacuna.
+Uma [execução em cache](#cached-runs) roda a ferramenta de novo, então ela lê
+dados atualizados do serviço.
 
 Retorne só o que o passo precisa, como os assuntos em vez dos e-mails
 inteiros. Os segredos configurados são ocultados dos resultados das
@@ -225,6 +311,10 @@ const captureEvidence = defineTool(
 - `attachScreenshot(pixels, label)` adiciona a imagem aos artefatos do passo
   e retorna o id de artefato da imagem. Um rótulo reutilizado gera um arquivo
   numerado (`evidence-2.png`).
+- Uma [execução em cache](#cached-runs) roda essa ferramenta de novo, e o id
+  de `evidence` que ela retorna muda em toda execução, então o replay é
+  interrompido ali. Retorne um valor estável, como `{ saved: true }`, para o
+  passo continuar sendo reproduzido.
 
 ## Kits de ferramentas para dispositivos
 

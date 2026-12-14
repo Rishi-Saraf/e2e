@@ -8,7 +8,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { EngineError, raceAbort, revocableHandle, type EngineDisposeOptions, type EngineOpenOptions, type EngineStartOptions, type EngineWorker } from '@e2e-dev/core/engine';
-import { mobileApp, type MobileApp } from './app.ts';
+import { mobileApp, type MobileAppDeclaration } from './app.ts';
 import { deviceKey, type MobileWorkerData } from './bindings.ts';
 import type { MobileExtension } from './engine.ts';
 import { deviceHolder } from './errors.ts';
@@ -34,7 +34,7 @@ const CLEANUP_MS = 10_000;
 
 /** What a surface on a device the pool acquires starts with: the session it runs under, and the run it belongs to. */
 interface FreeDeviceStart {
-  readonly app: MobileApp;
+  readonly app: MobileAppDeclaration;
   readonly projectRoot: string;
   readonly session: string;
   readonly runId: string;
@@ -104,7 +104,7 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
  * drive, under the first slot's session of a run id of its own. A provider
  * leases only in `prepare`, so a leased pool without one has nothing to drive.
  */
-async function startUnprepared(runtime: MobileRuntime, app: MobileApp, projectRoot: string, signal: AbortSignal, notice: (line: string) => void): Promise<MobileWorkerScope> {
+async function startUnprepared(runtime: MobileRuntime, app: MobileAppDeclaration, projectRoot: string, signal: AbortSignal, notice: (line: string) => void): Promise<MobileWorkerScope> {
   const runId = randomUUID();
   const own = { session: runtime.pool.sessionFor(runId, 0, 'unprepared'), runId, targetName: 'unprepared' };
   const primary = await startOnFreeDevice(runtime, { ...own, app, projectRoot, primary: true }, new Set(), signal, notice);
@@ -137,7 +137,7 @@ export class MobileWorkerScope implements EngineWorker<MobileExtension> {
     /** The surface on the worker's own device, which its first handle drives. */
     readonly primary: AgentDeviceSurface,
     private readonly own: MobileWorkerData,
-    private readonly app: MobileApp,
+    private readonly app: MobileAppDeclaration,
     private readonly projectRoot: string,
     private readonly notice: (line: string) => void,
   ) {}

@@ -9,7 +9,7 @@ keywords: [WebDriver BiDi, Firefox, Chromium, cross-browser]
 both browsers speak. Tests use the same `agent`, `screen`, and `expect` APIs
 as on the [web engine](/web), and browser members on `context` with the same
 names, such as `context.cookies()`.
-Available from `@e2e-dev/bidi` 0.0.1.
+Available from `@e2e-dev/bidi` 0.1.0.
 
 <Warning>
   **The BiDi engine is experimental.** It covers fewer browser features
@@ -96,11 +96,11 @@ so it starts with no cookies, storage, or tabs from another test.
 import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
-test('signs in', async ({ app, screen, context }) => {
-  await app.open('/sign-in');
+test('signs in', async ({ screen, context }) => {
+  await screen.navigate('/sign-in');
   await screen.getByLabel('Email').fill('ada@example.test');
   await screen.getByRole('button', 'Sign in').tap();
-  await expect(context).toHaveURL(/\/dashboard$/);
+  await expect(screen).toHaveURL(/\/dashboard$/);
   expect(await context.cookies()).toContainEqual(expect.objectContaining({ name: 'session' }));
 });
 ```
@@ -112,14 +112,14 @@ members below.
 
 | Area | Members |
 | --- | --- |
-| Navigation | `goto`, `reload`, `back`, `forward`, `url`, `title`, `waitForURL` |
+| Navigation | `screen.navigate(url, { timeout })` and the initial `app.open()` wait for `DOMContentLoaded` (BiDi `interactive`). Use locators to wait for controls. `screen.reload`, `screen.back`, `screen.forward`; `url`, `title`, `waitForURL` |
 | Page | `evaluate`, and `screen.locator` and `screen.frameLocator` on each screen |
-| Input | `keyboard.press`, `down`, `up`, `type`; `mouse.move`, `wheel`, `down`, `up` |
+| Input | `screen.keyboard.press`, `down`, `up`, `type`; `screen.mouse.move`, `wheel`, `down`, `up` |
 | Cookies | `cookies`, `setCookies`, `clearCookies` |
 | Dialogs | `onDialog` |
 | Screens | Each tab is a screen of the test's [`context`](/reference/context), as on the web engine: `context.screens()`, `waitForScreen()`, `newScreen()`, and `context.create()` for a second user |
 | Viewport | `setViewport` |
-| Matchers | `expect(context).toHaveURL`, `toHaveTitle`, `toHaveClass` |
+| Matchers | `expect(screen).toHaveURL`, `toHaveTitle`, `toHaveClass` |
 
 Sessions work too: a setup test's `session.save()` keeps the user context's
 cookies and each open origin's `localStorage`, and a restore replaces them.

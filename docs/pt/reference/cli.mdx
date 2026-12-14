@@ -631,11 +631,11 @@ Guide for e2e 0.24.0, but package.json declares e2e 0.23.0 and no installed copy
 
 ##### Plugins e registries de skills
 
-O plugin do e2e instala as skills `e2e`, `create-verification-skill` e
-`migrate-to-e2e` para todos os projetos, não o pacote npm. O repositório do
-e2e é um marketplace de plugins para Claude Code e Codex, e para o Grok Build,
-que lê os arquivos do Claude Code. O Cursor carrega o plugin da própria pasta
-de plugins locais.
+O plugin do e2e instala as skills `e2e`, `create-verification-skill`,
+`migrate-to-e2e` e `desktop-computer-use` para todos os projetos, não o pacote
+npm. O repositório do e2e é um marketplace de plugins para Claude Code e
+Codex, e para o Grok Build, que lê os arquivos do Claude Code. O Cursor
+carrega o plugin da própria pasta de plugins locais.
 
 <CodeGroup>
 ```bash Claude
@@ -662,7 +662,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 - No Cursor Teams e Enterprise, plugins locais precisam da configuração de
   administrador **Allow Local Plugin Imports**, ou um administrador importa
   `e2e-inc/e2e` como marketplace da equipe.
-- Invoque as outras duas skills sob o nome do plugin: `/e2e:<skill>` no
+- Invoque as outras skills sob o nome do plugin: `/e2e:<skill>` no
   Claude Code, `$e2e:<skill>` no Codex e `/<skill>` no Cursor.
 - O plugin também adiciona o [servidor MCP](/reference/mcp#setup).
 
@@ -681,14 +681,16 @@ codex plugin marketplace upgrade e2e
 ```
 </CodeGroup>
 
-As três skills também estão publicadas no [ClawHub](https://clawhub.ai/) sob
-`@e2e`, para o OpenClaw. O Hermes Agent lê o repositório como um tap:
+As skills também estão publicadas no [ClawHub](https://clawhub.ai/) sob
+`@e2e`, para o OpenClaw (a `desktop-computer-use` a partir do `e2e` 0.27.0).
+O Hermes Agent lê o repositório como um tap:
 
 <CodeGroup>
 ```bash OpenClaw
 openclaw skills install @e2e/e2e
 openclaw skills install @e2e/create-verification-skill
 openclaw skills install @e2e/migrate-to-e2e
+openclaw skills install @e2e/desktop-computer-use
 ```
 
 ```bash Hermes
@@ -858,7 +860,7 @@ Arquivos de teste, diretórios ou globs relativos à raiz do projeto:
 | `--workers <n>` | Substitui `config.workers`; um inteiro de 1 a 1024. Padrão: a configuração. |
 | `--fully-parallel` | Roda os testes de um arquivo em paralelo em todo alvo, prevalecendo sobre [`fullyParallel`](/reference/config#fullyparallel) na configuração e em um alvo. |
 | `--action-timeout <ms>` | Substitui [`actionTimeout`](/reference/config#actiontimeout) nesta execução; um inteiro de 1 a 2147483647, e qualquer outro valor é um erro de uso, código de saída 2. Padrão: a configuração, senão `30000`. O `timeout` da própria chamada ainda prevalece. |
-| `--assertion-timeout <ms>` | Substitui [`assertionTimeout`](/reference/config#assertiontimeout) nesta execução; um inteiro de 1 a 2147483647, e qualquer outro valor é um erro de uso, código de saída 2. Padrão: a configuração, senão `5000`. O `timeout` do próprio matcher ainda prevalece. |
+| `--assertion-timeout <ms>` | Substitui [`expect.timeout`](/reference/config#expect-timeout) nesta execução; um inteiro de 1 a 2147483647, e qualquer outro valor é um erro de uso, código de saída 2. Padrão: a configuração, senão `5000`. O `timeout` do próprio matcher ainda prevalece. |
 | `--max-failures <n>` | Interrompe a execução quando esse número de testes (pelo menos 1) falhou ou excedeu o tempo limite. Os testes que estão rodando em outros workers terminam `interrupted`. Os testes não iniciados, incluindo o resto do arquivo cujo teste atingiu o limite, são pulados com a causa `failure-limit` e o motivo `run stopped after 3 failures (--max-failures 3)`. Sai com código 1, o código das próprias falhas, não com 130. |
 | `--max-duration <ms>` | Substitui [`maxDuration`](/reference/config#maxduration) em uma execução; um inteiro de 1 a 2147483647. Padrão: a configuração. Sai com código 1, não com 130. |
 | `--repeat-each <n>` | Roda cada teste selecionado esse número de vezes, pelo menos 1. Padrão: `1`. Cada rodada é um resultado próprio, com `repeat` de 0 a `n - 1` e um `id` próprio. O reporter list dá às rodadas seguintes os títulos `(repeat #1)`, `(repeat #2)` e coloca os artefatos delas em um diretório `repeat-<n>`. Os testes de preparação rodam uma vez. Com o cache de replay ligado, a primeira rodada grava e as demais reproduzem; adicione `--no-cache` para chamar o modelo a cada vez. O resumo do `list` ganha uma linha `Repeats` (`1 of 2 tests passed all 5 runs`) e uma linha por teste que não passou em todas as rodadas, nomeando as rodadas que falharam. A página `markdown` traz a mesma contagem. |

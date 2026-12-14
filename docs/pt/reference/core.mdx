@@ -64,7 +64,7 @@ const shop = await launch(web(), {
 | `artifactsDir` | `string` | um diretório temporário |
 | `cwd` | `string` | `process.cwd()` |
 | `env` | `NodeJS.ProcessEnv` | `process.env` |
-| `onNotice` | `(message: string) => void` | - |
+| [`onEvent`](#onevent) | `(event: SessionEvent) => void` | - |
 
 - `secrets`: valores por nome, cada um com 6 caracteres ou mais. Veja
   [Passar segredos](/core#pass-secrets).
@@ -78,14 +78,16 @@ const shop = await launch(web(), {
   o host fecha.
 - `cwd`: a base a partir da qual os caminhos de upload, `artifactsDir` e o
   diretório de cache de um agente são resolvidos.
-- `onNotice`: o progresso fora das operações, como o download de um navegador
-  ou a reserva de um dispositivo.
+- `env`: o ambiente a partir do qual `secrets` e o app são resolvidos. A
+  engine lê o próprio `process.env`. A partir do `@e2e-dev/core` 0.27.0: as
+  releases anteriores também passavam `env` para a engine.
+- `onEvent`: o que aconteceu fora das operações, no host ou em qualquer sessão
+  dele. Veja [`onEvent`](#onevent).
 
 | Lança | Quando |
 | --- | --- |
-| `INVALID_ARGUMENT` | O primeiro argumento não é uma engine, ou uma opção ou chave de `app` é desconhecida. |
-| `INVALID_CONFIG` | A engine recusa o app: `web()` sem `app.url`, `mobile()` ou `desktop()` sem `app.bundleId` ou `app.appPath`, `desktop()` com `app.url`, `app.permissions` ou um `app.appPath` que não é um bundle `.app`. |
-| `WORKER_PROTOCOL` | Outro host é dono desta instância da engine. Chame a factory de novo: `launch(web())`. |
+| `INVALID_ARGUMENT` | O primeiro argumento não é uma engine, uma opção é desconhecida, ou `app` tem `command`, `readyUrl` ou `environment`. |
+| `INVALID_CONFIG` | A engine recusa o app: `web()` sem `app.url`, `mobile()` ou `desktop()` sem `app.bundleId` ou `app.appPath`, `desktop()` com `app.url`, `app.permissions` ou um `app.appPath` que não é um bundle `.app`, ou uma chave de `app` que a engine não aceita. |
 
 <a id="app" />
 
@@ -96,6 +98,7 @@ O que `app.open()` abre em um navegador ou inicia em um dispositivo ou em um Mac
 | Campo | Para | Significado |
 | --- | --- | --- |
 | `url` | `web()` | A URL do app. `app.open(path)` resolve o caminho em relação a ela. |
+| `basicAuth` | `web()` | Credenciais HTTP Basic para a origem de `url`. Veja a [configuração](/reference/config#basicauth). |
 | `bundleId` | `mobile()`, `desktop()` | O app instalado que será iniciado. |
 | `appPath` | `mobile()`, `desktop()` | O build do app contra o qual o programa roda, um `.app` ou um `.apk` (`desktop()` aceita só um `.app`). Veja a [configuração](/reference/config#apppath). |
 | `linkBase` | `mobile()` | A base à qual `app.open(path)` junta o caminho, abrindo o resultado como link. Veja a [configuração](/reference/config#linkbase). |
@@ -116,6 +119,41 @@ O tempo limite padrão de uma operação, em milissegundos. Sem ele:
 | Um passo do agente | 120000, ou o `timeout` da própria chamada |
 
 `timeout` define as duas primeiras linhas. Não há prazo de sessão.
+
+<a id="onevent" />
+
+##### `onEvent`
+
+O que aconteceu fora das operações, no host ou em qualquer sessão dele, como
+um `SessionEvent`, exportado de `@e2e-dev/core`:
+
+| `type` | Campos | Significado |
+| --- | --- | --- |
+| `notice` | `message` | Progresso, como o download de um navegador ou a reserva de um dispositivo. Os segredos são ocultados. |
+| `console` | `level`, `text` | Uma linha do console do app. |
+| `pageError` | `text` | Um erro que nada no app capturou. |
+| `network` | `method`, `url`, `status?`, `error?` | Uma requisição que falhou ou recebeu uma resposta com status de erro. |
+| `system` | `level`, `text` | Uma linha do sistema em que o app roda, como um crash. |
+| `navigation` | `line` | Para onde o app foi por conta própria. |
+| `error` | `error` | Uma falha em um caminho que nenhuma chamada aguardava, como um handler de rota que lança um erro. O `close()` da sessão também falha com ela, e não a próxima chamada. |
+
+Todo evento chega com os segredos da sessão ocultados, entre eles a senha de
+`app.basicAuth`. Um `error` chega como uma cópia do erro, com a mensagem e a
+stack ocultadas e sem a `cause`. O que `onEvent` lança, ou o motivo com que
+uma promise retornada por ele é rejeitada, é ignorado.
+
+```ts
+const host = await launch(web(), {
+  app: { url: 'http://localhost:3000' },
+  onEvent: (event) => {
+    if (event.type === 'notice') console.log(event.message);
+    if (event.type === 'error') console.error(event.error);
+  },
+});
+```
+
+A partir do `@e2e-dev/core` 0.27.0. As releases anteriores aceitavam
+`onNotice(message)` em vez disso, e não tinham eventos do app nem `error`.
 
 ### Host
 
@@ -172,9 +210,6 @@ lança um `AggregateError` com as falhas.
 | `app` | [`App`](/reference/app) |
 | [`context`](#context) | `SessionContext` |
 | `platform` | `string` |
-| `browser` | [`Browser`](/reference/web), com `web()` |
-| `device` | [`Device`](/reference/mobile), com `mobile()` |
-| `desktop` | [`Desktop`](/reference/desktop), com `desktop()` |
 | [`saveState`](#savestate) | `Promise<SessionState>` |
 | [`setDefaultTimeout`](#setdefaulttimeout) | `void` |
 | `close` | `Promise<void>` |
@@ -191,9 +226,14 @@ rodando falha com `CANCELLED`, assim como toda operação depois de `close`.
 
 Disponível a partir do `@e2e-dev/core` 0.27.0.
 
-A sessão como um [`context`](/reference/context): seu `name`, `target`, `app`
-e `screen` e, em uma engine com abas ou janelas, `screens()` e
-`waitForScreen()`. `session.screen` continua na primeira aba ou janela.
+A sessão como um [`context`](/reference/context): seu `name`, `target`,
+`platform`, `metadata`, `app` e `screen`, o que a engine acrescenta, direto
+nele (`session.context.cookies()` com `web()`, `session.context.setLocale()`
+com `mobile()`, `session.context.launch()` com `electron()`) e, em uma engine
+com abas ou janelas, `screens()` e `waitForScreen()`. `session.screen` continua
+na primeira aba ou janela. As releases anteriores têm esses membros em
+`session.browser`, `session.device` e `session.desktop`, em vez disso. Eles
+continuam funcionando, obsoletos, com os mesmos membros.
 
 ```ts
 const receipt = await session.context.waitForScreen(() => session.screen.getByRole('link', 'Receipt').tap());
@@ -246,6 +286,11 @@ const bytes = await state.export({ key });
 
 Os bytes trazem em texto puro a engine, a plataforma e os nomes dos segredos.
 Os cookies, o armazenamento e os valores dos segredos são criptografados.
+
+| Lança | Quando |
+| --- | --- |
+| `SESSION_INVALID` | O estado criptografado passa de 64 MiB, mais do que `SessionState.import` consegue ler de volta. Cerca de 48 MiB de estado bruto atingem esse limite: o base64, o JSON e os valores dos segredos que o estado carrega somam o resto. |
+| `INVALID_ARGUMENT` | A chave não tem 32 bytes. |
 
 #### `SessionState.import`
 

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
-test('a welcome email reaches a delivered test address', async ({ app, screen }) => {
+test('a welcome email reaches a delivered test address', async ({ screen }) => {
   const address = `delivered+${randomUUID()}@resend.dev`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
   await expect(screen.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
@@ -34,10 +35,10 @@ test('a welcome email reaches a delivered test address', async ({ app, screen })
   expect(email?.html).toContain('Confirm your email');
 });
 
-test('a welcome email to a bounced test address bounces', async ({ app, screen }) => {
+test('a welcome email to a bounced test address bounces', async ({ screen }) => {
   const address = `bounced+${randomUUID()}@resend.dev`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
   await expect(screen.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
@@ -56,7 +57,7 @@ test('a welcome email to a bounced test address bounces', async ({ app, screen }
     .toBe('bounced');
 });
 
-test('a welcome email arrives at the receiving domain', async ({ app, screen }) => {
+test('a welcome email arrives at the receiving domain', async ({ screen }) => {
   test.skip(
     process.env.RESEND_RECEIVING_DOMAIN === undefined || process.env.RESEND_FROM === undefined,
     'Set RESEND_RECEIVING_DOMAIN and a verified RESEND_FROM to send real email.',
@@ -64,7 +65,7 @@ test('a welcome email arrives at the receiving domain', async ({ app, screen }) 
 
   const address = `${randomUUID()}@${process.env.RESEND_RECEIVING_DOMAIN}`;
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
   await expect(screen.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();

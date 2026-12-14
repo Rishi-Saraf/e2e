@@ -95,9 +95,9 @@ export default {
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('app opens', async ({ app, browser }) => {
+test('app opens', async ({ app, screen }) => {
   await app.open('/');
-  await expect(browser.locator('body')).toBeVisible();
+  await expect(screen.locator('body')).toBeVisible();
 });
 ```
     </Accordion>
@@ -229,17 +229,17 @@ test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('the agent opens General', async ({ agent, app, device }) => {
+test('the agent opens General', async ({ agent, app, context }) => {
   await app.open();
   await agent.act('open {section} settings', { params: { section: 'General' } });
 
   await agent.assert('the General settings screen is showing');
-  await expect(device.locator('role=navigation-bar id=General')).toBeVisible();
+  await expect(context.locator('role=navigation-bar id=General')).toBeVisible();
 });
 ```
 
   `app.open()` inicia o app do zero para que cada teste comece limpo, em vez
-  de continuar de onde o anterior parou. `device.locator` aceita
+  de continuar de onde o anterior parou. `context.locator` aceita
   [seletores do agent-device](/mobile#control-the-device).
   </Tab>
 </Tabs>

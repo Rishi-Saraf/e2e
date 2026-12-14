@@ -21,6 +21,7 @@ describe('translate', () => {
     expect(code(new Error('Accessibility.getFullAXTree: session detached'), false)).toBe('INVALID_STATE');
     expect(code(new Error('DOM.resolveNode: No node with given id found'), false)).toBe('NODE_STALE');
     expect(code(new Error('Node is detached: it is no longer in the document'), false)).toBe('NODE_STALE');
+    expect(code(new Error('Runtime.callFunctionOn: Could not find object with given id'), false)).toBe('NODE_STALE');
     expect(code(new Error('something else'), false)).toBe('ENGINE_FAILURE');
   });
 
@@ -28,6 +29,7 @@ describe('translate', () => {
     for (const cause of [
       new Error('Target closed'),
       new Error('No node with given id found'),
+      new Error('Runtime.callFunctionOn: Could not find object with given id'),
       new Error('something else'),
       new EngineError('OPERATION_TIMEOUT', 'timed out', { retryable: false }),
       new EngineError('CANCELLED', 'cancelled', { retryable: false }),

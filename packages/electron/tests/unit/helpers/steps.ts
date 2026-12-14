@@ -17,7 +17,7 @@ export function testSteps(actionMs: number, options: { readonly assertionMs?: nu
         declared === false ? false
         : declared === undefined || declared === 'action' ? actionMs
         : declared === 'assertion' ? (options.assertionMs ?? actionMs)
-        : declared === 'test' ? (options.testMs ?? 30_000)
+        : declared === 'test' || declared === 'lifecycle' || declared === 'navigation' ? (options.testMs ?? 30_000)
         : stepTimeout(declared, step.name);
       const call: EngineCall = { signal, timeoutMs: budget === false ? (options.testMs ?? 30_000) : budget, origin: 'test', ...(options.screenId === undefined ? {} : { screenId: options.screenId }) };
       const pending = run(call, ...args);

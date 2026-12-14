@@ -34,8 +34,8 @@ function rgbAt(png: Rgba, x: number, y: number): [number, number, number] {
 }
 
 test.describe('viewport, screenshots, password masking, and semantic tree', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/visual');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/visual');
   });
 
   test('resizes viewport with setViewport and updates responsive breakpoints', async ({ screen, context }) => {
@@ -48,21 +48,21 @@ test.describe('viewport, screenshots, password masking, and semantic tree', () =
     await expect(screen.locator('#viewport-size')).toHaveText('520x640');
   });
 
-  test('captures viewport, full-page, clipped, and locator screenshots and masks password fields', async ({ app, screen, context }) => {
+  test('captures viewport, full-page, clipped, and locator screenshots and masks password fields', async ({ screen, context }) => {
     await context.setViewport({ width: 960, height: 600 });
 
-    const viewportShot = await app.screenshot('visual-viewport');
+    const viewportShot = await screen.screenshot('visual-viewport');
     expect(existsSync(viewportShot)).toBe(true);
     expect(statSync(viewportShot).size).toBeGreaterThan(100);
     const viewportPng = readPng(viewportShot);
 
-    const fullPageShot = await app.screenshot('visual-full', { fullPage: true });
+    const fullPageShot = await screen.screenshot('visual-full', { fullPage: true });
     expect(existsSync(fullPageShot)).toBe(true);
     const fullPng = readPng(fullPageShot);
     expect(fullPng.height).toBeGreaterThan(viewportPng.height);
 
     // Verify password masking in both main document and iframe pixels against their #ff0000 fill and #00ff00 surround.
-    const probe = await context.evaluate<MaskProbe>(`() => {
+    const probe = await screen.evaluate<MaskProbe>(`() => {
       const scrollX = window.scrollX;
       const scrollY = window.scrollY;
       const mainInput = document.getElementById('visual-password').getBoundingClientRect();
@@ -94,14 +94,14 @@ test.describe('viewport, screenshots, password masking, and semantic tree', () =
     expect(frameSurround[1]).toBeGreaterThan(200);
     expect(frameSurround[0]).toBeLessThan(50);
 
-    const clippedShot = await app.screenshot('visual-clip', { clip: { x: 0, y: 0, width: 200, height: 120 } });
+    const clippedShot = await screen.screenshot('visual-clip', { clip: { x: 0, y: 0, width: 200, height: 120 } });
     expect(existsSync(clippedShot)).toBe(true);
     const clipPng = readPng(clippedShot);
     expect(clipPng.width).toBeGreaterThan(0);
     expect(clipPng.height).toBeGreaterThan(0);
     expect(clipPng.width).toBeLessThan(viewportPng.width);
 
-    const bandBox = await context.evaluate<{ width: number; height: number; dpr: number }>(
+    const bandBox = await screen.evaluate<{ width: number; height: number; dpr: number }>(
       "() => { const r = document.querySelector('[data-testid=\"band-red\"]').getBoundingClientRect(); return { width: r.width, height: r.height, dpr: window.devicePixelRatio }; }",
     );
     const bandShot = await screen.getByTestId('band-red').screenshot('band-red');

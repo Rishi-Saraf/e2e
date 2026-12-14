@@ -9,8 +9,8 @@ import { expectReplayed, onlyActStep, readEntries } from '../helpers/trace-cache
 
 const TITLE = 'opens Library';
 const SUITE = `import { test, expect } from 'e2e';
-test('${TITLE}', async ({ app, agent, screen }) => {
-  await app.open('/route-announcer');
+test('${TITLE}', async ({ agent, screen }) => {
+  await screen.navigate('/route-announcer');
   await agent.act('Open Library');
   await expect(screen.getByTestId('notes')).toHaveText('Meeting notes');
 });`;

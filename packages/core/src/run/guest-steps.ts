@@ -42,11 +42,11 @@ export interface GuestSteps {
    * closes.
    */
   screenshot(capture: SessionScreenshot): Promise<void>;
-  /** Takes a recording `app.startRecording` made in the session, as `screenshot` takes a screenshot. */
+  /** Takes a recording `screen.startRecording` made in the session, as `screenshot` takes a screenshot. */
   recording(capture: SessionRecording): Promise<void>;
   /** Takes a file the app downloaded in the session, as `screenshot` takes a screenshot. */
   download(capture: SessionDownload): Promise<void>;
-  /** Takes a recording `app.startRecording` made in the session that a hosted service keeps, whatever the test's `video` says. */
+  /** Takes a recording `screen.startRecording` made in the session that a hosted service keeps, whatever the test's `video` says. */
   recordingLink(link: SessionRecordingLink): Promise<void>;
   /**
    * Says a check passed on the session: the step at `index` of the session's

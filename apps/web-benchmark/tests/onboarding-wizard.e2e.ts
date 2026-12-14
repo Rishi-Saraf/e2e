@@ -71,8 +71,8 @@ async function completePreferences(screen: WebScreen): Promise<void> {
 }
 
 test.describe('onboarding wizard', () => {
-  test.beforeEach(async ({ app, screen }) => {
-    await app.open('/e/onboarding-wizard');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/onboarding-wizard');
     await expect(screen.getByText('Step 1 of 5')).toBeVisible();
   });
 

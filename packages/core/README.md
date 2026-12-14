@@ -34,7 +34,7 @@ import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
 await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 console.log(await context.screen.getByTestId('sale-price').textContent());
 ```
 
@@ -45,9 +45,9 @@ node prices.ts
 `launch` prepares an engine and returns the first context: one isolated
 client of the app, with `screen`, `agent`, `storage`, and the engine's
 members flat on it (`context.cookies()` on a browser). `context.create()`
-opens another beside it, a second user. `await using` closes the
-context, its siblings, and the engine at the end of the block. On Node.js
-22, call `close()` in a `finally` instead.
+opens another beside it, a second user. Use `await using` for each context
+to close it at the end of its block. On Node.js 22, call `close()` in a
+`finally` block.
 
 TypeScript infers the engine from `launch(web())`. For a helper that uses
 browser methods, import `Context` from `@e2e-dev/core` and `WebEngine` from
@@ -66,11 +66,11 @@ import { mobile } from '@e2e-dev/mobile/engine';
 await using context = await launch(mobile({ platform: 'ios' }), {
   app: { bundleId: 'com.example.shop', linkBase: 'https://shop.example.com' },
 });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 ```
 
-`app.open(path)` opens the app at a path under `linkBase`;
-`app.open()` launches it on its first screen.
+`screen.navigate` opens the app at a path under `linkBase` or a deep link;
+`context.app.open()` opens it on its first screen.
 
 ## Secrets and saved state
 
@@ -81,7 +81,7 @@ await using context = await launch(web(), {
   app: { url: 'https://shop.example.com' },
   secrets: { SHOP_PASSWORD: process.env.SHOP_PASSWORD ?? '' },
 });
-await context.app.open('/login');
+await context.screen.navigate('/login');
 await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 // A Blob: restore it with launch's `storage` or create({ storage }). The same Blob object, in this
 // process, carries the secrets to redact, the engine and app that read it, and its expiry; bytes
@@ -100,7 +100,7 @@ await using root = await launch(web(), {
   cache: { dir: '.shop-bot/cache' },
 });
 await using context = await root.create({ name: 'add-to-cart' });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 await context.agent.act('Add the item to the cart');
 await context.screen.getByText('View cart').waitFor();
 ```
@@ -124,21 +124,25 @@ and may change in any release.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()`, and `linkBase` for `app.open(path)` |
+| `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()`, and `linkBase` for `screen.navigate(path)` |
 | `secrets` | - | Values by name, read with `secrets.get(name)` and redacted from errors and the agent |
 | `storage` | - | A `Blob` from `context.storage.get()`, restored into the first context. The same `Blob` object carries its secrets, engine and app, and expiry in-process; bytes reloaded from disk carry none |
 | `agents` | - | The agents `context.agent` runs: `{ default: { model } }` |
 | `cache` | `'off'` | The replay cache of `agent.act` |
 | `headed` | `false` | Show the browser window |
 | `timeout` | 30000 ms per action, 120000 ms per navigation or restart | One timeout for every operation |
-| `signal` | - | Cancels the launch and every context and operation |
+| `signal` | - | Cancels opening and operations on every context. Close each open context even after aborting. |
 | `artifactsDir` | a temp directory | Where screenshots, downloads, and recordings go |
 | `cwd` | `process.cwd()` | What paths resolve from |
 | `onEvent` | - | What happened outside operations: `notice` progress, such as a browser download, the app's `console`, `pageError`, `network`, `system`, and `navigation` events, and background `error`s |
 
-Closing the context `launch` returned closes every context
-`create()` made, then the engine. Every failure is an error with a `code`:
-check it with `isE2EError(error)`.
+After you close a context, the others stay open and can call `create()`.
+For parallel `create()` calls, use `Promise.allSettled` so you can close every
+context that opened even if another failed.
+The last close releases the worker and removes the temporary directory.
+Pass `artifactsDir` to keep your files.
+
+Check errors with `isE2EError(error)` to read their `code`.
 
 ## Docs
 

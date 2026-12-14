@@ -71,8 +71,8 @@ interface Box {
   readonly height: number;
 }
 
-/** What `stableBox` answers. */
-type StableBox = Awaited<ReturnType<NodeOps['stableBox']>>;
+/** What `probeActionable` answers. */
+type ActionableProbe = Awaited<ReturnType<NodeOps['probeActionable']>>;
 
 /** The checks `waitReady` runs: the `NodeOps` that answer `Readiness`. */
 type ReadinessCheck = { [K in keyof NodeOps]: ReturnType<NodeOps[K]> extends Readiness ? K : never }[keyof NodeOps];
@@ -220,7 +220,7 @@ async function typeKeys(tab: Tab, text: string, delayMs: number, budget: Budget)
 /** Presses a key in the tab, wherever focus is. */
 export async function pressKey(tab: Tab, key: string, budget: Budget): Promise<void> {
   const chord = keyChord(key);
-  await withModifiers(budget, tab, chord.modifiers, () => tab.keyboard.press(chord.key));
+  await budget.send(() => tab.keyboard.pressChord(chord.key, chord.modifiers));
 }
 
 // --- waits ---
@@ -250,45 +250,35 @@ async function waitReady<K extends ReadinessCheck>(target: WaitTarget, check: K,
  * for a frame, still enabled then, and the topmost thing at its centre (or a
  * label for it).
  */
-async function actionablePoint(target: WaitTarget, enabled: boolean): Promise<ViewportPoint> {
+async function actionableTarget(target: WaitTarget, enabled: boolean): Promise<{ readonly point: ViewportPoint; readonly ownBox: Box | null }> {
   let reason = 'it never became actionable';
-  let point: ViewportPoint | undefined;
+  let foundTarget: { readonly point: ViewportPoint; readonly ownBox: Box | null } | undefined;
   let covered = false;
-  const probe = async (): Promise<ViewportPoint | string> => {
-    const state = await op(target, 'checkEnabled', enabled);
-    if (!state.ok) return state.reason;
-    // A reply that came after the wait gave up sends no scroll: the operation has ended, and nothing more may reach the app.
-    if (target.deadline.expired() || target.call.signal.aborted) return reason;
-    // After a read where something covered the element, it is scrolled to the centre, clear of sticky chrome at an edge. The scroll
-    // may wait for the page library's install first, and goes out only while the wait still runs.
+  const topLevel = target.home.context === target.home.tab.context;
+  const probe = async (): Promise<{ readonly point: ViewportPoint; readonly ownBox: Box | null } | string> => {
+    // After a read where something covered the element, it is scrolled to the centre, clear of sticky chrome at an edge.
     const recenter = covered;
     covered = false;
-    if ((await whileWaiting<void | boolean>(target, () => (recenter ? op(target, 'scrollIntoView') : op(target, 'scrollIntoViewIfNeeded', true)))) === ENDED) return reason;
-    if (target.deadline.expired() || target.call.signal.aborted) return reason;
-    // The read waits up to two frames: one that would end past the wait's deadline leaves it to report what it waited for.
-    const settled = await answerOr<StableBox | typeof ENDED>(op(target, 'stableBox'), target.deadline.remaining(), ENDED);
-    if (settled === ENDED || target.call.signal.aborted) return reason;
-    const { box, moving } = settled;
-    if (box === null) return 'it has no box on screen (hidden, or empty)';
-    if (moving) return 'it is still moving';
-    // Checked again once the box holds still: an app can disable or block the element as it scrolls in or settles.
-    const settledState = await op(target, 'checkEnabled', enabled);
-    if (!settledState.ok) return settledState.reason;
-    const metrics = await target.home.tab.call('metrics');
-    // The box is in its own document's viewport, which the read of that document measures; a frame's is the frame's.
-    const shown = target.home.context === target.home.tab.context ? clip(box, metrics.width, metrics.height) : box;
-    if (shown === undefined) return 'it is outside the viewport';
-    const centre = whole({ x: shown.x + shown.width / 2, y: shown.y + shown.height / 2 });
-    const hit = await op(target, 'hitTest', centre.x, centre.y);
-    covered = !hit.ok;
-    if (!hit.ok) return hit.reason;
-    const offset = await target.home.tab.offsetOf(target.home.context, centre);
+    // The probe may wait for the page library's install first, and goes out only while the wait still runs so nothing scrolls after the wait ended.
+    // Its stability check waits up to two frames: one that would end past the wait's deadline leaves it to report what it waited for.
+    const checked = await answerOr<ActionableProbe | typeof ENDED>(
+      whileWaiting<ActionableProbe>(target, () => op(target, 'probeActionable', enabled, recenter)),
+      target.deadline.remaining(),
+      ENDED,
+    );
+    if (checked === ENDED || target.call.signal.aborted) return reason;
+    if (!checked.ok) {
+      covered = checked.covered === true;
+      return checked.reason;
+    }
+    if (topLevel) return { point: checked.point, ownBox: checked.ownBox };
+    const offset = await target.home.tab.offsetOf(target.home.context, checked.point);
     if (offset === undefined) throw stale('the frame the element is in went away');
     if (!offset.hit) {
       covered = true;
       return 'the frame it is in is hidden, or something covers the frame there';
     }
-    return whole({ x: centre.x + offset.x, y: centre.y + offset.y });
+    return { point: whole({ x: checked.point.x + offset.x, y: checked.point.y + offset.y }), ownBox: checked.ownBox };
   };
   await pollCondition({
     deadline: target.deadline,
@@ -300,27 +290,22 @@ async function actionablePoint(target: WaitTarget, enabled: boolean): Promise<Vi
         reason = found;
         return false;
       }
-      point = found;
+      foundTarget = found;
       return true;
     },
     onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
   });
-  if (point === undefined) throw notActionable(`the element cannot take the action: ${reason}`);
-  return point;
+  if (foundTarget === undefined) throw notActionable(`the element cannot take the action: ${reason}`);
+  return foundTarget;
+}
+
+async function actionablePoint(target: WaitTarget, enabled: boolean): Promise<ViewportPoint> {
+  return (await actionableTarget(target, enabled)).point;
 }
 
 /** Rounds a point to whole CSS pixels. */
 function whole(point: ViewportPoint): ViewportPoint {
   return { x: Math.round(point.x), y: Math.round(point.y) };
-}
-
-/** The part of a box inside a viewport of the given size, or undefined when none of it is. */
-function clip(box: Box, width: number, height: number): Box | undefined {
-  const left = Math.max(0, box.x);
-  const top = Math.max(0, box.y);
-  const right = Math.min(width, box.x + box.width);
-  const bottom = Math.min(height, box.y + box.height);
-  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : undefined;
 }
 
 // --- node actions ---
@@ -359,16 +344,14 @@ async function scrollIntoView(step: Step): Promise<void> {
 async function fill(step: Step, value: string): Promise<void> {
   const { budget, home } = step;
   await waitReady(step, 'checkEditable');
-  // A date, time, color, or range input takes no typed text: its value is set, as a browser's own picker does.
-  const set = await budget.send(() => op(step, 'setValue', value));
-  if (set !== null) {
-    if (!set.ok) throw notActionable(set.reason);
+  // Date/time/color/range inputs set their value directly; text fields focus, select, and insert text in one round-trip.
+  const outcome = await budget.send(() => op(step, 'fillValue', value));
+  if (outcome.kind === 'set') {
+    if (!outcome.result.ok) throw notActionable(outcome.result.reason);
     return;
   }
-  // The app's focus handler can hand focus on; text goes only to the node that still holds it.
-  if (!(await budget.send(() => op(step, 'selectContents')))) throw lostFocus();
-  // The selection is replaced by the text inserted, with input events and no key events, as a paste does; pressSequentially types keys.
-  if (await budget.send(() => op(step, 'insertText', value))) return;
+  if (outcome.kind === 'lostFocus') throw lostFocus();
+  if (outcome.kind === 'inserted') return;
   // A browser that refuses the insertion gets the keys typed; an empty value is a Delete key.
   if (value === '') await budget.send(() => home.tab.keyboard.press('Delete'));
   else await budget.send(() => home.tab.keyboard.type(value));
@@ -376,10 +359,10 @@ async function fill(step: Step, value: string): Promise<void> {
 
 async function setChecked(step: Step, want: boolean): Promise<void> {
   const kind = want ? 'check' : 'uncheck';
-  const now = await op(step, 'readChecked');
-  if (now === null) throw notActionable(`Not a checkbox or radio button: the element has no checked state to ${kind}`);
-  if (now === want) return;
-  if (!want && (await op(step, 'isNativeRadio'))) throw notActionable('uncheck cannot clear a radio button; select another radio in its group');
+  const initial = await op(step, 'checkState', want);
+  if (initial.kind === 'none') throw notActionable(`Not a checkbox or radio button: the element has no checked state to ${kind}`);
+  if (initial.kind === 'already') return;
+  if (initial.kind === 'radio') throw notActionable('uncheck cannot clear a radio button; select another radio in its group');
   await click(step.budget, step.home.tab, await actionablePoint(step, true), {});
   let read = false;
   await pollCondition({
@@ -432,7 +415,7 @@ async function press(step: Step, action: ActionOf<'press'>): Promise<void> {
   const chord = keyChord(action.key);
   await waitReady(step, 'checkConnected');
   await step.budget.send(() => op(step, 'focus'));
-  await withModifiers(step.budget, step.home.tab, chord.modifiers, () => step.home.tab.keyboard.press(chord.key));
+  await step.budget.send(() => step.home.tab.keyboard.pressChord(chord.key, chord.modifiers));
 }
 
 async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promise<void> {
@@ -456,10 +439,25 @@ async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Pro
     if (stat.isDirectory()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is a directory; pass the files themselves`);
     if (!stat.isFile()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is not a regular file; pass the files themselves`);
   }
-  if (!(await op(step, 'isFileInput'))) return await chooseFiles(step, files);
-  await waitReady(step, 'checkFileInput');
-  const takes = await op(step, 'takesFiles', files.length);
-  if (!takes.ok) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${takes.reason}`);
+  let reason = '';
+  let state: 'chooser' | 'ready' | undefined;
+  await pollCondition({
+    deadline: step.deadline,
+    signal: step.call.signal,
+    negated: false,
+    evaluate: async () => {
+      const checked = await op(step, 'fileInputState', files.length);
+      if (checked.kind === 'notReady') {
+        reason = checked.reason;
+        return false;
+      }
+      if (checked.kind === 'invalid') throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${checked.reason}`);
+      state = checked.kind;
+      return true;
+    },
+    onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
+  });
+  if (state === 'chooser') return await chooseFiles(step, files);
   if (files.length === 0) {
     await step.budget.send(() => op(step, 'clearFiles'));
     return;
@@ -550,10 +548,9 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
 }
 
 async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
-  const point = await actionablePoint(step, false);
-  const box = await op(step, 'box');
-  if (box === null) throw notActionable('the element has no box on screen to swipe');
-  await swipe(step.budget, step.home.tab, point, box, action);
+  const target = await actionableTarget(step, false);
+  if (target.ownBox === null) throw notActionable('the element has no box on screen to swipe');
+  await swipe(step.budget, step.home.tab, target.point, target.ownBox, action);
 }
 
 /** Scrolls the node's container to an edge, then waits for it to stay there, as content that loads on reaching the edge may move it. */
@@ -572,7 +569,7 @@ async function scrollTo(step: Step, action: ActionOf<'scrollTo'>): Promise<void>
 
 async function click(budget: Budget, tab: Tab, at: ViewportPoint, options: { readonly clickCount?: number; readonly button?: MouseButton; readonly modifiers?: readonly string[] }): Promise<void> {
   const { clickCount = 1, button = 'left', modifiers = [] } = options;
-  await withModifiers(budget, tab, modifiers, () => tab.mouse.click(at.x, at.y, button, clickCount));
+  await budget.send(() => tab.mouse.click(at.x, at.y, button, clickCount, tab.keyboard.unheldValues(modifiers)));
 }
 
 async function hover(budget: Budget, tab: Tab, at: ViewportPoint): Promise<void> {
@@ -636,30 +633,9 @@ async function swipe(budget: Budget, tab: Tab, at: ViewportPoint, box: { readonl
   const extent = direction === 'up' || direction === 'down' ? box.height : box.width;
   const distance = Math.max(1, Math.round(extent * WHEEL_SHARE[action.momentum ?? 'none']));
   const [deltaX, deltaY] = direction === 'down' ? [0, distance] : direction === 'up' ? [0, -distance] : direction === 'right' ? [distance, 0] : [-distance, 0];
-  await budget.send(() => tab.mouse.move(at.x, at.y));
-  await budget.send(() => tab.mouse.wheel(deltaX, deltaY));
+  await tab.syncWheelFrame(budget);
+  await budget.send(() => tab.mouse.wheelAt(at.x, at.y, deltaX, deltaY));
   await tab.call('nextFrame').catch(() => undefined);
-}
-
-/**
- * Sends `input` with `modifiers` held. Every modifier that went down comes
- * up, whatever happens; one the test already holds stays the test's.
- */
-async function withModifiers(budget: Budget, tab: Tab, modifiers: readonly string[], input: () => Promise<void>): Promise<void> {
-  const { keyboard } = tab;
-  const held: string[] = [];
-  try {
-    for (const modifier of modifiers) {
-      if (keyboard.holds(modifier)) continue;
-      await budget.send(() => {
-        held.push(modifier);
-        return keyboard.down(modifier);
-      });
-    }
-    await budget.send(input);
-  } finally {
-    for (const modifier of held.toReversed()) await keyboard.up(modifier).catch(() => undefined);
-  }
 }
 
 /** A key as the keyboard presses it: the key and the modifiers held with it. */

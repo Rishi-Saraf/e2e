@@ -24,6 +24,11 @@ function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);
 }
 
+/** A RegExp has no enumerable keys by default, so a subset check alone would accept any value. */
+function regexpEquality(actual: unknown, expected: unknown): boolean | undefined {
+  return types.isRegExp(expected) ? equals(actual, expected) : undefined;
+}
+
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
 type Promised<T> = PromisedValueExpectation<T> & NegatedPromisedValueExpectation<T>;
 
@@ -123,7 +128,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
       fail(`toMatchObject takes an object to match against, got ${format(expected)}`);
     }
     this.check(
-      equals(actual, expected, [iterableEquality, subsetEquality]),
+      equals(actual, expected, [iterableEquality, regexpEquality, subsetEquality]),
       () => `expected ${format(actual)} to match object ${format(expected)}`,
       () => `expected ${format(actual)} not to match object ${format(expected)}`,
     );

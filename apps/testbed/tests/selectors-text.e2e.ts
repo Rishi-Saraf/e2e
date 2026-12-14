@@ -32,16 +32,16 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('selectors text', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('text-is() should ignore comments', async ({ screen, context }) => {
-    await context.goto(content(`<div id=me>hel<!-- comment -->lo
+  test('text-is() should ignore comments', async ({ screen }) => {
+    await screen.navigate(content(`<div id=me>hel<!-- comment -->lo
     <!-- comment -->
     world</div>`));
     expect(await screen.locator('div').filter({ hasText: 'hello world' }).getAttribute('id')).toBe('me');
     expect(await screen.getByText('hello world').getAttribute('id')).toBe('me');
   });
 
-  test('hasText and internal:text should match full node text in strict mode', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('hasText and internal:text should match full node text in strict mode', async ({ screen }) => {
+    await screen.navigate(content(`
       <div id=div1>hello<span>world</span></div>
       <div id=div2>hello</div>
     `));
@@ -50,7 +50,7 @@ test.describe('selectors text', { platforms: ['web'], tags: ['playwright'] }, ()
     await expect(screen.locator('div').filter({ hasText: /^helloworld$/ })).toHaveAttribute('id', 'div1');
     await expect(screen.locator('div').filter({ hasText: /^hello$/ })).toHaveAttribute('id', 'div2');
 
-    await context.goto(content(`
+    await screen.navigate(content(`
       <div id=div1><span id=span1>hello</span>world</div>
       <div id=div2><span id=span2>hello</span></div>
     `));

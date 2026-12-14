@@ -2,9 +2,9 @@
 '@e2e-dev/core': minor
 ---
 
-**Breaking:** Change `launch()` to return the first `Context<Engine>` directly. Closing it closes every context `create()` made, then the engine.
+**Breaking:** Change `launch()` to return the first `Context<Engine>` directly. Close each context independently, including those you open with `create()`. The last close releases the worker and removes the temporary artifacts directory.
 
-Import `Context` from `@e2e-dev/core` for launched contexts with `storage`. The test fixture uses `Context` from `e2e` (also exported as `TestContext`) and takes a name and optional saved session in `create()`.
+Import `Context` from `@e2e-dev/core` for launched contexts with `storage`. The test fixture uses `Context` from `e2e` (also exported as `TestContext`) and accepts an optional name and saved session in `create()`.
 
 #### Migration
 
@@ -16,7 +16,7 @@ Import `Context` from `@e2e-dev/core` for launched contexts with `storage`. The 
 - await session.screen.getByLabel('Password').fill(host.secret('PASSWORD'));
 + import { launch, secrets } from '@e2e-dev/core';
 + await using context = await launch(web(), { app: { url }, secrets: { PASSWORD } });
-+ await context.app.open('/login');
++ await context.screen.navigate('/login');
 + await context.screen.getByLabel('Password').fill(secrets.get('PASSWORD'));
 ```
 
@@ -27,7 +27,7 @@ Configure named agents and replay on `launch()`. Each context records verified s
 - await agent.act('Apply the coupon', { cacheKey: 'checkout' });
 + await using root = await launch(web(), { app: { url }, agents: { default: { model } }, cache });
 + await using checkout = await root.create({ name: 'checkout' });
-+ await checkout.app.open('/cart');
++ await checkout.screen.navigate('/cart');
 + await checkout.agent.act('Apply the coupon');
 + await checkout.screen.getByText('Discount applied').waitFor();
 ```

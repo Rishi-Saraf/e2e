@@ -34,11 +34,11 @@ test.describe('sign-in form on Windows', () => {
     await expect(screen.getByTestId('status')).toHaveText('Signed in as Ada on Pro (password: 7 characters)');
   });
 
-  test('puts the keyboard in the password field when it is tapped', async ({ screen, context }) => {
+  test('puts the keyboard in the password field when it is tapped', async ({ screen }) => {
     await screen.getByRole('textbox', 'Username').tap();
     await screen.getByRole('textbox', 'Password').tap();
     await expect(screen.getByRole('textbox', 'Password')).toBeFocused();
-    await context.keyboard.press('x');
+    await screen.keyboard.press('x');
     await expect(screen.getByRole('textbox', 'Username')).toHaveValue('');
     await screen.getByRole('button', 'Sign in').tap();
     await expect(screen.getByTestId('status')).toHaveText('Signed in as  on Pro (password: 1 characters)');
@@ -69,12 +69,12 @@ test.describe('sign-in form on Windows', () => {
     await expect(username).toHaveValue('adagrace');
   });
 
-  test('starts every test from a fresh launch', async ({ screen, context, desktop }) => {
+  test('starts every test from a fresh launch', async ({ screen, context }) => {
     expect(context.platform).toBe('windows');
     await expect(screen.getByTestId('username')).toHaveValue('');
     await expect(screen.getByRole('checkbox', 'Remember me')).not.toBeChecked();
     await expect(screen.getByRole('combobox', 'Plan')).toHaveValue('Pro');
-    const windows = await desktop.windows();
+    const windows = await context.screens();
     expect(await Promise.all(windows.map((window) => window.title()))).toEqual(['Sign In']);
   });
 
@@ -101,7 +101,7 @@ test.describe('sign-in form on Windows', () => {
     await expect(screen.getByTestId('status')).toHaveText('Password is required');
   });
 
-  test('takes a screenshot of the window with the password field painted over', async ({ app, screen }) => {
+  test('takes a screenshot of the window with the password field painted over', async ({ screen }) => {
     const password = screen.getByRole('textbox', 'Password');
     await screen.getByRole('textbox', 'Username').fill('ada');
     await password.fill(credentials.user('ada').password);
@@ -109,7 +109,7 @@ test.describe('sign-in form on Windows', () => {
     const beside = await screen.getByRole('textbox', 'Username').boundingBox();
     expect(field).not.toBeNull();
     expect(beside).not.toBeNull();
-    const file = await app.screenshot('filled');
+    const file = await screen.screenshot('filled');
     // Windows measures boxes and captures in the same physical pixels.
     const image = decode(new Uint8Array(readFileSync(file)));
     expect(blackShare(image, field!)).toBe(1);

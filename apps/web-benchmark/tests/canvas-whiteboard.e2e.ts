@@ -21,8 +21,8 @@ const WHITE = [255, 255, 255];
 const INACTIVE = [221, 221, 221];
 
 test.describe('canvas whiteboard', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/canvas-whiteboard');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/canvas-whiteboard');
   });
 
   test('drags both shapes into their slots and saves', async ({ screen }) => {

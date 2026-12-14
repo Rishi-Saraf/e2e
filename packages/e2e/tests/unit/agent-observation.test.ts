@@ -5,7 +5,7 @@ import { OBSERVED_NAME_LIMIT, OBSERVED_TEXT_LIMIT } from '@e2e-dev/core/lib/engi
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { describeDelta } from '@e2e-dev/core/lib/cache/anchors';
 import { ObservationFeed } from '@e2e-dev/core/lib/agent/observation-feed';
-import { OperationQueue } from '@e2e-dev/core/lib/agent/operation-queue';
+import { OperationQueue } from '@e2e-dev/core/lib/internal/operation-queue';
 import type { AgentContext } from '@e2e-dev/core/lib/agent/invocation';
 import type { StepAccounting } from '@e2e-dev/core/lib/agent/step-accounting';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
@@ -51,6 +51,13 @@ it('enforces tree-only observation requests, projection, and unavailable-tree fa
   const view = await feed.observe({ pixels: true });
   expect(capture).toHaveBeenCalledWith(expect.anything(), { pixels: false, pixelFallback: false });
   expect(view.pixels).toBeUndefined();
+  raw = observation(node('next'));
+  await feed.settleNow('raw');
+  const previous = feed.lastSeen('root');
+  expect(previous?.node.ref.id).toBe('root');
+  expect(previous?.observation.viewport).toEqual({ width: 1280, height: 720 });
+  expect(previous?.observation).not.toHaveProperty('pixels');
+  expect(previous?.observation).not.toHaveProperty('text');
   raw = {
     kind: 'pixels', root: node('root').ref, revision: 'r2', capturedAt: '',
     viewport: { width: 2, height: 2 }, pixels,
@@ -568,6 +575,20 @@ describe('disambiguating attributes', () => {
 });
 
 describe('observation byte budget', () => {
+  it('counts UTF-8 bytes for multibyte labels and either truncation marker', () => {
+    const tree = node('root', { role: 'document', children: [node('link', { role: 'link', name: '東京🧭'.repeat(12) })] });
+    for (const truncated of [false, true]) {
+      for (const maxBytes of [128, 512]) {
+        const prepared = prepareObservation({ ...observation(tree), truncated }, { redact: NO_REDACT, redactCut: NO_REDACT, maxBytes });
+        assert(prepared.kind === 'semantic');
+        expect(prepared.bytes).toBe(Buffer.byteLength(prepared.text));
+        expect(prepared.bytes).toBeLessThanOrEqual(maxBytes);
+        expect(prepared.text.includes('東京')).toBe(maxBytes === 512);
+        expect(prepared.truncated).toBe(truncated || maxBytes === 128);
+      }
+    }
+  });
+
   it('never exceeds the budget, including the truncation marker, and keeps the root and every node', () => {
     // The budget is what keeps a request under the per-call token ceiling, so
     // overshooting it by the marker length can tip a large page over.
@@ -771,7 +792,7 @@ describe('settleObservation', () => {
     expect(source.calls()).toBe(2);
   });
 
-  it('counts a slow first capture toward the change window, then still checks stability', async () => {
+  it('counts a slow first capture toward the change window, and takes its two unchanged captures as held still', async () => {
     vi.useFakeTimers();
     try {
       const started = Date.now();
@@ -787,8 +808,27 @@ describe('settleObservation', () => {
       });
       await vi.runAllTimersAsync();
       expect(await pending).toBe('old');
-      expect(Date.now() - started).toBe(1_400);
-      expect(captures).toBe(3);
+      expect(Date.now() - started).toBe(900);
+      expect(captures).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not take two empty captures at the end of the change wait as held still', async () => {
+    vi.useFakeTimers();
+    try {
+      const started = Date.now();
+      const source = scripted(['old', '', '', '', 'new', 'new']);
+      const pending = settleObservation(source.capture, (value) => value, clock, {
+        changedFrom: { shape: 'old', deadlineMs: started + 150 },
+        transitional: (value) => value === '',
+        stableWaitMs: 1_000,
+        pollMs: 100,
+      });
+      await vi.runAllTimersAsync();
+      expect(await pending).toBe('new');
+      expect(source.calls()).toBe(6);
     } finally {
       vi.useRealTimers();
     }

@@ -456,7 +456,7 @@ test.setup('authenticate', { sessions: ['member'] }, async ({ app, screen, sessi
 
 - `test.setup` precisa ficar no nível superior, não dentro de `describe`.
 - A opção [`sessions`](#sessions) declara os nomes.
-- Um teste consome uma sessão salva com a opção `session`.
+- Um teste consome uma sessão salva com a opção [`session`](#session).
 - O corpo do teste de preparação recebe uma fixture extra, `session`:
 
 ```ts
@@ -743,7 +743,7 @@ e não tem worker para encerrar: um event loop bloqueado trava essa execução.
 | [`only`](#only) | `boolean` | - |
 | [`platforms`](#platforms) | `readonly string[]` | - |
 | [`targets`](#targets) | `readonly string[]` | todos os alvos |
-| `session` | `string` | - |
+| [`session`](#session) | `string` | - |
 | [`agentContext`](#agentcontext) | `string` | - |
 | [`agent`](#agent) | `string \| readonly string[]` | os agentes da execução |
 | [`trace`](#trace) | `RecordingMode` | o da execução |
@@ -1022,7 +1022,7 @@ versões anteriores só a aceitam em `test.setup`.
 
 Em `test` e `describe`: as sessões salvas das quais o teste inicia mais
 contextos, com [`context.create({ name, session })`](/reference/context#create).
-Os testes de preparação delas rodam primeiro, como o de `session`.
+Os testes de preparação delas rodam primeiro, como o de [`session`](#session).
 A lista mais interna prevalece.
 
 ```ts

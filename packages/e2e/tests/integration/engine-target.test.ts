@@ -18,21 +18,24 @@ const { run } = (await import(builtRunnerModule)) as typeof import('../../src/ru
 
 const SUITE = `import { test } from 'e2e';
 
-test('agent drives the toy device', async ({ agent }) => {
+test('agent drives the toy device', async ({ app, agent }) => {
+  await app.open();
   await agent.act('increment the counter to 2');
 });
 `;
 
 const SCREEN_SUITE = `import { test, expect } from 'e2e';
 
-test('screen is unavailable on an engine without location', async ({ screen }) => {
+test('screen is unavailable on an engine without location', async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('button')).toBeVisible();
 });
 `;
 
 const DETERMINISTIC_SUITE = `import { test, expect } from 'e2e';
 
-test('screen and expect drive the toy device over locate', async ({ screen }) => {
+test('screen and expect drive the toy device over locate', async ({ app, screen }) => {
+  await app.open();
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await expect(screen.getByRole('status')).toHaveText('2');
@@ -41,7 +44,8 @@ test('screen and expect drive the toy device over locate', async ({ screen }) =>
 
 const WORKER_LOG_SUITE = `import { test, expect } from 'e2e';
 
-test('the button is there', async ({ screen }) => {
+test('the button is there', async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('button', { name: 'Go' })).toBeVisible();
 });
 `;
@@ -64,6 +68,7 @@ export default {
         open: async () => ({
           async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
           async locate() { return [node]; },
+          openApp: async () => undefined,
           dispose: async () => undefined,
         }),
         dispose: async () => undefined,
@@ -97,6 +102,7 @@ export default {
         open: async () => ({
           async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
           async locate() { return [node]; },
+          openApp: async () => undefined,
           dispose: async () => undefined,
         }),
         dispose: async () => undefined,
@@ -111,7 +117,8 @@ export default {
 /** Holds its worker long enough that the other file starts a second one. */
 const SLOW_SUITE = (title: string) => `import { test, expect } from 'e2e';
 
-test('${title}', async ({ screen }) => {
+test('${title}', async ({ app, screen }) => {
+  await app.open();
   await new Promise((resolve) => setTimeout(resolve, 500));
   await expect(screen.getByRole('button', { name: 'Go' })).toBeVisible();
 });
@@ -201,6 +208,9 @@ function toyEngine(
                     );
                   },
                 }),
+            async openApp() {
+              lifecycle.push('restart');
+            },
             async dispose() {
               lifecycle.push('close');
             },
@@ -257,7 +267,7 @@ describe('engine targets', () => {
       });
       expect(outcome.exitCode).toBe(0);
       expect(toy.current()).toBe(2);
-      expect(toy.lifecycle).toEqual(['start', 'open', 'close', 'dispose']);
+      expect(toy.lifecycle).toEqual(['start', 'open', 'restart', 'close', 'dispose']);
       const reportTarget = outcome.report.run.targets.find((entry) => entry.id === 'toy-sim');
       expect(reportTarget?.engine.name).toBe('toy-device');
       expect(reportTarget?.platform).toBe('ios');
@@ -302,7 +312,7 @@ describe('engine targets', () => {
         quiet: true,
       });
       expect(outcome.exitCode).toBe(0);
-      expect(toy.lifecycle).toEqual(['start', 'open', 'close', 'dispose']);
+      expect(toy.lifecycle).toEqual(['start', 'open', 'restart', 'close', 'dispose']);
     } finally {
       project.cleanup();
     }
@@ -347,7 +357,7 @@ describe('engine targets', () => {
         },
       });
       expect(outcome.exitCode).toBe(0);
-      expect(toy.lifecycle).toEqual(['prepare', 'start', 'open', 'close', 'dispose', 'prepare.dispose']);
+      expect(toy.lifecycle).toEqual(['prepare', 'start', 'open', 'restart', 'close', 'dispose', 'prepare.dispose']);
       // The worker's start line arrives as the same event, its target
       // named by the event and its worker by the message.
       expect(notices).toEqual([
@@ -505,7 +515,7 @@ describe('engine targets', () => {
       });
       // The tests ran and passed; only the teardown is in error, and the run still reported.
       expect(outcome.results.map((result) => result.status)).toEqual(['passed']);
-      expect(toy.lifecycle).toEqual(['prepare', 'start', 'open', 'close', 'dispose', 'prepare.dispose']);
+      expect(toy.lifecycle).toEqual(['prepare', 'start', 'open', 'restart', 'close', 'dispose', 'prepare.dispose']);
       expect(errors).toEqual([{ code: 'CLEANUP_TIMEOUT', phase: 'cleanup' }]);
     } finally {
       project.cleanup();

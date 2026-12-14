@@ -18,7 +18,7 @@ const MADE = `import { test, expect, secrets } from 'e2e';
 test('the test session shows a value only a context it closed resolved', async ({ app, screen, context }) => {
   await app.open();
   const guest = await context.create({ name: 'guest' });
-  await guest.app.open('/');
+  await guest.screen.navigate('/');
   await guest.screen.getByLabel('Code').fill(secrets.get('CODE'));
   await guest.close();
   globalThis.madeContextSecretTree = await screen.tree();
@@ -61,15 +61,15 @@ import { createFakeEngine, FAKE_APP } from '../../../helpers/fake-engine.ts';
 
 let standalone: Context;
 
-test('launch inside a test', async ({ app }) => {
-  await app.open('/reported');
+test('launch inside a test', async ({ screen }) => {
+  await screen.navigate('/reported');
   standalone = await launch(createFakeEngine({ video: true }).engine, { app: FAKE_APP });
-  await standalone.app.open('/standalone');
+  await standalone.screen.navigate('/standalone');
 });
 
 test.afterAll(async () => {
   await using context = standalone;
-  await context.app.open('/after-test');
+  await context.screen.navigate('/after-test');
 });
 `,
       },
@@ -99,7 +99,7 @@ const test = base.extend<{}, { openStandalone: (path: string) => Promise<void> }
   openStandalone: [async ({}, use) => {
     const launched = await launch(createFakeEngine().engine, { app: FAKE_APP });
     try {
-      await use(async (target) => { await launched.app.open(target); });
+      await use(async (target) => { await launched.screen.navigate(target); });
     } finally {
       await launched.close();
     }

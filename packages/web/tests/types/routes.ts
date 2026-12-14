@@ -31,7 +31,7 @@ import type { Browser, Dialog, PageResponse, RouteContinueOverrides, RouteFulfil
 ({ method: 'POST', url: '**/api/orders', times: 1 }) satisfies RouteMatcher;
 
 declare const browser: Browser;
-void (browser.waitForDownload(async () => {}).then(file => file.absolutePath) satisfies Promise<string>);
+void (browser.waitForDownload(async () => {}).then(file => file.path) satisfies Promise<string>);
 void (browser.unrouteAll() satisfies Promise<void>);
 void (browser.route({ method: 'POST', url: '**/api/orders' }, () => {}) satisfies Promise<void>);
 void (browser.unroute({ method: 'POST', url: '**/api/orders' }) satisfies Promise<void>);

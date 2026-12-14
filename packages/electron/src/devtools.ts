@@ -11,6 +11,8 @@ import { activeUnder, nodeOp, queryAll, type NodeOps } from './in-page/node-ops.
 import { thrown, WORLD_NAME, type PageTarget } from './page.ts';
 import { DomSnapshot } from './snapshot.ts';
 
+// The function itself is the receiver. Its arguments cross the protocol as data.
+const CALL = 'function (...args) { return this(...args); }';
 const NODE_OP = nodeOp.toString();
 const ACTIVE_UNDER = activeUnder.toString();
 
@@ -117,7 +119,7 @@ export class DevTools {
     try {
       return await work(session, contextId, group);
     } finally {
-      await session.send('Runtime.releaseObjectGroup', { objectGroup: group }).catch(() => undefined);
+      void session.send('Runtime.releaseObjectGroup', { objectGroup: group }).catch(() => undefined);
     }
   }
 
@@ -131,8 +133,9 @@ export class DevTools {
       const { object } = await session.send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup });
       if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the window`);
       const { result, exceptionDetails } = await session.send('Runtime.callFunctionOn', {
-        objectId: object.objectId,
-        functionDeclaration: NODE_OP,
+        objectId: await page.script(NODE_OP, executionContextId),
+        functionDeclaration: CALL,
+        objectGroup,
         arguments: [{ objectId: object.objectId }, { value: name }, { value: args }],
         returnByValue: true,
         awaitPromise: true,
@@ -152,10 +155,10 @@ export class DevTools {
       const { object } = await session.send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup });
       if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the window`);
       const { result, exceptionDetails } = await session.send('Runtime.callFunctionOn', {
-        objectId: object.objectId,
-        functionDeclaration: NODE_OP,
-        arguments: [{ objectId: object.objectId }, { value: 'followLabel' satisfies keyof NodeOps }, { value: [] }],
+        objectId: await page.script(NODE_OP, executionContextId),
+        functionDeclaration: CALL,
         objectGroup,
+        arguments: [{ objectId: object.objectId }, { value: 'followLabel' satisfies keyof NodeOps }, { value: [] }],
       });
       if (exceptionDetails !== undefined) throw new Error(thrown(exceptionDetails));
       if (result.objectId === undefined) return backendNodeId;
@@ -187,8 +190,9 @@ export class DevTools {
         active = inner;
       }
       const { result } = await session.send('Runtime.callFunctionOn', {
-        objectId: active,
-        functionDeclaration: NODE_OP,
+        objectId: await page.script(NODE_OP, executionContextId),
+        functionDeclaration: CALL,
+        objectGroup,
         arguments: [{ objectId: active }, { value: 'takesText' satisfies keyof NodeOps }, { value: [] }],
         returnByValue: true,
       });
@@ -202,8 +206,11 @@ export class DevTools {
    * queries `selectors` in the same call.
    */
   async read(page: PageTarget, options: PageReadOptions, selectors: readonly string[]): Promise<PageRead> {
-    const { result, exceptionDetails } = await page.session.send('Runtime.evaluate', {
-      expression: `(${PAGE_READ})(${JSON.stringify({ ...options, screen: undefined })}, ${JSON.stringify(selectors)}, ${JSON.stringify(options.screen ?? null)})`,
+    const { screen, ...read } = options;
+    const { result, exceptionDetails } = await page.session.send('Runtime.callFunctionOn', {
+      objectId: await page.script(PAGE_READ),
+      functionDeclaration: CALL,
+      arguments: [{ value: read }, { value: selectors }, { value: screen ?? null }],
       returnByValue: true,
     });
     if (exceptionDetails !== undefined) throw new Error(thrown(exceptionDetails));
@@ -224,7 +231,7 @@ export class DevTools {
       if (result.objectId === undefined) throw stale(`node ${id} is no longer in the window`);
       return (await session.send('DOM.describeNode', { objectId: result.objectId })).node.backendNodeId;
     } finally {
-      await session.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined);
+      void session.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined);
     }
   }
 

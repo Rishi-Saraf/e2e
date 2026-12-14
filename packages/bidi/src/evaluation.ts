@@ -1,5 +1,5 @@
 /**
- * `context.evaluate`: the test's code run in the page behind a boundary that
+ * `screen.evaluate`: the test's code run in the page behind a boundary that
  * separates what the code threw from a failure of the transport, and brings
  * the result back as JSON text, as `@e2e-dev/web` does
  * (`packages/web/src/evaluation.ts`).

@@ -2,7 +2,7 @@
  * Media emulation in a real browser: `web({ colorScheme, reducedMotion })`
  * and `context.emulateMedia` reach the page's own `@media` rules, not only
  * `matchMedia`, from the first paint of every page the attempt opens, through
- * `app.restart()` and `app.clearState()`. Driven through the engine and
+ * `app.open({ restart: true })` and `context.storage.clear()`. Driven through the engine and
  * the `browser` fixture, as the attempt executor drives them.
  */
 
@@ -90,7 +90,7 @@ describe('media emulation', () => {
     const expected = loadedWith({ dark: true, reduce: true });
     try {
       expect(await openMedia(booted)).toEqual(expected);
-      await booted.handle.restart(operation());
+      await booted.handle.openApp({ restart: true }, operation());
       expect(await openMedia(booted)).toEqual(expected);
       await booted.handle.reset(operation());
       expect(await openMedia(booted)).toEqual(expected);
@@ -118,7 +118,7 @@ describe('media emulation', () => {
       await browser.emulateMedia({ colorScheme: 'light' });
       expect(await read(booted)).toEqual({ ...loadedWith({ dark: false, reduce: true }), atLoad: { dark: true, reduce: true } });
       const expected = loadedWith({ dark: false, reduce: true });
-      await booted.handle.restart(operation());
+      await booted.handle.openApp({ restart: true }, operation());
       expect(await openMedia(booted)).toEqual(expected);
       await booted.handle.reset(operation());
       expect(await openMedia(booted)).toEqual(expected);

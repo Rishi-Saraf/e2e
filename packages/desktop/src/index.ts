@@ -14,12 +14,7 @@ export * from './engine-entry.ts';
 /** The engine factory as the default export: what `e2e mcp` calls when `open_session` names this package as its `engine`. */
 export { default } from './engine-entry.ts';
 
-/**
- * `test` typed with this engine's `context`, with the desktop's members
- * flat on it (`context.closeApp()`), and `screen`. `desktop` is a fixture
- * too, deprecated: use `context.<method>()`. The same runtime `test` as
- * `e2e`'s; only the fixture types differ.
- */
+/** The runner's `test` with this engine's `app`, `context`, and `screen`. */
 export const test: TestAPI<Omit<TestFixtures, 'context'> & DesktopFixtures, WorkerFixtures> = runnerTest().extend<DesktopFixtures>();
 
 /** `describe` and the hooks, the same functions as `test.describe` and `test.beforeEach`, typed with this engine's `context`. */

@@ -55,11 +55,17 @@ export function isNodeVisible(node: SemanticNode | null): node is SemanticNode {
  * name. Only own entries count: the map arrives as a plain object, so a
  * lookup by name alone would answer `Object.prototype` members like
  * `constructor` or `toString` for an attribute the element never had.
+ *
+ * The name is tried as written, then with its ASCII letters in lower case:
+ * a platform that reads attribute names in any case reports them in lower
+ * case, so `tabIndex` finds `tabindex`, while a name it reports in mixed
+ * case answers to that spelling only.
  */
 export function attributeOf(node: SemanticNode, name: string): string | null {
   const attributes = node.attributes;
-  if (attributes === undefined || !Object.hasOwn(attributes, name)) return null;
-  return attributes[name] ?? null;
+  if (attributes === undefined) return null;
+  const key = Object.hasOwn(attributes, name) ? name : name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return Object.hasOwn(attributes, key) ? (attributes[key] ?? null) : null;
 }
 
 /**
@@ -101,6 +107,8 @@ interface LocatorEngineOptions {
    * them.
    */
   readonly lifecycleTimeout?: number;
+  /** A session tool can bound screen navigation separately from app launches. */
+  readonly navigationTimeout?: number;
   /** Records what an action did under the running step; omitted where no step records (`e2e mcp`). */
   readonly recordEvent?: (event: StepEvent) => void;
   /** Replaces secret values in text an event quotes from the screen, before it is clipped; identity when omitted. */
@@ -158,16 +166,29 @@ export class LocatorEngine {
 
   /**
    * Replaces the default timeouts of the operations that start from now on,
-   * for an `@e2e-dev/core` session's `setDefaultTimeout`. A running operation keeps
-   * the deadline it started with.
+   * for `launch({ timeout })` of `@e2e-dev/core`. A running operation keeps
+   * the deadline it started with. Returns a function restoring the previous defaults.
    */
-  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle: number }): void {
-    this.options = { ...this.options, actionTimeout: timeouts.action, assertionTimeout: timeouts.assertion, lifecycleTimeout: timeouts.lifecycle };
+  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle?: number; readonly navigation?: number }): () => void {
+    const previous = this.options;
+    this.options = {
+      ...previous,
+      actionTimeout: timeouts.action,
+      assertionTimeout: timeouts.assertion,
+      ...(timeouts.lifecycle === undefined ? {} : { lifecycleTimeout: timeouts.lifecycle }),
+      ...(timeouts.navigation === undefined ? {} : { navigationTimeout: timeouts.navigation }),
+    };
+    return () => { this.options = previous; };
   }
 
   /** The default timeout of an app open, restart, or link open, when a program set one. */
   get lifecycleTimeout(): number | undefined {
     return this.options.lifecycleTimeout;
+  }
+
+  /** The default for screen.navigate() when it differs from the app's lifecycle budget. */
+  get navigationTimeout(): number | undefined {
+    return this.options.navigationTimeout;
   }
 
   get session(): TargetSession {

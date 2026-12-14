@@ -1,7 +1,8 @@
 import vm from 'node:vm';
 import { sleep } from '@e2e-dev/core/engine';
 import { describe, expect, it } from 'vitest';
-import { CLOSED_SHADOW_ROOTS_KEY, READER_INIT_SCRIPTS, SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
+import { CLOSED_SHADOW_ROOTS_KEY, encodeJsonTransfer, READER_INIT_SCRIPTS, REGISTRY_KEY, SECURE_FIELD_SELECTOR, type RawObservedNode } from '@e2e-dev/dom';
+import { createPageLibrary } from '../../src/in-page/library.ts';
 import { focusedFrame, installPreloadScripts, LIBRARY_CALL, pageCall, pageRead, type ReadOptions } from '../../src/page-lib.ts';
 import { Budget } from '../../src/budget.ts';
 import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
@@ -118,6 +119,8 @@ function browserWithDocuments(install?: (context: string) => unknown, holdInstal
   connection: BidiConnection;
   commands: LibraryCommand[];
   navigate(context: string): void;
+  startNavigation(context: string): void;
+  load(context: string): void;
   destroy(context: string): void;
 } {
   const commands: LibraryCommand[] = [];
@@ -151,6 +154,13 @@ function browserWithDocuments(install?: (context: string) => unknown, holdInstal
     connection: new BidiConnection(transport),
     commands,
     navigate: (context) => documents.set(context, (documents.get(context) ?? 0) + 1),
+    startNavigation: (context) => {
+      documents.set(context, (documents.get(context) ?? 0) + 1);
+      receive(JSON.stringify({ type: 'event', method: 'browsingContext.navigationStarted', params: { context, navigation: 'nav-1', timestamp: 0, url: 'http://app/' } }));
+    },
+    load: (context) => {
+      receive(JSON.stringify({ type: 'event', method: 'browsingContext.load', params: { context, navigation: 'nav-1', timestamp: 0, url: 'http://app/' } }));
+    },
     destroy: (context) => receive(JSON.stringify({ type: 'event', method: 'browsingContext.contextDestroyed', params: { context, children: [], url: 'about:blank', userContext: 'default', clientWindow: 'w', originalOpener: null, parent: null } })),
   };
 }
@@ -205,6 +215,23 @@ describe('the library kept in each document', () => {
     destroy('top');
     await pageCall(connection, 'top', 'readyState');
     expect(commands.filter((command) => command.args.length === 0)).toHaveLength(2);
+  });
+
+  it('drops the cached handle on browsingContext.navigationStarted and keeps a handle installed before load', async () => {
+    const { connection, commands, startNavigation, load } = browserWithDocuments();
+    await expect(pageCall(connection, 'top', 'readyState')).resolves.toBe('top#0');
+    startNavigation('top');
+    // Installed between DOMContentLoaded and load: must survive the load event for the same document.
+    await expect(pageCall(connection, 'top', 'readyState')).resolves.toBe('top#1');
+    load('top');
+    await expect(pageCall(connection, 'top', 'readyState')).resolves.toBe('top#1');
+    expect(commands.map((command) => command.handle ?? (command.args.length === 0 ? 'install' : 'whole'))).toEqual([
+      'install',
+      'library@top#0',
+      'install',
+      'library@top#1',
+      'library@top#1',
+    ]);
   });
 
   // The dispatcher is a function the call runs directly: nothing a page can replace takes it, and nothing set on it changes what it runs.
@@ -263,5 +290,244 @@ describe('the library kept in each document', () => {
     });
     await expect(drag).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     release();
+  });
+});
+
+describe('shadow root selector queries', () => {
+  it('collects nested shadow roots when ShadowRoot lacks getElementsByTagName', async () => {
+    const queried: string[] = [];
+    const inner = { tagName: 'SPAN', shadowRoot: null };
+    const innerShadow = {
+      querySelectorAll: (css: string) => {
+        queried.push(css);
+        return css === '*' ? [inner] : css === 'span' ? [inner] : [];
+      },
+    };
+    const host = { tagName: 'DIV', shadowRoot: innerShadow };
+    const page = vm.createContext({
+      Symbol,
+      Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
+      document: {
+        documentElement: host,
+        title: '',
+        baseURI: 'http://app/',
+        getElementsByTagName: () => [host],
+        querySelectorAll: () => [],
+      },
+      location: { href: 'http://app/' },
+      innerWidth: 800,
+      innerHeight: 600,
+    });
+    const call = vm.runInContext(`(${LIBRARY_CALL})`, page) as (name: string, json: string) => Promise<unknown>;
+    await call('read', JSON.stringify([{ testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'all', maxNodes: 10, idSeed: 1 } }, ['span'], false])).catch(() => undefined);
+    expect(queried).toEqual(['*', 'span']);
+  });
+});
+
+describe('compact read payload', () => {
+  it('round-trips every observed node field and tristate through createPageLibrary().read() and pageRead', async () => {
+    const rawNodes: RawObservedNode[] = [
+      {
+        parent: -1,
+        role: 'document',
+        name: 'Home',
+        labels: null,
+        text: 'Welcome home',
+        value: null,
+        selection: null,
+        inputPurpose: 'none',
+        states: { checked: null, disabled: false, selected: null, expanded: null, pressed: null, focused: false, hidden: false, secure: false, readonly: null, empty: null },
+        level: null,
+        attributes: {},
+        testId: null,
+        rect: { x: 0, y: 0, width: 1280, height: 720 },
+        origin: null,
+      },
+      {
+        parent: 0,
+        role: 'main',
+        name: null,
+        labels: null,
+        text: 'Welcome home',
+        value: null,
+        selection: null,
+        inputPurpose: 'none',
+        states: { checked: null, disabled: false, selected: null, expanded: null, pressed: null, focused: false, hidden: false, secure: false, readonly: null, empty: null },
+        level: null,
+        attributes: {},
+        testId: null,
+        rect: { x: 0, y: 0, width: 1280, height: 720 },
+        origin: null,
+      },
+      {
+        parent: 1,
+        role: 'button',
+        name: 'Save',
+        labels: ['Save'],
+        text: 'Save',
+        value: null,
+        selection: null,
+        inputPurpose: 'none',
+        states: { checked: null, disabled: false, selected: null, expanded: null, pressed: null, focused: false, hidden: false, secure: false, readonly: null, empty: null },
+        level: null,
+        attributes: {},
+        testId: null,
+        rect: { x: 10, y: 10, width: 60, height: 24 },
+        origin: null,
+      },
+      {
+        parent: 0,
+        role: 'textbox',
+        name: 'Password',
+        labels: ['Password', 'Secret'],
+        text: '',
+        value: '',
+        selection: 'sel',
+        inputPurpose: 'password',
+        states: { checked: true, disabled: true, selected: false, expanded: true, pressed: false, focused: true, hidden: true, secure: true, readonly: true, empty: false },
+        level: 2,
+        attributes: { type: 'password' },
+        testId: 'pw',
+        rect: { x: 10, y: 20, width: 200, height: 30 },
+        origin: { x: 12, y: 22 },
+        frame: 0,
+        frameSelector: 'iframe#auth',
+        frameInset: { x: 1, y: 1, width: 198, height: 28 },
+        ariaHidden: true,
+      },
+    ];
+    const options: ReadOptions = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'all', maxNodes: 100, idSeed: 1 } };
+    const page = vm.createContext({
+      Symbol,
+      Reflect,
+      document: { documentElement: {}, title: 'Home', baseURI: 'http://app/' },
+      location: { href: 'http://app/' },
+      innerWidth: 1280,
+      innerHeight: 720,
+    });
+    const build = vm.runInContext(`(${createPageLibrary.toString()})`, page) as typeof createPageLibrary;
+    const lib = build({
+      readSemantics: () => ({ nodes: rawNodes, ids: ['n1', 'n2', 'n3', 'n4'], truncated: false, frames: [{} as Window] }),
+      encodeJsonTransfer: (value, base64) => encodeJsonTransfer(value as object, base64) as never,
+      nodeOp: (() => null) as never,
+      activeUnder: () => null,
+      placeMasks: () => ({ count: 0, boxes: '', placed: true }),
+      removeMasks: () => ({ count: 0, boxes: '', placed: true }),
+      nextFrame: () => Promise.resolve(),
+      closedShadowRootsKey: CLOSED_SHADOW_ROOTS_KEY,
+      registryKey: REGISTRY_KEY,
+    });
+    const wire = lib.read(options, [], false);
+    const encoded = wire[0] as string;
+    const parsedWire = JSON.parse(encoded) as { packed: { t?: unknown; la?: unknown }[]; idBase?: number; ids?: string[] };
+    expect(parsedWire).toHaveProperty('packed');
+    expect(parsedWire).not.toHaveProperty('nodes');
+    expect(parsedWire.idBase).toBe(1);
+    expect(parsedWire.ids).toBeUndefined();
+    expect(parsedWire.packed[1]?.t).toBe(1);
+    expect(parsedWire.packed[2]?.t).toBe(2);
+    expect(parsedWire.packed[2]?.la).toBe(1);
+
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const { id, params } = JSON.parse(message) as { id: number; params: { arguments?: unknown[] } };
+        const result =
+          params.arguments === undefined
+            ? { type: 'object', handle: 'lib' }
+            : { type: 'array', value: [{ type: 'string', value: encoded }, { type: 'window', value: { context: 'child-1' } }] };
+        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result } })));
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const answer = await pageRead(new BidiConnection(transport), 'top', options, [], false);
+    expect(answer.frames).toEqual(['child-1']);
+    expect(answer.ids).toEqual(['n1', 'n2', 'n3', 'n4']);
+    expect(answer.nodes).toEqual(rawNodes);
+  });
+
+  it('falls back to explicit ids when node ids are non-contiguous', async () => {
+    const rawNodes: RawObservedNode[] = [
+      {
+        parent: -1,
+        role: 'document',
+        name: 'Home',
+        labels: null,
+        text: null,
+        value: null,
+        selection: null,
+        inputPurpose: 'none',
+        states: { checked: null, disabled: false, selected: null, expanded: null, pressed: null, focused: false, hidden: false, secure: false, readonly: null, empty: null },
+        level: null,
+        attributes: {},
+        testId: null,
+        rect: { x: 0, y: 0, width: 1280, height: 720 },
+        origin: null,
+      },
+      {
+        parent: 0,
+        role: 'button',
+        name: 'Save',
+        labels: null,
+        text: 'Save',
+        value: null,
+        selection: null,
+        inputPurpose: 'none',
+        states: { checked: null, disabled: false, selected: null, expanded: null, pressed: null, focused: false, hidden: false, secure: false, readonly: null, empty: null },
+        level: null,
+        attributes: {},
+        testId: null,
+        rect: { x: 10, y: 10, width: 60, height: 24 },
+        origin: null,
+      },
+    ];
+    const nonContiguousIds = ['n1', 'n7'];
+    const options: ReadOptions = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'all', maxNodes: 100, idSeed: 1 } };
+    const page = vm.createContext({
+      Symbol,
+      Reflect,
+      document: { documentElement: {}, title: 'Home', baseURI: 'http://app/' },
+      location: { href: 'http://app/' },
+      innerWidth: 1280,
+      innerHeight: 720,
+    });
+    const build = vm.runInContext(`(${createPageLibrary.toString()})`, page) as typeof createPageLibrary;
+    const lib = build({
+      readSemantics: () => ({ nodes: rawNodes, ids: nonContiguousIds, truncated: false, frames: [] }),
+      encodeJsonTransfer: (value, base64) => encodeJsonTransfer(value as object, base64) as never,
+      nodeOp: (() => null) as never,
+      activeUnder: () => null,
+      placeMasks: () => ({ count: 0, boxes: '', placed: true }),
+      removeMasks: () => ({ count: 0, boxes: '', placed: true }),
+      nextFrame: () => Promise.resolve(),
+      closedShadowRootsKey: CLOSED_SHADOW_ROOTS_KEY,
+      registryKey: REGISTRY_KEY,
+    });
+    const wire = lib.read(options, [], false);
+    const encoded = wire[0] as string;
+    const parsedWire = JSON.parse(encoded) as { idBase?: number; ids?: string[] };
+    expect(parsedWire.idBase).toBeUndefined();
+    expect(parsedWire.ids).toEqual(nonContiguousIds);
+
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const { id, params } = JSON.parse(message) as { id: number; params: { arguments?: unknown[] } };
+        const result = params.arguments === undefined ? { type: 'object', handle: 'lib' } : { type: 'array', value: [{ type: 'string', value: encoded }] };
+        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result } })));
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const answer = await pageRead(new BidiConnection(transport), 'top', options, [], false);
+    expect(answer.ids).toEqual(nonContiguousIds);
+    expect(answer.nodes).toEqual(rawNodes);
   });
 });

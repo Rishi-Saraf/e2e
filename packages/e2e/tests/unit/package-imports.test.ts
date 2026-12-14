@@ -169,11 +169,11 @@ function sourceModule(dir: string, file: string, specifier: string): string | un
 /**
  * Every package the static imports reach from `entry`, each with the chain of
  * files that leads to it, through `@e2e-dev/core` too, since `e2e` runs on it,
- * and how many source modules the walk visited, `entry` included. A dynamic
+ * and the source modules the walk visited, `entry` included. A dynamic
  * import is not followed: that module loads when the code that asks for it
  * runs.
  */
-function startupGraph(dir: string, entry: string): { readonly modules: number; readonly reached: Map<string, string[]> } {
+function startupGraph(dir: string, entry: string): { readonly modules: readonly string[]; readonly reached: Map<string, string[]> } {
   const start = path.join(dir, entry);
   const chains = new Map<string, string[]>([[start, [start]]]);
   const reached = new Map<string, string[]>();
@@ -194,7 +194,7 @@ function startupGraph(dir: string, entry: string): { readonly modules: number; r
       }
     }
   }
-  return { modules: queue.length, reached };
+  return { modules: queue, reached };
 }
 
 /** What a process loads for an entry before it knows what it will do, and the packages that serve only some of what it does. */
@@ -216,6 +216,11 @@ const STARTUP: readonly { readonly dir: string; readonly entry: string; readonly
   { dir: 'core', entry: 'core/index.ts', lazy: ['@swc/anyfiles-image', 'ai', 'zod'] },
 ];
 
+it('imports the engine API without loading the step recorder', () => {
+  const { modules } = startupGraph('core', 'engine/index.ts');
+  expect(modules).not.toContain(path.join('core', 'run', 'steps.ts'));
+});
+
 describe.each(STARTUP)('importing packages/$dir/src/$entry', ({ dir, entry, lazy }) => {
   it(`loads none of ${lazy.join(', ')} until the code that needs it runs`, () => {
     const { reached } = startupGraph(dir, entry);
@@ -225,7 +230,7 @@ describe.each(STARTUP)('importing packages/$dir/src/$entry', ({ dir, entry, lazy
 
   it('is scanned: its static imports reach some module or package at all', () => {
     const { modules, reached } = startupGraph(dir, entry);
-    expect(modules + reached.size).toBeGreaterThan(1);
+    expect(modules.length + reached.size).toBeGreaterThan(1);
   });
 });
 

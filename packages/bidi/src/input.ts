@@ -187,6 +187,20 @@ export class Keyboard {
     return right !== undefined && this.held.has(right);
   }
 
+  /** Unique key codes for the modifiers in `names` that are not currently held. */
+  unheldValues(names: readonly string[]): readonly string[] {
+    const values: string[] = [];
+    const seen = new Set<string>();
+    for (const name of names) {
+      if (this.holds(name)) continue;
+      const value = keyValue(name);
+      if (seen.has(value)) continue;
+      seen.add(value);
+      values.push(value);
+    }
+    return values;
+  }
+
   async down(name: string): Promise<void> {
     const value = keyValue(name);
     await this.send([{ type: 'keyDown', value }]);
@@ -207,6 +221,25 @@ export class Keyboard {
       { type: 'keyUp', value },
     ]);
     // The keyUp released it in the protocol even when the test held it down before.
+    this.held.delete(value);
+  }
+
+  /** Presses and releases `name` while holding any unheld `modifiers`, in one protocol call. */
+  async pressChord(name: string, modifiers: readonly string[]): Promise<void> {
+    const value = keyValue(name);
+    const mods = this.unheldValues(modifiers);
+    const actions: KeyAction[] = [];
+    for (const mod of mods) actions.push({ type: 'keyDown', value: mod });
+    actions.push({ type: 'keyDown', value }, { type: 'keyUp', value });
+    for (let index = mods.length - 1; index >= 0; index -= 1) actions.push({ type: 'keyUp', value: mods[index]! });
+    try {
+      await this.send(actions);
+    } catch (cause) {
+      if (mods.length > 0) {
+        await this.send(mods.toReversed().map((mod): KeyAction => ({ type: 'keyUp', value: mod }))).catch(() => undefined);
+      }
+      throw cause;
+    }
     this.held.delete(value);
   }
 
@@ -272,13 +305,62 @@ export class Mouse {
   }
 
   /** Moves to the point and clicks `count` times in a row, in one call, so the browser counts them as one multi-click. */
-  async click(x: number, y: number, button: MouseButton = 'left', count = 1): Promise<void> {
+  async click(x: number, y: number, button: MouseButton = 'left', count = 1, modifierValues: readonly string[] = []): Promise<void> {
     const code = BUTTONS[button];
     const to = { x: Math.round(x), y: Math.round(y) };
     if (to.x !== 0 || to.y !== 0) this.onPointerMove?.(false);
-    const steps: PointerStep[] = [{ type: 'pointerMove', ...to, origin: 'viewport' }];
+    const steps: PointerStep[] = [];
+    for (let index = 0; index < modifierValues.length; index += 1) steps.push({ type: 'pause', duration: 0 });
+    steps.push({ type: 'pointerMove', ...to, origin: 'viewport' });
     for (let index = 0; index < count; index += 1) steps.push({ type: 'pointerDown', button: code, pressure: PRESSED }, { type: 'pointerUp', button: code });
-    await this.pointer(steps);
+    if (modifierValues.length === 0) {
+      await this.pointer(steps);
+    } else {
+      const keys: KeyAction[] = [];
+      for (const value of modifierValues) keys.push({ type: 'keyDown', value });
+      for (let index = 0; index < 1 + count * 2; index += 1) keys.push({ type: 'pause', duration: 0 });
+      for (let index = modifierValues.length - 1; index >= 0; index -= 1) keys.push({ type: 'keyUp', value: modifierValues[index]! });
+      for (let index = 0; index < modifierValues.length; index += 1) steps.push({ type: 'pause', duration: 0 });
+      try {
+        await this.connection.send('input.performActions', {
+          context: this.context(),
+          actions: [
+            { type: 'key', id: 'e2e-keyboard', actions: keys },
+            { type: 'pointer', id: 'e2e-mouse', parameters: { pointerType: 'mouse' }, actions: steps },
+          ],
+        });
+      } catch (cause) {
+        // WebDriver BiDi aborts on a failing pointer tick before trailing keyUp ticks run, leaving modifiers held.
+        await this.connection
+          .send('input.performActions', {
+            context: this.context(),
+            actions: [{ type: 'key', id: 'e2e-keyboard', actions: modifierValues.toReversed().map((value): KeyAction => ({ type: 'keyUp', value })) }],
+          })
+          .catch(() => undefined);
+        throw cause;
+      }
+    }
+    this.x = to.x;
+    this.y = to.y;
+    if (to.x === 0 && to.y === 0) this.onPointerMove?.(true);
+  }
+
+  /** Moves the pointer to `(x, y)` and scrolls the wheel by `(deltaX, deltaY)` in one protocol call. */
+  async wheelAt(x: number, y: number, deltaX: number, deltaY: number): Promise<void> {
+    const to = { x: Math.round(x), y: Math.round(y) };
+    if (to.x !== 0 || to.y !== 0) this.onPointerMove?.(false);
+    await this.connection.send('input.performActions', {
+      context: this.context(),
+      actions: [
+        {
+          type: 'pointer',
+          id: 'e2e-mouse',
+          parameters: { pointerType: 'mouse' },
+          actions: [{ type: 'pointerMove', ...to, origin: 'viewport', ...(this.pressed.size > 0 ? { pressure: PRESSED } : {}) }],
+        },
+        { type: 'wheel', id: 'e2e-wheel', actions: [{ type: 'pause', duration: 0 }, { type: 'scroll', ...to, deltaX: Math.round(deltaX), deltaY: Math.round(deltaY), origin: 'viewport' }] },
+      ],
+    });
     this.x = to.x;
     this.y = to.y;
     if (to.x === 0 && to.y === 0) this.onPointerMove?.(true);

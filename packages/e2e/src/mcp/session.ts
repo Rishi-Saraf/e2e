@@ -103,7 +103,7 @@ export interface OpenSessionOptions {
   readonly headed?: boolean | undefined;
   /** One test to run in the session before it is handed over, named as `e2e run` takes a positional (`tests/a.e2e.ts:12`). */
   readonly test?: string | undefined;
-  /** Where on the app's URL the session opens instead of its root, as `app.open(path)` takes it. Excludes `test`. */
+  /** Where on the app's URL the session opens instead of its root, as `screen.navigate(path)` takes it. Excludes `test`. */
   readonly path?: string | undefined;
   /**
    * The engine to open on where the project has no config file: a package
@@ -508,9 +508,8 @@ export class SessionHost {
         ...(test === undefined ? {} : { test, agent: test.pair.agent }),
       });
       attemptToClose = attempt;
-      // A device has no URL for the first screen to navigate to, so its
-      // pinned app launches here, as a test's `app.open()` launches it, or
-      // the first observation finds no app open. A test opens the app itself.
+      // An engine without navigate owns the initial open even with app.url configured.
+      // A supplied test opens the app itself.
       if (test === undefined && launchesPinnedApp(target, attempt.session)) {
         openingApp = true;
         try {
@@ -679,7 +678,7 @@ export class SessionHost {
     const url = path ?? base;
     if (url !== undefined && live.step.context.target.verbs.has('navigate')) {
       try {
-        // The engine's app.open resolves a path against app.url, or a device's app.linkBase.
+        // The engine's navigate resolves a path against app.url, or a device's app.linkBase.
         await live.step.run((context) => context.actions.navigate(url));
       } catch (cause) {
         // With no app.url a path the engine cannot resolve (no app.linkBase on a device) is the call's mistake, APP_URL_REQUIRED: no later navigate fixes it.
@@ -688,9 +687,12 @@ export class SessionHost {
         if (base === undefined && classifyError(refusal).category === 'configuration') throw refusal;
         return `Opening ${url} failed: ${errorMessage(cause)}\nUse navigate once the app is reachable.`;
       }
-      live.catalog.lines.opened(path);
+      // The base URL takes a line too: a test's browser opens on a blank page, not at the app.
+      live.catalog.lines.opened(url);
     } else if (launchesPinnedApp(live.target, live.attempt.session)) {
       live.catalog.lines.opened();
+    } else {
+      return `No screen to show: target "${live.target.name}" has no app.url and its engine launches no pinned app, so nothing is open yet.`;
     }
     const observation = await live.step.run(() => live.catalog.context.observe());
     return firstScreenLine(live.screen, observation);

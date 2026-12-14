@@ -2,9 +2,9 @@ import { test } from '@e2e-dev/bidi';
 import { credentials, expect } from 'e2e';
 
 test.describe('cookies, saved sessions, and multi-context isolation', () => {
-  test('reads, sets, and selectively clears cookies', async ({ app, screen, context }) => {
-    await app.open('/cookies');
-    const currentUrl = await context.url();
+  test('reads, sets, and selectively clears cookies', async ({ screen, context }) => {
+    await screen.navigate('/cookies');
+    const currentUrl = await screen.url();
 
     await context.setCookies([
       { name: 'theme', value: 'solar', url: currentUrl },
@@ -38,9 +38,9 @@ test.describe('cookies, saved sessions, and multi-context isolation', () => {
     expect(await context.cookies()).toHaveLength(0);
   });
 
-  test('restores saved HttpOnly cookie and localStorage from session.save', { session: 'ada' }, async ({ app, screen, context }) => {
-    await app.open('/dashboard');
-    await expect(context).toHaveURL('/dashboard');
+  test('restores saved HttpOnly cookie and localStorage from session.save', { session: 'ada' }, async ({ screen, context }) => {
+    await screen.navigate('/dashboard');
+    await expect(screen).toHaveURL('/dashboard');
     await expect(screen.getByRole('status', 'Greeting')).toHaveText('Welcome, ada');
     await expect(screen.getByRole('status', 'Saved theme')).toHaveText('forest');
 
@@ -48,25 +48,25 @@ test.describe('cookies, saved sessions, and multi-context isolation', () => {
     expect(cookies).toContainEqual(expect.objectContaining({ name: 'bidi_session', value: 'ada', httpOnly: true }));
   });
 
-  test('isolates cookies and storage between user contexts via context.create', { sessions: ['ada'] }, async ({ app, screen, context }) => {
-    await app.open('/cookies');
-    await context.setCookies([{ name: 'owner', value: 'primary', url: await context.url() }]);
+  test('isolates cookies and storage between user contexts via context.create', { sessions: ['ada'] }, async ({ screen, context }) => {
+    await screen.navigate('/cookies');
+    await context.setCookies([{ name: 'owner', value: 'primary', url: await screen.url() }]);
     await screen.getByRole('button', 'Save storage').tap();
     await expect(screen.getByTestId('storage-dump')).toContainText('"bidi.note":"hello"');
 
     const second = await context.create({ name: 'grace-user' });
     try {
-      await second.app.open('/cookies');
+      await second.screen.navigate('/cookies');
       await expect(second.screen.getByTestId('storage-dump')).toHaveText('{}');
 
       const grace = credentials.user('grace');
-      await second.app.open('/login');
+      await second.screen.navigate('/login');
       await second.screen.getByLabel('Username').fill(grace.username);
       await second.screen.getByLabel('Password').fill(grace.password);
       await second.screen.getByLabel('Theme').selectOption({ value: 'ember' });
       await second.screen.getByRole('button', 'Sign in').tap();
 
-      await expect(second).toHaveURL('/dashboard');
+      await expect(second.screen).toHaveURL('/dashboard');
       await expect(second.screen.getByRole('status', 'Greeting')).toHaveText('Welcome, grace');
       await expect(second.screen.getByRole('status', 'Saved theme')).toHaveText('ember');
 
@@ -82,7 +82,7 @@ test.describe('cookies, saved sessions, and multi-context isolation', () => {
 
     const restored = await context.create({ name: 'ada-restored', session: 'ada' });
     try {
-      await restored.app.open('/dashboard');
+      await restored.screen.navigate('/dashboard');
       await expect(restored.screen.getByRole('status', 'Greeting')).toHaveText('Welcome, ada');
       await expect(restored.screen.getByRole('status', 'Saved theme')).toHaveText('forest');
     } finally {

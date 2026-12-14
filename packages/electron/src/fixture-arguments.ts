@@ -1,11 +1,11 @@
-/** What the electron members on `context` and each screen's members check of a test's arguments alike. */
+/** Argument checks shared by Electron app, context, and screen operations. */
 
-import { customLocator, isSecret, TestError, type Locator, type Screen } from '@e2e-dev/core/engine';
+import { customLocator, isSecret, TestError, type Locator, type ScreenScope } from '@e2e-dev/core/engine';
 import { selectorExpression } from './locate.ts';
 
 /** A locator for a CSS selector, in the window `screen` reads. */
-export function selectorLocator(screen: Screen, selector: string, api: string): Locator {
-  if (typeof selector !== 'string' || selector.trim() === '') throw new TestError('INVALID_ARGUMENT', `${api} takes a CSS selector string`);
+export function selectorLocator(screen: ScreenScope, selector: string): Locator {
+  if (typeof selector !== 'string' || selector.trim() === '') throw new TestError('INVALID_ARGUMENT', 'screen.locator() takes a CSS selector string');
   return customLocator(screen, selectorExpression(selector));
 }
 
@@ -15,13 +15,4 @@ export function holdsSecret(value: unknown, seen = new Set<unknown>()): boolean 
   if (typeof value !== 'object' || value === null || seen.has(value)) return false;
   seen.add(value);
   return (Array.isArray(value) ? value : Object.values(value)).some((item) => holdsSecret(item, seen));
-}
-
-/**
- * The `timeout` option of an options bag, whatever else the bag holds. Typed
- * as milliseconds, not checked: the step builder fails a call whose timeout
- * is no number of milliseconds.
- */
-export function timeoutOption(options: unknown): number | undefined {
-  return typeof options === 'object' && options !== null ? (options as { readonly timeout?: number }).timeout : undefined;
 }

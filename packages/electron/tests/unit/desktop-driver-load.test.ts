@@ -55,7 +55,7 @@ async function load(): Promise<unknown> {
   vi.resetModules();
   const { desktopDriver } = await import('../../src/desktop-driver.ts');
   try {
-    return desktopDriver('context.menu');
+    return desktopDriver('app.menu');
   } catch (error) {
     return error;
   }

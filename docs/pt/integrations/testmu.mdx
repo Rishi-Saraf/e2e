@@ -250,7 +250,7 @@ Uma tentativa que grava [vídeo](/reference/config#video) recebe:
   não estão disponíveis. Leia os logs no dashboard do TestMu AI e use o TestMu
   AI Tunnel para acessar um servidor na sua rede.
 - **Backspace em dispositivos Android.** `press('Backspace')` e
-  `device.keyboard.press('Backspace')` falham com `UNSUPPORTED_CAPABILITY`:
+  `context.keyboard.press('Backspace')` falham com `UNSUPPORTED_CAPABILITY`:
   esses dispositivos recebem texto pelo WebDriver, e o agent-device não envia
   tecla de apagar ali. Use `clear()` ou `fill()`.
 - **Conexão do navegador em até 60 segundos.** A engine web espera no máximo
@@ -262,7 +262,7 @@ Uma tentativa que grava [vídeo](/reference/config#video) recebe:
 - **Conexões de navegador perdidas.** Uma sessão de navegador não pode ser
   retomada, então uma conexão perdida faz a tentativa falhar.
 - **Downloads no navegador.** Os navegadores do TestMu AI salvam os downloads
-  nas próprias máquinas, então `browser.waitForDownload` falha com
+  nas próprias máquinas, então `context.waitForDownload` falha com
   `ENGINE_FAILURE`. Em vez disso, faça a asserção sobre o link de download ou
   sobre a requisição.
 

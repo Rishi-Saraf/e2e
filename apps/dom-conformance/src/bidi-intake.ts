@@ -4,7 +4,7 @@ import { InfrastructureError } from '@e2e-dev/core/engine';
 import { decodeJsonTransfer, prefersBase64Transfer } from '@e2e-dev/dom';
 import { ensureBrowser, type BrowserName } from '../../../packages/bidi/src/install/index.ts';
 import { launchBrowser } from '../../../packages/bidi/src/launch/launch.ts';
-import { installPreloadScripts } from '../../../packages/bidi/src/page-lib.ts';
+import { decodeReadNodes, installPreloadScripts } from '../../../packages/bidi/src/page-lib.ts';
 import type { BidiConnection } from '../../../packages/bidi/src/protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from '../../../packages/bidi/src/read.ts';
 import { Tab } from '../../../packages/bidi/src/tab.ts';
@@ -36,7 +36,7 @@ function readNodes(method: string, params: unknown, answer: unknown): RawNode[] 
   const result = (answer as { result?: { value?: readonly { value?: unknown }[] } }).result;
   const meta = result?.value?.[0]?.value;
   if (name !== 'read' || typeof meta !== 'string') return undefined;
-  return decodeJsonTransfer<{ nodes: RawNode[] }>(meta).nodes;
+  return decodeReadNodes(decodeJsonTransfer<Parameters<typeof decodeReadNodes>[0]>(meta)) as unknown as RawNode[];
 }
 
 /** `executable` names the build to launch; without it the engine's own pinned build is installed and launched. */

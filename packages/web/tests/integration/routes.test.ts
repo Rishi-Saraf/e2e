@@ -571,7 +571,7 @@ describe('browser route and waitForResponse decisions', () => {
 
   it('keeps a method-narrowed route across a restart', async () => {
     await browser.route({ method: 'POST', url: '**/api/orders' }, (route) => route.fulfill({ body: 'post' }));
-    await surface.restart(call());
+    await surface.openApp({ restart: true }, call());
     page = await surface.ensurePage();
     await page.goto(`${origin}/`);
     const posted = await page.evaluate(async (url) => (await fetch(url, { method: 'POST' })).text(), `${origin}/api/orders`);

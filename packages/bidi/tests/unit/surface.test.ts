@@ -1,14 +1,15 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EngineStepFactory } from '@e2e-dev/core/engine';
-import { createBrowser } from '../../src/browser.ts';
+import { screenMembers } from '../../src/page-members.ts';
+import type { EngineStepFactory, ScreenScope } from '@e2e-dev/core/engine';
+import { contextMembers } from '../../src/browser.ts';
 import { bidi } from '../../src/engine.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
 import type { BidiSurface } from '../../src/surface.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { BidiWorker } from '../../src/worker.ts';
-import { cleanup, deferred, fakeBrowser, listening, operation, signal, started, startedWorker, type Answer, type Heard } from './support/fake-browser.ts';
+import { cleanup, deferred, fakeBrowser, listening, operation, signal, started, startedWorker, withTab, type Answer, type Heard } from './support/fake-browser.ts';
 
 vi.mock('../../src/launch/launch.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/launch/launch.ts')>()), launchBrowser: vi.fn() }));
 
@@ -20,13 +21,37 @@ afterEach(() => {
 /** A top-level context the browser reports created or destroyed. */
 const topLevel = (context: string, userContext: string, url = 'about:blank') => ({ context, parent: null, url, userContext, children: null, clientWindow: 'w', originalOpener: null });
 
+/** Chromium's DevTools telling the mapper an execution context of `frame` was created in `session`. */
+const createdIn = (fake: ReturnType<typeof fakeBrowser>, session: string, id: number, frame: string): void =>
+  fake.emit('goog:cdp.Runtime.executionContextCreated', { event: 'Runtime.executionContextCreated', session, params: { context: { id, origin: 'http://app', name: '', uniqueId: `${session}.${String(id)}`, auxData: { isDefault: true, type: 'default', frameId: frame } } } });
+
+/** A console call with one string argument in execution context `id` of `session`, as the mapper forwards it from Chromium's DevTools. */
+const logIn = (fake: ReturnType<typeof fakeBrowser>, session: string, id: number, type: string, text: string): void =>
+  fake.emit('goog:cdp.Runtime.consoleAPICalled', { event: 'Runtime.consoleAPICalled', session, params: { type, args: [{ type: 'string', value: text }], executionContextId: id, timestamp: 0 } });
+
+/** A worker of `type` attached under `parent` with the DevTools session `session`, started by `frame` when it is a dedicated worker. */
+const attachedIn = (fake: ReturnType<typeof fakeBrowser>, parent: string, session: string, type: string, frame?: string): void =>
+  fake.emit('goog:cdp.Target.attachedToTarget', {
+    event: 'Target.attachedToTarget',
+    session: parent,
+    params: { sessionId: session, waitingForDebugger: false, targetInfo: { targetId: `${session}-target`, type, title: '', url: 'http://app/worker.js', attached: true, canAccessOpener: false, ...(frame === undefined ? {} : { parentFrameId: frame }) } },
+  });
+
+/** An error nothing caught in execution context `id` of `session`, with `stack` as its description. */
+const throwIn = (fake: ReturnType<typeof fakeBrowser>, session: string, id: number, stack: string): void =>
+  fake.emit('goog:cdp.Runtime.exceptionThrown', {
+    event: 'Runtime.exceptionThrown',
+    session,
+    params: { timestamp: 0, exceptionDetails: { exceptionId: 1, text: 'Uncaught', lineNumber: 0, columnNumber: 0, executionContextId: id, exception: { type: 'object', subtype: 'error', className: 'Error', description: stack } } },
+  });
+
 describe('BidiSurface handles', () => {
   it('changes nothing once its handle closed under a new tab, a restart, or a clear', async () => {
     const fake = fakeBrowser();
     const worker = await startedWorker(fake);
     // The handle closes right after `newTab` made its last check, before its caller resumes: nothing is shown.
-    for (const run of [(surface: BidiSurface) => surface.openTab(operation()), (surface: BidiSurface) => surface.restart(operation())]) {
-      const surface = await worker.openSurface(listening());
+    for (const run of [(surface: BidiSurface) => surface.openTab(operation()), (surface: BidiSurface) => surface.openApp({ restart: true }, operation())]) {
+      const surface = await withTab(worker);
       const inner = surface as unknown as { newTab: (generation?: number) => Promise<unknown> };
       const original = inner.newTab.bind(surface);
       let ending: Promise<void> | undefined;
@@ -42,13 +67,13 @@ describe('BidiSurface handles', () => {
     }
 
     // A clear that outlived its budget: the user context it got after its handle closed is removed, and the next handle's stands.
-    const surface = await worker.openSurface(listening());
+    const surface = await withTab(worker);
     const created = deferred<Answer>();
     fake.answers.set('browser.createUserContext', () => created.promise);
     await expect(surface.reset(operation(50))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
     fake.answers.delete('browser.createUserContext');
     await surface.dispose(cleanup);
-    const next = await worker.openSurface(listening());
+    const next = await withTab(worker);
     const shown = next.shownTab()!.context;
     created.resolve({ result: { userContext: 'late' } });
     await vi.waitFor(() => expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toContain('late'));
@@ -79,7 +104,7 @@ describe('BidiSurface handles', () => {
   it('opens a tab in front only once the gesture under way on Firefox ended, so the new tab takes none of its input', async () => {
     const fake = fakeBrowser('firefox');
     const worker = await startedWorker(fake, { browser: 'firefox' });
-    const first = await worker.openSurface(listening());
+    const first = await withTab(worker);
     const pressed = deferred<Answer>();
     const before = fake.calls('input.performActions').length;
     fake.answers.set('input.performActions', () => pressed.promise);
@@ -87,7 +112,7 @@ describe('BidiSurface handles', () => {
     await vi.waitFor(() => expect(fake.calls('input.performActions')).toHaveLength(before + 1));
     fake.answers.delete('input.performActions');
     const tabs = fake.calls('browsingContext.create').length;
-    const opening = worker.openSurface(listening());
+    const opening = withTab(worker);
     await vi.waitFor(() => expect(fake.calls('browser.createUserContext').length).toBeGreaterThan(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fake.calls('browsingContext.create')).toHaveLength(tabs);
@@ -131,27 +156,27 @@ describe('BidiSurface handles', () => {
   it('skips pointer reset on Chromium and resets on Firefox only after a pointer move', async () => {
     const chromiumFake = fakeBrowser('chromium');
     const chromiumWorker = await startedWorker(chromiumFake, { browser: 'chromium' });
-    const c1 = await chromiumWorker.openSurface(listening());
+    const c1 = await withTab(chromiumWorker);
     await c1.openTabs()[0]!.mouse.move(50, 50);
-    const c2 = await chromiumWorker.openSurface(listening());
+    const c2 = await withTab(chromiumWorker);
     expect(chromiumFake.calls('input.performActions')).toHaveLength(1);
     await c1.dispose(cleanup);
     await c2.dispose(cleanup);
 
     const firefoxFake = fakeBrowser('firefox');
     const firefoxWorker = await startedWorker(firefoxFake, { browser: 'firefox' });
-    const f1 = await firefoxWorker.openSurface(listening());
+    const f1 = await withTab(firefoxWorker);
     // First tab in a fresh Firefox window resets the pointer once.
     expect(firefoxFake.calls('input.performActions')).toHaveLength(1);
     // Next handle skips the reset because the pointer is still at (0, 0).
-    const f2 = await firefoxWorker.openSurface(listening());
+    const f2 = await withTab(firefoxWorker);
     expect(firefoxFake.calls('input.performActions')).toHaveLength(1);
     // Moving the pointer marks it dirty, so the next handle resets it again.
     await f2.openTabs()[0]!.mouse.move(80, 40);
-    const f3 = await firefoxWorker.openSurface(listening());
+    const f3 = await withTab(firefoxWorker);
     expect(firefoxFake.calls('input.performActions')).toHaveLength(3);
     // Subsequent handle without another move skips the reset again.
-    const f4 = await firefoxWorker.openSurface(listening());
+    const f4 = await withTab(firefoxWorker);
     expect(firefoxFake.calls('input.performActions')).toHaveLength(3);
     await f1.dispose(cleanup);
     await f2.dispose(cleanup);
@@ -169,8 +194,8 @@ describe('BidiSurface handles', () => {
       signal,
       onEvent: () => undefined,
     });
-    const h1 = await worker.openSurface(listening());
-    const h2 = await worker.openSurface(listening());
+    const h1 = await withTab(worker);
+    const h2 = await withTab(worker);
     expect(fake.calls('input.performActions')).toHaveLength(2);
     await h1.dispose(cleanup);
     await h2.dispose(cleanup);
@@ -182,22 +207,67 @@ describe('BidiSurface handles', () => {
     await handle.dispose(cleanup);
   });
 
-  it('adds the browser members to context flat, names the browser in metadata, and keeps browser as the deprecated alias', async () => {
+  it('adds the browser members to context flat, and names the browser in metadata', async () => {
     const surface = await started(fakeBrowser());
     const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
-    const { members, metadata, browser } = createBrowser(surface, steps, (url) => url);
-    expect(Object.keys(members)).not.toContain('name');
-    expect(Object.keys(members)).not.toContain('version');
-    // Deprecated on arrival: screens replace them on `context`, so only the alias keeps them.
-    for (const deprecated of ['tabs', 'newTab', 'waitForPopup']) expect(Object.keys(members)).not.toContain(deprecated);
-    expect(browser.newTab).toBeTypeOf('function');
-    expect(members.cookies).toBe(browser.cookies);
-    expect({ ...metadata }).toEqual({ browser: browser.name, version: browser.version });
-    expect(metadata.browser).toBe(surface.identity().name);
-    // `expect(context)` and `expect(browser)` reach the same matchers.
+    const { members, metadata } = contextMembers(surface, steps, (url: string) => url);
+    expect(Object.keys(members).toSorted()).toEqual(['clearCookies', 'cookies', 'onDialog', 'setCookies', 'setViewport']);
+    expect({ ...metadata }).toEqual({ browser: surface.identity().name, version: surface.identity().version });
     const brand = Symbol.for('e2e.expectation.v1');
-    expect(Object.keys(Reflect.get(members, brand) as object).toSorted()).toEqual(Object.keys(Reflect.get(browser, brand) as object).toSorted());
+    expect(Reflect.has(members, brand)).toBe(false);
     await surface.dispose(cleanup);
+  });
+
+  it('syncs a painted frame in an isolated sandbox before screen.mouse.wheel on Firefox only, and caps stalled waits below the budget', async () => {
+    const chromiumFake = fakeBrowser();
+    const chromiumSurface = await started(chromiumFake, { browser: 'chromium' });
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
+    const chromium = screenMembers(chromiumSurface, {} as ScreenScope, steps);
+    const beforeChromium = chromiumFake.sent.length;
+    await chromium.mouse.wheel(0, 240);
+    const chromiumSent = chromiumFake.sent.slice(beforeChromium);
+    expect(chromiumSent.some((call) => call.method === 'script.callFunction')).toBe(false);
+    expect(
+      chromiumSent.some(
+        (call) => call.method === 'input.performActions' && (call.params['actions'] as { type?: string }[] | undefined)?.some((action) => action.type === 'wheel'),
+      ),
+    ).toBe(true);
+    await chromiumSurface.dispose(cleanup);
+
+    const firefoxFake = fakeBrowser();
+    const firefoxSurface = await started(firefoxFake, { browser: 'firefox' });
+    const firefox = screenMembers(firefoxSurface, {} as ScreenScope, steps);
+    const beforeFirefox = firefoxFake.sent.length;
+    await firefox.mouse.wheel(0, 240);
+    const firefoxSent = firefoxFake.sent.slice(beforeFirefox);
+    const frameIndex = firefoxSent.findIndex(
+      (call) => call.method === 'script.callFunction' && (call.params['target'] as { sandbox?: string } | undefined)?.sandbox === 'e2e-frame',
+    );
+    const wheelIndex = firefoxSent.findIndex(
+      (call) => call.method === 'input.performActions' && (call.params['actions'] as { type?: string }[] | undefined)?.some((action) => action.type === 'wheel'),
+    );
+    expect(frameIndex).toBeGreaterThanOrEqual(0);
+    expect(wheelIndex).toBeGreaterThan(frameIndex);
+
+    // A stalled frame sync (e.g. paused/frozen timers) must cap below the step budget so wheel still dispatches.
+    const stalled = deferred<Answer>();
+    firefoxFake.answers.set('script.callFunction', (params) => {
+      if ((params['target'] as { sandbox?: string } | undefined)?.sandbox === 'e2e-frame') return stalled.promise;
+      return { result: { type: 'success', result: { type: 'null' }, realm: 'r' } };
+    });
+    const shortSteps: EngineStepFactory = (_options, run) => (...args) => run(operation(120), ...args);
+    const shortFirefox = screenMembers(firefoxSurface, {} as ScreenScope, shortSteps);
+    const beforeStalled = firefoxFake.sent.length;
+    await shortFirefox.mouse.wheel(0, 120);
+    const stalledSent = firefoxFake.sent.slice(beforeStalled);
+    expect(
+      stalledSent.some(
+        (call) => call.method === 'input.performActions' && (call.params['actions'] as { type?: string }[] | undefined)?.some((action) => action.type === 'wheel'),
+      ),
+    ).toBe(true);
+    stalled.resolve({ result: { type: 'success', result: { type: 'undefined' }, realm: 'r' } });
+    firefoxFake.answers.delete('script.callFunction');
+    await firefoxSurface.dispose(cleanup);
   });
 
   it('forgets the tabs it opened once they closed or the handle closed', async () => {
@@ -218,10 +288,10 @@ describe('BidiSurface handles', () => {
     await (await worker.open(listening())).dispose(cleanup);
     fake.answers.delete('browser.removeUserContext');
     await (await worker.open(listening())).dispose(cleanup);
-    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc3']);
+    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc2']);
     await (await worker.open(listening())).dispose(cleanup);
     // Confirmed gone, it is not asked for again.
-    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc3', 'uc5']);
+    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc2', 'uc3']);
   });
 
   it('adopts no popup that closed while the engine opened a tab', async () => {
@@ -243,8 +313,8 @@ describe('BidiSurface handles', () => {
     const worker = await startedWorker(fake);
     const heardFirst: Heard = { events: [], errors: [] };
     const heardSecond: Heard = { events: [], errors: [] };
-    const first = await worker.openSurface(listening(heardFirst));
-    const second = await worker.openSurface(listening(heardSecond));
+    const first = await withTab(worker, listening(heardFirst));
+    const second = await withTab(worker, listening(heardSecond));
     expect(vi.mocked(launchBrowser)).toHaveBeenCalledTimes(1);
     expect(fake.calls('browser.createUserContext')).toHaveLength(2);
     expect(first.openTabs().map((tab) => tab.context)).toEqual(['tab2']);
@@ -258,17 +328,107 @@ describe('BidiSurface handles', () => {
     expect(heardFirst.events).toEqual([]);
 
     // Console lines and page errors go to the handle whose tab logged them.
-    fake.emit('log.entryAdded', { type: 'console', level: 'warn', text: 'careful', source: { realm: 'r', context: 'tab2' }, timestamp: 0, method: 'warn', args: [] });
-    fake.emit('log.entryAdded', { type: 'javascript', level: 'error', text: 'TypeError: x is undefined', source: { realm: 'r', context: 'popup' }, timestamp: 0 });
+    createdIn(fake, 'session-tab2', 1, 'tab2');
+    createdIn(fake, 'session-popup', 1, 'popup');
+    createdIn(fake, 'session-tab4', 1, 'tab4');
+    logIn(fake, 'session-tab2', 1, 'warning', 'careful');
+    throwIn(fake, 'session-popup', 1, 'TypeError: x is undefined\n    at http://app/help:1:1');
     expect(heardFirst.events).toEqual([{ type: 'console', level: 'warning', text: 'careful' }]);
-    expect(heardSecond.events).toContainEqual({ type: 'pageError', text: 'TypeError: x is undefined' });
+    expect(heardSecond.events).toContainEqual({ type: 'pageError', text: 'TypeError: x is undefined at http://app/help:1:1' });
 
     // Closing one leaves the other running.
     await first.dispose(cleanup);
     expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1']);
     expect(second.openTabs().map((tab) => tab.context)).toEqual(['tab4', 'popup']);
-    fake.emit('log.entryAdded', { type: 'console', level: 'info', text: 'still here', source: { realm: 'r', context: 'tab4' }, timestamp: 0, method: 'log', args: [] });
+    logIn(fake, 'session-tab4', 1, 'log', 'still here');
     expect(heardSecond.events).toContainEqual({ type: 'console', level: 'info', text: 'still here' });
+  });
+
+  it('reports what a frame in another process and a worker logged to the handle whose tab holds them, on Chromium', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    await withTab(worker, listening(heard));
+    fake.emit('browsingContext.contextCreated', { ...topLevel('frame', 'uc1'), parent: 'tab2' });
+    createdIn(fake, 'session-tab2', 1, 'tab2');
+    createdIn(fake, 'session-frame', 1, 'frame');
+    attachedIn(fake, 'session-tab2', 'session-worker', 'worker', 'tab2');
+    // A service worker is attached under the page it serves, and again under a session of no page.
+    attachedIn(fake, 'session-tab2', 'session-service', 'service_worker');
+    attachedIn(fake, 'session-elsewhere', 'session-service-again', 'service_worker');
+    logIn(fake, 'session-frame', 1, 'error', 'from the frame');
+    logIn(fake, 'session-worker', 1, 'log', 'from the worker');
+    throwIn(fake, 'session-worker', 1, 'Error: worker boom\n    at blob:1:1');
+    logIn(fake, 'session-service', 1, 'log', 'from the service worker');
+    // web() reports no uncaught error of a service worker.
+    throwIn(fake, 'session-service', 1, 'Error: service boom\n    at sw:1:1');
+    logIn(fake, 'session-service-again', 1, 'log', 'from the same service worker');
+    // A context the worker never saw created belongs to no frame.
+    logIn(fake, 'session-tab2', 7, 'log', 'from nowhere');
+    expect(heard.events).toEqual([
+      { type: 'console', level: 'error', text: 'from the frame' },
+      { type: 'console', level: 'info', text: 'from the worker' },
+      { type: 'pageError', text: 'Error: worker boom at blob:1:1' },
+      { type: 'console', level: 'info', text: 'from the service worker' },
+    ]);
+    const subscribed = fake.calls('session.subscribe').flatMap((each) => each.params['events']);
+    expect(subscribed).not.toContain('log.entryAdded');
+    expect(subscribed).not.toContain('log');
+  });
+
+  it('stops reporting for a context, a session, or a frame once it is gone, on Chromium', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    await withTab(worker, listening(heard));
+    fake.emit('browsingContext.contextCreated', { ...topLevel('frame', 'uc1'), parent: 'tab2' });
+    createdIn(fake, 'session-tab2', 1, 'tab2');
+    createdIn(fake, 'session-tab2', 2, 'tab2');
+    createdIn(fake, 'session-tab2', 3, 'frame');
+    attachedIn(fake, 'session-tab2', 'session-worker', 'worker', 'tab2');
+    fake.emit('goog:cdp.Runtime.executionContextDestroyed', { event: 'Runtime.executionContextDestroyed', session: 'session-tab2', params: { executionContextId: 2, executionContextUniqueId: 'u2' } });
+    fake.emit('goog:cdp.Target.detachedFromTarget', { event: 'Target.detachedFromTarget', session: 'session-tab2', params: { sessionId: 'session-worker' } });
+    fake.emit('browsingContext.contextDestroyed', { ...topLevel('frame', 'uc1'), parent: 'tab2' });
+    logIn(fake, 'session-tab2', 1, 'log', 'still here');
+    logIn(fake, 'session-tab2', 2, 'log', 'from a destroyed context');
+    logIn(fake, 'session-tab2', 3, 'log', 'from a removed frame');
+    logIn(fake, 'session-worker', 1, 'log', 'from a finished worker');
+    // A reload clears every context of the tab's session.
+    fake.emit('goog:cdp.Runtime.executionContextsCleared', { event: 'Runtime.executionContextsCleared', session: 'session-tab2' });
+    logIn(fake, 'session-tab2', 1, 'log', 'from before the reload');
+    expect(heard.events).toEqual([{ type: 'console', level: 'info', text: 'still here' }]);
+  });
+
+  it('stops reporting for the frames and workers of a closed tab, which go with it unannounced, on Chromium', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const heard: Heard = { events: [], errors: [] };
+    await withTab(worker, listening(heard));
+    fake.emit('browsingContext.contextCreated', { ...topLevel('frame', 'uc1'), parent: 'tab2' });
+    fake.emit('browsingContext.contextCreated', { ...topLevel('nested', 'uc1'), parent: 'frame' });
+    createdIn(fake, 'session-tab2', 1, 'tab2');
+    createdIn(fake, 'session-tab2', 2, 'frame');
+    createdIn(fake, 'session-nested', 1, 'nested');
+    attachedIn(fake, 'session-nested', 'session-worker', 'worker', 'nested');
+    fake.emit('browsingContext.contextDestroyed', topLevel('tab2', 'uc1'));
+    logIn(fake, 'session-tab2', 2, 'log', 'from a frame of the closed tab');
+    logIn(fake, 'session-nested', 1, 'log', 'from a frame in another process');
+    logIn(fake, 'session-worker', 1, 'log', 'from a worker of that frame');
+    expect(heard.events).toEqual([]);
+  });
+
+  it('reports what a page logged from log.entryAdded on Firefox', async () => {
+    const fake = fakeBrowser('firefox');
+    const worker = await startedWorker(fake, { browser: 'firefox' });
+    const heard: Heard = { events: [], errors: [] };
+    await withTab(worker, listening(heard));
+    fake.emit('log.entryAdded', { type: 'console', level: 'warn', text: 'careful', source: { realm: 'r', context: 'tab2' }, timestamp: 0, method: 'warn', args: [] });
+    fake.emit('log.entryAdded', { type: 'javascript', level: 'error', text: 'TypeError: x is undefined', source: { realm: 'r', context: 'tab2' }, timestamp: 0 });
+    expect(heard.events).toEqual([
+      { type: 'console', level: 'warning', text: 'careful' },
+      { type: 'pageError', text: 'TypeError: x is undefined' },
+    ]);
+    expect(fake.calls('session.subscribe').flatMap((each) => each.params['events'])).toContain('log.entryAdded');
   });
 
   it('reports a failed request and an error status to the handle whose tab sent it', async () => {
@@ -388,18 +548,68 @@ describe('BidiSurface budgets', () => {
     stalled.resolve({ result: {} });
   });
 
-  it('shows and keeps no tab a restart opened after its step timed out', async () => {
+  it('serializes a close behind a storage restore that is still removing the old user context', async () => {
     const fake = fakeBrowser();
     const surface = await started(fake);
-    const shown = surface.shownTab()!.context;
+    const removed = deferred<Answer>();
+    fake.answers.set('browser.removeUserContext', () => removed.promise);
+    const data = new Blob([JSON.stringify({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [], origins: [] } })]);
+    const restoring = surface.setStorage({ data }, operation());
+    await vi.waitFor(() => expect(fake.calls('browser.removeUserContext')).toHaveLength(1));
+    const closing = surface.closeApp(operation());
+    fake.answers.delete('browser.removeUserContext');
+    removed.resolve({ result: {} });
+    await Promise.all([restoring, closing]);
+    await surface.openApp(undefined, operation());
+    expect(surface.openTabs()).toHaveLength(1);
+  });
+
+  it.each(['close', 'timeout'])('retires a background screen created after %s', async (reason) => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
     const created = deferred<Answer>();
     fake.answers.set('browsingContext.create', () => created.promise);
-    await expect(surface.restart(operation(BUDGET_MS))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    const opening = expect(surface.openScreen(operation(reason === 'close' ? 5_000 : 30))).rejects.toThrow();
+    if (reason === 'close') await surface.closeApp(operation());
+    else await opening;
+    created.resolve({ result: { context: 'late' } });
+    await opening;
+    await vi.waitFor(() => expect(fake.calls('browsingContext.close').at(-1)?.params['context']).toBe('late'));
+    expect(surface.openTabs()).toHaveLength(reason === 'close' ? 0 : 1);
+  });
+
+  it('closes the tab of a pending first navigation before reporting the app closed', async () => {
+    const fake = fakeBrowser();
+    const surface = await (await startedWorker(fake)).openSurface(listening());
+    const created = deferred<Answer>();
+    const requested = deferred<void>();
+    fake.answers.set('browsingContext.create', () => {
+      requested.resolve();
+      return created.promise;
+    });
+    const opening = surface.openApp(undefined, operation());
+    await requested.promise;
+    const closing = surface.closeApp(operation());
+    created.resolve({ result: { context: 'pending' } });
+    await Promise.all([opening, closing]);
+    expect(surface.openTabs()).toEqual([]);
+    expect(fake.calls('browsingContext.close').at(-1)?.params['context']).toBe('pending');
+  });
+
+  it('disposes a timed-out create that answers after close without reviving the first tab', async () => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    await expect(surface.openApp({ restart: true }, operation(BUDGET_MS))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await surface.closeApp(operation());
     fake.answers.delete('browsingContext.create');
     created.resolve({ result: { context: 'late' } });
     await vi.waitFor(() => expect(fake.calls('browsingContext.close').map((each) => each.params['context'])).toContain('late'));
-    expect(surface.shownTab()!.context).toBe(shown);
-    expect(surface.openTabs().map((tab) => tab.context)).toEqual([shown]);
+    expect(surface.shownTab()).toBeUndefined();
+    expect(surface.openTabs()).toEqual([]);
+    await surface.openApp(undefined, operation());
+    expect(surface.openTabs()).toHaveLength(1);
   });
 
   it('sizes the user context in one command and reports ACTION_MAY_HAVE_COMMITTED on timeout', async () => {
@@ -510,6 +720,167 @@ describe('BidiSurface history', () => {
     const surface = await started(fake);
     fake.answers.set('browsingContext.traverseHistory', () => ({ error: 'no such history entry' }));
     await expect(surface.traverse(surface.shownTab()!, 1, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/no page to go forward to/) });
+  });
+});
+
+describe('Firefox client window sizing', () => {
+  it('grows the Firefox client window when a viewport plus browser chrome exceeds the window bounds', async () => {
+    const fake = fakeBrowser();
+    fake.answers.set('browser.getClientWindows', () => ({
+      result: { clientWindows: [{ active: true, clientWindow: 'win-1', state: 'maximized', x: 0, y: 0, width: 1366, height: 768 }] },
+    }));
+    fake.answers.set('browser.setClientWindowState', () => ({ result: {} }));
+    const surface = await started(fake, { browser: 'firefox' });
+    expect(fake.calls('browser.setClientWindowState').map((c) => c.params)).toEqual([{ clientWindow: 'win-1', state: 'normal', width: 1366, height: 880 }]);
+
+    // A smaller viewport does not shrink or issue another resize.
+    await surface.resize({ width: 800, height: 600 }, operation());
+    expect(fake.calls('browser.setClientWindowState')).toHaveLength(1);
+
+    // A larger viewport grows the window further.
+    await surface.resize({ width: 1440, height: 900 }, operation());
+    expect(fake.calls('browser.setClientWindowState').map((c) => c.params)).toEqual([
+      { clientWindow: 'win-1', state: 'normal', width: 1366, height: 880 },
+      { clientWindow: 'win-1', state: 'normal', width: 1480, height: 1060 },
+    ]);
+  });
+
+  it('serializes concurrent Firefox window resizes and caches returned clamped bounds', async () => {
+    const fake = fakeBrowser();
+    let winWidth = 1366;
+    let winHeight = 768;
+    let releaseFirst!: () => void;
+    const firstPending = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let resizeCount = 0;
+    fake.answers.set('browser.getClientWindows', () => ({
+      result: { clientWindows: [{ active: true, clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: winWidth, height: winHeight }] },
+    }));
+    fake.answers.set('browser.setClientWindowState', async (params) => {
+      resizeCount += 1;
+      if (resizeCount === 2) await firstPending;
+      const req = params as { width: number; height: number };
+      // Simulate an OS clamp on the third resize to verify returned bounds are cached.
+      winWidth = Math.min(req.width, 1600);
+      winHeight = Math.min(req.height, 1100);
+      return { result: { clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: winWidth, height: winHeight, active: true } };
+    });
+    const surface = await started(fake, { browser: 'firefox' });
+
+    const large = surface.resize({ width: 1440, height: 900 }, operation());
+    const medium = surface.resize({ width: 1300, height: 800 }, operation());
+    releaseFirst();
+    await Promise.all([large, medium]);
+    // Medium waited behind large and saw the enlarged window, so it issued no shrinking resize.
+    expect(fake.calls('browser.setClientWindowState').map((c) => c.params)).toEqual([
+      { clientWindow: 'win-1', state: 'normal', width: 1366, height: 880 },
+      { clientWindow: 'win-1', state: 'normal', width: 1480, height: 1060 },
+    ]);
+
+    // Requesting larger than the OS clamp (1600x1100) caches the returned clamped size, not the requested size.
+    await surface.resize({ width: 1800, height: 1200 }, operation());
+    await surface.resize({ width: 1700, height: 1150 }, operation());
+    expect(fake.calls('browser.setClientWindowState')).toHaveLength(4);
+  });
+
+  it('does not send setViewport or overwrite viewport when a resize expires during window sizing', async () => {
+    const fake = fakeBrowser();
+    let releaseResize!: () => void;
+    const pendingResize = new Promise<void>((resolve) => {
+      releaseResize = resolve;
+    });
+    let resizeCalls = 0;
+    fake.answers.set('browser.getClientWindows', () => ({
+      result: { clientWindows: [{ active: true, clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: 1366, height: 768 }] },
+    }));
+    fake.answers.set('browser.setClientWindowState', async (params) => {
+      resizeCalls += 1;
+      if (resizeCalls === 2) await pendingResize;
+      const req = params as { width: number; height: number };
+      return { result: { clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: req.width, height: req.height, active: true } };
+    });
+    const surface = await started(fake, { browser: 'firefox' });
+
+    const expired = surface.resize({ width: 1440, height: 900 }, { signal, timeoutMs: 15, origin: 'test' });
+    await expect(expired).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+
+    // While expired's window sizing resolves late, a smaller resize (no window growth needed) applies its viewport.
+    await surface.resize({ width: 800, height: 600 }, operation());
+    releaseResize();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const viewports = fake.calls('browsingContext.setViewport').map((c) => {
+      const params = c.params as { viewport: { width: number; height: number } };
+      return params.viewport;
+    });
+    expect(viewports).toEqual([
+      { width: 1280, height: 720 },
+      { width: 800, height: 600 },
+    ]);
+  });
+
+  it('aborts queued Firefox window growth when the caller budget expires before its turn runs', async () => {
+    const fake = fakeBrowser();
+    let releaseFirst!: () => void;
+    const blockFirst = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let resizeCalls = 0;
+    fake.answers.set('browser.getClientWindows', () => ({
+      result: { clientWindows: [{ active: true, clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: 1366, height: 768 }] },
+    }));
+    fake.answers.set('browser.setClientWindowState', async (params) => {
+      resizeCalls += 1;
+      if (resizeCalls === 2) await blockFirst;
+      const req = params as { width: number; height: number };
+      return { result: { clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: req.width, height: req.height, active: true } };
+    });
+    const surface = await started(fake, { browser: 'firefox' });
+
+    const first = surface.resize({ width: 1400, height: 850 }, operation());
+    const queuedExpired = surface.resize({ width: 1920, height: 1200 }, { signal, timeoutMs: 15, origin: 'test' });
+    await expect(queuedExpired).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+
+    releaseFirst();
+    await first;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    // Only the initial open (1280x720) and `first` (1400x850) should have resized the window; `queuedExpired` must not.
+    expect(fake.calls('browser.setClientWindowState')).toHaveLength(2);
+  });
+
+  it('starts Firefox window sizing during worker startup without blocking launch, and awaits it on first open', async () => {
+    const fake = fakeBrowser();
+    let releaseResize!: () => void;
+    const blockResize = new Promise<void>((resolve) => {
+      releaseResize = resolve;
+    });
+    fake.answers.set('browser.getClientWindows', () => ({
+      result: { clientWindows: [{ active: true, clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: 1366, height: 768 }] },
+    }));
+    fake.answers.set('browser.setClientWindowState', async (params) => {
+      await blockResize;
+      const req = params as { width: number; height: number };
+      return { result: { clientWindow: 'win-1', state: 'normal', x: 0, y: 0, width: req.width, height: req.height, active: true } };
+    });
+    const worker = await startedWorker(fake, { browser: 'firefox' });
+    // Worker launch completed while initial window sizing is still in flight.
+    await vi.waitFor(() => expect(fake.calls('browser.setClientWindowState')).toHaveLength(1));
+
+    let opened = false;
+    const opening = worker.openSurface(listening()).then((handle) => {
+      opened = true;
+      return handle;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(opened).toBe(false);
+
+    releaseResize();
+    const handle = await opening;
+    expect(fake.calls('browser.setClientWindowState')).toHaveLength(1);
+    await handle.dispose(cleanup);
+    await worker.dispose(cleanup);
   });
 });
 

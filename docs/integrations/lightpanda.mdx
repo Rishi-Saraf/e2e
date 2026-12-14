@@ -134,7 +134,8 @@ headers so `load` and `error` reflect the real status.
 Against the e2e testbed's local suite on Lightpanda 1.0.4, these pass
 unchanged:
 
-- `app.open`, `app.back`, and `expect(context).toHaveURL` and `toHaveTitle`.
+- `screen.navigate`, `screen.back`, and `expect(screen).toHaveURL` and
+  `toHaveTitle`.
 - Every `screen` query (`getByRole`, `getByLabel`, `getByText`,
   `getByTestId`, filters, `nth`) and the actions on them: `tap`, `fill`,
   `check`, `select`, `press`, and keyboard input.
@@ -144,7 +145,7 @@ unchanged:
 - `context.setCookies` from a test.
 - [Sessions](/authentication): `test.setup` with `session.save`, and `session:`
   on a test.
-- `app.screenshot` and the screenshot of a failure. Lightpanda paints a plain
+- `screen.screenshot` and the screenshot of a failure. Lightpanda paints a plain
   render of the DOM, not the page as Chrome would show it.
 - Agent steps: `agent.act`, `agent.assert`, `agent.extract`, and
   `agent.waitFor` read the screen tree, which Lightpanda provides in full.

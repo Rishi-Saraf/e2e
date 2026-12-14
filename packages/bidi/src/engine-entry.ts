@@ -11,4 +11,4 @@ export { bidi as default } from './engine.ts';
 export type { BidiOptions, ViewportSize } from './options.ts';
 export type { BrowserName } from './install/index.ts';
 export type { Dialog, DialogHandler } from './dialogs.ts';
-export type { BidiApp, BidiBrowser, BidiBrowserExpectation, BidiBrowserTab, BidiBrowserMembers, BidiContext, BidiContextMembers, BidiExtension, BidiFixtures, BidiMetadata, BidiScreen, BidiScreenMembers, Cookie, CookieFields, CookieFilter, FrameScreen } from './fixtures.ts';
+export type { BidiApp, BidiContext, BidiExpectation, BidiContextMembers, BidiExtension, BidiFixtures, BidiKeyboard, BidiMetadata, BidiMouse, BidiScreen, BidiScreenMembers, Cookie, CookieFields, CookieFilter, FrameScreen } from './fixtures.ts';

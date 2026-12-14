@@ -447,6 +447,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, device, screen 
 | [`setLocation`](#setlocation) | `Promise<void>` |
 | [`clearLocation`](#clearlocation) | `Promise<void>` |
 | [`setAppearance`](#setappearance) | `Promise<void>` |
+| [`setLocale`](#setlocale) | `Promise<void>` |
 | [`setOrientation`](#setorientation) | `Promise<void>` |
 | [`fold`](#fold) | `Promise<void>` |
 | [`setBiometrics`](#setbiometrics) | `Promise<void>` |
@@ -640,6 +641,50 @@ setAppearance(mode: 'light' | 'dark'): Promise<void>;
 ```ts
 await device.setAppearance('dark');
 ```
+
+#### `setLocale`
+
+Disponível a partir do `@e2e-dev/mobile` 0.14.0.
+
+```ts
+setLocale(locale: string): Promise<void>;
+```
+
+```ts
+await device.setLocale('fr-FR');
+await app.open();
+```
+
+- Define o idioma e a região do dispositivo inteiro, então todo app nele
+  muda. Em um simulador iOS, define `AppleLanguages` e `AppleLocale`. No
+  Android 8.0 ou mais recente, define a lista de localidades do sistema.
+- A localidade é uma tag BCP 47 de um idioma, um script opcional e uma
+  região opcional: `'fr-FR'`, `'ja'`, `'zh-Hans-CN'`. O e2e escreve a tag na
+  capitalização canônica, então `'fr-fr'` vira `'fr-FR'`.
+- Um app iOS lê a localidade quando é iniciado, então chame `setLocale` antes
+  de `app.open()`, ou abra o app de novo com `relaunch: true`. O Android
+  aplica a localidade aos apps em execução na hora.
+- Quando o teste termina, o e2e restaura a localidade que o dispositivo tinha
+  antes do primeiro `setLocale` do teste, ou a redefine quando não havia
+  nenhuma. Os membros de um grupo serial compartilham uma tentativa, então ali
+  ela é restaurada quando o grupo termina.
+- A restauração devolve uma única localidade. No iOS, é a configuração de
+  região anterior (`AppleLocale`), que também vira o único idioma, então
+  `AppleLanguages
+  ['en-GB']` com `AppleLocale` `en_US` volta como `en-US`. No Android, é a
+  primeira localidade da lista do sistema.
+- Uma restauração que falha é uma falha de limpeza do teste. O e2e tenta de
+  novo antes de o próximo teste naquele dispositivo começar, e esse teste
+  falha ao iniciar se a restauração falhar de novo. Quando, em vez disso, o
+  worker é encerrado, o e2e tenta mais uma vez, e uma falha ali é um erro da
+  execução.
+- Um app mostra só os idiomas que inclui. Para qualquer outra localidade, ele
+  volta ao idioma de desenvolvimento.
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | Um valor que não é uma tag de idioma, script e região, como `'en_US'` ou uma tag com variante ou extensão. Falha antes de qualquer comando ao dispositivo. |
+| `UNSUPPORTED_CAPABILITY` | Um iPhone ou iPad físico, Android anterior ao 8.0, ou um dispositivo que um provedor controla por um backend que não consegue mudar a localidade. |
 
 #### `setOrientation`
 

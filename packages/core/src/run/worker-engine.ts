@@ -432,7 +432,7 @@ export class WorkerEngine {
   }
 
   /**
-   * Stops a recording the test started with `app.startRecording` and left
+   * Stops a recording the test started with `screen.startRecording` and left
    * running, within the cleanup budget, and keeps it as the attempt's
    * artifact. One that cannot be finalized is a cleanup failure.
    */

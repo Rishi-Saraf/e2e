@@ -1,8 +1,9 @@
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
 test.describe('todos', { tags: ['todos'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/todos');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/todos');
   });
 
   test('adds todos with the button and the keyboard', async ({ screen }) => {
@@ -83,18 +84,19 @@ test.describe('todos', { tags: ['todos'] }, () => {
     await expect(screen.getByRole('status', 'Remaining')).toHaveText('0 remaining');
   });
 
-  test('persists across restart and clears with clearState', async ({ app, screen }) => {
+  test('persists across restart and clears with clearState', async ({ app, context, screen }) => {
     await screen.getByLabel('New todo').fill('Survive restart');
     await screen.getByLabel('New todo').press('Enter');
     await expect(screen.getByTestId('todo')).toHaveCount(1);
 
-    await app.restart();
-    await app.open('/todos');
+    await app.close();
+    await app.open();
+    await screen.navigate('/todos');
     await expect(screen.getByTestId('todo')).toHaveCount(1);
     await expect(screen.getByTestId('todo').first()).toContainText('Survive restart');
 
-    await app.clearState();
-    await app.open('/todos');
+    await context.storage.clear();
+    await screen.navigate('/todos');
     await expect(screen.getByTestId('todo')).toHaveCount(0);
   });
 

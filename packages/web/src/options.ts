@@ -77,7 +77,7 @@ export interface WebOptions {
    * Device pixels per CSS pixel on every attempt's page, as
    * `window.devicePixelRatio` reads it; default 1. At 2 the page renders as
    * on a high-density display, and every saved screenshot
-   * (`app.screenshot()`, a failure's, an `agent.assert`'s) is twice the
+   * (`screen.screenshot()`, a failure's, an `agent.assert`'s) is twice the
    * viewport's size on each side. The factor does not change the image the
    * model reads or the one `toHaveScreenshot` compares. It needs a viewport
    * size, so `viewport: null` refuses it, and a persistent context
@@ -202,11 +202,11 @@ export function persistentMode(settings: PersistentSettings): string | undefined
   return undefined;
 }
 
-/** The refusal of `app.clearState()` on a persistent context, named with its cause. */
+/** The refusal of `context.storage.clear()` on a persistent context, named with its cause. */
 export function persistentContextLimit(settings: PersistentSettings): ConfigurationError {
   const leased = settings.provider !== undefined;
   return new ConfigurationError(
     'UNSUPPORTED_CAPABILITY',
-    `app.clearState() is unavailable with ${persistentMode(settings) ?? 'a persistent context'}: it replaces the browser context, and the context rides one persistent context${leased ? '; every context already starts on a fresh browser, and scope "worker" can clear one mid-test' : ''}`,
+    `context.storage.clear() is unavailable with ${persistentMode(settings) ?? 'a persistent context'}: it replaces the browser context, and the context rides one persistent context${leased ? '; every context already starts on a fresh browser, and scope "worker" can clear one mid-test' : ''}`,
   );
 }

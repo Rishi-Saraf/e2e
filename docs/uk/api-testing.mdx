@@ -1,0 +1,110 @@
+---
+title: API
+description: "Тестуйте HTTP API за допомогою фікстури request і матчерів значень у тих самих файлах, запусках і звітах, що й UI-тести, без жодних викликів моделі."
+"og:image": "https://e2e.com/docs/images/og/api-testing.png?v=bd427bf4fd"
+"twitter:image": "https://e2e.com/docs/images/og/api-testing.png?v=bd427bf4fd"
+---
+
+API-тести використовують фікстуру [`request`](/reference/request) і матчери
+значень поруч із вашими UI-тестами, без викликів моделі.
+
+```ts title="tests/users-api.e2e.ts"
+import { test, expect } from 'e2e';
+import { z } from 'zod';
+
+const User = z.object({ id: z.number(), name: z.string() });
+
+test('GET /api/users returns the seeded users', async ({ request }) => {
+  const response = await request.get('/api/users');
+  expect(response).toBeOK();
+  expect(response.headers['content-type']).toContain('application/json');
+  const users = expect(await response.json()).toMatchSchema(z.array(User));
+  expect(users).toHaveLength(3);
+  expect(users.map((user) => user.name)).toEqual(['Ada', 'Grace', expect.any(String)]);
+});
+```
+
+Кожен запит потрапляє у звіт окремим кроком, наприклад `GET /api/users`, і
+завершує тест помилкою, якщо виконується довше за `actionTimeout`.
+
+Матчер [`toBeOK`](/reference/expect#tobeok) вимагає статусу 2xx. У разі збою
+він виводить код статусу, а також origin і шлях відповіді.
+
+Матчер `toMatchSchema` приймає будь-яку схему, сумісну зі
+[Standard Schema](/reference/expect#matching-a-schema), скажімо з Zod, Valibot
+або ArkType, і повертає типізоване значення. Використовуйте ту саму схему, якою
+застосунок розбирає відповідь API, і тест упаде, щойно API перестане їй
+відповідати.
+
+## Де працює API
+
+Шлях на кшталт `/api/users` формується відносно `app.url` таргета (із портом,
+який обрав ранер, якщо в URL задано порт `0`). Завдяки цьому той самий файл працює і з сервером, який конфіг запускає через `app.command`, і з
+прев'ю-деплоєм (preview). Початковий символ `/` відлічується від origin: якщо
+`app.url` містить шлях, наприклад `/shop`, пишіть
+``request.get(`${app.baseUrl}/api/users`)``.
+
+Коли API оновлює стан уже після відповіді, використовуйте
+[`expect.poll`](/reference/expect#polling-a-value), щоб повторювати запит, доки
+матчер не пройде.
+
+## Авторизовані запити
+
+Фікстура `request` не надсилає cookies браузера автоматично. Щоб викликати API
+від імені користувача, який увійшов під час тесту, передайте в заголовку cookies
+браузера для цього URL. Метод `context.cookies()` потребує вебтаргета:
+
+```ts title="tests/orders-api.e2e.ts"
+import { expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+
+test('lists my orders', async ({ app, context, request }) => {
+  await app.open('/sign-in');
+  // ...sign in through the UI...
+  const cookies = await context.cookies('/api/orders');
+  const headers = { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
+  expect(await request.get('/api/orders', { headers })).toBeOK();
+});
+```
+
+Виклик [`context.cookies(url)`](/reference/web#cookies) повертає лише ті
+cookies, які браузер надіслав би на цей URL, тому cookies інших сайтів (наприклад,
+провайдера автентифікації) не потрапляють у заголовок. Якщо URL не передано,
+метод повертає всі cookies браузера.
+
+## Без браузера
+
+На вебтаргеті API-тест усе одно відкриває контекст браузера. Щоб запускати
+API-тести без браузера, додайте таргет із порожнім рушієм, який нічим не керує:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { defineEngine } from 'e2e/engine';
+
+const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' });
+
+export default {
+  targets: [{ name: 'api', engine: empty }],
+} satisfies E2EConfig;
+```
+
+Цей таргет не має застосунку, який потрібно відкривати. Передавайте в `request`
+абсолютний URL, наприклад зі змінної середовища:
+
+```ts
+const response = await request.get(`${process.env.API_URL}/api/users`);
+```
+
+## Що далі
+
+<CardGroup cols={2}>
+  <Card title="request" icon="plug" href="/reference/request">
+    Усі методи, параметри й поля відповіді.
+  </Card>
+  <Card title="Матчери значень" icon="circle-check" href="/reference/expect#value-matchers">
+    Усі матчери, `toMatchSchema` та `expect.poll`.
+  </Card>
+  <Card title="Автентифікація" icon="key" href="/authentication">
+    Увійдіть один раз і повторно використовуйте сесію в кожному тесті.
+  </Card>
+</CardGroup>

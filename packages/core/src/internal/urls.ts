@@ -202,11 +202,6 @@ export function requestsFreePort(base: NormalizedBaseUrl): boolean {
   return new URL(base.href).port === '0';
 }
 
-/** The base URL as a test reads it: `href` without its trailing slash, so `${baseUrl}/path` joins with one slash. */
-export function baseUrlOf(base: NormalizedBaseUrl): string {
-  return base.href.endsWith('/') ? base.href.slice(0, -1) : base.href;
-}
-
 /** The port the base URL is served on: the explicit one, else the scheme's default; none for a file. */
 export function portOf(base: NormalizedBaseUrl): number | undefined {
   if (isFileBase(base)) return undefined;
@@ -240,17 +235,38 @@ function withScheme(raw: string): string {
   return `${isLoopbackHost(probe.hostname) ? 'http' : 'https'}://${raw}`;
 }
 
-/** True for loopback hosts where plain HTTP is allowed. */
 /** `url` without userinfo, query, or fragment, any of which may carry a credential: safe to print. */
 export function printableUrl(url: string): string {
   const parsed = new URL(url);
-  return `${parsed.origin}${parsed.pathname}`;
+  parsed.username = '';
+  parsed.password = '';
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.href;
 }
 
 // A final DNS root dot does not change a hostname's reserved-domain status.
 // Keep the URL itself unchanged so origin serialization remains WHATWG-based.
 const withoutRootDot = (hostname: string): string => hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
 
+/** Keep relative paths as written unless the URL parser found credentials in the authority. */
+export function navigationLabel(input: unknown, base?: string): string {
+  if (typeof input !== 'string') return '';
+  // A device without an HTTP base may join the first segment onto a bare scheme as userinfo.
+  if (base === undefined && /^\/[^/?#]*:[^/?#]*@/.test(input)) return '';
+  const parsed = URL.parse(input, base ?? 'https://example.invalid/');
+  if (parsed === null) return '';
+  if (parsed.username !== '' || parsed.password !== '') {
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.href;
+  }
+  return input.split(/[?#]/, 1)[0] ?? '';
+}
+
+/** True for loopback hosts where plain HTTP is allowed. */
 export function isLoopbackHost(hostname: string): boolean {
   const host = withoutRootDot(hostname);
   if (host === 'localhost' || host.endsWith('.localhost')) return true;

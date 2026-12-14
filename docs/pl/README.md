@@ -64,7 +64,7 @@ translation moves or goes with it in the same change.
 - Keep product, package, and API names in English: e2e, Playwright,
   `@e2e-dev/web`, MCP, CI, GitHub Actions. Keep literal CLI option labels
   such as **None** unchanged so readers can find them in the terminal.
-- Product names inflect like other English terms: „Cursora”, „Codexa”, „w Codexie”. *Claude Code* stays uninflected.
+- Product names inflect like other English terms: „Cursora”, „Codexa”, „w Codexie”, „na Vercelu”. *Claude Code*, *Bitrise*, *Codemagic*, and *Norrix* stay uninflected.
 - Address the reader without gendered past-tense forms: „to, co jest w teście”, not „to, co napisałeś”.
 - Inflect English terms that stay in English by Polish rules. No apostrophe
   when the last letter is pronounced (`workera`, `runnera`, `targetu`,
@@ -208,3 +208,17 @@ translation moves or goes with it in the same change.
 | gateway (AI gateway) | gateway („gatewaya”, „w gatewayu”) |
 | workspace (provider account) | obszar roboczy (workspace) |
 | accuracy | dokładność |
+| pipeline (CI) | pipeline („pipeline'u”, „w pipelinie”, „pipeline'y”) |
+| artifact | artefakt |
+| matrix (CI) | macierz (`matrix` in code) |
+| environment variable | zmienna środowiskowa |
+| repository secret | sekret repozytorium |
+| fork | fork („forka”, „z forka”) |
+| merge request (GitLab) | merge request („merge requesta”, „w merge requeście”) |
+| self-hosted runner | runner self-hosted; GitLab's „self-managed” stays as GitLab's term |
+| model key | klucz do modelu („klucze do modeli”) |
+| evidence (of a failure) | dowody |
+| gate (verb: block a release) | blokować („Blokuj wydanie…”) |
+| popup, browser tab | popup („w popupie”), karta |
+| accessibility tree | drzewo dostępności |
+| read-only tool | narzędzie tylko do odczytu |

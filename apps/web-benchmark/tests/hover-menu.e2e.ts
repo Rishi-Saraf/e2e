@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('hover menu', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/hover-menu');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/hover-menu');
   });
 
   test('a decoy leaf is refused', async ({ screen }) => {

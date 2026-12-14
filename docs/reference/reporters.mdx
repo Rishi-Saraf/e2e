@@ -923,7 +923,7 @@ result holds:
 | `error` | The code, message, source line, and assertion details |
 | `failure` | The screen and screenshot artifacts, and any locator candidates |
 | `steps` | The calls that led to the failure. Each step's `events` hold what it did (`engine`), what it polled (`poll`), and where the app went (`navigation`). Agent steps add `cache` and recent model turns. `observationTruncated: true` means at least one semantic observation was incomplete. |
-| `appLog` | What the app logged. Each line's `step` is the `index` of its step, absent before the first step. |
+| `appLog` | What the app logged. Each line's `step` is the `index` of its step, absent before the first step. On `bidi({ browser: 'chromium' })`, lines match `web()`, except bidi writes `…` for strings over 100 characters inside objects or arrays instead of keeping the first 50 and last 49. It also logs console methods `web()` drops, such as `debug`, `count`, `table`, `dir`, and `trace`. Available from `@e2e-dev/bidi` 0.1.0. |
 | `artifacts` | The captured files |
 
 A serial group's tests have no `attempts` of their own. Their results are in

@@ -155,6 +155,18 @@ class FakeBox extends FakeHTMLElement {
 
 class FakeTextArea extends FakeHTMLElement {}
 class FakeSVGElement extends FakeElement {}
+class FakeLabelElement extends FakeBox {
+  control: FakeElement | null = null;
+  matches(): boolean {
+    return false;
+  }
+}
+class FakeSlotElement extends FakeBox {
+  assigned: FakeElement[] = [];
+  assignedElements(): FakeElement[] {
+    return this.assigned;
+  }
+}
 
 /** A fake handed to the page function as the DOM node it stands for. */
 function asNode(fake: FakeElement): Node {
@@ -172,6 +184,8 @@ beforeEach(() => {
   vi.stubGlobal('HTMLInputElement', FakeInput);
   vi.stubGlobal('HTMLSelectElement', FakeSelect);
   vi.stubGlobal('HTMLTextAreaElement', FakeTextArea);
+  vi.stubGlobal('HTMLLabelElement', FakeLabelElement);
+  vi.stubGlobal('HTMLSlotElement', FakeSlotElement);
   vi.stubGlobal('SVGElement', FakeSVGElement);
   vi.stubGlobal('document', doc);
   vi.stubGlobal('innerWidth', 800);
@@ -496,6 +510,117 @@ describe('stableBox', () => {
   });
 });
 
+describe('probeActionable', () => {
+  class FakeActionable extends FakeBox {
+    disabled = false;
+    onScroll: (() => void) | undefined;
+    constructor(owner: FakeDocument) {
+      super(owner);
+      Object.assign(this.computed, { display: 'block', visibility: 'visible' });
+    }
+    closest(selector: string): FakeActionable | null {
+      return selector.includes('button') ? this : null;
+    }
+    hasAttribute(name: string): boolean {
+      return this.attributes.has(name);
+    }
+    matches(selector: string): boolean {
+      return selector === ':disabled' ? this.disabled : false;
+    }
+    contains(other: unknown): boolean {
+      return other === this;
+    }
+    checkVisibility(): boolean {
+      return true;
+    }
+    override getClientRects(): { x: number; y: number; left: number; top: number; right: number; bottom: number; width: number; height: number }[] {
+      const rect = this.getBoundingClientRect();
+      return this.rendered ? [{ x: rect.left, y: rect.top, ...rect }] : [];
+    }
+    override scrollIntoView(): void {
+      super.scrollIntoView();
+      this.onScroll?.();
+    }
+  }
+
+  function stubFrames(): void {
+    vi.stubGlobal('requestAnimationFrame', (callback: () => void) => setTimeout(callback, 0));
+    vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
+  }
+
+  it('does not scroll a disabled element', async () => {
+    stubFrames();
+    const button = new FakeActionable(doc);
+    button.disabled = true;
+    button.rect = { left: 100, top: 2000, width: 40, height: 20 };
+    await expect(nodeOp(asNode(button), 'probeActionable', [true, false])).resolves.toEqual({ ok: false, reason: 'it is disabled' });
+    expect(button.scrolledIntoView).toBe(false);
+  });
+
+  it('re-checks enabled state after scroll and stability settle', async () => {
+    stubFrames();
+    const button = new FakeActionable(doc);
+    button.rect = { left: 100, top: 2000, width: 40, height: 20 };
+    button.onScroll = () => {
+      button.rect = { left: 100, top: 200, width: 40, height: 20 };
+      button.disabled = true;
+    };
+    await expect(nodeOp(asNode(button), 'probeActionable', [true, false])).resolves.toEqual({ ok: false, reason: 'it is disabled' });
+    expect(button.scrolledIntoView).toBe(true);
+  });
+
+  it('clips an oversized element box to the document viewport before hit-testing', async () => {
+    stubFrames();
+    vi.stubGlobal('innerWidth', 200);
+    vi.stubGlobal('innerHeight', 100);
+    const button = new FakeActionable(doc);
+    button.rect = { left: 0, top: 0, width: 200, height: 420 };
+    const hitPoints: [number, number][] = [];
+    Object.assign(doc, {
+      elementFromPoint: (x: number, y: number) => {
+        hitPoints.push([x, y]);
+        return button;
+      },
+    });
+    await expect(nodeOp(asNode(button), 'probeActionable', [true, false])).resolves.toEqual({
+      ok: true,
+      point: { x: 100, y: 50 },
+      ownBox: { x: 0, y: 0, width: 200, height: 420 },
+    });
+    expect(hitPoints).toEqual([[100, 50]]);
+  });
+
+  it('returns ownBox: null when a zero-size checkbox is drawn only by its label', async () => {
+    stubFrames();
+    const checkbox = new FakeCheckbox(doc);
+    Object.assign(checkbox, {
+      closest: () => null,
+      hasAttribute: () => false,
+      matches: (selector: string) => selector.includes('input'),
+      contains: () => false,
+      checkVisibility: () => true,
+    });
+    const label = new FakeLabelElement(doc);
+    label.control = checkbox;
+    label.rect = { left: 100, top: 50, width: 40, height: 20 };
+    Object.assign(label, {
+      assignedSlot: null,
+      parentNode: null,
+      checkVisibility: () => true,
+      closest: (selector: string) => (selector === 'label' ? label : null),
+      contains: () => false,
+    });
+    checkbox.labels = [label];
+    vi.stubGlobal('getComputedStyle', () => ({ display: 'block', visibility: 'visible', position: 'static', overflowX: 'visible', overflowY: 'visible' }));
+    Object.assign(doc, { elementFromPoint: () => label });
+    await expect(nodeOp(asNode(checkbox), 'probeActionable', [true, false])).resolves.toEqual({
+      ok: true,
+      point: { x: 120, y: 60 },
+      ownBox: null,
+    });
+  });
+});
+
 describe('activeUnder', () => {
   it('follows focus into a closed shadow root the preload recorded', () => {
     const host = new FakeHTMLElement('X-FIELD', doc);
@@ -505,5 +630,334 @@ describe('activeUnder', () => {
     doc.activeElement = host;
     const closed = new WeakMap<FakeElement, FakeShadowRoot>([[host, root]]);
     expect(activeUnder(doc as unknown as Node, closed as unknown as WeakMap<Element, ShadowRoot>)).toBe(inner);
+  });
+});
+
+describe('Shadow DOM hitTest', () => {
+  class FakeHitElement extends FakeHTMLElement {
+    id = '';
+    parentNode: FakeElement | FakeShadowRoot | null = null;
+    root: FakeDocument | FakeShadowRoot;
+    constructor(tag: string, owner: FakeDocument, root: FakeDocument | FakeShadowRoot = owner) {
+      super(tag, owner);
+      this.root = root;
+    }
+    override getRootNode(): FakeDocument {
+      return this.root as unknown as FakeDocument;
+    }
+    matches(): boolean {
+      return false;
+    }
+    closest(): null {
+      return null;
+    }
+  }
+
+  it('reports a light-DOM overlay covering a shadow host even when shadowRoot.elementFromPoint returns the shadow element', () => {
+    const host = new FakeHitElement('DIV', doc);
+    const shadow = new FakeShadowRoot();
+    Object.assign(shadow, { host, elementFromPoint: () => button });
+    host.shadowRoot = shadow;
+    const button = new FakeHitElement('BUTTON', doc, shadow);
+    button.parentNode = shadow;
+    const overlay = new FakeHitElement('DIV', doc);
+    overlay.id = 'shield';
+    Object.assign(doc, { elementFromPoint: () => overlay });
+
+    expect(nodeOp(asNode(button), 'hitTest', [10, 10])).toEqual({
+      ok: false,
+      reason: 'another element (div#shield) would receive the click',
+    });
+
+    Object.assign(doc, { elementFromPoint: () => host });
+    expect(nodeOp(asNode(button), 'hitTest', [10, 10])).toEqual({ ok: true });
+  });
+
+  it('follows closed shadow slots in hitTest when a slotted element sits over a shadow button', () => {
+    const host = new FakeHitElement('X-BUTTON', doc);
+    const shadow = new FakeShadowRoot();
+    const button = new FakeHitElement('BUTTON', doc, shadow);
+    const slot = new FakeSlotElement(doc);
+    slot.parentElement = button;
+    Object.assign(shadow, { host, slotAssignment: 'named', querySelectorAll: () => [slot], elementFromPoint: () => null });
+    const labelSpan = new FakeHitElement('SPAN', doc);
+    labelSpan.parentElement = host;
+    Object.assign(doc, { elementFromPoint: () => labelSpan });
+
+    const key = Symbol.for('e2e.closedShadowRoots');
+    const prev = (globalThis as Record<symbol, unknown>)[key];
+    (globalThis as Record<symbol, unknown>)[key] = new WeakMap([[host, shadow]]);
+    try {
+      expect(nodeOp(asNode(button), 'hitTest', [10, 10])).toEqual({ ok: true });
+    } finally {
+      (globalThis as Record<symbol, unknown>)[key] = prev;
+    }
+  });
+
+  it('activates a control through its label when a shadow-root icon is at the click point, but rejects interactive shadow descendants', () => {
+    const checkbox = new FakeInput(doc);
+    checkbox.type = 'checkbox';
+    Object.assign(checkbox, { matches: (selector: string) => selector.includes('input') });
+    const label = new FakeLabelElement(doc);
+    label.control = checkbox;
+    const iconHost = new FakeHitElement('X-ICON', doc);
+    iconHost.parentElement = label;
+    const iconShadow = new FakeShadowRoot();
+    const svgPath = new FakeHitElement('PATH', doc, iconShadow);
+    Object.assign(iconShadow, { host: iconHost, elementFromPoint: () => svgPath });
+    iconHost.shadowRoot = iconShadow;
+    Object.assign(doc, { elementFromPoint: () => iconHost });
+
+    expect(nodeOp(asNode(checkbox), 'hitTest', [10, 10])).toEqual({ ok: true });
+
+    const shadowLink = new FakeHitElement('A', doc, iconShadow);
+    Object.assign(shadowLink, { matches: (selector: string) => selector.split(',').includes('a') });
+    Object.assign(iconShadow, { elementFromPoint: () => shadowLink });
+    expect(nodeOp(asNode(checkbox), 'hitTest', [10, 10])).toMatchObject({ ok: false });
+  });
+});
+
+describe('slotted Shadow DOM intersection and scrolling', () => {
+  it('clips viewportIntersection and resolves scrollToEdge through assignedSlot into a shadow scroller', () => {
+    const host = new FakeBox(doc);
+    host.rect = { left: 0, top: 0, width: 300, height: 100 };
+    const scroller = new FakeBox(doc);
+    scroller.rect = { left: 0, top: 0, width: 300, height: 100 };
+    scroller.clientWidth = 300;
+    scroller.clientHeight = 100;
+    scroller.scrollWidth = 300;
+    scroller.scrollHeight = 500;
+    scroller.computed = { position: 'static', overflowX: 'visible', overflowY: 'auto' };
+    const slot = new FakeBox(doc);
+    slot.rect = { left: 0, top: 0, width: 300, height: 100 };
+    slot.parentElement = scroller;
+    const slottedItem = new FakeBox(doc);
+    slottedItem.rect = { left: 10, top: 250, width: 100, height: 30 };
+    slottedItem.parentElement = host;
+    Object.assign(slottedItem, { assignedSlot: slot });
+
+    expect(nodeOp(asNode(slottedItem), 'viewportIntersection', [])).toEqual({ intersects: false, ratio: 0 });
+    expect(nodeOp(asNode(slottedItem), 'scrollToEdge', ['bottom'])).toEqual({ atEdge: true });
+    expect(scroller.scrollTop).toBe(400);
+  });
+
+  it('ignores non-HTMLSlotElement <svg><slot/></svg> nodes in closed shadow roots and skips clipping for display: contents slots', () => {
+    const host = new FakeBox(doc);
+    host.rect = { left: 0, top: 0, width: 300, height: 100 };
+    const scroller = new FakeBox(doc);
+    scroller.rect = { left: 0, top: 0, width: 300, height: 100 };
+    scroller.clientWidth = 300;
+    scroller.clientHeight = 100;
+    scroller.scrollWidth = 300;
+    scroller.scrollHeight = 500;
+    scroller.computed = { position: 'static', overflowX: 'visible', overflowY: 'auto' };
+    const svgSlot = new FakeSVGElement('slot', doc);
+    const realSlot = new FakeSlotElement(doc);
+    realSlot.rect = { left: 0, top: 0, width: 0, height: 0 };
+    realSlot.computed = { position: 'static', overflowX: 'hidden', overflowY: 'hidden', display: 'contents' } as FakeBox['computed'];
+    realSlot.parentElement = scroller;
+    const slottedItem = new FakeBox(doc);
+    slottedItem.rect = { left: 10, top: 10, width: 100, height: 30 };
+    slottedItem.parentElement = host;
+    realSlot.assigned = [slottedItem];
+
+    const shadow = new FakeShadowRoot();
+    Object.assign(shadow, { host, slotAssignment: 'manual', querySelectorAll: () => [svgSlot, realSlot] });
+    const key = Symbol.for('e2e.closedShadowRoots');
+    const prev = (globalThis as Record<symbol, unknown>)[key];
+    (globalThis as Record<symbol, unknown>)[key] = new WeakMap([[host, shadow]]);
+    try {
+      expect(nodeOp(asNode(slottedItem), 'viewportIntersection', [])).toEqual({ intersects: true, ratio: 1 });
+
+      // A `display: contents; position: fixed` slot generates no box, so it must not stop clipping at the outer scroller.
+      realSlot.computed = { position: 'fixed', overflowX: 'hidden', overflowY: 'hidden', display: 'contents' } as FakeBox['computed'];
+      slottedItem.rect = { left: 10, top: 250, width: 100, height: 30 };
+      expect(nodeOp(asNode(slottedItem), 'viewportIntersection', [])).toEqual({ intersects: false, ratio: 0 });
+    } finally {
+      (globalThis as Record<symbol, unknown>)[key] = prev;
+    }
+  });
+});
+
+describe('sr-only checkbox label fallback', () => {
+  it('aims at the associated label for a 1x1 clipped sr-only checkbox whose own point does not hit the input or label', async () => {
+    const checkbox = new FakeInput(doc);
+    checkbox.type = 'checkbox';
+    Object.assign(checkbox, { matches: (selector: string) => selector.includes('input') });
+    const label = new FakeLabelElement(doc);
+    label.control = checkbox;
+    label.rect = { left: 120, top: 60, width: 80, height: 24 };
+    Object.assign(label, { checkVisibility: () => true });
+    const unrelated = new FakeHTMLElement('DIV', doc);
+    Object.assign(unrelated, { matches: () => false });
+    Object.assign(checkbox, {
+      labels: [label],
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1 }),
+      getClientRects: () => [{ x: 0, y: 0, width: 1, height: 1 }],
+    });
+    Object.assign(doc, {
+      visibilityState: 'hidden',
+      elementFromPoint: (x: number, y: number) => (x >= 120 && x < 200 && y >= 60 && y < 84 ? label : unrelated),
+    });
+    vi.stubGlobal('getComputedStyle', (element: FakeElement) =>
+      element === checkbox
+        ? { position: 'absolute', overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden', clip: 'rect(0px, 0px, 0px, 0px)', clipPath: 'none', pointerEvents: 'auto' }
+        : { position: 'static', overflowX: 'visible', overflowY: 'visible' },
+    );
+
+    await expect(nodeOp(asNode(checkbox), 'stableBox', [])).resolves.toEqual({
+      box: { x: 159.5, y: 71.5, width: 1, height: 1 },
+      moving: false,
+    });
+  });
+
+  it('keeps a clipped checkbox own box when its own center already hits the wrapping label', async () => {
+    const checkbox = new FakeInput(doc);
+    checkbox.type = 'checkbox';
+    Object.assign(checkbox, { matches: (selector: string) => selector.includes('input') });
+    const label = new FakeLabelElement(doc);
+    label.control = checkbox;
+    label.rect = { left: 10, top: 10, width: 200, height: 24 };
+    Object.assign(label, { checkVisibility: () => true });
+    const link = new FakeHTMLElement('A', doc);
+    link.parentElement = label;
+    Object.assign(link, { matches: (selector: string) => selector.split(',').includes('a') });
+    Object.assign(checkbox, {
+      labels: [label],
+      getBoundingClientRect: () => ({ left: 12, top: 12, right: 13, bottom: 13, width: 1, height: 1 }),
+      getClientRects: () => [{ x: 12, y: 12, width: 1, height: 1 }],
+    });
+    Object.assign(doc, {
+      visibilityState: 'hidden',
+      // Own point (13, 13) hits the label, while label center (110, 22) hits a link inside the label.
+      elementFromPoint: (x: number) => (x > 80 ? link : label),
+    });
+    vi.stubGlobal('getComputedStyle', (element: FakeElement) =>
+      element === checkbox
+        ? { position: 'absolute', overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden', clip: 'rect(0px, 0px, 0px, 0px)', clipPath: 'none', pointerEvents: 'auto' }
+        : { position: 'static', overflowX: 'visible', overflowY: 'visible' },
+    );
+
+    await expect(nodeOp(asNode(checkbox), 'stableBox', [])).resolves.toEqual({
+      box: { x: 12, y: 12, width: 1, height: 1 },
+      moving: false,
+    });
+  });
+
+  it('avoids a shadow-hosted link at the label center and picks a verified non-interactive point on the label', async () => {
+    const checkbox = new FakeInput(doc);
+    checkbox.type = 'checkbox';
+    Object.assign(checkbox, { matches: (selector: string) => selector.includes('input') });
+    const label = new FakeLabelElement(doc);
+    label.control = checkbox;
+    label.rect = { left: 100, top: 40, width: 200, height: 24 };
+    Object.assign(label, { checkVisibility: () => true });
+    const linkHost = new FakeHTMLElement('X-LINK', doc);
+    linkHost.parentElement = label;
+    Object.assign(linkHost, { matches: () => false });
+    const linkShadow = new FakeShadowRoot();
+    const shadowAnchor = new FakeHTMLElement('A', doc);
+    shadowAnchor.getRootNode = () => linkShadow as unknown as FakeDocument;
+    Object.assign(shadowAnchor, { matches: (selector: string) => selector.split(',').includes('a') });
+    Object.assign(linkShadow, { host: linkHost, elementFromPoint: () => shadowAnchor });
+    linkHost.shadowRoot = linkShadow;
+    const unrelated = new FakeHTMLElement('DIV', doc);
+    Object.assign(unrelated, { matches: () => false });
+    Object.assign(checkbox, {
+      labels: [label],
+      getBoundingClientRect: () => ({ left: 0, top: 0, right: 1, bottom: 1, width: 1, height: 1 }),
+      getClientRects: () => [{ x: 0, y: 0, width: 1, height: 1 }],
+    });
+    Object.assign(doc, {
+      visibilityState: 'hidden',
+      // Center (200, 52) hits the shadow-hosted link; left quarter (150, 52) hits the label text.
+      elementFromPoint: (x: number, y: number) => {
+        if (y < 40 || y >= 64 || x < 100 || x >= 300) return unrelated;
+        return x >= 170 && x <= 230 ? linkHost : label;
+      },
+    });
+    vi.stubGlobal('getComputedStyle', (element: FakeElement) =>
+      element === checkbox
+        ? { position: 'absolute', overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden', clip: 'rect(0px, 0px, 0px, 0px)', clipPath: 'none', pointerEvents: 'auto' }
+        : { position: 'static', overflowX: 'visible', overflowY: 'visible' },
+    );
+
+    // Center is rejected because of the shadow-hosted <a>, so stableBox picks the verified quarter point (150, 52).
+    await expect(nodeOp(asNode(checkbox), 'stableBox', [])).resolves.toEqual({
+      box: { x: 149.5, y: 51.5, width: 1, height: 1 },
+      moving: false,
+    });
+    expect(nodeOp(asNode(checkbox), 'hitTest', [200, 52])).toMatchObject({ ok: false });
+    expect(nodeOp(asNode(checkbox), 'hitTest', [150, 52])).toEqual({ ok: true });
+  });
+
+  it('does not redirect a full-size checkbox with pointer-events: none to its label', async () => {
+    const checkbox = new FakeInput(doc);
+    checkbox.type = 'checkbox';
+    const label = new FakeLabelElement(doc);
+    label.control = checkbox;
+    label.rect = { left: 120, top: 60, width: 80, height: 24 };
+    Object.assign(label, { checkVisibility: () => true });
+    Object.assign(checkbox, {
+      labels: [label],
+      getBoundingClientRect: () => ({ left: 10, top: 10, right: 30, bottom: 30, width: 20, height: 20 }),
+      getClientRects: () => [{ x: 10, y: 10, width: 20, height: 20 }],
+    });
+    Object.assign(doc, { visibilityState: 'hidden' });
+    vi.stubGlobal('getComputedStyle', (element: FakeElement) =>
+      element === checkbox
+        ? { position: 'static', overflow: 'visible', overflowX: 'visible', overflowY: 'visible', clip: 'auto', clipPath: 'none', pointerEvents: 'none' }
+        : { position: 'static', overflowX: 'visible', overflowY: 'visible' },
+    );
+
+    await expect(nodeOp(asNode(checkbox), 'stableBox', [])).resolves.toEqual({
+      box: { x: 10, y: 10, width: 20, height: 20 },
+      moving: false,
+    });
+  });
+
+  it('hit-tests targets nested deeper than 32 shadow roots without truncating traversal', () => {
+    let outermost: FakeHTMLElement | undefined;
+    let parentShadow: FakeShadowRoot | undefined;
+    for (let depth = 0; depth < 35; depth += 1) {
+      const host = new FakeHTMLElement('X-WRAP', doc);
+      if (parentShadow !== undefined) {
+        const hostShadow = parentShadow;
+        host.getRootNode = () => hostShadow as unknown as FakeDocument;
+        Object.assign(hostShadow, { elementFromPoint: () => host });
+      } else {
+        outermost = host;
+      }
+      const shadow = new FakeShadowRoot();
+      Object.assign(shadow, { host });
+      host.shadowRoot = shadow;
+      parentShadow = shadow;
+    }
+    const deepButton = new FakeHTMLElement('BUTTON', doc);
+    deepButton.getRootNode = () => parentShadow as unknown as FakeDocument;
+    Object.assign(deepButton, { matches: () => false, closest: () => deepButton });
+    Object.assign(parentShadow!, { elementFromPoint: () => deepButton });
+    Object.assign(doc, { elementFromPoint: () => outermost });
+
+    expect(nodeOp(asNode(deepButton), 'hitTest', [10, 10])).toEqual({ ok: true });
+  });
+});
+
+describe('range input validation', () => {
+  it('rejects non-numeric, empty, and non-HTML floating-point values on range inputs without mutating the element', () => {
+    const range = new FakeInput(doc);
+    range.type = 'range';
+    range.value = '25';
+    for (const invalid of ['not-a-range', '', 'Infinity', '+25', '0x10', '5.', '1e500']) {
+      expect(nodeOp(asNode(range), 'setValue', [invalid])).toMatchObject({ ok: false });
+    }
+    expect(range.value).toBe('25');
+
+    expect(nodeOp(asNode(range), 'setValue', [' 75 '])).toEqual({ ok: true });
+    expect(range.value).toBe('75');
+    expect(nodeOp(asNode(range), 'setValue', ['.5'])).toEqual({ ok: true });
+    expect(range.value).toBe('.5');
+    expect(nodeOp(asNode(range), 'setValue', ['-1.5e2'])).toEqual({ ok: true });
+    expect(range.value).toBe('-1.5e2');
   });
 });

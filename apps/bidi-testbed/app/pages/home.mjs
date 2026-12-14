@@ -51,6 +51,26 @@ const SURFACES = [
     title: 'Viewport, Screenshots & Masking',
     detail: 'Responsive viewport breakpoints, full-page bands, password field masking (main doc + iframe), and console/network events.',
   },
+  {
+    path: '/app-patterns',
+    title: 'Real-World App Patterns',
+    detail: 'Native modal &lt;dialog&gt; &amp; stacked modals, sticky header occlusion, async skeletons, re-renders, optimistic checkboxes, animated drawer, ARIA combobox, SVG &amp; transforms.',
+  },
+  {
+    path: '/forms',
+    title: 'Advanced Forms & Inputs',
+    detail: 'HTML5 number/date/time/color/range, multiline textarea, rich contenteditable, Unicode/emoji, sr-only/display:none checkboxes, optgroups, disabled fieldset, validation, file upload edge cases.',
+  },
+  {
+    path: '/components',
+    title: 'Components, Shadow DOM & Frames',
+    detail: 'Light-DOM overlay on Shadow DOM, closed & nested shadow roots, delegatesFocus, slotted shadow scrollers, below-the-fold cross-origin iframe, srcdoc/dynamic iframes, iframe DnD.',
+  },
+  {
+    path: '/spa-and-session',
+    title: 'SPA History, Dialogs & Sessions',
+    detail: 'SPA pushState/replaceState/hashchange back & forward, iframe/popup/onload dialogs, auth lifecycle, restart/clearState, Shadow DOM password masking.',
+  },
 ];
 
 export function renderHome() {

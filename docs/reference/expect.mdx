@@ -16,7 +16,8 @@ structural comparison.
 ```ts title="tests/checkout.e2e.ts"
 import { expect, test } from 'e2e';
 
-test('checkout summary', async ({ screen }) => {
+test('checkout summary', async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('heading', 'Checkout')).toBeVisible();
   await expect(screen.getByTestId('line-item')).toHaveCount(2);
   const total = await screen.getByTestId('total').textContent();
@@ -29,8 +30,7 @@ test('checkout summary', async ({ screen }) => {
 | Call | Returns |
 | --- | --- |
 | [`expect(locator, message?)`](#locator-matchers) | `AsyncExpectation` |
-| [`expect(screen, message?)`](#screenshot-matchers) | `ScreenExpectation` |
-| [`expect(context)`](#browser-matchers) | The engine's matcher set |
+| [`expect(screen, message?)`](#screenshot-matchers) | `ScreenExpectation`, with the engine's [browser matchers](#browser-matchers) |
 | [`expect(value, message?)`](#value-matchers) | `ValueExpectation<T>` |
 | [`expect.poll(read, options?)`](#polling-a-value) | `PollExpectation<T>` |
 | [`expect(fn).toPass(options?)`](#retrying-a-block) | `Promise<void>` |
@@ -39,10 +39,10 @@ test('checkout summary', async ({ screen }) => {
 
 `expect` tells the argument apart by what it is:
 
-- `context` gets the matchers its engine attaches, such as
-  `expect(context).toHaveURL()` on a browser, through
-  [`expectable`](/reference/engine#expectations). The deprecated `browser`
-  and `electron` fixtures get the same ones.
+- `screen` gets the screenshot matchers and the ones its engine attaches,
+  such as `expect(screen).toHaveURL()` on a browser, through
+  [`expectable`](/reference/engine#expectations). Web also supports the
+  deprecated `expect(browser)` on the active tab.
 - Every other argument gets the value matchers, a promise included. Await a
   promise before passing its result to `expect`, or check what it settles
   with through [`resolves` and `rejects`](#resolves-and-rejects).
@@ -301,6 +301,9 @@ await expect(screen.getByRole('link', 'Help')).toHaveAttribute('target');
 await expect(screen.getByRole('link', 'Help')).toHaveAttribute('href', '/help');
 ```
 
+The name matches in any letter case, as
+[`getAttribute`](/reference/screen#getattribute) reads it.
+
 #### `toHaveCount`
 
 Waits for an exact match count.
@@ -426,8 +429,10 @@ The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
 
 ### browser matchers
 
-`expect(context)` on a web target. Contributed by `@e2e-dev/web`; the
-`BrowserExpectation` type is exported from that package. Every matcher call is a recorded `expect.<matcher>`
+`expect(screen)` on a web, bidi, or Electron target, on that screen's tab
+or window. Contributed by the engine; the `BrowserExpectation` type is
+exported from `@e2e-dev/web`. The deprecated `expect(browser)`
+asserts on the active tab. Every matcher call is a recorded `expect.<matcher>`
 assertion step.
 
 | Matcher | Description |
@@ -444,13 +449,13 @@ Any other option key is `INVALID_ARGUMENT`, such as `ignoreCase` on
 Waits for the current URL to match.
 
 ```ts
-await expect(context).toHaveURL('/dashboard');
-await expect(context).toHaveURL(/\/orders\/\d+$/);
+await expect(screen).toHaveURL('/dashboard');
+await expect(screen).toHaveURL(/\/orders\/\d+$/);
 ```
 
 - A relative string resolves against the base URL and matches exactly after
   normalization. As in Playwright, `*` and `{` are literal here; a glob is for
-  [`context.waitForURL`](/reference/web#waitforurl).
+  [`screen.waitForURL`](/reference/web#waitforurl).
 - A `RegExp` tests the full URL.
 - Anything else, such as a predicate function, is `INVALID_ARGUMENT`.
 - It takes Playwright's `ignoreCase`, as the locator matchers do
@@ -461,7 +466,7 @@ await expect(context).toHaveURL(/\/orders\/\d+$/);
 Waits for the current title to match.
 
 ```ts
-await expect(context).toHaveTitle(/Dashboard/);
+await expect(screen).toHaveTitle(/Dashboard/);
 ```
 
 #### `toHaveClass`
@@ -470,9 +475,10 @@ Waits for the target's `class` attribute to match: a string is the whole
 normalized class list, a `RegExp` is tested against it.
 
 ```ts
-await expect(context).toHaveClass(screen.locator('.card'), 'card active');
+await expect(screen).toHaveClass(screen.locator('.card'), 'card active');
 ```
 
+- A locator from another screen or context fails with `INVALID_LOCATOR`.
 - It polls for the node too: a target that matches nothing yet is one more
   poll, not a failure, until the assertion timeout runs out.
 - An ambiguous target still fails at once with `LOCATOR_AMBIGUOUS`.
@@ -569,6 +575,10 @@ expect(order).toMatchObject({ customer: { name: 'Ada' }, lines: [{ sku: 'a' }, {
 - Properties `expected` does not name are ignored.
 - An array in `expected` matches an array of the same length, element by
   element, each element again as a subset.
+- A `RegExp` in `expected` matches another `RegExp` with the same source
+  and flags. To test a string, use `expect.stringMatching(/^paid$/)`.
+  Available from `e2e` 0.27.0; earlier releases could accept any value
+  for a `RegExp` property.
 - Both sides must be objects; a primitive on either side is refused.
 
 #### `toBeTruthy` and `toBeFalsy`
@@ -822,7 +832,7 @@ expect(created, 'the company exists through the API').toBeTruthy();
 ```
 
 A [locator](#locator-matchers) or `screen` expectation takes a message the
-same way. An `expect(context)` expectation takes none; its failure names the matcher.
+same way. A browser matcher on `expect(screen)` takes none; its failure names the matcher.
 
 #### Not included
 
@@ -860,6 +870,10 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 expect(response).toHaveProperty('body.total', expect.any(Number));
 ```
 
+- You can reuse `expect.stringMatching(/paid/g)` across fields and poll
+  reads. Each comparison starts at index 0, even with `g` or `y`.
+  Available from `e2e` 0.27.0; earlier releases could start where the
+  last match ended.
 - In a failure message a matcher prints as its description: `Any<Number>`,
   `ObjectContaining {"name":"Ada"}`, `CloseTo 59.99 (2 digits)`.
 - `expect.closeTo` with a `number` that is not a number, or `digits` that is
@@ -874,7 +888,8 @@ and returns the same matchers. A soft matcher that fails does not throw: the
 failure is kept on the running attempt and the body continues.
 
 ```ts
-test('checkout summary', async ({ agent, screen }) => {
+test('checkout summary', async ({ app, agent, screen }) => {
+  await app.open();
   await agent.act('add the "Pro" plan to the cart and open the summary');
   expect.soft(await screen.getByTestId('subtotal').textContent()).toBe('$40.00');
   expect.soft(await screen.getByTestId('tax').textContent()).toBe('$8.00');
@@ -895,7 +910,7 @@ ASSERTION_FAILED: 2 soft assertions failed
 - Once the body has settled, and before `afterEach`, the attempt fails with
   one `ASSERTION_FAILED` that lists every kept failure in order. The error's
   source line is the first soft matcher that failed.
-- A soft locator or `expect(context)` matcher is still a recorded `expect.<matcher>`
+- A soft locator or browser matcher is still a recorded `expect.<matcher>`
   step, marked failed, so the report shows where in the flow it landed.
 - A soft value matcher is not a step, the same as a hard one; its failure
   appears in the attempt's error records.
@@ -1086,7 +1101,7 @@ teardown, the last error is included in the timeout message.
 | Property | Value |
 | --- | --- |
 | Default timeout | [`config.expect.timeout`](/reference/config#expect-timeout) |
-| Override | `{ timeout }` in milliseconds, on every locator and `expect(context)` matcher |
+| Override | `{ timeout }` in milliseconds, on every locator and browser matcher |
 | Unknown option | `INVALID_ARGUMENT`; see [Option validation](#option-validation) |
 | Failure code | `ASSERTION_FAILED`, exit code 1 |
 

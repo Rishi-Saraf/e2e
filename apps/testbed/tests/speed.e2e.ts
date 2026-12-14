@@ -1,4 +1,5 @@
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 import type { Locator } from 'e2e';
 
 /**
@@ -41,8 +42,8 @@ function verdict(action: string, perActionMs: number, readMs: number): string {
 }
 
 test.describe('deterministic speed floor', { tags: ['speed'] }, () => {
-  test('forty taps each cost no more than a few locator reads', async ({ app, screen }) => {
-    await app.open('/speed');
+  test('forty taps each cost no more than a few locator reads', async ({ screen }) => {
+    await screen.navigate('/speed');
     const increment = screen.getByRole('button', 'Increment');
     const readMs = await readCost(increment);
 
@@ -54,8 +55,8 @@ test.describe('deterministic speed floor', { tags: ['speed'] }, () => {
     expect(perTap, verdict('tap', perTap, readMs)).toBeLessThanOrEqual(budget(readMs));
   });
 
-  test('twenty fills each cost no more than a few locator reads', async ({ app, screen }) => {
-    await app.open('/speed');
+  test('twenty fills each cost no more than a few locator reads', async ({ screen }) => {
+    await screen.navigate('/speed');
     const echo = screen.getByLabel('Echo');
     const readMs = await readCost(echo);
 

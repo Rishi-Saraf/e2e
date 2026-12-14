@@ -24,8 +24,8 @@ test('secret probe', async ({ app, agent }) => {
 
 const EDITOR_SECRET_SUITE = `import { test, credentials, secrets } from 'e2e';
 
-test('editor secret probe', async ({ app, agent }) => {
-  await app.open('/editor');
+test('editor secret probe', async ({ screen, agent }) => {
+  await screen.navigate('/editor');
   await agent.act('paste the API key into the notes editor', {
     params: { password: credentials.user('admin').password, apiKey: secrets.get('stripe-key') },
   });

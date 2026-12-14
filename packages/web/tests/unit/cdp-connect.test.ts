@@ -16,7 +16,7 @@ describe('web({ connect })', () => {
     expect(isPersistent(settings)).toBe(true);
     expect(persistentContextLimit(settings)).toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
-      message: 'app.clearState() is unavailable with connect.reconnectEndpoint: it replaces the browser context, and the context rides one persistent context',
+      message: 'context.storage.clear() is unavailable with connect.reconnectEndpoint: it replaces the browser context, and the context rides one persistent context',
     });
   });
 

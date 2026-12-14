@@ -463,7 +463,8 @@ bunx e2e run --no-cache tests/agent.e2e.ts
 </CodeGroup>
 
 <Accordion title="Solucione problemas de uma execução ACP">
-Adicione `--trace=on` para manter um trace com a transcrição do ACP.
+Adicione `--debug` para salvar a transcrição do ACP como um artefato `log` do
+passo, e `--trace=on` para manter o trace.
 
 | O que você vê | O que conferir |
 | --- | --- |
@@ -522,7 +523,12 @@ um valor de `E2E_SECRET_*` foi copiado. Mantenha segredos somente em
 Uma sessão do agente atende uma tentativa de teste. O primeiro passo do
 agente que o cache não consegue reproduzir a inicia. Cada passo seguinte é
 mais uma mensagem na mesma conversa, e a sessão fecha quando a tentativa
-termina, ou antes, em um passo com `POLICY_DENIED`.
+termina, ou antes, em um passo com `POLICY_DENIED`. Um passo que passa ao
+`agent.act` uma ferramenta que a sessão não lista inicia uma sessão nova que
+a lista. A sessão identifica as ferramentas pelo valor de `defineTool`, então
+defina uma ferramenta uma vez e passe o mesmo valor a cada passo. Um valor
+criado de novo a cada chamada inicia uma sessão nova toda vez. Uma ferramenta
+limitada a outras plataformas não é listada e não inicia sessão.
 
 Cada mensagem leva o passo, os parâmetros não secretos dele, os passos feitos
 até agora e a tela atual. Os resultados das ações dizem o que mudou na tela,
@@ -543,7 +549,10 @@ embutido.
     sessão, sem ferramentas, aberta por tentativa de teste. Nessa sessão,
     `vision` precisa de um agente que aceite imagens em um prompt.
   - Uma entrada de agente com `executor` não aceita `tools`, então o agente
-    não recebe ferramentas do projeto de `defineTool`.
+    não recebe ferramentas do projeto de `defineTool`. A partir do
+    `@e2e-dev/acp` 0.1.6 com o `e2e` 0.27.0, passe-as ao
+    [`agent.act`](/tools#pass-a-tool-to-one-call), cada uma com um
+    `z.object()` como `inputSchema`.
   </Accordion>
 </AccordionGroup>
 

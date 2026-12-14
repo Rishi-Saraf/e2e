@@ -28,12 +28,12 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 | メンバー | 戻り値 |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
-| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>`、bidi では `Promise<BidiScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `screens`、`waitForScreen`、`newScreen` は、[それらを備えるエンジン](#what-each-engine-has) でのみ存在します。
 
@@ -132,7 +132,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 - 独自の `app`、`screen`、`agent` を持ち、テストのコンテキストと同じスクリーンメンバーを備えます。`browser` や `electron` フィクスチャは持たないため、各スクリーンの `url` や `evaluate`（Web ではさらに `goto`）を使ってください。
 - レポートではそのコンテキストのステップが `name` の下に一覧表示されます。テストで動画を録画している場合、動画は `video/<name>.webm`（後続パートは `video/<name>~part<n>.webm`）として保存されます。エージェントステップのリプレイ記録も個別に保持されます。
 - コンテキストを閉じたあとに同じ名前を再利用した場合、ファイルが混ざらないよう `<name>~2`、`<name>~3` のように分けて保存されます。
-- テストの終了時に自動で閉じます。[`close`](#close) で先に閉じることもできます。
+- テストの終了時に自動で閉じます。[`close`](#dispose) で先に閉じることもできます。
 
 | 送出エラー | 条件 |
 | --- | --- |
@@ -164,7 +164,7 @@ await reviewer.close();
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |

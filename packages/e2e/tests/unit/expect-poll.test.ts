@@ -309,6 +309,12 @@ describe('expect.poll', () => {
     );
   });
 
+  it('waits for the value to change under a negated expect.stringMatching', async () => {
+    const status = settling('running', 'done', 2);
+    await e2eExpect.poll(status.read, { intervals: [5] }).not.toEqual(e2eExpect.stringMatching(/running/g));
+    vexpect(status.reads()).toBe(3);
+  });
+
   it('refuses a timeout that could never expire, before the first read', () => {
     const invalid = (run: () => unknown, pattern: RegExp): void => {
       try {

@@ -114,7 +114,7 @@ describe('assertLaunchArgumentsFor', () => {
   });
 
   it('fails a launch a test asked for with INVALID_ARGUMENT', () => {
-    expect(() => assertLaunchArgumentsFor('android', 'context.openApp({ launchArguments })', { AppleLocale: 'fr_FR' }, 'INVALID_ARGUMENT')).toThrowError(
+    expect(() => assertLaunchArgumentsFor('android', 'app.open({ launchArguments })', { AppleLocale: 'fr_FR' }, 'INVALID_ARGUMENT')).toThrowError(
       expect.objectContaining({ code: 'INVALID_ARGUMENT' }),
     );
   });
@@ -126,7 +126,7 @@ describe('launchArgumentsForOpen', () => {
     expect(launchArgumentsForOpen('ios', ['-reset'])).toEqual(['-reset']);
     expect(launchArgumentsForOpen('ios', undefined)).toBeUndefined();
     expect(() => launchArgumentsForOpen('ios', { env: null })).toThrowError(
-      expect.objectContaining({ code: 'INVALID_ARGUMENT', message: 'context.openApp({ launchArguments }).env must be a string, number, boolean, or array of strings, got null' }),
+      expect.objectContaining({ code: 'INVALID_ARGUMENT', message: 'app.open({ launchArguments }).env must be a string, number, boolean, or array of strings, got null' }),
     );
     expect(() => launchArgumentsForOpen('ios', ['-a', 1])).toThrowError(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
     expect(() => launchArgumentsForOpen('android', { AppleLocale: 'fr_FR' })).toThrowError(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));

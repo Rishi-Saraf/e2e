@@ -32,6 +32,25 @@ describe('SecretLedger', () => {
   });
 });
 
+describe('SecretLedger.reachFrom', () => {
+  const key = ['-----BEGIN KEY-----', 'MIIBOgIBAAJBAKj34GkxFhD9', '-----END KEY-----'].join('\n');
+
+  it('counts a continued string\'s indentation past what maxFormLength holds for it, and spaces the text opens with not at all', () => {
+    const ledger = new SecretLedger([['deployKey', key]]);
+    const indent = ' '.repeat(1000);
+    // How util.inspect continues the key: the rest of it reaches past 1000 spaces of indentation that maxFormLength counts as 130.
+    const text = `${indent}'MIIBOgIBAAJBAKj34GkxFhD9\\n' +\n${indent}'-----END KEY-----'\nafter`;
+    const budget = ledger.maxFormLength;
+    expect(ledger.reachFrom(text, budget)).toBeGreaterThan(budget + 1000);
+    expect(ledger.reachFrom('plain text with no indentation', 10)).toBe(10);
+  });
+
+  it('counts plainly for a ledger with no value a continued string could hold', () => {
+    const ledger = new SecretLedger([['token', 'hunter2-hunter2']]);
+    expect(ledger.reachFrom(`${' '.repeat(500)}text`, 20)).toBe(20);
+  });
+});
+
 describe('encoded forms', () => {
   const ledger = new SecretLedger([['member', 'p@ss "w\\rd" & <x>']]);
 
@@ -462,6 +481,16 @@ describe('redactFragments', () => {
     for (const prefix of ['', 'a', 'ab']) {
       expect(ledger.redactFragments(`t=${Buffer.from(`${prefix}u:pw1234`).toString('base64')}`)).toBe('t=<secret:pin>');
     }
+    // Eight characters decode to six bytes: a run just long enough to hold the value.
+    expect(ledger.redactFragments(`t=${Buffer.from('pw1234').toString('base64')}`)).toBe('t=<secret:pin>');
+    expect(ledger.redactFragments(`t=x${Buffer.from('pw1234').toString('base64')}`)).toBe('t=<secret:pin>');
+  });
+
+  it('rewrites every repeat of a base64 run, and leaves every repeat of a clean one', () => {
+    const ledger = new SecretLedger([['basic', 'S3cretPassw0rd']]);
+    const encoded = Buffer.from('ada:S3cretPassw0rd').toString('base64');
+    const clean = Buffer.from('ada:other-password').toString('base64');
+    expect(ledger.redactFragments(`${encoded} ${clean} ${encoded}\n${clean}`)).toBe(`<secret:basic> ${clean} <secret:basic>\n${clean}`);
   });
 
   it('rewrites a fragment in another case, and leaves a shorter one', () => {

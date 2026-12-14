@@ -27,7 +27,7 @@ test runner: there is no config file, no report, and no `expect`.
 | Include a second user's steps and video in an `e2e` test report | [`context.create()`](/reference/context#create). The test closes the context automatically. |
 
 From `@e2e-dev/core` 0.27.0, `launch()` runs independently even inside an
-`e2e` test. Its steps and videos stay out of the test report. Close the
+`e2e` test. Its steps and videos stay out of the test report. Close each
 context with `await using` or `await context.close()`.
 
 ## Install
@@ -74,7 +74,7 @@ await using root = await launch(web(), { app: { url: 'https://shop.example.com' 
 
 for (const sku of ['A-1001', 'B-2040']) {
   await using context = await root.create({ name: sku });
-  await context.app.open(`/products/${sku}`);
+  await context.screen.navigate(`/products/${sku}`);
   const soldOut = context.screen.getByText('Sold out', { exact: false, visible: true });
   if (await soldOut.isVisible()) continue;
   const price = await context.screen.getByTestId('sale-price').textContent();
@@ -89,16 +89,17 @@ From `@e2e-dev/core` 0.27.0, `launch` returns a context. Earlier releases
 returned a host whose `newSession()` opened one.
 
 `screen` is the same API as in a test: see [screen](/reference/screen).
-`await using` disposes of the context, with its browser, at the end of the
-block. It needs Node.js 24 or Bun. On Node.js 22, call `close()` in a
-`finally`:
+Use `await using` for each context. It closes that context at the end of
+the block. The shared worker stays open until the last context closes.
+`await using` needs Node.js 24 or Bun. On Node.js 22, call `close()` in a
+`finally` block.
 
 ```ts
 const context = await launch(web(), { app: { url: 'https://shop.example.com' } });
 try {
-  await context.app.open('/products/A-1001');
+  await context.screen.navigate('/products/A-1001');
 } finally {
-  await context.close(); // closes every context create() made too
+  await context.close();
 }
 ```
 
@@ -107,19 +108,21 @@ try {
 | Engine instances | Contexts may share one engine instance: each `launch()` starts its own worker, such as its own browser. |
 | More contexts | `context.create()` opens another context on the same worker, with storage of its own: a second user. Any number may be open at once. On `desktop()` it throws `UNSUPPORTED_CAPABILITY`: a desktop worker drives one context. |
 | Devices | Each `mobile()` launch claims its own device session. See [Several launches on devices](#several-launches-on-devices). |
-| Timeouts | Actions, waits, and reads default to 30s; `app.open()` and `app.restart()` default to 120s. Override with `launch({ timeout })`. |
+| App launch | Nothing opens until `context.app.open()` or `screen.navigate()`. A `screen` read or action before that fails with `APP_NOT_OPEN`. |
+| Timeouts | Actions, waits, and reads default to 30s; `screen.navigate()` and `app.open()` default to 120s. Override with `launch({ timeout })`. |
 | Cancellation | Pass an `AbortSignal` to `launch({ signal })` or `create({ signal })`. |
-| Ctrl-C | `launch` installs no signal handlers. Abort its `signal` from your own `SIGINT` handler so browsers and devices don't linger (see below). |
-| Files | Screenshots and downloads go to a temp folder that's deleted on `close()`. Pass `artifactsDir` to keep them. |
+| Ctrl-C | `launch` installs no signal handlers. Abort the signal from your own `SIGINT` handler to cancel work. Close each context with `await using` or in `finally`. |
+| Files | Screenshots and downloads go to a temp folder that's deleted when the last context closes. Pass `artifactsDir` to keep them. |
 
-In a script, wire Ctrl-C to the signal. The aborted calls throw `CANCELLED`,
-and `await using` still closes the context:
+On Ctrl-C, the interrupted call throws `CANCELLED` and `await using` closes
+the context as the script leaves the block.
 
 ```ts
 const stop = new AbortController();
 process.once('SIGINT', () => stop.abort());
 process.once('SIGTERM', () => stop.abort());
 await using context = await launch(web(), { app: { url: 'https://shop.example.com' }, signal: stop.signal });
+await context.app.open();
 ```
 
 The [reference](/reference/core) lists every option.
@@ -143,7 +146,7 @@ session holds, whether that is another launch or a worker of `e2e run`.
   with `appPath` can still collide: see the next point.
 - A launch holds its device from the moment its app opens. An app that names
   only `appPath` opens at `context.app.open()`, so a second launch before
-  then can pick the same device. Call `context.installApp()` and
+  then can pick the same device. Call `context.app.install()` and
   `context.app.open()` on each context before you launch the next one, or
   name each launch's device in its `device` option.
 - If a program is killed, the next run automatically closes orphaned local
@@ -179,13 +182,14 @@ import { mobile } from '@e2e-dev/mobile/engine';
 await using context = await launch(mobile({ platform: 'ios' }), {
   app: { bundleId: 'com.example.shop', linkBase: 'https://shop.example.com' },
 });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 ```
 
-`app.linkBase` makes `app.open(path)` open a link in the app:
+`app.linkBase` makes `screen.navigate(path)` open a link in the app:
 `https://shop.example.com/products/A-1001` as a universal link here, or
 `shopapp://products/A-1001` with `linkBase: 'shopapp://'`. Without it,
-`app.open()` launches the app and takes no path. `linkBase` also works in an
+`screen.navigate()` takes a full URL of any app scheme. A program that
+starts on the home screen calls `context.app.open()` instead. `linkBase` also works in an
 `e2e.config.ts` target; see [config](/reference/config#linkbase).
 
 The iOS simulator can stop a custom-scheme link at an "Open in ...?" prompt.
@@ -195,8 +199,8 @@ Tap its `Open` button when it shows:
 ## Drive a desktop app
 
 Pass `desktop()` and a Mac or Windows app: `appPath` for a built `.app`
-bundle or `.exe`, or `bundleId` for an installed app. The desktop members,
-such as `closeApp()`, sit on the context beside `screen` and `app`.
+bundle or `.exe`, or `bundleId` for an installed app. Open it with
+`context.app.open()` and close it with `context.app.close()`.
 
 ```ts title="sign-in.ts"
 import { launch } from '@e2e-dev/core';
@@ -206,7 +210,7 @@ await using context = await launch(desktop(), { app: { appPath: 'build/MyApp.app
 await context.app.open();
 await context.screen.getByRole('textbox', 'Username').fill('ada');
 await context.screen.getByRole('button', 'Sign in').tap();
-await context.closeApp();
+await context.app.close();
 ```
 
 <Note>
@@ -221,8 +225,8 @@ package; only the `e2e doctor` check on that page uses it.
 `headed: true` to `launch`. An app that opens no window in the background,
 like a document-based app, needs `headed: true` or
 `desktop({ physicalInput: true })`.
-[`context`](/desktop#control-the-app) covers windows and
-keyboard input.
+[`context`](/desktop#control-the-app) covers windows, and
+`screen.keyboard` keyboard input.
 
 ## Keep a signed-in state
 
@@ -322,7 +326,7 @@ await using root = await launch(web(), {
   cache: { dir: '.shop-bot/cache', mode: 'read-write' },
 });
 await using context = await root.create({ name: 'best-coupon' });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 
 await context.agent.act('Add the item to the cart and apply the coupon with the largest discount');
 // A check after the step lets the cache keep its recording.
@@ -404,9 +408,10 @@ context per worker or test file.
 
       shop: async ({ root }, use, testInfo) => {
         await using shop = await root.create({ name: testInfo.testId });
+        await shop.app.open();
         await use(shop);
         if (testInfo.status !== testInfo.expectedStatus) {
-          const shot = await shop.app.screenshot('failure');
+          const shot = await shop.screen.screenshot('failure');
           await testInfo.attach('e2e screenshot', { path: shot, contentType: 'image/png' });
         }
       },
@@ -417,7 +422,6 @@ context per worker or test file.
     import { test } from './fixtures.ts';
 
     test('turns on dark mode', async ({ shop }) => {
-      await shop.app.open('/');
       await shop.agent.act('open settings and turn on dark mode');
       await shop.screen.getByRole('switch', 'Dark mode', { checked: true }).waitFor();
     });
@@ -448,7 +452,7 @@ context per worker or test file.
 
     test('applies-a-coupon', async ({ shop, signal, task }) => {
       await using context = await shop.create({ name: task.name, signal });
-      await context.app.open('/products/A-1001');
+      await context.screen.navigate('/products/A-1001');
       await context.agent.act('add the item to the cart and apply SAVE10');
       await context.screen.getByRole('button', /pay now/i).waitFor();
       const total = await context.screen.getByTestId('order-total').textContent();

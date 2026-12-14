@@ -74,7 +74,7 @@ export type WorkerFixtureDefinition<Worker, Value> = readonly [
  * a worker fixture is declared with `scope: 'worker'` here, since the
  * fixtures this call returns keep it a worker fixture:
  *
- *   base.extend({ app: async ({ app }, use) => { await app.open('/'); await use(app); } })
+ *   base.extend({ app: async ({ app }, use) => { await app.open(); await use(app); } })
  */
 export type FixtureDefinitions<Base, Extra, Worker = {}, ExtraWorker = {}> = {
   readonly [K in keyof Extra]: K extends keyof Base

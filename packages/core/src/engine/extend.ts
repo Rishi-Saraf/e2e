@@ -5,8 +5,8 @@
 
 import { expectationBrand } from '../internal/brands.ts';
 import { TestError } from '../internal/errors.ts';
-import { createLocator, createScopedScreen, joinedLocator, screenInternals } from '../locator/screen.ts';
-import type { Expectable, Locator, Screen } from '../types.ts';
+import { createLocator, createScopedScreen, joinedLocator, ownedLocator, screenInternals } from '../locator/screen.ts';
+import type { Expectable, Locator, ScreenScope } from '../types.ts';
 import type { CustomLocatorExpression, LocatorExpression } from './contract.ts';
 
 /**
@@ -29,10 +29,15 @@ export function expectable<T extends object, E extends object>(target: T, matche
 }
 
 /** The internals of a screen or locator core made; `INVALID_LOCATOR` naming `api` for anything else. */
-function owned(api: string, screen: Screen): NonNullable<ReturnType<typeof screenInternals>> {
+function owned(api: string, screen: ScreenScope): NonNullable<ReturnType<typeof screenInternals>> {
   const internals = screenInternals(screen);
   if (internals === undefined) throw new TestError('INVALID_LOCATOR', `${api} requires a screen or locator e2e made`);
   return internals;
+}
+
+/** Checks that a matcher reads a locator of its own screen and session. */
+export function assertScreenLocator(screen: ScreenScope, locator: Locator, api: string): void {
+  ownedLocator(owned(api, screen).context, locator, api);
 }
 
 /** Runs `expression` within `scope` when it names no scope of its own. */
@@ -59,7 +64,7 @@ export interface CustomLocatorOptions {
  * when it is a scoped one (`scopeScreen`). With `options.within`, within
  * that locator instead, checked as a locator passed to `screen` is.
  */
-export function customLocator(screen: Screen, expression: CustomLocatorExpression, options: CustomLocatorOptions = {}): Locator {
+export function customLocator(screen: ScreenScope, expression: CustomLocatorExpression, options: CustomLocatorOptions = {}): Locator {
   const api = options.api ?? 'customLocator';
   const internals = owned(api, screen);
   if (options.within === undefined) return createLocator(internals.context, internals.build(within(expression, internals.scope)));
@@ -71,7 +76,7 @@ export function customLocator(screen: Screen, expression: CustomLocatorExpressio
  * A screen whose every query is wrapped by `wrap`, such as a query inside a
  * nested document or a WebView, on top of whatever scope `screen` has.
  */
-export function scopeScreen(screen: Screen, wrap: (expression: LocatorExpression) => CustomLocatorExpression): Screen {
+export function scopeScreen(screen: ScreenScope, wrap: (expression: LocatorExpression) => CustomLocatorExpression): ScreenScope {
   const internals = owned('scopeScreen', screen);
   return createScopedScreen(internals.context, (expression) => internals.build(within(wrap(expression), internals.scope)));
 }

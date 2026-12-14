@@ -29,26 +29,26 @@ async function testWaiting(screen: WebScreen, after: string): Promise<void> {
 }
 
 test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work @smoke', async ({ screen, context }) => {
-    await context.goto('/offscreenbuttons.html');
+  test('should work @smoke', async ({ screen }) => {
+    await screen.navigate('/offscreenbuttons.html');
     const overflow = '(id) => document.getElementById(id).getBoundingClientRect().right - window.innerWidth';
     for (let i = 0; i < 11; ++i) {
-      const before = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const before = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(before).toBe(10 * i);
       await screen.locator(`#btn${i}`).scrollIntoView();
-      const after = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const after = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(after <= 0).toBe(true);
-      await context.evaluate('() => window.scrollTo(0, 0)');
+      await screen.evaluate('() => window.scrollTo(0, 0)');
     }
   });
 
-  test('should wait for display:none to become visible', async ({ screen, context }) => {
-    await context.goto(content('<div style="display:none">Hello</div>'));
+  test('should wait for display:none to become visible', async ({ screen }) => {
+    await screen.navigate(content('<div style="display:none">Hello</div>'));
     await testWaiting(screen, "div => div.style.display = 'block'");
   });
 
-  test('should scroll display:contents into view', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should scroll display:contents into view', async ({ screen }) => {
+    await screen.navigate(content(`
       <style>
         html, body { margin: 0; padding: 0; width: 100%; height: 100%; }
         ::-webkit-scrollbar { display: none; }
@@ -63,27 +63,27 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
       </div>
     `));
     await screen.locator('#target').scrollIntoView();
-    const scrollTop = await context.evaluate<number>("() => document.querySelector('#container').scrollTop");
+    const scrollTop = await screen.evaluate<number>("() => document.querySelector('#container').scrollTop");
     expect(Math.abs(scrollTop - 350)).toBeLessThan(1);
   });
 
-  test('should work for visibility:hidden element', async ({ screen, context }) => {
-    await context.goto(content('<div style="visibility:hidden">Hello</div>'));
+  test('should work for visibility:hidden element', async ({ screen }) => {
+    await screen.navigate(content('<div style="visibility:hidden">Hello</div>'));
     await screen.locator('div').scrollIntoView();
   });
 
-  test('should work for zero-sized element', async ({ screen, context }) => {
-    await context.goto(content('<div style="height:0">Hello</div>'));
+  test('should work for zero-sized element', async ({ screen }) => {
+    await screen.navigate(content('<div style="height:0">Hello</div>'));
     await screen.locator('div').scrollIntoView();
   });
 
-  test('should wait for nested display:none to become visible', async ({ screen, context }) => {
-    await context.goto(content('<span style="display:none"><div>Hello</div></span>'));
+  test('should wait for nested display:none to become visible', async ({ screen }) => {
+    await screen.navigate(content('<span style="display:none"><div>Hello</div></span>'));
     await testWaiting(screen, "div => div.parentElement.style.display = 'block'");
   });
 
-  test('should wait for element to stop moving', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should wait for element to stop moving', async ({ screen }) => {
+    await screen.navigate(content(`
       <style>
         @keyframes move {
           from { margin-left: 0; }
@@ -98,8 +98,8 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
     await testWaiting(screen, "div => div.classList.remove('animated')");
   });
 
-  test('should timeout waiting for visible', async ({ screen, context }) => {
-    await context.goto(content('<div style="display:none">Hello</div>'));
+  test('should timeout waiting for visible', async ({ screen }) => {
+    await screen.navigate(content('<div style="display:none">Hello</div>'));
     const error = await screen.locator('div').scrollIntoView({ timeout: 3000 }).catch((e: unknown) => e);
     expect(error).toEqual(expect.any(Error));
   });

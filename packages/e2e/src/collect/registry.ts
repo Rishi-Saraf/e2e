@@ -216,7 +216,8 @@ class Collector {
    * Registers one test. Its fixtures are the ones `fn` names in its first
    * parameter, unless `namedBy` says which function and parameter name them:
    * a `test.each` row runs a wrapper, and the body it wraps takes the
-   * fixtures after the row.
+   * fixtures after the row. `frames` is the stack its source is read from,
+   * when the caller already chose it (`rowFrames`).
    */
   registerTest(
     kind: 'test' | 'setup',
@@ -227,6 +228,7 @@ class Collector {
     fn: TestBody,
     fixtures: readonly FixtureDefinition[],
     namedBy?: { readonly fn: FixtureUserFn; readonly position: number },
+    frames?: readonly SourceLocation[],
   ): TestCase {
     this.assertOpen(kind === 'setup' ? 'test.setup()' : 'test()');
     const normalizedTitle = this.title(title);
@@ -256,7 +258,7 @@ class Collector {
     }
     validateTestOptions(options, this.currentGroup, kind);
     const titlePath = [...groupTitles(this.currentGroup), normalizedTitle];
-    const source = captureSource(this.moduleFile);
+    const source = captureSource(this.moduleFile, frames);
     const registered: RegisteredTest = {
       kind,
       title: normalizedTitle,
@@ -753,18 +755,41 @@ function stackLocations(): SourceLocation[] {
  * whether source maps relocate them to `src/` or not, and an installed
  * package's frames are never a test's location.
  */
-function captureSource(moduleFile: string | undefined): SourceLocation | undefined {
+function captureSource(moduleFile: string | undefined, frames: readonly SourceLocation[] = userFrames()): SourceLocation | undefined {
   reportRegistrar(moduleFile);
   let inModule: SourceLocation | undefined;
   let outsideModule: SourceLocation | undefined;
-  for (const location of stackLocations()) {
+  for (const location of frames) {
     const { file } = location;
-    if (RUNNER_ROOTS.some((root) => file.startsWith(root)) || file.startsWith('node:')) continue;
     const own = moduleFile !== undefined && (file === moduleFile || realPath(file) === moduleFile);
     if (own) inModule ??= location;
     else if (!NODE_MODULES_SEGMENT.test(file)) outsideModule ??= location;
   }
   return inModule ?? outsideModule;
+}
+
+/** The current stack without the runner's own frames and Node.js's. */
+function userFrames(): SourceLocation[] {
+  return stackLocations().filter(({ file }) => !RUNNER_ROOTS.some((root) => file.startsWith(root)) && !file.startsWith('node:'));
+}
+
+/**
+ * The frames a `test.each` or `test.for` row reads its source from. V8 and
+ * JavaScriptCore place `test.each(rows)(title, fn)` at its second call, the
+ * `])(` line of a table that wraps; the rows take the table's own call,
+ * `opened`, when both calls come from the same function call in the same
+ * file. A table made in a helper or another module keeps the second call's.
+ */
+function rowFrames(opened: readonly SourceLocation[]): readonly SourceLocation[] {
+  const frames = userFrames();
+  const [opening, ...openingCallers] = opened;
+  const [call, ...callers] = frames;
+  if (opening === undefined || call === undefined || opening.file !== call.file) return frames;
+  const sameCallers = callers.length === openingCallers.length && callers.every(({ file, line, column }, index) => {
+    const other = openingCallers[index]!;
+    return file === other.file && line === other.line && column === other.column;
+  });
+  return sameCallers ? [opening, ...callers] : frames;
 }
 
 /**
@@ -868,7 +893,7 @@ function createTestAPI(
    * skipped, keeping any reason its `skip` option gives. `fixme` and `todo`
    * use their own skip cause and reason. Any registered skip rejects a test
    * in a serial group, so a file collects the same on every platform.
-   * `namedBy` is passed on to `registerTest`.
+   * `namedBy` and `frames` are passed on to `registerTest`.
    */
   const registerOne = (
     api: string,
@@ -877,6 +902,7 @@ function createTestAPI(
     given: TestOptions,
     fn: TestBody,
     namedBy?: { readonly fn: FixtureUserFn; readonly position: number },
+    frames?: readonly SourceLocation[],
   ): TestCase => {
     const collector = activeCollector(api);
     if (skip !== undefined && collector.inSerialGroup) {
@@ -893,7 +919,7 @@ function createTestAPI(
     const mode: TestMode = typeof skip === 'string'
       ? skip
       : options.skip !== undefined && options.skip !== false ? 'skip' : 'normal';
-    return collector.registerTest('test', mode, title, options, [], fn, chain, namedBy);
+    return collector.registerTest('test', mode, title, options, [], fn, chain, namedBy, frames);
   };
   /** The `test()` call forms. */
   const registrar = (api: string, skip?: boolean | 'fixme'): TestRegistrar<object> => (
@@ -917,6 +943,7 @@ function createTestAPI(
   const eachRegistrar = (api: string, rows: readonly unknown[], spread: boolean): EachRegistrar<unknown[]> => {
     // Array.from, not every: a hole in the rows is a row too, `undefined`.
     const spreadRows = spread && Array.from(rows).every((row) => Array.isArray(row));
+    const opened = userFrames();
     return (
       title: string,
       optionsOrFn: TestOptions | EachFn<unknown[]>,
@@ -925,6 +952,7 @@ function createTestAPI(
       activeCollector(api);
       const { options, fn: body } = normalizeArgs(optionsOrFn, maybeFn);
       if (typeof body !== 'function') throw new CollectionError('test body must be a function');
+      const frames = rowFrames(opened);
       return Array.from(rows, (row, index) => {
         const args: unknown[] = spreadRows ? [...(row as unknown[])] : [row];
         const rowTitle = typeof title === 'string' ? formatEachTitle(title, row, index) : title;
@@ -932,7 +960,7 @@ function createTestAPI(
         return registerOne(api, undefined, rowTitle, options, (fixtures) => body(...args, fixtures), {
           fn: body,
           position: args.length,
-        });
+        }, frames);
       });
     };
   };

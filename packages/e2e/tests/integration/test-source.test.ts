@@ -198,3 +198,121 @@ describe('test source location of test.each and test.for rows', () => {
     );
   });
 });
+
+/**
+ * A row table that wraps onto more lines. V8 places a curried call such as
+ * `test.each(rows)(title, fn)` at its second call, the `])(` line, so the row
+ * must take the line its first call opens on, and so must a table kept and
+ * called later in the same scope. A `skipIf` or `runIf` registrar keeps the
+ * line of each call, wrapped condition or not.
+ */
+const WRAPPING = `import { test } from 'e2e';
+import { onlyHere } from '../support/only.ts';
+
+test.each([
+  ['a'],
+  ['b'],
+])('row %s', async () => {});
+
+test.skipIf(
+  false,
+)('wrapped condition', async () => {});
+
+test.for([
+  ['c'],
+])
+('own line %s', async () => {});
+
+const kept = test.runIf(true);
+kept('kept first', async () => {});
+kept('kept second', async () => {});
+const get = () => kept;
+get()('through a getter', async () => {});
+(0, kept)('through a comma', async () => {});
+
+onlyHere('from a support module', async () => {});
+
+const rows = () => test.for([['d']]);
+rows()('from a factory %s', async () => {});
+
+test.each([
+  [/a\\)/.source],
+])('regex %s', async () => {});
+
+test.each([
+  ['e'],
+])?.('optional %s', async () => {});
+
+const wrap = (registrar: typeof kept) => registrar;
+wrap(
+  test.runIf(true),
+)('through a helper', async () => {});
+wrap(
+  test.runIf(true),
+).bind(null)('through a helper and bind', async () => {});
+const table = test.each([
+  ['g'],
+]);
+table('kept table %s', async () => {});
+`;
+
+/** The same wrapped table with a carriage return alone ending each line, which ECMAScript counts as a line break. */
+const CARRIAGE_RETURNS = "import { test } from 'e2e';\r\rtest.each([\r  ['f'],\r])('cr %s', async () => {});\r";
+
+const ONLY = `import { test } from 'e2e';
+
+export const onlyHere = test.runIf(true);
+`;
+
+describe('test source location of a call that wraps onto more lines', () => {
+  const project = createProject({
+    'e2e.config.ts': CONFIG,
+    'support/only.ts': ONLY,
+    'tests/wrapping.e2e.ts': WRAPPING,
+    'tests/carriage-returns.e2e.ts': CARRIAGE_RETURNS,
+  });
+  const env = { ...process.env, CI: '' };
+
+  afterAll(() => {
+    project.cleanup();
+  });
+
+  it('points a wrapped test.each at the line its call opens on, and a skipIf or runIf registrar at each call', async () => {
+    const outcome = await execFileAsync(process.execPath, [CLI, 'run'], { cwd: project.dir, env }).catch(
+      (error: { stdout?: string; stderr?: string }) => error,
+    );
+    const report = JSON.parse(readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8')) as Report;
+    expect(report.run.status, `${outcome.stdout ?? ''}${outcome.stderr ?? ''}`).toBe('passed');
+    const wrapping = report.run.results.filter((result) => result.source?.file === 'tests/wrapping.e2e.ts');
+    const carriageReturns = report.run.results.filter((result) => result.source?.file === 'tests/carriage-returns.e2e.ts');
+    expect(carriageReturns.map((result) => [result.titlePath.at(-1), `${result.source?.file}:${result.source?.line}`])).toEqual([
+      ['cr f', 'tests/carriage-returns.e2e.ts:3'],
+    ]);
+    expect(wrapping.map((result) => [result.titlePath.at(-1), `${result.source?.file}:${result.source?.line}`])).toEqual([
+      ['row a', 'tests/wrapping.e2e.ts:4'],
+      ['row b', 'tests/wrapping.e2e.ts:4'],
+      ['wrapped condition', 'tests/wrapping.e2e.ts:11'],
+      ['own line c', 'tests/wrapping.e2e.ts:13'],
+      ['kept first', 'tests/wrapping.e2e.ts:19'],
+      ['kept second', 'tests/wrapping.e2e.ts:20'],
+      ['through a getter', 'tests/wrapping.e2e.ts:22'],
+      ['through a comma', 'tests/wrapping.e2e.ts:23'],
+      ['from a support module', 'tests/wrapping.e2e.ts:25'],
+      ['from a factory d', 'tests/wrapping.e2e.ts:28'],
+      ['regex a\\)', 'tests/wrapping.e2e.ts:30'],
+      ['optional e', 'tests/wrapping.e2e.ts:34'],
+      ['through a helper', 'tests/wrapping.e2e.ts:41'],
+      ['through a helper and bind', 'tests/wrapping.e2e.ts:44'],
+      ['kept table g', 'tests/wrapping.e2e.ts:45'],
+    ]);
+  });
+
+  it('selects every row of a wrapped table by the line its call opens on', async () => {
+    const listed = await execFileAsync(process.execPath, [CLI, 'list', '--reporter', 'json', 'tests/wrapping.e2e.ts:4'], {
+      cwd: project.dir,
+      env,
+    });
+    const { pairs } = JSON.parse(listed.stdout) as { pairs: { title: string }[] };
+    expect(pairs.map((pair) => pair.title)).toEqual(['row a', 'row b']);
+  });
+});

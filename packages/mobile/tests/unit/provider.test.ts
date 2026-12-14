@@ -97,7 +97,13 @@ describe('device provider', () => {
     const cloud = provider();
     const h = harness({ device: cloud.impl });
     const lines: string[] = [];
-    const prepared = await prepare(h, 2, (line) => lines.push(line));
+    // Hold slot 0 until slot 1 finishes both steps. The workers must still be in slot order.
+    const firstBoot = deferred<object>();
+    h.fake.respond('devices.boot', vi.fn().mockReturnValueOnce(firstBoot.promise).mockReturnValue({}));
+    const prepared = await prepare(h, 2, (line) => {
+      lines.push(line);
+      if (line.startsWith('sim-1: boot')) firstBoot.resolve({});
+    });
     expect(cloud.acquired.map((request) => [request.slot, request.slots, request.platform, request.app, request.appPath])).toEqual([
       [0, 2, 'ios', 'Settings', undefined],
       [1, 2, 'ios', 'Settings', undefined],
@@ -113,9 +119,9 @@ describe('device provider', () => {
       'toy-cloud: leased lease-0 (sim-0)',
       'toy-cloud: leased lease-1 (sim-1)',
       'booting sim-0 (1 of 2)',
-      expect.stringMatching(/^sim-0: boot \d+\.\ds, iOS runner \d+\.\ds$/),
       'booting sim-1 (2 of 2)',
       expect.stringMatching(/^sim-1: boot \d+\.\ds, iOS runner \d+\.\ds$/),
+      expect.stringMatching(/^sim-0: boot \d+\.\ds, iOS runner \d+\.\ds$/),
     ]);
     // Warmed like a local device, through the leased daemon: a fresh hosted simulator is the coldest device there is.
     expect(h.connections.map((connection) => connection?.daemon)).toEqual([
@@ -123,8 +129,8 @@ describe('device provider', () => {
       { baseUrl: 'https://1.example', authToken: 'token-1' },
     ]);
     expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`, `e2e-${OWNER}-run_1-${IOS_TARGET}-1`]);
-    expect(h.fake.methods()).toEqual(['devices.boot', 'command.prepare', 'devices.boot', 'command.prepare']);
-    expect(h.fake.calls[1]!.args).toEqual({ action: 'ios-runner', platform: 'ios', device: 'sim-0' });
+    expect(h.fake.methods()).toEqual(['devices.boot', 'devices.boot', 'command.prepare', 'command.prepare']);
+    expect(h.fake.calls[3]!.args).toEqual({ action: 'ios-runner', platform: 'ios', device: 'sim-0' });
     // Each worker's data is the lease it rides, under a session named after the lease; it survives a trip to a worker process.
     expect(prepared.workers).toEqual([0, 1].map((slot) => ({
       binding: { leaseId: `lease-${slot}`, device: `sim-${slot}`, daemon: { baseUrl: `https://${slot}.example`, authToken: `token-${slot}` }, session: `e2e-${OWNER}-run_1-${IOS_TARGET}-${slot}` },
@@ -286,7 +292,7 @@ describe('device provider', () => {
     await h.start({ worker: workerData(prepared, 0) });
     expect(h.fake.methods().filter((method) => method === 'apps.install')).toEqual([]);
     await h.open();
-    await h.handle.restart!({ signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' });
+    await h.handle.openApp!({ restart: true }, { signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' });
     expect(h.fake.lastArgs('apps.open')).toMatchObject({ app: 'com.example.app', device: 'sim-0', relaunch: true });
   });
 
@@ -386,6 +392,7 @@ describe('device provider', () => {
     await h.start({ worker: workerData(prepared, 0) });
     await h.open();
     const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' };
+    await h.handle.openApp!(undefined, operation);
     const before = h.fake.calls.length;
     const pressed = h.handle.keyboard!.press({ key: 'Backspace' }, operation);
     // A WebDriver session types the \b as text, so Android refuses it there;
@@ -475,15 +482,58 @@ describe('device provider', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
   });
 
-  it('releases every lease when a warm-up fails after leasing', async () => {
+  it('keeps the first failure while cancelling a stalled sibling and closing its late boot', async () => {
     const cloud = provider();
     const h = harness({ device: cloud.impl });
-    h.fake.respond('devices.boot', (args) => {
-      if ((args as { device?: string }).device === 'sim-1') throw new Error('boot refused');
-      return {};
+    const boot = deferred<object>();
+    const abort = new AbortController();
+    h.fake.respond('devices.boot', vi.fn()
+      .mockReturnValueOnce(boot.promise)
+      .mockRejectedValueOnce(new Error('slot 1 refused'))
+      .mockRejectedValueOnce(new Error('slot 2 refused')));
+    vi.useFakeTimers();
+    try {
+      const preparing = h.prepare({
+        maxWorkers: 3,
+        signal: abort.signal,
+        onEvent: ({ message }) => {
+          // The run is cancelled while the abandoned sibling unwinds.
+          if (message.startsWith('sim-0: boot')) abort.abort();
+        },
+      }).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(abort.signal.aborted).toBe(true);
+      expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1', 'lease-2']);
+      expect(h.fake.methods()).toEqual(['devices.boot', 'devices.boot', 'devices.boot', 'sessions.close', 'sessions.close', 'sessions.close']);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(await preparing).toMatchObject({
+        message: `boot failed: slot 1 refused\nagent-device could not close session "e2e-${OWNER}-run_1-${IOS_TARGET}-0" (the close did not finish in time)`,
+      });
+      boot.resolve({});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.fake.methods().slice(6)).toEqual(['sessions.close']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('honors run cancellation before a warm-up throws and skips unstarted slots', async () => {
+    const cloud = provider();
+    const h = harness({ device: cloud.impl });
+    const abort = new AbortController();
+    const preparing = h.prepare({
+      maxWorkers: 2,
+      signal: abort.signal,
+      onEvent: ({ message }) => {
+        if (message.startsWith('booting ')) {
+          abort.abort();
+          throw new Error('late failure');
+        }
+      },
     });
-    await expect(prepare(h, 2)).rejects.toMatchObject({ message: expect.stringContaining('boot refused') });
-    expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(2);
+    await expect(preparing).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(h.fake.methods()).toEqual(['sessions.close']);
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
   });
 
@@ -500,7 +550,7 @@ describe('device provider', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
   });
 
-  it('names the unclosed session and every rejected release when a warm-up fails', async () => {
+  it('names both unclosed sessions and every rejected release when a warm-up fails', async () => {
     const releaseLease = vi.fn<DeviceProvider['release']>()
       .mockRejectedValueOnce(new Error('access denied'))
       .mockRejectedValueOnce(new Error('service unavailable'));
@@ -508,7 +558,7 @@ describe('device provider', () => {
     h.fake.respond('devices.boot', () => { throw new Error('boot refused'); });
     h.fake.respond('sessions.close', () => { throw new Error('close refused'); });
     const detail = [
-      `agent-device could not close session "e2e-${OWNER}-run_1-${IOS_TARGET}-0" (close refused)`,
+      `agent-device could not close session "e2e-${OWNER}-run_1-${IOS_TARGET}-0" (close refused), "e2e-${OWNER}-run_1-${IOS_TARGET}-1" (close refused)`,
       'device provider "toy-cloud" could not release device lease-0: access denied; could not release device lease-1: service unavailable',
     ].join('\n');
     await expect(prepare(h, 2)).rejects.toThrow(`boot refused\n${detail}`);

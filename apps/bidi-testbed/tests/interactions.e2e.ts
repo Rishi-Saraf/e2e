@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
 test.describe('pointer gestures, drag-and-drop, and scrolling', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/interactions');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/interactions');
   });
 
   test('performs tap, doubleTap, multi-tap, modifier tap, secondaryTap, hover, and longPress', async ({ screen }) => {
@@ -48,11 +48,11 @@ test.describe('pointer gestures, drag-and-drop, and scrolling', () => {
     await expect(screen.getByRole('status', 'HTML drag status')).toHaveText('dropped:html-card');
   });
 
-  test('dispatches viewport point actions (tapAt, doubleTapAt, swipe path) and context.mouse', async ({ screen, context }) => {
+  test('dispatches viewport point actions (tapAt, doubleTapAt, swipe path) and screen.mouse', async ({ screen }) => {
     const pad = screen.getByTestId('point-pad');
     await pad.scrollIntoView();
 
-    const box = await context.evaluate<{ x: number; y: number; width: number; height: number }>(() => {
+    const box = await screen.evaluate<{ x: number; y: number; width: number; height: number }>(() => {
       const rect = document.getElementById('point-pad')!.getBoundingClientRect();
       return { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) };
     });
@@ -70,14 +70,14 @@ test.describe('pointer gestures, drag-and-drop, and scrolling', () => {
     await screen.swipe({ from: { x: box.x + 30, y: cy }, to: { x: box.x + box.width - 30, y: cy }, duration: 150 });
     await expect(pointLog).toHaveText('dragged:right');
 
-    await context.mouse.move(box.x + box.width - 30, cy);
-    await context.mouse.down();
-    await context.mouse.move(box.x + 30, cy);
-    await context.mouse.up();
+    await screen.mouse.move(box.x + box.width - 30, cy);
+    await screen.mouse.down();
+    await screen.mouse.move(box.x + 30, cy);
+    await screen.mouse.up();
     await expect(pointLog).toHaveText('dragged:left');
   });
 
-  test('scrolls containers with scrollTo, mouse.wheel, and tracks toBeInViewport', async ({ screen, context }) => {
+  test('scrolls containers with scrollTo, mouse.wheel, and tracks toBeInViewport', async ({ screen }) => {
     const footnote = screen.getByText('Reached bottom footnote');
     await expect(footnote).not.toBeInViewport();
 
@@ -89,20 +89,33 @@ test.describe('pointer gestures, drag-and-drop, and scrolling', () => {
     await expect(screen.getByRole('status', 'Scroll position')).toHaveText('0');
 
     await pane.scrollIntoView();
-    const paneBox = await context.evaluate<{ x: number; y: number }>(() => {
+    const paneBox = await screen.evaluate<{ x: number; y: number }>(() => {
       const rect = document.getElementById('scroll-pane')!.getBoundingClientRect();
       return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
     });
-    await context.mouse.move(paneBox.x, paneBox.y);
-    await context.mouse.wheel(0, 240);
+    await screen.mouse.move(paneBox.x, paneBox.y);
+    await screen.mouse.wheel(0, 240);
     await expect.poll(async () => Number(await screen.getByRole('status', 'Scroll position').textContent())).toBeGreaterThan(0);
 
     const horizontal = screen.getByLabel('Horizontal strip');
     await horizontal.scrollTo('right');
-    const scrollLeft = await context.evaluate<number>(() => document.getElementById('h-scroll-pane')!.scrollLeft);
+    const scrollLeft = await screen.evaluate<number>(() => document.getElementById('h-scroll-pane')!.scrollLeft);
     expect(scrollLeft).toBeGreaterThan(100);
 
     await screen.scrollTo('bottom');
     await expect(footnote).toBeInViewport({ ratio: 1 });
+  });
+
+  test('dispatches mouse.wheel even when the page pauses requestAnimationFrame and setTimeout', async ({ screen }) => {
+    const pane = screen.getByRole('list', 'Scrollable list');
+    await pane.scrollIntoView();
+    const paneBox = await screen.evaluate<{ x: number; y: number }>(() => {
+      const rect = document.getElementById('scroll-pane')!.getBoundingClientRect();
+      Object.assign(window, { requestAnimationFrame: () => 0, setTimeout: () => 0 });
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    });
+    await screen.mouse.move(paneBox.x, paneBox.y);
+    await screen.mouse.wheel(0, 240);
+    await expect.poll(async () => Number(await screen.getByRole('status', 'Scroll position').textContent())).toBeGreaterThan(0);
   });
 });
