@@ -163,6 +163,17 @@ export function createPageLibrary(deps: PageLibraryDeps) {
     op<K extends keyof NodeOps>(id: string, name: K, args: Parameters<NodeOps[K]>) {
       return nodeOp(element(id), name, args);
     },
+    tryOp<K extends keyof NodeOps>(
+      id: string,
+      name: K,
+      args: Parameters<NodeOps[K]>,
+    ): { readonly detached: true } | { readonly detached: false; readonly value: ReturnType<NodeOps[K]> } {
+      const registry = Reflect.get(globalThis, Symbol.for(registryKey)) as Map<string, WeakRef<Node>> | undefined;
+      const found = registry === undefined ? undefined : registry.get(id)?.deref();
+      const owner = found === undefined ? null : found instanceof Element ? found : found.parentElement;
+      if (owner === null || !owner.isConnected) return { detached: true };
+      return { detached: false, value: nodeOp(found!, name, args) };
+    },
     focused<K extends keyof NodeOps>(name: K, args: Parameters<NodeOps[K]>) {
       const active = activeUnder(document, closedRoots);
       return active === null ? null : nodeOp(active, name, args);

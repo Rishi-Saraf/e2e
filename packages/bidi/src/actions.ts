@@ -82,21 +82,21 @@ function op<K extends keyof NodeOps>(target: Pick<WaitTarget, 'home'>, name: K, 
 }
 
 /**
- * Sends a node op under `step.budget`. If the element was already detached
- * before any focus or mutation (`Node is detached` from `element(id)` or the
- * op's initial `live()` check) and no earlier input went out, withdraws
- * `budget.sent` so the caller gets retryable `NODE_STALE` instead of
- * `ACTION_MAY_HAVE_COMMITTED`. Post-focus detachment (`Node detached after
- * focus`) and context destruction keep `budget.sent`.
+ * Sends a node op under `step.budget` through `tryOp`. An explicit
+ * `{ detached: true }` outcome means the element was already disconnected
+ * before any focus or mutation ran, so `budget.sent` is withdrawn (when no
+ * earlier input went out) and retryable `NODE_STALE` is thrown. Any exception
+ * thrown during the op (including a custom handler that throws a message
+ * mentioning detachment after a side effect) keeps `budget.sent` committed.
  */
 async function sendNodeOp<K extends keyof NodeOps>(step: Step, name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>>> {
   const earlier = step.budget.sent;
-  try {
-    return await step.budget.send(() => op(step, name, ...args));
-  } catch (cause) {
-    if (!earlier && cause instanceof Error && cause.message.includes('Node is detached')) step.budget.withdraw();
-    throw cause;
+  const outcome = await step.budget.send(() => step.home.tab.tryOp(step.home, name, ...args));
+  if (outcome.detached) {
+    if (!earlier) step.budget.withdraw();
+    throw stale('the node is no longer in the document');
   }
+  return outcome.value;
 }
 
 /** What `whileWaiting` answers for a call its wait ended before. */

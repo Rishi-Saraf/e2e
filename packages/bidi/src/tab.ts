@@ -210,6 +210,17 @@ export class Tab {
     return pageCall(this.connection, home.context, 'op', home.pageId, name, args) as Promise<Awaited<ReturnType<NodeOps[K]>>>;
   }
 
+  /** Like `op`, returning `{ detached: true }` if the node left the document before the op ran. */
+  tryOp<K extends keyof NodeOps>(
+    home: NodeHome,
+    name: K,
+    ...args: Parameters<NodeOps[K]>
+  ): Promise<{ readonly detached: true } | { readonly detached: false; readonly value: Awaited<ReturnType<NodeOps[K]>> }> {
+    return pageCall(this.connection, home.context, 'tryOp', home.pageId, name, args) as Promise<
+      { readonly detached: true } | { readonly detached: false; readonly value: Awaited<ReturnType<NodeOps[K]>> }
+    >;
+  }
+
   /**
    * Where a browsing context's viewport sits in the tab's: the sum of the
    * content boxes of the iframes between them, measured now. With `point`

@@ -24,7 +24,7 @@ function offlineTab(): Tab {
 }
 
 /** A page call's answer: what the page library returns, as its JSON string. */
-type PageAnswer = { readonly value: unknown } | { readonly exception: string };
+type PageAnswer = { readonly value: unknown } | { readonly detached: true } | { readonly exception: string };
 
 /**
  * A tab whose page answers each library call through `answer`, by the call's
@@ -47,10 +47,13 @@ function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Pro
       const library = params.functionDeclaration === LIBRARY_CALL;
       if (!library || name === undefined || json === undefined) return reply(id, { type: 'success', result: script(), realm: 'r' });
       const args = JSON.parse(json.value) as unknown[];
-      const answered = name.value === 'op' ? answer(String(args[1]), (args[2] as unknown[] | undefined) ?? []) : answer(name.value, args);
+      const isNodeCall = name.value === 'op' || name.value === 'tryOp';
+      const answered = isNodeCall ? answer(String(args[1]), (args[2] as unknown[] | undefined) ?? []) : answer(name.value, args);
       void Promise.resolve(answered).then((got) => {
         if ('exception' in got) return reply(id, { type: 'exception', exceptionDetails: { text: got.exception }, realm: 'r' });
-        reply(id, { type: 'success', result: { type: 'string', value: JSON.stringify(got.value ?? null) }, realm: 'r' });
+        if ('detached' in got) return reply(id, { type: 'success', result: { type: 'string', value: JSON.stringify({ detached: true }) }, realm: 'r' });
+        const payload = name.value === 'tryOp' ? { detached: false, value: got.value ?? null } : (got.value ?? null);
+        reply(id, { type: 'success', result: { type: 'string', value: JSON.stringify(payload) }, realm: 'r' });
       });
     },
     onMessage: (handler) => {
@@ -484,8 +487,8 @@ describe('wheel swipe', () => {
 });
 
 describe('pre-mutation detachment and drag release cleanup', () => {
-  it('keeps retryable NODE_STALE when a node is detached before mutation, and ACTION_MAY_HAVE_COMMITTED after focus', async () => {
-    const pre = scriptedTab(() => ({ exception: 'Error: Node is detached: it is no longer in the document' }), () => ({ type: 'null' }));
+  it('returns retryable NODE_STALE only on structured pre-mutation detachment, not on page exceptions mentioning detachment', async () => {
+    const pre = scriptedTab(() => ({ detached: true }), () => ({ type: 'null' }));
     const preHome = { tab: pre.tab, context: 'top', pageId: 'n1' };
     for (const action of [{ kind: 'blur' } as const, { kind: 'fill', value: 'x', sensitive: false } as const]) {
       const budget = budgetFor(action.kind);
@@ -495,13 +498,17 @@ describe('pre-mutation detachment and drag release cleanup', () => {
       });
     }
 
-    const post = scriptedTab(() => ({ exception: 'Error: Node detached after focus: it is no longer in the document' }), () => ({ type: 'null' }));
+    // Even an exception whose message contains "Node is detached" (for example from a side-effecting focus handler)
+    // must keep commitment and report ACTION_MAY_HAVE_COMMITTED instead of retryable NODE_STALE.
+    const post = scriptedTab(() => ({ exception: 'Error: Node is detached: it is no longer in the document' }), () => ({ type: 'null' }));
     const postHome = { tab: post.tab, context: 'top', pageId: 'n1' };
-    const budget = budgetFor('fill');
-    await expect(budget.run(() => performOnNode({ projectRoot: '.', home: () => postHome }, postHome, { kind: 'fill', value: 'x', sensitive: false }, budget))).rejects.toMatchObject({
-      code: 'ACTION_MAY_HAVE_COMMITTED',
-      retryable: false,
-    });
+    for (const action of [{ kind: 'focus' } as const, { kind: 'fill', value: 'x', sensitive: false } as const]) {
+      const budget = budgetFor(action.kind);
+      await expect(budget.run(() => performOnNode({ projectRoot: '.', home: () => postHome }, postHome, action, budget))).rejects.toMatchObject({
+        code: 'ACTION_MAY_HAVE_COMMITTED',
+        retryable: false,
+      });
+    }
   });
 
   it('still releases the mouse button when the budget expires before dragFinish runs', async () => {

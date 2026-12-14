@@ -410,4 +410,42 @@ describe('compact read payload', () => {
     expect(answer.frames).toEqual(['child-1']);
     expect(answer.nodes).toEqual(rawNodes);
   });
+
+  it('tryOp returns a structured detached result before running nodeOp and propagates handler exceptions', () => {
+    class FakeElement {
+      constructor(public isConnected: boolean) {}
+    }
+    const registry = new Map<string, WeakRef<FakeElement>>();
+    const disconnected = new FakeElement(false);
+    const connected = new FakeElement(true);
+    registry.set('n1', new WeakRef(disconnected));
+    registry.set('n2', new WeakRef(connected));
+    const page = vm.createContext({
+      Symbol,
+      Reflect,
+      Element: FakeElement,
+      [Symbol.for(REGISTRY_KEY)]: registry,
+    });
+    const build = vm.runInContext(`(${createPageLibrary.toString()})`, page) as typeof createPageLibrary;
+    let calls = 0;
+    const lib = build({
+      readSemantics: (() => null) as never,
+      encodeJsonTransfer: ((v: unknown) => v) as never,
+      nodeOp: (() => {
+        calls += 1;
+        throw new Error('Node is detached: side effect ran');
+      }) as never,
+      activeUnder: () => null,
+      placeMasks: () => ({ count: 0, boxes: '', placed: true }),
+      removeMasks: () => ({ count: 0, boxes: '', placed: true }),
+      nextFrame: () => Promise.resolve(),
+      closedShadowRootsKey: CLOSED_SHADOW_ROOTS_KEY,
+      registryKey: REGISTRY_KEY,
+    });
+    expect(lib.tryOp('missing', 'focus', [])).toEqual({ detached: true });
+    expect(lib.tryOp('n1', 'focus', [])).toEqual({ detached: true });
+    expect(calls).toBe(0);
+    expect(() => lib.tryOp('n2', 'focus', [])).toThrow(/Node is detached: side effect ran/);
+    expect(calls).toBe(1);
+  });
 });

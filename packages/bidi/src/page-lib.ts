@@ -51,6 +51,16 @@ export interface PageLibrary {
   read(options: ReadOptions, selectors: readonly string[], base64: boolean): ReadAnswer;
   /** Runs one node operation on the element a read stamped with `id`. */
   op<K extends keyof NodeOps>(id: string, name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]>;
+  /**
+   * Like `op`, but returns `{ detached: true }` before running `nodeOp` when
+   * `id` is missing or disconnected, distinguishing pre-mutation staleness from
+   * exceptions thrown by page handlers after side effects.
+   */
+  tryOp<K extends keyof NodeOps>(
+    id: string,
+    name: K,
+    args: Parameters<NodeOps[K]>,
+  ): { readonly detached: true } | { readonly detached: false; readonly value: ReturnType<NodeOps[K]> };
   /** Runs one node operation on the focused element, through open and recorded shadow roots; null when nothing holds focus. */
   focused<K extends keyof NodeOps>(name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]> | null;
   /** The window of the iframe that holds this document's focus, which answers as that frame's browsing context; null when focus is in this document. */
