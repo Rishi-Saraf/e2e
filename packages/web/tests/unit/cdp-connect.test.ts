@@ -10,6 +10,14 @@ import { isPersistent, persistentContextLimit } from '../../src/options.ts';
 import { webSettings } from '../../src/worker.ts';
 import { startWorker } from '../helpers/harness.ts';
 
+it('keeps the worker for equivalent launch settings', () => {
+  const engine = web();
+  for (const options of [{}, { dedicatedProcess: false }, { viewport: { width: 1280, height: 720 } }]) {
+    expect(engine.forLaunch!(options).engine).toBe(engine);
+  }
+  expect(engine.forLaunch!({ viewport: { width: 420, height: 720 } }).engine).not.toBe(engine);
+});
+
 describe('web({ connect })', () => {
   it('cannot fork the same persistent browser through launch options', () => {
     const engine = web({ connect: { cdpEndpoint: () => 'ws://localhost:0', reconnectEndpoint: () => 'ws://localhost:0' } });

@@ -151,7 +151,10 @@ export function web(options: WebOptions = {}): WebEngine {
       const { viewport = options.viewport, dedicatedProcess = settings.dedicatedProcess } = overrides;
       const size = viewport === undefined ? settings.viewport : viewport;
       const replayKey = JSON.stringify([size?.width, size?.height, dedicatedProcess]);
-      if (viewport === options.viewport && dedicatedProcess === settings.dedicatedProcess) return { engine: handle, replayKey };
+      if (size !== null) validatePixelSize('launch() viewport', size);
+      if (size?.width === settings.viewport?.width && size?.height === settings.viewport?.height && dedicatedProcess === settings.dedicatedProcess) {
+        return { engine: handle, replayKey };
+      }
       if (settings.connect?.reconnectEndpoint !== undefined) {
         throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'launch() cannot override a persistent browser with one reconnectEndpoint');
       }

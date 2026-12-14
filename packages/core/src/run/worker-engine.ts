@@ -57,13 +57,6 @@ export interface WorkerEngineOptions {
   readonly onTargetNotice?: ((message: string) => void) | undefined;
   /** Values of services started by the worker's entry point for the `services` fixture. Empty when omitted. */
   readonly services?: Readonly<Record<string, unknown>> | undefined;
-  /**
-   * Takes what stops sharing an ended attempt's secrets, in place of running
-   * it at the attempt's end: a test that closed a session it opened can go on
-   * reading screens that show what the session knew, so its owner runs it
-   * when the test ends.
-   */
-  readonly holdSecrets?: ((release: () => void) => void) | undefined;
 }
 
 /**
@@ -91,6 +84,7 @@ export interface SessionPlan {
   /** A saved session to restore: its name in the run's store, or a state an `@e2e-dev/core` session holds. */
   readonly session: string | RestoredState | undefined;
   readonly recordings: AttemptRecordings;
+  readonly holdSecrets?: SessionClose['holdSecrets'];
 }
 
 /** A captured state handed back to a launch, and the secret values the capturing session had learned. */
@@ -103,13 +97,23 @@ export interface RestoredState {
 
 /** What closing an attempt's session needs besides its verdict: the video it started. */
 export interface SessionClose {
-  readonly holdSecrets?: WorkerEngineOptions['holdSecrets'];
+  /** A test retains secrets of its closed clients until the report and artifacts settle. */
+  readonly holdSecrets?: ((release: () => void) => void) | undefined;
   readonly video: VideoRecording | undefined;
 }
 
 /** One worker's engine: one worker scope (`Engine.start`), then one handle per session (`worker.open()`). */
 export class WorkerEngine {
   readonly target: ResolvedTarget;
+  get headed(): boolean {
+    return this.options.headed;
+  }
+
+  /** A launch with engine overrides still restores from the runner's session store. */
+  loadSession(name: string): Promise<RestoredState> {
+    return this.options.sessionStore.load(name, this.sessionIdentity);
+  }
+
   get workerData(): unknown {
     return this.options.worker;
   }
@@ -136,12 +140,12 @@ export class WorkerEngine {
     this.sessionIdentity = targetIdentity(options.target);
   }
 
-  protected get config(): ResolvedConfig {
+  get config(): ResolvedConfig {
     return this.options.config;
   }
 
   /** Hands one line of the engine's progress to `onEvent`, behind the worker's `noticeLabel`. */
-  private notice(message: string): void {
+  notice(message: string): void {
     const { noticeLabel } = this.options;
     this.options.onEvent?.({ type: 'notice', message: noticeLabel === undefined ? message : `${noticeLabel}: ${message}` });
   }
@@ -312,7 +316,7 @@ export class WorkerEngine {
           throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `target "${this.target.name}" has no engine storage capability for session restore: the handle engine ${engine.name} opened declares no storage`);
         }
         if (typeof sessionName !== 'string') sessionName.check?.();
-        const saved = typeof sessionName === 'string' ? await this.options.sessionStore.load(sessionName, this.sessionIdentity) : sessionName;
+        const saved = typeof sessionName === 'string' ? await this.loadSession(sessionName) : sessionName;
         // The values the saving session learned come back with its state, so
         // a stored value the app echoes is redacted here too.
         adoptSecrets(sessionLedger(session, this.config.allSecrets), saved.secrets);
@@ -340,7 +344,7 @@ export class WorkerEngine {
     } catch (cause) {
       // The handle may be open: dispose it within the cleanup budget, or the
       // retry opens a second one. A session whose open failed holds none.
-      await this.endAttempt(session).catch(onCleanupFailure);
+      await this.endAttempt(session, plan.holdSecrets).catch(onCleanupFailure);
       throw cause;
     }
     return session;
@@ -383,7 +387,7 @@ export class WorkerEngine {
   }
 
   /** Disposes one session's handle within the cleanup budget; the session's secrets are its own again from here. */
-  private endAttempt(session: TargetSession, holdSecrets = this.options.holdSecrets): Promise<void> {
+  private endAttempt(session: TargetSession, holdSecrets?: SessionClose['holdSecrets']): Promise<void> {
     return this.lifecycle(
       'disposing the handle',
       this.config.cleanupTimeout,

@@ -1,21 +1,18 @@
-/**
- * The contexts a test made beside its own with `launch()`, as one
- * attempt keeps them: their steps in its record, each under the context's
- * name, the videos and screenshots they produced among its artifacts, and
- * their end. What the test made and left open is closed with it.
- */
+/** One test owns its named clients, pending launches, recordings and artifact copies. */
 
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { hostedVideoUrl } from '@e2e-dev/core/lib/internal/urls';
 import { markAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
-import { classifyError, classifyErrors, InfrastructureError, TestError, withHint, type E2EError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, classifyErrors, InfrastructureError, TestError, withHint, E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { keeps, type Keep } from '@e2e-dev/core/lib/internal/recording-modes';
 import { withTimeout } from '@e2e-dev/core/lib/internal/time';
+import type { ClosingFailure } from '@e2e-dev/core/lib/run/launch-resources';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
-import { mirrorGuestSteps, type AttemptGuests, type GuestMirror, type GuestSeat, type GuestSession, type GuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
+import { mirrorGuestSteps, type GuestMirror } from '@e2e-dev/core/lib/run/guest-steps';
 import type { AttemptRecord, SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from '@e2e-dev/core/lib/run/records';
+import { ContextRecordings, type AttemptCacheIdentity } from './context-recordings.ts';
 import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 
 /** Where an attempt's videos go, beside its own `video.webm`; a report path, so POSIX. */
@@ -33,31 +30,46 @@ type HeldVideo = { readonly actor: string } & (
   | { readonly url: string; readonly mediaType: string; readonly startedAt: string }
 );
 
-/** A context's session the attempt closes, with what the test made it with: a close that fails names it. */
-interface Held {
-  readonly opened: GuestSession;
-  readonly label: string;
-  /** The close the attempt asked for: asked again, it is the same wait, not a second budget. */
+export interface ClientEvents extends Pick<GuestMirror, 'progress' | 'verified' | 'placed'> {
+  readonly signal: AbortSignal;
+  readonly recordsVideo: boolean;
+  holdSecrets(release: () => void): void;
+  onLaunchCleanupFailure(errors: readonly ClosingFailure[]): void;
+  video(recording: SessionVideo): Promise<void>;
+  screenshot(capture: SessionScreenshot): Promise<void>;
+  recording(capture: SessionRecording): Promise<void>;
+  recordingLink(link: SessionRecordingLink): Promise<void>;
+  download(capture: SessionDownload): Promise<void>;
+}
+
+interface LiveClient {
+  readonly steps: Pick<StepRecorder, 'busy' | 'abandonRunning'>;
+  close(): Promise<void>;
+}
+
+interface Held extends LiveClient {
+  readonly name: string;
   closing?: Promise<void>;
 }
 
-export interface AttemptGuestOptions {
+interface ClientOptions {
   /** The attempt's own video rule, undefined when it records none: a session's video is kept, or dropped, by the same rule. */
   readonly keep: Keep | undefined;
   /** Goes before a video's file name. A serial group's members share one artifact directory and name their sessions alike, so each passes its own. */
   readonly videoPrefix: string;
   /** How long closing one context may take, every phase of its own cleanup included. */
   readonly cleanupTimeout: number;
+  readonly cacheIdentity?: AttemptCacheIdentity | undefined;
 }
 
-export class AttemptGuestSessions {
+export class TestClients {
   /** The sessions of the contexts the test made, which the attempt closes. */
   private readonly sessions: Held[] = [];
   private readonly mirrors: GuestMirror[] = [];
-  /** The openings in flight: seats reserved and not taken yet, by what cancels each, with the call it is. */
-  private readonly opening = new Map<AbortController, string>();
-  /** The openings not settled yet, each with the call it is: a cancelled one is still closing what it had opened. */
-  private readonly unsettled = new Map<Promise<void>, string>();
+  private readonly names = new Set<string>();
+  private readonly opening = new Map<AbortController, Promise<void>>();
+  private readonly releases = new Set<() => void>();
+  private released = false;
   private readonly videos: HeldVideo[] = [];
   /** Screenshot and recording paths reserved under the attempt's artifacts so concurrent or repeated captures never collide. */
   private readonly reserved = new Set<string>();
@@ -71,18 +83,40 @@ export class AttemptGuestSessions {
   /** Whether a session may still hand over a video: until the ones `settle` closes have. */
   private holding = true;
 
-  /** What the attempt hands the contexts the test makes (`MadeContexts`). */
-  readonly offer: AttemptGuests;
+  readonly recordings: ContextRecordings;
 
-  constructor(private readonly steps: StepRecorder, private readonly artifacts: ArtifactSink, private readonly options: AttemptGuestOptions) {
-    this.offer = {
-      video: options.keep !== undefined,
-      session: (name) => this.seat('launch()', (session: GuestSession) => {
-        this.sessions.push({ opened: session, label: `the context "${name}" the test made with launch()` });
-        return this.mirror(name, session.root);
-      }),
-      gaveUp: markAbandonedRejection,
-    };
+  constructor(private readonly steps: StepRecorder, private readonly artifacts: ArtifactSink, private readonly options: ClientOptions) {
+    this.recordings = new ContextRecordings(options.cacheIdentity);
+  }
+
+  /** Reserve a name before starting work and keep the opening in the attempt's cleanup budget. */
+  async open<T>(name: string, start: (events: ClientEvents) => Promise<LiveClient & { value: T }>): Promise<T> {
+    const key = name.toLowerCase();
+    if (this.names.has(key)) throw new TestError('INVALID_ARGUMENT', `launch() already used the name "${name}" in this test: use a unique name even after close()`);
+    if (!this.taking) throw new InfrastructureError('CANCELLED', 'the test has already ended');
+    this.names.add(key);
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Cleanup waits for completion without handling a rejection the test forgot to await.
+    let done!: () => void;
+    this.opening.set(controller, new Promise<void>((resolve) => { done = resolve; }));
+    try {
+      const client = await start(this.events(name, signal));
+      if (signal.aborted) {
+        await client.close().catch((error: unknown) => this.failures.push(...classifyErrors(error)));
+        throw new InfrastructureError('CANCELLED', `the test that made context "${name}" ended before it was open`);
+      }
+      this.sessions.push({ name, steps: client.steps, close: client.close });
+      return client.value;
+    } catch (cause) {
+      // Only an opening that never returned a client can reuse its name.
+      this.names.delete(key);
+      if (signal.aborted) markAbandonedRejection(cause);
+      throw cause;
+    } finally {
+      this.opening.delete(controller);
+      done();
+    }
   }
 
   /**
@@ -92,13 +126,13 @@ export class AttemptGuestSessions {
    * naming them.
    */
   async abandonRunning(): Promise<E2EError[]> {
-    const errors: E2EError[] = this.sessions.flatMap(({ opened }) => {
-      const error = opened.abandonRunning();
+    const errors: E2EError[] = this.sessions.flatMap(({ steps }) => {
+      const error = steps.abandonRunning();
       return error === undefined ? [] : [classifyError(error)];
     });
     // An opening still in flight was not awaited either; `quiesce` cancels it, and its rejection is expected.
-    for (const call of this.opening.values()) {
-      errors.push(new TestError('STEP_NOT_AWAITED', withHint(`the test body returned before ${call} finished`, 'put `await` in front of it')));
+    for (let index = 0; index < this.opening.size; index++) {
+      errors.push(new TestError('STEP_NOT_AWAITED', withHint('the test body returned before launch() finished', 'put `await` in front of it')));
     }
     await this.quiesce();
     return errors;
@@ -113,7 +147,7 @@ export class AttemptGuestSessions {
    */
   async quiesce(): Promise<void> {
     this.cancelOpenings();
-    await Promise.all(this.sessions.filter(({ opened }) => opened.busy()).map((session) => this.close(session)));
+    await Promise.all(this.sessions.filter(({ steps }) => steps.busy).map((session) => this.close(session)));
   }
 
   /**
@@ -126,7 +160,7 @@ export class AttemptGuestSessions {
     this.taking = false;
     this.cancelOpenings();
     // A cancelled opening closes what it had opened by itself: the attempt only waits for that, so none of it runs into the next test.
-    await Promise.all([...this.sessions.map((session) => this.close(session)), ...[...this.unsettled].map(([opening, call]) => this.waitOut(opening, call))]);
+    await Promise.all([...this.sessions.map((session) => this.close(session)), ...[...this.opening.values()].map((opening) => this.waitOut(opening))]);
     this.holding = false;
     while (this.copying.size > 0) await Promise.all(this.copying);
     for (const mirror of this.mirrors) mirror.cut();
@@ -149,63 +183,51 @@ export class AttemptGuestSessions {
    * redacted with them.
    */
   release(): void {
-    for (const { opened } of this.sessions) opened.release();
+    this.released = true;
+    for (const release of this.releases) release();
+    this.releases.clear();
   }
 
   private cancelOpenings(): void {
     for (const opening of this.opening.keys()) opening.abort();
   }
 
-  /** A seat whose opening is cancelled when the body ends or the attempt settles before it is taken. */
-  private seat<Opened, Taken>(call: string, take: (opened: Opened) => Taken): GuestSeat<Opened, Taken> {
-    const opening = new AbortController();
-    if (this.taking) this.opening.set(opening, call);
-    else opening.abort();
-    return {
-      signal: opening.signal,
-      take: (opened) => {
-        this.opening.delete(opening);
-        return this.taking && !opening.signal.aborted ? take(opened) : undefined;
-      },
-      release: () => {
-        this.opening.delete(opening);
-      },
-      wait: (work) => {
-        // Its rejection is the caller's to meet; here it only says the opening is over.
-        const settled = work.then(() => undefined, () => undefined);
-        this.unsettled.set(settled, call);
-        void settled.then(() => this.unsettled.delete(settled));
-      },
-    };
-  }
-
   /** Waits for an opening the attempt cancelled within the cleanup budget; one still closing past it is the attempt's cleanup failure. */
-  private waitOut(opening: Promise<void>, call: string): Promise<void> {
-    return withTimeout(opening, this.options.cleanupTimeout, () => new InfrastructureError('CLEANUP_TIMEOUT', `${call} was cancelled when the test ended, and did not finish closing what it had opened`)).catch(
+  private waitOut(opening: Promise<void>): Promise<void> {
+    return withTimeout(opening, this.options.cleanupTimeout, () => new InfrastructureError('CLEANUP_TIMEOUT', 'launch() was cancelled when the test ended, and did not finish closing what it had opened')).catch(
       (cause: unknown) => {
         this.failures.push(classifyError(cause));
       },
     );
   }
 
-  private mirror(name: string, root: string): GuestSteps {
-    const mirror = mirrorGuestSteps(this.steps, name, root);
+  private events(name: string, signal: AbortSignal): ClientEvents {
+    const mirror = mirrorGuestSteps(this.steps, name);
     this.mirrors.push(mirror);
     return {
+      signal,
+      recordsVideo: this.options.keep !== undefined,
+      holdSecrets: (release: () => void) => {
+        if (this.released) release();
+        else this.releases.add(release);
+      },
+      onLaunchCleanupFailure: (errors) => {
+        for (const error of errors) this.failures.push(new E2EError(error.category, error.code, error.message));
+      },
       progress: mirror.progress,
       verified: mirror.verified,
       placed: mirror.placed,
-      video: (recording) => this.hold(name, recording),
-      screenshot: (capture) => this.holdScreenshot(name, mirror, capture),
-      recording: (capture) => this.holdRecording(name, mirror, capture),
-      recordingLink: (link) => this.holdRecordingLink(name, mirror, link),
-      download: (capture) => this.holdDownload(name, mirror, capture),
+      video: (recording: SessionVideo) => this.hold(name, recording),
+      screenshot: (capture: SessionScreenshot) => this.copyCapture('screenshot', name, mirror, capture),
+      recording: (capture: SessionRecording) => this.copyCapture('recording', name, mirror, capture),
+      recordingLink: (link: SessionRecordingLink) => this.holdRecordingLink(name, mirror, link),
+      download: (capture: SessionDownload) => this.copyCapture('download', name, mirror, capture),
     };
   }
 
   /** Closes a context within the cleanup budget, once; a failure is the attempt's cleanup failure, not a throw. */
   private close(held: Held): Promise<void> {
-    held.closing ??= withTimeout(held.opened.close(), this.options.cleanupTimeout, () => new InfrastructureError('CLEANUP_TIMEOUT', `${held.label} did not close`)).catch(
+    held.closing ??= withTimeout(held.close(), this.options.cleanupTimeout, () => new InfrastructureError('CLEANUP_TIMEOUT', `the context "${held.name}" the test made with launch() did not close`)).catch(
       (cause: unknown) => {
         // A close throws what it found as one `AggregateError`: each failure keeps its own code.
         this.failures.push(...classifyErrors(cause));
@@ -240,88 +262,32 @@ export class AttemptGuestSessions {
     return copying;
   }
 
-  /**
-   * Takes a screenshot a session captured. The file is copied under the
-   * attempt's artifacts first, since its host removes the temporary
-   * directory on close, then registered on the attempt's sink and attached
-   * to the mirrored step that captured it.
-   */
-  private holdScreenshot(actor: string, mirror: GuestMirror, capture: SessionScreenshot): Promise<void> {
+  /** Copy before the session removes its files. Screenshots keep capture order in the report. */
+  private copyCapture(kind: 'screenshot' | 'recording' | 'download', actor: string, mirror: GuestMirror, capture: SessionRecording): Promise<void> {
     if (!this.holding) return Promise.resolve();
     const step = mirror.step(capture.stepId);
-    const file = this.reserveScreenshotPath(actor, capture);
-    const copying = this.screenshotQueue
-      .then(async () => {
-        await mkdir(path.join(this.artifacts.dir, SCREENSHOT_DIR), { recursive: true });
-        await copyFile(capture.path, path.join(this.artifacts.dir, file));
-        const id = this.artifacts.register('screenshot', file, { actor, ...(step === undefined ? {} : { stepId: step.id }) });
-        step?.attachArtifact(id);
-      })
-      .catch((cause: unknown) => {
-        this.failures.push(classifyError(cause));
-      });
-    this.screenshotQueue = copying;
-    this.copying.add(copying);
-    void copying.finally(() => this.copying.delete(copying));
-    return copying;
-  }
-
-  /**
-   * Takes a recording `screen.startRecording` made in a session, whatever the
-   * test's `video` says: the test asked for this one by name. Copied for the
-   * reason a screenshot is, and filed as the test's own recordings are.
-   */
-  private holdRecording(actor: string, mirror: GuestMirror, capture: SessionRecording): Promise<void> {
-    if (!this.holding) return Promise.resolve();
-    const step = mirror.step(capture.stepId);
-    const file = this.reservePath(RECORDING_DIR, actor, capture, { name: 'recording', ext: '.webm' });
-    const copying = (async () => {
-      await mkdir(path.join(this.artifacts.dir, RECORDING_DIR), { recursive: true });
+    const dir = kind === 'screenshot' ? SCREENSHOT_DIR : kind === 'recording' ? RECORDING_DIR : DOWNLOAD_DIR;
+    const ext = kind === 'screenshot' ? '.png' : kind === 'recording' ? '.webm' : '';
+    const file = this.reservePath(dir, actor, capture, { name: kind, ext });
+    const copy = async (): Promise<void> => {
+      await mkdir(path.join(this.artifacts.dir, dir), { recursive: true });
       await copyFile(capture.path, path.join(this.artifacts.dir, file));
-      const id = this.artifacts.register('video', file, {
+      const id = this.artifacts.register(kind === 'recording' ? 'video' : kind, file, {
         actor,
         ...(step === undefined ? {} : { stepId: step.id }),
         ...(capture.startedAt === undefined ? {} : { startedAt: capture.startedAt }),
       });
       step?.attachArtifact(id);
-    })().catch((cause: unknown) => {
+    };
+    const copying = (kind === 'screenshot' ? this.screenshotQueue.then(copy) : copy()).catch((cause: unknown) => {
       this.failures.push(classifyError(cause));
     });
+    if (kind === 'screenshot') this.screenshotQueue = copying;
     this.copying.add(copying);
     void copying.finally(() => this.copying.delete(copying));
     return copying;
   }
 
-  /**
-   * Takes a file the app downloaded in a session. Copied for the reason a
-   * screenshot is, then registered on the attempt's sink, which scans a text
-   * download against the test's secret ledger, and attached to the mirrored
-   * step it came in.
-   */
-  private holdDownload(actor: string, mirror: GuestMirror, capture: SessionDownload): Promise<void> {
-    if (!this.holding) return Promise.resolve();
-    const step = mirror.step(capture.stepId);
-    const file = this.reservePath(DOWNLOAD_DIR, actor, capture, { name: 'download', ext: '' });
-    const copying = (async () => {
-      await mkdir(path.join(this.artifacts.dir, DOWNLOAD_DIR), { recursive: true });
-      await copyFile(capture.path, path.join(this.artifacts.dir, file));
-      const id = this.artifacts.register('download', file, { actor, ...(step === undefined ? {} : { stepId: step.id }) });
-      step?.attachArtifact(id);
-    })().catch((cause: unknown) => {
-      this.failures.push(classifyError(cause));
-    });
-    this.copying.add(copying);
-    void copying.finally(() => this.copying.delete(copying));
-    return copying;
-  }
-
-  /**
-   * Takes a recording `screen.startRecording` made in a session that a hosted
-   * service keeps, whatever the test's `video` says, as `holdRecording`
-   * takes a file: linked on the attempt's sink under the session's actor and
-   * attached to the mirrored step that stopped it. Nothing is copied, since
-   * the service keeps the video; a link that is not `http(s)` is refused.
-   */
   private holdRecordingLink(actor: string, mirror: GuestMirror, link: SessionRecordingLink): Promise<void> {
     if (!this.holding) return Promise.resolve();
     const url = hostedVideoUrl(link.url);
@@ -333,11 +299,6 @@ export class AttemptGuestSessions {
     const id = this.artifacts.link(url, { mediaType: link.mediaType, startedAt: link.startedAt, actor, ...(step === undefined ? {} : { stepId: step.id }) });
     step?.attachArtifact(id);
     return Promise.resolve();
-  }
-
-  /** Reserves a report-relative path under `screenshots/` for one guest screenshot. */
-  private reserveScreenshotPath(key: string, capture: SessionScreenshot): string {
-    return this.reservePath(SCREENSHOT_DIR, key, capture, { name: 'screenshot', ext: '.png' });
   }
 
   /** Reserves a report-relative path under `dir` for one file a guest hands on, deduplicating collisions; `fallback` names one that has no usable name. */

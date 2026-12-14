@@ -1,7 +1,7 @@
 /** Options shared by launched contexts and test fixtures. */
-import { E2EError, TestError } from '../internal/errors.ts';
-import type { ContextOptions } from '../types/context.ts';
-import { DEFAULT_CONTEXT } from './fixtures.ts';
+import { TestError } from '../internal/errors.ts';
+
+export const DEFAULT_CONTEXT = 'default';
 
 /** 1 through 64 characters of the filename alphabet, and never only dots: the name is a video's file name. */
 const CONTEXT_NAME_PATTERN = /^(?!\.+$)[A-Za-z0-9_.-]{1,64}$/;
@@ -17,7 +17,7 @@ const TAKEN_NAMES: readonly (readonly [RegExp, string])[] = [
 ];
 
 /** Rejects invalid file names and names reserved by the report. */
-export function checkContextName(name: unknown, api = 'context.create()'): asserts name is string {
+export function checkContextName(name: unknown, api: string): asserts name is string {
   if (typeof name !== 'string' || !CONTEXT_NAME_PATTERN.test(name)) {
     throw new TestError('INVALID_ARGUMENT', `${api} needs a name of 1 through 64 ASCII letters, numbers, "_", "-", or ".", got ${JSON.stringify(name)}: it names the context's steps, video, and recordings`);
   }
@@ -34,14 +34,4 @@ export function checkSignal(api: string, signal: unknown): asserts signal is Abo
 export function checkStorage(api: string, storage: unknown): Blob | undefined {
   if (storage === undefined || storage instanceof Blob) return storage;
   throw new TestError('INVALID_ARGUMENT', `${api} storage must be the Blob context.storage.get() returned`);
-}
-
-/** Reads both options before a context reserves a name or opens an engine handle. */
-export function contextState(options: object | undefined): Pick<ContextOptions, 'storage' | 'signal'> {
-  if (options === undefined) return {};
-  const storage = checkStorage('context.create()', Reflect.get(options, 'storage'));
-  const signal: unknown = Reflect.get(options, 'signal');
-  checkSignal('context.create()', signal);
-  if (signal?.aborted === true) throw new E2EError('infrastructure', 'CANCELLED', 'context.create() was cancelled before it started');
-  return { storage, signal };
 }

@@ -4,20 +4,24 @@
  * (`open_session {test}`).
  */
 
-import { createAgentCacheContext } from '@e2e-dev/core/lib/cache/context';
 import { storedRecordingsFor } from '@e2e-dev/core/lib/cache/rekeyed';
-import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { targetIdentity } from '@e2e-dev/core/lib/run/sessions';
-import { openSingleAttempt, type SingleAttempt, type StandaloneHostOptions } from '@e2e-dev/core/lib/run/standalone';
-import type { StandaloneAttempt, StandaloneSessionOptions } from '@e2e-dev/core/lib/run/standalone-attempt';
+import { createTestFixtures } from '../run/test-launch.ts';
+import { TestClients } from '../run/test-clients.ts';
+import { openWorker, type WorkerScope, type WorkerScopeOptions } from '@e2e-dev/core/lib/run/worker-scope';
+import { createFixtures, type AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { openClientSession, type ClientSession } from '@e2e-dev/core/lib/run/client-session';
 import { holdSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { TargetExecutor } from '../run/execute.ts';
 import { createStandaloneTestRun, type StandaloneTest, type StandaloneTestRun } from '../run/standalone-test.ts';
 
-export interface StandaloneAttemptOptions extends StandaloneHostOptions, StandaloneSessionOptions {
+export interface StandaloneAttemptOptions extends WorkerScopeOptions {
+  readonly timeoutMs: number;
+  readonly agent?: string;
   /**
    * The collected test the attempt runs (`open_session {test}`): the attempt
    * takes its identity, agent context, and replay cache, and exposes the run
@@ -27,7 +31,7 @@ export interface StandaloneAttemptOptions extends StandaloneHostOptions, Standal
 }
 
 /** MCP's attempt, with the test it runs when its options named one. */
-export interface OneShotAttempt extends StandaloneAttempt {
+export interface OneShotAttempt extends ClientSession, AttemptFixtures {
   readonly test: StandaloneTestRun | undefined;
 }
 
@@ -39,21 +43,43 @@ export interface OneShotAttempt extends StandaloneAttempt {
 export async function openStandaloneAttempt(options: StandaloneAttemptOptions): Promise<OneShotAttempt> {
   const { config, target, test } = options;
   const releaseRegistry = holdSecretRegistry(config);
-  let single: SingleAttempt<TargetExecutor>;
+  let worker: WorkerScope<TargetExecutor> | undefined;
+  let opened: ClientSession | undefined;
+  let clients: TestClients | undefined;
+  const shutdown = async (): Promise<readonly SerializedError[]> => {
+    const errors: SerializedError[] = [];
+    try {
+      try {
+        if (clients !== undefined && opened !== undefined) {
+          // MCP never retains automatic video, so the outcome cannot change retention.
+          for (const cause of await clients.settle('passed')) {
+            errors.push(serializeError(cause, { phase: 'cleanup', projectRoot: config.projectRoot, redact: opened.redact }));
+          }
+        }
+      } finally {
+        if (opened !== undefined) errors.push(...await opened.close());
+      }
+    } finally {
+      try {
+        if (worker !== undefined) errors.push(...await worker.close());
+      } finally {
+        clients?.release();
+        releaseRegistry();
+      }
+    }
+    return errors;
+  };
   try {
-    single = await openSingleAttempt(options, options, {
-      engine: (engineOptions) => new TargetExecutor({ ...engineOptions, isolated: false }),
+    worker = await openWorker(options, (input) => new TargetExecutor({ ...input, isolated: false }));
+    const attempt = await openClientSession(worker.engine, {
+      timeoutMs: options.timeoutMs, signal: options.signal, agent: options.agent,
       identity: (attemptId) => ({
         testId: test?.pair.test.id ?? `session:${target.name}`,
         segments: ['mcp', `${target.name}-${attemptId}`],
       }),
     });
-  } catch (cause) {
-    releaseRegistry();
-    throw cause;
-  }
-  try {
-    const { attempt } = single;
+    opened = attempt;
+    const interactive = createFixtures(attempt.environment);
     let testRun: StandaloneTestRun | undefined;
     if (test !== undefined) {
       // The test's fixtures have a budget of their own, so a body its timeout
@@ -63,43 +89,41 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
       // session wrote is compared against in the next, as the next run would.
       // Its agent steps read the test's title, as they do in a run.
       const testBudget = new AttemptBudget(attempt.signal, new Deadline(test.pair.options.timeout));
-      const cache = createAgentCacheContext({
+      const cacheIdentity = {
         cache: config.cache, projectRoot: config.projectRoot, projectId: config.projectId, testId: test.pair.test.id,
         target: targetIdentity(target), attemptIndex: 0, recordings: storedRecordingsFor(config.cache),
-      });
-      const fixtures = attempt.fixturesForTest({
+      };
+      clients = new TestClients(attempt.steps, attempt.artifacts.sink, { cacheIdentity, keep: undefined, videoPrefix: '', cleanupTimeout: config.cleanupTimeout });
+      const { fixtures } = createTestFixtures({
+        ...attempt.environment,
+        attempt: { ...attempt.environment.attempt, titlePath: test.pair.test.titlePath },
         budget: testBudget,
         agentContext: test.pair.options.agentContext,
-        ...(cache === undefined ? {} : { cache }),
         test: { file: test.pair.test.file, titlePath: test.pair.test.titlePath, writtenScreenshots: new WrittenScreenshots(attempt.artifactsDir) },
-      }, test.pair.test.titlePath);
+      }, worker.engine, clients);
       testRun = createStandaloneTestRun({
-        config, target, executor: single.engine, runId: attempt.runId, attemptId: attempt.attemptId,
+        config, target, executor: worker.engine, runId: attempt.runId, attemptId: attempt.attemptId,
         session: attempt.session, steps: attempt.steps, budget: testBudget, fixtures,
-        artifacts: attempt.artifacts.sink, cache, signal: attempt.signal, redact: attempt.redact,
+        artifacts: attempt.artifacts.sink, clients, signal: attempt.signal, redact: attempt.redact,
       }, test);
     }
     let closing: Promise<readonly SerializedError[]> | undefined;
     const close = (): Promise<readonly SerializedError[]> => {
-      closing ??= (async () => {
+      closing ??= Promise.resolve().then(async () => {
+        const errors: SerializedError[] = [];
         try {
-          const torn = (await testRun?.teardown()) ?? [];
-          // A test's `beforeAll` failure is a run error too, and was its outcome when the session opened.
-          const closed = (await single.close()).filter((error) => testRun === undefined || error.phase !== 'beforeAll');
-          return [...torn, ...closed];
+          if (testRun !== undefined) errors.push(...await testRun.teardown());
         } finally {
-          releaseRegistry();
+          // A failed beforeAll was already reported when the test ran.
+          errors.push(...(await shutdown()).filter((error) => testRun === undefined || error.phase !== 'beforeAll'));
         }
-      })();
+        return errors;
+      });
       return closing;
     };
-    return { ...attempt, test: testRun, close };
+    return { ...attempt, ...interactive, test: testRun, close };
   } catch (cause) {
-    try {
-      await single.close();
-    } finally {
-      releaseRegistry();
-    }
+    await shutdown();
     throw cause;
   }
 }

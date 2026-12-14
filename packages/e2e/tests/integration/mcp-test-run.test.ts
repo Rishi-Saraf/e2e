@@ -231,6 +231,15 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       project = createProject({
         'e2e.config.ts': CONFIG,
         'tests/counter.e2e.ts': COUNTER,
+        'tests/clients.e2e.ts': `import { expect, test } from 'e2e';
+test('two users', async ({ screen, launch }) => {
+  await screen.navigate('/');
+  const bob = await launch({ name: 'bob' });
+  await bob.screen.navigate('/');
+  await bob.screen.getByRole('button', { name: 'Increment' }).tap();
+  await expect(bob.screen.getByRole('status', { name: 'Counter' })).toHaveText('1');
+});
+`,
         'tests/label.ts': `export const missing = 'Incremnt';\n`,
         'tests/others.e2e.ts': OTHERS,
         'tests/auth.setup.e2e.ts': SETUP,
@@ -258,6 +267,13 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
     afterAll(async () => {
       await client?.close().catch(() => undefined);
       project?.cleanup();
+    });
+
+    it('runs named clients in the test and keeps the default screen for MCP', async () => {
+      const opened = await invoke('open_session', { test: 'tests/clients.e2e.ts' });
+      expect(opened.text).toMatch(/^Test "two users" .* passed after .*4 steps ran/);
+      expect(await observe()).toContain('status "Counter" text="0"');
+      expect((await invoke('close_session')).isError).toBe(false);
     });
 
     it('leaves a passing test on its final screen and runs its afterEach at close_session', async () => {

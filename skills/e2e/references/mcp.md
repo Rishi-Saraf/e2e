@@ -270,7 +270,8 @@ session runs the test and stops where it failed:
 5. `close_session`, then confirm once with
    `npx e2e run tests/<feature>.e2e.ts:<line>`.
 
-`afterEach` hooks and fixture teardown wait for `close_session`. A test in a
+If the test uses `launch({ name })`, MCP stays on the default user's screen.
+`close_session` closes all users. `afterEach` hooks and fixture teardown wait for `close_session`. A test in a
 serial group, one that starts from a setup test's `session`, or one that
 runs as several agents fails with `SESSION_TEST_UNSUPPORTED`: fix those with
 `e2e run`. Several matches fail with `TEST_AMBIGUOUS`, listing them.

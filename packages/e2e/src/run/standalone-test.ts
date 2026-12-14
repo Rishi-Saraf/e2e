@@ -10,7 +10,7 @@
  */
 
 import { isModelUnreachable } from '@e2e-dev/core/lib/agent/error';
-import { settleStagedTraces, type AgentCacheContext } from '@e2e-dev/core/lib/cache/context';
+import type { TestClients } from './test-clients.ts';
 import { inLoadOf } from '../collect/collect-file.ts';
 import { collect, type CollectedFile } from '../collect/collect.ts';
 import type { TestIdentity } from '@e2e-dev/core/lib/run/records';
@@ -36,7 +36,7 @@ import type { ArtifactSink, AttemptFixtures } from '@e2e-dev/core/lib/run/fixtur
 import { findRegistered, runHook, type Realm } from './realm.ts';
 import type { FailureEvidence } from '@e2e-dev/core/lib/run/records';
 import { sessionLedger } from '@e2e-dev/core/lib/run/secrecy';
-import type { StepRecord, StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import { isOwnStep, type StepRecord, type StepRecorder } from '@e2e-dev/core/lib/run/steps';
 
 /** A queue: each piece of work starts once every piece queued before it has settled. */
 function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T> {
@@ -138,7 +138,7 @@ interface StandaloneTestEnvironment {
   readonly budget: AttemptBudget;
   readonly fixtures: AttemptFixtures['fixtures'];
   readonly artifacts: ArtifactSink;
-  readonly cache: AgentCacheContext | undefined;
+  readonly clients: TestClients;
   /** The attempt's cancellation: the body's budget and every teardown hook's follow it. */
   readonly signal: AbortSignal;
   readonly redact: (text: string) => string;
@@ -321,12 +321,13 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         const abandonNotAwaited = async (): Promise<E2EError[]> => {
           if (bodyOver) return [];
           const pollsNotAwaited = polls.close();
+          const clientsAbandoned = env.clients.abandonRunning();
           const stepsNotAwaited = steps.abandonRunning();
           if (stepsNotAwaited !== undefined) {
             bodyAbort.abort();
             await withTimeout(steps.settleAbandoned(), config.cleanupTimeout, () => new Error('abandoned steps did not settle')).catch(() => undefined);
           }
-          return [stepsNotAwaited, pollsNotAwaited].filter((error) => error !== undefined);
+          return [stepsNotAwaited, ...(await clientsAbandoned), pollsNotAwaited].filter((error) => error !== undefined);
         };
         const mainWork = async (): Promise<void> => {
           try {
@@ -368,6 +369,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
           bodyOver = true;
           stepsRan = steps.all().length;
         }
+        await env.clients.quiesce();
         // A body cut short still runs until it reaches a harness call, which
         // fails on its aborted budget; it gets the cleanup budget to get there
         // while the turn is still its own.
@@ -399,8 +401,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       evidence = await captureFailureEvidence({
         session: env.session,
         error: failure,
-        // An e2e mcp test attempt takes in no session beside its own.
-        ownStep: true,
+        ownStep: isOwnStep(steps.all().findLast((step) => step.status !== 'passed') ?? {}),
         ledger: sessionLedger(env.session, config.allSecrets),
         config,
         appOrigin: env.target.app.base?.origin,
@@ -410,9 +411,8 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         interrupt: env.signal,
       }).catch(() => undefined);
     }
-    if (env.cache !== undefined) {
-      await settleStagedTraces(
-        env.cache,
+    if (env.clients.recordings.primary !== undefined) {
+      await env.clients.recordings.settle(
         status === 'interrupted'
           ? undefined
           : {

@@ -130,7 +130,7 @@ describe('download artifacts', () => {
       segments: ['web', 'test-1', 'attempt-0'],
       attemptId: 'attempt-1',
       currentStepId: () => activeStep,
-      onDownload: (entry) => seen.push(entry),
+      onDownload: (entry) => { seen.push(entry); },
     });
     let sink: Sink | undefined;
     const session = { downloads: { route: (next: Sink) => void (sink = next) } } as unknown as TargetSession;

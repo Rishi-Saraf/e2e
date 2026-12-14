@@ -15,10 +15,13 @@ interface HeldCache {
 }
 
 export class ContextRecordings {
+  readonly primary: AgentCacheContext | undefined;
   private readonly held: HeldCache[] = [];
 
   /** `identity` is undefined for an attempt whose agent steps neither replay nor record. */
-  constructor(private readonly identity: AttemptCacheIdentity | undefined) {}
+  constructor(private readonly identity: AttemptCacheIdentity | undefined) {
+    this.primary = identity === undefined ? undefined : createAgentCacheContext(identity);
+  }
 
   /** Each named launch counts calls independently under its own target identity. */
   cache(target: AttemptCacheIdentity['target'], key: string, placed: HeldCache['placed']): AgentCacheContext | undefined {
@@ -35,7 +38,7 @@ export class ContextRecordings {
    * undefined for an interrupted attempt.
    */
   async settle(settlement: AttemptSettlement | undefined): Promise<ReadonlyMap<number, CacheWrite>> {
-    const writes = new Map<number, CacheWrite>();
+    const writes = new Map(this.primary === undefined ? [] : await settleStagedTraces(this.primary, settlement));
     for (const { cache, placed } of this.held) {
       for (const [index, write] of await settleStagedTraces(cache, settlement, placed)) writes.set(index, write);
     }

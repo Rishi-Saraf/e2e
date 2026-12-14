@@ -24,7 +24,8 @@ import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { asEngineError, classifyError, codedMessage, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { contextMembers } from './engine-context.ts';
-import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
+import type { AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import type { ClientSession } from '@e2e-dev/core/lib/run/client-session';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
 import type { Credentials } from '@e2e-dev/core/lib/types';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
@@ -42,8 +43,8 @@ const PROGRAM_TIMEOUT_MS = 300_000;
 const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
-type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'session' | 'engineAliases'> & {
-  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'services' | 'screen'> & {
+type RunCodeAttempt = Pick<AttemptFixtures, 'agentRuntime' | 'engineAliases'> & Pick<ClientSession, 'budget' | 'session'> & {
+  readonly fixtures: Pick<AttemptFixtures['fixtures'], 'app' | 'services' | 'screen'> & {
     /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
     readonly context?: object;
   };

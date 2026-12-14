@@ -73,7 +73,6 @@ export async function attemptFixtures(
     agentContext: options.agentContext,
     saveSession: undefined,
     models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
     ...(options.cache === undefined ? {} : { cache: options.cache }),
   });
   return { fixtures, steps, config, session };

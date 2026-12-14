@@ -175,8 +175,8 @@ from `e2e` 0.27.0. On the current target, `worker` carries the data from
 `prepare`, including any resources reserved for other slots. Validate the
 overrides and return a stable, secret-free `replayKey` for the settings
 that affect replay, plus an `engine` with the same name, platform and
-version. Return the original engine to reuse the worker
-on the test's own target. Returning another engine gives that launch its
+version. Return the original engine for unchanged settings. This keeps
+the original replay key and reuses the worker on the test's own target. Returning another engine gives that launch its
 own prepare, start and disposal lifecycle.
 
 The members with no section of their own:

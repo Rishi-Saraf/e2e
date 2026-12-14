@@ -12,7 +12,6 @@ import { isModelUnreachable } from '@e2e-dev/core/lib/agent/error';
 import { withAiTraceScope } from '@e2e-dev/core/lib/internal/ai-trace';
 import { resultId, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { abortError, cancelledError, Deadline, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { createAgentCacheContext, settleStagedTraces } from '@e2e-dev/core/lib/cache/context';
 import { storedRecordingsFor, type StoredRecordings } from '@e2e-dev/core/lib/cache/rekeyed';
 import { inLoadOf } from '../collect/collect-file.ts';
 import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
@@ -22,9 +21,8 @@ import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev
 import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
 import { planAttemptFixtures, WorkerFixturePool } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createTestFixtures } from './test-launch.ts';
 import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
-import { MadeContexts } from '@e2e-dev/core/lib/run/made-contexts';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
@@ -41,8 +39,7 @@ import type {
 import { isFailedStatus, type SerialAttemptRecord } from '@e2e-dev/core/lib/run/records';
 import { traceScreen } from '@e2e-dev/core/lib/run/step-screens';
 import { runWithRetries } from './retry.ts';
-import { ContextRecordings } from './context-recordings.ts';
-import { AttemptGuestSessions } from './guests.ts';
+import { TestClients } from './test-clients.ts';
 import { runSerialUnit, type SerialAttemptStart, type SerialHost, type SharedSerialSession } from './serial.ts';
 import { interruptedInPhase, interruptedSkip, pairKey, unitResult, unstartedResult } from './units.ts';
 import { carriedSecrets, processSecrets, redactForSession, sessionLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
@@ -592,9 +589,6 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       identity: { runId: this.options.runId, testId: pair.test.id, attemptId: shared?.attemptId ?? attemptId },
     });
 
-    /** The contexts the test makes beside its own with `launch()`. */
-    const guests = new AttemptGuestSessions(steps, artifacts.sink, { keep: video?.keep, videoPrefix: shared === undefined ? '' : `${attemptId}-`, cleanupTimeout: this.config.cleanupTimeout });
-
     const record: AttemptRecord = {
       id: attemptId,
       index: attemptIndex,
@@ -685,8 +679,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
             recordings: this.storedRecordings,
           }
         : undefined;
-    const cache = cacheIdentity === undefined ? undefined : createAgentCacheContext(cacheIdentity);
-    const contextRecordings = new ContextRecordings(cacheIdentity);
+    const clients = new TestClients(steps, artifacts.sink, { cacheIdentity, keep: video?.keep, videoPrefix: shared === undefined ? '' : `${attemptId}-`, cleanupTimeout: this.config.cleanupTimeout });
 
     // A rejection nobody caught, handed in by the process while this attempt
     // is in flight. Set while the body's race is pending, so the rejection
@@ -781,25 +774,15 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         agentContext: pair.options.agentContext,
         agent: pair.agent,
         saveSession,
-        ...(cache === undefined ? {} : { cache }),
         debug: this.debug,
         models: this.models,
         test: { file: pair.test.file, titlePath: pair.test.titlePath, writtenScreenshots: this.writtenScreenshots },
         services: this.services,
       };
-      const { fixtures: builtIns, agentRuntime } = createFixtures({
+      const { fixtures: builtIns, agentRuntime } = createTestFixtures({
         ...environment,
         onDeprecatedFixture: this.options.onTargetNotice ?? notice,
-        contextOwner: { kind: 'test', launch: new MadeContexts(environment, {
-          guests: guests.offer,
-          sessions: consumedSessions(pair.options),
-          restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
-          cache: (target, key, placed) => contextRecordings.cache(target, key, placed),
-          headed: this.options.headed,
-          worker: this,
-          ...(notice === undefined ? {} : { notice }),
-        }).launch },
-      });
+      }, this, clients, consumedSessions(pair.options));
       if (hold !== undefined) {
         const tools = new HeldTestTools({
           runtime: agentRuntime,
@@ -889,7 +872,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         if (attemptEnd.signal.aborted) return [];
         const pollsNotAwaited = bodyPolls.close();
         // Both fail their steps now; the sessions' close is waited for below, after the test's own steps are cut.
-        const guestsAbandoned = guests.abandonRunning();
+        const clientsAbandoned = clients.abandonRunning();
         const stepsNotAwaited = steps.abandonRunning();
         steps.holdable = false;
         if (stepsNotAwaited !== undefined) {
@@ -900,7 +883,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
             () => new Error('abandoned steps did not settle'),
           ).catch(() => undefined);
         }
-        return [stepsNotAwaited, ...(await guestsAbandoned), pollsNotAwaited].filter((error) => error !== undefined);
+        return [stepsNotAwaited, ...(await clientsAbandoned), pollsNotAwaited].filter((error) => error !== undefined);
       };
       const mainWork = async (): Promise<void> => {
         try {
@@ -980,7 +963,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         }
       }
       cutBody = undefined;
-      await guests.quiesce();
+      await clients.quiesce();
       // A promise the body rejected and never awaited reaches the process
       // once the microtasks drain, which is after the body settled but before
       // the next turn of the event loop; waiting that turn out lands it on
@@ -1071,7 +1054,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         const environment = openSession.environment.read(redact);
         if (environment !== undefined) record.environment = environment;
       }
-      for (const cause of await guests.settle(record.status)) {
+      for (const cause of await clients.settle(record.status)) {
         record.cleanup = 'failed';
         secondaryErrors.push(serializeError(cause, { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
       }
@@ -1083,7 +1066,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
 
     // Size and digest land asynchronously; the record is read right after.
     await artifacts.settle();
-    guests.release();
+    clients.release();
     record.durationMs = Date.now() - startedMs;
     record.steps = [...steps.all()];
     const appLog = steps.appLog();
@@ -1096,7 +1079,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     // nothing about the flow. An attempt whose every failure is that no model
     // answered implicates nothing unconfirmed, so a provider outage evicts no
     // entry.
-    if (cache !== undefined) {
+    if (clients.recordings.primary !== undefined) {
       const settlement =
         record.status === 'interrupted'
           ? undefined
@@ -1104,7 +1087,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
               lastVerifiedStepIndex: failure === undefined ? steps.lastVerifiedStepIndex : lastVerifiedAtFailure,
               implicatesUnconfirmed: failure === undefined || implicatesUnconfirmed,
             };
-      const writes = new Map([...(await settleStagedTraces(cache, settlement)), ...(await contextRecordings.settle(settlement))]);
+      const writes = await clients.recordings.settle(settlement);
       for (const step of record.steps) {
         const write = writes.get(step.index);
         if (step.cache !== undefined && write !== undefined) step.cache.write = write;

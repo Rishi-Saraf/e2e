@@ -31,7 +31,6 @@ import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/sec
 import { openStandaloneAttempt, type OneShotAttempt } from './attempt.ts';
 import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from '../run/services.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
-import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
 import { selectStandaloneTest, testLocation } from '../run/standalone-test.ts';
 import { createSessionCatalog, isGrammarVerb, type SessionCatalog } from '../session-tools/catalog.ts';
 import { sessionFills, sessionSecretLines, sessionSecretParams } from '../session-tools/secrets.ts';
@@ -65,7 +64,7 @@ interface LiveSession {
   /** Where the session's config came from, as the opening summary says it. */
   readonly origin: string;
   readonly headed: boolean;
-  readonly attempt: StandaloneAttempt;
+  readonly attempt: OneShotAttempt;
   readonly step: InteractiveStep;
   readonly screen: ScreenPresenter;
   readonly catalog: SessionCatalog;
@@ -271,7 +270,7 @@ export class SessionHost {
    * after the attempt, so they stop after the app processes that use them.
    */
   private async closeAttempt<T>(
-    attempt: StandaloneAttempt | undefined,
+    attempt: OneShotAttempt | undefined,
     services: RunServices,
     abort: AbortController,
     settle: () => Promise<T>,
@@ -631,7 +630,7 @@ export class SessionHost {
   }
 
   /** A recorder writing to `<output>/videos/<session>/`, when the engine records video. */
-  private recorder(id: string, config: ResolvedConfig, attempt: StandaloneAttempt): SessionRecorder | undefined {
+  private recorder(id: string, config: ResolvedConfig, attempt: OneShotAttempt): SessionRecorder | undefined {
     const { startVideo, stopVideo } = attempt.session.artifacts;
     if (startVideo === undefined || stopVideo === undefined) return undefined;
     return new SessionRecorder({

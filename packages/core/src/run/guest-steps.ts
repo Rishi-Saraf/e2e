@@ -9,94 +9,7 @@
 import path from 'node:path';
 import { redactSerializedError } from '../internal/errors.ts';
 import { projectRelativePath, type SourceLocation } from '../internal/source.ts';
-import type { SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from './records.ts';
 import type { StepProgress, StepProgressFact, StepRecord, StepRecorder } from './steps.ts';
-
-/** What a session offers the attempt it joins. */
-export interface GuestSession {
-  /** The directory the session's step sources are relative to. */
-  readonly root: string;
-  /** Whether a step of the session is still running. */
-  busy(): boolean;
-  /** Fails the steps the test body left running, as the session's recorder fails its own, and returns the error that names them. */
-  abandonRunning(): Error | undefined;
-  /** Closes the session: cancels what runs on it, and hands over the video it recorded. */
-  close(): Promise<void>;
-  /** Stops sharing the secrets the session knew. The attempt calls it at its own end, not at the session's: a test may close the context early and go on reading screens that show them. */
-  release(): void;
-}
-
-/** Where a joined session's steps, videos, screenshots, and downloads go. */
-export interface GuestSteps {
-  /** Takes one progress notification of the session's own recorder, with its record of the step. */
-  progress(progress: StepProgress, record: StepRecord): void;
-  /**
-   * Takes a video the session recorded. Resolves once the attempt holds its
-   * own copy of a file: the session's host removes the original when it
-   * closes.
-   */
-  video(recording: SessionVideo): Promise<void>;
-  /**
-   * Takes a screenshot the session captured. Resolves once the attempt holds
-   * its own copy of the file: the session's host removes the original when it
-   * closes.
-   */
-  screenshot(capture: SessionScreenshot): Promise<void>;
-  /** Takes a recording `screen.startRecording` made in the session, as `screenshot` takes a screenshot. */
-  recording(capture: SessionRecording): Promise<void>;
-  /** Takes a file the app downloaded in the session, as `screenshot` takes a screenshot. */
-  download(capture: SessionDownload): Promise<void>;
-  /** Takes a recording `screen.startRecording` made in the session that a hosted service keeps, whatever the test's `video` says. */
-  recordingLink(link: SessionRecordingLink): Promise<void>;
-  /**
-   * Says a check passed on the session: the step at `index` of the session's
-   * own record confirms what every session of the test did before it.
-   */
-  verified(index: number): void;
-  /** Where the session's step at `index` of its own record stands in the test's record; undefined for one never told here. */
-  placed(index: number): number | undefined;
-}
-
-/**
- * A place in an attempt, reserved the moment a test starts making a context,
- * so what is opened is that test's however long the opening takes.
- */
-export interface GuestSeat<Opened, Taken> {
-  /** Aborts when the attempt will no longer take what is being opened: the opening is cancelled with it. */
-  readonly signal: AbortSignal;
-  /**
-   * Hands over what was opened: the attempt owns its end from here, and
-   * closes it if the test does not. Returns nothing when the attempt gave
-   * the seat up meanwhile, and what was opened is the caller's to close.
-   */
-  take(opened: Opened): Taken | undefined;
-  /**
-   * Gives the seat back after the opening failed and its rejection reached
-   * the caller: nothing was opened, so nothing of it is left running in the
-   * test.
-   */
-  release(): void;
-  /**
-   * Hands over the opening itself, which settles once everything it started
-   * is ended: an opening the attempt cancels goes on closing what it had
-   * opened, and the attempt waits for that before it ends.
-   */
-  wait(opening: Promise<unknown>): void;
-}
-
-/** What an attempt offers the contexts a test makes beside its own with `launch()`. */
-export interface AttemptGuests {
-  /** Whether the attempt keeps a video of each context made in it, so one made now records. */
-  readonly video: boolean;
-  /** Reserves a seat for the session of `made`, the context the test is making. */
-  session(name: string): GuestSeat<GuestSession, GuestSteps>;
-  /**
-   * Says an opening failed because the attempt gave up its seat: the error is
-   * the attempt's doing and already told, so a caller that never awaited the
-   * opening must not meet it as a rejection nobody handled.
-   */
-  gaveUp(error: unknown): void;
-}
 
 /**
  * What becomes of each field of a session's step record in the test's record
@@ -142,10 +55,10 @@ export interface GuestRecord {
 
 /** The mirror of one session's steps in a test's record. */
 export interface GuestMirror {
-  progress: GuestSteps['progress'];
-  /** See `GuestSteps.verified`. */
+  progress(progress: StepProgress, record: StepRecord): void;
+  /** Confirm earlier steps across clients when this client verifies an action. */
   verified(index: number): void;
-  /** See `GuestSteps.placed`. */
+  /** The index in the parent test of this step on the client. */
   placed(index: number): number | undefined;
   /** The mirrored step for the session's own step id, if any: one that ended too, so a late artifact (a download) still attaches to it. */
   step(sessionStepId: string | undefined): GuestRecord | undefined;
@@ -160,7 +73,7 @@ export interface GuestMirror {
  * again by the test's recorder on the way in: the session redacts with its
  * own ledger, which need not hold every value the test's does.
  */
-export function mirrorGuestSteps(steps: StepRecorder, actor: string, root: string): GuestMirror {
+export function mirrorGuestSteps(steps: StepRecorder, actor: string, root = steps.projectRoot): GuestMirror {
   /** The session's running steps, by the id its own recorder gave them, each with when it started here. */
   const running = new Map<string, { readonly filed: GuestRecord; readonly startedMs: number }>();
   /** The session's steps told here, by their index in its own record. */
@@ -170,7 +83,7 @@ export function mirrorGuestSteps(steps: StepRecorder, actor: string, root: strin
   const redact = (text: string): string => steps.redactText(text);
   /** A line of the session's, read against the test's project root; nothing when it lies outside it. */
   const relocated = (source: SourceLocation | undefined): SourceLocation | undefined => {
-    if (source === undefined || steps.projectRoot === undefined) return undefined;
+    if (source === undefined || steps.projectRoot === undefined || root === undefined) return undefined;
     const file = projectRelativePath(steps.projectRoot, path.resolve(root, source.file));
     return file === undefined ? undefined : { ...source, file };
   };

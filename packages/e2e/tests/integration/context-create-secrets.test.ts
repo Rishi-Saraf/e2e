@@ -6,7 +6,7 @@
 
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createFakeEngine } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
 import { contentsUnder, resultByTitle, runProject } from '../helpers/run-project.ts';
 
@@ -26,7 +26,7 @@ test('the test session shows a value only a context it closed resolved', async (
 `;
 
 describe('secrets of a context a test made and closed', { timeout: 60_000 }, () => {
-  it('stay redacted on the test\'s own screen until the test ends', async () => {
+  it.each(['fake', 'other'])('stay redacted after a launch on %s closes', async (target) => {
     const fake = createFakeEngine({
       scene: () => [
         { id: 'sms', role: 'paragraph', name: '', text: `your code is ${CODE_VALUE}` },
@@ -34,8 +34,14 @@ describe('secrets of a context a test made and closed', { timeout: 60_000 }, () 
       ],
     });
     const { outcome, project } = await runProject(
-      { 'tests/made.e2e.ts': MADE },
-      { config: engineConfig(fake.engine, { secrets: { CODE: () => CODE_VALUE }, trace: 'on', actionTimeout: 300, assertionTimeout: 200 }) },
+      { 'tests/made.e2e.ts': MADE.replace("name: 'guest'", `name: 'guest', target: '${target}'`) },
+      {
+        config: {
+          targets: ['fake', 'other'].map((name) => ({ name, engine: fake.engine, app: FAKE_APP })),
+          secrets: { CODE: () => CODE_VALUE }, trace: 'on', actionTimeout: 300, assertionTimeout: 200,
+        },
+        runOptions: { targetIds: ['fake'] },
+      },
     );
     try {
       expect(resultByTitle(outcome, 'the test session shows a value only a context it closed resolved').attempts[0]?.error?.code).toBe('ASSERTION_FAILED');

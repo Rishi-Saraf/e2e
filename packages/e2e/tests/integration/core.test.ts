@@ -10,8 +10,6 @@ import { jsonSchema } from 'ai';
 import { z } from 'zod';
 import { launch, secrets, type Context, type SessionEvent, type WindowContext } from '@e2e-dev/core';
 import { defineEngine } from '@e2e-dev/core/engine';
-import { openCoreHost } from '@e2e-dev/core/lib/run/standalone';
-import { resolveProjectConfig } from '@e2e-dev/core/lib/config/resolve';
 import { createFakeEngine, FAKE_APP, FAKE_STORAGE, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 
 /** A context a fake engine's `launch()` opens, its screens navigating. */
@@ -105,18 +103,39 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 
-  it('retires the worker when a launch whose fixtures failed cannot end its attempt', async () => {
-    const fake = createFakeEngine({ onClose: () => { throw new Error('isolation did not close'); }, platform: 'kiosk' });
-    const resolved = resolveProjectConfig({ targets: [{ name: 'kiosk', engine: fake.engine, app: FAKE_APP }] }, { projectRoot: dir, env: {} });
-    const worker = await openCoreHost({ config: resolved, target: resolved.targets[0]!, headed: false, env: {}, signal: new AbortController().signal, hostId: 'retire' });
-    await expect(worker.openAttempt({
-      signal: new AbortController().signal,
-      environment: () => { throw new Error('fixtures broke'); },
-    })).rejects.toThrow('fixtures broke');
-    const reuse = await worker.openAttempt({ signal: new AbortController().signal }).then(() => 'opened', (cause: unknown) => cause);
-    expect(reuse).toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
-    expect((await worker.close()).map((error) => error.message).join('\n')).toContain('isolation did not close');
+  it('retires the worker when a failed restore cannot close its new handle', async () => {
+    const fake = createFakeEngine({
+      storage: true,
+      onRestore: () => { throw new Error('restore failed'); },
+      onClose: (index) => { if (index === 1) throw new Error('isolation did not close'); },
+    });
+    const first = await launch(fake.engine, { cwd: dir, app: FAKE_APP });
+    const storage = await first.storage.get();
+    await expect(first.create({ storage })).rejects.toThrow('restore failed');
+    await expect(first.create()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
+    expect(fake.stats()).toMatchObject({ opens: 2, closes: 1, disposes: 0 });
+    await expect(first.close()).rejects.toThrow('isolation did not close');
+    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 1 });
+  });
+
+  it('waits for the last pending restore and reports both failures when it cannot close', async () => {
+    const restoring = gate();
+    const resume = gate();
+    const fake = createFakeEngine({
+      storage: true,
+      onRestore: async () => { restoring.open(); await resume.promise; throw new Error('restore failed'); },
+      onClose: (index) => { if (index === 1) throw new Error('handle cleanup failed'); },
+    });
+    const first = await launch(fake.engine, { cwd: dir, app: FAKE_APP });
+    const pending = first.create({ storage: await first.storage.get() });
+    await restoring.promise;
+    await first.close();
+    expect(fake.stats()).toMatchObject({ closes: 1, disposes: 0 });
+    resume.open();
+    await expect(pending).rejects.toMatchObject({
+      errors: [expect.objectContaining({ message: expect.stringContaining('restore failed') }), expect.objectContaining({ message: expect.stringContaining('handle cleanup failed') })],
+    });
+    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 1 });
   });
 
   it('has no deadline even when a context stays open past 24.9 days', async () => {

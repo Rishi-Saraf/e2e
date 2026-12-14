@@ -7,7 +7,7 @@ import { InfrastructureError, TestError } from '@e2e-dev/core/lib/internal/error
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
 import { mirrorGuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
 import { StepRecorder, type StepProgress, type StepRecord } from '@e2e-dev/core/lib/run/steps';
-import { AttemptGuestSessions } from '../../src/run/guests.ts';
+import { TestClients } from '../../src/run/test-clients.ts';
 
 const ROOT = path.resolve('/projects/shop');
 
@@ -149,7 +149,7 @@ describe('what an attempt offers the contexts a test makes', () => {
   function attempt(cleanupTimeout = 1_000) {
     const steps = new StepRecorder('test-attempt', { projectRoot: ROOT });
     const sink: ArtifactSink = { dir, register: () => 'artifact', link: () => 'artifact' };
-    return { steps, guests: new AttemptGuestSessions(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout }) };
+    return { steps, guests: new TestClients(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout }) };
   }
   /** A context's session, and what the attempt did to it. */
   function session(busy = false) {
@@ -157,29 +157,44 @@ describe('what an attempt offers the contexts a test makes', () => {
     return {
       seen,
       session: {
-        root: ROOT,
-        busy: () => busy && seen.closed === 0,
-        abandonRunning: () => { seen.abandoned += 1; return undefined; },
+        steps: {
+          get busy() { return busy && seen.closed === 0; },
+          abandonRunning: () => { seen.abandoned += 1; return undefined; },
+        },
         close: async () => { seen.closed += 1; },
         release: () => { seen.released += 1; },
       },
     };
   }
 
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (cause: unknown) => void;
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
+  }
+
+  function attach(guests: TestClients, name: string, fake = session().session) {
+    return guests.open(name, async (events) => {
+      events.holdSecrets(fake.release);
+      return { ...fake, value: events };
+    });
+  }
+
   it('says where a session\'s step stands in the test\'s record, and lets its checks confirm what came before', async () => {
     const { steps, guests } = attempt();
-    const guest = guests.offer.session('reviewer').take(session().session)!;
+    const guest = await attach(guests, 'reviewer');
     const theirs = new StepRecorder('reviewer-attempt', { mirror: guest.progress });
     await steps.run('app', 'app.open', '/', async () => undefined);
     await theirs.run('agent', 'agent.act', 'post a note', async () => undefined);
     await steps.run('locator', 'locator.tap', 'Send', async () => undefined);
     await theirs.run('assertion', 'expect.toBeVisible', 'note', async () => undefined, { verifies: true });
-    expect([guest.placed!(0), guest.placed!(1), guest.placed!(2)]).toEqual([1, 3, undefined]);
+    expect([guest.placed(0), guest.placed(1), guest.placed(2)]).toEqual([1, 3, undefined]);
     expect(steps.lastVerifiedStepIndex).toBe(-1);
-    guest.verified!(theirs.lastVerifiedStepIndex);
+    guest.verified(theirs.lastVerifiedStepIndex);
     // The check is the session's second step and the test's fourth: everything before it is confirmed.
     expect(steps.lastVerifiedStepIndex).toBe(3);
-    guest.verified!(7);
+    guest.verified(7);
     expect(steps.lastVerifiedStepIndex).toBe(3);
   });
 
@@ -187,8 +202,8 @@ describe('what an attempt offers the contexts a test makes', () => {
     const { guests } = attempt();
     const idle = session();
     const running = session(true);
-    guests.offer.session('idle').take(idle.session);
-    guests.offer.session('running').take(running.session);
+    await attach(guests, 'idle', idle.session);
+    await attach(guests, 'running', running.session);
 
     // The body is over: only the context a step still runs on is closed before teardown.
     await guests.quiesce();
@@ -203,53 +218,57 @@ describe('what an attempt offers the contexts a test makes', () => {
 
   it('fails the test for an opening the body left in flight, and expects the rejection of the opening it cancels', async () => {
     const { guests } = attempt();
-    const opening = guests.offer.session('guest');
+    const gate = deferred<never>();
+    const opening = guests.open('guest', () => gate.promise);
     const errors = await guests.abandonRunning();
     expect(errors.map((error) => [error.code, error.message])).toEqual([['STEP_NOT_AWAITED', expect.stringContaining('launch()')]]);
-    expect(opening.signal.aborted).toBe(true);
     const cancelled = new Error('opening the e2e session was cancelled');
-    guests.offer.gaveUp(cancelled);
+    gate.reject(cancelled);
+    await expect(opening).rejects.toBe(cancelled);
     expect(isAbandonedRejection(cancelled)).toBe(true);
   });
 
   it('cancels an opening still in flight when the body ends, and takes nothing once the attempt settles', async () => {
     const { guests } = attempt();
-    const inFlight = guests.offer.session('guest');
-    expect(inFlight.signal.aborted).toBe(false);
+    const gate = deferred<void>();
+    const late = session();
+    const inFlight = guests.open('guest', async ({ signal }) => {
+      expect(signal.aborted).toBe(false);
+      await gate.promise;
+      expect(signal.aborted).toBe(true);
+      return { ...late.session, value: undefined };
+    });
     await guests.quiesce();
-    expect(inFlight.signal.aborted).toBe(true);
-    // Opened in the end after all: nobody takes it, so it is its opener's to close.
-    expect(inFlight.take(session().session)).toBeUndefined();
+    gate.resolve();
+    await expect(inFlight).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(late.seen.closed).toBe(1);
 
-    // A teardown hook may still open one, until the attempt settles.
     const inTeardown = session();
-    expect(guests.offer.session('teardown').take(inTeardown.session)).toBeDefined();
+    await attach(guests, 'teardown', inTeardown.session);
     await guests.settle('passed');
     expect(inTeardown.seen.closed).toBe(1);
-    const late = guests.offer.session('late');
-    expect(late.signal.aborted).toBe(true);
-    expect(late.take(session().session)).toBeUndefined();
+    await expect(attach(guests, 'late')).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 
   it('waits for an opening it cancelled until that has closed what it opened', async () => {
     const { guests } = attempt();
-    const seat = guests.offer.session('late');
-    let cancel = (_cause: Error): void => undefined;
-    seat.wait!(new Promise<never>((_resolve, reject) => { cancel = reject; }));
+    const gate = deferred<never>();
+    const opening = guests.open('late', () => gate.promise);
     let settled = false;
     const settling = guests.settle('passed').finally(() => { settled = true; });
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect([seat.signal.aborted, settled]).toEqual([true, false]);
+    expect(settled).toBe(false);
     // The opening rejects as cancelled once its own cleanup is over: only then is the attempt's.
-    cancel(new Error('opening the e2e session was cancelled'));
+    gate.reject(new Error('opening the e2e session was cancelled'));
+    await expect(opening).rejects.toThrow('cancelled');
     expect(await settling).toEqual([]);
   });
 
   it('gives a cancelled opening the cleanup budget, and names the call that outlasts it', async () => {
     const { guests } = attempt(20);
-    guests.offer.session('late').wait(new Promise<never>(() => undefined));
+    void guests.open('late', () => new Promise<never>(() => undefined));
     // An opening that ended in time is not waited for again.
-    guests.offer.session('done').wait(Promise.resolve());
+    await attach(guests, 'done');
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
       ['CLEANUP_TIMEOUT', 'launch() was cancelled when the test ended, and did not finish closing what it had opened'],
     ]);
@@ -258,7 +277,7 @@ describe('what an attempt offers the contexts a test makes', () => {
   it('names a context that did not close in time by its name', async () => {
     const { guests } = attempt(20);
     const stuck = (): Promise<void> => new Promise<void>(() => undefined);
-    guests.offer.session('guest').take({ ...session().session, close: stuck });
+    await attach(guests, 'guest', { ...session().session, close: stuck });
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
       ['CLEANUP_TIMEOUT', 'the context "guest" the test made with launch() did not close'],
     ]);
@@ -271,10 +290,10 @@ describe('what an attempt offers the contexts a test makes', () => {
       writeFileSync(recorded, 'video');
       const registered: [string, string | undefined][] = [];
       const sink: ArtifactSink = { dir: out, register: (_kind, file, options) => { registered.push([file, options?.actor]); return 'artifact'; }, link: () => 'artifact' };
-      const guests = new AttemptGuestSessions(new StepRecorder('test-attempt', { projectRoot: ROOT }), sink, { keep: 'always', videoPrefix: '', cleanupTimeout: 1_000 });
-      const first = guests.offer.session('guest').take(session().session)!;
+      const guests = new TestClients(new StepRecorder('test-attempt', { projectRoot: ROOT }), sink, { keep: 'always', videoPrefix: '', cleanupTimeout: 1_000 });
+      const first = await attach(guests, 'guest');
       // A name a part's file had before parts were told apart by `~`.
-      const other = guests.offer.session('guest-part2').take(session().session)!;
+      const other = await attach(guests, 'guest-part2');
       const video = { path: recorded, startedAt: undefined };
       await first.video(video);
       await other.video(video);
@@ -301,8 +320,8 @@ describe('what an attempt offers the contexts a test makes', () => {
         link: () => 'artifact',
       };
       try {
-        const guests = new AttemptGuestSessions(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout: 1_000 });
-        const guest = guests.offer.session('guest').take(session().session)!;
+        const guests = new TestClients(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout: 1_000 });
+        const guest = await attach(guests, 'guest');
         const firstPng = path.join(srcDir, 'fake.png');
         writeFileSync(firstPng, Buffer.from('png-one'));
         const theirs = new StepRecorder('guest-attempt', { mirror: guest.progress });
@@ -335,8 +354,8 @@ describe('what an attempt offers the contexts a test makes', () => {
     const stuck = new InfrastructureError('CLEANUP_TIMEOUT', 'the browser did not close');
     const lost = new TestError('ACTION_FAILED', 'the video was not written');
     const closing = { ...session().session, close: () => Promise.reject(new AggregateError([stuck, lost], 'closing the session failed')) };
-    guests.offer.session('guest').take(closing);
-    guests.offer.session('other').take({ ...session().session, close: () => Promise.reject(new Error('the engine crashed')) });
+    await attach(guests, 'guest', closing);
+    await attach(guests, 'other', { ...session().session, close: () => Promise.reject(new Error('the engine crashed')) });
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
       ['CLEANUP_TIMEOUT', 'the browser did not close'],
       ['ACTION_FAILED', 'the video was not written'],

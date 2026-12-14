@@ -791,6 +791,9 @@ On screen, closest to what the locator asked for:
   `expect`, `timeout`, `actionTimeout`, and `expect.timeout` as in a run.
   The session does not open the app URL or launch the pinned app first; the
   test opens the app itself.
+- **Multiple users.** The test can [launch additional users](/reference/context#launch).
+  MCP stays on the default user's screen. `close_session` closes all users.
+  Available from `e2e` 0.27.0.
 - **Where it stops.** At the first failure, or at the end of the body. Nothing
   is torn down. The opening text leads with the outcome, as above, with the
   last 15 steps of a failed test. The session summary, the catalog, and the

@@ -76,6 +76,17 @@ export interface AttemptArtifacts {
   settle(): Promise<void>;
 }
 
+export interface ArtifactObservers {
+  /** Called when a screenshot artifact is registered on this sink, while its file is on disk. */
+  onScreenshot?: (screenshot: SessionScreenshot) => void | Promise<void>;
+  /** Called when a recording of `screen.startRecording` is registered on this sink, while its file is on disk. */
+  onRecording?: (recording: SessionRecording) => void | Promise<void>;
+  /** Called when a download the app made is registered on this sink, while its file is on disk. */
+  onDownload?: (download: SessionDownload) => void | Promise<void>;
+  /** Called when a recording of `screen.startRecording` that a hosted service keeps is linked on this sink. */
+  onRecordingLink?: (recording: SessionRecordingLink) => void | Promise<void>;
+}
+
 /**
  * Creates the artifact directory for one attempt and a sink that registers
  * produced files under report-relative paths, measuring and hashing them
@@ -84,7 +95,7 @@ export interface AttemptArtifacts {
  * on the record as `ref`; a provider-hosted link goes to `putLink` the same
  * way, when the store has one.
  */
-export function createAttemptArtifacts(options: {
+export function createAttemptArtifacts(options: ArtifactObservers & {
   artifactsRoot: string;
   /** Report path segments, e.g. [resultSegment(result), attempt-N]. */
   segments: readonly string[];
@@ -100,14 +111,6 @@ export function createAttemptArtifacts(options: {
    * scanned before being hashed or stored.
    */
   ledger?: () => SecretLedger | undefined;
-  /** Called when a screenshot artifact is registered on this sink, while its file is on disk. */
-  onScreenshot?: (screenshot: SessionScreenshot) => void;
-  /** Called when a recording of `screen.startRecording` is registered on this sink, while its file is on disk. */
-  onRecording?: (recording: SessionRecording) => void;
-  /** Called when a download the app made is registered on this sink, while its file is on disk. */
-  onDownload?: (download: SessionDownload) => void;
-  /** Called when a recording of `screen.startRecording` that a hosted service keeps is linked on this sink. */
-  onRecordingLink?: (recording: SessionRecordingLink) => void;
   /**
    * Report identity handed to the store with each artifact. `attemptId` is
    * the attempt the REPORT files the artifact under; a serial member's
@@ -124,6 +127,10 @@ export function createAttemptArtifacts(options: {
   mkdirSync(dir, { recursive: true });
   const records: ArtifactRecord[] = [];
   const pending: Promise<void>[] = [];
+  // A client can remove its temporary directory only after its parent has copied these files.
+  const track = (copy: void | Promise<void>): void => {
+    if (copy !== undefined) pending.push(copy);
+  };
 
   const sink: ArtifactSink = {
     dir,
@@ -144,10 +151,10 @@ export function createAttemptArtifacts(options: {
         producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
       };
       records.push(record);
-      if (kind === 'screenshot') options.onScreenshot?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) });
-      if (registration?.recording === true) options.onRecording?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }), ...(startedAt === undefined ? {} : { startedAt }) });
+      if (kind === 'screenshot') track(options.onScreenshot?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) }));
+      if (registration?.recording === true) track(options.onRecording?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }), ...(startedAt === undefined ? {} : { startedAt }) }));
       if (registration?.missing === true) return id;
-      if (kind === 'download') options.onDownload?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) });
+      if (kind === 'download') track(options.onDownload?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) }));
       const reportPath = path.posix.join(...options.segments, canonical);
       const ledger = kind === 'download' ? options.ledger?.() : undefined;
       pending.push(
@@ -206,7 +213,7 @@ export function createAttemptArtifacts(options: {
         producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
       };
       records.push(record);
-      if (link.recording === true) options.onRecordingLink?.({ url, mediaType: link.mediaType, startedAt: link.startedAt, ...(stepId === undefined ? {} : { stepId }) });
+      if (link.recording === true) track(options.onRecordingLink?.({ url, mediaType: link.mediaType, startedAt: link.startedAt, ...(stepId === undefined ? {} : { stepId }) }));
       const { store } = options;
       const putLink = store?.putLink;
       if (putLink !== undefined) {

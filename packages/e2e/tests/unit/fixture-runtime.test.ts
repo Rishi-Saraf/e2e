@@ -51,7 +51,7 @@ async function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {},
     attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
     artifacts: { dir: ARTIFACTS, register: registerArtifact, link: () => 'artifact' }, priorSteps: () => steps.completed(),
     agentContext: undefined, saveSession: undefined,
-    models: new WorkerModels(() => {}), contextOwner: { kind: 'none' },
+    models: new WorkerModels(() => {}),
   });
   return { fixtures, steps, config, registerArtifact };
 }

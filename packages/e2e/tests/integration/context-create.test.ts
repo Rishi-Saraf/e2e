@@ -804,9 +804,9 @@ test('invalid launches', { sessions: ['author'] }, async ({ launch }) => {
 it('keeps replay entries apart by parent target and effective launch options', async () => {
   const site = createFakeEngine({ platform: 'web', scene });
   const peer = createFakeEngine({ platform: 'web', scene });
-  const destination = defineEngine({
+  const destination: typeof peer.engine = defineEngine({
     ...peer.engine,
-    forLaunch: ({ width }: { width: number }) => ({ engine: peer.engine, replayKey: String(width) }),
+    forLaunch: ({ width }: { width: number }) => ({ engine: width === 0 ? destination : peer.engine, replayKey: String(width) }),
   });
   const calls = { count: 0 };
   const config = {
@@ -821,24 +821,49 @@ it('keeps replay entries apart by parent target and effective launch options', a
   const flags = globalThis as { launchWidth?: number };
   const project = createProject({ 'tests/cross.e2e.ts': `import { test, expect } from 'e2e';
 test('acts on peer', async ({ launch }) => {
-  const peer = await launch({ name: 'buyer', target: 'peer', options: { width: globalThis.launchWidth } });
+  const options = globalThis.launchWidth === undefined ? undefined : { width: globalThis.launchWidth };
+  const peer = await launch({ name: 'buyer', target: 'peer', options });
   await peer.app.open();
   await peer.agent.act('increment the counter');
   await expect(peer.screen.getByRole('status', 'Count')).toHaveText('1');
 });` });
   try {
     for (const strictCache of [false, true]) {
-      for (const [parent, width] of [['shop', 400], ['shop', 800], ['admin', 800]] as const) {
-        flags.launchWidth = width;
+      for (const [parent, width] of [['shop', undefined], ['shop', 0], ['shop', 400], ['shop', 800], ['admin', 800]] as const) {
+        if (width === undefined) delete flags.launchWidth;
+        else flags.launchWidth = width;
         const result = await runExisting(project, { config, runOptions: { targetIds: [parent], strictCache } });
         const attempt = resultByTitle(result, 'acts on peer').attempts[0]!;
         expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
       }
-      expect(calls.count).toBe(3);
-      expect(readEntries(project)).toHaveLength(3);
+      expect(calls.count).toBe(4);
+      expect(readEntries(project)).toHaveLength(4);
     }
   } finally {
     delete flags.launchWidth;
     project.cleanup();
   }
 }, 60_000);
+
+it('charges a failed handle cleanup to the test even when the launch error was caught', async () => {
+  const fake = createFakeEngine({
+    storage: true,
+    onRestore: () => { throw new Error('restore failed'); },
+    onClose: (index) => { if (index === 1) throw new Error('failed to close the new handle'); },
+  });
+  const { outcome, project } = await runProject({
+    'tests/close.e2e.ts': `import { test } from 'e2e';
+test('failed launch', async ({ context, launch }) => {
+  const storage = await context.storage.get();
+  try { await launch({ name: 'buyer', storage }); } catch {}
+});`,
+  }, { config: engineConfig(fake.engine) });
+  try {
+    const attempt = resultByTitle(outcome, 'failed launch').attempts[0]!;
+    expect(attempt.cleanup).toBe('failed');
+    expect(JSON.stringify(attempt)).toContain('failed to close the new handle');
+    expect(fake.stats()).toMatchObject({ opens: 2, closes: 2 });
+  } finally {
+    project.cleanup();
+  }
+});

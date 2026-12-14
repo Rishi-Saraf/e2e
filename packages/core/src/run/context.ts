@@ -57,7 +57,7 @@ export type ScreenExtender = (context: ScreenContext, info: EngineScreen) => Scr
 /** The context's own screen as `EngineExtension.screen` reads it: `FIRST_SCREEN` names it wherever it is. */
 const PINNED_SCREEN: EngineScreen = { id: FIRST_SCREEN, title: '', focused: false, first: true };
 
-/** What a context has where something owns its agent and its end (`ContextOwner`). */
+/** What a context has where something owns its agent and its end. */
 export interface ContextOwnerParts {
   /** `context.close()`. */
   readonly close: () => Promise<void>;
@@ -209,7 +209,7 @@ export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof T
 ]);
 
 /** The members a context has only with an owner (`ContextOwnerParts`); an engine's member may take none of their names anywhere. */
-export const OWNER_MEMBERS = ['agent', 'create', 'close'] as const satisfies readonly (keyof Context)[];
+export const OWNER_MEMBERS = ['agent', 'close'] as const satisfies readonly (keyof TestContext)[];
 
 /** A context without the owner's members: what `e2e mcp` gives the code of a session attached to a held test. */
 export type OwnerlessContext = Omit<TestContext, (typeof OWNER_MEMBERS)[number] | typeof Symbol.asyncDispose>;
@@ -263,14 +263,6 @@ export function createContext(parts: ContextParts, owner: ContextOwnerParts): Te
   return withEngineMembers(compose<TestContext>(testMembers(parts), baseMembers(parts), ownerMembers(owner), screensMembers(parts)), parts);
 }
 
-/** Each context `createLaunchedContext` built. */
-const launchedContexts = new WeakSet<object>();
-
-/** Whether `context` is one `createLaunchedContext` built: the `context` fixture of an attempt a `launched` owner holds. */
-export function isLaunchedContext(context: object): context is Context {
-  return launchedContexts.has(context);
-}
-
 /** Builds the context `launch()` returns, and each one its `create()` makes. */
 export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerParts & Pick<Context, 'create'>): Context {
   const base = baseMembers(parts);
@@ -281,9 +273,7 @@ export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerPa
     set: (data) => redactOpening(() => engine.set(data)),
     clear: () => redactOpening(() => engine.clear()),
   };
-  const built = withEngineMembers(compose<Context>(base, { storage, create: owner.create }, ownerMembers(owner), screensMembers(parts)), parts);
-  launchedContexts.add(built);
-  return built;
+  return withEngineMembers(compose<Context>(base, { storage, create: owner.create }, ownerMembers(owner), screensMembers(parts)), parts);
 }
 
 /** Builds a context with no owner, over a session another attempt holds: `e2e mcp`'s code on a held test. */
