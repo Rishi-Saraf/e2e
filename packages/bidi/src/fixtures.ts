@@ -10,6 +10,7 @@ import type { ActionOptions, App, Keyboard, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension, ScreenScope, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
 import type { BrowserClock } from './clock.ts';
 import type { DialogHandler } from './dialogs.ts';
+import type { DownloadedFile } from './downloads.ts';
 import type { BrowserName } from './install/index.ts';
 import type { BidiMedia } from './media.ts';
 import type { PageResponse, RouteMatcher, WebRequest, WebRoute } from './network.ts';
@@ -135,6 +136,10 @@ export interface BidiContextMembers {
   setViewport(size: { width: number; height: number }): Promise<void>;
   /** Emulates CSS media features on every open tab and every tab opened after them for the rest of the context. */
   emulateMedia(media: BidiMedia): Promise<void>;
+  /** Runs a trigger and waits for one download to finish, in whichever tab it starts. */
+  waitForDownload(trigger: () => Promise<void>, options?: { timeout?: number }): Promise<DownloadedFile>;
+  /** Runs one trigger and waits for `options.count` completed downloads, in whichever tabs they start. */
+  waitForDownloads(trigger: () => Promise<void>, options: { count: number; timeout?: number }): Promise<readonly DownloadedFile[]>;
   /** Controls time (`Date`, timers, and `requestAnimationFrame`) in every tab and frame of the context. */
   readonly clock: BrowserClock;
   /** Lists and calls tools the active tab's page registers through WebMCP. */

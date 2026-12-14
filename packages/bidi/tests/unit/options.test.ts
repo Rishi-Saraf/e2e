@@ -127,8 +127,10 @@ describe('bidi().validate', () => {
     expect(() => validate!({ url, ulr: 'http://localhost:3001' }, {})).toThrow(refused(/app has unknown key "ulr"/));
   });
 
-  it('accepts basicAuth, headers, and credentialOrigins and refuses invalid combinations', () => {
-    expect(() => validate!({ url: 'file:///tmp/site/index.html' }, { fileApp: true })).toThrow(refused(/names a file for app\.url/));
+  it('accepts file: apps (without headers or basicAuth), basicAuth, headers, and credentialOrigins', () => {
+    expect(() => validate!({ url: 'file:///tmp/site/index.html' }, { fileApp: true })).not.toThrow();
+    expect(() => bidi({ headers: { 'X-Token': 'a' } }).validate!({ url: 'file:///tmp/site/index.html' }, { fileApp: true })).toThrow(refused(/file app\.url/));
+    expect(() => validate!({ url: 'file:///tmp/site/index.html', basicAuth: { username: 'ada', password: 'pw' } }, { fileApp: true })).toThrow(refused(/file app\.url/));
     expect(() => validate!({ url, basicAuth: { username: 'ada', password: 'synthetic' } }, {})).not.toThrow();
     expect(() => bidi({ credentialOrigins: ['https://api.example.com'] }).validate!({ url }, {})).toThrow(refused(/requires bidi\(\{ headers \}\)/));
     expect(() => bidi({ headers: { 'X-Token': 'abc' }, credentialOrigins: ['https://api.example.com'] }).validate!({ url }, {})).not.toThrow();

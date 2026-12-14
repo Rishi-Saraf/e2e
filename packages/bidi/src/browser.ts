@@ -39,6 +39,7 @@ import {
 } from './clock.ts';
 import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
+import type { DownloadedFile } from './downloads.ts';
 import type { BidiExpectation, BidiContextMembers, BidiScreenMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type BidiMedia } from './media.ts';
@@ -372,6 +373,30 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
     }),
     setViewport: (size: ViewportSize) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
     emulateMedia,
+    waitForDownload: step<[trigger: () => Promise<void>, options?: Options], DownloadedFile>(
+      { name: 'context.waitForDownload', timeout: (_trigger, options) => timeoutOption(options) },
+      async (call, trigger, options) => {
+        if (typeof trigger !== 'function') throw new TestError('INVALID_ARGUMENT', 'context.waitForDownload requires a trigger function');
+        rejectUnknownOptions('context.waitForDownload', options, ['timeout']);
+        const [first] = await surface.waitForDownloads(trigger, 1, 'context.waitForDownload', call);
+        return first!;
+      },
+    ),
+    waitForDownloads: step<[trigger: () => Promise<void>, options: { count: number; timeout?: number }], readonly DownloadedFile[]>(
+      { name: 'context.waitForDownloads', timeout: (_trigger, options) => timeoutOption(options) },
+      async (call, trigger, options) => {
+        if (typeof trigger !== 'function') throw new TestError('INVALID_ARGUMENT', 'context.waitForDownloads requires a trigger function');
+        if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+          throw new TestError('INVALID_ARGUMENT', 'context.waitForDownloads requires { count }');
+        }
+        rejectUnknownOptions('context.waitForDownloads', options, ['count', 'timeout']);
+        const { count } = options;
+        if (!Number.isInteger(count) || count < 1) {
+          throw new TestError('INVALID_ARGUMENT', 'context.waitForDownloads({ count }) must be a whole number of at least 1');
+        }
+        return await surface.waitForDownloads(trigger, count, 'context.waitForDownloads', call);
+      },
+    ),
     webmcp: createWebMcp(surface, step),
     // A step, so the registration is recorded as `context.onDialog`.
     onDialog: step({ name: 'context.onDialog' }, async (_call, handler: DialogHandler) => {

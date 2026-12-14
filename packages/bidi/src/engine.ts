@@ -82,9 +82,8 @@ function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions,
       throw new ConfigurationError('INVALID_CONFIG', "opens a file app.url, and bidi({ headers }) always goes to the app's origin, which a file does not have");
     }
     if (app.basicAuth !== undefined) {
-      throw new ConfigurationError('INVALID_CONFIG', "opens a file app.url, and app.basicAuth requires an http(s) origin");
+      throw new ConfigurationError('INVALID_CONFIG', 'opens a file app.url, and app.basicAuth requires an http(s) origin');
     }
-    throw new ConfigurationError('INVALID_CONFIG', 'names a file for app.url, which a bidi() target cannot open yet: serve it over http(s)');
   }
   if (options.credentialOrigins !== undefined && options.headers === undefined && app.basicAuth === undefined) {
     throw new ConfigurationError('INVALID_CONFIG', "bidi({ credentialOrigins }) requires bidi({ headers }) or the app's basicAuth: it lists more origins that receive them");

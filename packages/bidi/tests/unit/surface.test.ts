@@ -224,6 +224,8 @@ describe('BidiSurface handles', () => {
       'setViewport',
       'unroute',
       'unrouteAll',
+      'waitForDownload',
+      'waitForDownloads',
       'waitForRequest',
       'waitForResponse',
       'webmcp',

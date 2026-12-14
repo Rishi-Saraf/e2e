@@ -67,8 +67,10 @@ const LOG_EVENTS: Readonly<Record<BrowserName, readonly string[]>> = {
 
 /** What a browser may lack; each is subscribed on its own, and one it refuses leaves its feature out. */
 const OPTIONAL_EVENTS: readonly (readonly [string, ...string[]])[] = [
-  // A file chooser a control opens, which `setInputFiles` waits for.
+  /** A file chooser a control opens, which `setInputFiles` waits for. */
   ['input.fileDialogOpened'],
+  /** Browser downloads for `context.waitForDownload` / `waitForDownloads`. */
+  ['browsingContext.downloadWillBegin', 'browsingContext.downloadEnd'],
   // Network traffic for routes, request/response waits, networkidle, basic auth, and the handle's app log.
   ['network.beforeRequestSent', 'network.responseStarted', 'network.fetchError', 'network.responseCompleted', 'network.authRequired'],
 ];
@@ -494,6 +496,12 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
       }),
       connection.on('browsingContext.load', (info) => {
         this.owner(info.context)?.loaded(info.context, info.navigation, info.url);
+      }),
+      connection.on('browsingContext.downloadWillBegin', (info) => {
+        this.owner(info.context)?.onDownloadWillBegin(info);
+      }),
+      connection.on('browsingContext.downloadEnd', (info) => {
+        this.owner(info.context)?.onDownloadEnd(info);
       }),
       ...(this.options.browser === 'chromium'
         ? this.followCdpLogs(connection)

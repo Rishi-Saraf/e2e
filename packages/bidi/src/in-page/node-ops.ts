@@ -80,6 +80,8 @@ export interface NodeOps {
   selectOption(wanted: WantedOption): Readiness;
   /** Empties a file input, with its input and change events. */
   clearFiles(): void;
+  /** Sets in-memory files on a file input via DataTransfer and fires input/change events. */
+  setInputPayloads(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string }[]): void;
   /** A native radio: one a click never clears. A custom one clears if its app says so. */
   isNativeRadio(): boolean;
   /** Whether the node, the focused element, takes typed text, typed keys as a widget's typeahead, or keys the app handles itself. */
@@ -123,8 +125,8 @@ export interface NodeOps {
   fillValue(value: string): FillOutcome;
   /** Reads checked state and native-radio refusal for `check`/`uncheck` in one call. */
   checkState(want: boolean): CheckState;
-  /** Checks whether a node is a file chooser trigger, a busy file input, an invalid file input, or ready for `count` files. */
-  fileInputState(count: number): FileInputState;
+  /** Checks whether a node is a file chooser trigger, a busy file input, an invalid file input, or ready for `count` files/directory/payloads. */
+  fileInputState(count: number, mode?: 'files' | 'directory' | 'payloads'): FileInputState;
 }
 
 /** Runs one of `NodeOps` on `node`. */
@@ -535,6 +537,35 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       input.value = '';
       fire(input);
     },
+    setInputPayloads(files) {
+      const input = live();
+      if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
+      // Decode base64 bytes into File objects via DataTransfer so exact mimeType is preserved even if `window.Event` was clobbered.
+      const dt = new DataTransfer();
+      for (const file of files) {
+        const binary = atob(file.base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        dt.items.add(new File([bytes], file.name, { type: file.mimeType }));
+      }
+      input.files = dt.files;
+      const EventCtor = typeof Event === 'function' ? Event : input.ownerDocument.createEvent('Event').constructor;
+      if (typeof EventCtor === 'function') {
+        try {
+          input.dispatchEvent(new (EventCtor as typeof Event)('input', { bubbles: true, composed: true }));
+          input.dispatchEvent(new (EventCtor as typeof Event)('change', { bubbles: true }));
+          return;
+        } catch {
+          // Fall back to `document.createEvent` if a page replaced `window.Event` with a non-constructor.
+        }
+      }
+      const inputEvent = input.ownerDocument.createEvent('Event');
+      inputEvent.initEvent('input', true, false);
+      input.dispatchEvent(inputEvent);
+      const changeEvent = input.ownerDocument.createEvent('Event');
+      changeEvent.initEvent('change', true, false);
+      input.dispatchEvent(changeEvent);
+    },
     isNativeRadio() {
       const target = live();
       return target instanceof HTMLInputElement && target.type === 'radio';
@@ -741,12 +772,24 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!want && ops.isNativeRadio()) return { kind: 'radio' };
       return { kind: 'toggle' };
     },
-    fileInputState(count) {
+    fileInputState(count, mode = 'files') {
       const element = live();
       if (!(element instanceof HTMLInputElement) || element.type !== 'file') return { kind: 'chooser' };
       if (isDisabled(element)) return { kind: 'notReady', reason: 'it is disabled' };
       if (isInert(element)) return { kind: 'notReady', reason: 'it is inert (a modal or the app blocks it)' };
-      if (count > 1 && !element.multiple) return { kind: 'invalid', reason: `the file input takes one file, not ${count}: it has no multiple attribute` };
+      const isDirInput = 'webkitdirectory' in element && (element as HTMLInputElement & { webkitdirectory?: boolean }).webkitdirectory === true;
+      if (mode === 'directory' && !isDirInput) {
+        return { kind: 'invalid', reason: 'File input does not support directories, pass individual files instead' };
+      }
+      if (mode === 'payloads' && isDirInput && count > 0) {
+        return { kind: 'invalid', reason: '[webkitdirectory] input requires passing a path to a directory' };
+      }
+      if (mode === 'files' && isDirInput && count > 0) {
+        return { kind: 'invalid', reason: '[webkitdirectory] input requires passing a path to a directory' };
+      }
+      if (mode !== 'directory' && count > 1 && !element.multiple) {
+        return { kind: 'invalid', reason: `the file input takes one file, not ${count}: it has no multiple attribute` };
+      }
       return { kind: 'ready' };
     },
   };

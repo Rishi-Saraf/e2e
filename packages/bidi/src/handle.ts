@@ -16,7 +16,7 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     observe: (options, call) => surface.observe(options, call),
     locate: (expression, call) => surface.locate(expression, call),
     perform: (ref, action, call) => surface.perform(ref, action, call),
-    actions: { kinds: [...LOCATOR_ACTION_KINDS, 'blur', 'multiTap', 'scrollTo'], modifiers: true },
+    actions: { kinds: [...LOCATOR_ACTION_KINDS, 'blur', 'setInputFilePayloads', 'multiTap', 'scrollTo'], modifiers: true },
     performAt: (point, action, call) => surface.performAt(point, action, call),
     pointerActions: { kinds: POINTER_ACTION_KINDS },
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),

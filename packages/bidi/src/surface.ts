@@ -11,6 +11,9 @@
  * protocol with no automation library between.
  */
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   FIRST_SCREEN,
   OperationQueue,
@@ -47,6 +50,7 @@ import { screenshotPng, withPixels } from './capture.ts';
 import { ContextClock, type ClockCall } from './clock.ts';
 import { deleteCookies, storeCookies, storedCookies, type BrowserCookie } from './cookie-store.ts';
 import { DialogRouter, type DialogHandler, type OpenedDialog } from './dialogs.ts';
+import { DownloadTracker, type DownloadedFile } from './downloads.ts';
 import type { LocalValue } from './evaluation.ts';
 import { closedTab, invalidState, isGone, notActionable, stale, superseded, unreachable } from './errors.ts';
 import { traverseHistory } from './history.ts';
@@ -97,6 +101,8 @@ export class BidiSurface implements EngineDisposable {
   private media: BidiMedia;
   private readonly clockState = new ContextClock();
   readonly network: NetworkController;
+  private readonly downloads = new DownloadTracker();
+  private tempDir: string | undefined;
   private readonly allowedOrigins: ReadonlySet<string>;
   private readonly basicAuth: { readonly username: string; readonly password: string } | undefined;
   private holdingHeadersIntercept = false;
@@ -223,6 +229,7 @@ export class BidiSurface implements EngineDisposable {
     this.tabs.endAttempt();
     this.ownContexts.clear();
     this.dialogs.close();
+    this.downloads.dispose();
     this.authAttempted.clear();
     await this.network.dispose().catch(() => undefined);
     if (this.holdingHeadersIntercept) {
@@ -235,6 +242,15 @@ export class BidiSurface implements EngineDisposable {
     }
     this.worker.release(this);
     await this.worker.removeUserContexts(userContext, options.signal);
+    if (this.tempDir !== undefined) {
+      const dir = this.tempDir;
+      this.tempDir = undefined;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  private ensureTempDir(): string {
+    return (this.tempDir ??= mkdtempSync(path.join(os.tmpdir(), 'e2e-bidi-ctx-')));
   }
 
   /** Waits for the dialog and route handlers still running, within the call's budget: what they fail with goes out as `error` events. */
@@ -312,6 +328,14 @@ export class BidiSurface implements EngineDisposable {
 
   onFetchError(event: BidiEventParams<'network.fetchError'>): void {
     this.network.onFetchError(event);
+  }
+
+  onDownloadWillBegin(event: BidiEventParams<'browsingContext.downloadWillBegin'>): void {
+    this.downloads.onDownloadWillBegin(event);
+  }
+
+  onDownloadEnd(event: BidiEventParams<'browsingContext.downloadEnd'>): void {
+    this.downloads.onDownloadEnd(event);
   }
 
   onAuthRequired(event: BidiEventParams<'network.authRequired'>): void {
@@ -454,6 +478,7 @@ export class BidiSurface implements EngineDisposable {
       tasks.push(this.clockState.installOnUserContext(connection, userContext));
     }
     tasks.push(this.network.configureUserContext(connection, userContext));
+    tasks.push(this.downloads.configureUserContext(connection, userContext, path.join(this.ensureTempDir(), 'browser-downloads')));
     await Promise.all(tasks);
   }
 
@@ -664,6 +689,17 @@ export class BidiSurface implements EngineDisposable {
           }
           const routeError = this.network.takeNavigationError(url);
           if (routeError !== undefined) throw routeError;
+          const isAborted = cause instanceof Error && /ERR_ABORTED|NS_BINDING_ABORTED/i.test(cause.message);
+          if (isAborted && (await this.downloads.waitForNavigationDownload(tab.context, url))) {
+            let safeUrl = url;
+            try {
+              const parsed = new URL(url);
+              safeUrl = `${parsed.origin}${parsed.pathname}`;
+            } catch {
+              // Keep as given when not a standard URL.
+            }
+            throw new TestError('ACTION_FAILED', `Download is starting (${safeUrl})`, { cause });
+          }
           throw unreachable(cause);
         } finally {
           call.signal.removeEventListener('abort', dropUncommitted);
@@ -1115,6 +1151,19 @@ export class BidiSurface implements EngineDisposable {
       }
       const userContext = this.requireUserContext();
       await this.network.setNetwork(state, this.connection(), userContext, budget);
+    });
+  }
+
+  /** `context.waitForDownload` / `waitForDownloads`. */
+  async waitForDownloads(
+    trigger: () => Promise<void>,
+    count: number,
+    api: 'context.waitForDownload' | 'context.waitForDownloads',
+    call: EngineCall,
+  ): Promise<DownloadedFile[]> {
+    if (this.closed) throw invalidState('the browser context has closed');
+    return await this.downloads.collect(this.ensureTempDir(), call, trigger, count, api, (data, suggestedFilename) => {
+      this.emit({ type: 'download', data, suggestedFilename });
     });
   }
 

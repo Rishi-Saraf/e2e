@@ -76,12 +76,13 @@ function setInputFiles(paths: readonly string[]): Promise<void> {
 }
 
 describe('setInputFiles', () => {
-  it('refuses a directory before the browser attaches it as a file', async () => {
-    await expect(setInputFiles(['tests'])).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/is a directory/) });
+  it('refuses multiple directories and mixed files and directories before reaching the browser', async () => {
+    await expect(setInputFiles(['tests', 'src'])).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/Multiple directories/) });
+    await expect(setInputFiles(['tests', 'package.json'])).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/all files or a single directory/) });
   });
 
   it('refuses a path with nothing at it', async () => {
-    await expect(setInputFiles(['tests/no-such-file.txt'])).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/no file at/) });
+    await expect(setInputFiles(['tests/no-such-file.txt'])).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/ENOENT: no such file or directory/) });
   });
 });
 

@@ -27,6 +27,7 @@ import { REGISTRY_KEY } from '@e2e-dev/dom';
 import { answerOr, type Budget } from './budget.ts';
 import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
 import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
+import { localValue } from './evaluation.ts';
 import { parseChord, type MouseButton } from './input.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
 import type { NodeHome, Tab } from './tab.ts';
@@ -136,7 +137,7 @@ export function performOnNode(context: ActionContext, home: NodeHome, action: Lo
     case 'setInputFiles':
       return setInputFiles(step, action);
     case 'setInputFilePayloads':
-      throw unsupported('setInputFilePayloads is not supported; pass file paths to setInputFiles');
+      return setInputFilePayloads(step, action);
     case 'dragTo':
       return dragTo(step, action);
     case 'swipe':
@@ -426,19 +427,30 @@ async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promi
 }
 
 /**
- * Files for a file input, through the protocol's `input.setFiles`; for a
- * control that opens a file chooser (a button over a hidden input), the
- * control is tapped and the files go to the input the chooser was opened for.
+ * Files or a single directory (for `webkitdirectory`) for a file input,
+ * through the protocol's `input.setFiles`; for a control that opens a file
+ * chooser (a button over a hidden input), the control is tapped and the files
+ * go to the input the chooser was opened for.
  */
 async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Promise<void> {
   const files = action.paths.map((file) => path.resolve(step.context.projectRoot, file));
-  // The protocol attaches a directory as a file named after it: only regular files go out.
+  let dirs = 0;
+  let regular = 0;
   for (const file of files) {
     const stat = statOf(file);
-    if (stat === undefined) throw new TestError('INVALID_ARGUMENT', `setInputFiles: no file at ${file}`);
-    if (stat.isDirectory()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is a directory; pass the files themselves`);
-    if (!stat.isFile()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is not a regular file; pass the files themselves`);
+    if (stat === undefined) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ENOENT: no such file or directory, stat '${file}'`);
+    if (stat.isDirectory()) {
+      dirs += 1;
+    } else if (stat.isFile()) {
+      regular += 1;
+    } else {
+      throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is not a regular file; pass the files themselves`);
+    }
   }
+  if (dirs > 1) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: Multiple directories are not supported');
+  if (dirs > 0 && regular > 0) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: File paths must be all files or a single directory');
+  const mode: 'files' | 'directory' = dirs === 1 ? 'directory' : 'files';
+
   let reason = '';
   let state: 'chooser' | 'ready' | undefined;
   await pollCondition({
@@ -446,7 +458,7 @@ async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Pro
     signal: step.call.signal,
     negated: false,
     evaluate: async () => {
-      const checked = await op(step, 'fileInputState', files.length);
+      const checked = await op(step, 'fileInputState', files.length, mode);
       if (checked.kind === 'notReady') {
         reason = checked.reason;
         return false;
@@ -464,6 +476,106 @@ async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Pro
   }
   const element = await sharedReference(step);
   await step.budget.send(() => step.home.tab.connection.send('input.setFiles', { context: step.home.context, element, files }));
+}
+
+/**
+ * Sets in-memory files (`{ name, mimeType, buffer }`) on a file input via
+ * `DataTransfer` (preserving exact `mimeType`), or through temp files when a
+ * control opens a file chooser.
+ */
+async function setInputFilePayloads(step: Step, action: ActionOf<'setInputFilePayloads'>): Promise<void> {
+  const payloads = action.files;
+  let reason = '';
+  let state: 'chooser' | 'ready' | undefined;
+  await pollCondition({
+    deadline: step.deadline,
+    signal: step.call.signal,
+    negated: false,
+    evaluate: async () => {
+      const checked = await op(step, 'fileInputState', payloads.length, 'payloads');
+      if (checked.kind === 'notReady') {
+        reason = checked.reason;
+        return false;
+      }
+      if (checked.kind === 'invalid') throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${checked.reason}`);
+      state = checked.kind;
+      return true;
+    },
+    onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
+  });
+  const encoded = payloads.map((file) => ({
+    name: file.name,
+    mimeType: file.mimeType,
+    base64: Buffer.from(file.buffer.buffer, file.buffer.byteOffset, file.buffer.byteLength).toString('base64'),
+  }));
+  if (state === 'chooser') {
+    await chooseFilePayloads(step, encoded);
+    return;
+  }
+  if (payloads.length === 0) {
+    await step.budget.send(() => op(step, 'clearFiles'));
+    return;
+  }
+  await step.budget.send(() => op(step, 'setInputPayloads', encoded));
+}
+
+const ASSIGN_PAYLOADS_DECLARATION = `(input, files) => {
+  if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
+  const dt = new DataTransfer();
+  for (const file of files) {
+    const binary = atob(file.base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    dt.items.add(new File([bytes], file.name, { type: file.mimeType }));
+  }
+  input.files = dt.files;
+  const EventCtor = typeof Event === 'function' ? Event : input.ownerDocument.createEvent('Event').constructor;
+  if (typeof EventCtor === 'function') {
+    try {
+      input.dispatchEvent(new EventCtor('input', { bubbles: true, composed: true }));
+      input.dispatchEvent(new EventCtor('change', { bubbles: true }));
+      return;
+    } catch {}
+  }
+  const inputEvent = input.ownerDocument.createEvent('Event');
+  inputEvent.initEvent('input', true, false);
+  input.dispatchEvent(inputEvent);
+  const changeEvent = input.ownerDocument.createEvent('Event');
+  changeEvent.initEvent('change', true, false);
+  input.dispatchEvent(changeEvent);
+}`;
+
+/** Taps a chooser trigger and assigns in-memory files directly onto the opened `<input type=file>` element via `DataTransfer`. */
+async function chooseFilePayloads(
+  step: Step,
+  encoded: readonly { readonly name: string; readonly mimeType: string; readonly base64: string }[],
+): Promise<void> {
+  const { tab } = step.home;
+  let opened!: (info: { readonly context: string; readonly element?: { readonly sharedId: string } }) => void;
+  const chooser = new Promise<{ readonly context: string; readonly element?: { readonly sharedId: string } }>((resolve) => {
+    opened = resolve;
+  });
+  const stop = tab.connection.on('input.fileDialogOpened', (info) => {
+    if (info.context === step.home.context || info.context === tab.context) opened(info);
+  });
+  try {
+    const point = await actionablePoint(step, true);
+    await click(step.budget, tab, point, {});
+    const waitMs = Math.max(1, step.deadline.remaining());
+    const info = await withTimeout(chooser, waitMs, () => new TestError('ACTION_FAILED', `the control opened no file chooser within ${waitMs}ms of the tap`));
+    if (info.element === undefined) throw unsupported('the file chooser the control opened names no file input to take the files');
+    await step.budget.send(() =>
+      tab.connection.send('script.callFunction', {
+        functionDeclaration: ASSIGN_PAYLOADS_DECLARATION,
+        target: { context: info.context },
+        arguments: [{ sharedId: info.element!.sharedId }, localValue(encoded)],
+        awaitPromise: false,
+        resultOwnership: 'none',
+      }),
+    );
+  } finally {
+    stop();
+  }
 }
 
 /**

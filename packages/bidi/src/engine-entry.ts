@@ -18,4 +18,5 @@ export type { BrowserClock, ClockTicks, ClockTime } from './clock.ts';
 export type { NavigationEvent, PageResponse, RouteContinueOverrides, RouteFulfillResponse, RouteMatcher, WebRequest, WebRoute } from './network.ts';
 export type { WebMcp, WebMcpTool } from './webmcp.ts';
 export type { Dialog, DialogHandler } from './dialogs.ts';
+export type { DownloadedFile } from './downloads.ts';
 export type { BidiApp, BidiContext, BidiExpectation, BidiContextMembers, BidiExtension, BidiFixtures, BidiKeyboard, BidiMetadata, BidiMouse, BidiScreen, BidiScreenMembers, Cookie, CookieFields, CookieFilter, FrameScreen } from './fixtures.ts';
