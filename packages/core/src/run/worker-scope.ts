@@ -57,6 +57,9 @@ export async function openWorker(options: WorkerScopeOptions, create: EngineFact
   };
   const runId = uuidv7();
   const engines = new PreparedEngines();
+  if (options.reservedResources !== undefined) {
+    engines.reservations.push({ engine: target.engine.name, ids: options.reservedResources });
+  }
   const layout = outputLayout(config.output);
   const sessionStore = SessionStore.create(runId, layout.sessions);
   const errors: SerializedError[] = [];

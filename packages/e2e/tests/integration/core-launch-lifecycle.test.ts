@@ -40,6 +40,10 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     for (const name of ['', 'a/b', 'default', 'video', 'a'.repeat(65)]) {
       await expect(launch(fake.engine, { cwd: dir, name })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
+    // @ts-expect-error JavaScript callers can pass values JSON cannot serialize.
+    await expect(launch(fake.engine, { cwd: dir, name: 1n })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT', message: expect.stringContaining('bigint'),
+    });
     expect(fake.events).toEqual([]);
   });
 

@@ -1592,7 +1592,7 @@ export type PickEach<Worker, Names extends PropertyKey> = Worker extends unknown
 export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
 
 export type SetupFn<Fixtures = TestFixtures> = (
-  fixtures: Fixtures & SetupFixtures,
+  fixtures: Fixtures & Pick<SetupFixtures, 'session'>,
 ) => void | Promise<void>;
 
 export type TestHookFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;

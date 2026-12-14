@@ -117,7 +117,7 @@ export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' |
 export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
 /** A setup test body; `session.save` is the extra fixture. */
 export type SetupFn<Fixtures = TestFixtures> = (
-  fixtures: Fixtures & SetupFixtures,
+  fixtures: Fixtures & Pick<SetupFixtures, 'session'>,
 ) => void | Promise<void>;
 /** A hook body: `beforeEach` and `afterEach` get the test's fixtures, `beforeAll` and `afterAll` its worker fixtures. */
 export type TestHookFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;

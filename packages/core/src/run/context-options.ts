@@ -19,7 +19,8 @@ const TAKEN_NAMES: readonly (readonly [RegExp, string])[] = [
 /** Rejects invalid file names and names reserved by the report. */
 export function checkContextName(name: unknown, api: string): asserts name is string {
   if (typeof name !== 'string' || !CONTEXT_NAME_PATTERN.test(name)) {
-    throw new TestError('INVALID_ARGUMENT', `${api} needs a name of 1 through 64 ASCII letters, numbers, "_", "-", or ".", got ${JSON.stringify(name)}: it names the context's steps, video, and recordings`);
+    const got = typeof name === 'string' ? JSON.stringify(name) : name === null ? 'null' : typeof name;
+    throw new TestError('INVALID_ARGUMENT', `${api} needs a name of 1 through 64 ASCII letters, numbers, "_", "-", or ".", got ${got}: it names the context's steps, video, and recordings`);
   }
   const taken = TAKEN_NAMES.find(([pattern]) => pattern.test(name));
   if (taken !== undefined) throw new TestError('INVALID_ARGUMENT', `${api} cannot name a context "${name}": ${taken[1]}`);

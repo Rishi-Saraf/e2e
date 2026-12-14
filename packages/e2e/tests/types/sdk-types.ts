@@ -1635,6 +1635,15 @@ const multiTarget = createTest(defineConfig({
     { name: 'phone', engine: mobile({ platform: 'ios' }) },
   ],
 }));
+multiTarget.setup('uses configured launches during setup', { sessions: ['buyer'] }, async ({ launch: launchClient, session }) => {
+  const phone = await launchClient({ name: 'buyer', target: 'phone', options: { device: 'iPhone' } });
+  await phone.app.install();
+  // @ts-expect-error setup uses the same configured target names as a regular test
+  await launchClient({ name: 'peer', target: 'typo' });
+  // @ts-expect-error the phone target does not accept web options in setup
+  await launchClient({ name: 'peer', target: 'phone', options: { dedicatedProcess: true } });
+  await session.save('buyer');
+});
 multiTarget('infers launches by configured name', async ({ launch: launchClient }) => {
   const phone = await launchClient({ name: 'buyer', target: 'phone', options: { device: 'iPhone' } });
   await phone.app.install();

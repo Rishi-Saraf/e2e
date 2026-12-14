@@ -902,12 +902,15 @@ it('passes reservations into a launch with overrides in an in-process run', asyn
   const site = createFakeEngine({
     onStart: ({ reservedResources }) => { starts.push(reservedResources ?? []); },
   });
-  const fake = createFakeEngine();
+  const phoneStarts: (readonly string[])[] = [];
+  const fake = createFakeEngine({
+    onStart: ({ reservedResources }) => { phoneStarts.push(reservedResources ?? []); },
+  });
   const destination = defineEngine({
     ...fake.engine,
     async prepare({ reservedResources }) {
       if (reservedResources !== undefined) seen.push(reservedResources);
-      return { reservedResources: ['slot-1'] };
+      return { reservedResources: [reservedResources === undefined ? 'slot-1' : 'slot-2'] };
     },
   });
   const phone = defineEngine({ ...destination, forLaunch: () => ({ engine: destination, replayKey: 'chosen' }) });
@@ -925,6 +928,8 @@ test('mobile', { targets: ['phone'] }, async ({ app }) => { await app.open(); })
     expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
     expect(seen).toEqual([['slot-1']]);
     expect(starts).toEqual([['slot-1']]);
+    expect(phoneStarts).toHaveLength(2);
+    expect(phoneStarts).toContainEqual(['slot-1', 'slot-2']);
   } finally {
     project.cleanup();
   }
