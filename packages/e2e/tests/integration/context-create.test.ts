@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { RunOutcome } from '../../src/run/runner.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL, type FakeEngineBehavior, type FakeEngineHandle } from '../helpers/fake-engine.ts';
+import { TestError } from '@e2e-dev/core/lib/engine/index';
 import { defineEngine } from '../helpers/engine-runtime.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
@@ -722,6 +723,100 @@ describe('toHaveScreenshot on a made context', { timeout: 60_000 }, () => {
       project.cleanup();
     }
   });
+});
+
+it('uses a named client error after the last step for retries and video retention', async () => {
+  let reported = false;
+  const fake = createFakeEngine({
+    video: true,
+    onFlush(index, open) {
+      if (index !== 1 || reported) return;
+      reported = true;
+      open.onEvent?.({ type: 'error', error: new TestError('ASSERTION_FAILED', 'late route failure') });
+    },
+  });
+  const { outcome, project } = await runProject({
+    'tests/late.e2e.ts': `import { test } from 'e2e';
+test('late callback', async ({ launch }) => {
+  const bob = await launch({ name: 'bob' });
+  await bob.screen.navigate('/');
+});`,
+  }, { config: engineConfig(fake.engine, { retries: 1, video: 'retain-on-failure' }) });
+  try {
+    const { attempts } = resultByTitle(outcome, 'late callback');
+    expect(attempts.map((attempt) => attempt.status)).toEqual(['failed', 'passed']);
+    expect(attempts[0]).toMatchObject({ cleanup: 'complete', error: { phase: 'body', message: 'late route failure' } });
+    expect(attempts[0]!.artifacts).toContainEqual(expect.objectContaining({ kind: 'video', actor: 'bob' }));
+    expect(attempts[1]!.artifacts.some((artifact) => artifact.kind === 'video')).toBe(false);
+  } finally {
+    project.cleanup();
+  }
+});
+
+it('redacts secrets in client names before emitting notices', async () => {
+  const notices: string[] = [];
+  const fake = createFakeEngine({
+    onOpen(open, index) {
+      if (index === 1) open.onEvent?.({ type: 'notice', message: 'leased a browser' });
+    },
+  });
+  const { outcome, project } = await runProject({
+    'tests/name.e2e.ts': `import { test } from 'e2e';
+test('named client', async ({ launch }) => { await launch({ name: 'client-code1234' }); });`,
+  }, {
+    config: engineConfig(fake.engine, { secrets: { CODE: 'code1234' } }),
+    runOptions: { onEvent(event) { if (event.type === 'notice') notices.push(event.message); } },
+  });
+  try {
+    expect(outcome.exitCode).toBe(0);
+    expect(notices.join('\n')).not.toContain('code1234');
+    expect(notices).toContainEqual(expect.stringContaining('context "client-<secret:CODE>": leased a browser'));
+  } finally {
+    project.cleanup();
+  }
+});
+
+it('labels handle notices on shared and independent workers and keeps cross-target artifacts', async () => {
+  const notices: string[] = [];
+  const site = createFakeEngine({
+    onOpen(open, index) { open.onEvent?.({ type: 'notice', message: 'site-' + index }); },
+  });
+  const phone = createFakeEngine({
+    platform: 'ios', device: true, artifacts: true, video: true,
+    onOpen(open) {
+      open.onEvent?.({ type: 'notice', message: 'phone opened' });
+      open.onEvent?.({ type: 'download', data: new Blob(['phone report']), suggestedFilename: 'report.txt' });
+    },
+  });
+  const { outcome, project } = await runProject({
+    'tests/clients.e2e.ts': `import { test } from 'e2e';
+test('named clients', async ({ launch }) => {
+  await launch({ name: 'bob' });
+  const buyer = await launch({ name: 'buyer', target: 'phone' });
+  await buyer.app.open();
+  await buyer.screen.screenshot('receipt');
+});`,
+  }, {
+    config: { video: 'on', targets: [
+      { name: 'site', engine: site.engine, app: FAKE_APP },
+      { name: 'phone', engine: phone.engine, app: { bundleId: 'com.example.shop' } },
+    ] },
+    runOptions: { targetIds: ['site'], onEvent(event) { if (event.type === 'notice') notices.push(event.message); } },
+  });
+  try {
+    const attempt = resultByTitle(outcome, 'named clients').attempts[0]!;
+    expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
+    const files = attempt.artifacts.filter((item) => item.actor === 'buyer').map((item) => item.path!);
+    expect(files.map((file) => file.split('/').slice(-2).join('/')).toSorted()).toEqual([
+      'downloads/buyer-001.txt', 'screenshots/buyer-001-receipt.png', 'video/buyer.webm',
+    ]);
+    for (const file of files) expect(existsSync(path.join(project.dir, '.e2e', 'results', file))).toBe(true);
+    expect(notices).toContainEqual(expect.stringMatching(/context "bob": site-1$/));
+    expect(notices).toContainEqual(expect.stringMatching(/context "buyer": phone opened$/));
+    assertValidReport(outcome.report);
+  } finally {
+    project.cleanup();
+  }
 });
 
 it('records and replays under the launched target even when a conditional peer disappears', async () => {

@@ -496,20 +496,20 @@ export class WorkerLeases {
       this.attached = true;
       return this.cdpTarget(previous.lease, signal);
     }
-    const lease = await this.acquire(signal);
+    const lease = await acquireLease(this.provider, this.request(signal));
     if (signal.aborted || this.disposed) {
-      await this.provider.release(lease, this.releaseContext(signal)).catch(discard);
+      await this.provider.release(lease, this.providerContext(signal)).catch(discard);
       throw new EngineError('CANCELLED', `browser lease from "${this.provider.name}" arrived after the worker gave up; released`, { retryable: false });
     }
     this.current = { lease, owned: true };
     this.attached = true;
-    if (previous?.owned === true) await this.provider.release(previous.lease, this.releaseContext(signal)).catch(discard);
+    if (previous?.owned === true) await this.provider.release(previous.lease, this.providerContext(signal)).catch(discard);
     return this.cdpTarget(lease, signal);
   }
 
   /** Resolves connection credentials inside the worker, separately from the lease handoff. */
-  async cdpTarget(lease: BrowserLease, signal: AbortSignal, endpoint = lease.cdpEndpoint): Promise<CdpTarget> {
-    const headers = await this.provider.cdpHeaders?.(lease, this.request(signal));
+  async cdpTarget(lease: BrowserLease, signal: AbortSignal, endpoint = lease.cdpEndpoint, log = this.log): Promise<CdpTarget> {
+    const headers = await this.provider.cdpHeaders?.(lease, this.request(signal, undefined, log));
     return { endpoint, ...(headers === undefined ? {} : { headers }) };
   }
 
@@ -519,21 +519,21 @@ export class WorkerLeases {
    * once the handle gave up (a provider that ignored the abort) or the worker
    * was disposed is given straight back and never committed.
    */
-  async leaseFor(attemptId: string, signal: AbortSignal): Promise<BrowserLease> {
+  async leaseFor(attemptId: string, signal: AbortSignal, log = this.log): Promise<BrowserLease> {
     // A handle that gave up before asking must not start a billed browser only to release it.
     if (signal.aborted) throw new EngineError('CANCELLED', `browser lease from "${this.provider.name}" cancelled`, { retryable: false });
-    const lease = await this.acquire(signal, attemptId);
+    const lease = await acquireLease(this.provider, this.request(signal, attemptId, log));
     if (signal.aborted || this.disposed) {
-      await this.provider.release(lease, this.releaseContext(signal)).catch(discard);
+      await this.provider.release(lease, this.providerContext(signal, log)).catch(discard);
       throw new EngineError('CANCELLED', `browser lease from "${this.provider.name}" arrived after the attempt ended; released`, { retryable: false });
     }
     return lease;
   }
 
   /** Releases one lease the worker acquired, bounded by the cleanup budget; a failure is a cleanup error named after the provider. */
-  async releaseLease(lease: BrowserLease, signal: AbortSignal): Promise<void> {
+  async releaseLease(lease: BrowserLease, signal: AbortSignal, log = this.log): Promise<void> {
     try {
-      await raceAbort(this.provider.release(lease, this.releaseContext(signal)), signal, `releasing browser ${lease.id}`);
+      await raceAbort(this.provider.release(lease, this.providerContext(signal, log)), signal, `releasing browser ${lease.id}`);
     } catch (cause) {
       if (cause instanceof EngineError) throw cause;
       throw new EngineError('ENGINE_FAILURE', `browser provider "${this.provider.name}" could not release browser ${lease.id}: ${message(cause)}`, { retryable: false, cause });
@@ -615,17 +615,13 @@ export class WorkerLeases {
     };
   }
 
-  private request(signal: AbortSignal, attemptId?: string): BrowserRequest {
-    const { runId, targetName, slot, slots } = this.run;
-    return { runId, targetName, slot, slots, ...(attemptId === undefined ? {} : { attemptId }), env: this.env, signal, log: (line) => this.log(`${this.provider.name}: ${line}`) };
+  private request(signal: AbortSignal, attemptId?: string, log = this.log): BrowserRequest {
+    const { slot, slots } = this.run;
+    return { ...this.providerContext(signal, log), slot, slots, ...(attemptId === undefined ? {} : { attemptId }) };
   }
 
-  private acquire(signal: AbortSignal, attemptId?: string): Promise<BrowserLease> {
-    return acquireLease(this.provider, this.request(signal, attemptId));
-  }
-
-  private releaseContext(signal: AbortSignal): BrowserReleaseContext {
+  private providerContext(signal: AbortSignal, log = this.log): BrowserReleaseContext {
     const { runId, targetName } = this.run;
-    return { runId, targetName, env: this.env, signal, log: (line) => this.log(`${this.provider.name}: ${line}`) };
+    return { runId, targetName, env: this.env, signal, log: (line) => log(`${this.provider.name}: ${line}`) };
   }
 }

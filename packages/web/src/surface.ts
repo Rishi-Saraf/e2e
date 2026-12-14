@@ -195,6 +195,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   readonly emit: (event: EngineEvent) => void;
 
   private readonly dedicated: BrowserConnection | undefined;
+  private readonly leaseLog: ((line: string) => void) | undefined;
 
   /** `dir` is the handle's own directory for its video segments and downloads, removed when it closes. */
   private constructor(readonly worker: WebWorker, options: EngineOpenOptions, readonly dir: string) {
@@ -207,6 +208,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     this.dialogs = new DialogRouter(this.handlers);
     this.documentSetup = worker.configuredInitScripts().map((script) => ({ script }));
     const onEvent = options.onEvent;
+    this.leaseLog = onEvent === undefined ? undefined : (line) => this.emit({ type: 'notice', message: line });
     this.emit = (event) => {
       try {
         onEvent?.(event);
@@ -238,7 +240,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     const { worker } = this;
     const { settings, app } = worker;
     const credentials = options.basicAuth === undefined ? undefined : httpCredentials(options.basicAuth, worker.credentialScope, this.browserName);
-    const persistent = await worker.persistentBinding(this.attemptId, options.signal);
+    const persistent = await worker.persistentBinding(this.attemptId, options.signal, this.leaseLog);
     this.lease = persistent?.lease;
     // `validate` admitted only grants.
     const permissions = app.declared['permissions'];
@@ -310,7 +312,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     } finally {
       try {
         if (this.dedicated !== undefined) await raceAbort(this.dedicated.dispose(), options.signal, 'closing the dedicated browser');
-        if (lease !== undefined) await this.worker.leases?.releaseLease(lease, options.signal);
+        if (lease !== undefined) await this.worker.leases?.releaseLease(lease, options.signal, this.leaseLog);
       } finally {
         this.worker.forget(this);
         await rm(this.dir, { recursive: true, force: true }).catch(() => undefined);

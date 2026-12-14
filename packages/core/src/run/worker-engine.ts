@@ -87,6 +87,7 @@ export interface SessionPlan {
   readonly session: string | RestoredState | undefined;
   readonly recordings: AttemptRecordings;
   readonly holdSecrets?: SessionClose['holdSecrets'];
+  readonly onNotice?: ((message: string) => void) | undefined;
 }
 
 /** A captured state handed back to a launch, and the secret values the capturing session had learned. */
@@ -289,6 +290,7 @@ export class WorkerEngine {
     const engine = this.target.engine;
     const sessionName = plan.session;
     const { video } = plan.recordings;
+    const notice = plan.onNotice ?? ((message: string) => this.notice(message));
     const { session, open } = createHandleSession({
       engine,
       targetName: this.target.name,
@@ -296,7 +298,7 @@ export class WorkerEngine {
       traced: plan.recordings.trace !== undefined,
       ...(this.debug.enabled ? { onTiming: this.debug.record.bind(this.debug) } : {}),
       onEvent: (event) => {
-        if (event.type === 'notice') this.notice(event.message);
+        if (event.type === 'notice') notice(event.message);
         else this.options.onEvent?.(event);
       },
       redact: (text) => sessionLedger(session, this.config.allSecrets).redact(text),

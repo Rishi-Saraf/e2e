@@ -7,6 +7,7 @@ import { checkContextName, checkStorage } from '@e2e-dev/core/lib/run/context-op
 import { restoredStorage } from '@e2e-dev/core/lib/run/storage-blob';
 import { openClientSession, type ClientSession } from '@e2e-dev/core/lib/run/client-session';
 import type { CacheTargetIdentity } from '@e2e-dev/core/lib/cache/identity';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { targetIdentity } from '@e2e-dev/core/lib/run/sessions';
 import { isEngineHandle } from '@e2e-dev/core/lib/engine/manifest';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
@@ -124,6 +125,7 @@ async function openNamedClient(environment: TestEnvironment, executor: WorkerEng
   const config: ResolvedConfig = { ...environment.config, output: output.dir, artifactStore: undefined };
   const { signal } = guest;
   const shared = made.target === environment.target;
+  const onNotice = (message: string): void => executor.notice(processSecrets.redact(`context "${name}": ${message}`));
   let worker: WorkerScope | undefined;
   let client: ClientSession | undefined;
   let closing: Promise<void> | undefined;
@@ -150,11 +152,11 @@ async function openNamedClient(environment: TestEnvironment, executor: WorkerEng
       reservedResources: executor.reservedResources(target.engine.name),
       config, target, env: {}, headed: executor.headed, signal, services: environment.services,
       ...(environment.debug === undefined ? {} : { debug: environment.debug }),
-      notice: (_target, message) => executor.notice(`context "${name}": ${message}`),
+      notice: (_target, message) => onNotice(message),
     });
     const engine = worker?.engine ?? executor;
     const opened = await openClientSession(engine, {
-      config, signal, state,
+      config, signal, state, onNotice,
       identity: () => ({ testId: environment.attempt.testId, segments: ['context', name] }),
       holdSecrets: guest.holdSecrets,
       onLaunchCleanupFailure: guest.onLaunchCleanupFailure,

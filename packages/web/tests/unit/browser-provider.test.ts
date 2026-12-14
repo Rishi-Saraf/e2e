@@ -581,12 +581,12 @@ describe('attempt scope', () => {
     const cloud = provider({ scope: 'attempt' });
     const lines: string[] = [];
     const worker = await started(await prepared(cloud.impl, 2), 1, (line) => lines.push(line));
-    const first = await opened(worker);
+    const { handle: first, events } = await openHandle(worker);
     expect(cloud.acquired.map((request) => [request.slot, request.slots, request.env['BROWSER_TOKEN']])).toEqual([[1, 2, 't']]);
     const firstId = cloud.acquired[0]!.attemptId;
     expect(firstId).toEqual(expect.any(String));
-    // Its progress reaches the reporter through the worker, as a lease from prepare does through the runner.
-    expect(lines).toEqual(['toy-cloud: starting']);
+    expect(events).toContainEqual({ type: 'notice', message: 'toy-cloud: starting' });
+    expect(lines).toEqual([]);
     expect(vi.mocked(connectCdp).mock.calls.map(([target]) => target.endpoint)).toEqual(['wss://0.example']);
     await first.dispose(cleanup());
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);

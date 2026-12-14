@@ -50,6 +50,7 @@ interface SessionInputs {
   /** The video this session records; absent records none. Kept always: a session's close records it as passed. */
   readonly video?: (VideoRecording & { readonly keep: 'always' }) | undefined;
   readonly clientName?: string;
+  readonly onNotice?: (message: string) => void;
   identity(attemptId: string): AttemptIdentity;
   /** A test launch stages its artifacts separately, even on the test's own worker. */
   readonly config?: ResolvedConfig;
@@ -132,7 +133,7 @@ export async function openClientSession(
   };
   const { video, holdSecrets } = options;
   session = await executor.launchSession(
-    { attemptId, session: options.state, recordings: { trace: undefined, video }, holdSecrets }, artifacts.dir, attemptSignal,
+    { attemptId, session: options.state, recordings: { trace: undefined, video }, holdSecrets, onNotice: options.onNotice }, artifacts.dir, attemptSignal,
     (cause) => {
       recordFailure(cause, 'cleanup');
       options.onLaunchCleanupFailure?.(attemptErrors);

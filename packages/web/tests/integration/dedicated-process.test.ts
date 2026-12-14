@@ -11,6 +11,10 @@ it.each([false, true])('isolates cookies and honors dedicatedProcess=%s', async 
     const second = surfaceOf(bob.handle)!.context();
     expect(first).not.toBe(second);
     expect(first.browser() === second.browser()).toBe(!dedicatedProcess);
+    const url = 'https://example.com';
+    await first.addCookies([{ name: 'user', value: 'alice', url }]);
+    expect(await first.cookies(url)).toMatchObject([{ name: 'user', value: 'alice' }]);
+    expect(await second.cookies(url)).toEqual([]);
     await alice.close();
     expect(first.browser()!.isConnected()).toBe(!dedicatedProcess);
     expect(second.browser()!.isConnected()).toBe(true);

@@ -338,17 +338,17 @@ export class WebWorker implements EngineWorker<WebExtension> {
    * provider's contract, so no earlier handle's context is checked against
    * it. Undefined for isolated contexts on the shared browser.
    */
-  async persistentBinding(attemptId: string, signal: AbortSignal): Promise<PersistentBinding | undefined> {
+  async persistentBinding(attemptId: string, signal: AbortSignal, log: ((line: string) => void) | undefined): Promise<PersistentBinding | undefined> {
     const { connect } = this.settings;
     if (connect?.reconnectEndpoint !== undefined) {
       return { provision: connect.cdpEndpoint, reconnect: connect.reconnectEndpoint, usedContexts: this.usedContexts };
     }
     const leases = this.leases;
     if (leases?.scope !== 'attempt') return undefined;
-    const lease = await leases.leaseFor(attemptId, signal);
+    const lease = await leases.leaseFor(attemptId, signal, log);
     return {
-      provision: (provisionSignal) => leases.cdpTarget(lease, provisionSignal),
-      reconnect: (reconnectSignal) => leases.cdpTarget(lease, reconnectSignal, lease.reconnectEndpoint ?? lease.cdpEndpoint),
+      provision: (provisionSignal) => leases.cdpTarget(lease, provisionSignal, lease.cdpEndpoint, log),
+      reconnect: (reconnectSignal) => leases.cdpTarget(lease, reconnectSignal, lease.reconnectEndpoint ?? lease.cdpEndpoint, log),
       lease,
     };
   }
