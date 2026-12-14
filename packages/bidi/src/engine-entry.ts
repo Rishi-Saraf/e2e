@@ -10,7 +10,7 @@ export { surfaceOf } from './live-surface.ts';
 export type { BidiLiveSurface } from './live-surface.ts';
 /** The engine factory again, as the default export: what `e2e mcp` calls when `open_session` names this package as its `engine`. */
 export { bidi as default } from './engine.ts';
-export type { BidiOptions, ViewportSize } from './options.ts';
+export type { BidiOptions, BidiScreencastOptions, ViewportSize } from './options.ts';
 export type { BidiInitScript } from './init-scripts.ts';
 export type { BidiMedia } from './media.ts';
 export type { BrowserName } from './install/index.ts';

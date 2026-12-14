@@ -49,6 +49,8 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     artifacts: {
       // Both browsers paint the whole page past the viewport, and the masks with it.
       screenshot: (options, call) => surface.screenshot(options, call),
+      startVideo: (call) => surface.startVideo(call),
+      stopVideo: () => surface.stopVideo(),
     },
     extend(step) {
       const { members, metadata } = contextMembers(surface, step, resolveUrl);

@@ -38,6 +38,7 @@ import {
   type NodeRef,
   type PointerAction,
   type SemanticNode,
+  type VideoSegment,
   type ViewportIntersection,
   type ViewportPoint,
   type ViewportSize,
@@ -53,6 +54,7 @@ import { DialogRouter, type DialogHandler, type OpenedDialog } from './dialogs.t
 import { DownloadTracker, type DownloadedFile } from './downloads.ts';
 import type { LocalValue } from './evaluation.ts';
 import { closedTab, invalidState, isGone, notActionable, stale, superseded, unreachable } from './errors.ts';
+import { ensureFfmpeg } from './ffmpeg.ts';
 import { traverseHistory } from './history.ts';
 import { preloadDeclaration } from './init-scripts.ts';
 import { toBidiMediaFeatures, type BidiMedia } from './media.ts';
@@ -64,6 +66,7 @@ import { locateInTab, observeTab, type ReadContext } from './read.ts';
 import { captureState, readState, restoreState } from './state.ts';
 import { ROOT_ID, Tab, type NodeHome } from './tab.ts';
 import { NO_TAB_OPEN, TabSet } from './tab-set.ts';
+import { BidiVideoRecorder } from './video.ts';
 import type { BidiWorker } from './worker.ts';
 
 /** How long the read that hands the trace an action's screen may take. */
@@ -102,6 +105,8 @@ export class BidiSurface implements EngineDisposable {
   private readonly clockState = new ContextClock();
   readonly network: NetworkController;
   private readonly downloads = new DownloadTracker();
+  private video: BidiVideoRecorder | undefined;
+  private videoCount = 0;
   private tempDir: string | undefined;
   private readonly allowedOrigins: ReadonlySet<string>;
   private readonly basicAuth: { readonly username: string; readonly password: string } | undefined;
@@ -230,6 +235,9 @@ export class BidiSurface implements EngineDisposable {
     this.ownContexts.clear();
     this.dialogs.close();
     this.downloads.dispose();
+    const video = this.video;
+    this.video = undefined;
+    await video?.abandon().catch(() => undefined);
     this.authAttempted.clear();
     await this.network.dispose().catch(() => undefined);
     if (this.holdingHeadersIntercept) {
@@ -312,6 +320,7 @@ export class BidiSurface implements EngineDisposable {
       return;
     }
     this.tabs.drop(tab);
+    this.video?.follow(this.tabs.shown);
   }
 
   onBeforeRequestSent(event: BidiEventParams<'network.beforeRequestSent'>): void {
@@ -555,6 +564,7 @@ export class BidiSurface implements EngineDisposable {
         if (!closedTab(cause)) throw cause;
       });
     this.tabs.drop(tab);
+    this.video?.follow(this.tabs.shown);
   }
 
   /** Removes the handle's user context with its tabs and opens a fresh one in its place. */
@@ -564,6 +574,7 @@ export class BidiSurface implements EngineDisposable {
     const generation = (this.generation += 1);
     const old = this.userContext ?? this.pendingUserContext;
     this.tabs.dropAll();
+    this.video?.follow(undefined);
     this.ownContexts.clear();
     this.userContext = undefined;
     this.pendingUserContext = undefined;
@@ -850,6 +861,7 @@ export class BidiSurface implements EngineDisposable {
     if (generation !== this.generation) throw superseded();
     if (call.screenId === FIRST_SCREEN) this.tabs.startOver(tab);
     else this.tabs.show(tab);
+    this.video?.follow(this.tabs.shown);
     return tab;
   }
 
@@ -935,6 +947,7 @@ export class BidiSurface implements EngineDisposable {
         if (fronted !== true) budget.check();
         if (tab.closed) throw new TestError('ACTION_FAILED', `${name} closed while it was being shown`);
         this.tabs.show(tab);
+        this.video?.follow(this.tabs.shown);
       }),
     );
   }
@@ -947,6 +960,7 @@ export class BidiSurface implements EngineDisposable {
       // As in `restart`: a teardown after the tab's last check leaves nothing to show.
       if (generation !== this.generation) throw superseded();
       this.tabs.show(tab);
+      this.video?.follow(this.tabs.shown);
       return tab;
     });
   }
@@ -1180,5 +1194,33 @@ export class BidiSurface implements EngineDisposable {
     const region = options.fullPage === true || options.clip !== undefined ? options : undefined;
     const png = await withBudget(call, 'screenshot', () => screenshotPng(tab, region));
     return new Blob([png], { type: 'image/png' });
+  }
+
+  /** `artifacts.startVideo`: starts recording the shown tab into a WebM file. */
+  async startVideo(call: EngineCall): Promise<void> {
+    if (this.closed) throw invalidState('the browser context has closed');
+    if (this.video !== undefined) throw invalidState('a video recording is already in progress on this context');
+    const ffmpeg = await withBudget(call, 'video start', (budget) => ensureFfmpeg(process.env, budget.call.signal));
+    if (this.closed) throw invalidState('the browser context has closed');
+    this.videoCount += 1;
+    const relative = path.join('video', `video-${String(this.videoCount)}.webm`);
+    const recorder = new BidiVideoRecorder(
+      ffmpeg,
+      this.worker.options.browser,
+      this.ensureTempDir(),
+      relative,
+      this.worker.options.screencast,
+      () => this.viewport ?? { width: 1280, height: 720 },
+    );
+    this.video = recorder;
+    recorder.follow(this.tabs.shown);
+  }
+
+  /** `artifacts.stopVideo`: stops the active recording and returns its WebM segment(s). */
+  async stopVideo(): Promise<readonly VideoSegment[]> {
+    const recorder = this.video;
+    this.video = undefined;
+    if (recorder === undefined) return [];
+    return await recorder.stop();
   }
 }

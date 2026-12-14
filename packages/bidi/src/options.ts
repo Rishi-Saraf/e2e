@@ -17,6 +17,14 @@ export interface ViewportSize {
   readonly height: number;
 }
 
+/** Frame size and JPEG quality for video recordings. */
+export interface BidiScreencastOptions {
+  /** Frame size in whole pixels; defaults to the tab's viewport size. */
+  readonly size?: ViewportSize | undefined;
+  /** JPEG quality of each captured frame, integer 0 through 100. */
+  readonly quality?: number | undefined;
+}
+
 /** Control characters forbidden in HTTP header field values (RFC 9110) and User-Agent strings. */
 // oxlint-disable-next-line no-control-regex -- RFC 9110 field-value control characters
 const FIELD_VALUE_CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/;
@@ -50,6 +58,8 @@ export interface BidiOptions {
    * Requires a viewport size (`viewport: null` refuses it).
    */
   readonly deviceScaleFactor?: number | undefined;
+  /** Frame size and JPEG quality for video recordings (`config.video` / `screen.startRecording`). */
+  readonly screencast?: BidiScreencastOptions | undefined;
   /** The attribute `getByTestId` reads. Default `data-testid`. */
   readonly testIdAttribute?: string | undefined;
   /** HTTP headers added to every request bound for `app.url`'s origin or one listed in `credentialOrigins`. */
@@ -91,6 +101,7 @@ const OPTION_KEYS = Object.keys({
   chromiumSandbox: true,
   viewport: true,
   deviceScaleFactor: true,
+  screencast: true,
   testIdAttribute: true,
   headers: true,
   credentialOrigins: true,
@@ -112,6 +123,7 @@ export interface ResolvedBidiOptions {
   readonly chromiumSandbox: boolean;
   readonly viewport: ViewportSize | null;
   readonly deviceScaleFactor?: number;
+  readonly screencast?: BidiScreencastOptions;
   readonly testIdAttribute: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly credentialOrigins?: readonly string[];
@@ -200,6 +212,24 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
       throw new ConfigurationError('INVALID_CONFIG', 'bidi({ deviceScaleFactor }) needs a viewport size; viewport: null leaves the window at its own scale');
     }
   }
+  let screencast: BidiScreencastOptions | undefined;
+  if (options.screencast !== undefined) {
+    if (typeof options.screencast !== 'object' || options.screencast === null || Array.isArray(options.screencast)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ screencast }) must be a plain object: { size?, quality? }');
+    }
+    rejectUnknownKeys('bidi({ screencast })', options.screencast, ['size', 'quality']);
+    const { size, quality } = options.screencast;
+    if (size !== undefined && !isSize(size)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ screencast: { size } }) must be { width, height } in whole pixels, each at least 1');
+    }
+    if (quality !== undefined && (!Number.isInteger(quality) || quality < 0 || quality > 100)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ screencast: { quality } }) must be an integer from 0 through 100');
+    }
+    screencast = {
+      ...(size === undefined ? {} : { size: { width: size.width, height: size.height } }),
+      ...(quality === undefined ? {} : { quality }),
+    };
+  }
   const testIdAttribute = options.testIdAttribute === undefined ? 'data-testid' : options.testIdAttribute;
   if (typeof testIdAttribute !== 'string' || !/^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(testIdAttribute)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ testIdAttribute }) takes an attribute name, such as "data-testid"');
   let headers: Readonly<Record<string, string>> | undefined;
@@ -263,6 +293,7 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
     chromiumSandbox,
     viewport: viewport === null ? null : { width: viewport.width, height: viewport.height },
     ...(options.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: options.deviceScaleFactor }),
+    ...(screencast === undefined ? {} : { screencast }),
     testIdAttribute,
     ...(headers === undefined ? {} : { headers }),
     ...(credentialOriginsList === undefined ? {} : { credentialOrigins: credentialOriginsList }),
