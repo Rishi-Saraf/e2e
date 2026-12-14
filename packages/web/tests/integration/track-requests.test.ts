@@ -539,9 +539,9 @@ describe('context.trackRequests and route times', () => {
     await browser.goto('/other');
     await e2eExpect(docs).toHaveCount(1);
 
-    // Survives restart() (same context, new page) and reset() (replacement BrowserContext).
+    // Survives openApp({ restart: true }) (same context, new page) and reset() (replacement BrowserContext).
     const orders = await browser.trackRequests('**/api/orders*');
-    await surface.restart(call());
+    await surface.openApp({ restart: true }, call());
     await browser.goto('/');
     await browser.evaluate(() => fetch('/api/orders?seq=after-restart').then((r) => r.text()));
     await e2eExpect(orders).toHaveCount(1);

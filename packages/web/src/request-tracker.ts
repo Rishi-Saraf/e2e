@@ -13,11 +13,14 @@ import {
   raceAbort,
   rejectUnknownOptions,
   TestError,
+  timeoutOption,
+  waitDeadline,
   withTimeout,
   type EngineStepFactory,
   type Expectable,
   type WebResponse,
 } from '@e2e-dev/core/engine';
+import { urlPattern } from '@e2e-dev/dom';
 import type { RouteMatcher, WebRequest } from './browser.ts';
 import {
   declaredContentLength,
@@ -29,10 +32,9 @@ import {
   timingOf,
   webRequest,
 } from './network.ts';
-import { callTimedOut, timeoutOption, waitDeadline } from './page-members.ts';
+import { callTimedOut } from './operation-budget.ts';
 import { patternLabel, routeMethodMatches, toWaitPattern } from './route-pattern.ts';
 import { BackgroundHandlers, isClassified, message as causeMessage } from './support.ts';
-import { urlPattern } from './url-glob.ts';
 
 /** Max requests one tracker retains so a runaway polling page cannot exhaust memory. */
 const MAX_TRACKED_REQUESTS = 2_000;

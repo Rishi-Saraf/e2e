@@ -2,8 +2,8 @@ import { test, type RequestTracker } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('trackRequests', { platforms: ['web'], tags: ['network'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/network');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/network');
   });
 
   test('tracks requests after the action, retains bodies across navigation, and works with expect(tracker)', async ({
@@ -22,7 +22,7 @@ test.describe('trackRequests', { platforms: ['web'], tags: ['network'] }, () => 
     expect(entry.response!).toBeOK();
 
     // Eager body capture keeps response.json() readable after navigating away.
-    await context.goto('/');
+    await screen.navigate('/');
     expect(await entry.response!.json<{ name: string }[]>()).toEqual([
       { name: 'Ada' },
       { name: 'Grace' },
