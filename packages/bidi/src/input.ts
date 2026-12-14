@@ -341,11 +341,14 @@ export class Mouse {
       await this.pointer(steps);
     } catch (cause) {
       // Release the held button and restore the pointer to the last tracked coordinates so subsequent wheel or move calls do not drift.
-      await this.pointer([
+      const restored = await this.pointer([
         { type: 'pointerUp', button: code },
         { type: 'pointerMove', x: this.x, y: this.y, origin: 'viewport' },
-      ]).catch(() => undefined);
-      if (this.x === 0 && this.y === 0) this.onPointerMove?.(true);
+      ]).then(
+        () => true,
+        () => false,
+      );
+      if (restored && this.x === 0 && this.y === 0) this.onPointerMove?.(true);
       throw cause;
     }
     this.x = last.x;
