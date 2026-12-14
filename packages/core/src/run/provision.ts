@@ -233,7 +233,7 @@ interface ParsedPrepareResult {
  */
 function parsePrepareResult(result: unknown): ParsedPrepareResult {
   if (result === undefined) return {};
-  const shape = 'prepare() must return { workers?, dispose? }, workers an array';
+  const shape = 'prepare() must return { workers?, reservedResources?, dispose? }, workers an array';
   if (typeof result !== 'object' || result === null) return { problem: shape };
   const { workers, reservedResources, dispose: hook } = result as { readonly workers?: unknown; readonly reservedResources?: unknown; readonly dispose?: unknown };
   const kept = typeof hook === 'function' ? { dispose: (options: EngineDisposeOptions) => (hook as PreparedTarget['dispose']).call(result, options) } : {};
