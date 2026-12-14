@@ -117,7 +117,7 @@ describe('installNetworkTrace', () => {
 
     const req = fakeRequest({ url: 'https://app.test/api/closing-tab', responseStart: 8, responseEnd: 15 });
     const res = fakeResponse(req, {
-      status: 200,
+      status: 500,
       headers: { 'content-type': 'application/json', 'content-length': '20' },
       body: () => Promise.reject(new Error('Target page, context or browser has been closed')),
     });
@@ -130,7 +130,7 @@ describe('installNetworkTrace', () => {
       type: 'network',
       method: 'GET',
       url: 'https://app.test/api/closing-tab',
-      status: 200,
+      status: 500,
       contentType: 'application/json',
       responseBytes: 20,
       durationMs: 15,
@@ -149,11 +149,11 @@ describe('installNetworkTrace', () => {
     let bodyReadCalls = 0;
     const req1 = fakeRequest({ url: 'https://app.test/api/in-flight', responseEnd: 10 });
     const res1 = fakeResponse(req1, {
-      status: 200,
-      headers: { 'content-type': 'application/json', 'content-length': '11' },
+      status: 500,
+      headers: { 'content-type': 'application/json', 'content-length': '15' },
       body: () => new Promise<Buffer>((resolve) => {
         bodyReadCalls += 1;
-        setTimeout(() => resolve(Buffer.from('{"ok":true}')), 60);
+        setTimeout(() => resolve(Buffer.from('{"err":"busy"}')), 60);
       }),
     });
     emitter.emit('response', res1);
@@ -162,7 +162,7 @@ describe('installNetworkTrace', () => {
     const flushing = handle.flush(new AbortController().signal);
     const req2 = fakeRequest({ url: 'https://app.test/api/during-flush', responseEnd: 5 });
     const res2 = fakeResponse(req2, {
-      status: 200,
+      status: 500,
       headers: { 'content-type': 'application/json', 'content-length': '12' },
       body: () => {
         bodyReadCalls += 1;
@@ -176,7 +176,7 @@ describe('installNetworkTrace', () => {
     await flushing;
     expect(Date.now() - started).toBeLessThan(500);
     expect(bodyReadCalls).toBe(1);
-    expect(events[0]).toMatchObject({ url: 'https://app.test/api/in-flight', status: 200, responseBody: '{"ok":true}' });
+    expect(events[0]).toMatchObject({ url: 'https://app.test/api/in-flight', status: 500, responseBody: '{"err":"busy"}' });
   });
 
   it('allows a non-cancellation transport failure after an early SSE or attachment header row, while ignoring cancellation', async () => {
@@ -244,12 +244,12 @@ describe('installNetworkTrace', () => {
       if (event.type === 'network') events.push(event);
     }, { traced: true });
 
-    // Start an in-flight body read so subsequent events queue behind it (`inFlight.size > 0`).
+    // Start an in-flight 500 body read so subsequent events queue behind it (`inFlight.size > 0`).
     let resolveBody!: (buf: Buffer) => void;
     const slowReq = fakeRequest({ url: 'https://app.test/api/slow', responseEnd: 10 });
     const slowRes = fakeResponse(slowReq, {
-      status: 200,
-      headers: { 'content-type': 'application/json', 'content-length': '11' },
+      status: 500,
+      headers: { 'content-type': 'application/json', 'content-length': '15' },
       body: () => new Promise<Buffer>((resolve) => {
         resolveBody = resolve;
       }),
@@ -275,11 +275,11 @@ describe('installNetworkTrace', () => {
     sseReq.setResponseEnd(40);
     emitter.emit('requestfailed', sseReq);
 
-    resolveBody(Buffer.from('{"ok":true}'));
+    resolveBody(Buffer.from('{"err":"slow"}'));
     await handle.flush(new AbortController().signal);
 
     expect(events).toEqual([
-      expect.objectContaining({ url: 'https://app.test/api/slow', status: 200, responseBody: '{"ok":true}' }),
+      expect.objectContaining({ url: 'https://app.test/api/slow', status: 500, responseBody: '{"err":"slow"}' }),
       expect.objectContaining({ url: 'https://app.test/api/failing-export.csv', status: 503 }),
       expect.objectContaining({ url: 'https://app.test/api/live', status: 200 }),
       expect.objectContaining({ url: 'https://app.test/api/live', error: 'net::ERR_INCOMPLETE_CHUNKED_ENCODING', durationMs: 40 }),
@@ -318,18 +318,35 @@ describe('installNetworkTrace', () => {
     });
   });
 
-  it('skips compressed response bodies and caps concurrent body reads at 8', async () => {
+  it('never reads 2xx bodies, skips compressed 5xx bodies, and holds concurrency slots until timed-out IPC reads settle', async () => {
     const emitter = new EventEmitter();
     const events: Extract<EngineEvent, { type: 'network' }>[] = [];
     const handle = installNetworkTrace(emitter as unknown as BrowserContext, (event) => {
       if (event.type === 'network') events.push(event);
     }, { traced: true });
 
-    // Compressed response must never invoke `response.body()`.
+    // 2xx JSON response must never invoke `response.body()`.
+    let okBodyReads = 0;
+    const okReq = fakeRequest({ url: 'https://app.test/api/session', responseEnd: 8 });
+    const okRes = fakeResponse(okReq, {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'content-length': '36' },
+      body: () => {
+        okBodyReads += 1;
+        return Promise.resolve(Buffer.from('{"accessToken":"unregistered-jwt"}'));
+      },
+    });
+    emitter.emit('response', okRes);
+    emitter.emit('requestfinished', okReq);
+    expect(okBodyReads).toBe(0);
+    expect(events[0]).toMatchObject({ url: 'https://app.test/api/session', status: 200, responseBytes: 36 });
+    expect(events[0]!.responseBody).toBeUndefined();
+
+    // Compressed 500 response must never invoke `response.body()`.
     let gzipBodyReads = 0;
     const gzipReq = fakeRequest({ url: 'https://app.test/api/gzip', responseEnd: 12 });
     const gzipRes = fakeResponse(gzipReq, {
-      status: 200,
+      status: 500,
       headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': '29' },
       body: () => {
         gzipBodyReads += 1;
@@ -339,18 +356,17 @@ describe('installNetworkTrace', () => {
     emitter.emit('response', gzipRes);
     emitter.emit('requestfinished', gzipReq);
     expect(gzipBodyReads).toBe(0);
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ url: 'https://app.test/api/gzip', status: 200, responseBytes: 29 });
-    expect(events[0]!.responseBody).toBeUndefined();
+    expect(events[1]).toMatchObject({ url: 'https://app.test/api/gzip', status: 500, responseBytes: 29 });
+    expect(events[1]!.responseBody).toBeUndefined();
 
-    // 9 concurrent body-eligible responses: only the first 8 start body reads; the 9th emits metadata only.
+    // 8 hanging 500 body reads: emit metadata at the 250 ms timeout, but keep all 8 slots held until their IPC promises settle.
     const resolvers: ((buf: Buffer) => void)[] = [];
     let bodyReadsStarted = 0;
-    for (let index = 0; index < 9; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       const req = fakeRequest({ url: `https://app.test/api/concurrent/${index}`, responseEnd: 5 });
       const res = fakeResponse(req, {
-        status: 200,
-        headers: { 'content-type': 'application/json', 'content-length': '11' },
+        status: 500,
+        headers: { 'content-type': 'application/json', 'content-length': '15' },
         body: () => new Promise<Buffer>((resolve) => {
           bodyReadsStarted += 1;
           resolvers.push(resolve);
@@ -360,11 +376,46 @@ describe('installNetworkTrace', () => {
       emitter.emit('requestfinished', req);
     }
     expect(bodyReadsStarted).toBe(8);
-    for (const resolve of resolvers) resolve(Buffer.from('{"ok":true}'));
+    // Wait past BODY_READ_TIMEOUT_MS (250 ms): all 8 emit metadata without bodies, yet IPC promises are still unsettled.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const timedOut = events.filter((event) => event.url.includes('/api/concurrent/'));
+    expect(timedOut).toHaveLength(8);
+    expect(timedOut.every((event) => event.responseBody === undefined)).toBe(true);
+
+    // A 9th 500 response while those 8 IPC reads are still pending must NOT start a body read.
+    const ninthReq = fakeRequest({ url: 'https://app.test/api/ninth', responseEnd: 5 });
+    const ninthRes = fakeResponse(ninthReq, {
+      status: 500,
+      headers: { 'content-type': 'application/json', 'content-length': '15' },
+      body: () => {
+        bodyReadsStarted += 1;
+        return Promise.resolve(Buffer.from('{"err":"ninth"}'));
+      },
+    });
+    emitter.emit('response', ninthRes);
+    emitter.emit('requestfinished', ninthReq);
+    expect(bodyReadsStarted).toBe(8);
+    expect(events.find((event) => event.url.endsWith('/api/ninth'))?.responseBody).toBeUndefined();
+
+    // Once one hanging IPC read settles, a slot frees up and a 10th 500 response can read its body.
+    resolvers[0]!(Buffer.from('{"late":true}'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const tenthReq = fakeRequest({ url: 'https://app.test/api/tenth', responseEnd: 5 });
+    const tenthRes = fakeResponse(tenthReq, {
+      status: 500,
+      headers: { 'content-type': 'application/json', 'content-length': '15' },
+      body: () => {
+        bodyReadsStarted += 1;
+        return Promise.resolve(Buffer.from('{"err":"tenth"}'));
+      },
+    });
+    emitter.emit('response', tenthRes);
+    emitter.emit('requestfinished', tenthReq);
     await handle.flush(new AbortController().signal);
-    const concurrent = events.filter((event) => event.url.includes('/api/concurrent/'));
-    expect(concurrent).toHaveLength(9);
-    expect(concurrent.slice(0, 8).every((event) => event.responseBody === '{"ok":true}')).toBe(true);
-    expect(concurrent[8]!.responseBody).toBeUndefined();
+    expect(bodyReadsStarted).toBe(9);
+    expect(events.find((event) => event.url.endsWith('/api/tenth'))?.responseBody).toBe('{"err":"tenth"}');
+
+    // Clean up remaining pending promises.
+    for (const resolve of resolvers.slice(1)) resolve(Buffer.alloc(0));
   });
 });

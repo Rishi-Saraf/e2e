@@ -1287,18 +1287,27 @@ export class StepRecorder {
     });
   }
 
-  /** Finds the latest own step whose `startedAt` is at or before `startedAt` so delayed body reads stay with their initiating step. */
+  /**
+   * Finds the non-group own step active at `startedAt` (preferring one whose
+   * execution interval contains `eventMs`, falling back to the latest started
+   * at or before `eventMs`), so delayed body reads stay with their initiating step.
+   */
   private stepForTime(startedAt: string | undefined): StepRecord | undefined {
     if (startedAt === undefined) return undefined;
     const eventMs = Date.parse(startedAt);
     if (!Number.isFinite(eventMs)) return undefined;
+    let fallback: StepRecord | undefined;
     for (let index = this.steps.length - 1; index >= 0; index -= 1) {
       const candidate = this.steps[index]!;
-      if (!isOwnStep(candidate)) continue;
+      if (!isOwnStep(candidate) || candidate.kind === 'step') continue;
       const stepMs = Date.parse(candidate.startedAt);
-      if (Number.isFinite(stepMs) && stepMs <= eventMs) return candidate;
+      if (!Number.isFinite(stepMs) || stepMs > eventMs) continue;
+      if (this.active.has(candidate.id) || eventMs <= stepMs + candidate.durationMs) {
+        return candidate;
+      }
+      fallback ??= candidate;
     }
-    return undefined;
+    return fallback;
   }
 
   private networkRawLine(network: AppNetworkEvent): string {

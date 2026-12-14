@@ -99,14 +99,14 @@ describe('app log', () => {
         response.end('window.__loaded = true;');
       } else if (request.url === '/api/ok') {
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end('{"ok":true}');
+        response.end('{"ok":true,"accessToken":"unregistered-jwt-token"}');
       } else if (request.url === '/api/big') {
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ pad: 'x'.repeat(40_000) }));
+        response.writeHead(500, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ pad: 'x'.repeat(70_000) }));
       } else if (request.url === '/api/gzip-big') {
-        // High-entropy JSON so gzip wire size exceeds the 4 KiB compressed cap while staying under 32 KiB raw.
+        // Compressed 500 JSON skips inflation and omits responseBody.
         const payload = gzipSync(JSON.stringify({ blob: randomBytes(6_000).toString('base64') }));
-        response.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': String(payload.byteLength) });
+        response.writeHead(500, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': String(payload.byteLength) });
         response.end(payload);
       } else if (request.url === '/api/abort-mid') {
         response.writeHead(200, { 'content-type': 'text/plain', 'content-length': '10000' });
@@ -194,7 +194,7 @@ describe('app log', () => {
     }
   });
 
-  it('captures 2xx API/document requests, timing, and bounded bodies when traced while skipping 2xx static assets', async () => {
+  it('captures 2xx API/document metadata and 4xx/5xx bounded bodies when traced while skipping 2xx bodies and static assets', async () => {
     const { worker } = await startWorker({}, { app: appAt(`${url}/`) });
     try {
       const opened = await openHandle(worker, { traced: true });
@@ -209,17 +209,21 @@ describe('app log', () => {
         expect(network).toEqual(expect.arrayContaining([
           expect.objectContaining({ method: 'GET', url: `${url}/traced`, status: 200, resourceType: 'document', contentType: 'text/html', startedAt: expect.any(String), durationMs: expect.any(Number) }),
           expect.objectContaining({ method: 'GET', url: `${url}/missing.js`, status: 404, resourceType: 'script', startedAt: expect.any(String), durationMs: expect.any(Number) }),
-          expect.objectContaining({ method: 'GET', url: `${url}/api/ok`, status: 200, resourceType: 'fetch', contentType: 'application/json', responseBody: '{"ok":true}', responseBytes: 11, startedAt: expect.any(String), durationMs: expect.any(Number) }),
+          expect.objectContaining({ method: 'GET', url: `${url}/api/ok`, status: 200, resourceType: 'fetch', contentType: 'application/json', startedAt: expect.any(String), durationMs: expect.any(Number) }),
           expect.objectContaining({ method: 'GET', url: `${url}/api/todos`, status: 500, resourceType: 'fetch', contentType: 'application/json', responseBody: '{}', responseBytes: 2, startedAt: expect.any(String), durationMs: expect.any(Number) }),
         ]));
-        // Oversized chunked 2xx JSON omits responseBody while reporting wire responseBytes.
+        // 2xx JSON response bodies are never captured, so unregistered tokens never reach trace events.
+        const ok = network.find((entry) => entry.url.endsWith('/api/ok'));
+        expect(ok?.responseBody).toBeUndefined();
+        expect(JSON.stringify(network)).not.toContain('unregistered-jwt-token');
+        // Oversized chunked 5xx JSON omits responseBody while reporting wire responseBytes.
         const big = network.find((entry) => entry.url.endsWith('/api/big'));
-        expect(big).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
-        expect(big?.responseBytes).toBeGreaterThan(40_000);
+        expect(big).toMatchObject({ method: 'GET', status: 500, resourceType: 'fetch', contentType: 'application/json' });
+        expect(big?.responseBytes).toBeGreaterThan(64_000);
         expect(big?.responseBody).toBeUndefined();
-        // Compressed JSON above the compressed wire cap skips inflation and omits responseBody.
+        // Compressed 5xx JSON skips inflation and omits responseBody.
         const gzipBig = network.find((entry) => entry.url.endsWith('/api/gzip-big'));
-        expect(gzipBig).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
+        expect(gzipBig).toMatchObject({ method: 'GET', status: 500, resourceType: 'fetch', contentType: 'application/json' });
         expect(gzipBig?.responseBody).toBeUndefined();
         // A transfer that aborts within BODY_READ_TIMEOUT_MS emits one terminal error event.
         const aborted = network.filter((entry) => entry.url.endsWith('/api/abort-mid'));
