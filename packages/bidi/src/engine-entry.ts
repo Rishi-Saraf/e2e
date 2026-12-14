@@ -12,5 +12,6 @@ export type { BidiOptions, ViewportSize } from './options.ts';
 export type { BidiInitScript } from './init-scripts.ts';
 export type { BidiMedia } from './media.ts';
 export type { BrowserName } from './install/index.ts';
+export type { BrowserClock, ClockTicks, ClockTime } from './clock.ts';
 export type { Dialog, DialogHandler } from './dialogs.ts';
 export type { BidiApp, BidiContext, BidiExpectation, BidiContextMembers, BidiExtension, BidiFixtures, BidiKeyboard, BidiMetadata, BidiMouse, BidiScreen, BidiScreenMembers, Cookie, CookieFields, CookieFilter, FrameScreen } from './fixtures.ts';

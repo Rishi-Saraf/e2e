@@ -582,13 +582,21 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // until the probe's hit test finds it covered and scrolls it in, so a frame that does not come in 100 ms is not waited for.
       const frame = () => {
         if (document.visibilityState === 'hidden') return Promise.resolve();
+        // Use the native timer/rAF saved by the fake clock so pointer actions never stall under a paused `context.clock`.
+        const clock = Reflect.get(globalThis, Symbol.for('e2e.bidi.clock')) as
+          | { readonly builtins?: { readonly setTimeout: typeof setTimeout; readonly clearTimeout: typeof clearTimeout; readonly requestAnimationFrame: typeof requestAnimationFrame; readonly cancelAnimationFrame: typeof cancelAnimationFrame } }
+          | undefined;
+        const nativeSetTimeout = clock?.builtins?.setTimeout ?? setTimeout;
+        const nativeClearTimeout = clock?.builtins?.clearTimeout ?? clearTimeout;
+        const nativeRaf = clock?.builtins?.requestAnimationFrame ?? requestAnimationFrame;
+        const nativeCancelRaf = clock?.builtins?.cancelAnimationFrame ?? cancelAnimationFrame;
         return new Promise<void>((resolve) => {
-          const timer = setTimeout(() => {
-            cancelAnimationFrame(request);
+          const timer = nativeSetTimeout(() => {
+            nativeCancelRaf(request);
             resolve();
           }, 100);
-          const request = requestAnimationFrame(() => {
-            clearTimeout(timer);
+          const request = nativeRaf(() => {
+            nativeClearTimeout(timer);
             resolve();
           });
         });
@@ -767,6 +775,11 @@ export function activeUnder(root: Node, closed?: WeakMap<Element, ShadowRoot>): 
 /** Resolves after the next frame renders, or at once in a hidden window, which renders none. Sent as source text: self-contained. */
 export function nextFrame(): Promise<void> {
   if (document.visibilityState === 'hidden') return Promise.resolve();
-  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  const clock = Reflect.get(globalThis, Symbol.for('e2e.bidi.clock')) as
+    | { readonly builtins?: { readonly setTimeout: typeof setTimeout; readonly requestAnimationFrame: typeof requestAnimationFrame } }
+    | undefined;
+  const nativeSetTimeout = clock?.builtins?.setTimeout ?? setTimeout;
+  const nativeRaf = clock?.builtins?.requestAnimationFrame ?? requestAnimationFrame;
+  return new Promise((resolve) => nativeRaf(() => nativeSetTimeout(resolve, 0)));
 }
 

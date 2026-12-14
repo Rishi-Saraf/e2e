@@ -44,6 +44,7 @@ import { prefersBase64Transfer } from '@e2e-dev/dom';
 import { performAtPoint, performOnNode, pressKey, scrollTabTo, swipeTab, typeText, type ActionContext } from './actions.ts';
 import { Budget, answerOr, answerWithin, withBudget } from './budget.ts';
 import { screenshotPng, withPixels } from './capture.ts';
+import { ContextClock, type ClockCall } from './clock.ts';
 import { deleteCookies, storeCookies, storedCookies, type BrowserCookie } from './cookie-store.ts';
 import { DialogRouter, type DialogHandler, type OpenedDialog } from './dialogs.ts';
 import type { LocalValue } from './evaluation.ts';
@@ -92,6 +93,7 @@ export class BidiSurface implements EngineDisposable {
   private viewport: ViewportSize | null;
   private readonly initScripts: string[];
   private media: BidiMedia;
+  private readonly clockState = new ContextClock();
   /**
    * Bumped whenever the handle's user context changes hands: its close and
    * every replacement. Work that outlived its budget sees a newer count and
@@ -322,6 +324,9 @@ export class BidiSurface implements EngineDisposable {
     }
     for (const source of this.initScripts) {
       tasks.push(connection.send('script.addPreloadScript', { functionDeclaration: preloadDeclaration(source), userContexts: [userContext] }));
+    }
+    if (this.clockState.active) {
+      tasks.push(this.clockState.installOnUserContext(connection, userContext));
     }
     await Promise.all(tasks);
   }
@@ -931,6 +936,41 @@ export class BidiSurface implements EngineDisposable {
       }
       this.media = next;
     });
+  }
+
+  /** `context.clock.*`: applies one clock command across every open tab and frame and updates the preload script. */
+  async clock(clockCall: ClockCall, label: string, call: EngineCall): Promise<void> {
+    if (this.closed) throw invalidState('the browser context has closed');
+    await withBudget(call, label, async (budget) => {
+      while (this.replacing !== undefined) {
+        await this.replacing.catch(() => undefined);
+        budget.check();
+      }
+      const userContext = this.requireUserContext();
+      const connection = this.connection();
+      const contexts = await this.allDocumentContexts(connection);
+      await budget.send(() => this.clockState.apply(connection, userContext, contexts, clockCall, label));
+    });
+  }
+
+  /** Every open top-level browsing context and its descendant frames. */
+  private async allDocumentContexts(connection: BidiConnection): Promise<string[]> {
+    const open = this.tabs.open.filter((tab) => !tab.closed);
+    if (open.length === 0) return [];
+    const found: string[] = [];
+    const walk = (info: { readonly context: string; readonly children?: readonly { readonly context: string; readonly children?: unknown }[] | null }): void => {
+      found.push(info.context);
+      for (const child of info.children ?? []) walk(child as typeof info);
+    };
+    for (const tab of open) {
+      const tree = await connection.send('browsingContext.getTree', { root: tab.context }).catch(() => undefined);
+      if (tree === undefined || tree.contexts.length === 0) {
+        found.push(tab.context);
+      } else {
+        for (const ctx of tree.contexts) walk(ctx);
+      }
+    }
+    return found;
   }
 
   /** `context.onDialog()`: answers the page's dialogs from now on, until what it returns is called. */

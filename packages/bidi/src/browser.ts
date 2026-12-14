@@ -26,6 +26,17 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import { cookieMatchesUrl, cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
+import {
+  clockInstallLabel,
+  clockTicks,
+  clockTicksLabel,
+  clockTime,
+  clockTimeLabel,
+  type BrowserClock,
+  type ClockCall,
+  type ClockTicks,
+  type ClockTime,
+} from './clock.ts';
 import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
 import type { BidiExpectation, BidiContextMembers, BidiScreenMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
@@ -207,8 +218,51 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
     },
   );
 
+  const clockStep = <Args extends unknown[]>(method: ClockCall['method'], label: ((...args: Args) => string) | undefined, build: (...args: Args) => ClockCall) => {
+    const name = `context.clock.${method}`;
+    return step<Args, void>({ name, ...(label === undefined ? {} : { label }) }, async (call, ...args) => {
+      const clockCall = build(...args);
+      await surface.clock(clockCall, name, call);
+    });
+  };
+
+  const clock: BrowserClock = {
+    install: clockStep<[options?: { time?: ClockTime }]>('install', clockInstallLabel, (options) => {
+      if (options !== undefined && (typeof options !== 'object' || options === null || Array.isArray(options))) {
+        throw new TestError('INVALID_ARGUMENT', 'context.clock.install takes an options object: { time? }');
+      }
+      rejectUnknownOptions('context.clock.install', options, ['time']);
+      return { method: 'install', ms: options?.time === undefined ? Date.now() : clockTime('context.clock.install', options.time) };
+    }),
+    fastForward: clockStep<[ticks: ClockTicks]>('fastForward', clockTicksLabel, (ticks) => ({
+      method: 'fastForward',
+      ms: clockTicks('context.clock.fastForward', ticks),
+    })),
+    runFor: clockStep<[ticks: ClockTicks]>('runFor', clockTicksLabel, (ticks) => ({
+      method: 'runFor',
+      ms: clockTicks('context.clock.runFor', ticks),
+    })),
+    pauseAt: clockStep<[time: ClockTime]>('pauseAt', clockTimeLabel, (time) => ({
+      method: 'pauseAt',
+      ms: clockTime('context.clock.pauseAt', time),
+    })),
+    resume: clockStep<[]>('resume', undefined, (...args: unknown[]) => {
+      if (args.length > 0) throw new TestError('INVALID_ARGUMENT', 'context.clock.resume takes no arguments');
+      return { method: 'resume' };
+    }),
+    setFixedTime: clockStep<[time: ClockTime]>('setFixedTime', clockTimeLabel, (time) => ({
+      method: 'setFixedTime',
+      ms: clockTime('context.clock.setFixedTime', time),
+    })),
+    setSystemTime: clockStep<[time: ClockTime]>('setSystemTime', clockTimeLabel, (time) => ({
+      method: 'setSystemTime',
+      ms: clockTime('context.clock.setSystemTime', time),
+    })),
+  };
+
   const members: BidiContextMembers = {
     addInitScript,
+    clock,
     cookies: step({ name: 'context.cookies', label: cookieUrlsLabel }, async (call, urls?: string | readonly string[]) => {
       const targets = resolveCookieUrls(urls, resolveUrl);
       const all = await surface.cookies(call);

@@ -8,6 +8,7 @@
 
 import type { ActionOptions, App, Keyboard, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension, ScreenScope, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
+import type { BrowserClock } from './clock.ts';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
 import type { BidiMedia } from './media.ts';
@@ -114,6 +115,8 @@ export interface BidiContextMembers {
   setViewport(size: { width: number; height: number }): Promise<void>;
   /** Emulates CSS media features on every open tab and every tab opened after them for the rest of the context. */
   emulateMedia(media: BidiMedia): Promise<void>;
+  /** Controls time (`Date`, timers, and `requestAnimationFrame`) in every tab and frame of the context. */
+  readonly clock: BrowserClock;
   /** Registers a context-scoped dialog handler and returns an unsubscribe function. */
   onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
 }
