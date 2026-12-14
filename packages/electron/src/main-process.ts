@@ -6,14 +6,14 @@
 
 import { Connection, webSocketTransport } from './cdp/connection.ts';
 import { consoleText } from './console-text.ts';
-import { callForPlainData, checkJsonArgument, describeException, functionSource } from './evaluate.ts';
+import { callForPlainData, checkJsonArgument, describeException, functionSource, plainData } from './evaluate.ts';
 import type { ElectronMainModule } from './fixtures.ts';
 
 /** One line the main process wrote to its console. */
 export type MainConsole = (type: string, text: string) => void;
 
 export class MainProcess {
-  private module: Promise<string> | undefined;
+  private module: Promise<{ objectId: string; project: string }> | undefined;
 
   private constructor(private readonly connection: Connection) {}
 
@@ -30,13 +30,15 @@ export class MainProcess {
   }
 
   /** The main process's `electron` module, held as a remote object for every call to receive. */
-  private electronModule(): Promise<string> {
+  private electronModule(): Promise<{ objectId: string; project: string }> {
     if (this.module === undefined) {
       const module = (async () => {
         // `require` is in scope only with the command-line API, since Electron 28.
         const { result, exceptionDetails } = await this.connection.root.send('Runtime.evaluate', { expression: "require('electron')", includeCommandLineAPI: true });
         if (exceptionDetails !== undefined || result.objectId === undefined) throw new Error(`the main process has no electron module: ${exceptionDetails === undefined ? result.type : describeException(exceptionDetails)}`);
-        return result.objectId;
+        const { result: project } = await this.connection.root.send('Runtime.evaluate', { expression: `(${plainData.toString()})` });
+        if (project.objectId === undefined) throw new Error('the main process could not install the result serializer');
+        return { objectId: result.objectId, project: project.objectId };
       })();
       this.module = module;
       module.catch(() => {
@@ -54,8 +56,8 @@ export class MainProcess {
   async evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R> {
     checkJsonArgument(arg, 'app.evaluate');
     const source = functionSource(fn, 'app.evaluate');
-    const objectId = await this.electronModule();
-    return (await callForPlainData(this.connection.root, { objectId, source, leading: [{ objectId }], arg })) as R;
+    const { objectId, project } = await this.electronModule();
+    return (await callForPlainData(this.connection.root, { objectId, project, source, leading: [{ objectId }], arg })) as R;
   }
 
   /** Disconnects. Node waits for its inspector's clients before it exits, so a quitting app is let go of here. */

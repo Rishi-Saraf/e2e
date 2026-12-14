@@ -370,9 +370,9 @@ export class ElectronSurface {
 
   // --- acting ---
 
-  private actions(operation: EngineCall): ActionContext {
+  private actions(operation: EngineCall, devtools = this.devtools): ActionContext {
     return {
-      devtools: this.devtools,
+      devtools,
       windows: this.windowList,
       projectRoot: this.setup.projectRoot,
       screen: operation.screenId,
@@ -448,7 +448,8 @@ export class ElectronSurface {
     await this.act(operation, action.kind, window, async (budget) => {
       // Bound again once its turn has come: the gesture before it may have loaded another document.
       this.windowList.bind(ref, operation.screenId);
-      return await performOnNode(this.actions(operation), window, await this.devtools.backendNodeOf(window.page, node), action, budget);
+      const backendNodeId = await this.devtools.backendNodeOf(window.page, node);
+      await this.devtools.withAction(window.page, (devtools) => performOnNode(this.actions(operation, devtools), window, backendNodeId, action, budget));
     });
   }
 
@@ -527,8 +528,18 @@ export class ElectronSurface {
 
   /** `screens.list`: the open windows in the order they opened, each with the id that names it in an operation. */
   async screens(operation: EngineCall): Promise<readonly EngineScreen[]> {
-    // No title of a window that left the app's directory: nothing of it is read, and a listed title reaches errors and reports.
-    const screens = await this.windowList.screens(async (window) => (this.leftApp(window) === undefined ? this.windowTitle(window, operation) : ''));
+    const startedMs = Date.now();
+    const timeoutMs = Math.max(TITLE_FLOOR_MS, operation.timeoutMs);
+    let fallback: Promise<ReadonlyMap<AppWindow, string>> | undefined;
+    const screens = await this.windowList.screens(async (window) => {
+      if (this.leftApp(window) !== undefined) return '';
+      const title = await answerWithin(window.page.title(), Math.min(TITLE_MS, timeoutMs));
+      if (this.leftApp(window) !== undefined) return '';
+      if (title !== undefined && title !== '') return title;
+      // Only an empty or unresponsive document needs the inspector. Share one request across the listing.
+      fallback ??= this.osTitles(timeoutMs - (Date.now() - startedMs));
+      return (await fallback).get(window) ?? '';
+    });
     if (operation.screenId !== undefined && !this.app.running) throw this.app.notRunning();
     return screens;
   }
@@ -596,13 +607,11 @@ export class ElectronSurface {
     await withBudget(operation, api, (budget) => budget.send(() => window.page.reload()));
   }
 
-  /** The document title, falling back to the OS title for an empty or unresponsive page. */
-  private async windowTitle(window: AppWindow, operation: EngineCall): Promise<string> {
-    const startedMs = Date.now();
-    const timeoutMs = Math.max(TITLE_FLOOR_MS, operation.timeoutMs);
-    const document = await answerWithin(window.page.title(), Math.min(TITLE_MS, timeoutMs));
-    if (document !== undefined && document !== '') return document;
-    return (await answerWithin(this.app.windowTitle(window.page), timeoutMs - (Date.now() - startedMs))) ?? '';
+  /** Keep titles paired with their original windows even if one closes during the inspector call. */
+  private async osTitles(timeoutMs: number): Promise<ReadonlyMap<AppWindow, string>> {
+    const windows = this.windowList.open().filter((window) => this.leftApp(window) === undefined);
+    const titles = await answerWithin(this.app.windowTitles(windows.map(({ page }) => page)), timeoutMs);
+    return new Map(windows.map((window, index) => [window, this.leftApp(window) === undefined ? titles?.[index] ?? '' : '']));
   }
 
   /**
@@ -701,17 +710,27 @@ export class ElectronSurface {
       // URL. The history's current entry cannot tell: it names the pending entry as soon as the command answers. Out of
       // time, the window may already be on its way to the entry (a document that committed and is still loading): a
       // timeout, which the budget reports as a back that may have happened, so the next step checks the window first.
-      await pollCondition({
-        deadline: budget.waits,
-        signal: operation.signal,
-        negated: false,
-        evaluate: () => {
-          if (page.generation !== before.document) return Promise.resolve(page.hasLoaded);
-          if (page.sameDocumentNavigations !== before.withinDocument) return Promise.resolve(true);
-          return Promise.resolve(page.childFrameNavigations !== before.inChildFrames && page.url() === previous.url);
-        },
-        onTimeout: () => new EngineError('OPERATION_TIMEOUT', 'the window did not show its previous page in time', { retryable: false }),
+      const reached = (): boolean => {
+        if (page.generation !== before.document) return page.hasLoaded;
+        if (page.sameDocumentNavigations !== before.withinDocument) return true;
+        return page.childFrameNavigations !== before.inChildFrames && page.url() === previous.url;
+      };
+      const stops: (() => void)[] = [];
+      const ready = new Promise<void>((resolve, reject) => {
+        const check = (): void => {
+          if (operation.signal.aborted) reject(callAborted(operation.signal, 'back'));
+          else if (reached()) resolve();
+        };
+        stops.push(page.on('navigation', check), page.on('load', check));
+        operation.signal.addEventListener('abort', check);
+        stops.push(() => operation.signal.removeEventListener('abort', check));
+        check();
       });
+      try {
+        await withTimeout(ready, budget.waits.remaining(), () => new EngineError('OPERATION_TIMEOUT', 'the window did not show its previous page in time', { retryable: false }));
+      } finally {
+        for (const stop of stops) stop();
+      }
     });
   }
 

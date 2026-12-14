@@ -138,7 +138,7 @@ export class Windows {
 
   /** The open windows, in the order they were registered: each once it has a renderer, after it started loading its first page. A `WebContentsView` is a page of its own and counts as a window. */
   open(): AppWindow[] {
-    return [...this.byPage.values()].filter(isOpen).toSorted((a, b) => a.serial - b.serial);
+    return [...this.byPage.values()].filter(isOpen);
   }
 
   /**
@@ -226,7 +226,7 @@ export class Windows {
 
   /** Makes an open window the shown one. */
   activate(window: AppWindow): void {
-    if (!this.open().includes(window)) throw new TestError('ACTION_FAILED', 'the window has closed');
+    if (!this.includes(window)) throw new TestError('ACTION_FAILED', 'the window has closed');
     this.showWindow(window);
   }
 }

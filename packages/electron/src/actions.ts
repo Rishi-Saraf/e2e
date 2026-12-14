@@ -209,14 +209,12 @@ async function fill(step: Step, value: string): Promise<void> {
   const control: Step = { ...step, backendNodeId: await devtools.followLabel(window.page, step.backendNodeId) };
   const { backendNodeId } = control;
   await waitReady(control, 'checkEditable');
-  // A date, time, color, or range input takes no typed text: its value is set, as a browser's own picker does.
-  const set = await budget.send(() => devtools.callOn(window.page, backendNodeId, 'setValue', value));
-  if (set !== null) {
-    if (!set.ok) throw notActionable(set.reason);
+  // The app's focus handler can hand focus on; text goes only to the node that still holds it.
+  const selected = await budget.send(() => devtools.callOn(window.page, backendNodeId, 'prepareFill', value));
+  if (typeof selected !== 'string') {
+    if (!selected.ok) throw notActionable(selected.reason);
     return;
   }
-  // The app's focus handler can hand focus on; text goes only to the node that still holds it.
-  const selected = await budget.send(() => devtools.callOn(window.page, backendNodeId, 'selectContents'));
   if (selected === 'moved') throw lostFocus();
   // Text replaces the selection as typing would, with input events and no key events, as fill promises; an empty value
   // is a Delete key, so an editor that keeps its own model sees beforeinput. An empty element in an editing host leaves
@@ -391,9 +389,11 @@ async function setInputFilePayloads(step: Step, action: ActionOf<'setInputFilePa
 async function attachFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>, directory = false): Promise<void> {
   if (!(await step.devtools.callOn(step.window.page, step.backendNodeId, 'isFileInput'))) return await chooseFiles(step, count, attach, directory);
   await waitReady(step, 'checkFileInput');
-  const takes = await step.devtools.callOn(step.window.page, step.backendNodeId, 'takesFiles', count);
-  if (!takes.ok) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${takes.reason}`);
-  await checkFolderUpload(step, step.backendNodeId, count, directory);
+  if (count > 0) {
+    const options = await step.devtools.callOn(step.window.page, step.backendNodeId, 'fileOptions', true);
+    if (count > 1 && !options.multiple) throw new TestError('INVALID_ARGUMENT', `setInputFiles: the file input takes one file, not ${count}: it has no multiple attribute`);
+    checkFolderUpload(options.directory, directory);
+  }
   if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'clearFiles', true));
   else await step.budget.send(() => attach(step.backendNodeId, true));
 }
@@ -403,9 +403,7 @@ async function attachFiles(step: Step, count: number, attach: (backendNodeId: nu
  * one with it, as Playwright does: such an input lets the user pick a folder
  * only. Clearing the input passes either way.
  */
-async function checkFolderUpload(step: Step, backendNodeId: number, count: number, directory: boolean): Promise<void> {
-  if (count === 0) return;
-  const folders = await step.devtools.callOn(step.window.page, backendNodeId, 'takesDirectory');
+function checkFolderUpload(folders: boolean, directory: boolean): void {
   if (directory && !folders) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: the file input takes no directory: it has no webkitdirectory attribute; pass the files themselves');
   if (!directory && folders) throw new TestError('INVALID_ARGUMENT', 'setInputFiles: the file input takes a directory: it has a webkitdirectory attribute; pass the path of one directory');
 }
@@ -428,7 +426,7 @@ async function chooseFiles(step: Step, count: number, attach: (backendNodeId: nu
     const { backendNodeId, mode } = await withTimeout(chooser, Math.max(1, step.deadline.remaining()), () => notActionable('the element is not a file input, and clicking it opened no file chooser'));
     if (backendNodeId === undefined) throw notActionable('the file chooser the element opened belongs to no input in the window');
     if (count > 1 && mode !== 'selectMultiple') throw new TestError('INVALID_ARGUMENT', `setInputFiles: the file chooser takes one file, not ${count}`);
-    await checkFolderUpload(step, backendNodeId, count, directory);
+    if (count > 0) checkFolderUpload((await step.devtools.callOn(step.window.page, backendNodeId, 'fileOptions', false)).directory, directory);
     if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, backendNodeId, 'clearFiles', false));
     else await step.budget.send(() => attach(backendNodeId, false));
   } finally {

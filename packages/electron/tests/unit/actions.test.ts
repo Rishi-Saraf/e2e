@@ -36,7 +36,7 @@ describe('setInputFiles', () => {
  */
 async function attachCalls(files: number): Promise<unknown[][]> {
   const calls: unknown[][] = [];
-  const answers: Record<string, unknown> = { isFileInput: true, checkFileInput: { ok: true }, takesFiles: { ok: true } };
+  const answers: Record<string, unknown> = { isFileInput: true, checkFileInput: { ok: true }, fileOptions: { multiple: true, directory: false } };
   const devtools = { callOn: async (_page: unknown, _id: number, op: string, ...args: unknown[]) => {
     if (op === 'setFiles' || op === 'clearFiles') calls.push([op, ...args.slice(op === 'setFiles' ? 1 : 0)]);
     return answers[op];

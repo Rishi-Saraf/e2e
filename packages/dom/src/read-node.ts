@@ -89,6 +89,8 @@ export interface RawObservedNode extends RawNodeData {
 }
 
 interface ObservedDocument {
+  /** The separate, bounded observation requested alongside a locator read for tracing. */
+  screen?: RawObservation;
   nodes: RawObservedNode[];
   /** True when the node budget stopped the walk before the document was read whole. */
   truncated: boolean;
@@ -123,9 +125,10 @@ export type RawObservation = HandleObservation | RegistryObservation;
  * layout reads on non-candidates.
  */
 export type AllCandidateFilter =
-  | { readonly kind: 'role'; readonly role: string }
+  | { readonly kind: 'role'; readonly role: string; readonly exact?: string }
   | { readonly kind: 'label' }
-  | { readonly kind: 'testId' }
+  | { readonly kind: 'testId'; readonly exact?: string }
+  | { readonly kind: 'text'; readonly exact: string }
   | { readonly kind: 'placeholder' }
   | { readonly kind: 'keep' };
 

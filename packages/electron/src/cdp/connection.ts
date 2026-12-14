@@ -52,6 +52,8 @@ function readMessage(raw: string): Message | undefined {
   const parsed: unknown = JSON.parse(raw);
   if (typeof parsed !== 'object' || parsed === null) return undefined;
   const { id, method, params, result, error, sessionId } = parsed as Record<string, unknown>;
+  // A successful response is routed by command id alone.
+  if (typeof id === 'number' && error === undefined) return { id, result };
   const failure = typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : undefined;
   return {
     ...(typeof id === 'number' ? { id } : {}),
@@ -71,14 +73,20 @@ function readMessage(raw: string): Message | undefined {
 export function pipeTransport(write: Writable, read: Readable): Transport {
   const messageHandlers: ((message: string) => void)[] = [];
   const closeHandlers: (() => void)[] = [];
-  let buffered: Buffer[] = [];
+  const buffered: Buffer[] = [];
   read.on('data', (chunk: Buffer) => {
     let start = 0;
     let end = chunk.indexOf(0);
     while (end !== -1) {
-      buffered.push(chunk.subarray(start, end));
-      const message = (buffered.length === 1 ? buffered[0]! : Buffer.concat(buffered)).toString('utf8');
-      buffered = [];
+      let message: string;
+      if (buffered.length === 0) {
+        message = chunk.toString('utf8', start, end);
+      } else {
+        // Decode only complete frames: a UTF-8 sequence may straddle two chunks.
+        buffered.push(chunk.subarray(start, end));
+        message = Buffer.concat(buffered).toString('utf8');
+        buffered.length = 0;
+      }
       for (const handler of messageHandlers) handler(message);
       start = end + 1;
       end = chunk.indexOf(0, start);

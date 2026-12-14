@@ -123,9 +123,9 @@ describe('nodeOp', () => {
   });
 
   it('says whether a file input takes several files, empties one, and tells a native radio and a file input', async () => {
-    await window.setContent(`<input id="one" type="file"><input id="many" type="file" multiple><input id="radio" type="radio"><div id="aria" role="radio"></div><input id="box" type="checkbox">`);
-    expect(await run(await element('#one'), 'takesFiles', 2)).toEqual({ ok: false, reason: 'the file input takes one file, not 2: it has no multiple attribute' });
-    expect(await run(await element('#many'), 'takesFiles', 2)).toEqual({ ok: true });
+    await window.setContent(`<input id="one" type="file"><input id="many" type="file" multiple webkitdirectory><input id="radio" type="radio"><div id="aria" role="radio"></div><input id="box" type="checkbox">`);
+    expect(await run(await element('#one'), 'fileOptions', true)).toEqual({ multiple: false, directory: false });
+    expect(await run(await element('#many'), 'fileOptions', true)).toEqual({ multiple: true, directory: true });
     await run(await element('#one'), 'clearFiles', true);
     expect(await run(await element('#radio'), 'isNativeRadio')).toBe(true);
     // A custom radio's click may clear it: uncheck() tries.

@@ -7,7 +7,7 @@
 import type { Deadline } from '@e2e-dev/core/engine';
 import type { Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, type InputTarget } from './cdp/input.ts';
-import { callForPlainData } from './evaluate.ts';
+import { callForPlainData, plainData } from './evaluate.ts';
 
 /** How long past its operation's end a gesture may still hold the page's input, to release what it pressed. */
 const RELEASE_MS = 1_000;
@@ -21,7 +21,7 @@ const SKIP_FRAMES = 2 ** 31 - 1;
 /** The isolated world the engine's own page-side reads run in, apart from the app's globals. */
 export const WORLD_NAME = '__e2e_electron__';
 
-type PageEvent = 'close' | 'crash' | 'load' | 'document';
+type PageEvent = 'close' | 'crash' | 'load' | 'document' | 'navigation';
 
 /** What a page function threw, as the protocol reports it. */
 export function thrown(details: { readonly text: string; readonly exception?: { readonly description?: string } }): string {
@@ -34,6 +34,8 @@ export class PageTarget implements InputTarget {
   readonly held: HeldInput;
   private address: string;
   private closed = false;
+  /** The main frame already tracked for history navigations, or unknown before the initial frame tree arrives. */
+  mainFrame: string | undefined;
   private isolated: Promise<number> | undefined;
   private readonly scripts = new Map<string, { contextId: number | undefined; handle: Promise<string> }>();
   private documents = 0;
@@ -64,6 +66,7 @@ export class PageTarget implements InputTarget {
 
   navigated(url: string): void {
     this.address = url;
+    this.emit('navigation');
   }
 
   isClosed(): boolean {
@@ -145,6 +148,7 @@ export class PageTarget implements InputTarget {
   /** A frame inside the page navigated. */
   navigatedInChildFrame(): void {
     this.inChildFrames += 1;
+    this.emit('navigation');
   }
 
   /** Whether the current document has fired its load event. */
@@ -252,8 +256,8 @@ export class PageTarget implements InputTarget {
     if (this.isolated === undefined) {
       const session = this.session;
       const world = (async () => {
-        const { frameTree } = await session.send('Page.getFrameTree');
-        const { executionContextId } = await session.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: WORLD_NAME, grantUniveralAccess: false });
+        const frameId = this.mainFrame ?? (await session.send('Page.getFrameTree')).frameTree.frame.id;
+        const { executionContextId } = await session.send('Page.createIsolatedWorld', { frameId, worldName: WORLD_NAME, grantUniveralAccess: false });
         return executionContextId;
       })();
       this.isolated = world;
@@ -265,7 +269,7 @@ export class PageTarget implements InputTarget {
   }
 
   /**
-   * Keeps a function as a private DevTools handle until Chromium destroys
+   * Keeps a remote object as a private DevTools handle until Chromium destroys
    * its context. Only constant engine sources belong here, never call data.
    * A failed installation leaves the next read free to try again.
    */
@@ -293,14 +297,8 @@ export class PageTarget implements InputTarget {
    * `EvaluateError` when the code throws.
    */
   async evaluateInPage(source: string, arg: unknown): Promise<unknown> {
-    const { session } = this;
-    const { result: scope } = await session.send('Runtime.evaluate', { expression: 'globalThis' });
-    if (scope.objectId === undefined) throw new Error('the page has no global object to run code on');
-    try {
-      return await callForPlainData(session, { objectId: scope.objectId, source, arg, userGesture: true });
-    } finally {
-      void session.send('Runtime.releaseObject', { objectId: scope.objectId }).catch(() => undefined);
-    }
+    const [objectId, project] = await Promise.all([this.script('globalThis'), this.script(plainData.toString())]);
+    return await callForPlainData(this.session, { objectId, project, source, arg, userGesture: true });
   }
 
   /**

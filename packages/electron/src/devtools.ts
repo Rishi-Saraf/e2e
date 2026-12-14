@@ -26,17 +26,17 @@ export interface PageReadOptions {
 }
 
 /** The nodes one projection of a document listed. */
-export interface PageNodes {
-  readonly nodes: RawObservedNode[];
+export interface PageNodes<Node = RawObservedNode> {
+  readonly nodes: Node[];
   /** The id the reader stamped on each node's element, aligned with `nodes`. */
   readonly ids: string[];
   readonly truncated: boolean;
 }
 
 /** One document's read, as the page answers it. */
-export interface PageRead extends PageNodes {
+export interface PageRead<Node = RawObservedNode> extends PageNodes<Node> {
   /** The observation projection of the same document, read in the same call, when the read asked for one. */
-  readonly screen?: PageNodes;
+  readonly screen?: PageNodes<Node>;
   readonly title: string;
   /** The window's inner size, in CSS pixels. */
   readonly viewport: { readonly width: number; readonly height: number };
@@ -47,12 +47,47 @@ export interface PageRead extends PageNodes {
 }
 
 /**
+ * Sent to the page. A row avoids quoting the same keys for every node twice (the reader's JSON inside
+ * the protocol's). Keep null, false and empty strings distinct. Only an iframe has frame metadata.
+ */
+function packNode(node: RawObservedNode) {
+  const { checked, disabled, selected, expanded, pressed, focused, hidden, secure, readonly, empty } = node.states;
+  const frame = node.frameSelector === undefined ? null : { frameSelector: node.frameSelector, frame: node.frame, frameInset: node.frameInset };
+  return [
+    node.parent, node.role, node.name, node.labels, node.text, node.value, node.selection, node.inputPurpose,
+    checked, disabled, selected, expanded, pressed, focused, hidden, secure, readonly, empty,
+    node.level, node.attributes, node.testId, node.rect, node.origin, node.ariaHidden ?? false, frame,
+  ] as const;
+}
+
+/** Restores the reader's shape before either projection is assembled. */
+function unpackNode(row: ReturnType<typeof packNode>): RawObservedNode {
+  const [
+    parent, role, name, labels, text, value, selection, inputPurpose,
+    checked, disabled, selected, expanded, pressed, focused, hidden, secure, readonly, empty,
+    level, attributes, testId, rect, origin, ariaHidden, frame,
+  ] = row;
+  const node: RawObservedNode = {
+    parent, role, name, labels, text, value, selection, inputPurpose,
+    states: { checked, disabled, selected, expanded, pressed, focused, hidden, secure, readonly, empty },
+    level, attributes, testId, rect, origin,
+  };
+  if (ariaHidden) node.ariaHidden = true;
+  if (frame !== null) {
+    node.frameSelector = frame.frameSelector;
+    if (frame.frame !== undefined) node.frame = frame.frame;
+    if (frame.frameInset !== undefined) node.frameInset = frame.frameInset;
+  }
+  return node;
+}
+
+/**
  * The read, as one function expression of `(options, selectors)`. Its answer
  * is encoded for transfer (`encodeJsonTransfer`), one string that crosses
  * the protocol in one piece; Electron is Chromium, which takes non-ASCII
  * text faster as base64.
  */
-const PAGE_READ = `(options, selectors, screen) => {
+const PAGE_READ = `(options, selectors) => {
   const readSemantics = ${readSemanticsFunction.toString()};
   const encodeJsonTransfer = ${encodeJsonTransfer.toString()};
   const queryAll = ${queryAll.toString()};
@@ -71,12 +106,15 @@ const PAGE_READ = `(options, selectors, screen) => {
   }
   const registry = ${JSON.stringify(REGISTRY_KEY)};
   const read = readSemantics(document.documentElement, { ...options, registry, keep });
-  const listed = new Set(read.ids);
   const selected = Object.create(null);
-  for (const selector in matched) selected[selector] = matched[selector].map((element) => element[REF_KEY]).filter((id) => listed.has(id));
-  const part = (read) => ({ nodes: read.nodes, ids: read.ids, truncated: read.truncated });
+  if (selectors.length > 0) {
+    const listed = new Set(read.ids);
+    for (const selector in matched) selected[selector] = matched[selector].map((element) => element[REF_KEY]).filter((id) => listed.has(id));
+  }
+  const packNode = ${packNode.toString()};
+  const part = (read) => ({ nodes: read.nodes.map(packNode), ids: read.ids, truncated: read.truncated });
   const data = { ...part(read), title: document.title, viewport: { width: innerWidth, height: innerHeight }, selected, invalid };
-  if (screen !== null) data.screen = part(readSemantics(document.documentElement, { ...options, mode: screen, registry }));
+  if (read.screen) data.screen = part(read.screen);
   return encodeJsonTransfer(data, true);
 }`;
 
@@ -111,9 +149,34 @@ function newObjectGroup(): string {
 }
 
 export class DevTools {
+  constructor(private readonly action?: { page: PageTarget; contextId: number; group: string; nodes: Map<number, string> }) {}
+
+  /**
+   * Resolve a node once for the checks and input of one action. Its handle stays in the original
+   * isolated world, and each operation still checks attachment. Release even on cancellation.
+   */
+  withAction(page: PageTarget, run: (tools: DevTools) => Promise<void>): Promise<void> {
+    return this.inWorld(page, (_session, contextId, group) => run(new DevTools({ page, contextId, group, nodes: new Map() })));
+  }
+
+  /** Resolves the isolated-world handle, shared only within the action's object group. */
+  private async resolveNode(page: PageTarget, backendNodeId: number, executionContextId: number, objectGroup: string): Promise<string> {
+    const handles = this.action?.nodes;
+    const cached = handles?.get(backendNodeId);
+    if (cached !== undefined) return cached;
+    const { object } = await page.session.send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup });
+    if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the window`);
+    handles?.set(backendNodeId, object.objectId);
+    return object.objectId;
+  }
+
   /** Runs `work` in the window's isolated world with an object group of its own, released when the call ends. */
   private async inWorld<T>(page: PageTarget, work: (session: Session, contextId: number, group: string) => Promise<T>): Promise<T> {
     const { session } = page;
+    if (this.action !== undefined) {
+      if (this.action.page !== page) throw stale('the node belongs to another window');
+      return await work(session, this.action.contextId, this.action.group);
+    }
     const contextId = await page.world();
     const group = newObjectGroup();
     try {
@@ -125,18 +188,16 @@ export class DevTools {
 
   /**
    * Runs one of `NodeOps` on a node in the isolated world and returns its
-   * JSON result. The node is resolved fresh from its backend id, so a node
-   * the document dropped fails as stale.
+   * JSON result. A node the document dropped fails as stale.
    */
   callOn<K extends keyof NodeOps>(page: PageTarget, backendNodeId: number, name: K, ...args: Parameters<NodeOps[K]>): Promise<ReturnType<NodeOps[K]>> {
     return this.inWorld(page, async (session, executionContextId, objectGroup) => {
-      const { object } = await session.send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup });
-      if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the window`);
+      const node = await this.resolveNode(page, backendNodeId, executionContextId, objectGroup);
       const { result, exceptionDetails } = await session.send('Runtime.callFunctionOn', {
         objectId: await page.script(NODE_OP, executionContextId),
         functionDeclaration: CALL,
         objectGroup,
-        arguments: [{ objectId: object.objectId }, { value: name }, { value: args }],
+        arguments: [{ objectId: node }, { value: name }, { value: args }],
         returnByValue: true,
         awaitPromise: true,
       });
@@ -152,17 +213,18 @@ export class DevTools {
    */
   followLabel(page: PageTarget, backendNodeId: number): Promise<number> {
     return this.inWorld(page, async (session, executionContextId, objectGroup) => {
-      const { object } = await session.send('DOM.resolveNode', { backendNodeId, executionContextId, objectGroup });
-      if (object.objectId === undefined) throw stale(`node ${backendNodeId} is no longer in the window`);
+      const node = await this.resolveNode(page, backendNodeId, executionContextId, objectGroup);
       const { result, exceptionDetails } = await session.send('Runtime.callFunctionOn', {
         objectId: await page.script(NODE_OP, executionContextId),
         functionDeclaration: CALL,
         objectGroup,
-        arguments: [{ objectId: object.objectId }, { value: 'followLabel' satisfies keyof NodeOps }, { value: [] }],
+        arguments: [{ objectId: node }, { value: 'followLabel' satisfies keyof NodeOps }, { value: [] }],
       });
       if (exceptionDetails !== undefined) throw new Error(thrown(exceptionDetails));
       if (result.objectId === undefined) return backendNodeId;
-      return (await session.send('DOM.describeNode', { objectId: result.objectId })).node.backendNodeId;
+      const control = (await session.send('DOM.describeNode', { objectId: result.objectId })).node.backendNodeId;
+      this.action?.nodes.set(control, result.objectId);
+      return control;
     });
   }
 
@@ -206,16 +268,20 @@ export class DevTools {
    * queries `selectors` in the same call.
    */
   async read(page: PageTarget, options: PageReadOptions, selectors: readonly string[]): Promise<PageRead> {
-    const { screen, ...read } = options;
     const { result, exceptionDetails } = await page.session.send('Runtime.callFunctionOn', {
       objectId: await page.script(PAGE_READ),
       functionDeclaration: CALL,
-      arguments: [{ value: read }, { value: selectors }, { value: screen ?? null }],
+      arguments: [{ value: options }, { value: selectors }],
       returnByValue: true,
     });
     if (exceptionDetails !== undefined) throw new Error(thrown(exceptionDetails));
     // The reader's own answer; the caller checks that its ids and nodes align.
-    return decodeJsonTransfer(result.value as JsonTransfer<PageRead>);
+    const { nodes, screen: trace, ...data } = decodeJsonTransfer(result.value as JsonTransfer<PageRead<ReturnType<typeof packNode>>>);
+    return {
+      ...data,
+      nodes: nodes.map(unpackNode),
+      ...(trace === undefined ? {} : { screen: { ...trace, nodes: trace.nodes.map(unpackNode) } }),
+    };
   }
 
   /**

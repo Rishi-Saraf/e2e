@@ -119,13 +119,18 @@ export function placeMasks(selector: string): MaskState {
     // cannot say its zoom, the boxes are measured below all the same, and one that misses its element withholds the capture.
     const zoom = (layer as { readonly currentCSSZoom?: number }).currentCSSZoom ?? 1;
     const boxes: string[] = [];
-    for (const element of elements) {
-      const { x, y, width, height } = element.getBoundingClientRect();
+    // Read all geometry before changing the layer, then verify the finished layer in a single layout pass.
+    const targets = elements.map((element) => element.getBoundingClientRect());
+    const masks = targets.map(({ x, y, width, height }) => {
       boxes.push([x, y, width, height].map(Math.round).join(','));
       const box = document.createElement('div');
       box.style.cssText = important(['all: initial', 'display: block', 'position: fixed', `left: ${x / zoom}px`, `top: ${y / zoom}px`, `width: ${width / zoom}px`, `height: ${height / zoom}px`, 'background: #000000', 'opacity: 1', 'visibility: visible']);
       layer.append(box);
-      // Measured, not assumed: a page can lay the layer out in ways no formula here foresees.
+      return box;
+    });
+    for (const [index, box] of masks.entries()) {
+      // A :has() rule can move the field while the masks are present and move it back on cleanup.
+      const { x, y, width, height } = elements[index]!.getBoundingClientRect();
       const drawn = box.getBoundingClientRect();
       covered &&= drawn.left <= x + 1 && drawn.top <= y + 1 && drawn.right >= x + width - 1 && drawn.bottom >= y + height - 1;
     }

@@ -72,8 +72,9 @@ export async function actionablePoint(target: WaitTarget, enabled: boolean): Pro
   let point: ViewportPoint | undefined;
   let covered = false;
   const probe = async (): Promise<ViewportPoint | string> => {
-    const state = await devtools.callOn(window.page, backendNodeId, 'checkEnabled', enabled);
+    const state = await devtools.callOn(window.page, backendNodeId, 'pointerTarget', enabled);
     if (!state.ok) return state.reason;
+    if (state.point !== undefined) return state.point;
     // After a read where something covered the element, it is scrolled to the window's centre, clear of sticky chrome at an edge.
     if (covered) await devtools.callOn(window.page, backendNodeId, 'scrollIntoView');
     else await session.send('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => devtools.callOn(window.page, backendNodeId, 'scrollIntoView'));

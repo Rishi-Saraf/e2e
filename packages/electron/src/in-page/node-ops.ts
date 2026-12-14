@@ -21,6 +21,8 @@ export interface NodeOps {
   checkConnected(): Readiness;
   /** In the document, visible, and enabled when `enabled` asks. */
   checkEnabled(enabled: boolean): Readiness;
+  /** Also returns a ready hit point when the target needs no scrolling. */
+  pointerTarget(enabled: boolean): Readiness & { readonly point?: { readonly x: number; readonly y: number } };
   /** Whether a click at the viewport point lands on the element, a node inside it, or a label for it. */
   hitTest(x: number, y: number): Readiness;
   scrollIntoView(): void;
@@ -35,11 +37,10 @@ export interface NodeOps {
   blur(): void;
   /** A text field or editing host that is enabled and not read-only. */
   checkEditable(): Readiness;
-  /**
-   * Sets the value of an input that takes no typed text, with its input and
-   * change events; null when the value is to be typed instead.
-   */
+  /** Sets a picker with its input and change events, returning null for a field that takes typing. */
   setValue(value: string): Readiness | null;
+  /** Sets a picker directly, or focuses and selects the text to replace. */
+  prepareFill(value: string): Readiness | 'selected' | 'empty' | 'moved';
   /**
    * Focuses the element and selects its whole content: `selected`, or
    * `empty` when an element in an editing host has no content and the
@@ -63,10 +64,8 @@ export interface NodeOps {
   selectOption(wanted: WantedOption): Readiness;
   /** An enabled file input. */
   checkFileInput(): Readiness;
-  /** Whether the file input takes `count` files: more than one needs `multiple`. */
-  takesFiles(count: number): Readiness;
-  /** Whether the file input takes a directory, the files under it, as one with `webkitdirectory` does; whether or not it is still in the document, as a chooser's input need not be. */
-  takesDirectory(): boolean;
+  /** Upload constraints, also readable on the detached input of a file chooser. */
+  fileOptions(inDocument: boolean): { readonly multiple: boolean; readonly directory: boolean };
   /** Empties a file input, with its input and change events; `inDocument` fails it as detached once the document dropped it. */
   clearFiles(inDocument: boolean): void;
   /** Sets a file input's files, made here from their bytes, with its input and change events; `inDocument` as for `clearFiles`. */
@@ -104,7 +103,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const FOLLOW_LABEL_STOPS = 'a, input, textarea, button, select, [role=link], [role=button], [role=checkbox], [role=switch], [role=radio]';
   /** The node's element. A node the document dropped fails as one: the harness locates it again, where a reason would only wait out the deadline. */
   const live = (): Element => {
-    if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
+    if (owner?.isConnected !== true || owner.ownerDocument !== document) throw new Error('Node is detached: it is no longer in the document');
     return owner;
   };
   /**
@@ -227,6 +226,22 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (getComputedStyle(element).visibility !== 'visible') return { ok: false, reason: 'it is not visible' };
       return { ok: true };
     },
+    pointerTarget(enabled) {
+      const state = ops.checkEnabled(enabled);
+      if (!state.ok) return state;
+      const element = live();
+      // A fully visible HTML box that already takes the hit needs neither scrolling nor protocol geometry.
+      // Keep Chromium's quads and visual viewport for clipping, zoom, SVG, and controls drawn by a label.
+      if (element instanceof HTMLElement && visualViewport?.scale === 1) {
+        const box = element.getClientRects()[0];
+        if (box && box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0 && box.right <= visualViewport.width && box.bottom <= visualViewport.height) {
+          const x = Math.round(box.left + box.width / 2);
+          const y = Math.round(box.top + box.height / 2);
+          if (ops.hitTest(x, y).ok) return { ok: true, point: { x, y } };
+        }
+      }
+      return { ok: true };
+    },
     hitTest(x, y) {
       const element = live();
       const root = element.getRootNode();
@@ -293,6 +308,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // A value can be set on a field no user reaches; typing into one would fail on its own.
       if (!element.checkVisibility({ visibilityProperty: true })) return { ok: false, reason: 'it is not visible' };
       return { ok: true };
+    },
+    prepareFill(value) {
+      return ops.setValue(value) ?? ops.selectContents();
     },
     setValue(value) {
       const element = live();
@@ -393,13 +411,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (isInert(element)) return { ok: false, reason: 'it is inert (a modal or the app blocks it)' };
       return { ok: true };
     },
-    takesFiles(count) {
-      const input = live();
-      if (count > 1 && input instanceof HTMLInputElement && !input.multiple) return { ok: false, reason: `the file input takes one file, not ${count}: it has no multiple attribute` };
-      return { ok: true };
-    },
-    takesDirectory() {
-      return owner instanceof HTMLInputElement && owner.webkitdirectory;
+    fileOptions(inDocument) {
+      const input = fileInput(inDocument);
+      return { multiple: input.multiple, directory: input.webkitdirectory };
     },
     clearFiles(inDocument) {
       const input = fileInput(inDocument);

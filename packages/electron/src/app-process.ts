@@ -286,10 +286,25 @@ export class AppProcess {
     } else {
       await placeDownloads(main, downloads, Math.min(left(), DOWNLOADS_SETUP_MS));
       await watchQuit(main, Math.min(left(), ANSWER_MS));
-      await keepWindowsDrawing(main, Math.min(left(), ANSWER_MS));
+      // Give process.versions the remaining launch budget. The browser fallback can report a custom user agent.
+      const facts = await answerWithin(main.evaluate(({ app: electronApp, webContents }) => {
+        // A hidden window stops drawing on Linux and Windows unless background throttling is off.
+        try {
+          electronApp.on('browser-window-created', (_event, window) => window.webContents.setBackgroundThrottling(false));
+          for (const contents of webContents.getAllWebContents()) contents.setBackgroundThrottling(false);
+        } catch {
+          // A webContents that closed must not cost the launch its app directory.
+        }
+        return { directory: electronApp.getAppPath(), electron: process.versions.electron ?? '', chromium: process.versions.chrome ?? '' };
+      }, undefined), left());
+      if (facts !== undefined) {
+        setup.events.versions({ electron: facts.electron, chromium: facts.chromium });
+        return facts.directory;
+      }
     }
-    const versions = await answerWithin(readVersions(app, main), left());
+    const versions = await answerWithin(readVersions(app), left());
     if (versions !== undefined) setup.events.versions(versions);
+    // A main process that was busy while the window was set up may now answer the file boundary.
     return main === undefined ? undefined : await answerWithin(main.evaluate(({ app: electronApp }) => electronApp.getAppPath(), undefined), Math.min(left(), ANSWER_MS));
   }
 
@@ -379,7 +394,6 @@ export class AppProcess {
   private async follow(page: PageTarget, report: AppReport, browser: Connection): Promise<void> {
     const { session } = page;
     const { log } = report;
-    let mainFrame: string | undefined;
     const navigatedTo = (url: string): void => {
       page.navigated(url);
       if (this.windows.isShownPage(page)) report.navigated(url);
@@ -421,13 +435,13 @@ export class AppProcess {
         page.navigatedInChildFrame();
         return;
       }
-      mainFrame = frame.id;
+      page.mainFrame = frame.id;
       page.documentChanged();
       navigatedTo(frame.url + (frame.urlFragment ?? ''));
     });
     session.on('Page.navigatedWithinDocument', ({ frameId, url }) => {
-      if (frameId !== mainFrame) {
-        if (mainFrame !== undefined) page.navigatedInChildFrame();
+      if (frameId !== page.mainFrame) {
+        if (page.mainFrame !== undefined) page.navigatedInChildFrame();
         return;
       }
       page.navigatedWithinDocument();
@@ -439,7 +453,7 @@ export class AppProcess {
     const enabled = session.send('Page.enable');
     for (const start of [
       session.send('Page.getFrameTree').then(({ frameTree }) => {
-        mainFrame ??= frameTree.frame.id;
+        page.mainFrame ??= frameTree.frame.id;
       }),
       session.send('Runtime.enable'),
       session.send('Log.enable'),
@@ -496,19 +510,15 @@ export class AppProcess {
     return (await answerWithin(visible, VISIBILITY_MS)) === true;
   }
 
-  /** The OS window title of a page's `BrowserWindow`, read in the main process; undefined for a view, or when the app does not answer. */
-  async windowTitle(page: PageTarget): Promise<string | undefined> {
+  /** Reads a set of OS titles in one inspector call, bounded even if the main process is busy. */
+  async windowTitles(pages: readonly PageTarget[]): Promise<readonly (string | null)[] | undefined> {
     const main = this.app === undefined ? undefined : await answerWithin(this.app.main, TITLE_MS);
     if (main === undefined) return undefined;
-    const title = await answerWithin(
-      main.evaluate(osWindowTitle, page.targetId),
-      TITLE_MS,
-    );
-    return title ?? undefined;
+    return await answerWithin(main.evaluate(osWindowTitles, pages.map((page) => page.targetId)), TITLE_MS);
   }
 
   /**
-   * The OS window title of a page's `BrowserWindow`, as `windowTitle` reads
+   * The OS window title of a page's `BrowserWindow`, as `windowTitles` reads
    * it, but waited for as long as the caller waits: '' only when the app
    * answered with none (a view, or an app with no main-process inspector),
    * never because it answered late.
@@ -518,7 +528,7 @@ export class AppProcess {
     if (app === undefined) throw this.notRunning();
     const main = await app.main;
     if (main === undefined) return '';
-    return (await main.evaluate(osWindowTitle, page.targetId)) ?? '';
+    return (await main.evaluate(osWindowTitles, [page.targetId]))[0] ?? '';
   }
 
   /** The id of the running app's main process, which owns its menu bar and its OS windows. */
@@ -592,13 +602,13 @@ async function quitGracefully(app: RunningApp, graceMs: number): Promise<boolean
   } else {
     // A beforeunload guard would keep its window open, and the app's quit handlers from running: Electron ignores one
     // whose will-prevent-unload event is prevented.
-    await answerWithin(
-      main.evaluate(({ webContents }) => {
+    void main.evaluate(({ webContents, app: electronApp }) => {
+      try {
         for (const contents of webContents.getAllWebContents()) contents.on('will-prevent-unload', (event) => event.preventDefault());
-      }, undefined),
-      Math.min(graceMs, ANSWER_MS),
-    );
-    void main.evaluate(({ app: electronApp }) => electronApp.quit(), undefined).catch(() => undefined);
+      } finally {
+        electronApp.quit();
+      }
+    }, undefined).catch(() => undefined);
   }
   return (await answerWithin(process.exited, graceMs)) !== undefined;
 }
@@ -686,11 +696,12 @@ function describeExit({ code, signal }: ProcessExit): string {
   return signal !== null ? `on ${signal}` : code !== null ? `with exit code ${code}` : '';
 }
 
-/** The Electron and Chromium versions of the running app, for the report's environment. */
-/** Runs in the main process: the title of the `BrowserWindow` that shows a DevTools target, undefined for a view. */
-function osWindowTitle({ BrowserWindow, webContents }: ElectronMainModule, targetId: string): string | undefined {
-  const contents = webContents.fromDevToolsTargetId(targetId);
-  return contents === undefined ? undefined : BrowserWindow.fromWebContents(contents)?.getTitle();
+/** Runs in the main process. A view or a target that closed has no title of its own. */
+function osWindowTitles({ BrowserWindow, webContents }: ElectronMainModule, ids: readonly string[]): (string | null)[] {
+  return ids.map((id) => {
+    const contents = webContents.fromDevToolsTargetId(id);
+    return contents === undefined ? null : BrowserWindow.fromWebContents(contents)?.getTitle() ?? null;
+  });
 }
 
 /**
@@ -706,8 +717,7 @@ function mediaSourceId({ BrowserWindow, webContents }: ElectronMainModule, targe
   return window?.webContents.id === contents.id ? window.getMediaSourceId() : undefined;
 }
 
-async function readVersions(app: RunningApp, main: MainProcess | undefined): Promise<{ electron: string; chromium: string }> {
-  if (main !== undefined) return await main.evaluate(() => ({ electron: process.versions.electron ?? '', chromium: process.versions.chrome ?? '' }), undefined);
+async function readVersions(app: RunningApp): Promise<{ electron: string; chromium: string }> {
   // Without the main process, the browser's own answer: the app can change its user agent, so this is the fallback.
   const { product, userAgent } = await app.process.browser.root.send('Browser.getVersion');
   return { electron: /Electron\/(\S+)/.exec(userAgent)?.[1] ?? '', chromium: product.replace(/^[^/]*\//, '') };
@@ -795,25 +805,6 @@ async function watchQuit(main: MainProcess, withinMs: number): Promise<void> {
     for (const window of BrowserWindow.getAllWindows()) watch(window);
     app.on('browser-window-created', (_event, window) => watch(window));
   }, undefined), withinMs);
-}
-
-/**
- * Keeps the app's windows drawing while the app hides them, as the engine's
- * launch switches keep covered ones. `hide()` stops a window's compositor on
- * Windows and Linux: a screenshot of it then never returns and a recording
- * gets no frame, whatever the DevTools protocol asks for. Electron keeps the
- * compositor of a window whose contents have background throttling off, so
- * it is turned off for every window, the ones opened later too. Only the
- * main process can: an app with no inspector keeps the limit.
- */
-async function keepWindowsDrawing(main: MainProcess, withinMs: number): Promise<void> {
-  await answerWithin(
-    main.evaluate(({ app: electronApp, webContents }) => {
-      for (const contents of webContents.getAllWebContents()) contents.setBackgroundThrottling(false);
-      electronApp.on('browser-window-created', (_event, window) => window.webContents.setBackgroundThrottling(false));
-    }, undefined),
-    withinMs,
-  );
 }
 
 /**

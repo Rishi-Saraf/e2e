@@ -36,13 +36,15 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     testIdAttribute: string;
     secureFieldSelector: string;
     mode: Mode;
+    /** A traced locator also needs the bounded observation of the same document. */
+    screen?: Extract<SemanticMode, { kind: 'tree' }>;
     registry?: Registry;
     /** Elements an `all` read lists though the walk does not read them, set by a caller already in the page: the ones a selector matched. */
     keep?: ReadonlySet<Element>;
   },
 ): SemanticResult<Mode, Registry> => {
   // A named form control can shadow a method on its form.
-  const hasAttribute = Element.prototype.hasAttribute;
+  const { getAttribute, hasAttribute, matches } = Element.prototype;
   const SKIP_TAGS = [
     'script',
     'style',
@@ -89,7 +91,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * state already says more than. Node mode is the full locator-read surface,
    * and the only one that reports `empty`, which only `toBeEmpty` reads.
    */
-  const projection: {
+  interface Projection {
     attributes: readonly string[] | null;
     textLimit: number | null;
     nameLimit: number | null;
@@ -100,12 +102,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     emptyState: boolean;
     /** Whether a range widget reports its value. A locator read does; the tree keeps what the model and the recordings read. */
     rangeValue: boolean;
-  } =
-    options.mode.kind === 'tree'
+  }
+  const projectionOf = (mode: SemanticMode): Projection =>
+    mode.kind === 'tree'
       ? {
           attributes: ['type', 'autocomplete', 'href', 'role', 'placeholder'],
-          textLimit: options.mode.textLimit,
-          nameLimit: options.mode.nameLimit,
+          textLimit: mode.textLimit,
+          nameLimit: mode.nameLimit,
           redactHref: true,
           lineText: true,
           documentRoot: true,
@@ -124,6 +127,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
           emptyState: true,
           rangeValue: true,
         };
+
+  const primary: SemanticMode = options.mode;
+  const screen = primary.kind === 'tree' ? primary : options.screen;
 
   /**
    * Per-element memo for the facts several passes need. A tree walk asks for
@@ -605,9 +611,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   /** An element's `::after` contribution, once per read. */
   const afterContentOf = memoized((el: Element) => generatedContentOf(el, '::after'));
 
+  const isAriaHidden = (el: Element): boolean => getAttribute.call(el, 'aria-hidden')?.toLowerCase() === 'true';
+
   /** True for a subtree the name computation drops: aria-hidden, or hidden by style as innerText leaves it out. */
   const isNameHidden = (el: Element, style: CSSStyleDeclaration | undefined): boolean =>
-    (el.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true' ||
+    isAriaHidden(el) ||
     (style !== undefined && (style.display === 'none' || style.visibility === 'hidden'));
 
   /** `alt` of an element HTML-AAM names by it: an `<img>` or an `<input type="image">`. */
@@ -1110,7 +1118,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const parent = el.assignedSlot ?? parentOrHostOf(el);
     if (parent === null || !flowsInLine(el)) return false;
     if (!ownsLine(parent)) return isReadInLine(parent);
-    const fits = projection.textLimit === null || lineTextOf(parent).length <= projection.textLimit;
+    const fits = screen === undefined || lineTextOf(parent).length <= screen.textLimit;
     return fits && !isHidden(parent);
   });
 
@@ -1354,7 +1362,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * unlisted.
    */
   const hidesSubtree = (el: Element, style: CSSStyleDeclaration | undefined): boolean =>
-    (el.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true' ||
+    isAriaHidden(el) ||
     isInert(el, style) ||
     style === undefined ||
     style.display === 'none' ||
@@ -1802,7 +1810,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return (el.textContent ?? '').trim() === '';
   };
 
-  const describe = (el: Element, style = styleOf(el)): RawNodeData => {
+  const describe = (el: Element, projection: Projection, style = styleOf(el)): RawNodeData => {
     const tag = el.tagName.toLowerCase();
     const autocomplete = (el.getAttribute('autocomplete') ?? '').toLowerCase();
 
@@ -1872,7 +1880,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     } else if (autocomplete === 'one-time-code') inputPurpose = 'one-time-code';
 
     const attributes: Record<string, string> = Object.create(null);
-    for (const attribute of Array.from(el.attributes)) {
+    const attrs = el.attributes;
+    for (let index = 0; index < attrs.length; index += 1) {
+      const attribute = attrs[index]!;
       if (
         projection.attributes === null ||
         projection.attributes.indexOf(attribute.name) !== -1 ||
@@ -1972,17 +1982,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   if (options.mode.kind === 'hidden') return isHidden(element) as SemanticResult<Mode, Registry>;
   if (options.mode.kind === 'frameInset') return frameInsetOf(element, styleOf(element)) as SemanticResult<Mode, Registry>;
   if (options.mode.kind === 'node') {
-    return describe(element) as SemanticResult<Mode, Registry>;
+    return describe(element, projectionOf(options.mode)) as SemanticResult<Mode, Registry>;
   }
-
-  const maxNodes = options.mode.maxNodes;
-  const nodes: RawObservedNode[] = [];
-  const elements: Element[] = [];
-  const ids: string[] = [];
-  /** Each listed iframe's window, by the node's `frame` index: an engine's protocol answers a window as its frame. */
-  const frames: (Window | null)[] = [];
-  let nextId = options.mode.idSeed;
-  let truncated = false;
 
   // The engine's node operations find an element again by its id, for as long as it lives in this document. An
   // entry goes when the browser collects its element, so a page that re-renders for hours keeps none for the dead.
@@ -2001,41 +2002,57 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     Object.defineProperty(globalThis, REGISTRY_KEY, { value: made, enumerable: false, configurable: false, writable: false });
     return made;
   })();
-  const observation = (): RawObservation => (registry === undefined ? { nodes, ids, truncated, elements } : { nodes, ids, truncated, frames });
-  // The id lives on the element itself under a registry symbol: invisible to
-  // application code (no attribute, no enumerable property), gone with the
-  // element, and readable by every later observation of the same document.
-  const REF_KEY = Symbol.for('e2e.observation.ref');
-  const stamp = (el: Element): string => {
-    const carrier = el as Element & { [REF_KEY]?: string };
-    let id = carrier[REF_KEY];
-    if (id === undefined) {
-      id = `n${String(nextId)}`;
-      nextId += 1;
-      carrier[REF_KEY] = id;
-    }
-    if (registry !== undefined && registry.get(id)?.deref() !== el) {
-      // Registered before it is kept: an entry in the map always has what drops it.
-      registry.collected.register(el, id);
-      registry.set(id, new WeakRef(el));
-    }
-    return id;
-  };
+  /** Each projection has its own id range and output. Only facts read from this document are shared. */
+  const collect = (mode: Extract<SemanticMode, { kind: 'tree' | 'all' }>) => {
+    const projection = projectionOf(mode);
+    const nodes: RawObservedNode[] = [];
+    const elements: Element[] = [];
+    const ids: string[] = [];
+    /** Each listed iframe's window, by the node's `frame` index: an engine's protocol answers a window as its frame. */
+    const frames: (Window | null)[] = [];
+    let nextId = mode.idSeed;
 
-  const include = (el: Element, parent: number, style = styleOf(el)): number => {
-    const data = describe(el, style);
-    nodes.push({ ...data, parent });
-    if (registry === undefined) elements.push(el);
-    ids.push(stamp(el));
-    return nodes.length - 1;
-  };
+    const observation = (truncated: boolean): RawObservation => (registry === undefined ? { nodes, ids, truncated, elements } : { nodes, ids, truncated, frames });
+    // The id lives on the element itself under a registry symbol: invisible to
+    // application code (no attribute, no enumerable property), gone with the
+    // element, and readable by every later observation of the same document.
+    const REF_KEY = Symbol.for('e2e.observation.ref');
+    const stamp = (el: Element): string => {
+      const carrier = el as Element & { [REF_KEY]?: string };
+      let id = carrier[REF_KEY];
+      if (id === undefined) {
+        id = `n${String(nextId)}`;
+        nextId += 1;
+        carrier[REF_KEY] = id;
+      }
+      if (registry !== undefined && registry.get(id)?.deref() !== el) {
+        // Registered before it is kept: an entry in the map always has what drops it.
+        registry.collected.register(el, id);
+        registry.set(id, new WeakRef(el));
+      }
+      return id;
+    };
 
-  const markFrame = (node: RawObservedNode, el: Element, style: CSSStyleDeclaration | undefined): void => {
-    node.frameSelector = frameSelectorOf(el);
-    node.frameInset = frameInsetOf(el, style);
-    if (registry === undefined) return;
-    node.frame = frames.length;
-    frames.push((el as HTMLIFrameElement).contentWindow);
+    /** Keep node ids and handles aligned even for a filtered read's placeholder root. */
+    const append = (el: Element, node: RawObservedNode): number => {
+      nodes.push(node);
+      if (registry === undefined) elements.push(el);
+      ids.push(stamp(el));
+      return nodes.length - 1;
+    };
+
+    const include = (el: Element, parent: number, style = styleOf(el)): number =>
+      append(el, { ...describe(el, projection, style), parent });
+
+    const markFrame = (node: RawObservedNode, el: Element, style: CSSStyleDeclaration | undefined): void => {
+      node.frameSelector = frameSelectorOf(el);
+      node.frameInset = frameInsetOf(el, style);
+      if (registry === undefined) return;
+      node.frame = frames.length;
+      frames.push((el as HTMLIFrameElement).contentWindow);
+    };
+
+    return { nodes, append, include, markFrame, observation };
   };
 
   // A form answers `children` with its control of that name, so the walks ask the prototype's own getter.
@@ -2054,21 +2071,24 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const host = el.parentElement;
     for (let at = slotOf(el); at !== null && at !== host; at = flatParentOf(at)) {
       dropped ||= hidesSubtree(at, styleOf(at));
-      ariaHidden ||= (at.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true';
+      ariaHidden ||= isAriaHidden(at);
     }
     return { dropped, ariaHidden };
   };
 
-  if (options.mode.kind === 'all') {
+  /** Resolve locator candidates independently of any accompanying screen read. */
+  const readAll = (mode: Extract<SemanticMode, { kind: 'all' }>): RawObservation => {
+    const { nodes, append, include, markFrame, observation } = collect(mode);
+    let truncated = false;
     const { keep } = options;
-    const { filter, countSkipped = false } = options.mode;
+    const { filter, countSkipped = false, maxNodes } = mode;
     if (filter !== undefined) {
       // Candidate-filtered locator read: skips getComputedStyle, describe, and
       // serialization for elements that cannot match the query.
       const slotAriaHiddenOf = (el: Element): boolean => {
         const host = el.parentElement;
         for (let at = slotOf(el); at !== null && at !== host; at = flatParentOf(at)) {
-          if ((at.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true') return true;
+          if (isAriaHidden(at)) return true;
         }
         return false;
       };
@@ -2078,6 +2098,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const parent = parentOrHostOf(el);
         return parent !== null && isDropped(parent);
       });
+      // Match the resolver's whitespace normalization. It still checks each candidate.
+      const normalized = (value: string): string => value.replace(/\s+/gu, ' ').trim();
+      const exact = 'exact' in filter && filter.exact !== undefined ? normalized(filter.exact) : undefined;
       const matchesCandidate = (el: Element, tag: string, listed: boolean): boolean => {
         switch (filter.kind) {
           case 'role': {
@@ -2094,8 +2117,12 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
               hasAttribute.call(el, 'aria-labelledby') ||
               ((el as Element & { labels?: NodeListOf<HTMLLabelElement> | null }).labels?.length ?? 0) > 0
             );
-          case 'testId':
-            return hasAttribute.call(el, options.testIdAttribute);
+          case 'testId': {
+            const value = getAttribute.call(el, options.testIdAttribute);
+            return value !== null && (exact === undefined || normalized(value) === exact);
+          }
+          case 'text':
+            return listed && normalized(matches.call(el, options.secureFieldSelector) ? '' : textOf(el)) === exact;
           case 'placeholder':
             return listed && hasAttribute.call(el, 'placeholder');
           case 'keep':
@@ -2109,6 +2136,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
             if (!(el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio'))) return undefined;
             if (isDropped(el) || !isDrawnByLabel(el, style)) return undefined;
           }
+          if (exact !== undefined && normalized(reportedName(el, accessibleName(el)) ?? '') !== exact) return undefined;
         }
         if (nodes.length >= maxNodes) {
           truncated = true;
@@ -2122,7 +2150,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         return index;
       };
       const rootTag = element.tagName.toLowerCase();
-      const rootAriaHidden = (element.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true';
+      const rootAriaHidden = isAriaHidden(element);
       let rootIncluded = false;
       if (!(filter.kind === 'role' && rootAriaHidden) && matchesCandidate(element, rootTag, true)) {
         rootIncluded = includeCandidate(element, -1, rootTag, rootAriaHidden) !== undefined;
@@ -2146,24 +2174,22 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
           origin: null,
         };
         if (rootAriaHidden) placeholder.ariaHidden = true;
-        nodes.push(placeholder);
-        if (registry === undefined) elements.push(element);
-        ids.push(stamp(element));
+        append(element, placeholder);
       }
       // Counting skipped elements rules out stopping at an aria-hidden subtree or the last selector match.
       let visited = 1;
-      if (!countSkipped && filter.kind === 'role' && rootAriaHidden) return observation() as SemanticResult<Mode, Registry>;
+      if (!countSkipped && filter.kind === 'role' && rootAriaHidden) return observation(truncated);
       let remaining = -1;
       if (!countSkipped && filter.kind === 'keep') {
-        if (keep === undefined || keep.size === 0) return observation() as SemanticResult<Mode, Registry>;
+        if (keep === undefined || keep.size === 0) return observation(truncated);
         remaining = keep.size - (keep.has(element) ? 1 : 0);
       }
-      if (remaining === 0) return observation() as SemanticResult<Mode, Registry>;
+      if (remaining === 0) return observation(truncated);
       const walkFiltered = (el: Element, parent: number, aboveUnread: boolean, aboveAriaHidden: boolean): void => {
         if (truncated || remaining === 0) return;
         const tag = el.tagName.toLowerCase();
         const unread = aboveUnread || SKIP_TAGS.indexOf(tag) !== -1;
-        const ariaHidden = aboveAriaHidden || (el.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true' || slotAriaHiddenOf(el);
+        const ariaHidden = aboveAriaHidden || isAriaHidden(el) || slotAriaHiddenOf(el);
         const skipRole = filter.kind === 'role' && ariaHidden;
         if (skipRole && !countSkipped) return;
         const listed = !unread || keep?.has(el) === true || hasAttribute.call(el, options.testIdAttribute);
@@ -2195,7 +2221,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       };
       const rootKids = childrenOf(element);
       for (let i = 0; i < rootKids.length; i += 1) walkFiltered(rootKids[i]!, 0, false, rootAriaHidden);
-      return observation() as SemanticResult<Mode, Registry>;
+      return observation(truncated);
     }
     /** What an element inherits from the elements above it. */
     interface Above {
@@ -2215,7 +2241,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const style = styleOf(el);
       const slotPath = slotPathOf(el);
       const dropped = above.dropped || slotPath.dropped || hidesSubtree(el, style);
-      const ariaHidden = above.ariaHidden || slotPath.ariaHidden || (el.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true';
+      const ariaHidden = above.ariaHidden || slotPath.ariaHidden || isAriaHidden(el);
       let index = parent;
       // An element the walk does not read (a `<title>`, a `<col>`, a canvas's fallback content) is still one a CSS
       // selector or a test id names, as a browser's own locator finds it: it is listed when a locator asks for it.
@@ -2245,11 +2271,17 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     };
     const rootStyle = styleOf(element);
     const rootIndex = include(element, -1, rootStyle);
-    const root: Above = { unread: false, dropped: hidesSubtree(element, rootStyle), ariaHidden: (element.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true' };
+    const root: Above = { unread: false, dropped: hidesSubtree(element, rootStyle), ariaHidden: isAriaHidden(element) };
     if (root.ariaHidden) nodes[rootIndex]!.ariaHidden = true;
     for (const child of childrenOf(element)) walkAll(child, rootIndex, root);
-    return observation() as SemanticResult<Mode, Registry>;
-  }
+    return observation(truncated);
+  };
+  const located = primary.kind === 'all' ? readAll(primary) : undefined;
+  if (screen === undefined) return located as SemanticResult<Mode, Registry>;
+
+  const { nodes, include, markFrame, observation } = collect(screen);
+  const { maxNodes } = screen;
+  let truncated = false;
 
   /** True when a node carries semantics worth sending to a model. */
   const isInteresting = (el: Element): boolean => {
@@ -2354,8 +2386,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   // The root is the document the screen shows, listed whatever its own box: a
   // page of fixed controls leaves `<html>` with no height of its own.
   nodes[include(element, -1)]!.states.hidden = false;
-  if (isInert(element, styleOf(element))) return observation() as SemanticResult<Mode, Registry>;
-  for (const child of childrenOf(element)) walk(child, 0);
+  if (!isInert(element, styleOf(element))) {
+    for (const child of childrenOf(element)) walk(child, 0);
+  }
 
-  return observation() as SemanticResult<Mode, Registry>;
+  const tree = observation(truncated);
+  return (located === undefined ? tree : { ...located, screen: tree }) as SemanticResult<Mode, Registry>;
 };

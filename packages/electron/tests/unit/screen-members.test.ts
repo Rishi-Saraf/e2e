@@ -1,5 +1,6 @@
 import { FIRST_SCREEN, type Screen } from '@e2e-dev/core/engine';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { AppProcess } from '../../src/app-process.ts';
 import { createScreenMembers } from '../../src/screen-members.ts';
 import type { ElectronSurface } from '../../src/surface.ts';
 import { testSteps } from './helpers/steps.ts';
@@ -48,10 +49,29 @@ describe('a screen\'s waitForURL while the app quits', () => {
 
 describe('screens.list', () => {
   /** Register a page with just the members a listing reads. */
-  function addPage(surface: ElectronSurface, address: string, title: () => Promise<string>): void {
+  function addPage(surface: ElectronSurface, address: string, title: () => Promise<string>, isClosed = () => false): void {
     const windows = (surface as unknown as { windowList: { add(page: unknown): unknown } }).windowList;
-    windows.add({ url: () => address, title, isClosed: () => false, on: () => undefined });
+    windows.add({ url: () => address, title, isClosed, on: () => undefined });
   }
+
+  it('shares one OS title read and keeps titles on their screens when a window closes', async () => {
+    const surface = testSurface();
+    let closed = false;
+    addPage(surface, 'https://app.example/first', async () => '', () => closed);
+    addPage(surface, 'file:///private/notes.html', async () => '');
+    addPage(surface, 'https://app.example/second', async () => '');
+    const read = vi.spyOn(AppProcess.prototype, 'windowTitles').mockImplementation(async () => {
+      closed = true;
+      return ['First', 'Second'];
+    });
+    try {
+      expect((await surface.screens(call())).map(({ title }) => title)).toEqual(['', 'Second']);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(read.mock.calls[0]?.[0].map((page) => page.url())).toEqual(['https://app.example/first', 'https://app.example/second']);
+    } finally {
+      read.mockRestore();
+    }
+  });
 
   it('keeps the open titles on the last millisecond of a screen wait', async () => {
     const surface = testSurface();

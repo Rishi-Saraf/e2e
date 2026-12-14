@@ -119,6 +119,24 @@ afterEach(async () => {
 });
 
 describe('launch', () => {
+  it('reports the runtime versions when setup answers late and the app replaces its user agent', async () => {
+    const { directory } = appWith(`app.userAgentFallback = 'CustomApp/1';
+      app.whenReady().then(() => {
+        const getAppPath = app.getAppPath.bind(app);
+        app.getAppPath = () => {
+          app.getAppPath = getAppPath;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 650);
+          return getAppPath();
+        };
+        ${LOADED};
+      });`);
+    const surface = new ElectronSurface(resolveOptions({}), { projectRoot: directory, app: { appPath: '.' }, executable: electronBinary(), env: process.env });
+    surfaces.push(surface);
+    const call = { signal: new AbortController().signal, timeoutMs: 20_000, origin: 'test' } satisfies EngineCall;
+    await surface.openApp(undefined, call);
+    expect(surface.info()).toEqual(await surface.evaluate(() => ({ electron: process.versions.electron, chromium: process.versions.chrome }), undefined, call));
+  });
+
   it('opens an app beside a window that loads nothing, which is no window to read', async () => {
     const { app, windows, launch } = appWith(`app.whenReady().then(() => { new BrowserWindow({ show: false }); ${LOADED}; });`);
     await launch();
@@ -1451,6 +1469,11 @@ describe('pixels', () => {
     for (const rule of ['[popover]{opacity:0 !important}', 'div{opacity:0 !important}', 'div{background:transparent !important}', 'div{visibility:hidden !important}']) {
       expect(await observed(`<style>${rule}</style><body style="margin:0">${RED_FRAME}</body>`), rule).toEqual({ pixels: true, red: 0, masked: 1 });
     }
+  });
+
+  it('withholds pixels when the mask layer itself moves a password field out from under its mask', async () => {
+    const page = '<style>html:has(:popover-open > :nth-child(2)) #first { transform: translateY(60px) }</style><input type="password" id="first"><input type="password">';
+    expect(await observed(page)).toMatchObject({ pixels: false, masked: 2 });
   });
 
   it('refuses a screenshot when a password field appears, or a masked element moves, after the masks are placed', async () => {

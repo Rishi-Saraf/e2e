@@ -6,7 +6,7 @@
 
 import { ConfigurationError, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
 import type { DevTools } from './devtools.ts';
-import { placeMasks, removeMasks, type MaskState } from '@e2e-dev/dom';
+import { placeMasks, removeMasks, SECURE_FIELD_SELECTOR, type MaskState } from '@e2e-dev/dom';
 import { pixelRatio, viewportSize } from './in-page/node-ops.ts';
 import { inDocument, type WindowRead } from './locate.ts';
 import type { PageTarget } from './page.ts';
@@ -14,7 +14,7 @@ import { MASKED_TAGS } from './snapshot.ts';
 import type { AppWindow } from './windows.ts';
 
 /** Everything that can hold a secure value or show another document in a screenshot: masked, or the capture is not taken. */
-const MASKED_SELECTOR = ['input[type=password i]', ...MASKED_TAGS.map((tag) => tag.toLowerCase())].join(', ');
+const MASKED_SELECTOR = [SECURE_FIELD_SELECTOR, ...MASKED_TAGS.map((tag) => tag.toLowerCase())].join(', ');
 
 /**
  * How many password fields and nested documents in the window's document no

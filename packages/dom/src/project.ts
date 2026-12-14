@@ -28,13 +28,12 @@ export interface FrameChild {
  * before a parent is built. Child documents attach under their iframe nodes.
  */
 export function assembleTree(nodes: readonly RawObservedNode[], ids: readonly string[], framePath: readonly string[], frameChildren: ReadonlyMap<number, FrameChild>): SemanticNode {
-  const childLists: SemanticNode[][] = nodes.map(() => []);
-  const built: SemanticNode[] = [];
+  const childLists: SemanticNode[][] = [];
   for (let index = nodes.length - 1; index >= 0; index -= 1) {
     const raw = nodes[index]!;
     const embedded = frameChildren.get(index);
     // Children were appended last first, so one reverse puts them in document order: prepending each would move every sibling of a wide list again.
-    const children = childLists[index]!.toReversed();
+    const children = childLists[index]?.toReversed() ?? [];
     // A hidden iframe renders nothing of its document, which reads its own nodes as visible all the same.
     const tree = embedded !== undefined && raw.states.hidden ? hideTree(embedded.tree) : embedded?.tree;
     if (tree !== undefined && embedded !== undefined && raw.rect !== null) {
@@ -51,10 +50,10 @@ export function assembleTree(nodes: readonly RawObservedNode[], ids: readonly st
       children.unshift(hideTree(unplaced(embedded.tree)));
     }
     const node = toSemanticNode({ id: ids[index]!, revision: '' }, raw, children, framePath);
-    built[index] = node;
-    if (raw.parent >= 0) childLists[raw.parent]!.push(node);
+    if (index === 0) return node;
+    if (raw.parent >= 0) (childLists[raw.parent] ??= []).push(node);
   }
-  return built[0]!;
+  throw new Error('a document tree needs a root');
 }
 
 /**

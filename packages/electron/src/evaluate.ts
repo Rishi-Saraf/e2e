@@ -27,12 +27,12 @@ export function checkJsonArgument(arg: unknown, caller: string): void {
  */
 export async function callForPlainData(
   session: Session,
-  call: { readonly objectId: string; readonly source: string; readonly leading?: readonly Protocol.Runtime.CallArgument[]; readonly arg: unknown; readonly userGesture?: boolean },
+  call: { readonly objectId: string; readonly project: string; readonly source: string; readonly leading?: readonly Protocol.Runtime.CallArgument[]; readonly arg: unknown; readonly userGesture?: boolean },
 ): Promise<unknown> {
   const { result, exceptionDetails } = await session.send('Runtime.callFunctionOn', {
     objectId: call.objectId,
-    functionDeclaration: `async function (...args) { return (${plainData.toString()})(await (${call.source})(...args)); }`,
-    arguments: [...(call.leading ?? []), call.arg === undefined ? {} : { value: call.arg }],
+    functionDeclaration: `async function (__e2ePlainData, ...args) { return __e2ePlainData(await (${call.source})(...args)); }`,
+    arguments: [{ objectId: call.project }, ...(call.leading ?? []), call.arg === undefined ? {} : { value: call.arg }],
     returnByValue: true,
     awaitPromise: true,
     ...(call.userGesture === true ? { userGesture: true } : {}),

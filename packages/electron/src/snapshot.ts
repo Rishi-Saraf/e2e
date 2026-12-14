@@ -34,7 +34,7 @@ export class DomSnapshot {
   private readonly parents: readonly number[];
   private readonly attributePairs: readonly (readonly number[])[];
   private readonly closedShadow: ReadonlySet<number>;
-  private readonly rendered: ReadonlySet<number>;
+  private readonly layout: readonly number[];
 
   constructor(document: SnapshotDocument, strings: readonly string[]) {
     const { nodes, layout } = document;
@@ -42,7 +42,7 @@ export class DomSnapshot {
     this.names = nodes.nodeName ?? [];
     this.parents = nodes.parentIndex ?? [];
     this.attributePairs = nodes.attributes ?? [];
-    this.rendered = new Set(layout.nodeIndex);
+    this.layout = layout.nodeIndex;
     const types = nodes.shadowRootType;
     this.closedShadow = new Set(types?.index.filter((_, at) => strings[types.value[at]!] === 'closed'));
   }
@@ -56,11 +56,12 @@ export class DomSnapshot {
    */
   unmaskableCount(): number {
     if (this.closedShadow.size === 0) return 0;
+    const rendered = new Set(this.layout);
     let count = 0;
     this.names.forEach((_, index) => {
-      if (!this.rendered.has(index)) return;
       const name = this.strings[this.names[index]!] ?? '';
       if (!this.isPassword(name, index) && !MASKED_TAGS.includes(name)) return;
+      if (!rendered.has(index)) return;
       for (let at = index; at >= 0; at = this.parents[at] ?? -1) {
         if (this.closedShadow.has(at)) {
           count += 1;

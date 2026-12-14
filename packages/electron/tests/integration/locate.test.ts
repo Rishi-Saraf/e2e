@@ -43,6 +43,14 @@ describe('candidate reads', () => {
     expect(await locate({ kind: 'query', query: { kind, value: text('Search') } })).toMatchObject([{ role: 'textbox', name: 'Search' }]);
   });
 
+  it.each(['testId', 'text'] as const)('finds an exact %s match past form controls named getAttribute and matches', async (kind) => {
+    await opened.setContent(`
+      <form><input name="getAttribute"><input name="matches"></form>
+      <button data-testid="Save">Save</button>
+    `);
+    expect(await locate({ kind: 'query', query: { kind, value: text('Save') } })).toMatchObject([{ role: 'button', name: 'Save' }]);
+  });
+
   it('walks past a form with a control named hasAttribute in unread canvas content', async () => {
     await opened.setContent('<div hidden><canvas><form><input name="hasAttribute"></form></canvas></div><button>Save</button>');
     expect(await locate({ kind: 'query', query: { kind: 'text', value: text('Save') } })).toMatchObject([{ role: 'button' }]);
@@ -62,6 +70,15 @@ describe('candidate reads', () => {
     }, []);
     expect(await read(true)).toMatchObject({ nodes: [{ role: null }, { name: 'First' }], truncated: true });
     expect(await read(false)).toMatchObject({ nodes: [{ role: null }, { name: 'First' }, { name: 'Last' }], truncated: false });
+  });
+
+  it('keeps the innermost exact text match across skipped ancestors and normalizes test ids', async () => {
+    await opened.setContent('<div><section><span data-testid="two  words">Two&nbsp;words</span></section></div>');
+    const byText = await locate({ kind: 'query', query: { kind: 'text', value: text('Two words') } });
+    const byId = await locate({ kind: 'query', query: { kind: 'testId', value: text(' two words ') } });
+    expect(byText).toHaveLength(1);
+    expect(byText[0]?.testId).toBe('two  words');
+    expect(byId[0]?.ref).toEqual(byText[0]?.ref);
   });
 
   it('reuses ids across queries but gives a replacement a fresh id and reads its current state', async () => {
@@ -198,6 +215,18 @@ describe('a selector', () => {
 });
 
 describe('the screen a locator hands the trace', () => {
+  it('keeps the complete observation when a name narrows the locator to one checkbox', async () => {
+    await opened.setContent('<input type="checkbox" aria-label="Other"><input type="checkbox" value="token" aria-label="Save draft"><input type="password" value="secret">');
+    const { nodes, screen } = await locateIn(devtools, window, role('checkbox', ' Save  draft '), { testIdAttribute: 'data-testid' }, true);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]).toMatchObject({ value: 'token', states: { checked: false } });
+    const tree = screen?.root.children ?? [];
+    expect(tree.map((node) => node.name)).toContain('Other');
+    expect(tree.find((node) => node.ref.id === nodes[0]?.ref.id)).toMatchObject({ name: 'Save draft', states: { checked: false } });
+    expect(tree.some((node) => node.states?.secure)).toBe(true);
+    expect(JSON.stringify(tree)).not.toMatch(/token|secret/);
+  });
+
   it('is the observation: links by origin and path, and nothing hidden', async () => {
     await opened.setContent(`<a href="https://example.com/confirm?code=SECRET#part">Confirm</a><p style="display:none">Unseen</p>`);
     const expression = css('a');

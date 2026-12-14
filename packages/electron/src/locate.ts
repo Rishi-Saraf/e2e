@@ -109,12 +109,18 @@ function filterFor(expression: LocatorExpression | undefined): AllCandidateFilte
   if (expression.kind !== 'query' || expression.scope !== undefined) return undefined;
   const { query } = expression;
   switch (query.kind) {
+    case 'text':
     case 'testId':
+      if (query.value.kind === 'string' && query.value.exact) return { kind: query.kind, exact: query.value.value };
+      return query.kind === 'testId' ? { kind: 'testId' } : undefined;
     case 'label':
     case 'placeholder':
       return { kind: query.kind };
     case 'role':
-      return query.value.kind === 'string' && query.value.value !== '' ? { kind: 'role', role: query.value.value } : undefined;
+      if (query.value.kind !== 'string' || query.value.value === '') return undefined;
+      return query.name?.kind === 'string' && query.name.exact
+        ? { kind: 'role', role: query.value.value, exact: query.name.value }
+        : { kind: 'role', role: query.value.value };
     default:
       return undefined;
   }
