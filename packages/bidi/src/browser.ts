@@ -45,6 +45,7 @@ import { MEDIA_KEYS, mediaLabel, mediaProblem, type BidiMedia } from './media.ts
 import { isSize } from './options.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
+import { createWebMcp } from './webmcp.ts';
 import { urlPattern, describeExpectedUrl } from '@e2e-dev/dom';
 
 /** One read of a matcher poll: whether the condition holds (undefined: nothing to read yet), and what was seen. */
@@ -314,6 +315,7 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
     }),
     setViewport: (size: ViewportSize) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
     emulateMedia,
+    webmcp: createWebMcp(surface, step),
     // A step, so the registration is recorded as `context.onDialog`.
     onDialog: step({ name: 'context.onDialog' }, async (_call, handler: DialogHandler) => {
       if (handler !== 'accept' && handler !== 'dismiss' && typeof handler !== 'function') {

@@ -26,6 +26,7 @@ import type { BidiExtension } from './fixtures.ts';
 import { ConfiguredInitScripts } from './init-scripts.ts';
 import { describeBrowser, ensureBrowser } from './install/index.ts';
 import { isExecutableFile } from './launch/executable.ts';
+import { registerEngineOptions } from './live-surface.ts';
 import { resolveOptions, type BidiOptions, type ResolvedBidiOptions } from './options.ts';
 import { validatePermissions } from './permissions.ts';
 import { BidiWorker } from './worker.ts';
@@ -51,7 +52,7 @@ const APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'permissions', 
  */
 export function bidi(options: BidiOptions = {}): BidiEngine {
   const resolved = resolveOptions(options);
-  return defineEngine<undefined, 'web', BidiExtension>({
+  const handle = defineEngine<undefined, 'web', BidiExtension>({
     name: 'bidi',
     version: ownVersion(),
     platform: 'web',
@@ -64,6 +65,8 @@ export function bidi(options: BidiOptions = {}): BidiEngine {
     },
     start: (startOptions) => BidiWorker.start(resolved, startOptions),
   });
+  registerEngineOptions(handle, resolved);
+  return handle;
 }
 
 /** A bidi target opens its app at `app.url`, over http(s): it has no installed app and reads no local file yet. */

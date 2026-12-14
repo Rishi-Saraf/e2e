@@ -58,7 +58,6 @@ const CHROMIUM_ARGS = [
     'NetworkTimeServiceQuerying',
     'AimEnabled',
   ].join(',')}`,
-  '--enable-features=CDPScreenshotNewSurface',
   '--enable-unsafe-swiftshader',
 ];
 
@@ -168,9 +167,11 @@ const FIREFOX_PREFS: Readonly<Record<string, string | number | boolean>> = {
 };
 
 /** The arguments Chromium launches with on `profile`: the switches above, and its DevTools endpoint on a free port. */
-export function chromiumArgs(profile: string, headed: boolean, extra: readonly string[], chromiumSandbox = process.platform !== 'linux'): string[] {
+export function chromiumArgs(profile: string, headed: boolean, extra: readonly string[], chromiumSandbox = process.platform !== 'linux', webmcp = false): string[] {
+  const features = webmcp ? 'CDPScreenshotNewSurface,WebMCP' : 'CDPScreenshotNewSurface';
   return [
     ...CHROMIUM_ARGS,
+    `--enable-features=${features}`,
     ...(chromiumSandbox ? [] : ['--no-sandbox']),
     '--remote-debugging-port=0',
     `--user-data-dir=${profile}`,
@@ -184,8 +185,12 @@ export function chromiumArgs(profile: string, headed: boolean, extra: readonly s
  * Writes the preferences above into `profile` and returns the arguments
  * Firefox launches with on it, its BiDi endpoint on a free port.
  */
-export function firefoxArgs(profile: string, headed: boolean, extra: readonly string[]): string[] {
-  const lines = Object.entries(FIREFOX_PREFS).map(([key, value]) => `user_pref(${JSON.stringify(key)}, ${JSON.stringify(value)});`);
+export function firefoxArgs(profile: string, headed: boolean, extra: readonly string[], webmcp = false): string[] {
+  const prefs: Record<string, string | number | boolean> = {
+    ...FIREFOX_PREFS,
+    ...(webmcp ? { 'dom.modelcontext.enabled': true, 'dom.modelcontext.testing.enabled': true } : {}),
+  };
+  const lines = Object.entries(prefs).map(([key, value]) => `user_pref(${JSON.stringify(key)}, ${JSON.stringify(value)});`);
   writeFileSync(path.join(profile, 'user.js'), `${lines.join('\n')}\n`);
   return [
     '--remote-debugging-port=0',

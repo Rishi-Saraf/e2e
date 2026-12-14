@@ -66,6 +66,11 @@ export interface BidiOptions {
    */
   readonly initScripts?: readonly BidiInitScript[] | undefined;
   /**
+   * Launches the browser with WebMCP enabled (`--enable-features=WebMCP` on Chromium,
+   * `dom.modelcontext.*` preferences on Firefox), so `context.webmcp` can list and call tools.
+   */
+  readonly webmcp?: boolean | undefined;
+  /**
    * How long the engine waits after an action the agent took before the
    * agent observes again, in milliseconds; `false` skips the wait. A test's
    * own steps never wait: `expect` polls their outcome. Default 100.
@@ -87,6 +92,7 @@ const OPTION_KEYS = Object.keys({
   colorScheme: true,
   reducedMotion: true,
   initScripts: true,
+  webmcp: true,
   settle: true,
 } satisfies Record<keyof BidiOptions, true>);
 
@@ -105,6 +111,7 @@ export interface ResolvedBidiOptions {
   readonly colorScheme?: BidiMedia['colorScheme'];
   readonly reducedMotion?: BidiMedia['reducedMotion'];
   readonly initScripts: readonly BidiInitScript[];
+  readonly webmcp: boolean;
   readonly settleMs: number;
 }
 
@@ -204,6 +211,9 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
     if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', problem);
   }
   if (options.initScripts !== undefined) validateInitScripts(options.initScripts);
+  if (options.webmcp !== undefined && typeof options.webmcp !== 'boolean') {
+    throw new ConfigurationError('INVALID_CONFIG', `bidi({ webmcp }) must be true or false, got ${JSON.stringify(options.webmcp)}`);
+  }
   const settle = options.settle === undefined ? DEFAULT_SETTLE_MS : options.settle;
   if (settle !== false && (typeof settle !== 'number' || !Number.isFinite(settle) || settle < 0)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ settle }) takes milliseconds, or false');
   return {
@@ -220,6 +230,7 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
     ...(options.colorScheme === undefined ? {} : { colorScheme: options.colorScheme }),
     ...(options.reducedMotion === undefined ? {} : { reducedMotion: options.reducedMotion }),
     initScripts: options.initScripts === undefined ? [] : [...options.initScripts],
+    webmcp: options.webmcp === true,
     settleMs: settle === false ? 0 : settle,
   };
 }

@@ -11,6 +11,7 @@ describe('resolveOptions', () => {
       viewport: { width: 1280, height: 720 },
       testIdAttribute: 'data-testid',
       initScripts: [],
+      webmcp: false,
       settleMs: 100,
     });
   });
@@ -30,6 +31,7 @@ describe('resolveOptions', () => {
         colorScheme: 'dark',
         reducedMotion: 'reduce',
         initScripts: ['window.__init = 1;'],
+        webmcp: true,
         settle: false,
         testIdAttribute: 'data-test',
       }),
@@ -46,6 +48,7 @@ describe('resolveOptions', () => {
       colorScheme: 'dark',
       reducedMotion: 'reduce',
       initScripts: ['window.__init = 1;'],
+      webmcp: true,
       testIdAttribute: 'data-test',
       settleMs: 0,
     });

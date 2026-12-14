@@ -94,6 +94,8 @@ export class BidiSurface implements EngineDisposable {
   private readonly initScripts: string[];
   private media: BidiMedia;
   private readonly clockState = new ContextClock();
+  /** Event subscriptions registered via `surfaceOf(engine).on()`, stopped when this handle closes. */
+  private readonly liveListeners = new Set<() => void>();
   /**
    * Bumped whenever the handle's user context changes hands: its close and
    * every replacement. Work that outlived its budget sees a newer count and
@@ -139,11 +141,50 @@ export class BidiSurface implements EngineDisposable {
     await this.openUserContext(this.generation);
   }
 
+  /** Whether this context handle has been disposed. */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  /** The currently shown tab, or `INVALID_STATE` when none is open. */
+  requireShownTab(): Tab {
+    const tab = this.tabs.shown;
+    if (tab === undefined || tab.closed) throw invalidState(NO_TAB_OPEN);
+    return tab;
+  }
+
+  /** The active user context id, for `surfaceOf()`. */
+  currentUserContext(): string {
+    return this.requireUserContext();
+  }
+
+  /** The live BiDi connection while this handle is open, for `surfaceOf()`. */
+  liveConnection(): BidiConnection {
+    if (this.closed) throw invalidState('the browser context has closed');
+    return this.connection();
+  }
+
+  /** Subscribes to one BiDi event for the lifetime of this handle, stopping automatically on `dispose()`. */
+  followForHandle<E extends Parameters<BidiConnection['on']>[0]>(event: E, handler: Parameters<BidiConnection['on']>[1]): () => void {
+    const stop = this.liveConnection().on(event, handler as never);
+    let stopped = false;
+    const unsubscribe = (): void => {
+      if (stopped) return;
+      stopped = true;
+      this.liveListeners.delete(unsubscribe);
+      stop();
+    };
+    this.liveListeners.add(unsubscribe);
+    return unsubscribe;
+  }
+
   /** Removes the handle's user context with its tabs, and asks again for every one an earlier removal left. */
   async dispose(options: EngineDisposeOptions): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.generation += 1;
+    for (const stop of this.liveListeners) stop();
+    this.liveListeners.clear();
     const userContext = this.userContext ?? this.pendingUserContext;
     this.userContext = undefined;
     this.pendingUserContext = undefined;

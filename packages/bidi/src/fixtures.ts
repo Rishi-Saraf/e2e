@@ -12,6 +12,7 @@ import type { BrowserClock } from './clock.ts';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
 import type { BidiMedia } from './media.ts';
+import type { WebMcp } from './webmcp.ts';
 
 /** What a session on a `bidi()` target holds, typed for it. */
 export interface BidiFixtures {
@@ -117,6 +118,8 @@ export interface BidiContextMembers {
   emulateMedia(media: BidiMedia): Promise<void>;
   /** Controls time (`Date`, timers, and `requestAnimationFrame`) in every tab and frame of the context. */
   readonly clock: BrowserClock;
+  /** Lists and calls tools the active tab's page registers through WebMCP. */
+  readonly webmcp: WebMcp;
   /** Registers a context-scoped dialog handler and returns an unsubscribe function. */
   onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
 }

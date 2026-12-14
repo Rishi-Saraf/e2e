@@ -73,6 +73,15 @@ const OPTIONAL_EVENTS: readonly (readonly [string, ...string[]])[] = [
   ['network.fetchError', 'network.responseCompleted'],
 ];
 
+/** Open surfaces by the resolved options of the `bidi()` engine that created them, for `surfaceOf()`. */
+const activeSurfaces = new WeakMap<ResolvedBidiOptions, Set<BidiSurface>>();
+
+/** The currently open surfaces of a `bidi()` engine's resolved options in this process. */
+export function openHandles(options: ResolvedBidiOptions): readonly BidiSurface[] {
+  const set = activeSurfaces.get(options);
+  return set === undefined ? [] : [...set];
+}
+
 export class BidiWorker implements EngineWorker<BidiExtension> {
   private browser: LaunchedBrowser | undefined;
   private relaunching: Promise<void> | undefined;
@@ -120,6 +129,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
         headed: start.headed,
         args: options.args,
         chromiumSandbox: options.chromiumSandbox,
+        webmcp: options.webmcp,
         env: process.env,
         timeoutMs: LAUNCH_TIMEOUT_MS,
         signal,
@@ -162,6 +172,12 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     if (this.disposed) throw invalidState('the worker has closed');
     const surface = new BidiSurface(this, options);
     this.handles.add(surface);
+    let active = activeSurfaces.get(this.options);
+    if (active === undefined) {
+      active = new Set();
+      activeSurfaces.set(this.options, active);
+    }
+    active.add(surface);
     try {
       await raceAbort(() => surface.open(), options.signal, 'opening a browser context');
       // A dispose that ran while this opened has closed the browser under it: nothing to hand out.
@@ -246,6 +262,11 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
   /** Forgets a handle that closed. */
   release(handle: BidiSurface): void {
     this.handles.delete(handle);
+    const active = activeSurfaces.get(this.options);
+    if (active !== undefined) {
+      active.delete(handle);
+      if (active.size === 0) activeSurfaces.delete(this.options);
+    }
   }
 
   /** Makes a user context. */
