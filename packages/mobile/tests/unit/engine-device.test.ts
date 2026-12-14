@@ -931,7 +931,9 @@ describe('context device members', () => {
       expect(Date.now() - startedAt).toBeGreaterThanOrEqual(100);
       expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e11' });
     }
-    // A read leaves the budget alone: the clipboard changes no screen.
+    // A read leaves the budget alone: the clipboard changes no screen. The
+    // pause lets a read after the tap count as the tap's outcome.
+    await sleep(100);
     await device.clipboard();
     const startedAt = Date.now();
     await h.handle.perform!((await observed(h, 'Submit')).ref, { kind: 'tap' }, testCall());

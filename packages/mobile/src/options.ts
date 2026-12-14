@@ -128,7 +128,9 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * budget, even for a control that stayed put. An action on a control also
    * waits with no read of the screen since the last action, or when the last
    * action was sent with no read since the one before it (tap,
-   * `alert('dismiss')`, tap). On Android, when a test's first action after
+   * `alert('dismiss')`, tap). A read taken within 100 ms of the last action
+   * can predate the change it starts, so the action reads the screen again
+   * once 100 ms have passed and compares that read. On Android, when a test's first action after
    * `app.open()` or `screen.navigate()` is on a control and is not `fill` or
    * `clear`, it also waits, up to 2 seconds, until two reads of the screen
    * agree. Opening or closing the keyboard and swiping the screen also

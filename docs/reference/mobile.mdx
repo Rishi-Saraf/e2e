@@ -253,6 +253,10 @@ changed. Raise it for slower transitions.
   and so does the action after one that was sent with no read since the one
   before it: in a tap, `alert('dismiss')`, tap sequence, the second tap
   waits.
+- A read taken within 100 ms of the last action can still show the screen
+  before it: a push can start a frame or more after the tap. So the action
+  waits until 100 ms have passed, reads the screen again, and compares that
+  read.
 - On Android, when a test's first action after `app.open()` or
   `screen.navigate()` is on a control and isn't `fill` or `clear`, it also
   waits until two reads of the screen at least 100 ms apart agree, up to 2

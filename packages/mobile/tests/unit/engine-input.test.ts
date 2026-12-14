@@ -129,6 +129,7 @@ describe('input freshness', () => {
     const h = harness();
     await openHandle(h);
     await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, { ...operation(), origin: 'test' });
+    await sleep(100);
     const search = await observed(h, 'Search');
     const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => node.label === 'Search' ? { ...node, ref: '@e42' } : node) }));
@@ -559,10 +560,43 @@ describe('deterministic actions', () => {
     // Two looks at the screen: the second is the one the action resolves from, the first stands for the screen before the launch.
     await observed(h, 'About');
     await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    await sleep(100);
     const looks = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
     await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
     // The observation the tap resolves from is the only new look: nothing is waited out or found again.
     expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(looks + 1);
+  });
+
+  it('reads the screen again 100 ms after the last action before acting at once on a read taken sooner', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    const about = await observed(h, 'About');
+    const looks = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - tappedAt).toBe(100);
+    expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(looks + 1);
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4' });
+  });
+
+  it('waits out the transition when a read right after the last action still listed the screen before it', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    // The push starts after the first read: it still lists the screen the tap left.
+    const about = await observed(h, 'About');
+    h.fake.respond('capture.snapshot', () => settingsWith(SHEET_BUTTON));
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - tappedAt).toBe(120);
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4' });
   });
 
   it('gives a control that came with the last action the transition budget before acting on it', async () => {
@@ -703,6 +737,7 @@ describe('deterministic actions', () => {
       if (action === 'type') await h.handle.keyboard!.type({ text: 'blue', replace: false }, test());
       else if (action === 'fill') await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
       else await h.handle.perform!(search.ref, { kind: 'clear' }, test());
+      await sleep(100);
       await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
     }
   });
@@ -1147,6 +1182,7 @@ describe('deterministic actions', () => {
       ...SETTINGS_SNAPSHOT,
       nodes: SETTINGS_NODES.map((node) => node.ref === '@e2t' ? { ...node, label: 'General 10', rect: { x: 0, y: 47, width: 120, height: 44 } } : node),
     }));
+    await sleep(100);
 
     await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
   });
@@ -1303,6 +1339,7 @@ describe('deterministic actions', () => {
     const about = await observed(h, 'About');
     h.fake.respond('capture.snapshot', () => sheet(600));
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+    await sleep(100);
 
     await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
   });
@@ -1335,6 +1372,7 @@ describe('deterministic actions', () => {
     await sleep(150);
     await h.handle.perform!((await observed(h, 'Search')).ref, { kind: 'tap' }, test());
     h.fake.respond('capture.snapshot', () => keyboard(130));
+    await sleep(100);
 
     await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
   });
@@ -1406,6 +1444,7 @@ describe('deterministic actions', () => {
     const scroller = await observed(h, 'Scroller');
     h.fake.respond('capture.snapshot', () => sheet(600));
     await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'up' }, test());
+    await sleep(100);
     const about = await observed(h, 'About');
     const startedAt = Date.now();
 
@@ -1432,6 +1471,7 @@ describe('deterministic actions', () => {
     await openHandle(h);
     await sleep(150);
     await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    await sleep(100);
     // Two locators, as a drag resolves its source and then its target: the source's capture is no longer the newest.
     const [about] = await h.handle.locate!(testIdQuery('ABOUT'), operation());
     await h.handle.locate!(testIdQuery('BackButton'), operation());
