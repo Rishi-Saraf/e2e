@@ -379,11 +379,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         const lateSoft = soft.close(env.redact);
         if (lateSoft !== undefined) fail(lateSoft, 'body');
         // A callback the engine ran for the body (a route handler) fails on a path no step awaits.
-        try {
-          await executor.settleAttempt(env.session);
-        } catch (cause) {
-          fail(cause, 'body');
-        }
+        for (const cause of await env.clients.settlePhase(executor.settleAttempt(env.session))) fail(cause, 'body');
       } finally {
         steps.phase = undefined;
         steps.owner = sessionOwner;
@@ -492,7 +488,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
               errors.push(serialize(cause, 'afterEach'));
             }
           }
-          await executor.settleAttempt(env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
+          for (const cause of await env.clients.settlePhase(executor.settleAttempt(env.session))) errors.push(serialize(cause, 'afterEach'));
           publication.abort();
           await executor.realms.leave(started.realm).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
         } finally {

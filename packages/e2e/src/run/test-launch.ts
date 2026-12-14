@@ -1,7 +1,7 @@
 /** Named clients of one test. The attempt owns their lifetime, report and replay settlement. */
 
 import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import { classifyErrors, ConfigurationError, E2EError, TestError, withHint } from '@e2e-dev/core/lib/internal/errors';
+import { classifyErrors, ConfigurationError, E2EError, InfrastructureError, TestError, withHint } from '@e2e-dev/core/lib/internal/errors';
 import { rejectUnknownOptions } from '@e2e-dev/core/lib/internal/options';
 import { checkContextName, checkStorage } from '@e2e-dev/core/lib/run/context-options';
 import { restoredStorage } from '@e2e-dev/core/lib/run/storage-blob';
@@ -102,8 +102,10 @@ export function createTestFixtures(
   sessions: readonly string[] = [],
 ): AttemptFixtures {
   const launch = async (input: unknown) => {
+    const { signal, deadline } = environment.budget;
+    if (signal.aborted || deadline.expired()) throw new InfrastructureError('CANCELLED', 'launch() called after the test phase ended');
     const made = checkOptions(input, environment, sessions);
-    return clients.open(made.name, (events) => openNamedClient(environment, executor, clients, made, events));
+    return clients.open(made.name, signal, (events) => openNamedClient(environment, executor, clients, made, events));
   };
   const cache = clients.recordings.primary;
   return createFixtures({ ...environment, launch, ...(cache === undefined ? {} : { cache }) });
@@ -142,13 +144,15 @@ async function openNamedClient(environment: TestEnvironment, executor: WorkerEng
     return closing;
   };
   try {
+    if (signal.aborted) throw new InfrastructureError('CANCELLED', 'launch() was cancelled before opening the client');
     if (!shared) worker = await openWorker({
       reservedResources: executor.reservedResources(target.engine.name),
       config, target, env: {}, headed: executor.headed, signal, services: environment.services,
       ...(environment.debug === undefined ? {} : { debug: environment.debug }),
       notice: (_target, message) => executor.notice(`context "${name}": ${message}`),
     });
-    client = await openClientSession(worker?.engine ?? executor, {
+    const engine = worker?.engine ?? executor;
+    const opened = await openClientSession(engine, {
       config, signal, state,
       identity: () => ({ testId: environment.attempt.testId, segments: ['context', name] }),
       holdSecrets: guest.holdSecrets,
@@ -177,9 +181,13 @@ async function openNamedClient(environment: TestEnvironment, executor: WorkerEng
         cut: (call) => new E2EError('infrastructure', 'CANCELLED', `context "${name}" closed while ${call} was running`),
       },
     });
+    client = opened;
     const { parts, testAgent } = createClientRuntime(client.environment);
     const value = createContext(parts(), { close, dispose: close, agent: testAgent });
-    return { value, steps: client.steps, close };
+    const settle = async (): Promise<void> => {
+      if (closing === undefined) await engine.settleAttempt(opened.session);
+    };
+    return { value, steps: client.steps, settle, close };
   } catch (cause) {
     await close().catch((error: unknown) => guest.onLaunchCleanupFailure(classifyErrors(error)));
     throw cause;

@@ -146,6 +146,8 @@ describe('what an attempt offers the contexts a test makes', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'e2e-guests-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+  const phase = new AbortController().signal;
+
   function attempt(cleanupTimeout = 1_000) {
     const steps = new StepRecorder('test-attempt', { projectRoot: ROOT });
     const sink: ArtifactSink = { dir, register: () => 'artifact', link: () => 'artifact' };
@@ -161,6 +163,7 @@ describe('what an attempt offers the contexts a test makes', () => {
           get busy() { return busy && seen.closed === 0; },
           abandonRunning: () => { seen.abandoned += 1; return undefined; },
         },
+        settle: async () => undefined,
         close: async () => { seen.closed += 1; },
         release: () => { seen.released += 1; },
       },
@@ -175,7 +178,7 @@ describe('what an attempt offers the contexts a test makes', () => {
   }
 
   function attach(guests: TestClients, name: string, fake = session().session) {
-    return guests.open(name, async (events) => {
+    return guests.open(name, phase, async (events) => {
       events.holdSecrets(fake.release);
       return { ...fake, value: events };
     });
@@ -219,7 +222,7 @@ describe('what an attempt offers the contexts a test makes', () => {
   it('fails the test for an opening the body left in flight, and expects the rejection of the opening it cancels', async () => {
     const { guests } = attempt();
     const gate = deferred<never>();
-    const opening = guests.open('guest', () => gate.promise);
+    const opening = guests.open('guest', phase, () => gate.promise);
     const errors = await guests.abandonRunning();
     expect(errors.map((error) => [error.code, error.message])).toEqual([['STEP_NOT_AWAITED', expect.stringContaining('launch()')]]);
     const cancelled = new Error('opening the e2e session was cancelled');
@@ -232,7 +235,7 @@ describe('what an attempt offers the contexts a test makes', () => {
     const { guests } = attempt();
     const gate = deferred<void>();
     const late = session();
-    const inFlight = guests.open('guest', async ({ signal }) => {
+    const inFlight = guests.open('guest', phase, async ({ signal }) => {
       expect(signal.aborted).toBe(false);
       await gate.promise;
       expect(signal.aborted).toBe(true);
@@ -250,10 +253,27 @@ describe('what an attempt offers the contexts a test makes', () => {
     await expect(attach(guests, 'late')).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 
+  it('cancels only pending launches when their phase expires', async () => {
+    const { guests } = attempt();
+    const body = new AbortController();
+    const live = await guests.open('live', body.signal, async ({ signal }) => ({ ...session().session, value: signal }));
+    const gate = deferred<void>();
+    const pending = guests.open('pending', body.signal, async ({ signal }) => {
+      await gate.promise;
+      expect(signal.aborted).toBe(true);
+      return { ...session().session, value: undefined };
+    });
+    body.abort();
+    gate.resolve();
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(live.aborted).toBe(false);
+    await guests.settle('failed');
+  });
+
   it('waits for an opening it cancelled until that has closed what it opened', async () => {
     const { guests } = attempt();
     const gate = deferred<never>();
-    const opening = guests.open('late', () => gate.promise);
+    const opening = guests.open('late', phase, () => gate.promise);
     let settled = false;
     const settling = guests.settle('passed').finally(() => { settled = true; });
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -266,7 +286,7 @@ describe('what an attempt offers the contexts a test makes', () => {
 
   it('gives a cancelled opening the cleanup budget, and names the call that outlasts it', async () => {
     const { guests } = attempt(20);
-    void guests.open('late', () => new Promise<never>(() => undefined));
+    void guests.open('late', phase, () => new Promise<never>(() => undefined));
     // An opening that ended in time is not waited for again.
     await attach(guests, 'done');
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([

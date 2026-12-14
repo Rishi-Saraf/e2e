@@ -44,6 +44,7 @@ export interface ClientEvents extends Pick<GuestMirror, 'progress' | 'verified' 
 
 interface LiveClient {
   readonly steps: Pick<StepRecorder, 'busy' | 'abandonRunning'>;
+  settle(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -90,13 +91,16 @@ export class TestClients {
   }
 
   /** Reserve a name before starting work and keep the opening in the attempt's cleanup budget. */
-  async open<T>(name: string, start: (events: ClientEvents) => Promise<LiveClient & { value: T }>): Promise<T> {
+  async open<T>(name: string, phase: AbortSignal, start: (events: ClientEvents) => Promise<LiveClient & { value: T }>): Promise<T> {
     const key = name.toLowerCase();
     if (this.names.has(key)) throw new TestError('INVALID_ARGUMENT', `launch() already used the name "${name}" in this test: use a unique name even after close()`);
-    if (!this.taking) throw new InfrastructureError('CANCELLED', 'the test has already ended');
+    if (!this.taking || phase.aborted) throw new InfrastructureError('CANCELLED', 'the test has already ended');
     this.names.add(key);
     const controller = new AbortController();
     const { signal } = controller;
+    // Only the opening belongs to this phase. A returned client survives into afterEach.
+    const cancel = () => controller.abort();
+    phase.addEventListener('abort', cancel, { once: true });
     // Cleanup waits for completion without handling a rejection the test forgot to await.
     let done!: () => void;
     this.opening.set(controller, new Promise<void>((resolve) => { done = resolve; }));
@@ -106,7 +110,7 @@ export class TestClients {
         await client.close().catch((error: unknown) => this.failures.push(...classifyErrors(error)));
         throw new InfrastructureError('CANCELLED', `the test that made context "${name}" ended before it was open`);
       }
-      this.sessions.push({ name, steps: client.steps, close: client.close });
+      this.sessions.push({ name, steps: client.steps, settle: client.settle, close: client.close });
       return client.value;
     } catch (cause) {
       // Only an opening that never returned a client can reuse its name.
@@ -114,6 +118,7 @@ export class TestClients {
       if (signal.aborted) markAbandonedRejection(cause);
       throw cause;
     } finally {
+      phase.removeEventListener('abort', cancel);
       this.opening.delete(controller);
       done();
     }
@@ -148,6 +153,12 @@ export class TestClients {
   async quiesce(): Promise<void> {
     this.cancelOpenings();
     await Promise.all(this.sessions.filter(({ steps }) => steps.busy).map((session) => this.close(session)));
+  }
+
+  /** Drain pending engine errors on every client before the phase verdict, keeping idle clients open for teardown. */
+  async settlePhase(primary: Promise<void>): Promise<E2EError[]> {
+    const results = await Promise.allSettled([primary, ...this.sessions.map((client) => client.settle())]);
+    return results.flatMap((result) => result.status === 'rejected' ? [classifyError(result.reason)] : []);
   }
 
   /**

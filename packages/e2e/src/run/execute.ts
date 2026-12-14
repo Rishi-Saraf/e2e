@@ -984,9 +984,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       // the last step is collected here, so it is the verdict instead of the
       // next attempt's surprise. Evidence is taken now, before a teardown
       // navigates away from the page the callback saw.
-      try {
-        await this.settleAttempt(session);
-      } catch (cause) {
+      for (const cause of await clients.settlePhase(this.settleAttempt(session))) {
         recordFailure(cause, 'body');
         await captureEvidence();
       }
@@ -1007,7 +1005,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           recordFailure(cause, 'afterEach');
         }
       }
-      await this.settleAttempt(session).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
+      for (const cause of await clients.settlePhase(this.settleAttempt(session))) recordFailure(cause, 'afterEach');
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {
