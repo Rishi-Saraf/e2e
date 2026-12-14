@@ -381,6 +381,37 @@ describe('the session app log route', () => {
     ]);
   });
 
+  it('prefers the enclosing active non-group step over an already-finished sibling step or test.step group', async () => {
+    const steps = new StepRecorder('attempt');
+    await steps.run('step', 'test.step', 'Checkout', async () => {
+      let releaseOuter!: () => void;
+      const outerDone = new Promise<void>((resolve) => { releaseOuter = resolve; });
+      const outer = steps.run('locator', 'locator.tap', 'Pay', async () => {
+        await outerDone;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      // Short step B starts and finishes while step A is still running.
+      await steps.run('screen', 'screen.evaluate', 'read', async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      // Request started by A after B ended must attach to A, not B and not the `test.step` group.
+      const startedAt = new Date().toISOString();
+      steps.recordAppEvent({
+        kind: 'network',
+        network: { method: 'POST', url: 'https://app.test/api/pay', status: 502, startedAt, durationMs: 5 },
+      });
+      releaseOuter();
+      await outer;
+    });
+
+    const [groupStep, outerStep, shortStep] = steps.all();
+    expect(groupStep!.events.filter((event) => event.kind === 'network')).toHaveLength(0);
+    expect(outerStep!.events.filter((event) => event.kind === 'network')).toHaveLength(1);
+    expect(shortStep!.events.filter((event) => event.kind === 'network')).toHaveLength(0);
+    expect(steps.appLog()).toMatchObject([{ source: 'network', step: outerStep!.index }]);
+  });
+
   it('refunds info count and body budget when an error evicts an info event on a full step', async () => {
     const steps = new StepRecorder('attempt');
     const body = 'x'.repeat(256);

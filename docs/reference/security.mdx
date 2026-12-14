@@ -275,6 +275,7 @@ agent's `system`, and an `e2e explore` goal.
 | Minimum length | A static value shorter than 6 characters is `INVALID_CONFIG`. A provider that returns one fails the fill. |
 | Assertions | Unaffected. Redaction rewrites only what the runner reports. |
 | Cache entries | e2e redacts secrets known when a step is recorded, so those values and their cut parts aren't written to the cache. If a value becomes a secret later in the run, such as when a secret provider returns it in a later step or later in the same step after a tool call recorded its input or output digest, it can remain in the cache entry. |
+| Network traces | Traced web runs record request URLs, timing, and bounded uncompressed 4xx/5xx response bodies (available from `e2e` 0.27.0); 2xx/3xx response bodies are never captured. Redaction matches registered `Secret` values and provider keys only, so unregistered app-issued tokens or PII in URL query parameters or 4xx/5xx error bodies remain in `report.json` and trace pages unless registered as secrets or `trace: 'off'` is set. |
 
 ### Provider keys
 
@@ -465,7 +466,7 @@ project-relative path you configure.
 
 | Path | Contents | Redaction |
 | --- | --- | --- |
-| `report.json` | The run record. Errors, reasoning excerpts, action summaries, and traced app response body excerpts (available from `e2e` 0.27.0) pass the redactor. | complete |
+| `report.json` | The run record. Errors, reasoning excerpts, action summaries, and traced 4xx/5xx response body excerpts (available from `e2e` 0.27.0; registered secrets only, 2xx/3xx bodies are never captured) pass the redactor. | complete |
 | `results/<test>/trace.md` | Trace pages, written from the redacted report. | complete |
 | `results/.../*.png` | Screenshots, with secure fields masked. | complete |
 | `results/.../*.webm`, `*.mp4` | Video, opt-in through `video` or `--video`. | incomplete |

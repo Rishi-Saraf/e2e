@@ -624,3 +624,68 @@ describe('tool output sent to the model', () => {
     } finally { project.cleanup(); }
   });
 });
+
+describe('network trace redaction policy', () => {
+  it('redacts registered secrets across URLs, headers/statusText, errors, and 4xx/5xx response bodies before clipping in report.json and trace.md', async () => {
+    const apiKey = 'netKeyQpZmWxNvLkJhGfDsAyTrEwUiOpMnBvCx';
+    const cutBody = `${'x'.repeat(980)}${apiKey}`;
+    const fake = createFakeEngine({
+      platform: 'web',
+      tree: {
+        ref: { id: 'root', revision: '' },
+        role: 'document',
+        children: [{ ref: { id: 'go', revision: '' }, role: 'button', name: 'Submit' }],
+      },
+      perform: (_ref, _action, _call, index) => {
+        fake.emit(index, {
+          type: 'network',
+          method: 'POST',
+          url: `${FAKE_APP_URL}/api/orders?key=${apiKey}`,
+          status: 500,
+          statusText: `Upstream failed for ${apiKey}`,
+          resourceType: 'fetch',
+          contentType: 'application/json',
+          durationMs: 30,
+          responseBody: `{"unregistered":"app-note","detail":"${cutBody}"}`,
+        });
+      },
+    });
+    const { outcome, project } = await runProject(
+      {
+        'tests/network-secret.e2e.ts': `import { test, expect } from 'e2e';
+test('redacts network failure secrets', async ({ app, screen }) => {
+  await app.open();
+  await screen.getByRole('button', { name: 'Submit' }).tap();
+  await expect(screen.getByRole('button', { name: 'Submit' })).toHaveCount(2, { timeout: 100 });
+});
+`,
+      },
+      {
+        appUrl: FAKE_APP_URL,
+        config: {
+          targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
+          secrets: { apiKey },
+          actionTimeout: 300,
+        },
+      },
+    );
+    try {
+      const result = resultByTitle(outcome, 'redacts network failure secrets');
+      expect(result.status).toBe('failed');
+      const reportJson = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
+      const resultsDir = path.join(project.dir, '.e2e', 'results');
+      const traceDir = readdirSync(resultsDir).find((entry) => entry.endsWith(`-${outcome.report.run.results[0]!.id.slice(0, 16)}`));
+      expect(traceDir).toBeDefined();
+      const traceMd = readFileSync(path.join(resultsDir, traceDir!, 'trace.md'), 'utf8');
+      for (const output of [reportJson, traceMd]) {
+        expect(output).toContain('<secret:apiKey>');
+        expect(output).not.toContain(apiKey);
+        expect(output).not.toContain(apiKey.slice(0, 10));
+        // Documented boundary: redaction matches registered Secret values only.
+        expect(output).toContain('app-note');
+      }
+    } finally {
+      project.cleanup();
+    }
+  }, 30_000);
+});

@@ -2,11 +2,11 @@
  * Network observation on one Playwright `BrowserContext`: reports failed
  * requests and error responses unconditionally (for the app log), and when
  * the handle is traced also reports completed API/document requests with
- * timing and bounded response bodies.
+ * timing and bounded response bodies on 4xx/5xx error responses.
  *
- * Rides Playwright's `response`, `requestfinished`, and `requestfailed` subscriptions
- * directly (no extra CDP `Network.enable` session). Designed as a shared module so
- * future request trackers can reuse the same cancellation/favicon rules.
+ * Rides Playwright's `request`, `response`, `requestfinished`, and `requestfailed`
+ * subscriptions directly (no extra CDP `Network.enable` session). Designed as a shared
+ * module so future request trackers can reuse the same cancellation/favicon rules.
  */
 
 import type { BrowserContext, Request, Response } from 'playwright-core';
@@ -22,8 +22,6 @@ const BODY_READ_TIMEOUT_MS = 250;
 const FLUSH_TIMEOUT_MS = 500;
 /** Raw byte read cap for failed (4xx/5xx) response bodies before core redacts and clips. */
 const MAX_ERROR_RAW_BODY_BYTES = 64 * 1024;
-/** Raw byte read cap for small 2xx/3xx JSON response bodies before core redacts and clips. */
-const MAX_INFO_RAW_BODY_BYTES = 32 * 1024;
 /** Max concurrent async `response.body()` IPC reads allowed at once; excess responses emit metadata only. */
 const MAX_CONCURRENT_BODY_READS = 8;
 
@@ -63,13 +61,10 @@ function mediaTypeOf(contentType: string | undefined): string | undefined {
   return media === undefined || media === '' ? undefined : media;
 }
 
-function isJsonMediaType(mediaType: string | undefined): boolean {
-  return mediaType === 'application/json' || mediaType?.endsWith('+json') === true;
-}
-
 function isTextLikeMediaType(mediaType: string | undefined): boolean {
   return (
-    isJsonMediaType(mediaType) ||
+    mediaType === 'application/json' ||
+    mediaType?.endsWith('+json') === true ||
     mediaType?.startsWith('text/') === true ||
     mediaType === 'application/xml' ||
     mediaType?.endsWith('+xml') === true ||
@@ -129,31 +124,46 @@ async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): Promise<
 }
 
 /**
- * Reads `response.body()` within `BODY_READ_TIMEOUT_MS` and `maxBytes` after the transfer has finished;
+ * Starts reading `response.body()` within `BODY_READ_TIMEOUT_MS` and `maxBytes` after the transfer has finished;
  * swallows rejections (such as a tab closing during IPC) and timeouts.
+ * Returns both `result` (which resolves at the deadline so metadata emits promptly) and `settled`
+ * (which waits until every underlying Playwright IPC promise finishes before releasing a concurrency slot).
  * When `Content-Length` is absent (e.g. chunked transfer encoding), checks `request.sizes().responseBodySize`
- * against `maxWireBytes` first so oversized payloads are never pulled over IPC into Node.
+ * against `maxBytes` first so oversized payloads are never pulled over IPC into Node.
  */
-async function readBoundedBody(
+function startBoundedBodyRead(
   response: Response,
   maxBytes: number,
   declaredBytes: number | undefined,
-): Promise<{ readonly bytes: Buffer | undefined; readonly wireBytes: number | undefined }> {
-  const deadlineMs = Date.now() + BODY_READ_TIMEOUT_MS;
-  let wireBytes = declaredBytes;
-  if (declaredBytes === undefined) {
-    const sizes = await raceTimeout(response.request().sizes(), deadlineMs);
-    if (sizes === undefined || sizes.responseBodySize < 0) return { bytes: undefined, wireBytes: undefined };
-    wireBytes = sizes.responseBodySize > 0 ? sizes.responseBodySize : undefined;
-    if (sizes.responseBodySize === 0 || sizes.responseBodySize > maxBytes) {
+): {
+  readonly result: Promise<{ readonly bytes: Buffer | undefined; readonly wireBytes: number | undefined }>;
+  readonly settled: Promise<void>;
+} {
+  const pendingIpc: Promise<unknown>[] = [];
+  const track = <T>(promise: Promise<T>): Promise<T | undefined> => {
+    const safe = promise.catch(() => undefined);
+    pendingIpc.push(safe);
+    return safe;
+  };
+  const result = (async () => {
+    const deadlineMs = Date.now() + BODY_READ_TIMEOUT_MS;
+    let wireBytes = declaredBytes;
+    if (declaredBytes === undefined) {
+      const sizes = await raceTimeout(track(response.request().sizes()), deadlineMs);
+      if (sizes === undefined || sizes.responseBodySize < 0) return { bytes: undefined, wireBytes: undefined };
+      wireBytes = sizes.responseBodySize > 0 ? sizes.responseBodySize : undefined;
+      if (sizes.responseBodySize === 0 || sizes.responseBodySize > maxBytes) {
+        return { bytes: undefined, wireBytes };
+      }
+    }
+    const bytes = await raceTimeout(track(response.body()), deadlineMs);
+    if (bytes === undefined || bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
       return { bytes: undefined, wireBytes };
     }
-  }
-  const bytes = await raceTimeout(response.body(), deadlineMs);
-  if (bytes === undefined || bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
-    return { bytes: undefined, wireBytes };
-  }
-  return { bytes, wireBytes: bytes.byteLength };
+    return { bytes, wireBytes: bytes.byteLength };
+  })();
+  const settled = result.then(() => Promise.allSettled(pendingIpc)).then(() => undefined);
+  return { result, settled };
 }
 
 /** Response metadata held from `response` until `requestfinished` or `requestfailed` fixes the terminal outcome. */
@@ -311,9 +321,11 @@ export function installNetworkTrace(
       return;
     }
 
-    // Transfer is already complete: read the bounded body over IPC in parallel while preserving order.
+    // Transfer is already complete: read the bounded 4xx/5xx body over IPC while preserving order.
+    // Hold the concurrency slot until the underlying IPC promises settle, even if the 250 ms deadline fires first.
     activeBodyReads += 1;
-    const reading = readBoundedBody(entry.response, entry.maxBytes, entry.declaredBytes).finally(() => {
+    const { result: reading, settled: ipcSettled } = startBoundedBodyRead(entry.response, entry.maxBytes, entry.declaredBytes);
+    void ipcSettled.finally(() => {
       activeBodyReads -= 1;
     });
     enqueue(async () => {
@@ -352,10 +364,13 @@ export function installNetworkTrace(
     const method = request.method();
     const timing = timingOf(request, requestStartMs.get(request));
 
-    const maxBytes = isError ? MAX_ERROR_RAW_BODY_BYTES : MAX_INFO_RAW_BODY_BYTES;
+    const maxBytes = MAX_ERROR_RAW_BODY_BYTES;
+    // Capture response bodies on 4xx/5xx error responses only (never 2xx/3xx) so unregistered
+    // app-issued tokens or PII in passing API responses never land in trace artifacts.
     const bodyEligible =
       options.traced &&
       !flushing &&
+      isError &&
       !isCompressed &&
       isHttpUrl(url) &&
       method !== 'HEAD' &&
@@ -363,7 +378,7 @@ export function installNetworkTrace(
       !isAttachment &&
       !isStream &&
       (declaredBytes === undefined || declaredBytes <= maxBytes) &&
-      (isError ? contentType === undefined || isTextLikeMediaType(contentType) : isJsonMediaType(contentType));
+      (contentType === undefined || isTextLikeMediaType(contentType));
 
     const statusText = response.statusText();
     const entry: PendingResponse = {

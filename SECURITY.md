@@ -76,6 +76,14 @@ included, is in the pixels the model gets. A text download (`.txt`,
 `incomplete`. Sessions are per-run, target-bound, encrypted
 with a memory-only key, and deleted at cleanup.
 
+Traced web runs record per-step network URLs, status, timing, and bounded
+uncompressed 4xx/5xx response bodies (never 2xx/3xx response bodies). Every
+captured field passes through the run's secret redactor before clipping, which
+matches registered `Secret` values and configured provider keys only:
+unregistered app-issued tokens, OAuth tokens, or PII returned in 4xx/5xx error
+bodies or URL query parameters are not scrubbed automatically. Register any
+sensitive value the app can echo as a `Secret`, or set `trace: 'off'`.
+
 A `Blob` from `@e2e-dev/core`'s `context.storage.get()` is plaintext, an
 accepted trade-off: a program holds its own storage. Its facts live
 in-process, on the same `Blob` object (`run/storage-blob.ts`): the secrets

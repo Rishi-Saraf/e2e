@@ -297,7 +297,9 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         );
         this.networkTraces.set(target, network);
         target.on('close', () => {
+          // Drain still-open held responses as status-only rows before forgetting a replaced/closed context.
           this.networkTraces.delete(target);
+          void network.flush(AbortSignal.abort());
         });
         await installConfiguredHeaders(target, worker.credentialScope, settings.headers);
         if (granted.length > 0) await grantPermissions(target, granted, permissions === 'all');
