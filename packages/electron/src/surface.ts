@@ -557,12 +557,10 @@ export class ElectronSurface {
 
   // --- windows as screens ---
 
-  /** `screens.list`: the open windows in the order they opened, each with the id that names it in an operation. */
-  async screens(operation: EngineCall): Promise<readonly EngineScreen[]> {
-    // No title of a window that left the app's directory: nothing of it is read, and a listed title reaches errors and reports.
-    const screens = await this.windowList.screens(async (window) => (this.leftApp(window) === undefined ? this.windowTitle(window, operation) : ''));
-    if (operation.screenId !== undefined && !this.app.running) throw this.app.notRunning();
-    return screens;
+  async switchTab(index: number, operation: OperationContext): Promise<void> {
+    const window = this.windowList.show(index);
+    // A hidden window is not raised: input reaches it over its own session, and every window acts focused.
+    if (!this.hidden) await withBudget(operation, 'switch window', () => window.page.bringToFront());
   }
 
   /**
@@ -594,7 +592,7 @@ export class ElectronSurface {
     await withBudget(operation, 'activate window', async (budget) => {
       // Commit the active window only if the step still has time after raising it.
       budget.check();
-      await window.page.bringToFront().catch(() => undefined);
+      if (!this.hidden) await window.page.bringToFront().catch(() => undefined);
       budget.check();
       this.windowList.activate(window);
     });

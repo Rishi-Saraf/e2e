@@ -175,29 +175,33 @@ electron({ hidden: true }); // default: false
 ```
 
 Keeps the app's windows hidden and the app out of the macOS Dock, so a run
-never brings the app to the front. A run with `--headed` shows the windows.
-Reads and input work the same on a hidden window, and so do screenshots and
-video on macOS and Linux. Windows can capture nothing of a window that was
-never shown.
+never brings the app to the front. A run with `--headed` turns hiding off and
+shows the windows. Reads and input work the same on a hidden window. Needs
+Electron 30 or newer.
 
-- The engine starts the app with `--inspect-brk=0` in place of `--inspect=0`,
-  so the app's code waits until the engine has connected to the main
-  process's inspector.
-- Every `BrowserWindow` and `BaseWindow` starts hidden, whatever its `show`
-  option says, the windows `window.open()` creates included.
-- On a window, `show()`, `showInactive()`, `focus()`, `moveTop()`,
-  `setFullScreen()`, and `setKiosk()` do nothing. `maximize()` resizes the
-  window and keeps it hidden.
-- `app.focus()`, `app.show()`, and `app.dock.show()` do nothing.
-- A page's `alert()` or `confirm()` opens no native message box. The engine
+- Every `BrowserWindow` and `BaseWindow` stays hidden, whatever its options
+  say or the app calls, the windows `window.open()` creates included.
+- Maximizing, minimizing, restoring, and full screen do nothing. A page's
+  HTML full screen fills its window and leaves the window as it is.
+- The app can't bring itself to the front or back into the Dock.
+- A window's `alert()` or `confirm()` opens no native message box. The engine
   answers it as it does any dialog, see [`onDialog`](#ondialog).
-- On macOS, the app is in the Dock for about the first 100 ms of each launch,
-  before its code runs.
+- On macOS, the app's Dock icon can appear for a moment as it starts, before
+  its code runs.
+
+What a hidden run doesn't hide, or reports differently:
+
+- Native UI the app opens itself still shows: `dialog.showMessageBox()` and
+  `dialog.showMessageBoxSync()`, file choosers, `dialog.showErrorBox()`,
+  context menus from `Menu.popup()`, a detached DevTools window, and a dialog
+  from a `<webview>`.
+- In the app, a window's `isVisible()` and `isFocused()` return `false`, and
+  its `show` and `focus` events don't fire.
 
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does. Its windows were shown, and the launch fails. |
-| `ENGINE_FAILURE` | The engine could not connect to the inspector, or hide the windows, before the app's code ran. The launch fails and the app is killed. |
+| `ENGINE_FAILURE` | The engine could not keep the windows hidden before the app's code ran: the app runs Electron older than 30, or the engine could not connect to the inspector or change Electron in the app. The launch fails and the app is killed. |
 
 #### The app under test
 

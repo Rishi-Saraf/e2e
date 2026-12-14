@@ -44,7 +44,7 @@ export interface ElectronOptions {
   /**
    * Keeps the app's windows hidden and the app out of the macOS Dock, so a
    * run never brings the app to the front. A run with `--headed` shows them.
-   * Needs the main process's inspector. Default false.
+   * Needs the main process's inspector and Electron 30 or newer. Default false.
    */
   readonly hidden?: boolean | undefined;
 }

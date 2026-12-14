@@ -39,7 +39,8 @@ export interface ProcessExit {
 }
 
 /** The command line an app starts with: the engine's switches, the caller's own (the app path first), then the engine's for the OS. */
-export function processArguments(args: readonly string[], platform: NodeJS.Platform = process.platform, breakOnStart = false): string[] {
+export function processArguments(args: readonly string[], options: { readonly platform?: NodeJS.Platform; readonly breakOnStart?: boolean | undefined } = {}): string[] {
+  const { platform = process.platform, breakOnStart = false } = options;
   return [
     ...engineArguments(args, platform, breakOnStart),
     ...args,
@@ -107,7 +108,7 @@ export class ElectronProcess {
 
   constructor(command: LaunchCommand) {
     killAtExit();
-    this.child = spawn(command.executable, processArguments(command.args, process.platform, command.breakOnStart), {
+    this.child = spawn(command.executable, processArguments(command.args, { breakOnStart: command.breakOnStart }), {
       cwd: command.cwd,
       env: command.env,
       // fd 3 carries the engine's commands and fd 4 the browser's answers. stdout is not read: an unread pipe would stall the app.

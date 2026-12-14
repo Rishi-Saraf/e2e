@@ -8,8 +8,8 @@ import { decodeSync } from '@swc/anyfiles-image';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EngineCall, SemanticNode } from '@e2e-dev/core/engine';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { EngineAttemptContext, EngineCleanupContext, EngineInitInfo, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
 import { pressKey, sendWheel } from '../../src/actions.ts';
 import { AppProcess, type AppEvents, type LaunchSetup } from '../../src/app-process.ts';
@@ -436,24 +436,84 @@ describe('dialogs', () => {
 });
 
 describe('hidden', () => {
-  it('keeps every window hidden, the ones the app shows and the ones a page opens, and the app out of the Dock', async () => {
-    const { app, windows, launch } = appWith(`app.whenReady().then(() => { const window = new BrowserWindow(); window.loadURL('data:text/html,<title>Shown</title>'); window.show(); window.focus(); window.maximize(); });`, [], true);
+  /** Records, from the app's first line on, every window that shows or takes focus. */
+  const WATCHED = `const seen = []; globalThis.seen = seen;
+const see = (what) => { if (!seen.includes(what)) seen.push(what); };
+const watch = (label, window) => {
+  window.on('show', () => see(label + ' show'));
+  window.on('focus', () => see(label + ' focus'));
+  const timer = setInterval(() => { if (window.isDestroyed()) clearInterval(timer); else if (window.isVisible()) see(label + ' visible'); }, 5);
+};`;
+
+  it('shows no window and no Dock icon, whatever the app asks for, through the whole launch', async () => {
+    const { app, windows, launch } = appWith(`const { BaseWindow } = require('electron');
+${WATCHED}
+app.whenReady().then(() => {
+  const main = new BrowserWindow({ show: true });
+  watch('main', main);
+  main.loadURL('data:text/html,<title>Shown</title>');
+  main.showInactive(); main.show(); main.focus(); main.moveTop(); main.maximize(); main.minimize(); main.restore();
+  watch('fullscreen option', new BrowserWindow({ fullscreen: true }));
+  watch('kiosk option', new BrowserWindow({ kiosk: true }));
+  watch('simple fullscreen option', new BrowserWindow({ simpleFullscreen: true }));
+  const setters = new BrowserWindow();
+  watch('setters', setters);
+  setters.fullScreen = true; setters.kiosk = true; setters.simpleFullScreen = true;
+  setters.setFullScreen(true); setters.setKiosk(true); setters.setSimpleFullScreen(true);
+  const base = new BaseWindow({ show: true });
+  watch('base', base);
+  base.show();
+  const spaces = new BrowserWindow();
+  watch('all workspaces', spaces);
+  spaces.setVisibleOnAllWorkspaces(true); spaces.visibleOnAllWorkspaces = true;
+  app.on('browser-window-created', (_event, window) => watch('popup', window));
+  app.focus({ steal: true });
+  if (process.platform === 'darwin') { app.show(); app.dock.show(); app.setActivationPolicy('regular'); }
+});`, [], true);
     await launch();
-    await windows.require().page.session.send('Runtime.evaluate', { expression: 'void window.open("data:text/html,<title>Popup</title>")', userGesture: true });
+    const page = windows.require().page;
+    await page.session.send('Runtime.evaluate', { expression: 'void window.open("data:text/html,<title>Popup</title>")', userGesture: true });
     await expect.poll(() => windows.open().length).toBe(2);
-    for (const window of windows.open()) await window.page.bringToFront();
-    const seen = await app.evaluate(({ app: main, BrowserWindow }) => {
-      const all = BrowserWindow.getAllWindows();
-      return { shown: all.filter((window) => window.isVisible()).length, maximized: all.filter((window) => window.isMaximized()).length, dock: main.dock?.isVisible() ?? false };
-    }, undefined);
-    expect(seen).toEqual({ shown: 0, maximized: 1, dock: false });
+    await page.session.send('Runtime.evaluate', { expression: 'document.documentElement.requestFullscreen()', userGesture: true, awaitPromise: true });
+    // A window goes full screen, or is restored, a moment after it is asked to.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(await app.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined)).toEqual([]);
+    // `dock.isVisible()` reads true for a moment now and then while the app runs, with no Dock icon behind it, so only the
+    // state the app is left in counts.
+    expect(await app.evaluate(({ app: electronApp }) => electronApp.dock?.isVisible() ?? false, undefined)).toBe(false);
   });
 
-  it('answers a page\'s dialog without showing its window', async () => {
-    const { app, windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow().loadURL('data:text/html,<title>Asking</title><script>setTimeout(() => { document.title = String(confirm("Sure?")); }, 50)</script>'));`, [], true);
+  it('answers a page\'s dialogs without showing its window, one the page opens as it loads included', async () => {
+    const page = '<title>Asking</title><script>document.title = String(confirm("Early?")); setTimeout(() => { document.title += " " + String(confirm("Sure?")); }, 50)</script>';
+    const { app, windows, dialogs, launch } = appWith(`${WATCHED}
+app.whenReady().then(() => { const window = new BrowserWindow(); watch('window', window); window.loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}); });`, [], true);
+    dialogs.add('accept');
     await launch();
-    await expect.poll(() => windows.require().page.title()).toBe('false');
-    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isVisible()), undefined)).toBe(false);
+    await expect.poll(() => windows.require().page.title()).toBe('true true');
+    expect(dialogs.take()).toBeUndefined();
+    expect(await app.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined)).toEqual([]);
+  });
+
+  it('shows the windows of a --headed run', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-headed-'));
+    directories.push(directory);
+    writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow } = require('electron'); app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Headed</title>'));\n`);
+    writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'headed-test', main: 'main.js' }));
+    const surface = new ElectronSurface(resolveOptions({ hidden: true, executablePath: electronBinary() }));
+    await surface.init({ projectRoot: directory, app: { appPath: '.' }, env: process.env, headed: true } as EngineInitInfo);
+    await surface.startAttempt({ appLog: () => undefined, navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext);
+    const operation = { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    try {
+      await surface.restart(operation);
+      // The app's own show() works: nothing kept it hidden.
+      expect(await surface.evaluate(({ BrowserWindow }) => {
+        const [window] = BrowserWindow.getAllWindows();
+        window?.showInactive();
+        return window?.isVisible();
+      }, undefined, operation)).toBe(true);
+    } finally {
+      await surface.endAttempt({ timeoutMs: 5000 } as EngineCleanupContext);
+    }
   });
 
   // A packaged app built with the EnableNodeCliInspectArguments fuse off ignores the switch, as this wrapper does.
@@ -462,10 +522,25 @@ describe('hidden', () => {
     directories.push(directory);
     const wrapper = path.join(directory, 'electron-without-inspector');
     writeFileSync(wrapper, `#!/bin/sh\nfor argument; do shift; [ "$argument" = --inspect-brk=0 ] || set -- "$@" "$argument"; done\nexec ${JSON.stringify(electronBinary())} "$@"\n`, { mode: 0o755 });
-    const { directory: appDirectory, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`, [], true, wrapper);
+    // The window shows as the app asks: nothing ran in the app to keep it hidden.
+    const { directory: appDirectory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ width: 200, height: 100 }).loadURL('data:text/html,<title>Shown</title>'));`, [], true, wrapper);
     const failure = await launch().then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/electron\(\{ hidden \}\) needs the app's main process to open an inspector, and it opened none/) });
+    expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/electron\(\{ hidden \}\) needs the app's main process to open an inspector, and it opened none, so its windows were shown/) });
     expect(await gone(appDirectory)).toBe(true);
+  });
+
+  // A binary whose main process stops for the inspector but has no Electron in it: the engine's code fails while the app waits.
+  it.skipIf(process.platform === 'win32')('fails the launch, and leaves no process, when the engine cannot run its code before the app\'s', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-not-electron-'));
+    directories.push(directory);
+    writeFileSync(path.join(directory, 'waiting.js'), 'setInterval(() => undefined, 1000);\n');
+    const wrapper = path.join(directory, 'node-not-electron');
+    writeFileSync(wrapper, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} --inspect-brk=0 ${JSON.stringify(path.join(directory, 'waiting.js'))}\n`, { mode: 0o755 });
+    const started = Date.now();
+    const failure = await appWith('', [], true, wrapper).launch().then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/electron\(\{ hidden \}\) could not keep this app's windows hidden \(.*\)\. Remove hidden/) });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(await gone(directory)).toBe(true);
   });
 });
 

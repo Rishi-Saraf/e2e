@@ -8,8 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
-import { Deadline, EngineError, OperationQueue, raceAbort, TestError, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
-import { holdNewWindows, startWithReaderScripts } from './devtools.ts';
+import { Deadline, EngineError, pollCondition, raceAbort, TestError, withTimeout, type EngineAppInfo, type EngineAttemptContext, type OperationContext } from '@e2e-dev/core/engine';
 import { answerWithin, Budget } from './budget.ts';
 import type { Connection, Session } from './cdp/connection.ts';
 import { HeldInput } from './cdp/input.ts';
@@ -114,8 +113,8 @@ interface RunningApp {
   readonly main: Promise<MainProcess | undefined>;
   /** Decides `main` as undefined: the app will open no inspector. */
   readonly withoutMain: () => void;
-  /** Rejects when the windows cannot be kept hidden before the app's code runs; never settles otherwise. */
-  readonly hideFailed: Promise<never>;
+  /** For `electron({ hidden })`: resolves once the windows are kept hidden and the app's code runs, rejects when they cannot be. */
+  readonly hiding?: Promise<void>;
   readonly pages: Map<string, PageTarget>;
   /** Only the launch waiting for its first parsed document listens. */
   wakeLaunch?: () => void;
@@ -226,7 +225,7 @@ export class AppProcess {
     let app: RunningApp;
     let opened = false;
     try {
-      app = this.start(setup);
+      app = this.start(setup, deadline);
     } catch (cause) {
       // The operating system refused the binary outright, before any process existed.
       throw new EngineError('ENGINE_FAILURE', `could not launch ${setup.executable}: ${cause instanceof Error ? cause.message : String(cause)}`, { retryable: false, cause });
@@ -238,13 +237,16 @@ export class AppProcess {
     });
     quitEarly.catch(() => undefined);
     try {
+      // The app's code, and so its first window, waits until its windows are kept hidden.
+      const { hiding } = app;
+      if (hiding !== undefined) {
+        await raceAbort(() => Promise.race([withTimeout(hiding, deadline.remaining(), () => new Error('no window loaded')), quitEarly]), operation.signal, 'hiding the app\'s windows');
+      }
       // Any window counts, not the first one opened: a splash screen may close, or never finish loading, before the app's real window is there.
       const open = (): PageTarget[] => this.windows.open().map((window) => window.page);
-      const window = (): Promise<PageTarget> => raceAbort(() => Promise.race([loaded(open, deadline, operation.signal), quitEarly, app.hideFailed]), operation.signal, 'waiting for the first window to load');
+      const window = (): Promise<PageTarget> => raceAbort(() => Promise.race([loaded(open, deadline, operation.signal), quitEarly]), operation.signal, 'waiting for the first window to load');
       let first = await window();
       opened = true;
-      // Node prints the inspector's address before the app's code runs: an app with a window and none ran without waiting for the engine, and showed it.
-      if (setup.hidden === true && !app.process.inspectorSeen) throw unsupported(NOT_HIDDEN);
       // Still inside the launch: an app that quits here, or a caller that stopped waiting, fails it. A window that loaded
       // as the wait for one ran out still gets the operation's time to connect its main process and place its downloads:
       // with none left, an app with an inspector would be taken for one with none, and save downloads where it likes.
@@ -258,16 +260,21 @@ export class AppProcess {
       // The window that loaded is the one read, not one still on its way.
       this.windows.startOn(this.windows.show(open().indexOf(first)));
     } catch (cause) {
+      // Killed, with no graceful quit and only a moment's wait for its exit: an app that failed to launch has nothing to
+      // save, and the time is the report's. The next quit waits for the rest.
+      const end = (): Promise<void> => this.quit({ timeoutMs: 0 }, 0, FAILURE_ANSWER_MS);
+      // The engine's own failure says why already: nothing is asked of the app.
+      if (cause instanceof EngineError) {
+        await end();
+        throw cause;
+      }
       // Read before the engine's own quit, which ends the process too.
       const exited = app.process.ended;
       const main = exited === undefined ? await answerWithin(app.main, FAILURE_ANSWER_MS) : undefined;
       // Electron can stall before its ready event on a loaded machine; say so rather than blame the app's window.
       const ready = main === undefined ? undefined : await answerWithin(main.evaluate(({ app: electronApp }) => electronApp.isReady(), undefined), FAILURE_ANSWER_MS);
       const stuck = [...app.pages.values()].filter((page) => !this.windows.has(page)).length;
-      // Killed, with no graceful quit and only a moment's wait for its exit: an app that failed to launch has nothing to
-      // save, and the time is the report's. The next quit waits for the rest.
-      await this.quit({ timeoutMs: 0 }, 0, FAILURE_ANSWER_MS);
-      if (cause instanceof EngineError) throw cause;
+      await end();
       throw launchError(setup, app.process, { exited, ready, stuck, timeout, opened }, cause);
     }
   }
@@ -300,7 +307,7 @@ export class AppProcess {
   }
 
   /** Starts the binary. Nothing is awaited: a binary that cannot start shows as a process that ended. */
-  private start(setup: LaunchSetup): RunningApp {
+  private start(setup: LaunchSetup, deadline: Deadline): RunningApp {
     const { appPath, launchArguments } = setup.app;
     const args = [`--user-data-dir=${setup.userDataDir}`, ...(appPath === undefined ? [] : [path.resolve(setup.projectRoot, appPath)]), ...(launchArguments ?? []), ...(setup.extra?.args ?? [])];
     const hidden = setup.hidden === true;
@@ -313,23 +320,43 @@ export class AppProcess {
     const log = (type: string, text: string): void => {
       if (this.app === undefined || this.app.process === process) setup.events.log({ type: 'console', level: levelOf(type), text: `[main] ${text}` });
     };
-    const connecting = process.inspector.then((address) => MainProcess.connect(address, INSPECTOR_CONNECT_MS, log, hidden));
+    let hookRan = false;
+    let killed = false;
+    const hide = {
+      ran: () => {
+        hookRan = true;
+      },
+      failed: () => {
+        killed = true;
+        process.killNow();
+      },
+    };
+    // A hidden launch's connection gets the launch's time: the app's code waits for it.
+    const connecting = process.inspector.then((address) => MainProcess.connect(address, { onConsole: log, ...(hidden ? { timeoutMs: deadline.remaining(), hide } : { timeoutMs: INSPECTOR_CONNECT_MS }) }));
     const connected = connecting.catch(() => undefined);
     const main = Promise.race([connected, none]);
-    // The app's code waits for the engine: a launch that cannot set it up fails at once, rather than wait out its time.
-    const hideFailed = hidden
-      ? connecting.then(
-          () => new Promise<never>(() => undefined),
-          (cause: unknown) => {
-            throw new EngineError('ENGINE_FAILURE', `electron({ hidden }) could not hide the app's windows before its code ran: ${cause instanceof Error ? cause.message : String(cause)}`, { retryable: false, cause });
-          },
-        )
-      : new Promise<never>(() => undefined);
-    hideFailed.catch(() => undefined);
     // Node keeps a finished process alive for its inspector's client: let go, or the app never exits.
     process.onWaitingForInspector(() => void connected.then((client) => client?.close()));
     void process.exited.then(() => connected.then((client) => client?.close()));
-    return { process, main, withoutMain, hideFailed, pages: new Map() };
+    const hiding = hidden
+      ? new Promise<void>((resolve, reject) => {
+          connecting.then(
+            () => resolve(),
+            async (cause: unknown) => {
+              // An app that quit on its own is reported as such, with how it ended and what it wrote.
+              const exit = killed ? undefined : await answerWithin(process.exited, ANSWER_MS);
+              reject(exit === undefined ? notHidden(cause) : new Error('the app quit'));
+            },
+          );
+          // A window that appears before the engine ran its code shows: the app did not wait for the inspector.
+          process.browser.root.on('Target.targetCreated', ({ targetInfo }) => {
+            if (targetInfo.type !== 'page' || hookRan) return;
+            reject(process.inspectorSeen ? notHidden(new Error('the app ran its code before the engine could hide its windows')) : unsupported(NO_INSPECTOR_HIDDEN));
+          });
+        })
+      : undefined;
+    hiding?.catch(() => undefined);
+    return { process, main, withoutMain, ...(hiding === undefined ? {} : { hiding }), pages: new Map() };
   }
 
   /**
@@ -588,8 +615,14 @@ function quotedLine(line: string): string {
   return line.length <= QUOTED_LINE_CHARS ? line : `(a line of ${line.length} characters)`;
 }
 
-const NOT_HIDDEN =
-  'electron({ hidden }) needs the app\'s main process to open an inspector, and it opened none, so its windows were shown: a packaged app built with the EnableNodeCliInspectArguments fuse off ignores --inspect-brk';
+const NO_INSPECTOR_HIDDEN =
+  'electron({ hidden }) needs the app\'s main process to open an inspector, and it opened none, so its windows were shown: a packaged app built with the EnableNodeCliInspectArguments fuse off ignores --inspect-brk. Remove hidden from this app\'s electron() options';
+
+/** Why a hidden launch failed: the engine could not run its code in the app before the app's own. */
+function notHidden(cause: unknown): EngineError {
+  const why = (cause instanceof Error ? cause.message : String(cause)).split('\n')[0];
+  return new EngineError('ENGINE_FAILURE', `electron({ hidden }) could not keep this app's windows hidden (${why}). Remove hidden from this app's electron() options`, { retryable: false, cause });
+}
 
 const NO_INSPECTOR =
   'the app\'s main process opened no inspector, so app.evaluate and context.waitForDownload cannot run in it and windows are known by their document titles only: a packaged app built with the EnableNodeCliInspectArguments fuse off ignores --inspect';
