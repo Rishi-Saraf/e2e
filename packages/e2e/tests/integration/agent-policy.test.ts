@@ -640,7 +640,7 @@ describe('network trace redaction policy', () => {
         fake.emit(index, {
           type: 'network',
           method: 'POST',
-          url: `${FAKE_APP_URL}/api/orders?key=${apiKey}`,
+          url: `${FAKE_APP_URL}/api/orders/${apiKey}?token=unregistered-query#private-frag`,
           status: 500,
           statusText: `Upstream failed for ${apiKey}`,
           resourceType: 'fetch',
@@ -681,6 +681,8 @@ test('redacts network failure secrets', async ({ app, screen }) => {
         expect(output).toContain('<secret:apiKey>');
         expect(output).not.toContain(apiKey);
         expect(output).not.toContain(apiKey.slice(0, 10));
+        expect(output).not.toContain('unregistered-query');
+        expect(output).not.toContain('private-frag');
         // Documented boundary: redaction matches registered Secret values only.
         expect(output).toContain('app-note');
       }

@@ -329,10 +329,10 @@ const nonNegInt = (value: unknown): number | undefined => (typeof value === 'num
 /** Matches `report-1`'s `$defs.timestamp` (`YYYY-MM-DDTHH:MM:SS.mmmZ`). */
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** Validates one `network` engine event at the session seam; drops malformed ones. */
+/** Validates one `network` engine event at the session seam; drops malformed ones and strips URL userinfo, query, and fragment. */
 export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'network' }>): AppNetworkEvent | undefined {
   const method = nonEmpty(event.method);
-  const url = nonEmpty(event.url);
+  const url = nonEmpty(navigationLabel(event.url));
   if (method === undefined || url === undefined) return undefined;
   const durationMs = typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs >= 0 ? Math.round(event.durationMs) : undefined;
   const parsedStartedAt = typeof event.startedAt === 'string' ? Date.parse(event.startedAt) : Number.NaN;

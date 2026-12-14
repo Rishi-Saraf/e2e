@@ -100,7 +100,7 @@ describe('traces', () => {
           fake.emit(index, {
             type: 'network',
             method: 'GET',
-            url: `${FAKE_APP_URL}/api/cart?key=super-secret-value`,
+            url: `${FAKE_APP_URL}/api/cart/super-secret-value?token=unregistered-query`,
             status: 200,
             durationMs: 14,
             resourceType: 'fetch',
@@ -145,7 +145,8 @@ describe('traces', () => {
         assertValidReport(outcome.report);
         const page = readTrace(project.dir, outcome.report.run.results[0]!.id)!;
         expect(page).not.toContain('super-secret-value');
-        expect(page).toContain('   - ⇄ `GET /api/cart?key=<secret:apiKey>` 200 (14ms) `{"items":[],"secret":"<secret:apiKey>"}`');
+        expect(page).not.toContain('unregistered-query');
+        expect(page).toContain('   - ⇄ `GET /api/cart/<secret:apiKey>` 200 (14ms) `{"items":[],"secret":"<secret:apiKey>"}`');
         expect(page).toContain('   - ⇄ `GET /api/poll` 200 ×3 (9ms)');
         expect(page).toContain('   - ⚠ `POST /api/orders` 422 (63ms)');
         expect(page).toContain('     - body: `{"error":"coupon expired"}`');
