@@ -81,6 +81,24 @@ function op<K extends keyof NodeOps>(target: Pick<WaitTarget, 'home'>, name: K, 
   return target.home.tab.op(target.home, name, ...args);
 }
 
+/**
+ * Sends a node op under `step.budget`. If the element was already detached
+ * before any focus or mutation (`Node is detached` from `element(id)` or the
+ * op's initial `live()` check) and no earlier input went out, withdraws
+ * `budget.sent` so the caller gets retryable `NODE_STALE` instead of
+ * `ACTION_MAY_HAVE_COMMITTED`. Post-focus detachment (`Node detached after
+ * focus`) and context destruction keep `budget.sent`.
+ */
+async function sendNodeOp<K extends keyof NodeOps>(step: Step, name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>>> {
+  const earlier = step.budget.sent;
+  try {
+    return await step.budget.send(() => op(step, name, ...args));
+  } catch (cause) {
+    if (!earlier && cause instanceof Error && cause.message.includes('Node is detached')) step.budget.withdraw();
+    throw cause;
+  }
+}
+
 /** What `whileWaiting` answers for a call its wait ended before. */
 const ENDED = Symbol('ended');
 
@@ -120,7 +138,7 @@ export function performOnNode(context: ActionContext, home: NodeHome, action: Lo
     case 'focus':
       return focus(step);
     case 'blur':
-      return budget.send(() => op(step, 'blur'));
+      return sendNodeOp(step, 'blur');
     case 'scrollIntoView':
       return scrollIntoView(step);
     case 'fill':
@@ -309,7 +327,7 @@ async function tap(step: Step, action: ActionOf<'tap' | 'doubleTap' | 'secondary
 }
 
 async function focus(step: Step): Promise<void> {
-  if ((await step.budget.send(() => op(step, 'focus'))) === 'moved') throw lostFocus();
+  if ((await sendNodeOp(step, 'focus')) === 'moved') throw lostFocus();
 }
 
 /**
@@ -341,7 +359,7 @@ async function fill(step: Step, value: string): Promise<void> {
     evaluate: async () => {
       if (step.deadline.expired() || step.call.signal.aborted) return false;
       const earlier = budget.sent;
-      const tried = await budget.send(() => op(step, 'fillValue', value));
+      const tried = await sendNodeOp(step, 'fillValue', value);
       if (tried.kind === 'notReady') {
         if (!earlier) budget.withdraw();
         if (tried.final === true) throw notActionable(`the element cannot take the action: ${tried.reason}`);
@@ -421,7 +439,7 @@ async function leftChecked(step: Step): Promise<boolean | null> {
 
 async function press(step: Step, action: ActionOf<'press'>): Promise<void> {
   const chord = keyChord(action.key);
-  await step.budget.send(() => op(step, 'focus'));
+  await sendNodeOp(step, 'focus');
   await step.budget.send(() => step.home.tab.keyboard.pressChord(chord.key, chord.modifiers));
 }
 
@@ -435,7 +453,7 @@ async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promi
     evaluate: async () => {
       if (step.deadline.expired() || step.call.signal.aborted) return false;
       const earlier = step.budget.sent;
-      const outcome = await step.budget.send(() => op(step, 'trySelectOption', option));
+      const outcome = await sendNodeOp(step, 'trySelectOption', option);
       if (outcome.kind === 'selected') return true;
       if (outcome.kind === 'failed') throw notActionable(outcome.reason);
       if (!earlier) step.budget.withdraw();
@@ -581,7 +599,7 @@ async function scrollTo(step: Step, action: ActionOf<'scrollTo'>): Promise<void>
     deadline: step.deadline,
     signal: step.call.signal,
     negated: false,
-    evaluate: async () => (await step.budget.send(() => op(step, 'scrollToEdge', action.edge))).atEdge,
+    evaluate: async () => (await sendNodeOp(step, 'scrollToEdge', action.edge)).atEdge,
     onTimeout: () => new EngineError('OPERATION_TIMEOUT', `the container did not stay at its ${action.edge} edge`, { retryable: false }),
   });
 }
@@ -640,8 +658,10 @@ async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () =>
     // Measured again: an app may rearrange on the press (a list lifting the item).
     const to = await target();
     if (durationMs === undefined) {
-      released = true;
-      await budget.send(() => mouse.dragFinish([{ x: from.x + (to.x - from.x) / 2, y: from.y + (to.y - from.y) / 2 }, to]));
+      await budget.send(() => {
+        released = true;
+        return mouse.dragFinish([{ x: from.x + (to.x - from.x) / 2, y: from.y + (to.y - from.y) / 2 }, to]);
+      });
       return;
     }
     const steps = Math.max(2, Math.round(durationMs / FRAME_MS));
@@ -649,8 +669,10 @@ async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () =>
       await budget.send(() => mouse.move(from.x + ((to.x - from.x) * index) / steps, from.y + ((to.y - from.y) * index) / steps));
       await sleep(durationMs / steps, budget.call.signal);
     }
-    released = true;
-    await budget.send(() => mouse.dragFinish([to]));
+    await budget.send(() => {
+      released = true;
+      return mouse.dragFinish([to]);
+    });
   } finally {
     if (!released) await mouse.up();
   }

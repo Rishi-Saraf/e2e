@@ -455,3 +455,36 @@ describe('wheel swipe', () => {
     expect(inputs).toHaveLength(1);
   });
 });
+
+describe('pre-mutation detachment and drag release cleanup', () => {
+  it('keeps retryable NODE_STALE when a node is detached before mutation, and ACTION_MAY_HAVE_COMMITTED after focus', async () => {
+    const pre = scriptedTab(() => ({ exception: 'Error: Node is detached: it is no longer in the document' }), () => ({ type: 'null' }));
+    const preHome = { tab: pre.tab, context: 'top', pageId: 'n1' };
+    for (const action of [{ kind: 'blur' } as const, { kind: 'fill', value: 'x', sensitive: false } as const]) {
+      const budget = budgetFor(action.kind);
+      await expect(budget.run(() => performOnNode({ projectRoot: '.', home: () => preHome }, preHome, action, budget))).rejects.toMatchObject({
+        code: 'NODE_STALE',
+        retryable: true,
+      });
+    }
+
+    const post = scriptedTab(() => ({ exception: 'Error: Node detached after focus: it is no longer in the document' }), () => ({ type: 'null' }));
+    const postHome = { tab: post.tab, context: 'top', pageId: 'n1' };
+    const budget = budgetFor('fill');
+    await expect(budget.run(() => performOnNode({ projectRoot: '.', home: () => postHome }, postHome, { kind: 'fill', value: 'x', sensitive: false }, budget))).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+    });
+  });
+
+  it('still releases the mouse button when the budget expires before dragFinish runs', async () => {
+    const { tab, inputs } = scriptedTab((name) => ({ value: name === 'htmlDrag' ? 'none' : null }), () => ({ type: 'null' }));
+    const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 35, origin: 'test' }, 'swipeTo');
+    await expect(budget.run(() => performAtPoint(tab, { x: 10, y: 10 }, { kind: 'swipeTo', target: { x: 50, y: 50 }, durationMs: 80 }, budget))).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+    });
+    const steps = (inputs as { actions: { actions: { type: string }[] }[] }[]).flatMap((input) => input.actions.flatMap((source) => source.actions.map((each) => each.type)));
+    expect(steps).toContain('pointerDown');
+    expect(steps.at(-1)).toBe('pointerUp');
+  });
+});

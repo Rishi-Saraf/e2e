@@ -158,6 +158,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
     return owner;
   };
+  // Distinct from pre-mutation `Node is detached`: still matches `GONE` in `errors.ts` ("no longer in the document")
+  // without withdrawing `budget.sent`, because focus already fired and may have mutated the app.
+  const liveAfterFocus = (): Element => {
+    if (owner?.isConnected !== true) throw new Error('Node detached after focus: it is no longer in the document');
+    return owner;
+  };
   /** An input's type as the browser reads it (an unknown type is `text`); another element's type attribute. */
   const typeOf = (target: Element): string => (target instanceof HTMLInputElement ? target.type : (target.getAttribute('type') ?? '').toLowerCase());
   /**
@@ -473,7 +479,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       }
       element.focus();
       // A focus handler that rendered a new input leaves this one detached, and no value is set on it.
-      live();
+      liveAfterFocus();
       element.value = set;
       fire(element);
       return { ok: true };
@@ -483,7 +489,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // An element inside an editing host takes no focus of its own: the host does, and the target's contents are selected in it.
       const host = editingHost(target);
       if (host instanceof HTMLElement) host.focus();
-      live();
+      liveAfterFocus();
       if (!holdsFocus(host)) return false;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         target.select();
@@ -497,7 +503,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return true;
     },
     insertText(text) {
-      const target = live();
+      const target = liveAfterFocus();
       if (!holdsFocus(editingHost(target))) return false;
       const doc = target.ownerDocument;
       const before = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.value : target.textContent;
@@ -529,7 +535,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // Focused first: a focus handler can reorder the options, and the option is the one there after it. One that
       // replaced the select leaves this one detached, and nothing is selected.
       element.focus();
-      live();
+      liveAfterFocus();
       const found = findOption(element, wanted);
       if (!('index' in found)) return found;
       element.selectedIndex = found.index;
