@@ -77,9 +77,9 @@ test.describe('app.menu', () => {
 });
 
 test.describe('screen.keyboard.press({ native: true })', () => {
-  // A native key goes to an OS window, so the window must be on screen: a headed run only, as `hidden` keeps it off otherwise.
+  // A native key goes to an OS window, so the window must be on screen: a headed run only, where the app shows it, as `hidden` keeps it off otherwise.
   test.skipIf(process.platform !== 'darwin' || process.env.E2E_ELECTRON_HEADED !== '1')('reaches the menu\'s accelerator, which a key sent to the page does not', async ({ app, screen }) => {
-    await app.open({ env: { E2E_ELECTRON_HIDDEN: '0' } });
+    await app.open();
     await screen.keyboard.press('ControlOrMeta+Shift+K');
     expect((await counts(app)).menuCounts).toBe(0);
     await screen.keyboard.press('ControlOrMeta+Shift+K', { native: true });
