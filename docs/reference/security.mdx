@@ -172,7 +172,9 @@ the read, so a frame that moves to another file during the read stays out.
 
 The desktop engine reads a window whole and has no site check: from
 `@e2e-dev/desktop` 0.2.0, in an Electron app or a Chromium browser, a page's
-frames from other sites are in its observations.
+frames from other sites are in its observations. It has no scheme rule
+either: a browser's address bar is a native text field, so the agent can type
+any URL into it, a `file:` URL included, and read the page it opens.
 
 ### Secret fills
 
