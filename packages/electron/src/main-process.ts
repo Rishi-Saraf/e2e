@@ -224,7 +224,10 @@ function keepHidden(electron: ElectronMainModule): void {
   });
   // Electron's own handler opens an error box, a window, for an error the main process does not catch, unless another
   // handler listens. Its replacement keeps that rule, and writes the error to stderr instead, whatever was thrown, the
-  // error itself last, since a launch that fails quotes the last lines.
+  // error itself last, since a launch that fails quotes the last lines. It writes through the console the app started
+  // with: an app that sends its console to a file would leave a failed launch nothing to quote, and one whose console
+  // throws would end the process.
+  const writeError = console.error.bind(console);
   const [errorBox, ...others] = process.listeners('uncaughtException').filter((listener) => String(listener).includes('showErrorBox'));
   if (errorBox === undefined || others.length > 0) throw new Error('Electron no longer opens its error box from the handler the engine replaces');
   process.removeListener('uncaughtException', errorBox);
@@ -238,7 +241,7 @@ function keepHidden(electron: ElectronMainModule): void {
       // A handler that throws ends the process: an object with no prototype, a revoked proxy, or a stack getter that
       // throws gets the fixed line.
     }
-    console.error(report);
+    writeError(report);
   });
   app.focus = () => undefined;
   if (app.dock !== undefined) {

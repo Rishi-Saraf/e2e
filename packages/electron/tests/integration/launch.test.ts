@@ -641,6 +641,14 @@ app.whenReady().then(() => {
     expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the app opened no window within .*Uncaught exception in the main process: SyntaxError: Unexpected identifier 'is'/s) });
   });
 
+  it.each([
+    ['writes its console to a file', `console.error = (...args) => require('node:fs').appendFileSync(require('node:path').join(__dirname, 'log.txt'), args.join(' '));`],
+    ['has a console that throws', `console.error = () => { throw new Error('logger broke'); };`],
+  ])('quotes an error the main process does not catch when the launch fails, even if the app %s', async (_, logger) => {
+    const failure = await appWith(`${logger}\napp.whenReady().then(() => setTimeout(() => { throw new Error('startup failed'); }));`, [], true).launch(5000).then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^the app opened no window within .*Uncaught exception in the main process: Error: startup failed/s) });
+  });
+
   it('keeps the app running after an error its main process does not catch, whatever was thrown, and writes it to the app\'s log', async () => {
     const { app, logs, launch } = appWith(`app.whenReady().then(() => ${LOADED});`, [], true);
     await launch();
