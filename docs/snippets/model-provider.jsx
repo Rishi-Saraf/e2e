@@ -3,10 +3,10 @@
  * is `select`, `install`, `env`, `config` (a whole web config), or `model`
  * (the import and model alone, for any target). All parts share one selection.
  *
- * Mintlify evaluates each snippet export alone, so exports share no module
- * scope. For this reason, one component takes `show`, and the selection is a
- * store on `globalThis` read with `React.useSyncExternalStore`. The server
- * snapshot is the default, and only event handlers write the store.
+ * The docs site renders its own copy of this component and drops the page's
+ * import of it, so the site never runs this body. It reads only the
+ * `providers`, `groups`, and `managers` arrays out of this file at build
+ * time, so keep them plain literals.
  *
  * The list comes from https://ai-sdk.dev/providers. It excludes providers
  * without a language model, models without tool calls (Perplexity,
@@ -661,7 +661,6 @@ export default {
 
 const agent = { model: ${provider.model} };`;
 
-  /** Mintlify's own code block: Shiki highlighting in the site theme, and its copy button. */
   const code = (text, language) => <CodeBlock language={language}>{text}</CodeBlock>;
 
   const part = (title, body, aside = null) => (

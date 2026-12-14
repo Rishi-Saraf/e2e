@@ -15,7 +15,6 @@ import type {
   LocatorExpression,
   Momentum,
   NodeRef,
-  ObservationPixels,
   PointerAction,
   PointerActionKind,
   ScrollDirection,
@@ -25,12 +24,26 @@ import type {
   ViewportSize,
 } from './contract.ts';
 import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
-import type { ComputedStyleProperty, ComputedStyleValues } from './computed-style.ts';
 import type { Screen } from '../types.ts';
 
 export type * from './contract.ts';
 export { EngineError } from './contract.ts';
 export type { EngineObserveOptions, EngineScreen, EngineStorageData } from './index.ts';
+
+/**
+ * An `EngineCall` as the harness hands it to the session. `diagnostic` marks a
+ * best-effort read of the harness's own (failure evidence, a held screen, a
+ * hint, the attempt's video), which leaves a pending `error` event for the
+ * step or the settle it fails. The engine never sees the flag.
+ */
+export interface SessionCall extends EngineCall {
+  readonly diagnostic?: boolean;
+}
+
+/** `operation` as a diagnostic read (`SessionCall.diagnostic`). */
+export function diagnosticCall(operation: EngineCall): SessionCall {
+  return { ...operation, diagnostic: true };
+}
 
 /** Where an app log entry came from. */
 export type AppLogSource = 'console' | 'error' | 'network' | 'system';
@@ -95,6 +108,26 @@ export type GrammarVerb =
   | 'pressKey'
   | 'dismissKeyboard';
 
+/**
+ * An engine's `ObservationPixels` with the image's size read off the PNG
+ * and the scale resolved (`screenPixels`).
+ *
+ * `width` and `height` are the true dimensions of `data`, because they are
+ * the space every coordinate read off the image refers to. `scale` relates
+ * that space to the CSS pixels of `SemanticNode.rect`, which is the space
+ * actions dispatch in: one image pixel is `1 / scale` CSS pixels.
+ */
+export interface ScreenPixels {
+  readonly data: Uint8Array;
+  readonly mediaType: 'image/png';
+  readonly width: number;
+  readonly height: number;
+  /** Image pixels per CSS pixel; 1 for a CSS-scale capture. */
+  readonly scale: number;
+  /** `ObservationPixels.scroll`: where the viewport's top-left corner sits in a capture of the whole page. */
+  readonly scroll?: { readonly x: number; readonly y: number };
+}
+
 /** Why pixels a caller asked for are not part of an observation. */
 export type PixelsWithheld = 'MASKING_UNPROVEN';
 
@@ -106,7 +139,7 @@ export type Observation = ObservationMetadata & (
       /** The engine's measured keyboard state (`EngineSnapshot.keyboardVisible`); `false` when it measured none, absent only when it did not measure. */
       readonly keyboardVisible?: boolean;
       /** The screenshot, only when its masked regions cover every secure node. */
-      readonly pixels?: ObservationPixels;
+      readonly pixels?: ScreenPixels;
       /**
        * Why pixels the engine answered with are not here: its masked regions
        * (`maskedRegionCount`) are fewer than the secure nodes, or it withheld
@@ -116,7 +149,7 @@ export type Observation = ObservationMetadata & (
     }
   | {
       readonly kind: 'pixels';
-      readonly pixels: ObservationPixels;
+      readonly pixels: ScreenPixels;
     }
 );
 
@@ -126,7 +159,7 @@ interface ObservationMetadata {
   readonly root: NodeRef;
   /** Where the surface was when captured, when the platform has a location. */
   readonly location?: string;
-  /** The open tabs, when more than one is, read off `screens.list`. */
+  /** The open tabs, when more than one is, from `EngineSnapshot.screens`: `active` is the observed one. */
   readonly tabs?: { readonly count: number; readonly active: number };
   readonly revision: string;
   readonly capturedAt: string;
@@ -174,7 +207,7 @@ export interface SessionWindows {
   /** Whether the engine opens a blank screen on request (`EngineScreens.open`). */
   readonly opens: boolean;
   /** The open screens, the first one (`EngineScreen.first`) at the front, the rest in the engine's order. */
-  list(operation: EngineCall): Promise<readonly EngineScreen[]>;
+  list(operation: SessionCall): Promise<readonly EngineScreen[]>;
   focus(id: string, operation: EngineCall): Promise<void>;
   close(id: string, operation: EngineCall): Promise<void>;
   open(operation: EngineCall): Promise<EngineScreen>;
@@ -186,13 +219,14 @@ export interface SessionArtifacts {
    * directory, and returns its artifact-relative path. Present only while the
    * open handle declares `artifacts`.
    */
-  readonly screenshot?: ((label: string | undefined, operation: EngineCall, options?: EngineScreenshotOptions) => Promise<string>) | undefined;
+  readonly screenshot?: ((label: string | undefined, operation: SessionCall, options?: EngineScreenshotOptions) => Promise<string>) | undefined;
   /** Starts video recording. */
-  readonly startVideo?: ((operation: EngineCall) => Promise<void>) | undefined;
+  readonly startVideo?: ((operation: SessionCall) => Promise<void>) | undefined;
   /**
    * Stops video recording and returns the segments, each recording written
    * under the attempt's artifact directory. With `discard`, a recording the
    * engine hands over as data is dropped unwritten, and only links return.
+   * Never throws a pending `error` event, so one never costs the recording.
    */
   readonly stopVideo?: ((operation: EngineCall, options?: { readonly discard?: boolean }) => Promise<readonly SessionVideoSegment[]>) | undefined;
 }
@@ -277,13 +311,9 @@ export interface TargetSession {
   /** Whether the engine implements `measureViewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;
   /** Captures one atomic agent observation; the harness redacts it downstream. */
-  observe(operation: EngineCall, options?: EngineObserveOptions): Promise<Observation>;
-  /** Resolves immediately; the runner owns query polling and strictness. */
-  locate(expression: LocatorExpression, operation: EngineCall): Promise<readonly NodeRef[]>;
-  /** Reads one node from the resolution that minted its ref. */
-  read(ref: NodeRef, operation: EngineCall): Promise<SemanticNode>;
-  /** Reads requested rendered properties without changing app state. */
-  readStyle(ref: NodeRef, properties: readonly ComputedStyleProperty[], operation: EngineCall): Promise<ComputedStyleValues>;
+  observe(operation: SessionCall, options?: EngineObserveOptions): Promise<Observation>;
+  /** Returns each match with a fresh ref and its own fields. Only observations include children. */
+  locateNodes(expression: LocatorExpression, operation: SessionCall): Promise<readonly SemanticNode[]>;
   /** Measures how much of a located node is inside the viewport, checked against the contract's shape. */
   viewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection>;
   /** Performs exactly one action on a located or observed node. */
@@ -296,6 +326,7 @@ export interface TargetSession {
     direction: ScrollDirection,
     momentum: Momentum | undefined,
     operation: EngineCall,
+    continuation?: boolean,
   ): Promise<void>;
   /**
    * The observation root's ref, which a screen-wide action such as
@@ -322,11 +353,17 @@ export interface TargetSession {
   /** Reads the handle's persisted storage for a session envelope. */
   readonly captureState?: ((operation: EngineCall) => Promise<EngineStorageData>) | undefined;
   /** Replaces the handle's persisted storage with what `captureState` read. */
-  readonly restoreState?: ((state: EngineStorageData, operation: EngineCall) => Promise<void>) | undefined;
+  readonly restoreState?: ((state: EngineStorageData, operation: SessionCall) => Promise<void>) | undefined;
+  /**
+   * Throws the first failure the engine reported as an `error` event that no
+   * step threw yet, as a step does before it starts: `app.stopRecording()`
+   * does once its recording is saved.
+   */
+  throwPending(): void;
   /**
    * Waits for the engine's background handlers (`EngineSessionHandle.flush`), then
    * rethrows the first failure the engine reported as an `error` event that
-   * no settle threw yet.
+   * no step or settle threw yet.
    */
   settle(operation: EngineCall): Promise<void>;
   /** Disposes the handle within the operation's budget. Idempotent. */

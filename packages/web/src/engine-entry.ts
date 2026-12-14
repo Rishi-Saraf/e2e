@@ -22,6 +22,7 @@ export type {
   BrowserRequest,
   WebWorkerData,
 } from './provider.ts';
+export type { ProviderRecordContext, ProviderRecording, ProviderRecordingResult, ProviderRecordingStopContext } from './provider-recording.ts';
 export { releaseEach } from './sweep.ts';
 export type { SweepOutcome } from './sweep.ts';
 export type { BrowserName, CdpTarget } from './browser-connection.ts';

@@ -241,6 +241,7 @@ export class Mouse {
   constructor(
     private readonly connection: BidiConnection,
     private readonly context: () => string,
+    private readonly onPointerMove?: (atOrigin: boolean) => void,
   ) {}
 
   /** Where the pointer is, in the tab's viewport: where the last move left it, the top left corner before any. */
@@ -250,10 +251,12 @@ export class Mouse {
 
   async move(x: number, y: number, durationMs = 0): Promise<void> {
     const to = { x: Math.round(x), y: Math.round(y) };
+    if (to.x !== 0 || to.y !== 0) this.onPointerMove?.(false);
     // A move with a button down carries the pressure a pressed mouse reports, as browsers give one: 0.5.
     await this.pointer([{ type: 'pointerMove', ...to, origin: 'viewport', ...(durationMs > 0 ? { duration: Math.round(durationMs) } : {}), ...(this.pressed.size > 0 ? { pressure: PRESSED } : {}) }]);
     this.x = to.x;
     this.y = to.y;
+    if (to.x === 0 && to.y === 0) this.onPointerMove?.(true);
   }
 
   async down(button: MouseButton = 'left'): Promise<void> {
@@ -272,11 +275,13 @@ export class Mouse {
   async click(x: number, y: number, button: MouseButton = 'left', count = 1): Promise<void> {
     const code = BUTTONS[button];
     const to = { x: Math.round(x), y: Math.round(y) };
+    if (to.x !== 0 || to.y !== 0) this.onPointerMove?.(false);
     const steps: PointerStep[] = [{ type: 'pointerMove', ...to, origin: 'viewport' }];
     for (let index = 0; index < count; index += 1) steps.push({ type: 'pointerDown', button: code, pressure: PRESSED }, { type: 'pointerUp', button: code });
     await this.pointer(steps);
     this.x = to.x;
     this.y = to.y;
+    if (to.x === 0 && to.y === 0) this.onPointerMove?.(true);
   }
 
   /** Scrolls the wheel by a delta with the pointer at its current point. */

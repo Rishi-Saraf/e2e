@@ -136,7 +136,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 
 - **每个测试只测一种行为和一个[目标](/core-concepts#goals)。** 只有在后续步骤需要已知状态时，智能体才会[拆分长流程](/agent-steps#split-a-long-flow-into-goals)。结尾的检查同时也会确认[录制记录](/cache#when-a-recording-is-written)。
 - **命名定位器，不使用固定延时。** 像 `results` 这样在测试中复用两次的定位器会存为 `const`，控件改名时只需修改一处。定位器会自动轮询，操作会等待目标出现，`expect` 会持续重试直到超时。
-- **每个用户使用独立会话，测试中不写机密值。** [准备测试](/authentication)使用 `credentials.user(name)` 登录并保存该用户的会话。像聊天这样的多用户流程会[打开第二个会话](/core#open-a-host-inside-a-test)，并通过 `launch({ secrets })` 获取机密值。
+- **每个用户使用独立会话，测试中不写机密值。** [准备测试](/authentication)使用 `credentials.user(name)` 登录并保存该用户的会话。像聊天这样的多用户流程会[打开第二个会话](/reference/context#create)，并通过 `launch({ secrets })` 获取机密值。
 
 反复修改时，智能体会按行号只运行正在编辑的测试，例如 `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`，这样错误的定位器 5 秒就会失败，而不用等 30 秒。在此期间保持回放缓存开启，测试通过后再去掉 `--action-timeout` 并使用 `--no-cache` 运行一次：参阅[修复测试时重新运行](/cache#rerun-a-test-while-you-fix-it)。
 

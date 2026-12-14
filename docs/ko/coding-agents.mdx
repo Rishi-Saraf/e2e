@@ -168,7 +168,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **사용자마다 별도 세션, 테스트에 시크릿 없음.**
   [설정 테스트](/authentication)가 `credentials.user(name)`으로 로그인하고
   그 사용자 세션을 저장합니다. 채팅 같은 플로우는
-  [두 번째 세션을 열고](/core#open-a-host-inside-a-test),
+  [두 번째 세션을 열고](/reference/context#create),
   `launch({ secrets })`로 시크릿을 받습니다.
 
 반복하는 동안 에이전트는 수정 중인 테스트만 줄 번호로 실행합니다. 예:

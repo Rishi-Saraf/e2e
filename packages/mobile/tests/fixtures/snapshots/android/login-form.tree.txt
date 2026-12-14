@@ -10,12 +10,12 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Login Form"
                     group
                       group
                         text "Use tester@tester.army / benchmark123"
                         textbox "Email" #email-input placeholder="Email"
                         textbox "Password" [secure] #password-input placeholder="Password"
-                        group "Log in" #login-button
+                        group "Log in" #login-button content-desc="Log in"
                           text "Log in"

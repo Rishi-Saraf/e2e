@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DeviceLease, DeviceReleaseContext, DeviceRequest } from '@e2e-dev/mobile';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { easSimulators, expoSimulators } from '../../src/index.ts';
+import { expoSimulators } from '../../src/index.ts';
 
 const mocks = vi.hoisted(() => ({
   /** The lease helper of `@e2e-dev/mobile`, tested there: a request with an `appPath` installs `com.example.app`. */
@@ -574,11 +574,5 @@ describe('expoSimulators()', () => {
     expect(() => expoSimulators({ projectId: 'p1', buildID: 'b1' } as never)).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: 'expoSimulators() has unknown key "buildID"; did you mean "buildId"?' }),
     );
-  });
-});
-
-describe('easSimulators()', () => {
-  it('is the deprecated name of expoSimulators()', () => {
-    expect(easSimulators).toBe(expoSimulators);
   });
 });

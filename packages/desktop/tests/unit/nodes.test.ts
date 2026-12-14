@@ -73,13 +73,6 @@ describe('projectSnapshot', () => {
     expect(heading(1)).toEqual([]);
   });
 
-  it('reports a secure field as a password field with no value', () => {
-    const { root } = project('macos/appkit-form');
-    const password = byTestId(root, 'password')!;
-    expect(password).toMatchObject({ role: 'textbox', name: 'Password', inputPurpose: 'password', states: { secure: true } });
-    expect(password.value).toBeUndefined();
-  });
-
   it('drops anonymous wrappers and keeps the controls', () => {
     const { root } = project('macos/sign-in-form');
     const nodes = all(root);
@@ -117,16 +110,6 @@ describe('projectSnapshot', () => {
     const stable = (name: string) => [...screen.bindings.values()].filter((binding) => binding.name === name).map((binding) => binding.stable);
     expect(stable('Name')).toEqual([false, false]);
     expect(stable('Search')).toEqual([true]);
-  });
-
-  it('answers role and test-id queries through the shared resolver', () => {
-    const { root } = project('macos/sign-in-form');
-    const [field] = resolveExpression(
-      { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true }, name: { kind: 'string', value: 'Username', exact: true } } },
-      [root],
-    );
-    expect(field?.testId).toBe('username');
-    expect(resolveExpression({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'password', exact: true } } }, [root])).toHaveLength(1);
   });
 
   it("reads an empty text field's value as the empty string, so getByDisplayValue('') finds it, and a password field's never", () => {

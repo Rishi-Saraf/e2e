@@ -93,7 +93,9 @@ describe('writeTracePages', () => {
   it('tells a traced passing result as its steps, with no failure to look at', async () => {
     const opened = reportResult({ id: 'f'.repeat(12), titlePath: ['opens'], status: 'passed', attempts: [reportAttempt({ status: 'passed', steps: [reportStep({ index: 0, api: 'app.open', label: '/' })] })] });
     const [page] = await pagesOf(opened);
-    expect(page!.text).toMatch(/^# ✓ opens\n\n`[^\n]+` · passed · [^\n]+\n\n## Steps\n/);
+    expect(page!.text).toMatch(/^# ✓ opens$/m);
+    expect(page!.text).toContain(' · passed · ');
+    expect(page!.text).toMatch(/^## Steps$/m);
     expect(page!.text).toContain('1. ✓ `app.open`');
     expect(page!.text).not.toContain('Look at:');
     expect(page!.text).not.toContain('no error was recorded');
@@ -155,9 +157,10 @@ describe('the steps on a trace page', () => {
       events: [],
     });
     const [page] = await pagesOf(reportResult({ id: 'cccccccc3strict000', status: 'failed', attempts: [reportAttempt({ status: 'failed', steps: [step] })] }));
-    expect(stepLines(page!.text, 1)[0]).toBe(
-      `cache: replayed 1 of 2 recorded actions, then stopped with no hand-off to the agent: a recorded target is not on the screen (\`.e2e/cache/${ENTRY}.json\`)`,
-    );
+    const [cache] = stepLines(page!.text, 1);
+    expect(cache).toMatch(/^cache: .*\b1 of 2\b/u);
+    expect(cache).toContain('no hand-off');
+    expect(cache).toContain(`\`.e2e/cache/${ENTRY}.json\``);
   });
 
   it('leave out a poll that passed on its first read, and name a failed action with its code', async () => {

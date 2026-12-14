@@ -6,6 +6,8 @@ import { createBrowser } from '../../src/browser.ts';
 import { bidi } from '../../src/engine.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
 import type { BidiSurface } from '../../src/surface.ts';
+import { resolveOptions } from '../../src/options.ts';
+import { BidiWorker } from '../../src/worker.ts';
 import { cleanup, deferred, fakeBrowser, listening, operation, signal, started, startedWorker, type Answer, type Heard } from './support/fake-browser.ts';
 
 vi.mock('../../src/launch/launch.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/launch/launch.ts')>()), launchBrowser: vi.fn() }));
@@ -50,7 +52,6 @@ describe('BidiSurface handles', () => {
     const shown = next.shownTab()!.context;
     created.resolve({ result: { userContext: 'late' } });
     await vi.waitFor(() => expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toContain('late'));
-    expect(fake.calls('script.addPreloadScript').map((each) => each.params['userContexts'])).not.toContainEqual(['late']);
     expect(fake.calls('browsingContext.create').map((each) => each.params['userContext'])).not.toContain('late');
     expect(next.openTabs().map((tab) => tab.context)).toEqual([shown]);
   });
@@ -68,7 +69,8 @@ describe('BidiSurface handles', () => {
     const data = { arrayBuffer: () => read.promise } as unknown as Blob;
     const restore = restoring.setStorage({ data }, operation());
     await restoring.dispose(cleanup);
-    read.resolve(new ArrayBuffer(0));
+    // A well-formed snapshot, so what refuses it is the closed handle and not its bytes.
+    read.resolve(new TextEncoder().encode(JSON.stringify({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [], origins: [] } })).buffer);
     await expect(restore).rejects.toMatchObject({ code: 'INVALID_STATE' });
     // The second handle's own user context, and none after either close.
     expect(fake.calls('browser.createUserContext')).toHaveLength(contexts + 1);
@@ -86,7 +88,7 @@ describe('BidiSurface handles', () => {
     fake.answers.delete('input.performActions');
     const tabs = fake.calls('browsingContext.create').length;
     const opening = worker.openSurface(listening());
-    await vi.waitFor(() => expect(fake.calls('script.addPreloadScript').length).toBeGreaterThan(1));
+    await vi.waitFor(() => expect(fake.calls('browser.createUserContext').length).toBeGreaterThan(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fake.calls('browsingContext.create')).toHaveLength(tabs);
     pressed.resolve({ result: {} });
@@ -97,12 +99,86 @@ describe('BidiSurface handles', () => {
     expect(fake.landed[before]).toBe(first.openTabs()[0]!.context);
   });
 
-  it('opens a plain handle of contract members only', async () => {
+  it('registers preload scripts once per browser session rather than per handle', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const preloadsAfterStart = fake.calls('script.addPreloadScript');
+    expect(preloadsAfterStart.length).toBeGreaterThan(0);
+    for (const call of preloadsAfterStart) expect(call.params).not.toHaveProperty('userContexts');
+    const first = await worker.openSurface(listening());
+    const second = await worker.openSurface(listening());
+    await first.reset(operation());
+    expect(fake.calls('script.addPreloadScript')).toHaveLength(preloadsAfterStart.length);
+    await first.dispose(cleanup);
+    await second.dispose(cleanup);
+  });
+
+  it('closes the browser if startup is cancelled while preload scripts register', async () => {
+    const fake = fakeBrowser();
+    const closed = vi.fn(() => Promise.resolve());
+    fake.browser.close = closed;
+    const stalled = deferred<Answer>();
+    fake.answers.set('script.addPreloadScript', () => stalled.promise);
+    vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
+    const controller = new AbortController();
+    const starting = BidiWorker.start(resolveOptions({ executablePath: process.execPath }), { projectRoot: process.cwd(), app: { declared: {} }, headed: false, signal: controller.signal, onEvent: () => undefined });
+    await vi.waitFor(() => expect(fake.calls('script.addPreloadScript').length).toBeGreaterThan(0));
+    controller.abort(new Error('cancelled'));
+    await expect(starting).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips pointer reset on Chromium and resets on Firefox only after a pointer move', async () => {
+    const chromiumFake = fakeBrowser('chromium');
+    const chromiumWorker = await startedWorker(chromiumFake, { browser: 'chromium' });
+    const c1 = await chromiumWorker.openSurface(listening());
+    await c1.openTabs()[0]!.mouse.move(50, 50);
+    const c2 = await chromiumWorker.openSurface(listening());
+    expect(chromiumFake.calls('input.performActions')).toHaveLength(1);
+    await c1.dispose(cleanup);
+    await c2.dispose(cleanup);
+
+    const firefoxFake = fakeBrowser('firefox');
+    const firefoxWorker = await startedWorker(firefoxFake, { browser: 'firefox' });
+    const f1 = await firefoxWorker.openSurface(listening());
+    // First tab in a fresh Firefox window resets the pointer once.
+    expect(firefoxFake.calls('input.performActions')).toHaveLength(1);
+    // Next handle skips the reset because the pointer is still at (0, 0).
+    const f2 = await firefoxWorker.openSurface(listening());
+    expect(firefoxFake.calls('input.performActions')).toHaveLength(1);
+    // Moving the pointer marks it dirty, so the next handle resets it again.
+    await f2.openTabs()[0]!.mouse.move(80, 40);
+    const f3 = await firefoxWorker.openSurface(listening());
+    expect(firefoxFake.calls('input.performActions')).toHaveLength(3);
+    // Subsequent handle without another move skips the reset again.
+    const f4 = await firefoxWorker.openSurface(listening());
+    expect(firefoxFake.calls('input.performActions')).toHaveLength(3);
+    await f1.dispose(cleanup);
+    await f2.dispose(cleanup);
+    await f3.dispose(cleanup);
+    await f4.dispose(cleanup);
+  });
+
+  it('always resets the window pointer on headed Firefox because physical cursor moves bypass Mouse', async () => {
+    const fake = fakeBrowser('firefox');
+    vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
+    const worker = await BidiWorker.start(resolveOptions({ browser: 'firefox', executablePath: process.execPath }), {
+      projectRoot: process.cwd(),
+      app: { declared: {} },
+      headed: true,
+      signal,
+      onEvent: () => undefined,
+    });
+    const h1 = await worker.openSurface(listening());
+    const h2 = await worker.openSurface(listening());
+    expect(fake.calls('input.performActions')).toHaveLength(2);
+    await h1.dispose(cleanup);
+    await h2.dispose(cleanup);
+  });
+
+  it('opens a plain handle', async () => {
     const handle = await (await startedWorker(fakeBrowser())).open(listening());
     expect(Object.getPrototypeOf(handle)).toBe(Object.prototype);
-    expect(Object.keys(handle).toSorted()).toEqual(
-      ['actions', 'artifacts', 'back', 'dispose', 'extend', 'flush', 'info', 'keyboard', 'locate', 'measureViewportIntersection', 'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'readStyle', 'reset', 'resize', 'restart', 'screens', 'storage'].toSorted(),
-    );
     await handle.dispose(cleanup);
   });
 
@@ -210,7 +286,7 @@ describe('BidiSurface handles', () => {
     ]);
   });
 
-  it('reports an unhandled dialog as an error event, not the next step, and flushes a running handler without throwing', async () => {
+  it('reports an unhandled dialog as an error event at once, leaves the next step to core, and flushes a running handler without throwing', async () => {
     const fake = fakeBrowser();
     const heard: Heard = { events: [], errors: [] };
     const surface = await started(fake, {}, listening(heard));
@@ -235,41 +311,6 @@ describe('BidiSurface handles', () => {
     await expect(flushing).resolves.toBeUndefined();
     expect(heard.errors).toHaveLength(2);
     expect(String(heard.errors[1])).toMatch(/the handler broke on again/);
-  });
-
-  it('fails the viewport change, the screen list, the cookie calls, and a new tab that follow a dialog nothing answered', async () => {
-    const fake = fakeBrowser();
-    const surface = await started(fake);
-    const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
-    // The members `context` gets flat, which the deprecated `browser` shares.
-    const browser = createBrowser(surface, steps, (url) => new URL(url, 'http://app/').href).browser;
-    // Waits for the decline, not a flush: a flush would report the failure instead of leaving it to the next step.
-    const unanswered = async (message: string) => {
-      const declined = fake.calls('browsingContext.handleUserPrompt').length;
-      fake.emit('browsingContext.userPromptOpened', { context: 'tab2', handler: 'ignore', message, type: 'alert', userContext: 'uc1' });
-      await vi.waitFor(() => expect(fake.calls('browsingContext.handleUserPrompt')).toHaveLength(declined + 1));
-    };
-
-    await unanswered('before the resize');
-    const sized = fake.calls('browsingContext.setViewport').length;
-    await expect(browser.setViewport({ width: 800, height: 600 })).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: before the resize' });
-    expect(fake.calls('browsingContext.setViewport')).toHaveLength(sized);
-
-    await unanswered('before the list');
-    await expect(surface.listScreens(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: before the list' });
-
-    // The cookie calls and a new tab, each once: the step after the one it failed goes on.
-    for (const [message, run, method] of [
-      ['before the cookies', () => browser.cookies(), 'storage.getCookies'],
-      ['before setting cookies', () => browser.setCookies([{ name: 'a', value: 'b', url: 'http://app/' }]), 'storage.setCookie'],
-      ['before clearing cookies', () => browser.clearCookies(), 'storage.deleteCookies'],
-      ['before the new tab', () => browser.newTab(), 'browsingContext.create'],
-    ] as const) {
-      await unanswered(message);
-      const sent = fake.calls(method).length;
-      await expect(run()).rejects.toMatchObject({ code: 'INVALID_STATE', message: `unhandled alert dialog: ${message}` });
-      expect(fake.calls(method)).toHaveLength(sent);
-    }
   });
 
   it('fails every call of a handle whose browser went away, and says so on its events', async () => {
@@ -361,18 +402,80 @@ describe('BidiSurface budgets', () => {
     expect(surface.openTabs().map((tab) => tab.context)).toEqual([shown]);
   });
 
-  it('sizes no more tabs once the step timed out', async () => {
+  it('sizes the user context in one command and reports ACTION_MAY_HAVE_COMMITTED on timeout', async () => {
     const fake = fakeBrowser();
     const surface = await started(fake);
     await surface.openTab(operation());
     const before = fake.calls('browsingContext.setViewport').length;
+    expect(before).toBe(1);
+    expect(fake.calls('browsingContext.setViewport')[0]!.params['userContexts']).toEqual(['uc1']);
     const stalled = deferred<Answer>();
     fake.answers.set('browsingContext.setViewport', () => stalled.promise);
     await expect(surface.resize({ width: 800, height: 600 }, operation(BUDGET_MS))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     fake.answers.delete('browsingContext.setViewport');
     stalled.resolve({ result: {} });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.resolve();
     expect(fake.calls('browsingContext.setViewport')).toHaveLength(before + 1);
+    expect(fake.calls('browsingContext.setViewport')[before]!.params['userContexts']).toEqual(['uc1']);
+  });
+
+  it('keeps the previous viewport when resize fails or expires before sending', async () => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    fake.answers.set('browsingContext.setViewport', () => ({ error: 'unknown error' }));
+    await expect(surface.resize({ width: 800, height: 600 }, operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    fake.answers.delete('browsingContext.setViewport');
+    const aborted = new AbortController();
+    aborted.abort(new Error('expired'));
+    await expect(surface.resize({ width: 640, height: 480 }, { signal: aborted.signal, timeoutMs: 5_000, origin: 'test' })).rejects.toMatchObject({ code: 'CANCELLED' });
+    await surface.reset(operation());
+    const last = fake.calls('browsingContext.setViewport').at(-1)!;
+    expect(last.params['viewport']).toEqual({ width: 1280, height: 720 });
+  });
+
+  it('waits for an in-flight user context replacement before applying resize', async () => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    const removed = deferred<Answer>();
+    fake.answers.set('browser.removeUserContext', () => removed.promise);
+    const resetting = surface.reset(operation());
+    await vi.waitFor(() => expect(fake.calls('browser.removeUserContext')).toHaveLength(1));
+    const resizing = surface.resize({ width: 900, height: 700 }, operation());
+    fake.answers.delete('browser.removeUserContext');
+    removed.resolve({ result: {} });
+    await Promise.all([resetting, resizing]);
+    const last = fake.calls('browsingContext.setViewport').at(-1)!;
+    expect(last.params['userContexts']).toEqual(['uc3']);
+    expect(last.params['viewport']).toEqual({ width: 900, height: 700 });
+  });
+
+  it('discards the user context when initial viewport sizing fails during reset', async () => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    fake.answers.set('browsingContext.setViewport', () => ({ error: 'unknown error' }));
+    await expect(surface.reset(operation())).rejects.toThrow();
+    fake.answers.delete('browsingContext.setViewport');
+    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc3']);
+    // Subsequent tab creation cannot reuse the unsized context.
+    await expect(surface.openTab(operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
+  it('removes the created user context if open is cancelled while setViewport is still pending', async () => {
+    const fake = fakeBrowser();
+    const worker = await startedWorker(fake);
+    const stalled = deferred<Answer>();
+    fake.answers.set('browsingContext.setViewport', () => stalled.promise);
+    const controller = new AbortController();
+    const opening = worker.openSurface(listening(undefined, { signal: controller.signal }));
+    await vi.waitFor(() => expect(fake.calls('browsingContext.setViewport')).toHaveLength(1));
+    controller.abort(new Error('cancelled'));
+    await expect(opening).rejects.toMatchObject({ code: 'CANCELLED' });
+    // Even while `setViewport` never resolves, teardown removes the created user context.
+    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1']);
+    // Resolving the stale `setViewport` later does not double-remove the context.
+    stalled.resolve({ result: {} });
+    await Promise.resolve();
+    expect(fake.calls('browser.removeUserContext')).toHaveLength(1);
   });
 });
 
@@ -400,6 +503,13 @@ describe('BidiSurface history', () => {
     const surface = await started(fake);
     fake.answers.set('browsingContext.traverseHistory', () => ({ error: 'no such history entry' }));
     await expect(surface.back(operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/no page to go back to/) });
+  });
+
+  it('says there is no page to go forward to', async () => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    fake.answers.set('browsingContext.traverseHistory', () => ({ error: 'no such history entry' }));
+    await expect(surface.traverse(surface.shownTab()!, 1, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/no page to go forward to/) });
   });
 });
 

@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Report1Document, ReportAttempt, ReportExplore, ReportExploreFinding, ReportFilter, ReportResult, ReportSerialGroup, ReportStep } from '../../src/report/build.ts';
+import { usageText } from '../../src/report/format.ts';
 import { markdown, renderMarkdownReport } from '../../src/report/markdown.ts';
 import type { FinishedRun } from '../../src/run-types.ts';
 import { REPORT_AT, reportAttempt, reportDocument, reportError, reportResult, reportStep, reportTarget } from '../helpers/report.ts';
@@ -146,10 +147,30 @@ const links = {
   sourceUrl: (file: string, line: number) => `https://github.com/o/r/blob/abc/${file}#L${line}`,
 };
 
-/** A run that used the agent, with the usage the runner sums. */
+/** What a model-backed step reports: its calls and tokens, cached reads part of the input. */
+function model(inputTokens: number, outputTokens: number, cacheReadTokens: number): NonNullable<ReportStep['model']> {
+  return {
+    provider: 'openai',
+    model: 'gpt-test',
+    endpoint: 'https://api.openai.com/v1',
+    adapterVersion: '1',
+    policyVersion: '1',
+    calls: 1,
+    tokenAccounting: 'provider',
+    peakTokensPerCall: inputTokens + outputTokens,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+  };
+}
+
+/** A run that used the agent, with the usage the runner sums from its one model-backed step. */
 function spent(document: Report1Document): Report1Document {
-  document.run.usage = { ...document.run.usage, modelTokens: 128_400, modelCachedTokens: 79_600, estimatedCostUsd: 0.31 };
-  return document;
+  const copy = structuredClone(document);
+  const agentStep = copy.run.results.flatMap((result) => result.attempts.flatMap((each) => each.steps)).find((each) => each.kind === 'agent');
+  if (agentStep !== undefined) agentStep.model = model(120_000, 8_400, 74_400);
+  copy.run.usage = { ...copy.run.usage, modelTokens: 128_400, modelCachedTokens: 74_400, estimatedCostUsd: 0.31 };
+  return copy;
 }
 
 describe('renderMarkdownReport', () => {
@@ -374,8 +395,8 @@ describe('renderMarkdownReport', () => {
     expect(body).toContain('a \\| b &lt;img src=x onerror=alert(1)&gt; \\*c\\*');
     // The canonical sanitizer drops color sequences and marks a control character, as the terminal does.
     expect(body).toContain('line one line two red �\\`tick\\`');
-    // A backtick in a label lengthens the code span's delimiter instead of vanishing.
-    expect(body).toContain('at step 1 of 2: `` screen.`tap` tap `x` \\| y ``, after 900ms\n\n> line one line two red �\\`tick\\`\n> saw &lt;b&gt;bold&lt;/b&gt; and more');
+    // A backtick in a label lengthens the code span's delimiter instead of vanishing. Out of a table, the pipe in it stays as written.
+    expect(body).toContain('at step 1 of 2: `` screen.`tap` tap `x` | y ``, after 900ms\n\n> line one line two red �\\`tick\\`\n> saw &lt;b&gt;bold&lt;/b&gt; and more');
     expect(body).toContain('| 🔴 | **tests/we\\|rd.e2e.ts** · 1 failed | 1.2s |');
     expect(body).toContain('[tests/we\\|rd.e2e.ts:3](https://x.test/blob%29%3Cscript%3E)');
     expect(body).toContain('[run artifacts](https://x.test/run%20%281%29)');
@@ -432,7 +453,9 @@ describe('renderMarkdownReport', () => {
       ],
     });
     const body = renderMarkdownReport(page({ status: 'failed', results: [hostile] }));
-    expect(body).toContain('ping `@octocat` `@org/team,` see `#123` `GH-7,` open `https://evil.example/p` `(www.evil.example)` `` <https://e.example/`x`\\|y> ``');
+    // The title is a paragraph above the failure, where a code span keeps its pipe, and a cell of the table, where the pipe is escaped.
+    expect(body).toContain('**🔴 ping `@octocat` `@org/team,` see `#123` `GH-7,` open `https://evil.example/p` `(www.evil.example)` `` <https://e.example/`x`|y> ``**');
+    expect(body).toContain('| 🔴 | ping `@octocat` `@org/team,` see `#123` `GH-7,` open `https://evil.example/p` `(www.evil.example)` `` <https://e.example/`x`\\|y> `` |');
     expect(body).toContain('\n\n> \\# Heading - item\n> 1\\. numbered mail `a@b.example,` `color:#123456,` `x#1`\n');
     expect(body).not.toMatch(/[^`]@octocat/);
     expect(body).not.toMatch(/[^`]https:\/\/evil/);
@@ -485,6 +508,78 @@ describe('renderMarkdownReport', () => {
     expect(usage(950, 0.004)).toContain('1 agent step · 1 model call · 950 tokens · $0.0040\n');
     expect(usage(9_400, 1.5)).toContain('· 9.4k tokens · $1.50\n');
     expect(usage(2_400_000, 12)).toContain('· 2.4M tokens · $12.00\n');
+  });
+
+  it('reads the cached share against the input tokens, as the terminal does, over results and serial members alike', () => {
+    // 10k input, all of it served from the prompt cache, and 10k output: the input is 100% cached.
+    const cachedStep = (index: number, cacheRead: number) => step({ index, kind: 'agent', api: 'agent.act', label: 'sign in', metrics: metrics(1), model: model(10_000, 10_000, cacheRead) });
+    const result = named({ title: 'signs in', status: 'passed', attempts: [attempt({ steps: [cachedStep(0, 10_000)] })] });
+    const document = page({ results: [result] });
+    document.run.usage = { ...document.run.usage, modelTokens: 20_000, modelCachedTokens: 10_000 };
+    const terminal = usageText({ calls: 1, tokens: 20_000, inputTokens: 10_000, cachedTokens: 10_000, costUsd: undefined });
+    expect(terminal).toBe('20.0k tokens · 100% cached');
+    expect(renderMarkdownReport(document)).toContain('· 20.0k tokens (100% cached)\n');
+
+    // A serial member's steps live on its group; its input counts too. 20k input, 10k cached.
+    const member = named({ title: 'step two', status: 'passed', serialGroupId: 'g1' });
+    const group: ReportSerialGroup = {
+      id: 'g1',
+      serialId: 'g1',
+      declarationIndex: 0,
+      file: member.file,
+      source: member.source,
+      titlePath: ['group'],
+      targetId: 'web',
+      platform: 'web',
+      agent: 'default',
+      repeat: 0,
+      memberTestIds: [member.testId],
+      status: 'passed',
+      attempts: [
+        {
+          ...attempt(),
+          status: 'passed',
+          members: [{ id: 'm', index: 0, testId: member.testId, status: 'passed', startedAt: REPORT_AT, durationMs: 40, steps: [cachedStep(0, 0)], secondaryErrors: [] }],
+        },
+      ],
+    };
+    const both = page({ results: [result, member], serialGroups: [group] });
+    both.run.usage = { ...both.run.usage, modelTokens: 40_000, modelCachedTokens: 10_000 };
+    expect(usageText({ calls: 2, tokens: 40_000, inputTokens: 20_000, cachedTokens: 10_000, costUsd: undefined })).toBe('40.0k tokens · 50% cached');
+    expect(renderMarkdownReport(both)).toContain('· 40.0k tokens (50% cached)\n');
+  });
+
+  it('escapes a pipe in a code span only inside a table, where GFM drops the backslash; elsewhere it would show', () => {
+    const tapped = named({
+      title: 'signs in',
+      status: 'failed',
+      attempts: [
+        attempt({
+          status: 'failed',
+          error: { code: 'LOCATOR_NOT_FOUND', message: 'no element matched' },
+          steps: [step({ index: 0, kind: 'locator', api: 'locator.tap', label: 'getByText(/Sign in|Log in/)', status: 'failed', error: reportError({ code: 'LOCATOR_NOT_FOUND' }) })],
+        }),
+      ],
+    });
+    const body = renderMarkdownReport(page({ status: 'failed', results: [tapped] }), { traces: new Map([[tapped.id, 'results/a|b/trace.md']]) });
+    expect(body).toContain('**LOCATOR_NOT_FOUND** at step 1 of 1: `locator.tap getByText(/Sign in|Log in/)`, after 900ms');
+    expect(body).toContain('Trace: `results/a|b/trace.md`');
+    expect(body).not.toContain('\\|');
+  });
+
+  it('escapes a pipe in a code span in every cell of the results table', () => {
+    const file = 'tests/@a|b.e2e.ts';
+    const skippedRow = named({ title: 'later @s|t', file, status: 'skipped', skip: { cause: 'explicit', reason: 'blocked on @r|s' } });
+    const expected = named({
+      title: 'known gap',
+      file,
+      status: 'passed',
+      attempts: [{ ...attempt({ status: 'passed' }), expectedFailure: { reason: 'tracked in @x|y', error: reportError({ code: 'CODE_@c|d', message: 'saw @m|n' }) } }],
+    });
+    const body = renderMarkdownReport(page({ results: [skippedRow, expected] }));
+    expect(body).toContain('**`tests/@a\\|b.e2e.ts`** · ');
+    expect(body).toContain('later `@s\\|t` (skipped: blocked on `@r\\|s`)');
+    expect(body).toContain('known gap (failed as expected: tracked in `@x\\|y`, `CODE_@c\\|d`: saw `@m\\|n`)');
   });
 
   it('names the target only when the results ran on several: under a block title, on the file rows, and in the footer, capped there', () => {
@@ -1029,6 +1124,18 @@ describe('a run test filters narrowed', () => {
     expect(body).not.toContain('<img');
     expect(body).not.toMatch(/^# heading/mu);
     expect(body).toContain('note \\| with pipe');
+  });
+
+  it('escapes a pipe in a code span in a filter row\'s file, test and reason cells', () => {
+    const result = { ...leftOut('pays @p|q', 'billing', 'owned by @o|w'), file: 'tests/@f|g.e2e.ts' };
+    const body = renderMarkdownReport(page({ results: [result], filters: [record({ name: 'billing', candidates: 1, excluded: 1 })] }));
+    expect(body).toContain('| `tests/@f\\|g.e2e.ts` › pays `@p\\|q` | `billing` | owned by `@o\\|w` |');
+  });
+
+  it('keeps a pipe in a filter name as written on its line, and escapes it in the table', () => {
+    const body = renderMarkdownReport(page({ results: [leftOut('pays', 'a|b', 'unaffected')], filters: [record({ name: 'a|b', candidates: 1, excluded: 1 })] }));
+    expect(body).toContain('**Filter** `a|b` left out all 1 test\n');
+    expect(body).toContain('| tests/billing.e2e.ts › pays | `a\\|b` | unaffected |');
   });
 
   it('names the change the filters judged above their lines', () => {

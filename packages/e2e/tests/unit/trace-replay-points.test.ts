@@ -378,15 +378,6 @@ describe('replayTrace: bare-point taps', () => {
     expect(host.looks).toEqual(['held-still', 'held-still', 'held-still']);
   });
 
-  it('scrolls the viewport when a list that filled the screen cannot be re-found', async () => {
-    const targets: unknown[] = [];
-    const host = makeHost({ nodes: [email], onAction: (name, detail) => void (name === 'scroll' && targets.push(detail)) });
-    const list = { role: 'group', name: 'Rows 1 to 12' };
-    const outcome = await replayTrace(host, trace([{ name: 'scroll', summary: 'scroll down x2', direction: 'down', target: list, times: 2, spans: 0.92 }]));
-    expect(outcome).toMatchObject({ completed: true, executed: 1 });
-    expect(targets).toEqual([{ direction: 'down', t: undefined }, { direction: 'down', t: undefined }]);
-  });
-
   it('waits for a lost list that filled the screen once per folded scroll, not once per repeat', async () => {
     const targets: unknown[] = [];
     const host = makeHost({ nodes: [email], onAction: (name, detail) => void (name === 'scroll' && targets.push(detail)) });

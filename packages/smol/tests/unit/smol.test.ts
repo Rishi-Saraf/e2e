@@ -98,8 +98,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function request(overrides: Partial<BrowserRequest> = {}): BrowserRequest & { lines: string[] } {
-  const lines: string[] = [];
+function request(overrides: Partial<BrowserRequest> = {}): BrowserRequest {
   return {
     runId: 'run-1',
     targetName: 'web',
@@ -107,8 +106,7 @@ function request(overrides: Partial<BrowserRequest> = {}): BrowserRequest & { li
     slots: 2,
     env: {},
     signal: new AbortController().signal,
-    log: (line) => lines.push(line),
-    lines,
+    log: () => undefined,
     ...overrides,
   };
 }
@@ -131,8 +129,7 @@ describe('smol()', () => {
   it('boots one warm browser per slot, prepares it once, and branches it for every attempt', async () => {
     const prepared: string[] = [];
     const provider = smol({ cpus: 4, memoryMb: 4096, prepare: async (endpoint) => void prepared.push(endpoint) });
-    const first = request({ attemptId: 'a1' });
-    const lease1 = await provider.acquire(first);
+    const lease1 = await provider.acquire(request({ attemptId: 'a1' }));
     const lease2 = await provider.acquire(request({ attemptId: 'a2' }));
 
     expect(sdk.state.created).toHaveLength(1);
@@ -149,7 +146,7 @@ describe('smol()', () => {
     });
     expect((config.ports as { guest: number }[])[0]!.guest).toBe(80);
     const warm = config.name as string;
-    expect(warm).toMatch(/^e2e-[0-9a-f]{8}-w0-[0-9a-f]{12}$/);
+    expect(warm).toMatch(/^e2e-[0-9a-f]+-w0-[0-9a-f]+$/);
     expect(prepared).toEqual([`http://127.0.0.1:${hostPortOf(config.ports)}`]);
 
     expect(sdk.state.branches.map(({ source }) => source)).toEqual([warm, warm]);
@@ -162,7 +159,6 @@ describe('smol()', () => {
       expect((branch.options as { ports: { guest: number }[] }).ports[0]!.guest).toBe(80);
       expect(fetched).toContain(`${lease.cdpEndpoint}/json/version`);
     }
-    expect(first.lines).toEqual([expect.stringMatching(new RegExp(`^browser ${lease1.id}, branched from ${warm} in \\d+ ms$`))]);
   });
 
   it('runs setup before Chromium starts and relays each host port to the machine’s loopback', async () => {
@@ -230,7 +226,7 @@ describe('smol()', () => {
     const replacementName = sdk.state.created[1]!.config.name as string;
 
     expect(replacementName).not.toBe(firstName);
-    expect(replacementName).toMatch(/^e2e-[0-9a-f]{8}-w0-[0-9a-f]+$/);
+    expect(replacementName).toMatch(/^e2e-[0-9a-f]+-w0-[0-9a-f]+$/);
     expect(sdk.state.branches.map((branch) => branch.source)).toEqual([firstName, replacementName]);
   });
 

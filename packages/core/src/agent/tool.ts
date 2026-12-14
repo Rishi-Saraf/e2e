@@ -75,12 +75,8 @@ export function isDefinedTool(value: unknown): value is DefinedTool {
   return typeof value === 'object' && value !== null && DEFINED_TOOL_MARKER in value;
 }
 
-/**
- * The harness capabilities a project tool reaches through `getToolContext`:
- * observing the screen and reading rendered node properties (read-only
- * tools only), and keeping a screenshot artifact of the step.
- */
-export type ToolContext = Pick<StepExecutorContext, 'observe' | 'read' | 'attachScreenshot'>;
+/** Project tools can attach screenshots. Read-only tools can also observe the screen. */
+export type ToolContext = Pick<StepExecutorContext, 'observe' | 'attachScreenshot'>;
 
 /** The capabilities the built-in agent supplied to the running tool. */
 export function getToolContext(options: object): ToolContext {
@@ -90,9 +86,6 @@ export function getToolContext(options: object): ToolContext {
   }
   return {
     observe: context.observe,
-    read: typeof context.read === 'function' ? context.read : async () => {
-      throw new AgentError('POLICY_DENIED', 'this tool host cannot read node properties');
-    },
     attachScreenshot: context.attachScreenshot,
   };
 }
@@ -152,8 +145,7 @@ export function replayCheck(defined: AgentTool): InputCheck | undefined {
 
 /**
  * Runs a project tool's `execute` with the step's tool context, as the model
- * loop and a trace replay both do. A mutating tool may neither observe nor
- * read node properties.
+ * loop and a trace replay both do. Only read-only tools may observe.
  */
 export function executeProjectTool(
   defined: AgentTool,
@@ -172,9 +164,5 @@ export function executeProjectTool(
       return context.observe(observeOptions);
     },
     attachScreenshot: (pixels, label) => context.attachScreenshot(pixels, label),
-    read: (target, readOptions) => {
-      if (mutates) throw new AgentError('POLICY_DENIED', 'only read-only tools may read node properties');
-      return context.read(target, readOptions);
-    },
   }));
 }

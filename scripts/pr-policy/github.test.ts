@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { COMPLIANCE_LABEL, COMPLIANCE_MARKER, TAKEOVER_MARKER, complianceComment } from './rules.ts';
 import {
-  addLabel,
   announceTakeover,
   clear,
   closeWithComment,
@@ -140,7 +139,7 @@ describe('pr-policy GitHub layer', () => {
   });
 
   it('flag deletes a stale comment, posts a new one, and labels an unlabeled PR', async () => {
-    const calls = stubFetch(() => ({ json: {} }));
+    const calls = stubFetch((call) => (call.url.pathname.endsWith('/labels') ? { status: 204, json: undefined } : { json: {} }));
     await flag(9, ['a problem'], false, comment(55, 'github-actions[bot]', 'stale text'));
     assert.deepEqual(
       calls.map(({ method, url }) => [method, url.pathname]),
@@ -186,13 +185,6 @@ describe('pr-policy GitHub layer', () => {
       ],
     );
     assert.deepEqual(nth(calls, 1).body, { state: 'closed' });
-  });
-
-  it('addLabel posts the label under the issues path', async () => {
-    const calls = stubFetch(() => ({ status: 204, json: undefined }));
-    await addLabel(9, COMPLIANCE_LABEL);
-    assert.deepEqual(calls, [{ url: nth(calls, 0).url, method: 'POST', body: { labels: [COMPLIANCE_LABEL] } }]);
-    assert.equal(nth(calls, 0).url.pathname, '/repos/e2e-inc/e2e/issues/9/labels');
   });
 
   it('announceTakeover posts a new announcement, rewrites one that is there, and assigns the maintainer', async () => {

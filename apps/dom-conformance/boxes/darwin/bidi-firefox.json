@@ -132,7 +132,7 @@
 "boolean attribute casing": {
   "documents": [
     [
-      {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":158.8000030517578}},
+      {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":257.6000061035156}},
       {"node":"tablist \"\"","rect":{"x":8,"y":8,"width":1264,"height":22}},
       {"node":"tab \"All\"","rect":{"x":8,"y":8,"width":27.416671752929688,"height":22},"origin":{"x":10,"y":10}},
       {"node":"tab \"Recent\"","rect":{"x":35.41667175292969,"y":8,"width":55.25,"height":22},"origin":{"x":37.41667175292969,"y":10}},
@@ -143,11 +143,18 @@
       {"node":"button \"Pick Chosen\"","rect":{"x":8,"y":93.19999694824219,"width":1264,"height":57.600006103515625}},
       {"node":"listbox \"\"","rect":{"x":8,"y":112.39999389648438,"width":1264,"height":38.40000915527344}},
       {"node":"option \"Chosen\"","rect":{"x":8,"y":112.39999389648438,"width":1264,"height":19.20001220703125}},
-      {"node":"option \"Other\"","rect":{"x":8,"y":131.60000610351562,"width":1264,"height":19.199996948242188}}
+      {"node":"option \"Other\"","rect":{"x":8,"y":131.60000610351562,"width":1264,"height":19.199996948242188}},
+      {"node":"checkbox \"Remember me\"","rect":{"x":8,"y":150.8000030517578,"width":1264,"height":19.199996948242188}},
+      {"node":"button \"Menu\"","rect":{"x":8,"y":170,"width":46.43333435058594,"height":22},"origin":{"x":10,"y":172}},
+      {"node":"button \"Bold\"","rect":{"x":58.43333435058594,"y":170,"width":39.80000305175781,"height":22},"origin":{"x":60.43333435058594,"y":172}},
+      {"node":"button \"Save\"","rect":{"x":8,"y":192,"width":1264,"height":19.199996948242188}},
+      {"node":"button \"Delete\"","rect":{"x":8,"y":211.1999969482422,"width":1264,"height":19.199996948242188}},
+      {"node":"article \"\"","rect":{"x":8,"y":230.39999389648438,"width":1264,"height":19.20001220703125}},
+      {"node":"none \"\"","rect":{"x":8,"y":230.39999389648438,"width":1264,"height":19.20001220703125}}
     ]
   ],
   "tree": [
-    {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":158.8000030517578}},
+    {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":257.6000061035156}},
     {"node":"tablist \"\"","rect":{"x":8,"y":8,"width":1264,"height":22}},
     {"node":"tab \"All\"","rect":{"x":8,"y":8,"width":27.416671752929688,"height":22},"origin":{"x":10,"y":10}},
     {"node":"tab \"Recent\"","rect":{"x":35.41667175292969,"y":8,"width":55.25,"height":22},"origin":{"x":37.41667175292969,"y":10}},
@@ -158,7 +165,14 @@
     {"node":"button \"Pick Chosen\"","rect":{"x":8,"y":93.19999694824219,"width":1264,"height":57.600006103515625}},
     {"node":"listbox \"\"","rect":{"x":8,"y":112.39999389648438,"width":1264,"height":38.40000915527344}},
     {"node":"option \"Chosen\"","rect":{"x":8,"y":112.39999389648438,"width":1264,"height":19.20001220703125}},
-    {"node":"option \"Other\"","rect":{"x":8,"y":131.60000610351562,"width":1264,"height":19.199996948242188}}
+    {"node":"option \"Other\"","rect":{"x":8,"y":131.60000610351562,"width":1264,"height":19.199996948242188}},
+    {"node":"checkbox \"Remember me\"","rect":{"x":8,"y":150.8000030517578,"width":1264,"height":19.199996948242188}},
+    {"node":"button \"Menu\"","rect":{"x":8,"y":170,"width":46.43333435058594,"height":22},"origin":{"x":10,"y":172}},
+    {"node":"button \"Bold\"","rect":{"x":58.43333435058594,"y":170,"width":39.80000305175781,"height":22},"origin":{"x":60.43333435058594,"y":172}},
+    {"node":"button \"Save\"","rect":{"x":8,"y":192,"width":1264,"height":19.199996948242188}},
+    {"node":"button \"Delete\"","rect":{"x":8,"y":211.1999969482422,"width":1264,"height":19.199996948242188}},
+    {"node":"article \"\"","rect":{"x":8,"y":230.39999389648438,"width":1264,"height":19.20001220703125}},
+    {"node":"none \"\"","rect":{"x":8,"y":230.39999389648438,"width":1264,"height":19.20001220703125}}
   ]
 },
 "inputs": {
@@ -1079,6 +1093,36 @@
     {"node":"iframe \"Shadowed\"","rect":{"x":8,"y":8,"width":204,"height":64},"origin":{"x":10,"y":10}},
     {"node":"document \"\"","rect":{"x":10,"y":10,"width":200,"height":38}},
     {"node":"button \"In a shadow frame\"","rect":{"x":18,"y":18,"width":125.33332824707031,"height":22},"origin":{"x":20,"y":20}}
+  ]
+},
+"labels beside a name from content": {
+  "documents": [
+    [
+      {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":235.1999969482422}},
+      {"node":"button \"Contacts\"","rect":{"x":8,"y":8,"width":67.89999389648438,"height":22},"origin":{"x":10,"y":10}},
+      {"node":"tab \"Contacts\"","rect":{"x":8,"y":30,"width":1264,"height":19.199996948242188}},
+      {"node":"none \"\"","rect":{"x":8,"y":53.19999694824219,"width":231.21665954589844,"height":16}},
+      {"node":"textbox \"Email\"","rect":{"x":50.21665954589844,"y":49.19999694824219,"width":189,"height":22},"origin":{"x":52.21665954589844,"y":51.19999694824219}},
+      {"node":"none \"\"","rect":{"x":8,"y":209.1999969482422,"width":38.21665954589844,"height":16}},
+      {"node":"textbox \"Email\"","rect":{"x":46.21665954589844,"y":205.1999969482422,"width":189,"height":22},"origin":{"x":48.21665954589844,"y":207.1999969482422}},
+      {"node":"none \"\"","rect":{"x":239.21665954589844,"y":209.1999969482422,"width":50.2166748046875,"height":16}},
+      {"node":"textbox \"Email\"","rect":{"x":289.433349609375,"y":205.1999969482422,"width":189,"height":22},"origin":{"x":291.433349609375,"y":207.1999969482422}},
+      {"node":"none \"\"","rect":{"x":482.433349609375,"y":209.1999969482422,"width":36.43333435058594,"height":16}},
+      {"node":"textbox \"Other\"","rect":{"x":518.86669921875,"y":205.1999969482422,"width":189,"height":22},"origin":{"x":520.86669921875,"y":207.1999969482422}}
+    ]
+  ],
+  "tree": [
+    {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":235.1999969482422}},
+    {"node":"button \"Contacts\"","rect":{"x":8,"y":8,"width":67.89999389648438,"height":22},"origin":{"x":10,"y":10}},
+    {"node":"tab \"Contacts\"","rect":{"x":8,"y":30,"width":1264,"height":19.199996948242188}},
+    {"node":"none \"\"","rect":{"x":8,"y":53.19999694824219,"width":231.21665954589844,"height":16}},
+    {"node":"textbox \"Email\"","rect":{"x":50.21665954589844,"y":49.19999694824219,"width":189,"height":22},"origin":{"x":52.21665954589844,"y":51.19999694824219}},
+    {"node":"none \"\"","rect":{"x":8,"y":209.1999969482422,"width":38.21665954589844,"height":16}},
+    {"node":"textbox \"Email\"","rect":{"x":46.21665954589844,"y":205.1999969482422,"width":189,"height":22},"origin":{"x":48.21665954589844,"y":207.1999969482422}},
+    {"node":"none \"\"","rect":{"x":239.21665954589844,"y":209.1999969482422,"width":50.2166748046875,"height":16}},
+    {"node":"textbox \"Email\"","rect":{"x":289.433349609375,"y":205.1999969482422,"width":189,"height":22},"origin":{"x":291.433349609375,"y":207.1999969482422}},
+    {"node":"none \"\"","rect":{"x":482.433349609375,"y":209.1999969482422,"width":36.43333435058594,"height":16}},
+    {"node":"textbox \"Other\"","rect":{"x":518.86669921875,"y":205.1999969482422,"width":189,"height":22},"origin":{"x":520.86669921875,"y":207.1999969482422}}
   ]
 }
 }

@@ -2,3 +2,4 @@
 *.bat -text
 OFL.txt -text
 apps/*/.e2e/cache/*.json linguist-generated=true
+packages/mobile/tests/fixtures/snapshots/** linguist-generated=true

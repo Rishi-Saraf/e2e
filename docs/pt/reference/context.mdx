@@ -182,7 +182,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 | --- | --- |
 | `INVALID_ARGUMENT` | Um `name` que quebra as regras acima ou que um contexto aberto já usa, uma opção desconhecida, ou uma `session` que não é um nome. |
 | `INVALID_CONFIG` | `session` nomeia uma sessão que o teste não lista nem em `sessions` nem em `session`. |
-| `UNSUPPORTED_CAPABILITY` | A engine hospeda um contexto por teste: desktop, mobile e um alvo web em `connect.reconnectEndpoint` ou com um provedor de navegadores com `scope: 'attempt'` ou que roda o app ao lado de cada navegador, como o [smol](/integrations/smol) com `app`. Também em um hook `beforeAll` ou `afterAll` e em uma sessão de `e2e mcp` ou de [`openHost`](/reference/runner), onde nenhum teste fecharia o contexto. |
+| `UNSUPPORTED_CAPABILITY` | A engine hospeda só um contexto por teste: desktop, mobile e um alvo web em `connect.reconnectEndpoint` ou com um provedor de navegadores com `scope: 'attempt'` ou que roda o app ao lado de cada navegador, como o [smol](/integrations/smol) com `app`. Também em um hook `beforeAll` ou `afterAll` e em uma sessão de `e2e mcp`, onde nenhum teste fecharia o contexto. |
 
 #### `close`
 
@@ -308,6 +308,11 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
 - Um localizador pertence à tela que o criou. Passá-lo a um método de outra
   tela é `INVALID_LOCATOR`. Um localizador da fixture da engine, como
   `browser.locator()`, serve para qualquer tela.
+- Um localizador que combina um localizador da fixture de uma engine com um
+  localizador de uma tela, por meio de `within`, `filter({ has })` ou `or()`,
+  lê essa tela: `browser.locator('span', { within: screen.getByTestId('box') })` lê a
+  primeira tela enquanto outra está ativa. Partes de duas telas diferentes
+  são `INVALID_LOCATOR`.
 
 Os handles de aba e de janela das fixtures das engines estão obsoletos a
 partir do `e2e` 0.27.0 e não serão removidos antes de 7 de junho de 2027:

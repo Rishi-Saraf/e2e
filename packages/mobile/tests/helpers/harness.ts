@@ -5,20 +5,18 @@
  * worker through `start` and `open` the way the runner does.
  */
 
-import {
-  obj,
-  type EngineApp,
-  type EngineCall,
-  type EngineNoticeEvent,
-  type EngineEvent,
-  type EngineOpenOptions,
-  type EnginePrepareOptions,
-  type EnginePrepareResult,
-  type EngineStepFactory,
-  type EngineStepOptions,
-  type EngineWorker,
-  type ResolvedLaunchArguments,
-  type Screen,
+import type {
+  EngineApp,
+  EngineCall,
+  EngineNoticeEvent,
+  EngineEvent,
+  EngineOpenOptions,
+  EnginePrepareOptions,
+  EnginePrepareResult,
+  EngineStepFactory,
+  EngineStepOptions,
+  EngineWorker,
+  Screen,
 } from '@e2e-dev/core/engine';
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -28,6 +26,8 @@ import type { LaunchPermissions, MobileOptions, MobilePlatform } from '../../src
 import type { DeviceConnection, MobileWorkerData, SlotBinding } from '../../src/bindings.ts';
 import type { Device } from '../../src/device.ts';
 import type { AgentDeviceSurface } from '../../src/surface.ts';
+import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
+import { obj } from '../../src/objects.ts';
 import { surfaceOf, type MobileHandle } from '../../src/handle.ts';
 import { MobileWorkerScope, type MobileRuntime } from '../../src/worker.ts';
 

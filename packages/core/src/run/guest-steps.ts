@@ -1,14 +1,9 @@
 /**
- * The steps of another session a test drives beside its own, kept in the
- * test's own record: a `launch()` host's session tells the attempt running
- * around it of each step it takes, the way the test's own steps are told.
- * So the report, the live output, and the model usage of the test cover
- * every session it drove, each step under its session's name.
- *
- * The types here cross between two copies of this package, when a project
- * installs `@e2e-dev/core` beside `e2e`: plain data and functions only.
- * Both copies are one version (`internal/realm-slot.ts`), so every member is
- * there on both sides.
+ * The steps of a context a test makes beside its own with
+ * `context.create()`, kept in the test's own record: the context's session
+ * tells the attempt of each step it takes, the way the test's own steps are
+ * told. So the report, the live output, and the model usage of the test
+ * cover every context it drove, each step under its context's name.
  */
 
 import path from 'node:path';
@@ -27,14 +22,7 @@ export interface GuestSession {
   abandonRunning(): Error | undefined;
   /** Closes the session: cancels what runs on it, and hands over the video it recorded. */
   close(): Promise<void>;
-  /** Stops sharing the secrets the session knew, as `GuestHost.release` does a host's; absent where the session's host holds them. */
-  release?(): void;
-}
-
-/** What a host a test launched offers the attempt that takes charge of it. */
-export interface GuestHost {
-  close(): Promise<void>;
-  /** Stops sharing the host's secrets. The attempt calls it at its own end, not at the host's: a test may close the host early and go on reading screens that show them. */
+  /** Stops sharing the secrets the session knew. The attempt calls it at its own end, not at the session's: a test may close the context early and go on reading screens that show them. */
   release(): void;
 }
 
@@ -62,18 +50,16 @@ export interface GuestSteps {
   recordingLink(link: SessionRecordingLink): Promise<void>;
   /**
    * Says a check passed on the session: the step at `index` of the session's
-   * own record confirms what every session of the test did before it. Read
-   * only for a context the attempt made itself (`made-contexts.ts`).
+   * own record confirms what every session of the test did before it.
    */
   verified(index: number): void;
-  /** Where the session's step at `index` of its own record stands in the test's record; undefined for one never told here. Read as `verified` is. */
+  /** Where the session's step at `index` of its own record stands in the test's record; undefined for one never told here. */
   placed(index: number): number | undefined;
 }
 
 /**
- * A place in an attempt, reserved the moment a test starts opening a host or
- * a session, so what is opened is that test's however long the opening
- * takes, and sessions are named in the order the test opened them.
+ * A place in an attempt, reserved the moment a test starts making a context,
+ * so what is opened is that test's however long the opening takes.
  */
 export interface GuestSeat<Opened, Taken> {
   /** Aborts when the attempt will no longer take what is being opened: the opening is cancelled with it. */
@@ -106,27 +92,18 @@ export interface MadeGuest {
   readonly key: string;
 }
 
-/** What an attempt offers the hosts and sessions a test opens beside its own with `launch()`. */
+/** What an attempt offers the contexts a test makes beside its own with `context.create()`. */
 export interface AttemptGuests {
-  /** Whether the attempt keeps a video of each session opened in it, so one opened now records. */
+  /** Whether the attempt keeps a video of each context made in it, so one made now records. */
   readonly video: boolean;
-  /** Reserves a seat for a host the test is launching. */
-  host(): GuestSeat<GuestHost, true>;
-  /** Reserves a seat for a session the test is opening: `made`, the context `context.create()` makes, else the next `launch()` session by name. */
-  session(made?: MadeGuest): GuestSeat<GuestSession, GuestSteps>;
+  /** Reserves a seat for the session of `made`, the context the test is making. */
+  session(made: MadeGuest): GuestSeat<GuestSession, GuestSteps>;
   /**
    * Says an opening failed because the attempt gave up its seat: the error is
    * the attempt's doing and already told, so a caller that never awaited the
    * opening must not meet it as a rejection nobody handled.
    */
   gaveUp(error: unknown): void;
-  /**
-   * Takes in a session opened outside every test, for the steps it runs
-   * during this attempt. Nothing else of it is the attempt's: it is neither
-   * closed nor recorded on video, and a step it still runs when the attempt
-   * ends is told as cancelled and left running.
-   */
-  visit(session: Pick<GuestSession, 'root'>): GuestSteps;
 }
 
 /**
@@ -188,9 +165,8 @@ export interface GuestMirror {
  * Mirrors the steps of a session whose sources are relative to `root` into
  * `steps`, under `actor`. The prose the session reports (a label, an event,
  * an explanation, a model turn, a replay's detail, an error) is redacted
- * again by the test's recorder on the way in: the session may be another
- * copy of the package, or outlive the test's own, and then need not redact
- * what the test's does.
+ * again by the test's recorder on the way in: the session redacts with its
+ * own ledger, which need not hold every value the test's does.
  */
 export function mirrorGuestSteps(steps: StepRecorder, actor: string, root: string): GuestMirror {
   /** The session's running steps, by the id its own recorder gave them, each with when it started here. */

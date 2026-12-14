@@ -93,8 +93,8 @@ describe('app log', () => {
           { type: 'console', level: 'info', text: expect.stringMatching(/^ready \(at /) },
           { type: 'console', level: 'warning', text: expect.stringMatching(/^deprecated prop \(at http:\/\/127\.0\.0\.1:\d+\/:\d+\)$/) },
           { type: 'console', level: 'error', text: expect.stringMatching(/^failed to load todos /) },
-          { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500 },
-          { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404 },
+          { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500, statusText: 'Internal Server Error' },
+          { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404, statusText: 'Not Found' },
           { type: 'pageError', text: expect.stringMatching(/^RangeError: render loop exceeded/) },
           { type: 'network', method: 'GET', url: `${url}/api/reset`, error: expect.stringMatching(/^net::ERR_/) },
         ]));

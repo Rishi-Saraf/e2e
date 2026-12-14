@@ -68,8 +68,10 @@ need Xcode with an iOS simulator runtime, or the Android SDK with an emulator.
 
   Choose **Web** or **Mobile**, then a
   subscription, a model provider, or **Skip for now** for tests without AI. The
-  wizard writes a config and an example test, adds dependencies, and offers
-  to set up your coding agent. It keeps existing files.
+  wizard writes a config, a typed `tests/e2e-fixtures.ts`
+  ([`createTest`](/reference/test#createtest), available from `e2e` 0.27.0), and
+  an example test, adds dependencies, and offers to set up your coding agent. It
+  keeps existing configs and tests.
 
   <Tabs>
     <Tab title="Web">
@@ -80,19 +82,27 @@ need Xcode with an iOS simulator runtime, or the Android SDK with an emulator.
     This config uses Vercel AI Gateway. The wizard configures the provider you chose.
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
+import { defineConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { gateway } from 'ai';
 
-export default {
+export default defineConfig({
   agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
   targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
-} satisfies E2EConfig;
+});
+```
+
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 ```
 
 ```ts title="tests/example.e2e.ts"
-import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('app opens', async ({ app, screen }) => {
   await app.open('/');
@@ -110,20 +120,28 @@ test('app opens', async ({ app, screen }) => {
     `platform: 'android'` and `app: { bundleId: 'com.android.settings' }`.
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
+import { defineConfig } from 'e2e';
 import { mobile } from '@e2e-dev/mobile';
 import { gateway } from 'ai';
 
-export default {
+export default defineConfig({
   agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
   targets: [{ name: 'ios', engine: mobile({ platform: 'ios' }), app: { bundleId: 'Settings' } }],
   workers: 1,
-} satisfies E2EConfig;
+});
+```
+
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 ```
 
 ```ts title="tests/example.e2e.ts"
-import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('Settings opens', async ({ app, screen }) => {
   await app.open();
@@ -207,8 +225,8 @@ check the result. Adapt the example to a flow in your app:
 <Tabs>
   <Tab title="Web">
 ```ts title="tests/agent.e2e.ts"
-import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
   await app.open('/');
@@ -224,8 +242,8 @@ test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
   </Tab>
   <Tab title="Mobile (iOS)">
 ```ts title="tests/agent.e2e.ts"
-import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('the agent opens General', async ({ agent, app, context }) => {
   await app.open();

@@ -6,6 +6,7 @@ import type Limrun from '@limrun/api';
 import type { AndroidInstance } from '@limrun/api/resources/android-instances';
 import type { IosInstance } from '@limrun/api/resources/ios-instances';
 import type { DeviceProvider, DeviceRequest } from '@e2e-dev/mobile';
+import { agentDevicePlugin } from '@e2e-dev/mobile/lease';
 import { ConfigurationError, rejectUnknownKeys } from 'e2e/engine';
 import { startHeartbeat } from './heartbeat.ts';
 import { assertAndroidTools, assertDriverVersion, startDriver, stopDriver } from './daemon.ts';
@@ -20,9 +21,13 @@ export interface LimrunOptions {
 }
 
 type Instance = IosInstance | AndroidInstance;
+
+/** agent-device's Limrun provider, which each instance's daemon loads from a home of its own. */
+const plugin = agentDevicePlugin(import.meta.resolve('@agent-device/limrun'));
+
 /** The SDK client with the error class its not-found checks compare against, which only the loaded SDK has. */
 type LimrunApi = { readonly client: Limrun; readonly NotFoundError: typeof Limrun.NotFoundError };
-type Held = { stateDir: string; env: NodeJS.ProcessEnv; api: LimrunApi; platform: 'ios' | 'android'; stopHeartbeat?: () => Promise<void> };
+type Held = { dir: string; stateDir: string; env: NodeJS.ProcessEnv; api: LimrunApi; platform: 'ios' | 'android'; stopHeartbeat?: () => Promise<void> };
 
 /** A client for the run's API key. The SDK loads here, with the first device a worker leases, not with the config. */
 async function api(env: DeviceRequest['env']): Promise<LimrunApi> {
@@ -64,7 +69,7 @@ async function deleteInstance({ client, NotFoundError }: LimrunApi, platform: 'i
   }
 }
 
-function driverEnv(env: DeviceRequest['env'], instance: Instance, platform: 'ios' | 'android'): NodeJS.ProcessEnv {
+function driverEnv(env: DeviceRequest['env'], instance: Instance, platform: 'ios' | 'android', home: string): NodeJS.ProcessEnv {
   const result = { ...env };
   // A user's attached instance and daemon settings must not select a different device.
   for (const key of Object.keys(result)) {
@@ -82,6 +87,7 @@ function driverEnv(env: DeviceRequest['env'], instance: Instance, platform: 'ios
     result.LIM_ANDROID_INSTANCE_ADB_URL = adbUrl;
   }
   result.LIMRUN_KEEP_ALIVE = 'true';
+  result.AGENT_DEVICE_HOME = home;
   return result;
 }
 
@@ -95,7 +101,7 @@ export function limrun(options: LimrunOptions = {}): DeviceProvider {
   async function release(id: string, resource: Held, signal: AbortSignal): Promise<void> {
     await resource.stopHeartbeat?.();
     const results = await Promise.allSettled([
-      stopDriver(resource.stateDir, resource.env, signal).then(() => rm(resource.stateDir, { recursive: true, force: true })),
+      stopDriver(resource.stateDir, resource.env, signal).then(() => rm(resource.dir, { recursive: true, force: true })),
       deleteInstance(resource.api, resource.platform, id, signal),
     ]);
     const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
@@ -107,6 +113,7 @@ export function limrun(options: LimrunOptions = {}): DeviceProvider {
     name: 'Limrun',
     async acquire(request) {
       assertDriverVersion(request.agentDeviceVersion);
+      plugin.assertVersion(request.agentDeviceVersion);
       request.signal.throwIfAborted();
       const sdk = await api(request.env);
       // The import is the first await, so an interrupt during it must not go on to create a device.
@@ -122,13 +129,16 @@ export function limrun(options: LimrunOptions = {}): DeviceProvider {
       const id = created.metadata.id;
       let resource: Held | undefined;
       try {
-        const stateDir = await mkdtemp(path.join(tmpdir(), 'e2e-limrun-'));
-        resource = { stateDir, env: { ...request.env }, api: sdk, platform: request.platform };
+        const dir = await mkdtemp(path.join(tmpdir(), 'e2e-limrun-'));
+        const stateDir = path.join(dir, 'state');
+        const home = path.join(dir, 'home');
+        resource = { dir, stateDir, env: { ...request.env }, api: sdk, platform: request.platform };
         held.set(id, resource);
         request.log(`created ${id}`);
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
         const instance = await ready(sdk, request.platform, created, signal);
-        resource.env = driverEnv(request.env, instance, request.platform);
+        await plugin.prepareHome(home);
+        resource.env = driverEnv(request.env, instance, request.platform, home);
         const binding = await startDriver({ stateDir, runId: request.runId, slot: request.slot, platform: request.platform, app: request.app, appPath: request.appPath }, resource.env, signal);
         resource.stopHeartbeat = await startHeartbeat(binding, request.log);
         return { id, ...binding };

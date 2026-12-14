@@ -4,7 +4,7 @@ import type { MaskState } from '@e2e-dev/dom';
 import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
 import { Tab } from '../../src/tab.ts';
 
-/** A 1x1 PNG's signature and header: all `readPngSize` reads. */
+/** A 1x1 PNG. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 /** What one browsing context answers to the mask calls; undefined throws in the page, as a document that is gone does. */

@@ -345,7 +345,9 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
  */
 export function translateProvisioningError(cause: unknown, suffix = ''): E2EError {
   if (isE2EError(cause)) return classifyError(cause);
-  if (asEngineError(cause)?.code === 'CANCELLED') return translateEngineError(cause);
+  const engineError = asEngineError(cause);
+  // Its message, not `translateEngineError`'s generic one: an interrupted `prepare` names there the leases its rollback could not release.
+  if (engineError?.code === 'CANCELLED') return new InfrastructureError('CANCELLED', engineError.message || 'operation cancelled', { cause });
   return new InfrastructureError('ENGINE_FAILURE', `${errorMessage(cause)}${suffix}`, { cause });
 }
 
@@ -396,7 +398,7 @@ export function serializeError(
   const serialized: SerializedError = {
     category: error.category,
     code: error.code,
-    message: truncateUtf8(sanitizeRecordedText(redact(error.message)), MAX_MESSAGE_BYTES),
+    message: recordedText(error.message, redact, MAX_MESSAGE_BYTES),
     retryable: error.retryable,
   };
   if (extras.phase !== undefined) serialized.phase = extras.phase;
@@ -407,7 +409,7 @@ export function serializeError(
     if (details !== undefined) serialized.details = details;
   }
   const stack = (error.cause instanceof Error ? error.cause.stack : undefined) ?? error.stack;
-  if (stack !== undefined) serialized.stack = truncateUtf8(sanitizeRecordedText(redact(stack)), 65536);
+  if (stack !== undefined) serialized.stack = recordedText(stack, redact, 65536);
   const source = sourceLocation(stack, extras.projectRoot);
   if (source !== undefined) serialized.source = source;
   return serialized;
@@ -463,7 +465,7 @@ export function redactSerializedError(error: SerializedError, redact: (text: str
 
 /** Details as the report carries them: text redacted, sanitized, and bounded, empty text dropped, nothing when nothing is left. */
 function boundedDetails(details: ErrorDetails, redact: (text: string) => string): ErrorDetails | undefined {
-  const bounded = mapDetailText(details, (text) => truncateUtf8(sanitizeRecordedText(redact(text)), MAX_DETAIL_BYTES));
+  const bounded = mapDetailText(details, (text) => recordedText(text, redact, MAX_DETAIL_BYTES));
   return Object.keys(bounded).length === 0 ? undefined : bounded;
 }
 
@@ -495,6 +497,20 @@ const RECORDED_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-
  */
 export function sanitizeRecordedText(text: string): string {
   return stripVTControlCharacters(text).replace(RECORDED_CONTROL_PATTERN, '\uFFFD');
+}
+
+/**
+ * Text the run records, in the one order that keeps a value out of it: redact,
+ * strip terminal controls, redact again, then bound. Stripping can join the
+ * halves of a value an escape split, so the second redaction is the one that
+ * catches it; the first still catches a value the strip itself would mangle.
+ * A caller that records raw text should go through here rather than spell the
+ * order itself. A caller that re-records text already serialized through
+ * `serializeError` has had the strip and needs only the redaction.
+ */
+export function recordedText(text: string, redact: (text: string) => string, maxBytes?: number): string {
+  const recorded = redact(sanitizeRecordedText(redact(text)));
+  return maxBytes === undefined ? recorded : truncateUtf8(recorded, maxBytes);
 }
 
 /** Truncates a string so its UTF-8 encoding fits maxBytes without splitting a code point. */

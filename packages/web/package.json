@@ -73,8 +73,8 @@
   },
   "devDependencies": {
     "@e2e-dev/core": "workspace:*",
-    "@swc/anyfiles-image": "0.2.5",
-    "@types/node": "26.6.11",
+    "@swc/anyfiles-image": "0.3.1",
+    "@types/node": "26.6.12",
     "e2e": "workspace:*",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

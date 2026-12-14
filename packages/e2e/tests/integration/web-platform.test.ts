@@ -305,6 +305,12 @@ test('a viewport set before the first navigation holds through app.open', async 
   if (cleared !== 390) throw new Error('innerWidth after clearState ' + cleared);
 });
 
+test('record the viewport after a successful resize', async ({ context }) => {
+  await context.setViewport({ width: 0, height: 480 });
+  await context.setViewport({ width: 640, height: 480 });
+  await expect(context.setViewport({ width: -1, height: 480 })).rejects.toThrow('whole, non-negative pixels');
+});
+
 test('a viewport set before the first navigation opens no page', async ({ screen, context }) => {
   await context.setViewport({ width: 390, height: 600 });
   await screen.getByTestId('items').tap({ timeout: 200 });
@@ -642,6 +648,49 @@ describe('web platform integration', () => {
     const triggerMs = Number(timing?.[2]);
     // The trigger sleeps 200ms; a timer can fire a millisecond or two early.
     expect(triggerMs).toBeGreaterThanOrEqual(190);
+  });
+
+  it('records the viewport only when the resize succeeds', () => {
+    const result = resultByTitle(outcome, 'record the viewport after a successful resize');
+    expect(result.status).toBe('passed');
+    const resizes = result.attempts[0]!.steps.filter((step) => step.api === 'context.setViewport');
+    expect(resizes.map(({ status, viewport }) => [status, viewport])).toEqual([
+      ['passed', undefined],
+      ['passed', { width: 640, height: 480, scale: 1 }],
+      ['failed', undefined],
+    ]);
+  });
+
+  it('records the dimensions and device scale the page uses after a resize', async () => {
+    const scaled = await runProjectWithConfigFile({
+      'tests/resize.e2e.ts': `import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('resize', async ({ app, context }) => {
+  await app.open();
+  const size = { width: 640, height: 480 };
+  const resize = context.setViewport(size);
+  size.width = 800;
+  await resize;
+  expect(await context.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([640, 480, 2]);
+  await expect(context.setViewport(null as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+});`,
+    }, {
+      appUrl: app.url,
+      configSource: `import { web } from '@e2e-dev/web';
+export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 }), app: { url: process.env.APP_URL } }] };`,
+    });
+    try {
+      const result = resultByTitle(scaled.outcome, 'resize');
+      expect(result.status, JSON.stringify(result.attempts[0]?.error)).toBe('passed');
+      const resizes = result.attempts[0]!.steps.filter((step) => step.api === 'context.setViewport');
+      expect(resizes.map(({ status, viewport }) => [status, viewport])).toEqual([
+        ['passed', { width: 640, height: 480, scale: 2 }],
+        ['failed', undefined],
+      ]);
+    } finally {
+      scaled.project.cleanup();
+    }
   });
 
   it('sets a viewport before the first navigation without opening a page', () => {

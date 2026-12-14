@@ -1,126 +1,107 @@
 {
   "nodes": [
     {
-      "type": "Application",
-      "enabled": true,
-      "hittable": false,
       "index": 0,
-      "depth": 0,
+      "type": "Application",
+      "role": "UIApplication",
+      "label": "e2e Benchmark",
       "rect": {
-        "width": 402,
         "x": 0,
         "y": 0,
+        "width": 402,
         "height": 874
       },
-      "label": "e2e Benchmark",
+      "enabled": true,
+      "depth": 0,
+      "pid": 16574,
+      "hittable": false,
       "ref": "e1",
       "kind": "application"
     },
     {
-      "parentIndex": 0,
-      "type": "Other",
-      "enabled": true,
-      "hittable": true,
       "index": 1,
-      "depth": 1,
-      "rect": {
-        "height": 874,
-        "y": 0,
-        "x": 0,
-        "width": 402
-      },
-      "label": "Benchmark Examples",
-      "ref": "e2",
-      "kind": "other"
-    },
-    {
-      "identifier": "Flattened Login",
+      "parentIndex": 0,
       "type": "NavigationBar",
-      "parentIndex": 1,
-      "enabled": true,
-      "hittable": true,
-      "index": 2,
-      "depth": 2,
+      "role": "UINavigationBar",
+      "identifier": "Flattened Login",
       "rect": {
-        "height": 54,
-        "y": 62,
         "x": 0,
-        "width": 402
+        "y": 62,
+        "width": 402,
+        "height": 54
       },
-      "label": "Benchmark Examples",
-      "ref": "e3",
+      "enabled": true,
+      "depth": 1,
+      "pid": 16574,
+      "hittable": true,
+      "ref": "e2",
       "kind": "navigation-bar"
     },
     {
-      "identifier": "BackButton",
+      "index": 2,
+      "parentIndex": 1,
       "type": "Button",
-      "parentIndex": 2,
-      "enabled": true,
-      "hittable": true,
-      "index": 3,
-      "depth": 3,
-      "rect": {
-        "height": 44,
-        "y": 62,
-        "x": 16.00000000000001,
-        "width": 219.66666666666666
-      },
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "ref": "e4",
+      "identifier": "BackButton",
+      "rect": {
+        "x": 16.00000000000001,
+        "y": 62,
+        "width": 219.66666666666666,
+        "height": 44
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 16574,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
-      "hittable": true,
-      "rect": {
-        "height": 20.66666666666667,
-        "y": 73.66666666666666,
-        "x": 247.66666666666669,
-        "width": 123
-      },
-      "label": "Flattened Login",
-      "enabled": true,
-      "index": 4,
-      "depth": 3,
+      "index": 3,
+      "parentIndex": 1,
       "type": "StaticText",
-      "parentIndex": 2,
-      "ref": "e5",
+      "role": "UILabel",
+      "label": "Flattened Login",
+      "rect": {
+        "x": 247.66666666666669,
+        "y": 73.66666666666666,
+        "width": 123,
+        "height": 20.66666666666667
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 16574,
+      "hittable": true,
+      "ref": "e4",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "rect": {
-        "height": 874,
-        "y": 0,
-        "x": 0,
-        "width": 402
-      },
+      "index": 4,
+      "parentIndex": 0,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
       "label": "Use tester@tester.army / benchmark123, Email, Password, SIGN IN",
-      "enabled": true,
-      "index": 5,
-      "depth": 2,
-      "type": "Other",
-      "parentIndex": 1,
-      "ref": "e6",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
       "rect": {
-        "height": 758,
-        "y": 116,
         "x": 0,
-        "width": 402
+        "y": 116,
+        "width": 402,
+        "height": 758
       },
       "enabled": true,
-      "index": 6,
-      "depth": 3,
-      "type": "Other",
-      "parentIndex": 5,
-      "ref": "e7",
-      "kind": "other",
-      "inheritsLabel": true
+      "depth": 1,
+      "pid": 16574,
+      "hittable": true,
+      "ref": "e5",
+      "kind": "other"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

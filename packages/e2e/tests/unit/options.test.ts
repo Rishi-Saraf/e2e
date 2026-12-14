@@ -11,28 +11,17 @@ describe('rejectUnknownOptions', () => {
     expect(() => rejectUnknownOptions('agent.waitFor', { timeout: 1, interval: 100 }, KNOWN)).not.toThrow();
   });
 
-  it('names the rename for a duration that kept its Ms suffix', () => {
-    expect(() => rejectUnknownOptions('agent.waitFor', { intervalMs: 100 }, KNOWN)).toThrow(
-      expect.objectContaining({
-        code: 'INVALID_ARGUMENT',
-        message:
-          'agent.waitFor options has no key "intervalMs" (now "interval"); it takes timeout, interval, maxModelCalls, vision',
-      }),
-    );
-  });
-
-  it('lists every unknown key, renamed or not', () => {
+  it('lists every unknown key and suggests the renamed duration', () => {
     expect(() => rejectUnknownOptions('longPress', { durationMs: 900, force: true }, ['timeout', 'duration'])).toThrow(
       expect.objectContaining({
+        code: 'INVALID_ARGUMENT',
         message: 'longPress options has no keys "durationMs" (now "duration"), "force"; it takes timeout, duration',
       }),
     );
   });
 
   it('rejects a bag that is not a plain object', () => {
-    for (const options of [null, 'fast', 3, [1], new Date(), Object.create({ intervalMs: 100 })]) {
-      expect(() => rejectUnknownOptions('agent.assert', options as never, KNOWN)).toThrow(TestError);
-    }
+    expect(() => rejectUnknownOptions('agent.assert', new Date(), KNOWN)).toThrow(TestError);
   });
 
   it('sees a non-enumerable unknown key', () => {

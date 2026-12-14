@@ -24,7 +24,7 @@ import {
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
 import { REGISTRY_KEY } from '@e2e-dev/dom';
-import type { Budget } from './budget.ts';
+import { answerOr, type Budget } from './budget.ts';
 import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
 import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
@@ -71,10 +71,13 @@ interface Box {
   readonly height: number;
 }
 
+/** What `stableBox` answers. */
+type StableBox = Awaited<ReturnType<NodeOps['stableBox']>>;
+
 /** The checks `waitReady` runs: the `NodeOps` that answer `Readiness`. */
 type ReadinessCheck = { [K in keyof NodeOps]: ReturnType<NodeOps[K]> extends Readiness ? K : never }[keyof NodeOps];
 
-function op<K extends keyof NodeOps>(target: Pick<WaitTarget, 'home'>, name: K, ...args: Parameters<NodeOps[K]>): Promise<ReturnType<NodeOps[K]>> {
+function op<K extends keyof NodeOps>(target: Pick<WaitTarget, 'home'>, name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>>> {
   return target.home.tab.op(target.home, name, ...args);
 }
 
@@ -242,9 +245,10 @@ async function waitReady<K extends ReadinessCheck>(target: WaitTarget, check: K,
 
 /**
  * Waits until the node can take a pointer action, then returns the point to
- * send it to, in the tab's viewport: in the document, laid out with a box,
- * enabled when `enabled` asks, scrolled into view, and the topmost thing at
- * its centre (or a label for it).
+ * send it to, in the tab's viewport: in the document, enabled when
+ * `enabled` asks, scrolled into view, laid out with a box that holds still
+ * for a frame, still enabled then, and the topmost thing at its centre (or a
+ * label for it).
  */
 async function actionablePoint(target: WaitTarget, enabled: boolean): Promise<ViewportPoint> {
   let reason = 'it never became actionable';
@@ -257,11 +261,19 @@ async function actionablePoint(target: WaitTarget, enabled: boolean): Promise<Vi
     if (target.deadline.expired() || target.call.signal.aborted) return reason;
     // After a read where something covered the element, it is scrolled to the centre, clear of sticky chrome at an edge. The scroll
     // may wait for the page library's install first, and goes out only while the wait still runs.
-    if ((await whileWaiting(target, () => op(target, covered ? 'scrollIntoView' : 'scrollIntoViewIfNeeded'))) === ENDED) return reason;
-    const own = await op(target, 'box');
-    const label = own === null ? await op(target, 'labelPoint') : null;
-    const box: Box | undefined = own ?? (label === null ? undefined : { x: label.x - 0.5, y: label.y - 0.5, width: 1, height: 1 });
-    if (box === undefined) return 'it has no box on screen (hidden, or empty)';
+    const recenter = covered;
+    covered = false;
+    if ((await whileWaiting<void | boolean>(target, () => (recenter ? op(target, 'scrollIntoView') : op(target, 'scrollIntoViewIfNeeded', true)))) === ENDED) return reason;
+    if (target.deadline.expired() || target.call.signal.aborted) return reason;
+    // The read waits up to two frames: one that would end past the wait's deadline leaves it to report what it waited for.
+    const settled = await answerOr<StableBox | typeof ENDED>(op(target, 'stableBox'), target.deadline.remaining(), ENDED);
+    if (settled === ENDED || target.call.signal.aborted) return reason;
+    const { box, moving } = settled;
+    if (box === null) return 'it has no box on screen (hidden, or empty)';
+    if (moving) return 'it is still moving';
+    // Checked again once the box holds still: an app can disable or block the element as it scrolls in or settles.
+    const settledState = await op(target, 'checkEnabled', enabled);
+    if (!settledState.ok) return settledState.reason;
     const metrics = await target.home.tab.call('metrics');
     // The box is in its own document's viewport, which the read of that document measures; a frame's is the frame's.
     const shown = target.home.context === target.home.tab.context ? clip(box, metrics.width, metrics.height) : box;

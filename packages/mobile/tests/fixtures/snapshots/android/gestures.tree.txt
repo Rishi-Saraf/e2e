@@ -10,11 +10,11 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Gestures"
                     group
                       group
                         text "Step 1 of 3"
                         text "Long-press the button below (hold ~1 second)"
-                        group "Hold me" #long-press-target
+                        group "Hold me" #long-press-target content-desc="Hold me"
                           text "Hold me"

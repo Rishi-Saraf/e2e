@@ -22,6 +22,23 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     await expect(context).toHaveURL(/about$/);
   });
 
+  test('back and forward with no page to go to fail with ACTION_FAILED and keep the URL', async ({ context }) => {
+    // A tab the app opens on its destination has no entry either way, on every browser.
+    const popup = await context.waitForScreen(async () => {
+      await context.evaluate(() => {
+        window.open('/about');
+        return null;
+      });
+    });
+    await popup.activate();
+    await expect(context).toHaveURL('/about');
+
+    await expect(context.back()).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab has no page to go back to') });
+    await expect(context).toHaveURL('/about');
+    await expect(context.forward()).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab has no page to go forward to') });
+    await expect(context).toHaveURL('/about');
+  });
+
   test('the deprecated browser fixture drives the same context', async ({ browser, context }) => {
     expect(browser.name).toBe(context.metadata.browser);
     expect(browser.version).toBe(context.metadata.version);

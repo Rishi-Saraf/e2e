@@ -187,7 +187,7 @@ deixado de fora de propósito.
 | `scrollUntilVisible: { centerElement, visibilityPercentage }` | Sem equivalente exato. Depois que a chamada resolver, leia `boundingBox()` e então `screen.swipe({ direction, momentum: 'slow' })` se o nó estiver fora do centro |
 | Logs do dispositivo e relatórios de crash junto de uma falha | `adb logcat` ou `xcrun simctl spawn <udid> log stream`, coletados em uma fixture |
 | `maestro hierarchy` como comando de terminal | Um teste de uma linha que chama `screen.debug()` |
-| `--device-locale` | `app.launchArguments: { AppleLanguages: ['de'], AppleLocale: 'de_DE' }` no iOS, veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language); no Android, defina o idioma do dispositivo antes da execução |
+| `--device-locale` | `device.setLocale('de-DE')` antes de `app.open()` (a partir do `@e2e-dev/mobile` 0.14.0), veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
 | Maestro Cloud | Sua [CI](/ci) com um [provedor de dispositivos hospedados](/mobile#hosted-devices) |
 | `properties` do JUnit, um caminho JUnit com `--output` | Ids em tags ou no título; copie `.e2e/junit.xml` depois da execução |
 

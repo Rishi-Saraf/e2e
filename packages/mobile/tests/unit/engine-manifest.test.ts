@@ -26,11 +26,6 @@ describe('manifest', () => {
     expect(handle.pointerActions).toEqual({ kinds: ['tap', 'doubleTap', 'longPress', 'swipeTo'] });
   });
 
-  it('default-exports the factory, which is what an MCP session that names the package calls', async () => {
-    const entry = await import('../../src/index.ts');
-    expect(entry.default).toBe(entry.mobile);
-  });
-
   it('rejects an option it does not know, naming the nearest', () => {
     expect(() => harness({ sesion: 'e2e-ios' } as never)).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: 'mobile() has unknown key "sesion"; did you mean "session"?' }),
@@ -90,24 +85,6 @@ describe('manifest', () => {
       expect(() => validate(bad), String(bad)).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('app.linkBase') }));
     }
     expect(() => validate('https://shop.example.com/?token=secret-123')).toThrowError(expect.not.objectContaining({ message: expect.stringContaining('secret-123') }));
-  });
-
-  it('refuses an iOS launch argument in an object on an Android target, and passes a list through', () => {
-    const android = (declared: EngineAppDeclaration) => harness({ platform: 'android' }).engine.validate!(declared, {});
-    const ios = (declared: EngineAppDeclaration) => harness().engine.validate!(declared, {});
-    const app = (launchArguments: unknown): EngineAppDeclaration => ({ bundleId: 'com.example.app', launchArguments });
-
-    expect(() => android(app({ AppleLocale: 'fr_FR' }))).toThrowError(
-      expect.objectContaining({
-        code: 'INVALID_CONFIG',
-        message: `app.launchArguments.AppleLocale is an iOS launch argument, and Android reads none of Apple's; set the device's language before the run, or language and locale on a hosted device provider`,
-      }),
-    );
-
-    expect(() => android(app({ AppleLanguages: ['fr'] }))).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-    expect(() => android(app({ e2e: true, locale: 'fr_FR' }))).not.toThrow();
-    expect(() => android(app(['-AppleLocale', 'fr_FR']))).not.toThrow();
-    expect(() => ios(app({ AppleLocale: 'fr_FR', AppleLanguages: ['fr'] }))).not.toThrow();
   });
 
   it('rejects a permission name or state it does not know on the target, naming the nearest name', () => {

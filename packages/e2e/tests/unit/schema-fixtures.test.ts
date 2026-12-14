@@ -55,20 +55,15 @@ describe.each(schemas)('%s schema', (name) => {
           expect.objectContaining({ instancePath: '/run/results/0/attempts/0/steps/1/cache/derived', keyword: 'enum', params: { allowedValues: ['pixels', 'whole-node', 'minted-token', 'date'] } }),
         ]),
       );
-    }
-  });
-
-  if (name === 'doctor-v1') {
-    it('rejects the invalid fixture for an unknown status and a target without its engine', () => {
-      expect(validate(readJson('fixtures', 'doctor-v1.invalid.json'))).toBe(false);
+    } else if (name === 'doctor-v1') {
       expect(validate.errors).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ instancePath: '/checks/0/status', keyword: 'enum' }),
           expect.objectContaining({ instancePath: '/checks/1/targets/0', keyword: 'required', params: { missingProperty: 'engine' } }),
         ]),
       );
-    });
-  }
+    }
+  });
 
   if (name === 'report-v1') {
     it('accepts optional runner cut-retry decisions and rejects other types', () => {

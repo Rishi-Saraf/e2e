@@ -187,6 +187,9 @@ test('flaky against engine', { retries: 1 }, async ({ app }) => {
       expect(result.status).toBe('flaky');
       expect(fake.events.filter((event) => /^(open|close):/.test(event))).toEqual(['open:0', 'close:0', 'open:1', 'close:1']);
       expect(fake.stats().maxConcurrentHandles).toBe(1);
+      // Each open names the attempt the report records, so a provider's lease and recording are found by it.
+      expect(fake.opens.map((open) => open.attemptId)).toEqual(result.attempts.map((attempt) => attempt.id));
+      expect(new Set(fake.opens.map((open) => open.attemptId)).size).toBe(2);
       project.cleanup();
     },
     60_000,
@@ -318,6 +321,7 @@ test.describe('wizard', { serial: true, retries: 2 }, () => {
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
       expect(group.attempts).toHaveLength(3);
+      expect(fake.opens.map((open) => open.attemptId)).toEqual(group.attempts.map((attempt) => attempt.id));
       const attempt = group.attempts[0]!;
       expect(attempt.error?.phase).toBe('launch');
       expect(attempt.error?.category).toBe('infrastructure');
@@ -1258,7 +1262,7 @@ test('fails on purpose', async ({ app }) => {
   });
 
   it(
-    'applies --video best-effort: a handle that cannot record runs without one, silently',
+    'applies --video best-effort: a handle that cannot record runs without one, and the run says so once',
     async () => {
       const fake = createFakeEngine({ artifacts: true });
       const notices: { target: string; message: string }[] = [];
@@ -1272,7 +1276,9 @@ test('fails on purpose', async ({ app }) => {
       );
       expect(outcome.status).toBe('passed');
       expect(videosOf(outcome, 'taps a node')).toEqual([]);
-      expect(notices).toEqual([]);
+      expect(notices).toEqual([
+        { target: 'fake', message: 'video records only on targets whose engine can record it; target "fake" (engine fake) records no video' },
+      ]);
       project.cleanup();
     },
     60_000,
@@ -1471,18 +1477,18 @@ describe('video capability and plan notices', () => {
     const { outcome, project } = await runProject(files, {
       appUrl: APP_URL,
       config: engineConfig(fake.engine, config),
-      runOptions: { onEvent: (event) => { if (event.type === 'notice' && event.target === 'run') notices.push(event.message); } },
+      runOptions: { onEvent: (event) => { if (event.type === 'notice') notices.push(event.message); } },
     });
     project.cleanup();
     return { outcome, notices };
   };
 
   it(
-    'applies a config video best-effort, like the default, without a notice',
+    'applies a config video best-effort with a notice, and the default quietly',
     async () => {
       const set = await runWithNotices(createFakeEngine({ artifacts: true }), { 'tests/a.e2e.ts': PASSING_TEST }, { video: 'on' });
       expect(set.outcome.status).toBe('passed');
-      expect(set.notices).toEqual([]);
+      expect(set.notices).toEqual(['video records only on targets whose engine can record it; target "fake" (engine fake) records no video']);
       const fallback = await runWithNotices(createFakeEngine({ artifacts: true }), { 'tests/a.e2e.ts': PASSING_TEST });
       expect(fallback.outcome.status).toBe('passed');
       expect(fallback.notices).toEqual([]);

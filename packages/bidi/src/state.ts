@@ -7,7 +7,7 @@
  * bytes once `storage.get` returns; nothing here keeps, logs, or prints them.
  */
 
-import { EngineError, type EngineStorageData } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError, type EngineStorageData } from '@e2e-dev/core/engine';
 import type { Network, Storage } from 'webdriver-bidi-protocol';
 import { BidiError, type BidiConnection } from './protocol/connection.ts';
 
@@ -59,19 +59,19 @@ export async function captureState(connection: BidiConnection, userContext: stri
   return { data: new Blob([JSON.stringify(envelope)], { type: 'application/json' }) };
 }
 
-/** The data of the snapshot bytes this engine wrote, or `INVALID_STATE` for any other, without echoing its contents. */
+/** The data of the snapshot bytes this engine wrote, or `SESSION_INVALID` for any other, without echoing its contents. */
 export function readState(bytes: Uint8Array): StoredState {
   let envelope: unknown;
   try {
     envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
-    throw new EngineError('INVALID_STATE', 'the saved session is not a bidi storage snapshot', { retryable: false });
+    throw new ConfigurationError('SESSION_INVALID', 'the saved session is not a bidi storage snapshot');
   }
   const { format, version, data } = (typeof envelope === 'object' && envelope !== null ? envelope : {}) as Partial<Record<'format' | 'version' | 'data', unknown>>;
   if (format !== STATE_FORMAT || version !== STATE_VERSION) {
-    throw new EngineError('INVALID_STATE', `unsupported state format ${typeof format === 'string' ? format : 'unknown'}@${typeof version === 'number' ? String(version) : 'unknown'}`, { retryable: false });
+    throw new ConfigurationError('SESSION_INVALID', `unsupported state format ${typeof format === 'string' ? format : 'unknown'}@${typeof version === 'number' ? String(version) : 'unknown'}`);
   }
-  if (!isStoredState(data)) throw new EngineError('INVALID_STATE', 'the saved session is not a bidi storage snapshot', { retryable: false });
+  if (!isStoredState(data)) throw new ConfigurationError('SESSION_INVALID', 'the saved session is not a bidi storage snapshot');
   return data;
 }
 

@@ -4,7 +4,7 @@
  * hands the engine's code an `EngineCall` bounded by it.
  */
 import type { EngineCall, EngineStepBudget, EngineStepFactory, EngineStepOptions } from '../engine/index.ts';
-import { engineCall } from '../engine/session.ts';
+import { engineCall } from '../engine/timing.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { stepTimeout, withAbort, withTimeout } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
@@ -29,6 +29,7 @@ export function engineStepFactory(environment: Pick<AttemptEnvironment, 'steps' 
     const kind = options.kind ?? 'resource';
     return (...args: Args): Promise<Result> => {
       const label = options.label?.(...args) ?? '';
+      const viewport = snapshotViewport(options, args);
       return environment.steps.run(kind, name, label, () => {
         const timeoutMs = stepBudget(options, args, engine, environment, name);
         const operation = engine.operation(timeoutMs === false ? undefined : timeoutMs);
@@ -39,10 +40,28 @@ export function engineStepFactory(environment: Pick<AttemptEnvironment, 'steps' 
           () => new TestError('CANCELLED', `${name} cancelled`),
         );
         const bounded = timeoutMs === false ? pending : withTimeout(pending, timeoutMs, () => new TestError('ACTION_FAILED', `${name} exceeded its timeout of ${timeoutMs}ms`));
-        return bounded.finally(done);
+        return bounded.then((result) => {
+          if (viewport !== undefined) environment.steps.attachViewport(viewport);
+          return result;
+        }).finally(done);
       }, { verifies: options.verifies ?? kind === 'assertion' });
     };
   };
+}
+
+/** Copy only the fields a report can carry. Optional metadata must not change the step's outcome. */
+function snapshotViewport<Args extends unknown[]>(options: EngineStepOptions<Args>, args: Args) {
+  try {
+    const viewport = options.viewport?.(...args);
+    if (viewport === undefined) return undefined;
+    const { width, height, scale } = viewport;
+    if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1) return undefined;
+    if (!Number.isFinite(scale) || scale <= 0) return undefined;
+    return { width, height, scale };
+  } catch {
+    // The engine still gets to validate the arguments and report its own error.
+    return undefined;
+  }
 }
 
 /** A step's budget in milliseconds, or `false` when the step owns its deadline and only the running phase's bounds it. */

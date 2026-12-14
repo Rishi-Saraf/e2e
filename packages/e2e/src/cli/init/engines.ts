@@ -50,10 +50,7 @@ export function getEnginePresets() {
 }`,
       settings: [],
       file: 'web',
-      example: (options: string) => `import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
-
-test('app opens', ${options}async ({ app, screen }) => {
+      example: (options: string) => `test('app opens', ${options}async ({ app, screen }) => {
   await app.open('/');
   await expect(screen.locator('body')).toBeVisible();
 });
@@ -81,10 +78,7 @@ test('app opens', ${options}async ({ app, screen }) => {
         : "{ name: 'android', engine: mobile({ platform: 'android' }), app: { bundleId: 'com.android.settings' } }",
       settings: ['  workers: 1,'],
       file: 'mobile',
-      example: (options: string) => `import { test } from '@e2e-dev/mobile';
-import { expect } from 'e2e';
-
-test('Settings opens', ${options}async ({ app, screen }) => {
+      example: (options: string) => `test('Settings opens', ${options}async ({ app, screen }) => {
   await app.open();
   await expect(${ios ? "screen.getByRole('button', 'General')" : "screen.getByText('Network & internet')"}).toBeVisible();
 });
@@ -120,10 +114,7 @@ test('Settings opens', ${options}async ({ app, screen }) => {
       target: "{ name: 'electron', engine: electron(), app: { appPath: '.' } }",
       settings: [],
       file: 'electron',
-      example: (options: string) => `import { test } from '@e2e-dev/electron';
-import { expect } from 'e2e';
-
-test('app opens', ${options}async ({ app, context }) => {
+      example: (options: string) => `test('app opens', ${options}async ({ app, context }) => {
   await app.open();
   expect((await context.screens()).length).toBeGreaterThan(0);
 });
@@ -151,10 +142,7 @@ test('app opens', ${options}async ({ app, context }) => {
       target: "{ name: 'macos', engine: desktop(), app: { bundleId: 'com.apple.calculator' } }",
       settings: [],
       file: 'desktop',
-      example: (options: string) => `import { test } from '@e2e-dev/desktop';
-import { expect } from 'e2e';
-
-test('Calculator opens', ${options}async ({ app, screen }) => {
+      example: (options: string) => `test('Calculator opens', ${options}async ({ app, screen }) => {
   await app.open();
   await expect(screen.getByRole('button', '7')).toBeVisible();
 });

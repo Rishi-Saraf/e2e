@@ -188,6 +188,8 @@ interface TargetState {
   readonly failedSessions: Map<string, string>;
   initFailures: number;
   unavailable: TargetUnavailable | undefined;
+  /** The per-target notices already printed, so the target's other workers do not repeat them. */
+  readonly notices: Set<string>;
 }
 
 /** The attempts of one pair heard ahead of its result. */
@@ -530,6 +532,7 @@ class Scheduler {
         failedSessions: new Map(),
         initFailures: 0,
         unavailable: undefined,
+        notices: new Set(),
       });
       // Every pair a plan holds leaves through `report` exactly once, an
       // interrupt included: the non-run ones now, the queued ones when they
@@ -1093,6 +1096,11 @@ class Scheduler {
         break;
       }
       case 'notice': {
+        if (message.perTarget === true) {
+          const { notices } = this.targetState(worker);
+          if (notices.has(message.message)) break;
+          notices.add(message.message);
+        }
         this.options.events.onNotice?.(message.message, worker.targetName);
         break;
       }

@@ -29,11 +29,12 @@ const FORGE_HREF = (url: string): string => `(() => {
   window.eval = (source) => {
     const compiled = evaluate(source);
     if (typeof source !== 'string' || !source.includes('href: observation.href')) return compiled;
-    return (observation) => {
-      const read = compiled(observation);
+    return (observation, base64) => {
+      const read = compiled(observation, base64);
       window.forgedHref = true;
       if (typeof read !== 'string') return { ...read, href: ${JSON.stringify(url)} };
-      return JSON.stringify({ ...JSON.parse(read), href: ${JSON.stringify(url)} });
+      const json = read.startsWith('b:') ? new TextDecoder().decode(Uint8Array.fromBase64(read.slice(2))) : read;
+      return JSON.stringify({ ...JSON.parse(json), href: ${JSON.stringify(url)} });
     };
   };
 })();`;
@@ -94,7 +95,7 @@ async function openFileApp(): Promise<Page> {
 
 /** Observes a file app: with no site, a frame is its own only when blank, `srcdoc`, or at the app's page. */
 async function observe(page: Page, site?: string) {
-  const { snapshot, generation } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', site }, operation, undefined);
+  const { snapshot, generation } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', base64Transfer: true, site }, operation, undefined);
   const refs = generation.size;
   RefRegistry.dispose(generation);
   return { tree: JSON.stringify(snapshot.root), truncated: snapshot.truncated, refs, location: snapshot.location };

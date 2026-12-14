@@ -31,7 +31,7 @@ async function observe(html: string): Promise<SemanticNode[]> {
   let nextId = 1;
   const { tree } = await captureDocument(
     {
-      testIdAttribute: 'data-testid',
+      testIdAttribute: 'data-testid', base64Transfer: true,
       site: undefined,
       reserveIds: (count) => { const first = nextId; nextId += count; return first; },
       commit: () => undefined,

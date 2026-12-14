@@ -11,6 +11,7 @@
 
 import { resolveVision } from '../config/agent.ts';
 import { isFileApp } from '../config/app.ts';
+import { diagnosticCall } from '../engine/surface.ts';
 import { TestError, withHint } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { describeIssue, requireStandardSchema } from '../internal/standard-schema.ts';
@@ -319,7 +320,7 @@ export function createAgentFixture(runtime: AgentContext): Agent {
     const { screenshot } = invocation.session.artifacts;
     if (isFileApp(runtime.app) || screenshot === undefined) return undefined;
     try {
-      const relative = await screenshot('assert', invocation.operation());
+      const relative = await screenshot('assert', diagnosticCall(invocation.operation()));
       runtime.steps.attachArtifact(runtime.artifacts.register('screenshot', relative));
       return relative;
     } catch {

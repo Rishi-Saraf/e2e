@@ -170,7 +170,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **Her kullanıcı için ayrı oturum, testte gizli bilgi yok.** Bir
   [kurulum testi](/authentication) `credentials.user(name)` ile giriş yapar ve o
   kullanıcının oturumunu kaydeder. Sohbet gibi bir akış
-  [ikinci bir oturum açar](/core#open-a-host-inside-a-test); bu oturum gizli
+  [ikinci bir oturum açar](/reference/context#create); bu oturum gizli
   bilgilerini `launch({ secrets })` ile alır.
 
 Ajan, yineleme sırasında yalnızca düzenlediği testi satır numarasıyla çalıştırır,

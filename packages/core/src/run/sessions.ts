@@ -84,7 +84,7 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 /**
- * Seals a state into a `session-1` or `session-state-2` document: encrypts
+ * Seals a state into a `session-1` document: encrypts
  * the storage bytes and the secret values under `key` (AES-256-GCM, a fresh
  * random IV) and authenticates the rest of the document, `envelope` plus the
  * secret names and the clear part of `state`, as its canonical JSON. The

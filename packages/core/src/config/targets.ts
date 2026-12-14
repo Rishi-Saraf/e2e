@@ -4,7 +4,8 @@
  * afterwards, and nothing else.
  */
 
-import { isEngineHandle, type EngineHandle } from '../engine/index.ts';
+import type { EngineHandle } from '../engine/index.ts';
+import { isEngineHandle } from '../engine/manifest.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 import type { ResolvedRecording } from '../internal/recording-modes.ts';
 import type { TargetSession } from '../engine/surface.ts';

@@ -123,9 +123,11 @@ Videos and screenshots are under `.e2e/`, alongside the run reports.
 | `android.osVersion` | `15` | Android major version requested as a scheduling clue. |
 
 Each worker gets an isolated agent-device daemon on the test runner and
-one Limrun instance. The daemon uses agent-device's Limrun driver for app
-control and recording. The integration pins the same agent-device version
-as the mobile engine and checks that before allocation.
+one Limrun instance. The daemon loads agent-device's Limrun plugin
+(`@agent-device/limrun`) for app control and recording from a home of its
+own, so nothing is installed in `~/.agent-device`. The integration pins the
+same agent-device and plugin version as the mobile engine and checks both
+before allocation.
 
 A device must become ready and finish installation within five minutes.
 The provider cleans up after failed setup and the engine releases all

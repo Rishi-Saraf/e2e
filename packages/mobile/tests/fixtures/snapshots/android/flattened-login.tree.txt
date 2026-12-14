@@ -10,7 +10,7 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Flattened Login"
                     group
                       group
@@ -20,5 +20,5 @@ screen
                           textbox
                           text "Password"
                           textbox [secure]
-                          group "SIGN IN"
+                          group "SIGN IN" content-desc="SIGN IN"
                             text "SIGN IN"

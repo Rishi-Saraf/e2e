@@ -184,6 +184,7 @@ class InProcessRunner implements UnitRunner {
       artifactsRoot: this.options.artifactsRoot,
       rerunDir: this.options.rerunDir,
       headed: this.options.headed,
+      workerSlot: this.workerSlot,
       ...(worker === undefined ? {} : { worker }),
       isolated: false,
       debug: this.options.debug,

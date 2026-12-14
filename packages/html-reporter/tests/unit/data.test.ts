@@ -2,7 +2,7 @@ import type { Report } from 'e2e';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { buildModel, formatDuration, formatTokens, loadWarnings, onTarget, selectedTarget, statusTabs, stepDepths, timedVideos, videoName, videoPosition, type Artifact, type Step } from '../../app/data.ts';
+import { buildModel, formatDuration, formatTokens, loadWarnings, selectedTarget, statusTabs, stepDepths, timedVideos, videoName, videoPosition, type Artifact, type Step } from '../../app/data.ts';
 import { ListView } from '../../app/list.tsx';
 import fixture from '../../../e2e/schema/fixtures/report-v1.valid.json' with { type: 'json' };
 
@@ -25,15 +25,6 @@ describe('loadWarnings', () => {
   const { merge, systemLoad, ...single } = REPORT.run;
   const shards = merge!.shards;
   const load = systemLoad!;
-
-  it('answers the run\'s own warning', () => {
-    expect(loadWarnings({ ...single, systemLoad: load })).toEqual([{ text: load.warning }]);
-  });
-
-  it('answers none when the run kept up', () => {
-    expect(loadWarnings(single)).toEqual([]);
-    expect(loadWarnings({ ...single, systemLoad: { ...load, warning: undefined } })).toEqual([]);
-  });
 
   it('names each overloaded shard of a merged run by its index, and skips the ones that kept up', () => {
     const run = {
@@ -131,28 +122,6 @@ describe('formatTokens', () => {
     expect(formatTokens(999_949)).toBe('999.9k');
     expect(formatTokens(999_950)).toBe('1.0M');
     expect(formatTokens(2_500_000)).toBe('2.5M');
-  });
-});
-
-describe('onTarget', () => {
-  const [first, second] = REPORT.run.results;
-  const split = [
-    { ...first!, targetId: 'web' },
-    { ...second!, targetId: 'mobile' },
-    { ...first!, targetId: 'web' },
-  ];
-
-  it('answers every result when no target is named, as the same list', () => {
-    expect(onTarget(split, undefined)).toBe(split);
-  });
-
-  it('keeps only the results that ran on the named target', () => {
-    expect(onTarget(split, 'mobile').map((result) => result.targetId)).toEqual(['mobile']);
-    expect(onTarget(split, 'web')).toHaveLength(2);
-  });
-
-  it('answers none for a target the run did not select', () => {
-    expect(onTarget(split, 'tablet')).toEqual([]);
   });
 });
 

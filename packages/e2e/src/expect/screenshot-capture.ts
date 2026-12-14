@@ -7,7 +7,7 @@
 
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
 import { ConfigurationError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
-import { clipBox, cropImage, decodePngResized, fillBoxes, type ImageBox, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
+import { clipBox, cropImage, cropPngToRgba, decodePng, decodePngResized, paintBoxes, type ImageBox, type ImageSize, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
 import { clipOutsideViewport, describeClip, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
 import type { ReadWindow } from '@e2e-dev/core/lib/internal/time';
 import { isNodeVisible } from '@e2e-dev/core/lib/locator/engine';
@@ -23,8 +23,26 @@ export interface CaptureRequest {
   readonly maskColor: readonly [number, number, number];
 }
 
+/** A captured screen image: optional unmodified PNG bytes plus memoized RGBA pixels. */
+export interface CapturedImage {
+  readonly png?: Uint8Array;
+  rgba(): Promise<RgbaImage>;
+}
+
 /** One capture, or why there is none yet. */
-export type Capture = { readonly image: RgbaImage } | { readonly missing: string };
+export type Capture = { readonly image: CapturedImage } | { readonly missing: string };
+
+/** Wraps already-decoded RGBA pixels as a `CapturedImage`. */
+function decodedImage(image: RgbaImage): CapturedImage {
+  const resolved = Promise.resolve(image);
+  return { rgba: () => resolved };
+}
+
+/** Wraps unmodified PNG bytes so byte-equal matches and disk writes skip decoding and re-encoding. */
+function rawPngImage(png: Uint8Array): CapturedImage {
+  let decoded: Promise<RgbaImage> | undefined;
+  return { png, rgba: () => (decoded ??= decodePng(png)) };
+}
 
 /** What one capture keeps: the viewport or the whole page, cut to a box when there is one. */
 interface Cut {
@@ -35,7 +53,7 @@ interface Cut {
 /** A box to cut, in the image's CSS pixels, and what a box with nothing in the image comes to. */
 interface Keep {
   readonly box: ImageBox;
-  outside(image: RgbaImage): Capture;
+  outside(size: ImageSize): Capture;
 }
 
 /**
@@ -74,19 +92,34 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
     }
   }
   const scale = pixels.scale > 0 ? pixels.scale : 1;
-  let image = await decodePngResized(pixels.data, (raw) => ({ width: Math.max(1, Math.round(raw.width / scale)), height: Math.max(1, Math.round(raw.height / scale)) }));
+  if (scale === 1 && cut.keep === undefined && request.masks.length === 0) {
+    return { image: rawPngImage(pixels.data) };
+  }
   // How far the page is scrolled on a full page: where the viewport, and every node rect, sits in the image.
   const scroll = pixels.scroll ?? { x: 0, y: 0 };
+  let image: RgbaImage;
   let corner = { x: 0, y: 0 };
-  if (cut.keep !== undefined) {
-    const kept = clipBox(image, cut.keep.box);
-    if (kept === undefined) return cut.keep.outside(image);
-    image = cropImage(image, kept);
+  if (scale === 1 && cut.keep !== undefined) {
+    const kept = clipBox(pixels, cut.keep.box);
+    if (kept === undefined) return cut.keep.outside(pixels);
+    image = await cropPngToRgba(pixels.data, kept);
     corner = kept;
+  } else {
+    image = await decodePngResized(
+      pixels.data,
+      (raw) => ({ width: Math.max(1, Math.round(raw.width / scale)), height: Math.max(1, Math.round(raw.height / scale)) }),
+      pixels,
+    );
+    if (cut.keep !== undefined) {
+      const kept = clipBox(image, cut.keep.box);
+      if (kept === undefined) return cut.keep.outside(image);
+      image = cropImage(image, kept);
+      corner = kept;
+    }
   }
-  if (request.masks.length === 0) return { image };
+  if (request.masks.length === 0) return { image: decodedImage(image) };
   const boxes = masked.map((rect) => ({ ...rect, x: rect.x + scroll.x - corner.x, y: rect.y + scroll.y - corner.y }));
-  return { image: fillBoxes(image, boxes, request.maskColor) };
+  return { image: decodedImage(paintBoxes(image, boxes, request.maskColor)) };
 }
 
 /**

@@ -62,23 +62,19 @@ describe('planMcpRegistration', () => {
     expect(toml!.content).toBe(`[mcp_servers.e2e]\nargs = ${JSON.stringify(args)}\ncommand = ${JSON.stringify(command)}\n`);
   });
 
-  it("moves an npx entry to the project's manager, keeping its other settings", () => {
-    writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { e2e: { command: 'npx', args: ['-y', 'e2e', 'mcp'], env: { APP_ENV: 'staging' } } } }));
+  it('keeps what an entry passes to e2e mcp, and drops what it passed to its old launcher', () => {
+    writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { e2e: { command: 'npx', args: ['-y', 'e2e', 'mcp', '--target', 'web', '--headed'], env: { APP_ENV: 'staging' } } } }));
     mkdirSync(path.join(dir, '.codex'));
-    writeFileSync(path.join(dir, '.codex/config.toml'), '# Keep this comment\n[mcp_servers.e2e]\ncommand = "npx"\nargs = ["e2e", "mcp"]\nstartup_timeout_sec = 30\n');
+    writeFileSync(path.join(dir, '.codex/config.toml'), '# Keep this comment\n[mcp_servers.e2e]\ncommand = "npx"\nargs = ["e2e", "mcp", "--target", "web"]\nstartup_timeout_sec = 30\n');
     const [json, toml] = planMcpRegistration(dir, ['.mcp.json', '.codex/config.toml'], { manager: 'pnpm', yarnBerry: false }).registrations;
     expect(json!.existing).toBe(true);
-    expect(JSON.parse(json!.content)).toEqual({ mcpServers: { e2e: { command: 'pnpm', args: ['exec', 'e2e', 'mcp'], env: { APP_ENV: 'staging' } } } });
-    expect(toml!.content).toBe('# Keep this comment\n[mcp_servers.e2e]\ncommand = "pnpm"\nargs = ["exec","e2e","mcp"]\nstartup_timeout_sec = 30\n');
-  });
-
-  it('keeps what an entry passes to e2e mcp, and drops what it passed to its old launcher', () => {
-    writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { e2e: { command: 'npx', args: ['-y', 'e2e', 'mcp', '--target', 'web', '--headed'] } } }));
-    mkdirSync(path.join(dir, '.codex'));
-    writeFileSync(path.join(dir, '.codex/config.toml'), '[mcp_servers.e2e]\ncommand = "npx"\nargs = ["e2e", "mcp", "--target", "web"]\n');
-    const [json, toml] = planMcpRegistration(dir, ['.mcp.json', '.codex/config.toml'], { manager: 'pnpm', yarnBerry: false }).registrations;
-    expect(JSON.parse(json!.content)).toEqual({ mcpServers: { e2e: { command: 'pnpm', args: ['exec', 'e2e', 'mcp', '--target', 'web', '--headed'] } } });
-    expect(toml!.content).toBe('[mcp_servers.e2e]\ncommand = "pnpm"\nargs = ["exec","e2e","mcp","--target","web"]\n');
+    expect(JSON.parse(json!.content)).toEqual({
+      mcpServers: { e2e: { command: 'pnpm', args: ['exec', 'e2e', 'mcp', '--target', 'web', '--headed'], env: { APP_ENV: 'staging' } } },
+    });
+    expect(getStaticTOMLValue(parseTOML(toml!.content))).toEqual({
+      mcp_servers: { e2e: { command: 'pnpm', args: ['exec', 'e2e', 'mcp', '--target', 'web'], startup_timeout_sec: 30 } },
+    });
+    expect(toml!.content).toContain('# Keep this comment');
     writeFileSync(path.join(dir, '.mcp.json'), json!.content);
     expect(planMcpRegistration(dir, ['.mcp.json'], { manager: 'pnpm', yarnBerry: false }).registrations).toEqual([]);
   });

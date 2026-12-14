@@ -96,8 +96,7 @@ app: {
   skips permissions it grants at install, such as `INTERNET`. The simulator
   refuses to set notifications, so accept that prompt with
   `context.alert('accept')`.
-- The warm-up before the run passes neither, so start each test with
-  `app.open()`.
+- Start each test with `app.open()`, which carries both.
 - Arguments that select a build mode change what the app is. Give each mode
   its own `app.identity` so its recordings stay apart.
 
@@ -168,8 +167,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-- The warm-up leaves the app on the dev launcher. Start each test with
-  `app.open()`.
+- Start each test with `app.open()`.
 - The first launch waits for the dev server to bundle the app. Give the
   test's first check a longer timeout.
 - On Android, expo-dev-launcher doesn't read `--initialUrl`. Open the server
@@ -709,18 +707,31 @@ top of the session name and the `daemon` address. A lease that sets
 refused. For agent-device's own device-cloud runtimes, `client` carries the
 lease scope that `leases.allocate` returned: `tenant`, `runId`, `leaseId`,
 `leaseBackend`, and `leaseProvider`. A command without a scope falls back
-to the local devices. A `stateDir` in `client` points the worker at a
-daemon the provider started, so no `daemon` address is needed.
+to the local devices. A lease without `daemon` attaches to a local daemon
+(at `client.stateDir`, or agent-device's default state directory when
+`stateDir` is omitted). The worker never starts a provider's daemon: add
+`agent-device` at the engine's version as a dependency and call
+`ensureDaemon(stateDir ? { stateDir } : undefined)` before `acquire`
+returns, as `agentDeviceLeases()` does. Available from
+`@e2e-dev/mobile` 0.14.0.
+
+**`daemon.baseUrl`** must be https, or http on a loopback address. A worker
+refuses plain http to another host, so the daemon's token never crosses the
+network unencrypted. Reach a remote daemon over https, an SSH tunnel, or
+Tailscale Serve, or set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` to allow
+plain http. Available from `@e2e-dev/mobile` 0.14.0.
 
 **`record`** is optional. When an attempt records video, the worker calls
 it instead of agent-device's screen recording. The worker may be another
 process, so `record` gets only the lease fields, not state `acquire` kept.
-It returns a `ProviderRecording` (a type from `e2e/engine`) whose `stop`
+It returns a `ProviderRecording` whose `stop`
 either writes a file into the directory it gets and returns `{ file }`,
 kept as `video/<file>`, or returns `{ url, mediaType }` for a recording the
 service keeps, which the report links. A `record` that fails fails the
 attempt's launch. A `stop` that fails is tried one more time when the
-attempt ends.
+attempt ends. Import `ProviderRecording` and `ProviderRecordContext` from
+`@e2e-dev/mobile`. Available from `@e2e-dev/mobile` 0.14.0; earlier releases
+exported them from `e2e/engine`.
 </Accordion>
 
 <Accordion title="Example: a provider for a session API">
@@ -798,19 +809,22 @@ When the cloud needs an agent-device provider plugin, depend on it and pass
 
 ```ts title="device-cloud-provider.ts" expandable
 import type { DeviceProvider } from '@e2e-dev/mobile';
-import { agentDeviceLeases } from '@e2e-dev/mobile/lease';
+import { agentDeviceLeases, agentDevicePlugin } from '@e2e-dev/mobile/lease';
 
 /**
  * Leases devices from a device cloud agent-device itself speaks to. Each
  * worker slot gets its own agent-device daemon, whose runtime for the cloud
  * starts the session when the lease is allocated and ends it on release.
- * `provider` is agent-device's name for the cloud.
+ * `provider` is agent-device's name for the cloud, and `plugin` the entry of
+ * its agent-device plugin: `import.meta.resolve('@agent-device/<plugin>')`.
  */
-export function cloudDevices(options: { provider: string; device: string; osVersion: string; app: string }): DeviceProvider {
+export function cloudDevices(options: { provider: string; plugin: string; device: string; osVersion: string; app: string }): DeviceProvider {
   const leases = agentDeviceLeases({ provider: options.provider, label: options.provider });
+  const plugin = agentDevicePlugin(options.plugin);
   return {
     name: options.provider,
     async acquire(request) {
+      plugin.assertVersion(request.agentDeviceVersion);
       const token = request.env['CLOUD_TOKEN'];
       if (token === undefined || token === '') throw new Error('CLOUD_TOKEN is not set');
       return leases.acquire(request, {
@@ -818,6 +832,8 @@ export function cloudDevices(options: { provider: string; device: string; osVers
         env: { CLOUD_TOKEN: token },
         selectors: { device: options.device, providerOsVersion: options.osVersion, providerApp: options.app },
         summary: `${options.device}, ${request.platform} ${options.osVersion}`,
+        // The daemon loads the plugin from a home of its own.
+        prepareHome: plugin.prepareHome,
       });
     },
     release: (lease, context) => leases.release(lease, context),
@@ -881,6 +897,15 @@ message itself, not just the wrapper error code.
 **The iOS automation runner is busy or stuck.** Heavy animations or a
 Ctrl-C'd run can wedge the runner. Try rerunning once; if it persists, stop
 the daemon and reboot the simulator with the commands below.
+
+**`app.open()` fails with `TEST_SETUP_FAILED` because the app is missing.**
+Check the bundle id. If your device provider doesn't install the build,
+use a test-scoped fixture with [`auto: true`](/fixtures#run-a-fixture-for-every-test)
+to install it before `app.open()`. Call `context.installApp(path)` once per
+device and remember each `context.metadata.deviceId` after a successful
+install. Omit the path if the target sets [`app.appPath`](#point-at-your-app).
+Available from `@e2e-dev/mobile` 0.14.0. Earlier releases report
+`ENGINE_FAILURE`, as do [some iOS launches](/reference/mobile#the-app-under-test).
 
 **`context.installApp()` can't detect the Android package.** If agent-device
 can't read the APK manifest, either set `app.bundleId` explicitly in your

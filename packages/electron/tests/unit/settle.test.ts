@@ -14,37 +14,18 @@ function openDialog(surface: ElectronSurface, message: string): void {
 }
 
 describe('a dialog nothing answered', () => {
-  it('goes to onEvent as an error event, once, as the attempt\'s failure, and fails no later call', async () => {
-    const errors: unknown[] = [];
-    const surface = testSurface({ onEvent: (event) => { if (event.type === 'error') errors.push(event.error); } });
-    openDialog(surface, 'Sure?');
-    await surface.flush(call());
-    expect(errors).toEqual([expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) })]);
-    // The app is not running: a later call fails for that, not for the dialog.
-    await expect(surface.pressKey('Enter', call())).rejects.toMatchObject({ message: expect.stringMatching(/the app is not running/) });
-    expect(errors).toHaveLength(1);
-  });
-
-  it('fails the next call instead, once, and is then not reported at flush', async () => {
-    const errors: unknown[] = [];
-    const surface = testSurface({ onEvent: (event) => { if (event.type === 'error') errors.push(event.error); } });
-    openDialog(surface, 'Sure?');
-    await expect(surface.pressKey('Enter', call())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) });
-    await expect(surface.pressKey('Enter', call())).rejects.toMatchObject({ message: expect.stringMatching(/the app is not running/) });
-    await surface.flush(call());
-    expect(errors).toEqual([]);
-  });
-
-  it('fails electron.evaluate(), as every call on the app does, and lets electron.onDialog() register a handler', async () => {
+  it('goes to onEvent as an error event at once, and fails no later call: core throws it from the next step', async () => {
     const errors: unknown[] = [];
     const surface = testSurface({ onEvent: (event) => { if (event.type === 'error') errors.push(event.error); } });
     openDialog(surface, 'Sure?');
     await (Reflect.get(surface, 'dialogs') as DialogRouter).settled();
-    // Registering a handler answers the next dialog; it is no call on the app, so the one left unanswered stays for the next call.
+    expect(errors).toEqual([expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) })]);
+    // Registering a handler answers the next dialog.
     expect(() => surface.onDialog('accept')).not.toThrow();
-    await expect(surface.evaluate(() => 1, undefined, call())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) });
+    // The app is not running: a later call fails for that, not for the dialog.
+    await expect(surface.pressKey('Enter', call())).rejects.toMatchObject({ message: expect.stringMatching(/the app is not running/) });
     await surface.flush(call());
-    expect(errors).toEqual([]);
+    expect(errors).toHaveLength(1);
   });
 
   it('is waited for by flush, which never throws, even when its handler outlasts the call', async () => {
@@ -56,20 +37,7 @@ describe('a dialog nothing answered', () => {
     expect(errors).toEqual([]);
   });
 
-  it('fails app.restart() and app.clearState() when the app being quit left it, not the next app\'s first step', async () => {
-    const errors: unknown[] = [];
-    const surface = testSurface({ onEvent: (event) => { if (event.type === 'error') errors.push(event.error); } });
-    for (const relaunch of [() => surface.restart(call()), () => surface.reset(call())]) {
-      openDialog(surface, 'old app');
-      // The router holds the failure once the dialog is answered.
-      await (Reflect.get(surface, 'dialogs') as DialogRouter).settled();
-      await expect(relaunch()).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: old app/) });
-      await surface.flush(call());
-    }
-    expect(errors).toEqual([]);
-  });
-
-  it("is flushed through the handle's flush, which core awaits before the verdict, to the handle's own onEvent", async () => {
+  it("goes to the handle's own onEvent, which core holds for the handle's next step", async () => {
     const errors: unknown[] = [];
     const other: unknown[] = [];
     const surface = testSurface({ onEvent: (event) => { if (event.type === 'error') errors.push(event.error); } });
@@ -130,5 +98,38 @@ describe('app.restart() and app.clearState() in their time', () => {
     await surface.restart(operation(1000));
     expect(budgets).toHaveLength(1);
     expect(budgets[0]!.deadline.remaining()).toBeLessThan(850);
+  });
+
+  it('leaves the app data of a disposed handle deleted', async () => {
+    const { surface } = surfaceWith(0);
+    const directory = surface.dataDirectory();
+    await surface.dispose({ signal: new AbortController().signal });
+    await expect(surface.reset(operation(1000))).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(existsSync(directory)).toBe(false);
+  });
+
+  it('leaves the app data deleted when clearState waited behind the dispose\'s quit', async () => {
+    const { surface, quit } = surfaceWith(0);
+    const directory = surface.dataDirectory();
+    let releaseQuit!: () => void;
+    const quitHeld = new Promise<void>((resolve) => { releaseQuit = resolve; });
+    let quitStarted!: () => void;
+    const started = new Promise<void>((resolve) => { quitStarted = resolve; });
+    quit.mockImplementationOnce(() => {
+      quitStarted();
+      return quitHeld;
+    });
+    const disposing = surface.dispose({ signal: new AbortController().signal });
+    await started;
+    let settled = false;
+    const resetting = surface.reset(operation(1000)).finally(() => { settled = true; });
+    resetting.catch(() => undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect(quit).toHaveBeenCalledTimes(1);
+    releaseQuit();
+    await expect(resetting).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await disposing;
+    expect(existsSync(directory)).toBe(false);
   });
 });

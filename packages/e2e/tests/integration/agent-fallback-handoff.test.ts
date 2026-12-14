@@ -1,5 +1,6 @@
 /** Pixel-only evidence survives the cache handoff and every default-agent screen update, a secret filled or not. */
 
+import { decodeSync, encodeSync } from '@swc/anyfiles-image';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defineEngine, EngineError, type EngineObserveOptions, type EngineSnapshot } from '@e2e-dev/core/lib/engine/index';
 import { buildTraceEntry, type RecordedAction } from '@e2e-dev/core/lib/cache/trace';
@@ -14,6 +15,18 @@ const SUITE = `import { test } from 'e2e';
 test('fallback', async ({ agent }) => { await agent.act('inspect the current result', { timeout: 1500 }); });`;
 const VIEWPORT = { width: 2, height: 2 };
 
+/** A viewport-sized PNG whose red channel is `value`, which tells one capture from another. */
+function markedPng(value: number): Uint8Array {
+  const rgba = new Uint8Array(VIEWPORT.width * VIEWPORT.height * 4).fill(255);
+  for (let at = 0; at < rgba.length; at += 4) rgba[at] = value;
+  return new Uint8Array(encodeSync({ ...VIEWPORT, data: rgba }, { format: 'png' }));
+}
+
+/** The red channel `markedPng` wrote. */
+function marker(data: Uint8Array | undefined): number | undefined {
+  return data === undefined ? undefined : decodeSync(data, { formats: ['png'] }).data[0];
+}
+
 /** The engine keeps a viewport reference while exposing no semantic nodes. */
 function pixelSnapshot(value = 1): EngineSnapshot {
   return {
@@ -21,7 +34,7 @@ function pixelSnapshot(value = 1): EngineSnapshot {
     location: 'fixture:result',
     viewport: VIEWPORT,
     treeUnavailable: true,
-    pixels: { data: new Uint8Array([value, 2, 3]), mediaType: 'image/png', ...VIEWPORT, scale: 1 },
+    pixels: { data: markedPng(value), mediaType: 'image/png', scale: 1 },
     maskedRegionCount: 0,
   };
 }
@@ -47,7 +60,7 @@ describe('semantic fallback handoff', () => {
         expect(observation.text).toContain('Save');
         expect(observation.treeUnavailable).toBeUndefined();
         expect(captures).toEqual(pixels === true ? [false, false, true, true] : [false, false]);
-        expect(observation.pixels).toEqual(pixels === true ? { ...pixelSnapshot().pixels, maskedRegionCount: 0 } : undefined);
+        expect(observation.pixels).toEqual(pixels === true ? { ...pixelSnapshot().pixels, ...VIEWPORT, maskedRegionCount: 0 } : undefined);
         return { status: 'passed', summary: 'read the requested evidence' };
       },
     };
@@ -271,7 +284,7 @@ describe('semantic fallback handoff', () => {
         expect(captures).toBe(expectedCaptures);
         expect(current.treeUnavailable).toBe(true);
         expect(current.tree).toBeUndefined();
-        expect(current.pixels?.data[0]).toBe(expectedCaptures);
+        expect(marker(current.pixels?.data)).toBe(expectedCaptures);
         await expect(context.actions.tap({ id: 'save' })).rejects.toThrow('previous node ids are no longer valid');
         return { status: 'passed', summary: 'read current evidence after replay' };
       },
@@ -315,7 +328,7 @@ describe('semantic fallback handoff', () => {
         const first = await context.observe({ tree: true });
         expect(first.treeUnavailable).toBe(true);
         expect(first.tree).toBeUndefined();
-        expect(first.pixels?.data[0]).toBe(value);
+        expect(marker(first.pixels?.data)).toBe(value);
         expect(captures).toBe(action === 'none' ? 1 : 2);
         const second = await context.observe();
         expect(second.revision).not.toBe(first.revision);
@@ -380,7 +393,7 @@ describe('agent semantic fallback through the engine contract', () => {
                 location: 'fixture:result',
                 viewport: { width: 2, height: 2 },
                 treeUnavailable: true,
-                pixels: { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png', width: 2, height: 2, scale: 1 },
+                pixels: { data: markedPng(1), mediaType: 'image/png', scale: 1 },
                 maskedRegionCount: 0,
               };
             },
@@ -414,7 +427,7 @@ describe('agent semantic fallback through the engine contract', () => {
     }
     expect(fakeCalls).toHaveLength(2);
     for (const call of fakeCalls) {
-      expect(call.images).toEqual([{ mediaType: 'image/png', bytes: 3 }]);
+      expect(call.images).toEqual([{ mediaType: 'image/png', bytes: markedPng(1).byteLength }]);
       expect(call.observation).toContain('semantic capture unavailable');
     }
   });

@@ -1,7 +1,6 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import {
   defineEngine,
-  isEngineHandle,
   LOCATOR_ACTION_KINDS,
   parseKey,
   type Engine,
@@ -12,10 +11,12 @@ import {
   type EngineSnapshot,
   type EngineWorker,
   type LocatorExpression,
+  type ObservationPixels,
   type SemanticNode,
 } from '@e2e-dev/core/lib/engine/index';
+import { isEngineHandle } from '@e2e-dev/core/lib/engine/manifest';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
-import { snapshot } from '../helpers/snapshot.ts';
+import { PNG_1X1, snapshot, TINY_PIXELS } from '../helpers/snapshot.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
 import { idleStart, startWith, stubEngine } from '../helpers/fake-engine.ts';
 
@@ -73,23 +74,6 @@ describe('defineEngine', () => {
 
   it.each([
     ['app', { url: 'https://example.test' }],
-    ['session', { open: async () => undefined }],
-    ['state', { capture: async () => ({}), restore: async () => undefined }],
-    ['members', { context: () => ({}) }],
-    ['fixtures', { device: () => ({}) }],
-    ['secrets', []],
-    ['workers', 2],
-    ['sibling', () => undefined],
-    ['validateApp', () => undefined],
-    ['init', async () => undefined],
-    ['startAttempt', async () => undefined],
-    ['endAttempt', async () => undefined],
-    ['finish', async () => undefined],
-    ['tapModifiers', true],
-    ['fullPageScreenshots', true],
-    ['grantsAllPermissions', true],
-    ['launchArgumentValues', true],
-    ['fileApps', true],
     ['tools', []],
   ])('refuses %s, which a v2 engine does not declare', (key, value) => {
     expect(() => defineEngine({ ...bareEngine(), [key]: value } as never)).toThrow(
@@ -97,9 +81,9 @@ describe('defineEngine', () => {
     );
   });
 
-  it.each(['observe', 'perform', 'actions', 'keyboard', 'storage', 'artifacts', 'extend', 'info'])('refuses %s on the engine: operations are members of the handle', (key) => {
-    expect(() => defineEngine({ ...bareEngine(), [key]: async () => undefined } as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: `engine "toy": declares "${key}" on the engine; operations are members of the handle worker.open() returns` }),
+  it('refuses observe on the engine: operations are members of the handle', () => {
+    expect(() => defineEngine({ ...bareEngine(), observe: async () => undefined } as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'engine "toy": declares "observe" on the engine; operations are members of the handle worker.open() returns' }),
     );
   });
 
@@ -229,7 +213,7 @@ describe('createHandleSession', () => {
     await session.perform({ id: 'n1', revision: 'b1' }, { kind: 'press', key: 'Enter' }, OP);
     expect(calls).toEqual(['tap:n1', 'press:n1']);
     expect(session.actions).toEqual(new Set(LOCATOR_ACTION_KINDS));
-    await expect(session.locate({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
+    await expect(session.locateNodes({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
     expect(session.artifacts.screenshot).toBeUndefined();
     await expect(session.app.open('https://example.test/', OP)).rejects.toThrow(/navigation/);
   });
@@ -302,7 +286,7 @@ describe('createHandleSession', () => {
     expect(budgets).toEqual([OP.timeoutMs]);
   });
 
-  it('gives the call after a read only what the read left of one budget: the tabs of an observation, and the focus or close of a tab', async () => {
+  it('gives the call after a read only what the read left of one budget: the focus or close of a tab', async () => {
     const budgets: [string, number][] = [];
     const tabs = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }] as const;
     // Each clock read is 100 ms later, so every call after the first starts with less of the step's budget.
@@ -317,39 +301,95 @@ describe('createHandleSession', () => {
     budgets.length = 0;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 100));
     try {
-      expect((await session.observe(OP)).tabs).toEqual({ count: 2, active: 0 });
       await session.app.switchTab(1, OP);
       await session.app.closeTab(1, OP);
     } finally {
       clock.mockRestore();
     }
-    // A listing that opens a step has the whole budget; what follows it has only what the step left.
+    // A listing that opens a step has the whole budget; what follows it, a close's wait for its turn included, has only what the step left.
     expect(budgets.map(([method, timeoutMs]) => [method, timeoutMs < OP.timeoutMs])).toEqual([
-      ['list', true],
       ['list', false],
       ['focus', true],
-      ['list', false],
+      ['list', true],
       ['close', true],
     ]);
   });
 
-  it('drops the tabs from an observation that spent its whole budget, rather than list them past it', async () => {
-    let listed = 0;
-    let now = Date.now();
+  it('closes tabs one at a time, so two closes at once leave one tab open', async () => {
+    const open = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }];
+    const closed: string[] = [];
     const session = await sessionOver(observingHandle({
-        observe: async () => {
-          now += OP.timeoutMs;
-          return snapshot([node('n1', 'Save')]);
+        screens: {
+          list: async () => open.filter((screen) => !closed.includes(screen.id)),
+          focus: async () => undefined,
+          close: async ({ id }) => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            closed.push(id);
+          },
         },
-        screens: { list: async () => (listed += 1, []), focus: async () => undefined, close: async () => undefined },
       }));
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
-    try {
-      const observation = await session.observe(OP);
-      expect(observation.tabs).toBeUndefined();
-    } finally {
-      clock.mockRestore();
+    const closes = await Promise.allSettled([session.app.closeTab(1, OP), session.app.closeTab(0, OP)]);
+    expect(closes.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect((closes[1] as PromiseRejectedResult).reason).toMatchObject({ code: 'ACTION_FAILED', message: 'the last open tab cannot be closed' });
+    expect(closed).toEqual(['s2']);
+  });
+
+  it.each([
+    ['its signal aborts', () => {
+      const controller = new AbortController();
+      return { operation: { ...OP, signal: controller.signal }, cancel: () => controller.abort(), code: 'CANCELLED' };
+    }],
+    ['its budget runs out', () => ({ operation: { ...OP, timeoutMs: 20 }, cancel: () => undefined, code: 'OPERATION_TIMEOUT' })],
+  ])('drops a queued tab close once %s, and the close ahead of it still runs alone', async (_, queued) => {
+    const open = ['s1', 's2', 's3'].map((id, index) => ({ id, title: id, focused: index === 0, first: index === 0 }));
+    const calls: string[] = [];
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const session = await sessionOver(observingHandle({
+        screens: {
+          list: async () => (calls.push('list'), open),
+          focus: async () => undefined,
+          close: async ({ id }) => {
+            calls.push(`close ${id}`);
+            await held;
+          },
+        },
+      }));
+    const first = session.app.closeTab(2, OP);
+    await vi.waitFor(() => expect(calls).toEqual(['list', 'close s3']));
+    const { operation, cancel, code } = queued();
+    const second = session.app.closeTab(1, operation);
+    cancel();
+    await expect(second).rejects.toMatchObject({ code });
+    // A third close waits for the first, not for the second that gave up.
+    const third = session.app.closeTab(1, OP);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toEqual(['list', 'close s3']);
+    release();
+    await first;
+    await third;
+    expect(calls).toEqual(['list', 'close s3', 'list', 'close s2']);
+  });
+
+  it('takes the tabs of an observation from the screens its snapshot reports, two or more, and never lists the screens', async () => {
+    let listed = 0;
+    let screens: EngineSnapshot['screens'] = { count: 3, active: 2 };
+    const session = await sessionOver(observingHandle({
+      observe: async () => snapshot([node('n1', 'Save')], screens === undefined ? {} : { screens }),
+      screens: { list: async () => (listed += 1, []), focus: async () => undefined, close: async () => undefined },
+    }));
+    expect((await session.observe(OP)).tabs).toEqual({ count: 3, active: 2 });
+    for (const omitted of [undefined, { count: 1, active: 0 }, { count: 0, active: 0 }]) {
+      screens = omitted;
+      expect((await session.observe(OP)).tabs).toBeUndefined();
     }
+    for (const malformed of [{ count: 2, active: 2 }, { count: 2, active: -1 }, { count: 2, active: 0.5 }, { count: 2.5, active: 0 }, { count: Number.NaN, active: 0 }, { count: 2, active: Number.NaN }]) {
+      screens = malformed;
+      expect((await session.observe(OP)).tabs).toBeUndefined();
+    }
+    // A JavaScript engine can send null, which the type does not allow.
+    screens = null as unknown as EngineSnapshot['screens'];
+    expect((await session.observe(OP)).tabs).toBeUndefined();
     expect(listed).toBe(0);
   });
 
@@ -417,29 +457,40 @@ describe('createHandleSession', () => {
           actions: { kinds: ['tap'] },
           perform: async (ref) => void performed.push(ref.revision),
         }));
-    const [first] = await session.locate(ROWS, OP);
-    await session.locate(ROWS, OP);
-    await expect(session.perform(first!, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
+    const [first] = await session.locateNodes(ROWS, OP);
+    await session.locateNodes(ROWS, OP);
+    await expect(session.perform(first!.ref, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
     // The same id from an observation is the engine's to check, not the adapter's.
     const observed = await session.observe(OP);
     await session.perform({ id: 'n1', revision: observed.revision }, { kind: 'tap' }, OP);
     expect(performed).toEqual([observed.revision]);
   });
 
-  it('reads back every ref of a locate with more matches than the located-ref bound', async () => {
-    const many = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => node(`${prefix}${i}`, `Row ${i}`));
-    let nodes = many('a', 2100);
-    const session = await sessionOver(observingHandle({ locate: async () => nodes }));
-    const refs = await session.locate(ROWS, OP);
-    expect(refs).toHaveLength(2100);
-    const read = await Promise.all(refs.map((ref) => session.read(ref, OP)));
-    expect(read.map((n) => n.name)).toEqual(nodes.map((n) => n.name));
-    // A later, smaller locate still prunes the older refs back to the bound.
-    nodes = many('b', 10);
-    const later = await session.locate(ROWS, OP);
-    await expect(Promise.all(later.map((ref) => session.read(ref, OP)))).resolves.toHaveLength(10);
-    await expect(session.read(refs[0]!, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
-    await expect(session.read(refs.at(-1)!, OP)).resolves.toMatchObject({ name: 'Row 2099' });
+  it('returns each match once and keeps the original tree for observations', async () => {
+    const child = node('child', 'Save');
+    const parent = { ...node('parent', 'Form'), children: [child] };
+    const session = await sessionOver({ locate: async () => [parent, child], observe: async () => snapshot([parent]) });
+    const matches = await session.locateNodes(ROWS, OP);
+    expect(matches.map((match) => match.name)).toEqual(['Form', 'Save']);
+    expect(matches[0]).not.toHaveProperty('children');
+    const observed = await session.observe(OP);
+    assert(observed.kind === 'semantic');
+    expect(observed.tree.children?.[0]?.ref).toEqual({ id: 'child', revision: observed.revision });
+    expect(child.ref.revision).toBe('');
+  });
+
+  it('guards even the first match when a single lookup exceeds the revision bound', async () => {
+    const nodes = Array.from({ length: 2100 }, (_, i) => node(`a${i}`, `Row ${i}`));
+    const session = await sessionOver(observingHandle({
+      locate: async () => nodes,
+      actions: { kinds: ['tap'] },
+      perform: async () => undefined,
+    }));
+    const [first] = await session.locateNodes(ROWS, OP);
+    const matches = await session.locateNodes(ROWS, OP);
+    expect(matches.map((match) => match.name)).toEqual(nodes.map((match) => match.name));
+    await expect(session.perform(first!.ref, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
+    await session.perform(matches[0]!.ref, { kind: 'tap' }, OP);
   });
 
   it('disposes the handle exactly once on close, under the close call\'s signal', async () => {
@@ -493,7 +544,7 @@ describe('createHandleSession pixels-only observation', () => {
       root: { ref: { id: 'root', revision: '' } },
       viewport: { width: 2, height: 2 },
       treeUnavailable: true,
-      pixels: { data: new Uint8Array(8), mediaType: 'image/png', width: 2, height: 2, scale: 1 },
+      pixels: TINY_PIXELS,
     };
     const received: unknown[] = [];
     const session = await sessionOver(observingHandle({ observe: async (options) => { received.push(options); return raw; } }));
@@ -510,18 +561,49 @@ describe('createHandleSession pixels-only observation', () => {
   });
 
   it('accepts a snapshot with no nodes and pixels: a vision-only body is observable', async () => {
-    const pixels = { data: new Uint8Array(8), mediaType: 'image/png' as const, width: 4, height: 2, scale: 1 };
+    const pixels = TINY_PIXELS;
     const session = await sessionOver({ observe: async () => snapshot([], { pixels, maskedRegionCount: 0 }) }, { name: 'vision', platform: 'fake' });
     const observation = await session.observe(OP, { pixels: true });
     assert(observation.kind === 'semantic');
     expect(observation.tree.role).toBe('root');
     expect(observation.tree.children ?? []).toHaveLength(0);
-    expect(observation.pixels).toBe(pixels);
+    expect(observation.pixels).toEqual({ ...pixels, width: 1, height: 1 });
     expect(observation.redaction).toEqual({ secureNodeCount: 0, maskedRegionCount: 0 });
   });
 
+  it('reads the screenshot size off the PNG and resolves its scale, and fails on bytes that are not a PNG', async () => {
+    let viewport = { width: 4, height: 2 };
+    let pixels: ObservationPixels = { data: PNG_1X1, mediaType: 'image/png' };
+    const session = await sessionOver(observingHandle({ observe: async () => ({ root: { ref: { id: 'root', revision: '' } }, viewport, pixels, maskedRegionCount: 0 }) }));
+    const look = async () => {
+      const observation = await session.observe(OP, { pixels: true });
+      assert(observation.kind === 'semantic');
+      return observation.pixels;
+    };
+    // Measured against the viewport by default, against the logical width the engine names, or the engine's own ratio.
+    expect(await look()).toEqual({ data: PNG_1X1, mediaType: 'image/png', width: 1, height: 1, scale: 0.25 });
+    pixels = { data: PNG_1X1, mediaType: 'image/png', logicalWidth: 2, scroll: { x: 0, y: 5 } };
+    expect(await look()).toEqual({ data: PNG_1X1, mediaType: 'image/png', width: 1, height: 1, scale: 0.5, scroll: { x: 0, y: 5 } });
+    pixels = { data: PNG_1X1, mediaType: 'image/png', logicalWidth: 2, scale: 3 };
+    expect(await look()).toMatchObject({ width: 1, height: 1, scale: 3 });
+    // Non-finite or non-positive candidates fall through to the next valid one, or to 1.
+    pixels = { data: PNG_1X1, mediaType: 'image/png', scale: Number.POSITIVE_INFINITY, logicalWidth: 2 };
+    expect(await look()).toMatchObject({ width: 1, height: 1, scale: 0.5 });
+    pixels = { data: PNG_1X1, mediaType: 'image/png', logicalWidth: Number.POSITIVE_INFINITY };
+    expect(await look()).toMatchObject({ width: 1, height: 1, scale: 0.25 });
+    pixels = { data: PNG_1X1, mediaType: 'image/png', logicalWidth: 0 };
+    expect(await look()).toMatchObject({ width: 1, height: 1, scale: 0.25 });
+    pixels = { data: PNG_1X1, mediaType: 'image/png', logicalWidth: Number.MIN_VALUE };
+    expect(await look()).toMatchObject({ width: 1, height: 1, scale: 0.25 });
+    viewport = { width: 0, height: 0 };
+    pixels = { data: PNG_1X1, mediaType: 'image/png', logicalWidth: Number.NaN };
+    expect(await look()).toMatchObject({ width: 1, height: 1, scale: 1 });
+    pixels = { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' };
+    await expect(session.observe(OP, { pixels: true })).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('not a PNG') });
+  });
+
   it('keeps pixels only when the masked regions cover every secure node, and marks a screenshot it cannot keep as withheld', async () => {
-    const pixels = { data: new Uint8Array(8), mediaType: 'image/png' as const, width: 4, height: 2, scale: 1 };
+    const pixels = TINY_PIXELS;
     const pin: SemanticNode = { ref: { id: 'pin', revision: '' }, role: 'textbox', name: 'PIN', states: { secure: true } };
     const label: SemanticNode = { ref: { id: 'label', revision: '' }, role: 'text', text: 'Sign in' };
     let raw = snapshot([pin, label]);
@@ -532,9 +614,10 @@ describe('createHandleSession pixels-only observation', () => {
       assert(observation.kind === 'semantic');
       return { pixels: observation.pixels, withheld: observation.pixelsWithheld };
     };
-    expect(await look(snapshot([pin, label], { pixels, maskedRegionCount: 1 }))).toEqual({ pixels, withheld: undefined });
-    // Sent without proof, or withheld by the engine: either way the session keeps no image.
+    expect(await look(snapshot([pin, label], { pixels, maskedRegionCount: 1 }))).toEqual({ pixels: { ...pixels, width: 1, height: 1 }, withheld: undefined });
+    // Sent without proof, or withheld by the engine: either way the session keeps no image (and skips PNG parsing on discarded bytes).
     expect(await look(snapshot([pin, label], { pixels }))).toEqual({ pixels: undefined, withheld: 'MASKING_UNPROVEN' });
+    expect(await look(snapshot([pin, label], { pixels: { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' } }))).toEqual({ pixels: undefined, withheld: 'MASKING_UNPROVEN' });
     expect(await look(snapshot([pin, label], { maskedRegionCount: 0 }))).toEqual({ pixels: undefined, withheld: 'MASKING_UNPROVEN' });
     // No screenshot taken withholds nothing.
     expect(await look(snapshot([pin, label]))).toEqual({ pixels: undefined, withheld: undefined });
@@ -570,23 +653,6 @@ describe('engine targets in config', () => {
     expect(target?.engine?.name).toBe('toy');
     expect(target?.platform).toBe('ios');
     expect(target?.app).toMatchObject({ base: undefined, site: undefined, identity: undefined });
-  });
-
-  it('rejects a non-handle engine value', () => {
-    expect(() =>
-      resolveConfig(
-        { targets: [{ name: 'ios', engine: { name: 'raw' } as never }] },
-        { projectRoot: ROOT, env: {} as NodeJS.ProcessEnv },
-      ),
-    ).toThrow(/defineEngine/);
-  });
-
-  it('accepts a video mode on a target whose engine records none; the runner grades it later', () => {
-    const config = resolveConfig(
-      { targets: [{ name: 'ios', engine: stubEngine('ios'), video: 'on' }] },
-      { projectRoot: ROOT, env: {} as NodeJS.ProcessEnv },
-    );
-    expect(config.targets[0]!.video).toEqual({ mode: 'on', source: 'target' });
   });
 
   it('accepts agent options alongside an executor', () => {

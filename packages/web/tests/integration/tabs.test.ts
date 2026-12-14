@@ -13,8 +13,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineSnapshot, LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
+import { createHandleSession } from '@e2e-dev/core/lib/engine/session';
 import type { Browser } from '../../src/browser.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
+import type { WebEngine } from '../../src/engine.ts';
 import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
@@ -57,6 +59,7 @@ describe('tabs', () => {
   let server: Server;
   let url: string;
   let projectRoot: string;
+  let engine: WebEngine;
   let worker: WebWorker;
   /** Requests for `/hang`, answered only when a test lets them go. */
   const hanging = new Set<ServerResponse>();
@@ -91,7 +94,7 @@ describe('tabs', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-tabs-'));
-    ({ worker } = await startWorker({}, { projectRoot, app: appAt(`${url}/`) }));
+    ({ engine, worker } = await startWorker({}, { projectRoot, app: appAt(`${url}/`) }));
   });
 
   afterAll(async () => {
@@ -318,6 +321,26 @@ describe('tabs', () => {
       expect((await observe(handle)).location).toBe(`${url}/opener`);
       expect(await tabsOf(handle)).toEqual({ count: 1, focused: 0 });
     });
+  });
+
+  it('two closeTab calls at once leave one tab open: the second sees the first', async () => {
+    const { session, open } = createHandleSession({ engine, targetName: 'web', artifactsDir: projectRoot });
+    await open(worker, { signal: new AbortController().signal });
+    try {
+      await session.app.open(`${url}/opener`, shown());
+      const button: LocatorExpression = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Open window', exact: true } } };
+      const [node] = await session.locateNodes(button, shown());
+      await session.perform(node!.ref, { kind: 'tap' }, shown());
+      await expect.poll(async () => (await session.observe(shown())).tabs?.count, { timeout: 10_000 }).toBe(2);
+      const closes = await Promise.allSettled([session.app.closeTab(1, shown()), session.app.closeTab(0, shown())]);
+      expect(closes.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+      expect((closes[1] as PromiseRejectedResult).reason).toMatchObject({ code: 'ACTION_FAILED', message: 'the last open tab cannot be closed' });
+      const after = await session.observe(shown());
+      expect(after.location).toBe(`${url}/opener`);
+      expect(after.tabs).toBeUndefined();
+    } finally {
+      await session.close(shown());
+    }
   });
 
   it('a tab closed out of order hands the screen to its nearest open opener', async () => {

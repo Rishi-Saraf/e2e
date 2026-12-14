@@ -67,7 +67,7 @@ As sessões são excluídas no encerramento. Se o runner sair antes da limpeza, 
 Chromium, navegação, localizadores, rotas de rede, cookies, capturas de tela e o vídeo de screencast da engine web usam CDP.
 Os cabeçalhos de autorização do CDP autenticam a conexão com o navegador e não viram cabeçalhos das requisições da página.
 
-A navegação pelo histórico pode estourar o tempo limite no Browser Run enquanto espera o evento `load` da página depois de `browser.back()` ou `browser.forward()`.
+A navegação pelo histórico pode estourar o tempo limite no Browser Run enquanto espera o evento `load` da página depois de `context.back()` ou `context.forward()`.
 
 Downloads de arquivos remotos não são suportados. O Browser Run não expõe nenhuma API de sistema de arquivos do navegador que o provedor possa ler.
 As gravações de sessão nativas da Cloudflare não são anexadas aos relatórios.

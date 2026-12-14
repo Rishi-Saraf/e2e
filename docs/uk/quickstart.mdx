@@ -66,10 +66,12 @@ export const setupPrompt = `Налаштуй end-to-end тести e2e у цьо
   ```
   </CodeGroup>
 
-  Оберіть **Web (Playwright)** або **Mobile (iOS/Android)**, а потім підписку,
-  провайдера моделей або **Skip for now** для тестів без AI. Майстер
-  налаштування створює конфіг і приклад тесту, додає залежності та пропонує
-  налаштувати вашого кодинг-агента. Наявні файли залишаються без змін.
+  Оберіть **Web** або **Mobile**, а потім підписку, провайдера моделей або
+  **Skip for now** для тестів без AI. Майстер налаштування створює конфіг,
+  типізований файл `tests/e2e-fixtures.ts`
+  ([`createTest`](/reference/test#createtest), доступно з `e2e` 0.27.0) і
+  приклад тесту, додає залежності та пропонує налаштувати вашого кодинг-агента.
+  Наявні конфіги й тести залишаються без змін.
 
   <Tabs>
     <Tab title="Веб">
@@ -82,23 +84,31 @@ export const setupPrompt = `Налаштуй end-to-end тести e2e у цьо
     обраного вами провайдера.
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
+import { defineConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { gateway } from 'ai';
 
-export default {
+export default defineConfig({
   agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
   targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
-} satisfies E2EConfig;
+});
+```
+
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 ```
 
 ```ts title="tests/example.e2e.ts"
-import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
-test('app opens', async ({ app, browser }) => {
+test('app opens', async ({ app, screen }) => {
   await app.open('/');
-  await expect(browser.locator('body')).toBeVisible();
+  await expect(screen.locator('body')).toBeVisible();
 });
 ```
     </Accordion>
@@ -113,20 +123,28 @@ test('app opens', async ({ app, browser }) => {
     задає `platform: 'android'` і `app: { bundleId: 'com.android.settings' }`.
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
+import { defineConfig } from 'e2e';
 import { mobile } from '@e2e-dev/mobile';
 import { gateway } from 'ai';
 
-export default {
+export default defineConfig({
   agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
   targets: [{ name: 'ios', engine: mobile({ platform: 'ios' }), app: { bundleId: 'Settings' } }],
   workers: 1,
-} satisfies E2EConfig;
+});
+```
+
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 ```
 
 ```ts title="tests/example.e2e.ts"
-import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('Settings opens', async ({ app, screen }) => {
   await app.open();
@@ -192,9 +210,10 @@ test('Settings opens', async ({ app, screen }) => {
   <ModelProvider show="env" />
 
   Майстер налаштування створює конфіг для Vercel AI Gateway, OpenRouter та
-  ендпоїнтів, сумісних з OpenAI. Для іншого провайдера замініть імпорт моделі й
-  значення `model` у файлі `e2e.config.ts`, а `agent` використайте як
-  `agents.default`:
+  OpenAI-сумісних ендпоїнтів, а з версії `e2e` 0.27.0 також для
+  [Claude Code і Codex](/subscriptions#use-your-coding-agent). Для іншого
+  провайдера замініть імпорт моделі й значення `model` у файлі
+  `e2e.config.ts`, а `agent` використайте як `agents.default`:
 
   <ModelProvider show="model" />
 
@@ -210,8 +229,8 @@ test('Settings opens', async ({ app, screen }) => {
 <Tabs>
   <Tab title="Веб">
 ```ts title="tests/agent.e2e.ts"
-import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
   await app.open('/');
@@ -227,20 +246,20 @@ test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
   </Tab>
   <Tab title="Мобільні (iOS)">
 ```ts title="tests/agent.e2e.ts"
-import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
-test('the agent opens General', async ({ agent, app, device }) => {
+test('the agent opens General', async ({ agent, app, context }) => {
   await app.open();
   await agent.act('open {section} settings', { params: { section: 'General' } });
 
   await agent.assert('the General settings screen is showing');
-  await expect(device.locator('role=navigation-bar id=General')).toBeVisible();
+  await expect(context.locator('role=navigation-bar id=General')).toBeVisible();
 });
 ```
 
   `app.open()` запускає застосунок заново, щоб кожен тест починався з чистого
-  стану, а не з екрана, де зупинився попередній. `device.locator` приймає
+  стану, а не з екрана, де зупинився попередній. `context.locator` приймає
   [селектори agent-device](/mobile#control-the-device).
   </Tab>
 </Tabs>

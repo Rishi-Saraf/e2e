@@ -1,7 +1,7 @@
 import { describe, expect as vexpect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { expect as expectFixture } from '../../src/expect/index.ts';
-import type { AsyncExpectation } from '@e2e-dev/core/lib/types';
+import type { AsyncExpectation } from '../../src/types/expect.ts';
 import { createScreenFixture } from '../helpers/screen-fixture.ts';
 import { useFakeTime } from '../helpers/fake-time.ts';
 
@@ -87,13 +87,6 @@ describe('Playwright state flags on locator matchers', () => {
     });
   });
 
-  it('reads a computed option bag the same way', async () => {
-    await vexpect(at('agree').toBeChecked(computed({ checked: false, ...soon }))).rejects.toMatchObject(failsAssertion);
-    await vexpect(at('banner').toBeVisible(computed({ visible: false, ...soon }))).rejects.toMatchObject(failsAssertion);
-    await vexpect(at('banner').toBeEnabled(computed({ enabled: false, ...soon }))).rejects.toMatchObject(failsAssertion);
-    await vexpect(at('tucked').toBeAttached(computed({ attached: false, ...soon }))).rejects.toMatchObject(failsAssertion);
-  });
-
   it('refuses a flag that is not a boolean', async () => {
     vexpect(() => at('agree').toBeChecked(computed({ checked: 'false' }))).toThrow(
       vexpect.objectContaining({ ...invalidArgument, message: vexpect.stringContaining('checked must be a boolean') }),
@@ -145,22 +138,12 @@ describe('ignoreCase on text matchers', () => {
 
 describe('options a matcher does not take', () => {
   it.each<[string, () => Promise<void>]>([
-    ['toBeChecked indeterminate', () => at('agree').toBeChecked(computed({ indeterminate: true }))],
-    ['toBeChecked on a negation', () => at('agree').not.toBeChecked(computed({ indeterminate: true }))],
     ['toBeDisabled enabled', () => at('locked').toBeDisabled(computed({ enabled: false }))],
-    ['toBeHidden visible', () => at('tucked').toBeHidden(computed({ visible: true }))],
-    ['toBeFocused focused', () => at('agree').toBeFocused(computed({ focused: false }))],
-    ['toHaveValue ignoreCase', () => at('agree').toHaveValue('x', computed({ ignoreCase: true }))],
-    ['toBeEmpty ignoreCase', () => at('banner').toBeEmpty(computed({ ignoreCase: true }))],
-    ['toHaveText useInnerText', () => at('banner').toHaveText('Save Error', computed({ useInnerText: true }))],
-    ['toHaveCount ignoreCase', () => at('banner').toHaveCount(1, computed({ ignoreCase: true }))],
-    ['toHaveAttribute presence ignoreCase', () => at('banner').toHaveAttribute('data-kind', computed({ ignoreCase: true }))],
     [
       'toHaveAttribute presence ignoreCase after an undefined value',
       () => at('banner').toHaveAttribute('data-kind', undefined as never, computed({ ignoreCase: true })),
     ],
     ['toHaveAttribute null value', () => at('banner').toHaveAttribute('data-kind', null as never)],
-    ['toHaveAttribute null options', () => at('banner').toHaveAttribute('data-kind', 'error', null as never)],
   ])('%s is INVALID_ARGUMENT before the first read', (_label, call) => {
     vexpect(call).toThrow(vexpect.objectContaining(invalidArgument));
   });

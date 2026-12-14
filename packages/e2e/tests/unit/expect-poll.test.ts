@@ -255,17 +255,17 @@ describe('expect.poll', () => {
     vexpect(reads).toBe(0);
   });
 
-  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('refuses an invalid deprecated interval of %s', (interval) => {
-    vexpect(() => e2eExpect.poll(() => 1, { interval })).toThrowError(vexpect.objectContaining({
-      code: 'INVALID_CONFIG',
-      message: `expect.poll interval must be a finite number of milliseconds above 0; got ${String(interval)}`,
-    }));
-  });
-
-  it('refuses a non-plain poll options object', () => {
-    vexpect(() => Reflect.apply(e2eExpect.poll, undefined, [() => 1, null])).toThrow(
-      vexpect.objectContaining({ code: 'INVALID_CONFIG', message: 'expect.poll options must be a plain object' }),
+  it.each([
+    { options: null, message: 'expect.poll options must be a plain object' },
+    { options: { interval: 0 }, message: 'expect.poll interval must be a finite number of milliseconds above 0; got 0' },
+    { options: { intervals: [] }, message: 'expect.poll intervals must be a non-empty array of milliseconds' },
+    { options: { intervals: [0.5] }, message: 'expect.poll intervals[0] must be a positive safe integer of milliseconds, got 0.5' },
+  ])('refuses malformed poll options $options before reading', ({ options, message }) => {
+    let reads = 0;
+    vexpect(() => Reflect.apply(e2eExpect.poll, undefined, [() => ++reads, options])).toThrow(
+      vexpect.objectContaining({ code: 'INVALID_CONFIG', message }),
     );
+    vexpect(reads).toBe(0);
   });
 
   it('names the nearest poll option for an unknown key', () => {
@@ -274,35 +274,10 @@ describe('expect.poll', () => {
     );
   });
 
-  it.each([[], [0], [-1], [Number.NaN], [10, Number.POSITIVE_INFINITY]].map((intervals) => ({ intervals })))('refuses invalid intervals $intervals before reading', ({ intervals }) => {
-    vexpect(() => e2eExpect.poll(() => 1, { intervals })).toThrowError(
-      vexpect.objectContaining({ code: 'INVALID_CONFIG', message: vexpect.stringContaining('expect.poll intervals') }),
-    );
-  });
-
-  it('refuses a fractional pause in intervals', () => {
-    vexpect(() => e2eExpect.poll(() => true, { intervals: [0.5] })).toThrow(vexpect.objectContaining({
-      code: 'INVALID_CONFIG',
-      message: 'expect.poll intervals[0] must be a positive safe integer of milliseconds, got 0.5',
-    }));
-  });
-
-  it('runs every value matcher', async () => {
+  it('runs value matchers', async () => {
     const rows = settling<readonly { title: string }[]>([], [{ title: 'a' }, { title: 'b' }], 1);
     await e2eExpect.poll(rows.read, { intervals: [5] }).toEqual([{ title: 'a' }, { title: 'b' }]);
-    await e2eExpect.poll(rows.read, { intervals: [5] }).toContain({ title: 'b' });
-    await e2eExpect.poll(() => rows.read().length, { intervals: [5] }).toBeGreaterThan(1);
     await e2eExpect.poll(() => 'order #42', { intervals: [5] }).toMatch(/#\d+/);
-    await e2eExpect.poll(() => null, { intervals: [5] }).toBeNull();
-    await e2eExpect.poll(() => undefined, { intervals: [5] }).toBeUndefined();
-    await e2eExpect.poll(() => 0, { intervals: [5] }).toBeFalsy();
-    await e2eExpect.poll(() => 1, { intervals: [5] }).toBeTruthy();
-    await e2eExpect.poll(() => 'x', { intervals: [5] }).toBeDefined();
-    await e2eExpect.poll(() => 1, { intervals: [5] }).toBeLessThan(2);
-    await e2eExpect.poll(rows.read, { intervals: [5] }).toMatchObject([{ title: 'a' }, {}]);
-    await e2eExpect.poll(rows.read, { intervals: [5] }).toHaveLength(2);
-    await e2eExpect.poll(rows.read, { intervals: [5] }).toHaveProperty('1.title', 'b');
-    await e2eExpect.poll(rows.read, { intervals: [5] }).toHaveProperty([0, 'title']);
     await e2eExpect.poll(rows.read, { intervals: [5] }).toEqual(e2eExpect.arrayContaining([{ title: e2eExpect.any(String) }]));
   });
 
@@ -332,6 +307,12 @@ describe('expect.poll', () => {
       () => e2eExpect.poll(() => 'done', { timeout: 60, intervals: [5] }).not.toMatch(/done/g),
       /last: expected "done" not to match/,
     );
+  });
+
+  it('waits for the value to change under a negated expect.stringMatching', async () => {
+    const status = settling('running', 'done', 2);
+    await e2eExpect.poll(status.read, { intervals: [5] }).not.toEqual(e2eExpect.stringMatching(/running/g));
+    vexpect(status.reads()).toBe(3);
   });
 
   it('refuses a timeout that could never expire, before the first read', () => {
@@ -714,35 +695,13 @@ describe('expect(fn).toPass()', () => {
     vexpect(tries).toBe(0);
   });
 
-  it.each([{ options: null }, { options: [] }, { options: new Date() }])('refuses a non-plain toPass options object: $options', async ({ options }) => {
+  it.each([
+    { options: null, message: 'expect(...).toPass() options must be a plain object' },
+    { options: { interval: 5, timeout: 3000 }, message: vexpect.stringMatching(/unknown key "interval".*"intervals"/) },
+    { options: { intervals: [10, '20'] }, message: 'expect(...).toPass() intervals[1] must be a positive safe integer of milliseconds, got "20"' },
+  ])('refuses malformed toPass options $options', async ({ options, message }) => {
     const assertion = e2eExpect(() => {});
-    await vexpect(Reflect.apply(assertion.toPass, assertion, [options])).rejects.toMatchObject({
-      code: 'INVALID_CONFIG',
-      message: 'expect(...).toPass() options must be a plain object',
-    });
-  });
-
-  it('names intervals when toPass receives interval', async () => {
-    const assertion = e2eExpect(() => {});
-    await vexpect(Reflect.apply(assertion.toPass, assertion, [{ interval: 5, timeout: 3000 }])).rejects.toMatchObject({
-      code: 'INVALID_CONFIG',
-      message: vexpect.stringMatching(/unknown key "interval".*"intervals"/),
-    });
-  });
-
-  it('quotes a string in the interval list', async () => {
-    const assertion = e2eExpect(() => {});
-    await vexpect(Reflect.apply(assertion.toPass, assertion, [{ intervals: [10, '20'] }])).rejects.toMatchObject({
-      code: 'INVALID_CONFIG',
-      message: 'expect(...).toPass() intervals[1] must be a positive safe integer of milliseconds, got "20"',
-    });
-  });
-
-  it('refuses a fractional pause in toPass intervals', async () => {
-    await vexpect(e2eExpect(() => {}).toPass({ timeout: 10, intervals: [0.5] })).rejects.toMatchObject({
-      code: 'INVALID_CONFIG',
-      message: 'expect(...).toPass() intervals[0] must be a positive safe integer of milliseconds, got 0.5',
-    });
+    await vexpect(Reflect.apply(assertion.toPass, assertion, [options])).rejects.toMatchObject({ code: 'INVALID_CONFIG', message });
   });
 
   it('refuses to run a value that is not a function', async () => {

@@ -216,6 +216,26 @@ describe('video', () => {
     expect(existsSync(path.dirname(requested(h)))).toBe(false);
   });
 
+  const bootEnded = { recording: 'stopped', reason: 'boot-ended', recorder: 'confirmed', artifactStatus: 'unavailable', artifacts: [], warning: 'rebooted' };
+  it.each([
+    ['an exported stop', true, { recording: 'stopped', outPath: '/missing.mp4', artifacts: [], durationMs: 1, showTouches: true, recordOnlySession: true }, 'NODE_STALE'],
+    ['a stop after a reboot', true, bootEnded, 'NODE_STALE'],
+    ['a stop after a reboot in the test\'s own session', false, bootEnded, undefined],
+  ])('after %s, refs are stale only when the start made a record-only session (%s)', async (_stop, recordOnlySession, stopped, code) => {
+    const h = harness();
+    h.fake.respond('recording.record', (args) => {
+      const { action } = args as { action: 'start' | 'stop' };
+      return action === 'start' ? { recording: 'started', outPath: '/missing.mp4', showTouches: true, recordOnlySession } : stopped;
+    });
+    await openHandle(h);
+    const about = await observed(h, 'About');
+    await h.handle.artifacts!.startVideo!(operation());
+    expect(await h.handle.artifacts!.stopVideo!(operation())).toEqual([]);
+    const tap = h.handle.perform!(about.ref, { kind: 'tap' }, operation());
+    if (code === undefined) await expect(tap).resolves.toBeUndefined();
+    else await expect(tap).rejects.toMatchObject({ code });
+  });
+
   it('records again on the same handle into a file of its own', async () => {
     const h = harness();
     recorder(h);

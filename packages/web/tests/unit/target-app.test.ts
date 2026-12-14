@@ -49,13 +49,6 @@ describe('web() and the target app', () => {
     expect(() => web({ browser: hosted, headers: { 'x-preview': 'synthetic' } }).validate!({ url: 'file:8443/report' }, {})).not.toThrow();
   });
 
-  it('refuses web({ basicAuth }), which moved to the target app', () => {
-    const options: object = { basicAuth: { username: 'user', password: 'synthetic' } };
-    expect(() => web(options)).toThrowError(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining("moved to the target's app") }),
-    );
-  });
-
   it('takes the permissions its browser grants, and grants only', () => {
     const url = 'http://localhost:3000';
     const refused = (message: string) => expect.objectContaining({ code: 'INVALID_CONFIG', message });

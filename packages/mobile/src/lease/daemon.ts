@@ -1,7 +1,7 @@
 import { execFile, fork } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { createAgentDeviceClient, type CloudProviderSessionResult, type LeaseScopedOptions } from 'agent-device';
+import { createAgentDeviceClient, type LeaseScopedOptions } from 'agent-device';
 import type { DriverGrant, DriverRequest } from './driver.ts';
 import { field, installedPackage } from './package.ts';
 import { leaseSession } from './session.ts';
@@ -75,7 +75,10 @@ export async function releaseLease(stateDir: string, scope: LeaseScopedOptions, 
   return released;
 }
 
-function releaseWarnings(provider: CloudProviderSessionResult | undefined): string[] {
+/** The provider teardown result `leases.release` reports. */
+type ReleasedProvider = Awaited<ReturnType<ReturnType<typeof createAgentDeviceClient>['leases']['release']>>['provider'];
+
+function releaseWarnings(provider: ReleasedProvider): string[] {
   const raw = field(provider, 'warnings');
   if (!Array.isArray(raw)) return [];
   const messages: string[] = [];

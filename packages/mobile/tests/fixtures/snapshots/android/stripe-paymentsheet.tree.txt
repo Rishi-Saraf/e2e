@@ -10,7 +10,7 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Stripe PaymentSheet"
                     text "Stripe test payment"
                     text "Complete the payment in Stripe’s native PaymentSheet."
@@ -18,5 +18,5 @@ screen
                     text "Card: 4242 4242 4242 4242"
                     text "Expiry: 12/34 · CVC: 123"
                     text "Postal code: SW1A 1AA"
-                    text "Loading Stripe test mode…"
+                    text "Preparing Stripe's test checkout…"
                     progressbar

@@ -3,4 +3,12 @@
 '@e2e-dev/desktop': patch
 ---
 
-On macOS, `@e2e-dev/electron` reaches the app's native menu bar through the desktop engine's native driver, which it now installs with it from `@e2e-dev/desktop-darwin-arm64` or `@e2e-dev/desktop-darwin-x64`. `context.menu.items()` reads every menu item with its label, state, and accelerator, and `context.menu.click(['File', 'Save'])` runs an item with the menus closed and the app in the background. `context.keyboard.press(key, { native: true })` sends the key through macOS to the active window, so menu accelerators and `before-input-event` receive it. Both need Accessibility permission for the app that starts e2e. The desktop driver gains the calls that read and press an app's menu bar.
+Add macOS native menu bar access (`context.menu`) and native key events (`context.keyboard.press(key, { native: true })`) to `@e2e-dev/electron`.
+
+```ts
+const items = await context.menu.items();
+await context.menu.click(['File', 'Save']);
+await context.keyboard.press('Meta+s', { native: true });
+```
+
+Requires macOS Accessibility permission.

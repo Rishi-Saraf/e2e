@@ -1,7 +1,8 @@
 /** Public expect() dispatcher (spec api/e2e.d.ts). */
 
 import { Any, Anything, ArrayContaining, ObjectContaining, StringContaining, StringMatching } from '@vitest/expect';
-import type { AsymmetricMatcher, AsyncExpectation, Class, Expect, Expectable, Locator, PassExpectation, Screen, ScreenExpectation, SoftValueExpectation, ValueExpectation } from '@e2e-dev/core/lib/types';
+import type { Expectable, Locator, Screen } from '@e2e-dev/core/lib/types';
+import type { AsymmetricMatcher, AsyncExpectation, Class, Expect, PassExpectation, ScreenExpectation, SoftValueExpectation, ValueExpectation } from '../types/expect.ts';
 import { expectationBrand } from '@e2e-dev/core/lib/internal/brands';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 import { locatorInternals, screenInternals } from '@e2e-dev/core/lib/locator/screen';
@@ -44,6 +45,14 @@ function soft(actual: unknown, message?: string): AsyncExpectation | ScreenExpec
   return soften(dispatch(actual, message));
 }
 
+class ReusableStringMatching extends StringMatching {
+  /** A global or sticky pattern otherwise resumes where the previous field or poll read matched. */
+  override asymmetricMatch(other: string): boolean {
+    this.sample.lastIndex = 0;
+    return super.asymmetricMatch(other);
+  }
+}
+
 /**
  * Creates deterministic or async e2e expectations. `expect.poll(read)` is the
  * asynchronous form of the value matchers, for state the app writes after a
@@ -59,6 +68,6 @@ export const expect: Expect = Object.assign(dispatch, {
   objectContaining: (sample: object): AsymmetricMatcher => new ObjectContaining(sample as Record<string, unknown>),
   arrayContaining: (sample: readonly unknown[]): AsymmetricMatcher => new ArrayContaining([...sample]),
   stringContaining: (sample: string): AsymmetricMatcher => new StringContaining(sample),
-  stringMatching: (sample: string | RegExp): AsymmetricMatcher => new StringMatching(sample),
+  stringMatching: (sample: string | RegExp): AsymmetricMatcher => new ReusableStringMatching(sample),
   closeTo: (expected: number, digits?: number): AsymmetricMatcher => new CloseTo(expected, digits),
 });

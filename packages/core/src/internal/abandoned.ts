@@ -15,9 +15,9 @@ const abandonedSlot = realmSlot<WeakSet<object>>(abandonedRejectionsBrand);
 
 /**
  * What abandoned work rejected with. The promise the test holds rejects with
- * the same value, and nobody awaits it. Held on `globalThis`: the step may
- * be one of a `launch()` session from another copy of this package than the
- * runner's, which is the copy that meets the rejection.
+ * the same value, and nobody awaits it. Held on `globalThis`: the work may
+ * come from another copy of this package than the runner's, which is the
+ * copy that meets the rejection.
  */
 function abandonedRejections(): WeakSet<object> {
   let known = abandonedSlot.get(globalThis);

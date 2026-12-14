@@ -117,30 +117,32 @@ await device.openApp('com.example.app', { relaunch: true, permissions: { camera:
 
 ### Rode o app em outro idioma
 
-No iOS, os argumentos de inicialização definem o idioma e a região do app para
-aquela inicialização. O dispositivo mantém o próprio idioma. Adicione um alvo
-por idioma:
+`device.setLocale` define o idioma e a região do dispositivo em um simulador
+iOS ou em um dispositivo Android, e o e2e restaura os anteriores quando o
+teste termina. Chame esse método antes de `app.open()`, já que um app iOS lê a
+localidade quando é iniciado. Disponível a partir do `@e2e-dev/mobile` 0.14.0.
 
 ```ts
-{
-  name: 'ios-fr',
-  engine: mobile({ platform: 'ios' }),
-  app: {
-    bundleId: 'com.example.app',
-    launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' },
-  },
-}
+test('opens Settings in French', async ({ app, device, screen }) => {
+  await device.setLocale('fr-FR');
+  await app.open();
+  await expect(screen.getByText('Réglages')).toBeVisible();
+});
 ```
 
-- Como lista, a mesma inicialização é
-  `['-AppleLanguages', '(fr)', '-AppleLocale', 'fr_FR']`.
-- O app precisa incluir o idioma. Se não incluir, o iOS mostra o idioma de
-  desenvolvimento do app.
-- O Android não tem argumento de inicialização para o idioma.
-  `AppleLanguages` ou `AppleLocale` em um objeto, em um alvo Android, faz a
-  configuração falhar ao carregar. Em um dispositivo hospedado, defina
-  `language` e `locale` em `browserstack()` ou `testmu()`. Em um dispositivo
-  local, defina o idioma do dispositivo antes da execução.
+- O dispositivo inteiro muda, então todo app nele mostra o novo idioma. Veja
+  [`setLocale`](/reference/mobile#setlocale) para as tags aceitas e a
+  restauração.
+- O app precisa incluir o idioma. Se não incluir, ele mostra o idioma de
+  desenvolvimento.
+- No iOS, os argumentos de inicialização definem o idioma para uma
+  inicialização de um app e não mexem no dispositivo:
+  `app.launchArguments: { AppleLanguages: ['fr'],
+  AppleLocale: 'fr_FR' }`. O Android não tem um argumento assim, e
+  `AppleLanguages` ou `AppleLocale` em um alvo Android faz a configuração
+  falhar ao carregar.
+- Em um dispositivo hospedado, defina `language` e `locale` em
+  `browserstack()` ou `testmu()`.
 
 ### Builds de desenvolvimento do Expo
 
@@ -628,10 +630,10 @@ um aparelho, eles falham com a mensagem do agent-device.
 
 - Em um iPhone, toda configuração de dispositivo é exclusiva do simulador:
   `app.permissions`, `device.setPermission`, `app.clearState()`,
-  `device.setLocation`, `device.clearLocation`, `device.setAppearance`, os
-  métodos de biometria e `device.clearKeychain`. O mesmo vale para
-  `device.clipboard`, `device.setClipboard`, `device.fold`, `device.lock` e
-  `device.unlock`.
+  `device.setLocation`, `device.clearLocation`, `device.setAppearance`,
+  `device.setLocale`, os métodos de biometria e `device.clearKeychain`. O
+  mesmo vale para `device.clipboard`, `device.setClipboard`, `device.fold`,
+  `device.lock` e `device.unlock`.
 - Para começar do zero em um iPhone, reinstale com
   `device.installApp(path, { reinstall: true })`. Defina `app.bundleId` ou a
   opção `app` para que o agent-device saiba qual app remover.

@@ -141,11 +141,9 @@ const NATIVE_FUNCTIONS = [
   'screenshot',
 ] as const satisfies readonly Exclude<keyof DesktopDriver, 'version'>[];
 type Missing = Exclude<Exclude<keyof DesktopDriver, 'version'>, (typeof NATIVE_FUNCTIONS)[number]>;
-const everyFunction: [Missing] extends [never] ? true : Missing = true;
+void (true satisfies [Missing] extends [never] ? true : Missing);
 
 describe('loadNativeDriver', () => {
-  it('lists every function of the driver interface', () => expect(everyFunction).toBe(true));
-
   // Skipped wherever no addon was built, but never in CI's `native` job, which sets REQUIRE_DESKTOP_NATIVE once it built one.
   // It runs only on a checkout build, which the loader must take before a platform package a canary left behind.
   it.skipIf(process.env.REQUIRE_DESKTOP_NATIVE !== '1' && !existsSync(new URL(`../../desktop.${process.platform}-${process.arch}.node`, import.meta.url)))(

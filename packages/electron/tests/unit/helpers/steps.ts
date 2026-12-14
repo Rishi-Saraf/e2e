@@ -6,7 +6,7 @@
  * tests cannot import: keep the two in step.
  */
 
-import { stepTimeout, TestError, withTimeout, type EngineCall, type EngineStepFactory, type EngineStepOptions } from '@e2e-dev/core/engine';
+import { TestError, withTimeout, type EngineCall, type EngineStepFactory, type EngineStepOptions } from '@e2e-dev/core/engine';
 
 export function testSteps(actionMs: number, options: { readonly assertionMs?: number; readonly testMs?: number; readonly screenId?: string } = {}): EngineStepFactory {
   const signal = new AbortController().signal;
@@ -18,10 +18,16 @@ export function testSteps(actionMs: number, options: { readonly assertionMs?: nu
         : declared === undefined || declared === 'action' ? actionMs
         : declared === 'assertion' ? (options.assertionMs ?? actionMs)
         : declared === 'test' ? (options.testMs ?? 30_000)
-        : (stepTimeout(declared, step.name) ?? actionMs);
+        : stepTimeout(declared, step.name);
       const call: EngineCall = { signal, timeoutMs: budget === false ? (options.testMs ?? 30_000) : budget, origin: 'test', ...(options.screenId === undefined ? {} : { screenId: options.screenId }) };
       const pending = run(call, ...args);
       if (budget === false) return pending;
       return withTimeout(pending, budget, () => new TestError('ACTION_FAILED', `${step.name} exceeded its timeout of ${budget}ms`));
     };
+}
+
+/** A step's own numeric `timeout`, as core reads it: 0 is no limit, and a negative or non-finite one is refused. */
+function stepTimeout(timeout: number, api: string): number {
+  if (!Number.isFinite(timeout) || timeout < 0) throw new TestError('INVALID_ARGUMENT', `${api} timeout must be a finite number of milliseconds, 0 or more; got ${String(timeout)}`);
+  return timeout === 0 ? Number.POSITIVE_INFINITY : timeout;
 }

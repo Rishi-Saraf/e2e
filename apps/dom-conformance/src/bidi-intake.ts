@@ -1,11 +1,12 @@
 /** The bidi engine's intake: `script.callFunction` carries its reader into Chromium or Firefox. */
 
 import { InfrastructureError } from '@e2e-dev/core/engine';
+import { decodeJsonTransfer, prefersBase64Transfer } from '@e2e-dev/dom';
 import { ensureBrowser, type BrowserName } from '../../../packages/bidi/src/install/index.ts';
 import { launchBrowser } from '../../../packages/bidi/src/launch/launch.ts';
 import { installPreloadScripts } from '../../../packages/bidi/src/page-lib.ts';
 import type { BidiConnection } from '../../../packages/bidi/src/protocol/connection.ts';
-import { observeTab } from '../../../packages/bidi/src/read.ts';
+import { locateInTab, observeTab, type ReadContext } from '../../../packages/bidi/src/read.ts';
 import { Tab } from '../../../packages/bidi/src/tab.ts';
 import { READ_TIMEOUT_MS, TEST_ID_ATTRIBUTE, VIEWPORT, type Intake, type RawNode } from './intake.ts';
 
@@ -35,7 +36,7 @@ function readNodes(method: string, params: unknown, answer: unknown): RawNode[] 
   const result = (answer as { result?: { value?: readonly { value?: unknown }[] } }).result;
   const meta = result?.value?.[0]?.value;
   if (name !== 'read' || typeof meta !== 'string') return undefined;
-  return (JSON.parse(meta) as { nodes: RawNode[] }).nodes;
+  return decodeJsonTransfer<{ nodes: RawNode[] }>(meta).nodes;
 }
 
 /** `executable` names the build to launch; without it the engine's own pinned build is installed and launched. */
@@ -76,24 +77,33 @@ export function bidiIntake(browser: BrowserName, executable?: () => Promise<stri
         throw cause;
       });
       let nextId = 1;
+      const readContext: ReadContext = {
+        testIdAttribute: TEST_ID_ATTRIBUTE,
+        site,
+        base64Transfer: prefersBase64Transfer(browser),
+        reserveIds: (count) => {
+          const first = nextId;
+          nextId += count;
+          return first;
+        },
+      };
       return {
         async read(url) {
           await connection.send('browsingContext.navigate', { context, url, wait: 'complete' });
           documents = [];
-          const snapshot = await observeTab(
-            tab,
-            {
-              testIdAttribute: TEST_ID_ATTRIBUTE,
-              site,
-              reserveIds: (count) => {
-                const first = nextId;
-                nextId += count;
-                return first;
-              },
-            },
-            Date.now() + READ_TIMEOUT_MS,
-          );
+          const snapshot = await observeTab(tab, readContext, Date.now() + READ_TIMEOUT_MS);
           return { documents, tree: snapshot.root };
+        },
+        async locate(url, expressions) {
+          await connection.send('browsingContext.navigate', { context, url, wait: 'complete' });
+          const located = [];
+          // Matches `BidiSurface.locate` without its dialog check or timeout budget.
+          for (const expression of expressions) {
+            located.push((await locateInTab(tab, readContext, expression, Date.now() + READ_TIMEOUT_MS)).nodes);
+            documents = [];
+          }
+
+          return located;
         },
         close: () => launched.close(),
       };

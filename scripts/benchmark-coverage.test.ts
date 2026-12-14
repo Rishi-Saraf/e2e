@@ -3,18 +3,10 @@ import { describe, it } from 'node:test';
 import { mobileNames, mobileProblems, unreadableMobileNames, unreadableWebSlugs, webProblems, webSlugs } from './benchmark-coverage.ts';
 
 describe('webSlugs', () => {
-  it('reads every slug a catalog declares, in file order', () => {
+  it('reads every slug a catalog declares, in file order and either quote style', () => {
     const source = `
-      { component: LoginForm, slug: "login-form", name: "Login Form" },
+      { component: LoginForm, slug: 'login-form', name: "Login Form" },
       { component: FileRoundTrip, slug: "file-round-trip", name: "File Round Trip" },
-    `;
-    assert.deepEqual(webSlugs(source), ['login-form', 'file-round-trip']);
-  });
-
-  it('accepts both quote styles, so reformatting the catalog never empties the parse', () => {
-    const source = `
-      { component: LoginForm, slug: 'login-form' },
-      { component: FileRoundTrip, slug: "file-round-trip" },
     `;
     assert.deepEqual(webSlugs(source), ['login-form', 'file-round-trip']);
   });
@@ -57,10 +49,8 @@ describe('webProblems', () => {
   const slugs = ['login-form', 'canvas-only'];
   const testFiles = new Set(['login-form.e2e.ts', 'canvas-only.e2e.ts']);
 
-  it('is empty when every slug has its twin, whatever the agentic suite covers', () => {
+  it('is empty when every slug has its twin', () => {
     assert.deepEqual(webProblems({ slugs, testFiles }), []);
-    // The web agentic suite is intentionally partial, so a slug it never touches is not a gap.
-    assert.deepEqual(webProblems({ slugs: ['div-soup'], testFiles: new Set(['div-soup.e2e.ts']) }), []);
   });
 
   it('reports a slug with no deterministic twin, naming the file the README promises', () => {

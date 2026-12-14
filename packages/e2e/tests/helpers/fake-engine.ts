@@ -188,6 +188,8 @@ export interface FakeEngineBehavior {
   navigation?: boolean;
   /** The platform the engine declares it drives; default `fake`. */
   platform?: string;
+  /** The engine's version. Default: `1.0.0`. */
+  version?: string;
   /**
    * A device with a pinned app: no `navigate`, and `restart` relaunches the
    * app, opening the scene at the fake's location. Its `validate` pins the
@@ -201,6 +203,8 @@ export interface FakeEngineBehavior {
   restartLog?: string;
   /** Declares the storage capability. */
   storage?: boolean;
+  /** The `expiresAt` the storage capability's reads give. */
+  storageExpiresAt?: string;
   /** Declares the artifacts capability (screenshot only). */
   artifacts?: boolean;
   /**
@@ -409,10 +413,13 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
         await behavior.observe?.(call, index);
         const scene = sceneOf(handle, call);
         const captured = options.pixels === true ? behavior.pixels?.(options, index) : undefined;
+        const listed = screens?.list() ?? [];
+        const active = listed.findIndex((screen) => screen.id === screenOf(call)?.id);
         return {
           location: scene?.location ?? location,
           root: scene?.root() ?? shownOn(call, tree),
           viewport: FAKE_VIEWPORT,
+          ...(listed.length >= 2 && active >= 0 ? { screens: { count: listed.length, active } } : {}),
           ...(captured?.pixels === undefined ? {} : { pixels: captured.pixels }),
           ...(captured?.maskedRegionCount === undefined ? {} : { maskedRegionCount: captured.maskedRegionCount }),
         };
@@ -523,7 +530,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
               async get(call: EngineCall) {
                 record('storage.get', handle, call);
                 await behavior.onCapture?.();
-                const state: EngineStorageData = { data: new Blob([FAKE_STORAGE]) };
+                const state: EngineStorageData = { data: new Blob([FAKE_STORAGE]), ...(behavior.storageExpiresAt === undefined ? {} : { expiresAt: behavior.storageExpiresAt }) };
                 capturedStates.push(state);
                 return state;
               },
@@ -621,7 +628,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
 
   const engine = defineEngine<FakeWorkerData>({
     name: 'fake',
-    version: '1.0.0',
+    version: behavior.version ?? '1.0.0',
     platform: behavior.platform ?? 'fake',
     ...(behavior.device === true
       ? {

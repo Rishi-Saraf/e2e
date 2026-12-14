@@ -17,9 +17,8 @@
  * matter whose brain runs the step.
  */
 
-import type { ObservationPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
+import type { ScreenPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
 import type { VisionDegradation, StepTurn } from '../run/steps.ts';
-import type { ComputedStyleProperty, ComputedStyleValues } from '../engine/computed-style.ts';
 import type {
   AgentErrorCode,
   AgentTool,
@@ -110,18 +109,6 @@ export interface ExecutorObserveOptions {
   readonly pixels?: boolean;
 }
 
-/** What an executor asks `read()` to measure on a node. */
-export interface ExecutorReadOptions {
-  /** A non-empty list of allow-listed CSS property names, in kebab case. */
-  readonly style: readonly ComputedStyleProperty[];
-}
-
-/** What `read()` measured on a node. */
-export interface ExecutorReadResult {
-  /** Only the requested properties, as computed strings with secret values redacted. */
-  readonly style: ComputedStyleValues;
-}
-
 /**
  * One node of the redacted semantic tree. Names, text, values, and attribute
  * values are secret-redacted; a secure node carries no value at all.
@@ -146,7 +133,7 @@ export interface ExecutorNode {
 }
 
 /** Masked viewport pixels cleared for model input: the engine's capture plus its proven mask count. */
-export interface ExecutorPixels extends ObservationPixels {
+export interface ExecutorPixels extends ScreenPixels {
   readonly maskedRegionCount: number;
 }
 
@@ -536,8 +523,6 @@ export interface StepExecutorContext {
    * own view of the screen asks for exactly the material it uses.
    */
   observe(options?: ExecutorObserveOptions): Promise<ExecutorObservation>;
-  /** Reads allow-listed rendered properties of a node in the newest observation. */
-  read(target: ExecutorTarget, options: ExecutorReadOptions): Promise<ExecutorReadResult>;
   readonly actions: ExecutorActions;
   /**
    * Attaches the executor's model transcript to the step. Persisted as a
@@ -719,4 +704,9 @@ export function isStepExecutor(value: unknown): value is StepExecutor {
     candidate['name'] !== '' &&
     typeof candidate['runStep'] === 'function'
   );
+}
+
+/** Types a custom executor's step context and preserves the executor's own members. */
+export function defineExecutor<const Executor extends StepExecutor>(executor: Executor): Executor {
+  return executor;
 }

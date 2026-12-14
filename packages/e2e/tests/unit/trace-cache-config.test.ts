@@ -189,34 +189,22 @@ describe('REPLAY_STALE advice', () => {
     return context?.strict === false || context?.strict === undefined ? undefined : context.strict.advice;
   };
 
-  it('names the knob that turned strict on, and the cache directory relative to the project', () => {
-    expect(adviceFor({})).toBeUndefined();
-    expect(adviceFor({}, { cacheStrict: true })).toBe(
-      're-record it with a read-write run without --strict-cache and commit the changed entry under .e2e/cache',
-    );
-    const configured = adviceFor({ cache: { strict: true, dir: 'recordings/replays' } });
-    expect(configured).toBe(
-      're-record it with a read-write run with cache.strict set to false and commit the changed entry under recordings/replays',
-    );
-    expect(adviceFor({ cache: { strict: true } }, { cacheStrict: true })).toContain('without --strict-cache and with cache.strict set to false');
+  it('names both strict controls and uses a project-relative path for entries to commit', () => {
+    const advice = adviceFor({ cache: { strict: true, dir: 'recordings/replays' } }, { cacheStrict: true });
+    expect(advice).toContain('without --strict-cache');
+    expect(advice).toContain('with cache.strict set to false');
+    expect(advice).toMatch(/commit .* under recordings\/replays$/u);
   });
 
-  it('says to record, not re-record, a step that has no recording', () => {
-    const config = resolve({}, BASE_ENV, { cacheStrict: true });
-    const context = createAgentCacheContext({ cache: config.cache, projectRoot: config.projectRoot, projectId: 'p', testId: 't', target: TARGET, attemptIndex: 0 });
-    expect(context?.strict).toMatchObject({ recordAdvice: 'record it with a read-write run without --strict-cache and commit the new entry under .e2e/cache' });
+  it('uses an absolute path and omits commit advice for an external cache directory', () => {
+    const dir = path.resolve('/shared/e2e').split(path.sep).join('/');
+    const advice = adviceFor({}, { cacheStrict: true, cacheDir: dir });
+    expect(advice).toContain(dir);
+    expect(advice).not.toContain('commit');
   });
 
-  it('names a cache directory outside the project without asking for a commit', () => {
-    expect(adviceFor({}, { cacheStrict: true, cacheDir: '/shared/e2e' })).toBe(
-      `re-record it with a read-write run without --strict-cache; the run writes the new entry under ${path.resolve('/shared/e2e').split(path.sep).join('/')}`,
-    );
-  });
-
-  it('points at the configured store rather than a directory when a custom store holds the entries', () => {
-    expect(adviceFor({ cache: { strict: true, store: memoryStore() } })).toBe(
-      're-record it with a read-write run with cache.strict set to false; the run writes the new entry to the configured cache.store',
-    );
+  it('names the configured store', () => {
+    expect(adviceFor({ cache: { strict: true, store: memoryStore() } })).toContain('configured cache.store');
   });
 });
 

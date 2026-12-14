@@ -10,7 +10,7 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Choice Controls"
                     group
                       group
@@ -18,24 +18,24 @@ screen
                           group
                             text "Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first)."
                             text "Size"
-                            radio "Small" #size-small
+                            radio "Small" #size-small content-desc="Small"
                               text "Small"
-                            radio "Medium" #size-medium
+                            radio "Medium" #size-medium content-desc="Medium"
                               text "Medium"
-                            radio "Large" #size-large
+                            radio "Large" #size-large content-desc="Large"
                               text "Large"
                             text "Toppings"
-                            checkbox "Cheese" #topping-cheese
+                            checkbox "Cheese" #topping-cheese content-desc="Cheese"
                               text "Cheese"
-                            checkbox "Olives" #topping-olives
+                            checkbox "Olives" #topping-olives content-desc="Olives"
                               text "Olives"
-                            checkbox "Mushrooms" #topping-mushrooms
+                            checkbox "Mushrooms" #topping-mushrooms content-desc="Mushrooms"
                               text "Mushrooms"
-                            checkbox "Onions" #topping-onions
+                            checkbox "Onions" #topping-onions content-desc="Onions"
                               text "Onions"
                             text "Rush delivery"
                             switch #rush-delivery
                             text "Delivery notes"
                             textbox "Ring the doorbell twice" #delivery-notes placeholder="Ring the doorbell twice"
-                            group "Place order" [disabled] #place-order
+                            group "Place order" [disabled] #place-order content-desc="Place order"
                               text "Place order"

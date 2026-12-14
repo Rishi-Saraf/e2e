@@ -713,9 +713,18 @@ await context.reload();
 await context.back({ timeout: 10_000 });
 ```
 
+When the tab has no page in that direction, `back`, `forward`, `app.back()`,
+and the agent's `back` fail and stay on the current URL. Available from
+`@e2e-dev/web` 0.18.0. Earlier releases resolve without moving.
+
+In Chromium and WebKit, a new tab keeps `about:blank` in its history, so
+`back` from the first loaded page goes there instead of failing. Firefox
+doesn't, and neither does a tab opened to a URL with `target="_blank"` or
+`window.open(url)`.
+
 | Throws | When |
 | --- | --- |
-| `ACTION_FAILED` | The navigation failed. |
+| `ACTION_FAILED` | The navigation failed, or `back` or `forward` has no page to go to. |
 
 #### `url`, `title`
 
@@ -1113,7 +1122,10 @@ export interface CookieFilter {
 
 #### `setViewport`
 
-Sets the viewport size and records the new size on the report.
+Sets the viewport size in CSS pixels. A successful resize records the requested
+dimensions and the configured `deviceScaleFactor` (default `1`) in the step
+report. A resize with a zero dimension before the first navigation succeeds
+and the report omits its viewport.
 
 ```ts
 await context.setViewport({ width: 390, height: 844 });
@@ -1410,6 +1422,14 @@ expect(result).toEqual({ content: [{ type: 'text', text: '42' }] });
   The call fails with `ACTION_FAILED` once the new page has loaded, and the
   message says the tool may have run. A tool still running when the time runs
   out fails the same way.
+- A listing cut off because the page loaded another document on its own,
+  such as after a tool that answered and then reloaded the page, is read
+  again once the new document has loaded. That covers `tools()` and the
+  listing `callTool` runs before it calls a tool. A listing that ends before
+  the new document arrives gives the old document's tools, and one that
+  starts after it arrives gives the tools it has registered so far, loaded or
+  not. To wait for the ones you need, poll:
+  `await expect.poll(async () => (await context.webmcp.tools()).map((tool) => tool.name)).toContain('add_to_cart')`.
 - Both cover the main frame of the active tab, not the frames inside it.
 - Names, descriptions, schemas, and results come from the page, so treat
   them as untrusted input.
@@ -1438,7 +1458,7 @@ export interface WebMcpTool {
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | The page has no WebMCP: the browser runs without it, or the page is not a secure context. The message says which, and how to fix it. |
-| `ACTION_FAILED` | `callTool`: the page registers no tool of that name (the message lists the ones it does), the tool threw or resolved with something JSON cannot hold (a `BigInt` inside, a cycle), or the call ended before the tool answered, because the page navigated or the time ran out. |
+| `ACTION_FAILED` | `callTool`: the page registers no tool of that name (the message lists the ones it does), the tool threw or resolved with something JSON cannot hold (a `BigInt` inside, a cycle), or the call ended before the tool answered, because the page navigated or the time ran out. Both calls: the time ran out while the page was still loading a document it went to on its own. |
 | `INVALID_ARGUMENT` | `callTool`: `name` is not a non-empty string, or `input` is not a JSON object. |
 | `INVALID_CONFIG` | `web({ webmcp: true })` with `connect`, a browser provider, or WebKit. |
 
@@ -1713,7 +1733,10 @@ until the service ends them.
 
 <Accordion title="Worker scope: when leases start and end">
 - All worker slots lease their browsers in parallel at startup; if any slot
-  fails, the run aborts before tests begin and releases the rest.
+  fails, the run aborts before tests begin and releases the rest. That
+  release gets 30 seconds, and the error names each lease it could not
+  release. (Available from `@e2e-dev/web` 0.18.0; earlier releases left
+  release failures out of the error.)
 - Leases are released after the last worker exits (within `cleanupTimeout`),
   even on failures or Ctrl-C.
 - If a worker's browser drops mid-run, the worker leases a replacement on
@@ -1745,18 +1768,50 @@ calls `record` instead of starting the engine's screencast, once the page
 is open. The recording covers the whole browser window, tabs and address
 bar included.
 
-`record` returns a `ProviderRecording` from `e2e/engine`. When the attempt
-collects its video, its `stop` does one of two things:
+`record` returns a `ProviderRecording`. When the attempt collects its video,
+its `stop` does one of two things:
 
 - Writes a file into the directory it gets and returns `{ file }`. e2e keeps
   it as `video/<file>` beside the attempt's other artifacts.
 - Returns `{ url, mediaType }` for a recording the service keeps. The
   report links to it.
 
+```ts
+export interface ProviderRecordContext {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly attemptId: string;
+  /** The run's environment, the same the provider's `acquire` saw. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** Aborts when the attempt is cancelled or its launch budget is spent. */
+  readonly signal: AbortSignal;
+}
+
+export interface ProviderRecording {
+  /** When the recording started, as an ISO timestamp. */
+  readonly startedAt: string;
+  stop(context: ProviderRecordingStopContext): Promise<ProviderRecordingResult>;
+}
+
+export interface ProviderRecordingStopContext {
+  /** Absolute directory, already created, that a recording written as a file goes into. */
+  readonly dir: string;
+  /** Aborts when the cleanup budget is spent. */
+  readonly signal: AbortSignal;
+}
+
+export type ProviderRecordingResult =
+  | { readonly file: string }
+  | { readonly url: string; readonly mediaType: string };
+```
+
+Import these types from `@e2e-dev/web`. Available from `@e2e-dev/web` 0.18.0;
+earlier releases exported them from `e2e/engine`.
+
 <Accordion title="Example record method">
 
 ```ts title="browser-provider.ts"
-import type { ProviderRecording } from 'e2e/engine';
+import type { ProviderRecording } from '@e2e-dev/web';
 
 // In hostedBrowsers(), beside acquire and release.
 async record(lease, context): Promise<ProviderRecording> {
@@ -1887,7 +1942,9 @@ The package exports these types for typing config helpers and fixtures:
 `WebInitScript`, `BrowserName`, `BrowserProvider`,
 `BrowserProviderScope`, `BrowserRequest`, `BrowserLease`,
 `BrowserReleaseContext`, `BrowserProviderDownloads`,
-`BrowserDownloadContext`, `PlaywrightLiveSurface`, `Browser`, `FrameScreen`,
+`BrowserDownloadContext`, `ProviderRecordContext`, `ProviderRecording`,
+`ProviderRecordingResult`, `ProviderRecordingStopContext`,
+`PlaywrightLiveSurface`, `Browser`, `FrameScreen`,
 `BrowserExpectation`, `BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`, `RouteFulfillResponse`,
 `RouteContinueOverrides`, `RouteMatcher`, `WebRequest`, `WebResponse`,
 `PageResponse`, `Cookie`, `CookieFields`,

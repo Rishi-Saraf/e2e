@@ -1,133 +1,36 @@
 /**
- * One call's budget (as `@e2e-dev/electron` keeps it): its deadline, the check every input passes, and
- * whether any input went out, which decides how a failure is reported.
+ * One call's budget, as core's `CallBudget` keeps it, with this engine's
+ * failure translation and the input window a page library call reads.
  */
 
-import { Deadline, EngineError, isTimeoutReason, withTimeout, type EngineCall } from '@e2e-dev/core/engine';
+import { CallBudget, withTimeout, type EngineCall } from '@e2e-dev/core/engine';
 import { translate } from './errors.ts';
 import { withInputWindow, type InputWindow } from './input-window.ts';
 
-/** How long before the operation's end a wait inside it gives up, at most. */
-const WAIT_MARGIN_MS = 250;
-
-export class Budget {
-  readonly call: EngineCall;
-  readonly label: string;
-  /** The operation's end. */
-  readonly deadline: Deadline;
-  /**
-   * The deadline a wait inside the operation gives up at: a little before
-   * the operation's own, so the wait reports what it waited for rather than a
-   * bare timeout.
-   */
-  readonly waits: Deadline;
-  private sent = false;
-  /** Set when the timeout fired. The timer and the deadline read different clocks, so the timer can fire a millisecond before the deadline says it expired. */
-  private ended = false;
-
+export class Budget extends CallBudget {
   constructor(call: EngineCall, label: string) {
-    this.call = call;
-    this.label = label;
-    this.deadline = new Deadline(call.timeoutMs);
-    this.waits = waitDeadline(call.timeoutMs);
-  }
-
-  /** Whether the call still runs: not cancelled, and neither its timer nor its deadline says it ended. */
-  live(): boolean {
-    return !this.call.signal.aborted && !this.ended && !this.deadline.expired();
-  }
-
-  /** Throws once the call ended: its caller stopped waiting, and nothing more may reach the app. */
-  check(): void {
-    if (this.call.signal.aborted) throw this.aborted();
-    if (this.ended || this.deadline.expired()) throw this.timedOut();
+    super(call, label, translate);
   }
 
   /**
-   * Sends one input, through the check. From here on a timeout or a vanished
-   * node is `ACTION_MAY_HAVE_COMMITTED`, which the harness never retries.
+   * Sends one input as `CallBudget.send` does. A page call inside may wait
+   * for the page library's install first: the window lets it see the
+   * operation end meanwhile, and holds the input as not sent until the call
+   * goes out.
    */
-  send<T>(input: () => Promise<T>): Promise<T> {
-    this.check();
+  override send<T>(input: () => Promise<T>): Promise<T> {
     const earlier = this.sent;
-    this.sent = true;
     let starting = true;
-    // A page call inside may wait for the page library's install first: the window lets it see the operation end meanwhile, and
-    // holds the input as not sent until the call goes out.
     const window: InputWindow = {
       check: () => this.check(),
-      hold: () => {
-        if (!starting || earlier) return () => undefined;
-        this.sent = false;
-        return () => {
-          this.sent = true;
-        };
-      },
+      hold: () => (!starting || earlier ? () => undefined : this.withdraw()),
     };
     try {
-      return withInputWindow(window, input);
+      return super.send(() => withInputWindow(window, input));
     } finally {
       starting = false;
     }
   }
-
-  /** Runs `work` within the budget and the call's signal, its failures translated into engine errors. */
-  async run<T>(work: () => Promise<T>): Promise<T> {
-    try {
-      return await untilAborted(() => withTimeout(work(), Math.max(1, this.deadline.remaining()), () => this.end()), this.call.signal, () => this.aborted());
-    } catch (cause) {
-      throw translate(cause, this.label, this.sent);
-    }
-  }
-
-  /** What the call's abort means: its budget ran out (a timeout reason), or its caller cancelled it. */
-  private aborted(): EngineError {
-    if (isTimeoutReason(this.call.signal.reason)) {
-      this.ended = true;
-      return this.timedOut();
-    }
-    return new EngineError('CANCELLED', `${this.label} was cancelled`, { retryable: false });
-  }
-
-  private end(): EngineError {
-    this.ended = true;
-    return this.timedOut();
-  }
-
-  private timedOut(): EngineError {
-    return new EngineError('OPERATION_TIMEOUT', `${this.label} timed out after ${this.call.timeoutMs}ms`, { retryable: false });
-  }
-}
-
-/**
- * `work`'s answer, or the error `aborted` makes once `signal` aborts: never
- * started on a signal that already did. `raceAbort` of `@e2e-dev/core/engine`
- * reads every abort as a cancellation, where a call's timeout reason is not one.
- */
-async function untilAborted<T>(work: () => Promise<T>, signal: AbortSignal, aborted: () => Error): Promise<T> {
-  if (signal.aborted) throw aborted();
-  const pending = work();
-  let listener: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      pending,
-      new Promise<never>((_, reject) => {
-        listener = () => {
-          void pending.catch(() => undefined);
-          reject(aborted());
-        };
-        if (signal.aborted) listener();
-        else signal.addEventListener('abort', listener, { once: true });
-      }),
-    ]);
-  } finally {
-    if (listener !== undefined) signal.removeEventListener('abort', listener);
-  }
-}
-
-/** The deadline a wait inside a call of `timeoutMs` gives up at: a little before the call's own, so it reports what it waited for rather than a bare timeout. */
-export function waitDeadline(timeoutMs: number): Deadline {
-  return new Deadline(Math.max(0, timeoutMs - Math.min(WAIT_MARGIN_MS, timeoutMs / 10)));
 }
 
 /** Runs `work` on a budget of the call's own. */

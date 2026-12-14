@@ -1,16 +1,10 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { providerFailureMessage, setErrorRedactor } from '@e2e-dev/core/lib/internal/errors';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
-import { openEngineSession } from '../helpers/engine-session.ts';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { startWith } from '../helpers/fake-engine.ts';
@@ -35,33 +29,9 @@ async function thrownBy(model: ReturnType<typeof rejectingModel>): Promise<unkno
   throw new Error('the call did not fail');
 }
 
-/** A real fixture graph with an in-memory engine and no runner process. */
-async function runtime(overrides: Partial<E2EConfig>) {
-  const engine = defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) });
-  const config = resolveConfig(
-    { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
-    { projectRoot: process.cwd(), env: {} },
-  );
-  const signal = new AbortController().signal;
-  const steps = new StepRecorder('attempt');
-  const { fixtures } = createFixtures({
-    config,
-    target: config.targets[0]!,
-    session: await openEngineSession(engine),
-    steps,
-    budget: new AttemptBudget(signal, new Deadline(600_000)),
-    runId: 'run',
-    attemptId: 'attempt',
-    attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
-    priorSteps: () => steps.completed(),
-    agentContext: undefined,
-    saveSession: undefined,
-    models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
-  });
-  return { fixtures };
-}
+/** The fixtures of one attempt on a blank screen. */
+const runtime = (config: Partial<E2EConfig>) =>
+  attemptFixtures(defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) }), { config, budgetMs: 600_000 });
 
 describe('providerFailureMessage', () => {
   afterEach(() => {

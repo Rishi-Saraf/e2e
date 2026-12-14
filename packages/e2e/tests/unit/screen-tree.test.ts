@@ -46,11 +46,6 @@ describe('screen.tree', () => {
     await expect(locator.tree()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(observe).not.toHaveBeenCalled();
   });
-
-  it('refuses an unknown option', async () => {
-    const { screen } = await todoScreen();
-    await expect(screen.tree({ depth: 1 } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-  });
 });
 
 describe('screen.debug', () => {

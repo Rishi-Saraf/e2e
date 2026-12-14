@@ -1,144 +1,108 @@
 {
   "nodes": [
     {
-      "type": "Application",
-      "enabled": true,
-      "hittable": false,
       "index": 0,
-      "depth": 0,
-      "rect": {
-        "height": 874,
-        "width": 402,
-        "y": 0,
-        "x": 0
-      },
+      "type": "Application",
+      "role": "UIApplication",
       "label": "e2e Benchmark",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 402,
+        "height": 874
+      },
+      "enabled": true,
+      "depth": 0,
+      "pid": 11796,
+      "hittable": false,
       "ref": "e1",
       "kind": "application"
     },
     {
-      "parentIndex": 0,
-      "type": "Other",
-      "enabled": true,
-      "hittable": true,
       "index": 1,
-      "depth": 1,
-      "rect": {
-        "height": 874,
-        "width": 402,
-        "y": 0,
-        "x": 0
-      },
-      "label": "Benchmark Examples",
-      "ref": "e2",
-      "kind": "other"
-    },
-    {
-      "identifier": "Modal Flow",
+      "parentIndex": 0,
       "type": "NavigationBar",
-      "parentIndex": 1,
-      "enabled": true,
-      "hittable": true,
-      "index": 2,
-      "depth": 2,
+      "role": "UINavigationBar",
+      "identifier": "Modal Flow",
       "rect": {
-        "height": 54,
-        "width": 402,
+        "x": 0,
         "y": 62,
-        "x": 0
+        "width": 402,
+        "height": 54
       },
-      "label": "Benchmark Examples",
-      "ref": "e3",
+      "enabled": true,
+      "depth": 1,
+      "pid": 11796,
+      "hittable": true,
+      "ref": "e2",
       "kind": "navigation-bar"
     },
     {
-      "identifier": "BackButton",
+      "index": 2,
+      "parentIndex": 1,
       "type": "Button",
-      "parentIndex": 2,
-      "enabled": true,
-      "hittable": true,
-      "index": 3,
-      "depth": 3,
-      "rect": {
-        "height": 44,
-        "y": 62,
-        "x": 16.00000000000001,
-        "width": 219.66666666666666
-      },
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "ref": "e4",
+      "identifier": "BackButton",
+      "rect": {
+        "x": 16.00000000000001,
+        "y": 62,
+        "width": 219.66666666666666,
+        "height": 44
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 11796,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
-      "rect": {
-        "height": 20.66666666666667,
-        "y": 73.66666666666666,
-        "x": 247.66666666666669,
-        "width": 90
-      },
-      "parentIndex": 2,
-      "hittable": true,
-      "label": "Modal Flow",
-      "index": 4,
-      "enabled": true,
+      "index": 3,
+      "parentIndex": 1,
       "type": "StaticText",
-      "depth": 3,
-      "ref": "e5",
+      "role": "UILabel",
+      "label": "Modal Flow",
+      "rect": {
+        "x": 247.66666666666669,
+        "y": 73.66666666666666,
+        "width": 90,
+        "height": 20.66666666666667
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 11796,
+      "hittable": true,
+      "ref": "e4",
       "kind": "text"
     },
     {
-      "rect": {
-        "height": 874,
-        "y": 0,
-        "x": 0,
-        "width": 402
-      },
-      "parentIndex": 1,
-      "hittable": true,
-      "label": "Open modal",
-      "index": 5,
-      "enabled": true,
+      "index": 4,
+      "parentIndex": 0,
       "type": "Other",
-      "depth": 2,
-      "ref": "e6",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "height": 758,
-        "y": 116,
-        "x": 0,
-        "width": 402
-      },
-      "parentIndex": 5,
-      "hittable": true,
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
       "label": "Open modal",
-      "index": 6,
-      "enabled": true,
-      "type": "Other",
-      "depth": 3,
-      "ref": "e7",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "height": 43.33331298828125,
-        "y": 473.3333435058594,
-        "x": 131.3333282470703,
-        "width": 139.3333282470703
-      },
-      "parentIndex": 6,
-      "hittable": true,
-      "label": "Open modal",
-      "index": 7,
-      "enabled": true,
       "identifier": "open-modal-button",
-      "type": "Other",
-      "depth": 4,
-      "ref": "e8",
+      "rect": {
+        "x": 131.3333282470703,
+        "y": 473.3333435058594,
+        "width": 139.3333282470703,
+        "height": 43.33331298828125
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 11796,
+      "hittable": true,
+      "ref": "e5",
       "kind": "other"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

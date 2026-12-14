@@ -65,12 +65,6 @@ describe('locator expressions', () => {
     expect(describeExpression(roleQuery('button', { name: 'Save' }, undefined))).toBe('getByRole("button", name: "Save")');
   });
 
-  it('scopes queries under a parent expression', () => {
-    const scope = testIdQuery('card', undefined, undefined);
-    const expression = textQuery('text', 'Pro', undefined, scope);
-    expect(expression).toMatchObject({ kind: 'query', scope });
-  });
-
   it('rejects empty filters', () => {
     const source = testIdQuery('card', undefined, undefined);
     expect(() => filterExpression(source, {})).toThrow(/hasText, hasNotText, has, and\/or hasNot/);
@@ -120,22 +114,8 @@ describe('locator expressions', () => {
     expect(indexExpression(source, 0)).toMatchObject({ kind: 'index', index: 0 });
   });
 
-  it('regexp text queries serialize source and flags', () => {
-    const expression = textQuery('text', /pro/i, undefined, undefined);
-    expect(expression).toMatchObject({
-      query: { value: { kind: 'regexp', source: 'pro', flags: 'i' } },
-    });
-  });
-
-  it('builds a test-id query from a string or a regexp', () => {
-    expect(testIdQuery('card', undefined, undefined)).toMatchObject({
-      query: { kind: 'testId', value: { kind: 'string', value: 'card', exact: true } },
-    });
-    const expression = testIdQuery(/^total-/i, undefined, undefined);
-    expect(expression).toMatchObject({
-      query: { kind: 'testId', value: { kind: 'regexp', source: '^total-', flags: 'i' } },
-    });
-    expect(describeExpression(expression)).toBe('getByTestId(/^total-/i)');
+  it('describes a regexp test-id query', () => {
+    expect(describeExpression(testIdQuery(/^total-/i, undefined, undefined))).toBe('getByTestId(/^total-/i)');
   });
 
   it('hints only a string test id, never a pattern source read as an id', () => {

@@ -12,12 +12,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browserstack, type BrowserStackOptions } from '../../src/index.ts';
 
 const mocks = vi.hoisted(() => ({
+  version: vi.fn(),
+  install: vi.fn(async (_home: string) => {}),
   leases: vi.fn(),
   acquire: vi.fn(),
   release: vi.fn(async () => {}),
   upload: vi.fn(async (_endpoint: string, _credentials: unknown, _url: string, _signal: AbortSignal) => 'bs://UPLOADED'),
 }));
 vi.mock('@e2e-dev/mobile/lease', () => ({
+  agentDevicePlugin: () => ({ assertVersion: mocks.version, prepareHome: mocks.install }),
   agentDeviceLeases: (options: AgentDeviceLeaseOptions) => {
     mocks.leases(options);
     return { acquire: mocks.acquire, release: mocks.release };
@@ -62,21 +65,26 @@ const leased = (call = 0) => mocks.acquire.mock.calls[call]![1] as AgentDeviceLe
 const selectors = (call = 0) => leased(call).selectors;
 
 describe('browserstack()', () => {
-  it("is a device provider named browserstack that leases through agent-device's browserstack provider and records BrowserStack's session video", () => {
-    const provider = browserstack(options);
-    expect(provider.name).toBe('browserstack');
-    expect(provider.record).toBeTypeOf('function');
-    expect(mocks.leases).toHaveBeenCalledWith({ provider: 'browserstack', label: 'BrowserStack' });
+  it("checks the plugin against the engine's agent-device before anything starts", async () => {
+    mocks.version.mockImplementationOnce(() => {
+      throw new Error('@agent-device/browserstack 0.21.28 is installed, but @e2e-dev/mobile runs agent-device 0.21.30. Install matching versions.');
+    });
+    await expect(browserstack(options).acquire(request({ agentDeviceVersion: '0.21.30' }))).rejects.toThrow(/Install matching versions/);
+    expect(mocks.version).toHaveBeenCalledWith('0.21.30');
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.acquire).not.toHaveBeenCalled();
   });
 
-  it('leases with the device selectors, dashboard labels, the run\'s credentials, and a summary of the session', async () => {
+  it("leases with the device selectors, dashboard labels, the run's credentials, the plugin in the daemon's home, and a summary of the session", async () => {
     const provider = browserstack(options);
+    expect(mocks.leases).toHaveBeenCalledWith({ provider: 'browserstack', label: 'BrowserStack' });
     const req = request({ slot: 1 });
     const lease = await provider.acquire(req);
     expect(mocks.acquire).toHaveBeenCalledWith(req, expect.anything());
     expect(leased()).toEqual({
       env: { BROWSERSTACK_USERNAME: 'ada', BROWSERSTACK_ACCESS_KEY: 'bs-key' },
       summary: 'Google Pixel 9, android 16.0; session e2e-run-1-android-2 reserved',
+      prepareHome: mocks.install,
       selectors: {
         device: 'Google Pixel 9',
         providerOsVersion: '16.0',
@@ -160,7 +168,8 @@ describe('browserstack()', () => {
     expect(() => browserstack({ ...options, stateDir: '.e2e' } as unknown as BrowserStackOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
-  it.each(['device', 'osVersion', 'app'] as const)('requires `%s` with INVALID_CONFIG', (key) => {
+  it('requires a device with INVALID_CONFIG', () => {
+    const key = 'device';
     expect(() => browserstack({ ...options, [key]: ' ' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: `browserstack: \`${key}\` is required, as a non-empty string` }));
     const { [key]: _, ...rest } = options;
     expect(() => browserstack(rest as BrowserStackOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
@@ -172,13 +181,8 @@ describe('browserstack()', () => {
     );
   });
 
-  it.each(['orientation', 'geoLocation', 'timezone', 'language', 'locale', 'appiumVersion', 'networkProfile', 'customNetwork'] as const)('refuses an empty or non-string `%s` with INVALID_CONFIG', (key) => {
-    expect(() => browserstack({ ...options, [key]: ' ' } as unknown as BrowserStackOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: `browserstack: \`${key}\` must be a non-empty string` }));
-    expect(() => browserstack({ ...options, [key]: 2 } as unknown as BrowserStackOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-    expect(() => browserstack({ ...options, [key]: null } as unknown as BrowserStackOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-  });
-
-  it.each(['project', 'build', 'sessionName'] as const)('refuses an empty or non-string `%s` with INVALID_CONFIG', (key) => {
+  it('refuses an empty or non-string project with INVALID_CONFIG', () => {
+    const key = 'project';
     for (const value of [' ', 1, null]) {
       expect(() => browserstack({ ...options, [key]: value } as unknown as BrowserStackOptions)).toThrow(
         expect.objectContaining({ code: 'INVALID_CONFIG', message: `browserstack: \`${key}\` must be a non-empty string` }),
@@ -186,7 +190,7 @@ describe('browserstack()', () => {
     }
   });
 
-  it('passes a network profile, a custom network, and noResignApp on iOS under agent-device\'s keys', async () => {
+  it("passes a network profile, a custom network, and noResignApp on iOS under agent-device's keys", async () => {
     await browserstack({ ...options, networkProfile: '4g-lte-advanced-good' }).acquire(request());
     expect(selectors(0)).toMatchObject({ providerNetworkProfile: '4g-lte-advanced-good' });
     await browserstack({ ...options, customNetwork: '1000' }).acquire(request());

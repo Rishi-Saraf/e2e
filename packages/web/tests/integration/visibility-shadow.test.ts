@@ -235,7 +235,7 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
     let nextId = 1;
     const { tree } = await captureDocument(
       {
-        testIdAttribute: 'data-testid',
+        testIdAttribute: 'data-testid', base64Transfer: true,
         site: undefined,
         reserveIds: (count) => { const first = nextId; nextId += count; return first; },
         commit: () => undefined,
@@ -285,7 +285,7 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
     let nextId = 1;
     await captureDocument(
       {
-        testIdAttribute: 'data-testid',
+        testIdAttribute: 'data-testid', base64Transfer: true,
         site: undefined,
         reserveIds: (count) => { const first = nextId; nextId += count; return first; },
         commit: () => undefined,
@@ -355,7 +355,7 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
     let nextId = 1;
     await captureDocument(
       {
-        testIdAttribute: 'data-testid',
+        testIdAttribute: 'data-testid', base64Transfer: true,
         site: undefined,
         reserveIds: (count) => { const first = nextId; nextId += count; return first; },
         commit: () => undefined,
@@ -411,7 +411,7 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
     let nextId = 1;
     const { tree } = await captureDocument(
       {
-        testIdAttribute: 'data-testid',
+        testIdAttribute: 'data-testid', base64Transfer: true,
         site: undefined,
         reserveIds: (count) => { const first = nextId; nextId += count; return first; },
         commit: () => undefined,
@@ -438,7 +438,7 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
     let nextId = 1;
     await captureDocument(
       {
-        testIdAttribute: 'data-testid',
+        testIdAttribute: 'data-testid', base64Transfer: true,
         site: undefined,
         reserveIds: (count) => { const first = nextId; nextId += count; return first; },
         commit: () => undefined,

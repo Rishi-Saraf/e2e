@@ -6,7 +6,7 @@
  */
 
 import type { EngineStorageData, EngineWorker } from '../engine/index.ts';
-import type { TargetSession, EngineCall, SessionVideoSegment } from '../engine/surface.ts';
+import { diagnosticCall, type TargetSession, type EngineCall, type SessionVideoSegment } from '../engine/surface.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { classifyError, ConfigurationError, InfrastructureError, serializeError, translateEngineError, type SerializedError } from '../internal/errors.ts';
 import { DebugTrace } from '../internal/debug.ts';
@@ -19,7 +19,7 @@ import type { AttemptRecord, RunError } from './records.ts';
 import { adoptSecrets, registerDerivedSecrets, releaseSessionLedger, resolveSecretValue, sessionLedger, type SavedSecrets } from './secrecy.ts';
 import { targetIdentity, type SessionIdentity, type SessionStore } from './sessions.ts';
 import { EngineError } from '../engine/contract.ts';
-import { hostedVideoUrl } from '../engine/recording.ts';
+import { hostedVideoUrl } from '../internal/urls.ts';
 import { sessionRecordings } from './recordings.ts';
 
 /** What a worker's engine needs: the target, its config, and the worker's entry of what the engine prepared. */
@@ -48,6 +48,19 @@ export interface WorkerEngineOptions {
    * a program's own ear on each handle (`launch({ onEvent })`).
    */
   readonly onEvent?: ((event: SessionEvent) => void) | undefined;
+  /**
+   * Names this worker in front of each of the engine's notices
+   * (`<label>: <line>`), so the lines of several workers on one target can
+   * be told apart. `launch()` and `e2e mcp` run one worker and leave it out.
+   */
+  readonly noticeLabel?: string | undefined;
+  /**
+   * Takes a notice about the target rather than this worker, sent once per
+   * worker: a run-wide video its handle cannot record. A runner with
+   * several workers on the target prints it once. Without it, the notice
+   * goes to `onEvent`.
+   */
+  readonly onTargetNotice?: ((message: string) => void) | undefined;
   /** Values of services started by the worker's entry point for the `services` fixture. Empty when omitted. */
   readonly services?: Readonly<Record<string, unknown>> | undefined;
   /**
@@ -75,6 +88,12 @@ export interface ClosingRecord {
  * whether it keeps a trace, which decides whether screens are taken at all.
  */
 export interface SessionPlan {
+  /**
+   * Handed to `worker.open()` (`EngineOpenOptions.attemptId`): the attempt's
+   * `id` in `report.json` for a test or serial group, a fresh id for a
+   * `context.create()` or `launch()` handle.
+   */
+  readonly attemptId: string;
   /** A saved session to restore: its name in the run's store, or a state an `@e2e-dev/core` session holds. */
   readonly session: string | RestoredState | undefined;
   readonly recordings: AttemptRecordings;
@@ -84,6 +103,8 @@ export interface SessionPlan {
 export interface RestoredState {
   readonly state: EngineStorageData;
   readonly secrets: SavedSecrets;
+  /** Refuses the state once it can no longer be restored, such as storage past its expiry; called right before it is. */
+  readonly check?: () => void;
 }
 
 /** What closing an attempt's session needs besides its verdict: the video it started. */
@@ -107,6 +128,7 @@ export class WorkerEngine {
   /** The worker scope `Engine.start` returned, once asked for. */
   private worker: Promise<EngineWorker> | undefined;
   private workerFailed = false;
+  private videoSkipNoticed = false;
 
   constructor(protected readonly options: WorkerEngineOptions) {
     this.target = options.target;
@@ -120,9 +142,19 @@ export class WorkerEngine {
     return this.options.config;
   }
 
-  /** Hands one line of the engine's progress to `onEvent` as the engine wrote it. */
+  /** Hands one line of the engine's progress to `onEvent`, behind the worker's `noticeLabel`. */
   private notice(message: string): void {
-    this.options.onEvent?.({ type: 'notice', message });
+    const { noticeLabel } = this.options;
+    this.options.onEvent?.({ type: 'notice', message: noticeLabel === undefined ? message : `${noticeLabel}: ${message}` });
+  }
+
+  /** Says once per worker that the run-wide video skips this target. */
+  private noticeVideoSkipped(): void {
+    if (this.videoSkipNoticed) return;
+    this.videoSkipNoticed = true;
+    const message = `video records only on targets whose engine can record it; target "${this.target.name}" (engine ${this.target.engine.name}) records no video`;
+    if (this.options.onTargetNotice !== undefined) this.options.onTargetNotice(message);
+    else this.options.onEvent?.({ type: 'notice', message });
   }
 
   /** Builds one engine call. */
@@ -255,6 +287,7 @@ export class WorkerEngine {
       targetName: this.target.name,
       artifactsDir,
       traced: plan.recordings.trace !== undefined,
+      ...(this.debug.enabled ? { onTiming: this.debug.record.bind(this.debug) } : {}),
       onEvent: (event) => {
         if (event.type === 'notice') this.notice(event.message);
         else this.options.onEvent?.(event);
@@ -271,7 +304,7 @@ export class WorkerEngine {
         : await launch('resolving app.basicAuth', (launchSignal) => withAbort(this.resolveBasicAuth(session), launchSignal, cancelledError));
       await this.debug.time('session.launch', () =>
         launch(`opening a handle on engine ${engine.name}`, (launchSignal) =>
-          open(worker, { ...(basicAuth === undefined ? {} : { basicAuth }), signal: launchSignal }),
+          open(worker, { attemptId: plan.attemptId, ...(basicAuth === undefined ? {} : { basicAuth }), signal: launchSignal }),
         ),
       );
       if (sessionName !== undefined) {
@@ -281,19 +314,24 @@ export class WorkerEngine {
         if (restoreState === undefined) {
           throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `target "${this.target.name}" has no engine storage capability for session restore: the handle engine ${engine.name} opened declares no storage`);
         }
+        if (typeof sessionName !== 'string') sessionName.check?.();
         const saved = typeof sessionName === 'string' ? await this.options.sessionStore.load(sessionName, this.sessionIdentity) : sessionName;
         // The values the saving session learned come back with its state, so
         // a stored value the app echoes is redacted here too.
         adoptSecrets(sessionLedger(session, this.config.allSecrets), saved.secrets);
-        await launch('restoring the session', (launchSignal) => restoreState(saved.state, launchOp(launchSignal)));
+        await launch('restoring the session', (launchSignal) => restoreState(saved.state, diagnosticCall(launchOp(launchSignal))));
       }
       // A video a target or a test set needs a handle that records one; a
-      // run-wide or default mode skips a handle that does not.
-      if (video !== undefined && session.artifacts.startVideo === undefined && (video.source === 'target' || video.source === 'test')) {
-        throw new ConfigurationError(
-          'UNSUPPORTED_CAPABILITY',
-          `target "${this.target.name}" (engine ${engine.name}) cannot record video: the handle it opened declares no artifacts.startVideo, and the ${video.source} sets video`,
-        );
+      // run-wide mode skips a handle that does not with a notice, and a
+      // default one quietly.
+      if (video !== undefined && session.artifacts.startVideo === undefined) {
+        if (video.source === 'target' || video.source === 'test') {
+          throw new ConfigurationError(
+            'UNSUPPORTED_CAPABILITY',
+            `target "${this.target.name}" (engine ${engine.name}) cannot record video: the handle it opened declares no artifacts.startVideo, and the ${video.source} sets video`,
+          );
+        }
+        if (video.source === 'run') this.noticeVideoSkipped();
       }
       // A required video's failure fails the launch; a default one's is swallowed.
       if (video !== undefined && session.artifacts.startVideo !== undefined) {

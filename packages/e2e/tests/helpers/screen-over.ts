@@ -8,7 +8,6 @@
 
 import {
   defineEngine,
-  KNOWN_LOCATOR_ACTION_KINDS,
   type EngineCall,
   type EngineKeyboard,
   type EngineScreenshotOptions,
@@ -22,6 +21,7 @@ import {
   type ViewportPoint,
   type ViewportIntersection,
 } from '@e2e-dev/core/lib/engine/index';
+import { KNOWN_LOCATOR_ACTION_KINDS } from '@e2e-dev/core/lib/engine/contract';
 import { prepareObservation } from '@e2e-dev/core/lib/agent/observation';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';

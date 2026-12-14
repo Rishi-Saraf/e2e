@@ -8,7 +8,7 @@ import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import { optionalBoolean, timerMs } from '@e2e-dev/core/lib/config/validate';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
-import type { Service } from '@e2e-dev/core/lib/types';
+import type { Service } from '../types/services.ts';
 import { BUILTIN_REPORTER_LIST, builtinReporter } from '../report/builtin.ts';
 import { BUILTIN_REPORTERS, builtinMark, isBuiltinReporter } from '../report/builtin-id.ts';
 import { ellipsize } from '../report/format.ts';

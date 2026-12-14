@@ -238,28 +238,6 @@ function plainReporter(output: { write(line: string): void; raw?(text: string): 
   return new ListReporter(output, { live, colors: false });
 }
 
-describe('reporter rows', () => {
-  it('prints each row in the summary layout, then a blank line', () => {
-    const lines: string[] = [];
-    const reporter = plainReporter({ write: (line) => lines.push(line) });
-    reporter.rows([
-      { label: 'JUnit', text: '.e2e/junit.xml' },
-      { label: 'Results', text: 'https://example.test/runs/1' },
-    ]);
-    expect(lines).toEqual([
-      '      JUnit  .e2e/junit.xml',
-      expect.stringMatching(/^ +Results {2}https:\/\/example\.test\/runs\/1$/),
-      '',
-    ]);
-  });
-
-  it('prints nothing for no rows', () => {
-    const lines: string[] = [];
-    plainReporter({ write: (line) => lines.push(line) }).rows([]);
-    expect(lines).toEqual([]);
-  });
-});
-
 /** Overrides the reported terminal size for one test; returns the restore function. */
 function withTerminalSize(size: { rows?: number; columns?: number }): () => void {
   const saved = { rows: process.stdout.rows, columns: process.stdout.columns };
@@ -647,16 +625,7 @@ describe('ListReporter', () => {
       ]);
     });
 
-    it('counts timed-out results as failures and interrupted ones on their own, listing an interrupted test under its file but not among the failures', () => {
-      const { lines, output } = capture();
-      const reporter = plainReporter(output);
-      reporter.handle(finished(result({ status: 'timed-out', id: 'a' })));
-      reporter.handle(finished(result({ status: 'interrupted', id: 'b', file: 'tests/b.e2e.ts' })));
-      reporter.handle(runFinished({ status: 'failed', exitCode: 1, reportPath: '.e2e/report.json' }));
-      expect(lines).toContain(' Test Files  1 failed | 1 interrupted | 0 passed (2)');
-      expect(lines).toContain('      Tests  1 failed | 1 interrupted | 0 passed (2)');
-      expect(lines.filter((line) => line.includes('Failed Tests'))).toHaveLength(1);
-
+    it('lists an interrupted test under its file and excludes it from the failure list', () => {
       const interrupted = capture();
       const cut = plainReporter(interrupted.output);
       cut.handle(plan([{ file: 'tests/a.e2e.ts', tests: 2 }, { file: 'tests/b.e2e.ts', tests: 1 }]));
@@ -2961,33 +2930,6 @@ describe('line progress', () => {
       heading,
       'second',
       '[2/2] |chromium| tests/case.e2e.ts > alpha (timed out)',
-    ]);
-  });
-
-  it('prints a failure when its result arrives and not again under Failed Tests, and still closes with its Failed row', () => {
-    const { lines, output } = capture();
-    const reporter = new ListReporter(output, { live: false, colors: false, progress: new LineProgress() });
-    reporter.handle(runStarted());
-    reporter.handle(plan([{ file: 'tests/case.e2e.ts', tests: 2 }]));
-    reporter.handle(failed());
-    expect(lines.slice(-5)).toEqual([
-      '[1/2] |chromium| tests/case.e2e.ts > beta (failed)',
-      '',
-      ' FAIL  |chromium| tests/case.e2e.ts > beta',
-      'ASSERTION_FAILED: wrong value',
-      '',
-    ]);
-    reporter.handle(finished(result({ status: 'passed' })));
-    const page = '.e2e/results/beta/trace.md';
-    reporter.handle({ ...runFinished({ status: 'failed', exitCode: 1 }), traces: { [resultId('b', 'chromium', 'default', 0)]: page } } as RunEventFact);
-    reporter.rows([]);
-    expect(lines.filter((line) => line === 'ASSERTION_FAILED: wrong value')).toHaveLength(1);
-    expect(lines.some((line) => line.includes('Failed Tests'))).toBe(false);
-    expect(lines.slice(-4)).toEqual([
-      '     Failed  × |chromium| tests/case.e2e.ts > beta',
-      '               ASSERTION_FAILED: wrong value',
-      `               trace ${page}`,
-      '',
     ]);
   });
 

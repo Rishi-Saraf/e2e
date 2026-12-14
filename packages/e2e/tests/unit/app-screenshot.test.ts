@@ -13,7 +13,7 @@ import { EngineError, type EngineScreenshotOptions } from '@e2e-dev/core/lib/eng
 import { encodeSync } from '@swc/anyfiles-image';
 import { decodePng, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
 import { cutScreenshotFile } from '@e2e-dev/core/lib/internal/screenshot-region';
-import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from '@e2e-dev/core/lib/run/app-screenshot';
+import { captureAppScreenshot, parseAppScreenshotCall } from '@e2e-dev/core/lib/run/app-screenshot';
 import { screenOver } from '../helpers/screen-over.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 
@@ -98,13 +98,6 @@ describe('parseAppScreenshotCall', () => {
       thrown = error;
     }
     expect(thrown).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(message) });
-  });
-
-  it('labels the step with what part of the screen it keeps', () => {
-    expect(describeAppScreenshot({ label: undefined, region: { fullPage: false, clip: undefined } })).toBe('');
-    expect(describeAppScreenshot({ label: 'home', region: { fullPage: true, clip: { x: 0, y: 10, width: 20, height: 30 } } })).toBe(
-      'home, full page, clip { x: 0, y: 10, width: 20, height: 30 }',
-    );
   });
 });
 

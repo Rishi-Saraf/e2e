@@ -55,7 +55,7 @@ describe('agent tool pack', () => {
       'apps.open',
       'command.alert',
     ]);
-    expect(androidFake.lastArgs('apps.open')).toEqual({ app: 'Clock', platform: 'android', serial: 'emulator-5554', relaunch: true });
+    expect(androidFake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Clock', platform: 'android', serial: 'emulator-5554', relaunch: true });
     // The alert carries the worker's device, as it can run with no app open.
     expect(androidFake.lastArgs('command.alert')).toEqual({ platform: 'android', serial: 'emulator-5554', action: 'dismiss' });
     expect(iosFake.methods()).toEqual(['devices.boot']);
@@ -63,7 +63,7 @@ describe('agent tool pack', () => {
 
     await iosH.open();
     expect(await run('open_app', { app: 'Reminders' })).toBe('Opened Reminders.');
-    expect(iosFake.lastArgs('apps.open')).toEqual({ app: 'Reminders', platform: 'ios' });
+    expect(iosFake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Reminders', platform: 'ios' });
   });
 
   it('keeps the TV remote in a pack of its own, which presses the button on the running device once per press', async () => {
@@ -178,7 +178,7 @@ describe('agent tool pack', () => {
     expect(fake.calls.length).toBe(before);
     expect(tools.open_app!.tool.description).toContain('not a URL');
     expect(await open('com.apple.Preferences')).toBe('Opened com.apple.Preferences.');
-    expect(fake.lastArgs('apps.open')).toEqual({ app: 'com.apple.Preferences', platform: 'ios' });
+    expect(fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.apple.Preferences', platform: 'ios' });
   });
 
   /** An iOS tool pack with a handle open, on a target whose `app` is `app`, its device scripted by `script`. */
@@ -198,9 +198,9 @@ describe('agent tool pack', () => {
   it('returns to the app under test when open_app names no app', async () => {
     const { open, fake } = await openTools((h) => h.fake.respond('apps.open', () => ({ appBundleId: 'dev.e2e.benchmark' })), { bundleId: 'dev.e2e.benchmark' });
     expect(await open({})).toBe('Opened the app under test (dev.e2e.benchmark).');
-    expect(fake.lastArgs('apps.open')).toEqual({ app: 'dev.e2e.benchmark', platform: 'ios' });
+    expect(fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'dev.e2e.benchmark', platform: 'ios' });
     expect(await open({ relaunch: true })).toBe('Opened the app under test (dev.e2e.benchmark).');
-    expect(fake.lastArgs('apps.open')).toEqual({ app: 'dev.e2e.benchmark', platform: 'ios', relaunch: true });
+    expect(fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'dev.e2e.benchmark', platform: 'ios', relaunch: true });
   });
 
   it('asks for an app when the target pins none', async () => {
@@ -226,16 +226,17 @@ describe('agent tool pack', () => {
     expect(failure?.message).not.toContain('Run apps');
   });
 
-  it('keeps the device error when the app under test is not installed', async () => {
+  it('reports a setup error when the app under test is not installed', async () => {
     const { open } = await openTools((h) =>
       h.fake.respond('apps.open', () => {
         throw new AppError('APP_NOT_INSTALLED', 'No app found matching "dev.e2e.benchmark"');
       }), { bundleId: 'dev.e2e.benchmark' });
     const failure = await open({}).then(
       () => undefined,
-      (error: unknown) => error as Error,
+      (error: unknown) => error as Error & { code: string },
     );
-    expect(failure?.message).toContain('No app found matching "dev.e2e.benchmark"');
+    expect(failure?.code).toBe('TEST_SETUP_FAILED');
+    expect(failure?.message).toContain('dev.e2e.benchmark is not installed on the device');
     expect(failure?.message).not.toContain('Omit app');
   });
 });

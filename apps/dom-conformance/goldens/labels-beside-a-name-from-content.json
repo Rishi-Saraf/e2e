@@ -1,0 +1,30 @@
+{
+  "documents": [
+    [
+      {"role":"document","name":"","labels":null,"text":"","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":null,"parent":-1},
+      {"role":"button","name":"Contacts","labels":null,"text":"Contacts","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":"box","parent":0},
+      {"role":"tab","name":"Contacts","labels":["Contacts"],"text":"C","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{"role":"tab","aria-label":"Contacts"},"testId":null,"rect":"box","origin":null,"parent":0},
+      {"role":null,"name":null,"labels":null,"text":"Email","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":null,"parent":0},
+      {"role":"textbox","name":"Email","labels":["Email"],"text":"","value":"","selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":false,"empty":null},"level":null,"attributes":{},"testId":"shadow-email","rect":"box","origin":"box","parent":3},
+      {"role":null,"name":null,"labels":null,"text":"Email","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":null,"parent":0},
+      {"role":"textbox","name":"Email","labels":["Email"],"text":"","value":"","selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":false,"empty":null},"level":null,"attributes":{},"testId":"light-email","rect":"box","origin":"box","parent":0},
+      {"role":null,"name":null,"labels":null,"text":"Email","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":null,"parent":0},
+      {"role":"textbox","name":"Email","labels":["Email"],"text":"","value":"","selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":false,"empty":null},"level":null,"attributes":{},"testId":"starred-email","rect":"box","origin":"box","parent":0},
+      {"role":null,"name":null,"labels":null,"text":"Other","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":null,"parent":0},
+      {"role":"textbox","name":"Other","labels":["Name","Other"],"text":"","value":"","selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":false,"empty":null},"level":null,"attributes":{"aria-label":"Name","aria-labelledby":"other-label"},"testId":null,"rect":"box","origin":"box","parent":0}
+    ]
+  ],
+  "tree": [
+    {"depth":0,"role":"document","name":"","text":"","inputPurpose":"none","states":{},"attributes":{},"rect":"box"},
+    {"depth":1,"role":"button","name":"Contacts","text":"Contacts","inputPurpose":"none","states":{},"attributes":{},"rect":"box","origin":"box"},
+    {"depth":1,"role":"tab","name":"Contacts","text":"C","inputPurpose":"none","states":{},"attributes":{"role":"tab","aria-label":"Contacts"},"rect":"box"},
+    {"depth":1,"text":"Email","inputPurpose":"none","states":{},"attributes":{},"rect":"box"},
+    {"depth":2,"role":"textbox","name":"Email","text":"","value":"","testId":"shadow-email","inputPurpose":"none","states":{"readonly":false},"attributes":{},"rect":"box","origin":"box"},
+    {"depth":1,"text":"Email","inputPurpose":"none","states":{},"attributes":{},"rect":"box"},
+    {"depth":1,"role":"textbox","name":"Email","text":"","value":"","testId":"light-email","inputPurpose":"none","states":{"readonly":false},"attributes":{},"rect":"box","origin":"box"},
+    {"depth":1,"text":"Email","inputPurpose":"none","states":{},"attributes":{},"rect":"box"},
+    {"depth":1,"role":"textbox","name":"Email","text":"","value":"","testId":"starred-email","inputPurpose":"none","states":{"readonly":false},"attributes":{},"rect":"box","origin":"box"},
+    {"depth":1,"text":"Other","inputPurpose":"none","states":{},"attributes":{},"rect":"box"},
+    {"depth":1,"role":"textbox","name":"Other","text":"","value":"","inputPurpose":"none","states":{"readonly":false},"attributes":{"aria-label":"Name","aria-labelledby":"other-label"},"rect":"box","origin":"box"}
+  ]
+}

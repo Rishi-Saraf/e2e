@@ -45,7 +45,7 @@ import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
 import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type ProjectOptions, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
-import { cropTo, describeCapture, encodePng, windowImage } from './png.ts';
+import { describeCapture, windowPng } from './png.ts';
 import { AppProcess, NOT_SENT, type LaunchTarget } from './app-process.ts';
 import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, isReadable, lockedScreen, pointIn, sameSheet, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
 
@@ -184,6 +184,11 @@ export class DesktopSurface {
   private readonly appProcess = new AppProcess({ driver: () => this.driver, requireDriver: () => this.requireDriver(), onGone: () => this.forget(), log: (line) => this.notice(line) });
   /** The one handle a desktop worker serves at a time: two would share one screen and one app. */
   private handle: OpenHandle | undefined;
+  /**
+   * The text the handle last copied or cut from an app in the background, which the driver does through accessibility
+   * and keeps off the system clipboard; a Paste into an app in the background inserts it. Never logged or reported.
+   */
+  private copied: string | undefined;
   /** The window a test made active with `window.activate()`, which every read and command then uses until it closes or the app quits. */
   private chosenWindow: string | undefined;
   /** Where a point is measured, for calls that name no screen and for each window a call named. */
@@ -274,6 +279,7 @@ export class DesktopSurface {
       throw unsupported('a desktop worker drives one app on one screen, so it serves one context at a time; close the open one first');
     }
     this.handle = { traced: options.traced === true, ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }) };
+    this.copied = undefined;
     this.forget();
   }
 
@@ -289,6 +295,7 @@ export class DesktopSurface {
    */
   async close(signal: AbortSignal, timeoutMs = QUIT_CEILING_MS): Promise<void> {
     this.handle = undefined;
+    this.copied = undefined;
     this.forget();
     await this.releaseClipboard(signal, timeoutMs);
     await this.appProcess.quit(signal, timeoutMs);
@@ -304,6 +311,7 @@ export class DesktopSurface {
       await this.appProcess.close(quit);
       this.driver = undefined;
       this.handle = undefined;
+      this.copied = undefined;
       this.forget();
     }
   }
@@ -808,6 +816,10 @@ export class DesktopSurface {
       return { root: { ref: { id: ROOT_ID, revision: '' }, role: 'window' }, viewport: { width: 0, height: 0 } };
     }
     this.remember(screen.bindings.values());
+    // The listing that found the window also places it among the ones `screens` lists: no second listing, and placed before
+    // the capture, whose own listings can drop a window that closed since and reorder the rest.
+    const listed = this.openWindows.inOrder(read.windows);
+    const active = listed.findIndex((window) => window.id === screen.windowId);
     let withheld = false;
     const pixels = options?.pixels === true ? await this.pixelsFor(screen, operation).catch((cause: unknown) => {
       // Out of time or cancelled is no screenshot at all, and the observation with it.
@@ -820,6 +832,7 @@ export class DesktopSurface {
     // Pixels withheld for their secure fields still report the regions masked, none, so the harness reads masking it could not prove (MASKING_UNPROVEN), not a missing screenshot.
     return {
       ...this.snapshotOf(screen),
+      ...(listed.length >= 2 && active >= 0 ? { screens: { count: listed.length, active } } : {}),
       ...(pixels === undefined ? (withheld ? { maskedRegionCount: 0 } : {}) : { pixels: pixels.pixels, maskedRegionCount: pixels.masked }),
     };
   }
@@ -960,6 +973,8 @@ export class DesktopSurface {
 
   async perform(ref: NodeRef, action: LocatorAction, context: EngineCall): Promise<void> {
     const operation = withDeadline(context);
+    // Taken before the first wait: a key this call sends belongs to the handle open when it began.
+    const owner = this.handle;
     // Only a call that names a window lists them here: one that names none acts on the node's own window, as read.
     const listed = operation.screenId === undefined ? undefined : await this.ownWindows(operation, 'appMustRun');
     const where: CallWindow = listed === undefined ? { kind: 'active' } : this.named(operation, listed);
@@ -1052,7 +1067,7 @@ export class DesktopSurface {
             throw notActionable(`node ${binding.id} is in a window that cannot be shown to be the app's key window, so the key could land in another window`);
           }
           // Focusing can hand focus on (a dialog it opens): the driver sends the key only while the control's own element still holds it.
-          await this.sendKey(combo, window, `press ${action.key}`, operation, binding.ref);
+          await this.sendKey(combo, window, `press ${action.key}`, operation, owner, binding.ref);
         } catch (cause) {
           // The focus already moved: a retry of the whole press would focus the control a second time, which an app's focus handler sees.
           if (cause instanceof EngineError && cause.retryable) {
@@ -1264,6 +1279,7 @@ export class DesktopSurface {
     // Refused before anything is sent: with replace, the select-all and delete would already have emptied the field.
     if (text.includes('\0')) throw notActionable('a NUL character cannot be typed');
     const operation = withDeadline(context);
+    const owner = this.handle;
     // A call that names a window types into that one: it is made the key window before its focused field is read.
     const where = await this.keyWindow('type', operation);
     if (where.kind === 'pendingFirst') await this.noWindowForKey();
@@ -1283,10 +1299,10 @@ export class DesktopSurface {
     if (options.replace) {
       // Cleared as on a keyboard, select all and then delete: the app's key handlers see the delete, and a field that takes keys but refuses an accessibility write is cleared too.
       const window = focused.windowId;
-      await this.selectAll(focused, window, operation);
+      await this.selectAll(focused, window, operation, owner);
       // The app may move focus on select all, and the delete's handler on from an emptied field: the driver sends the
       // delete, and then types, only while the field's own element still holds the app's focus, and never focuses it back.
-      await afterChange('delete the selection', () => this.sendKey('backspace', window, 'delete the selection', operation, focused.ref));
+      await afterChange('delete the selection', () => this.sendKey('backspace', window, 'delete the selection', operation, owner, focused.ref));
       await afterChange('type', type);
     } else await type().catch((cause: unknown) => Promise.reject(translate(cause, 'type', true)));
     await this.settle(operation);
@@ -1300,7 +1316,7 @@ export class DesktopSurface {
    * selection cannot be set gets the key only with `physicalInput`, through
    * the real keyboard; without it, nothing is sent.
    */
-  private async selectAll(focused: NodeBinding, window: string, operation: EngineCall): Promise<void> {
+  private async selectAll(focused: NodeBinding, window: string, operation: EngineCall, owner: OpenHandle | undefined): Promise<void> {
     try {
       await this.tryRef('selectAll', focused, operation);
     } catch (cause) {
@@ -1308,18 +1324,19 @@ export class DesktopSurface {
       if (!this.options.physicalInput) {
         throw notActionable("the focused field's text cannot be selected through accessibility, and Select All sent to an app in the background selects nothing; use fill(), or set desktop({ physicalInput: true })");
       }
-      await this.sendKey(toCombo('ControlOrMeta+a', this.platform), window, 'select all', operation, focused.ref);
+      await this.sendKey(toCombo('ControlOrMeta+a', this.platform), window, 'select all', operation, owner, focused.ref);
     }
   }
 
   /** One key to whatever holds focus in the app's window. */
   async pressKey(key: string, context: EngineCall): Promise<void> {
     const operation = withDeadline(context);
+    const owner = this.handle;
     const combo = toCombo(key, this.platform);
     const where = await this.keyWindow(`press ${key}`, operation);
     const window = where.kind === 'window' ? where.id : where.kind === 'active' ? (await this.ownWindow(operation))?.id : undefined;
     if (window === undefined) await this.noWindowForKey();
-    else await this.sendKey(combo, window, `press ${key}`, operation);
+    else await this.sendKey(combo, window, `press ${key}`, operation, owner);
     // As after every other agent action: the app reacts to the key before the agent reads the screen again.
     await this.settle(operation);
   }
@@ -1348,24 +1365,39 @@ export class DesktopSurface {
    * the key goes into the process's event queue, which hands it to its key
    * window, so the driver sends it only while the window named is that one.
    * With `physicalInput`, the driver brings the window forward and presses the key
-   * on the real keyboard. On macOS, a Copy or Cut first saves the user's
-   * clipboard, which `releaseClipboard` puts back.
+   * on the real keyboard.
+   *
+   * On macOS without `physicalInput`, Select All, Copy, Cut, and Paste into an app in the background are done on its
+   * focused text through accessibility: the text a Copy or Cut takes is kept in `copied`, and a Paste inserts it. A Copy
+   * or Cut sent as a key first saves the user's clipboard, which `releaseClipboard` puts back.
+   *
+   * `owner` is the handle open when the call began, taken before its first wait: once another handle took its place,
+   * nothing is sent.
    */
-  private async sendKey(combo: string, window: string, label: string, operation: EngineCall, focusedRef?: string): Promise<void> {
+  private async sendKey(combo: string, window: string, label: string, operation: EngineCall, owner: OpenHandle | undefined, focusedRef?: string): Promise<void> {
     const pid = this.appProcess.pid;
     if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
     const physical = this.options.physicalInput;
     // As for `tryRef`: a key still unsent once the call is given up is never sent.
     const inputId = this.requireDriver().inputId();
+    // The handle the call began under closed during its reads: its key, and a Paste of its text, must not reach the
+    // app the next handle uses, nor a Copy fill that handle's buffer.
+    if (this.handle !== owner) throw invalidState(`${label}: the context that asked for the key closed before the key went to the driver; nothing was sent`);
+    const paste = this.copied;
     try {
-      const optional = { ...(focusedRef === undefined ? {} : { focusedRef }), ...(this.clipboardHolder === undefined ? {} : { clipboardHolder: this.clipboardHolder }) } satisfies Partial<PressOptions>;
-      await this.input((driver, timeoutMs) => driver.press({ pid, windowId: window, combo, physical, inputId, timeoutMs, ...optional }), {
+      const optional = {
+        ...(focusedRef === undefined ? {} : { focusedRef }),
+        ...(this.clipboardHolder === undefined ? {} : { clipboardHolder: this.clipboardHolder }),
+        ...(paste === undefined ? {} : { paste }),
+      } satisfies Partial<PressOptions>;
+      const pressed = await this.input((driver, timeoutMs) => driver.press({ pid, windowId: window, combo, physical, backgroundEdits: true, inputId, timeoutMs, ...optional }), {
         label,
         input: true,
         signal: operation.signal,
         timeoutMs: operation.timeoutMs,
         onCutOff: () => this.driver?.cancelInput(inputId),
       });
+      if (pressed.copied !== undefined && this.handle === owner) this.copied = pressed.copied;
     } catch (cause) {
       if (cause instanceof DriverFailure && cause.notDelivered && cause.details.cause === 'exact_window_focus_unconfirmed') {
         throw notActionable(`${label}: the window is not the app's key window, so a key sent to the app would land in another; nothing was sent`);
@@ -1446,20 +1478,19 @@ export class DesktopSurface {
       const raw = new Uint8Array(await readFile(file));
       const expected = { width: Math.round(screen.viewport.width * scale), height: Math.round(screen.viewport.height * scale) };
       const rects: Rect[] = secure.map((rect) => ({ x: rect.x * scale, y: rect.y * scale, width: rect.width * scale, height: rect.height * scale }));
-      const image = await windowImage(raw, expected, rects);
-      if (image === undefined) {
+      const scaledClip = clip === undefined ? undefined : { x: clip.x * scale, y: clip.y * scale, width: clip.width * scale, height: clip.height * scale };
+      const result = await windowPng(raw, expected, rects, scaledClip);
+      if (result.kind === 'mismatch') {
         const mismatch = `the window capture (${await describeCapture(raw)}) does not match the window's ${expected.width}x${expected.height} pixels`;
         if (rects.length > 0) throw unmasked(`${mismatch}, so its secure fields cannot be placed`);
         throw new EngineError('ENGINE_FAILURE', mismatch, { retryable: false });
       }
-      const kept = clip === undefined ? image : cropTo(image, { x: clip.x * scale, y: clip.y * scale, width: clip.width * scale, height: clip.height * scale });
-      if (kept === undefined) {
+      if (result.kind === 'outside') {
         throw new TestError('INVALID_ARGUMENT', `the clip (${clip?.width}x${clip?.height} at ${clip?.x}, ${clip?.y}) is outside the ${screen.viewport.width}x${screen.viewport.height} window`);
       }
-      const data = await encodePng(kept);
       // Masking runs off the event loop; a capture cancelled meanwhile is not returned.
       if (operation.signal.aborted) throw abortError(operation.signal, 'screenshot');
-      return { pixels: { data, mediaType: 'image/png', width: kept.width, height: kept.height, scale }, masked: rects.length };
+      return { pixels: { data: result.data, mediaType: 'image/png', scale }, masked: rects.length };
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

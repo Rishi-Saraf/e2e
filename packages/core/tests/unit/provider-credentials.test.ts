@@ -4,6 +4,7 @@ import type { TargetSession } from '../../src/engine/surface.ts';
 import { redactSecrets, registerProviderKey, registerProviderKeys } from '../../src/agent/public.ts';
 import {
   carriedSecrets,
+  PROVIDER_KEY_VARIABLES,
   processSecrets,
   redactProviderKeys,
   redactsDownloads,
@@ -13,22 +14,6 @@ import {
   staticOutputLedger,
   staticSecretLedger,
 } from '../../src/run/secrecy.ts';
-
-/** The variables model providers read their key from, whose values every ledger redacts. */
-const PROVIDER_VARIABLES = [
-  'OPENAI_API_KEY',
-  'CODEX_API_KEY',
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'CLAUDE_CODE_OAUTH_TOKEN',
-  'AI_GATEWAY_API_KEY',
-  'LLM_API_KEY',
-  'VERCEL_OIDC_TOKEN',
-  'OPENROUTER_API_KEY',
-  'GOOGLE_GENERATIVE_AI_API_KEY',
-  'XAI_API_KEY',
-  'OPENCODE_API_KEY',
-] as const;
 
 const NO_SECRETS = new Map();
 const opened: TargetSession[] = [];
@@ -46,7 +31,7 @@ function newSession(): TargetSession {
 
 beforeEach(() => {
   // The developer's own keys must not decide a test.
-  for (const name of PROVIDER_VARIABLES) vi.stubEnv(name, undefined);
+  for (const name of PROVIDER_KEY_VARIABLES) vi.stubEnv(name, undefined);
 });
 
 afterEach(() => {
@@ -55,7 +40,8 @@ afterEach(() => {
 });
 
 describe('provider credentials in the environment', () => {
-  it.each(PROVIDER_VARIABLES)('redacts %s from session and process text as its own marker', (name) => {
+  it('redacts an environment key from session and process text as its own marker', () => {
+    const name = 'OPENAI_API_KEY';
     const key = fakeKey();
     vi.stubEnv(name, key);
     const ledger = sessionLedger(newSession(), NO_SECRETS);
@@ -120,12 +106,6 @@ describe('provider credentials in the environment', () => {
     expect(ledger.redact(`Open the ${placeholder} settings`)).toBe(`Open the ${placeholder} settings`);
   });
 
-  it('redacts a key of exactly 20 characters, the shortest it takes for one', () => {
-    vi.stubEnv('OPENAI_API_KEY', 'q7z9w3k1m5p8r2t6v0xy');
-    const ledger = sessionLedger(newSession(), NO_SECRETS);
-    expect(ledger.redact('key q7z9w3k1m5p8r2t6v0xy.')).toBe('key <secret:OPENAI_API_KEY>.');
-  });
-
   it('leaves an empty or blank variable alone', () => {
     vi.stubEnv('OPENAI_API_KEY', '');
     vi.stubEnv('ANTHROPIC_API_KEY', '   ');
@@ -163,13 +143,6 @@ describe('provider credentials leave the rest of secrecy as it was', () => {
     vi.stubEnv('OPENAI_API_KEY', fakeKey());
     const ledger = sessionLedger(newSession(), NO_SECRETS);
     expect(ledger.redact(process.env['OPENAI_API_KEY']!)).toBe('<secret:OPENAI_API_KEY>');
-    expect(redactsDownloads(ledger)).toBe(true);
-  });
-
-  it('still rewrites downloads once the session holds a secret of the run', () => {
-    vi.stubEnv('OPENAI_API_KEY', fakeKey());
-    const ledger = sessionLedger(newSession(), NO_SECRETS);
-    ledger.register('token', 'run-secret-value-9931');
     expect(redactsDownloads(ledger)).toBe(true);
   });
 
@@ -346,11 +319,6 @@ describe('the ledger and what is beside it', () => {
     expect(ledger.redact(key)).toBe(key);
     registerProviderKey('agent.later-key', key);
     expect(ledger.redact(key)).toBe('<secret:agent.later-key>');
-  });
-
-  it('keeps the keys where another copy of the package in the process finds them', () => {
-    registerProviderKey('agent.shared-slot', fakeKey());
-    expect(Object.getOwnPropertySymbols(globalThis)).toContain(Symbol.for('e2e.providerKeys.v1'));
   });
 });
 

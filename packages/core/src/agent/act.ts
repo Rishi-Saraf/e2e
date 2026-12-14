@@ -19,6 +19,7 @@
 
 import type { ToolExecutionOptions } from 'ai';
 import { isFileApp } from '../config/app.ts';
+import { diagnosticCall } from '../engine/surface.ts';
 import { plainToolOutput } from '../cache/tool-call.ts';
 import { executorRedactors } from './redaction.ts';
 import { executeProjectTool, replayCheck, toolAppliesTo } from './tool.ts';
@@ -319,7 +320,7 @@ class ActDispatch {
     );
     this.accounting.metrics.ledgerBytes = ledger.bytes;
     const replayedPrefix = this.stepCache?.replayedPrefix;
-    const { budgets, observe, read, actions } = this.bindings;
+    const { budgets, observe, actions } = this.bindings;
     const context: StepExecutorContext = {
       step: {
         kind: this.spec.kind,
@@ -348,7 +349,6 @@ class ActDispatch {
       agentContext: this.agent.agentContext,
       budgets,
       observe,
-      read,
       attachTranscript: (text) => {
         // Debug detail only: transcripts are model prose and can be large.
         if (this.runtime.debug?.enabled === true && typeof text === 'string' && text !== '') {
@@ -428,7 +428,7 @@ class ActDispatch {
     if (signal.aborted) return undefined;
     try {
       const operation = this.accounting.operation();
-      const capture = screenshot('assert', operation);
+      const capture = screenshot('assert', diagnosticCall(operation));
       void capture.catch(() => undefined);
       const relative = await withTimeout(
         withAbort(capture, signal, () => new Error('the step ended before its evidence was captured')),
@@ -597,7 +597,6 @@ class ActDispatch {
     };
     const context = {
       observe: this.bindings.observe,
-      read: this.bindings.read,
       attachScreenshot: (pixels: ExecutorPixels, label: string) => this.attachScreenshot(pixels, label),
     };
     const output = await this.bindings.budgets.runTool({ name: call.name, mutates: false }, async () =>

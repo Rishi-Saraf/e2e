@@ -1,229 +1,308 @@
 {
   "nodes": [
     {
-      "type": "Application",
-      "enabled": true,
-      "hittable": false,
       "index": 0,
-      "depth": 0,
-      "rect": {
-        "y": 0,
-        "height": 874,
-        "width": 402,
-        "x": 0
-      },
+      "type": "Application",
+      "role": "UIApplication",
       "label": "e2e Benchmark",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 402,
+        "height": 874
+      },
+      "enabled": true,
+      "depth": 0,
+      "pid": 21153,
+      "hittable": false,
       "ref": "e1",
       "kind": "application"
     },
     {
-      "parentIndex": 0,
-      "type": "Other",
-      "enabled": true,
-      "hittable": true,
       "index": 1,
-      "depth": 1,
-      "rect": {
-        "y": 0,
-        "height": 874,
-        "width": 402,
-        "x": 0
-      },
-      "label": "Benchmark Examples",
-      "ref": "e2",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
-      "label": "Benchmark Examples",
-      "enabled": true,
-      "index": 2,
-      "rect": {
-        "y": 62,
-        "height": 54,
-        "width": 402,
-        "x": 0
-      },
-      "depth": 2,
-      "identifier": "Apple Pay Billing Address",
+      "parentIndex": 0,
       "type": "NavigationBar",
-      "parentIndex": 1,
-      "ref": "e3",
+      "role": "UINavigationBar",
+      "identifier": "Apple Pay Billing Address",
+      "rect": {
+        "x": 0,
+        "y": 62,
+        "width": 402,
+        "height": 54
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 21153,
+      "hittable": true,
+      "ref": "e2",
       "kind": "navigation-bar"
     },
     {
-      "hittable": true,
-      "label": "Benchmark Examples",
-      "enabled": true,
-      "index": 3,
-      "rect": {
-        "y": 62,
-        "height": 44,
-        "width": 44,
-        "x": 16
-      },
-      "depth": 3,
-      "identifier": "BackButton",
+      "index": 2,
+      "parentIndex": 1,
       "type": "Button",
-      "parentIndex": 2,
-      "ref": "e4",
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Benchmark Examples",
+      "identifier": "BackButton",
+      "rect": {
+        "x": 16,
+        "y": 62,
+        "width": 44,
+        "height": 44
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 21153,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
-      "hittable": true,
-      "label": "Apple Pay Billing Address",
-      "enabled": true,
-      "index": 4,
-      "rect": {
-        "y": 73.66666666666666,
-        "height": 20.66666666666667,
-        "width": 201.66666666666663,
-        "x": 100
-      },
-      "depth": 3,
+      "index": 3,
+      "parentIndex": 1,
       "type": "StaticText",
-      "parentIndex": 2,
+      "role": "UILabel",
+      "label": "Apple Pay Billing Address",
+      "rect": {
+        "x": 100,
+        "y": 73.66666666666666,
+        "width": 201.66666666666663,
+        "height": 20.66666666666667
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 21153,
+      "hittable": true,
+      "ref": "e4",
+      "kind": "text"
+    },
+    {
+      "index": 4,
+      "parentIndex": 0,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Order summary",
+      "rect": {
+        "x": 123,
+        "y": 372.3333435058594,
+        "width": 156,
+        "height": 26.33331298828125
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 21153,
+      "hittable": true,
       "ref": "e5",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "Order summary",
-      "enabled": true,
       "index": 5,
-      "rect": {
-        "y": 0,
-        "height": 874,
-        "width": 402,
-        "x": 0
-      },
-      "depth": 2,
-      "type": "Other",
-      "parentIndex": 1,
-      "ref": "e6",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
-      "label": "Order summary",
-      "enabled": true,
-      "index": 6,
-      "rect": {
-        "y": 116,
-        "height": 758,
-        "width": 402,
-        "x": 0
-      },
-      "depth": 3,
-      "type": "Other",
-      "parentIndex": 5,
-      "ref": "e7",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
-      "label": "Order summary",
-      "enabled": true,
-      "index": 7,
-      "rect": {
-        "y": 372.3333435058594,
-        "height": 26.33331298828125,
-        "width": 156,
-        "x": 123
-      },
-      "depth": 4,
+      "parentIndex": 4,
       "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Order summary",
+      "rect": {
+        "x": 123,
+        "y": 372.3333435058594,
+        "width": 156,
+        "height": 26.33331298828125
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 21153,
+      "hittable": true,
+      "ref": "e6",
+      "kind": "text"
+    },
+    {
+      "index": 6,
+      "parentIndex": 0,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Trail Mix 500 g — $6.99",
+      "rect": {
+        "x": 40.33333396911621,
+        "y": 431.3333339691162,
+        "width": 321.33331298828125,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 21153,
+      "hittable": true,
+      "ref": "e7",
+      "kind": "text"
+    },
+    {
+      "index": 7,
       "parentIndex": 6,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Trail Mix 500 g — $6.99",
+      "rect": {
+        "x": 40.33333396911621,
+        "y": 431.3333339691162,
+        "width": 321.33331298828125,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 21153,
+      "hittable": true,
       "ref": "e8",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "Trail Mix 500 g — $6.99",
-      "enabled": true,
       "index": 8,
-      "rect": {
-        "y": 431.3333339691162,
-        "height": 18,
-        "width": 321.33331298828125,
-        "x": 40.33333396911621
-      },
-      "depth": 4,
+      "parentIndex": 0,
       "type": "StaticText",
-      "parentIndex": 6,
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Rush delivery — $2.00",
+      "rect": {
+        "x": 40.33333396911621,
+        "y": 455.3333320617676,
+        "width": 321.33331298828125,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 21153,
+      "hittable": true,
       "ref": "e9",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "Rush delivery — $2.00",
-      "enabled": true,
       "index": 9,
-      "rect": {
-        "y": 455.3333320617676,
-        "height": 18,
-        "width": 321.33331298828125,
-        "x": 40.33333396911621
-      },
-      "depth": 4,
+      "parentIndex": 8,
       "type": "StaticText",
-      "parentIndex": 6,
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Rush delivery — $2.00",
+      "rect": {
+        "x": 40.33333396911621,
+        "y": 455.3333320617676,
+        "width": 321.33331298828125,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 21153,
+      "hittable": true,
       "ref": "e10",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "Total — $8.99",
-      "enabled": true,
       "index": 10,
-      "rect": {
-        "y": 483.33333587646484,
-        "height": 19.333343505859375,
-        "width": 321.33331298828125,
-        "x": 40.33333396911621
-      },
-      "depth": 4,
+      "parentIndex": 0,
       "type": "StaticText",
-      "parentIndex": 6,
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Total — $8.99",
+      "rect": {
+        "x": 40.33333396911621,
+        "y": 483.33333587646484,
+        "width": 321.33331298828125,
+        "height": 19.333343505859375
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 21153,
+      "hittable": true,
       "ref": "e11",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "A billing address is required to complete this payment.",
-      "enabled": true,
       "index": 11,
-      "rect": {
-        "y": 534.6666564941406,
-        "height": 17,
-        "width": 350.3333435058594,
-        "x": 25.66666603088379
-      },
-      "depth": 4,
+      "parentIndex": 10,
       "type": "StaticText",
-      "parentIndex": 6,
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Total — $8.99",
+      "rect": {
+        "x": 40.33333396911621,
+        "y": 483.33333587646484,
+        "width": 321.33331298828125,
+        "height": 19.333343505859375
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 21153,
+      "hittable": true,
       "ref": "e12",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "Buy with Apple Pay",
-      "enabled": true,
       "index": 12,
+      "parentIndex": 0,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "A billing address is required to complete this payment.",
       "rect": {
-        "y": 568,
-        "height": 49.666656494140625,
-        "width": 354,
-        "x": 24
+        "x": 25.66666603088379,
+        "y": 534.6666564941406,
+        "width": 350.3333435058594,
+        "height": 17
       },
-      "depth": 4,
-      "identifier": "apple-pay-button",
-      "type": "Other",
-      "parentIndex": 6,
+      "enabled": true,
+      "depth": 1,
+      "pid": 21153,
+      "hittable": true,
       "ref": "e13",
+      "kind": "text"
+    },
+    {
+      "index": 13,
+      "parentIndex": 12,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "A billing address is required to complete this payment.",
+      "rect": {
+        "x": 25.66666603088379,
+        "y": 534.6666564941406,
+        "width": 350.3333435058594,
+        "height": 17
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 21153,
+      "hittable": true,
+      "ref": "e14",
+      "kind": "text"
+    },
+    {
+      "index": 14,
+      "parentIndex": 0,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Buy with Apple Pay",
+      "identifier": "apple-pay-button",
+      "rect": {
+        "x": 24,
+        "y": 568,
+        "width": 354,
+        "height": 49.666656494140625
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 21153,
+      "hittable": true,
+      "ref": "e15",
       "kind": "other"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

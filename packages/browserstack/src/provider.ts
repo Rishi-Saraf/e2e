@@ -1,19 +1,21 @@
 /**
  * BrowserStack App Automate's real Android and iOS devices as a
- * `DeviceProvider` for the mobile engine, through agent-device's built-in
- * `browserstack` provider: each lease comes from its own agent-device daemon,
- * which runs the session over BrowserStack's Appium hub.
+ * `DeviceProvider` for the mobile engine, through agent-device's
+ * `@agent-device/browserstack` plugin: each lease comes from its own
+ * agent-device daemon, which runs the session over BrowserStack's Appium hub.
  */
 
 import { isAbsolute, resolve } from 'node:path';
-import type { DeviceLease, DeviceProvider, DeviceRequest } from '@e2e-dev/mobile';
-import { agentDeviceLeases, type LeaseSelectors } from '@e2e-dev/mobile/lease';
-import { ConfigurationError, rejectUnknownKeys, type ProviderRecordContext, type ProviderRecording } from 'e2e/engine';
+import type { DeviceLease, DeviceProvider, DeviceRequest, ProviderRecordContext, ProviderRecording } from '@e2e-dev/mobile';
+import { agentDeviceLeases, agentDevicePlugin, type LeaseSelectors } from '@e2e-dev/mobile/lease';
+import { ConfigurationError, rejectUnknownKeys } from 'e2e/engine';
 import { browserstackCredentials, type BrowserStackCredentials } from './credentials.ts';
 import { browserstackApiEndpoint, findSession, uploadAppFromUrl, type SessionRef } from './sessions.ts';
 
 /** agent-device's name for BrowserStack, as the lease provider and the tenant. */
 const PROVIDER = 'browserstack';
+
+const plugin = agentDevicePlugin(import.meta.resolve('@agent-device/browserstack'));
 
 /** The dashboard project sessions are grouped under when `project` is absent. */
 const DEFAULT_PROJECT = 'e2e';
@@ -155,6 +157,7 @@ export function browserstack(options: BrowserStackOptions): DeviceProvider {
   return {
     name: PROVIDER,
     async acquire(request: DeviceRequest): Promise<DeviceLease> {
+      plugin.assertVersion(request.agentDeviceVersion);
       if (request.appPath !== undefined) throw new Error("BrowserStack installs the app from `app`; leave the target's `app.appPath` out");
       if (noResignApp && request.platform !== 'ios') throw new ConfigurationError('INVALID_CONFIG', 'browserstack: `noResignApp` applies to iOS only');
       const credentials = browserstackCredentials(request.env);
@@ -174,6 +177,7 @@ export function browserstack(options: BrowserStackOptions): DeviceProvider {
         env: { BROWSERSTACK_USERNAME: credentials.username, BROWSERSTACK_ACCESS_KEY: credentials.accessKey },
         selectors,
         summary: `${device}, ${request.platform} ${osVersion}; session ${selectors.providerSessionName} reserved`,
+        prepareHome: plugin.prepareHome,
       });
     },
     release: (lease, context) => leases.release(lease, context),

@@ -1,28 +1,25 @@
 import { launch } from '@e2e-dev/core';
-import { createAgent } from '@e2e-dev/core/agent';
 import { web } from '@e2e-dev/web/engine';
 import { gateway } from 'ai';
 import { z } from 'zod';
 
-await using shop = await launch(web(), { app: { url: 'https://shop.example.com' } });
-await using session = await shop.newSession();
-await session.app.open('/products/A-1001');
-
-const agent = createAgent(session, {
-  model: gateway('anthropic/claude-sonnet-5-5'),
-  cache: { dir: '.shop-bot/cache' },
+await using root = await launch(web(), {
+  app: { url: 'https://shop.example.com' },
+  agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+  // An explicit mode records in CI too, where a defaulted one only replays.
+  cache: { dir: '.shop-bot/cache', mode: 'read-write' },
 });
+await using context = await root.create({ name: 'best-coupon' });
+await context.app.open('/products/A-1001');
 
-await agent.act('Add the item to the cart and apply the coupon with the largest discount', {
-  cacheKey: 'cart-best-coupon',
-});
+await context.agent.act('Add the item to the cart and apply the coupon with the largest discount');
 // A check after the step lets the cache keep its recording.
-await session.screen.getByRole('button', /pay now/i).waitFor();
+await context.screen.getByRole('button', /pay now/i).waitFor();
 
-const order = await agent.extract('the order total', { schema: z.object({ total: z.number() }) });
+const order = await context.agent.extract('the order total', { schema: z.object({ total: z.number() }) });
 if (order.total <= 39_000) {
   try {
-    await session.screen.getByRole('button', /pay now/i).tap();
+    await context.screen.getByRole('button', /pay now/i).tap();
   } catch (error) {
     // A failed tap may still have reached the server:
     // check the order list, never retry the payment.

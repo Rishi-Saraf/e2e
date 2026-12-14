@@ -8,8 +8,9 @@ description: "Referência da API de e2e/runner, que roda uma suíte de testes ou
 `e2e/runner` roda uma suíte a partir do código, sem chamar a CLI. `run` roda
 os testes e retorna o relatório deles, `explore` roda uma exploração e
 retorna os achados dela, e `list` retorna uma seleção. `openHost` foi removido
-no `e2e` 0.27.0; para usar os engines e o agente do e2e dentro do Playwright
-Test, do Vitest ou de outro test runner, use o [`@e2e-dev/core`](/core#use-in-another-test-runner).
+no `e2e` 0.27.0; para controlar as engines e o agente do e2e dentro do
+Playwright Test, do Vitest ou de outro runner de testes, use o
+[`@e2e-dev/core`](/core#use-in-another-test-runner).
 
 <Note>
 `run`, `list` e `explore` precisam do Node.js. No Bun, eles lançam
@@ -65,11 +66,13 @@ process.exitCode = result.exitCode;
 | `cwd` | `'apps/web'` | `string` | o diretório de trabalho atual |
 | `config` | `'e2e.ci.config.ts'` | `string \| E2EConfig` | o `e2e.config.ts` descoberto |
 | `files` | `['tests/signup.e2e.ts:12']` | `readonly string[]` | a suíte configurada |
-| `changedSince` | `'origin/main'` | `string` | - |
-| `sinceLastRun` | `true` | `boolean` | - |
+| `targets`, `tags`, `grep` e as outras [opções de `list`](#list) | `{ grep: [/checkout/] }` | como em `list` | - |
 | `interruptSignal` | `controller.signal` | `AbortSignal` | - |
 | `onEvent` | `(event) => {}` | `RunEventSink` | - |
 
+- `run` seleciona os testes com todas as [opções de `list`](#list), com os
+  mesmos nomes e o mesmo significado. As opções além de `files`,
+  `changedSince` e `sinceLastRun` estão disponíveis a partir do `e2e` 0.27.0.
 - `files` aceita caminhos, globs, nomes simples ou `file:line`.
 - `changedSince` funciona como [`--changed-since`](/filters).
 - `sinceLastRun` funciona como [`--since-last-run`](/reference/cli#since-last-run).
@@ -295,8 +298,8 @@ deixou de fora. `list` retorna todos os pares `filtered`.
 
 Uma falha é o mesmo erro classificado com que `e2e list` sai. Reconheça o
 erro com [`isE2EError`](#ise2eerror) e escolha o tratamento pelo
-`error.code`. O erro passa pela ocultação e não traz um `cause` bruto: uma configuração que carrega uma chave
-e depois falha pode citar essa chave.
+`error.code`. O erro passa pela ocultação e não traz um `cause` bruto: uma
+configuração que carrega uma chave e depois falha pode citar essa chave.
 
 | Lança | Quando |
 | --- | --- |
@@ -329,6 +332,6 @@ são exportados de `e2e/runner`.
 | `ExploreOptions`, `ExploreResult` | As opções e o resultado de [`explore`](#explore) |
 | `RunEventSink` | O callback `onEvent` |
 | `ListOptions`, `ListResult`, `ListedPair` | As opções, o resultado e um par de [`list`](#list) |
-| `StepProgress`, `StepRecord` | Um evento de progresso de `onStep`, e um passo que `steps()` retorna |
-| `SerializedError` | Uma falha que `close()` retorna |
+| `StepProgress` | Um payload de progresso de passo entregue por `onEvent` |
+| `SerializedError` | Um payload de erro serializado entregue por `onEvent` ou por um relatório |
 

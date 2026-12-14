@@ -3,4 +3,4 @@
 'e2e': patch
 ---
 
-Keep the visible selection in folded MCP observations when hidden rows are also selected.
+Fix folded `e2e mcp` observations hiding the visible selected row when hidden rows are also selected.

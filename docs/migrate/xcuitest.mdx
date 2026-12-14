@@ -1,0 +1,324 @@
+---
+title: From XCUITest
+description: "Migrate iOS XCUITest suites from Swift to e2e in TypeScript, keeping your app build and accessibilityIdentifier values, with a map of XCUIApplication, queries, gestures, and assertions."
+---
+
+import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';
+
+export const migrationPrompt = `Migrate this project's XCUITest suite to e2e, one test class at a time. Docs: \`https://e2e.com/docs/migrate/xcuitest.md\` and \`https://e2e.com/docs/mobile.md\`
+
+1. Read the migration guide above. It maps Xcode test setup, \`XCUIApplication\`, element queries, gestures, and \`XCTAssert\` calls to e2e, and lists what e2e doesn't have yet. The mobile guide covers simulators, physical iPhones, and app builds.
+2. e2e tests run in Node, in TypeScript. If the project has no \`package.json\`, create the test project in an \`e2e/\` folder beside the \`.xcodeproj\` or \`.xcworkspace\`.
+3. If the test project has no e2e config (\`e2e.config.ts\`, \`.mts\`, \`.js\`, or \`.mjs\`), run \`npx e2e init --yes --engine mobile\` (or the pnpm or bun equivalent) there. It writes a mobile config with one iOS target and an example test against the Settings app, and installs nothing yet. Rewrite \`tests/example.e2e.ts\` for your app or delete it.
+4. Read the e2e skill (\`npx e2e guide\` prints it, \`npx e2e guide <topic>\` prints a topic) and follow it for every step below.
+5. If you ran init, ask me which model to use for agent steps: a ChatGPT, GitHub Copilot, OpenCode Console, or SuperGrok subscription, an API key, or a local model. Configure it with its provider package. If it needs a sign-in, give me the \`npx e2e login\` command and wait until I confirm.
+6. Port the Xcode scheme and test plan into \`e2e.config.ts\`: \`mobile({ platform: 'ios', device })\`, \`app: { bundleId, appPath, launchArguments, permissions }\` from \`PRODUCT_BUNDLE_IDENTIFIER\` and the test setup. Move passwords and tokens into \`credentials\` or \`secrets\`.
+7. Install dependencies, then run \`npx e2e doctor\` (e2e 0.23.0 or newer) and fix what it reports.
+8. List the \`XCTestCase\` classes in the UI testing target and ask me which one to move first. Suggest a flow whose \`waitForExistence\` waits or brittle element queries break often.
+9. Check each XCUITest call in that class against "What e2e doesn't have yet". Use the "Use today" or "Use instead" entry, or leave the test in XCUITest and say why. Then rewrite the test as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default) using the guide's mapping tables. Start it with \`app.open()\`, since nothing launches on its own.
+10. Keep the launch and the final assertions deterministic, with \`app.open()\` and locator assertions. Where a run of scripted taps breaks often, propose an \`agent.act\` goal for it instead.
+11. Build and install the \`.app\` on the simulator, run the new file with \`npx e2e run <file>\`, and fix it until it passes. Keep the Swift test in the UI testing target until I confirm it can go.
+12. Summarize which tests moved, which stayed in XCUITest, and why.`;
+
+e2e replaces your Xcode UI Testing Bundle with TypeScript tests that drive
+your normal Debug or Release `.app` build on an iOS simulator or connected
+iPhone. Your existing `accessibilityIdentifier` values work with `getByTestId`,
+and both suites can share the same simulator while you move one test class at
+a time.
+
+<SetupPrompt>
+
+<Prompt description={migrationPrompt} children={migrationPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migrate#let-an-agent-migrate-the-suite) records what moved in a progress file and keeps the XCUITest target running until you retire each test.
+
+## Port the setup
+
+<Note>Set up an iOS target with the [mobile guide](/mobile) and a model with the [quickstart](/quickstart). Only agent steps need a model. Put the e2e project in an `e2e/` folder beside your `.xcodeproj` or `.xcworkspace`.</Note>
+
+| XCUITest / Xcode | e2e |
+| --- | --- |
+| UI Testing Bundle target (`*UITests.swift`) | `e2e/` folder with `tests/**/*.e2e.ts` |
+| `PRODUCT_BUNDLE_IDENTIFIER` | `app: { bundleId }` on the target |
+| DerivedData `.app` build product | `app: { appPath }`, installed with `xcrun simctl install` or `context.installApp()` |
+| `-destination 'platform=iOS Simulator,name=iPhone 17'` | `mobile({ platform: 'ios', device: 'iPhone 17' })` |
+| `app.launchArguments` | `app.launchArguments` on the target: a list of strings for `ProcessInfo.processInfo.arguments`, or an object for `UserDefaults` arguments |
+| Test Plan parallel execution (simulator clones) | `workers` with a `device: ['iPhone 17', 'iPhone 17 Pro']` pool |
+| Test Plan repetitions (retry on failure) | `retries` in `e2e.config.ts`, or `{ retries }` on a test |
+| Scheme Test pre-actions and post-actions | [Services](/services), or run setup scripts before `e2e run` |
+
+```ts title="e2e/e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+export default {
+  targets: [
+    {
+      name: 'ios',
+      engine: mobile({ platform: 'ios', device: 'iPhone 17' }),
+      app: {
+        bundleId: 'com.example.app',
+        appPath: '../build/Build/Products/Debug-iphonesimulator/MyApp.app',
+        launchArguments: ['-uitesting', '-mockServer', 'http://localhost:9001'],
+        permissions: { camera: 'grant', location: 'grant' },
+      },
+    },
+  ],
+  workers: 1,
+} satisfies E2EConfig;
+```
+
+## Rewrite one test
+
+Start with a UI test whose `waitForExistence` calls or nested element queries
+break often.
+
+```swift title="XCUITest (LoginUITests.swift)"
+import XCTest
+
+final class LoginUITests: XCTestCase {
+    let app = XCUIApplication()
+
+    override func setUp() {
+        continueAfterFailure = false
+        app.launchArguments = ["-uitesting"]
+        app.launch()
+    }
+
+    func testSignsIn() {
+        let email = app.textFields["email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        email.tap()
+        email.typeText("ada@example.test")
+
+        let password = app.secureTextFields["password"]
+        password.tap()
+        password.typeText("hunter2")
+
+        app.buttons["Sign in"].tap()
+
+        let welcome = app.staticTexts["welcome"]
+        XCTAssertTrue(welcome.waitForExistence(timeout: 10))
+        XCTAssertEqual(welcome.label, "Welcome, Ada")
+    }
+}
+```
+
+```ts title="e2e (e2e/tests/login.e2e.ts)"
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('signs in', async ({ app, screen }) => {
+  await app.open();
+  await screen.getByTestId('email').fill('ada@example.test');
+  await screen.getByTestId('password').fill('hunter2');
+  await screen.getByRole('button', 'Sign in').tap();
+  await expect(screen.getByTestId('welcome')).toHaveText('Welcome, Ada', { timeout: 10_000 });
+});
+```
+
+- Nothing launches on its own, so the test starts with `app.open()`.
+- Actions wait for their element and assertions retry, so `waitForExistence`
+  goes away.
+
+Where a run of scripted taps breaks often, one `agent.act` goal can replace
+it. The [replay cache](/cache) records its actions once a later check passes,
+and the next run replays them without a model call. Put passwords in
+[configured credentials](/authentication) so the model never sees them:
+
+```ts
+import { credentials } from 'e2e';
+
+const ada = credentials.user('ada');
+await agent.act('sign in as {username}', { params: { username: ada.username, password: ada.password } });
+```
+
+## Map each XCUITest call
+
+<AccordionGroup>
+<Accordion title="Queries and element types">
+
+| XCUITest | e2e |
+| --- | --- |
+| `app.buttons["Sign in"]` (by label) | `screen.getByRole('button', 'Sign in')` |
+| `app.buttons["submit-btn"]` (by `accessibilityIdentifier`) | `screen.getByTestId('submit-btn')` |
+| `app.textFields["email"]`, `secureTextFields`, `searchFields`, `textViews` | `screen.getByTestId('email')`, or `screen.getByRole('textbox', 'Email')` |
+| `app.staticTexts["Welcome, Ada"]` | `screen.getByText('Welcome, Ada')` |
+| `app.switches["Notifications"]` | `screen.getByRole('switch', 'Notifications')` |
+| `app.sliders["Volume"]`, `app.steppers["Quantity"]` | `screen.getByRole('slider', 'Volume')`, `screen.getByRole('spinbutton', 'Quantity')` |
+| `app.tabBars.buttons["Profile"]`, `segmentedControls.buttons["Week"]` | `screen.getByRole('tab', 'Profile')`, `screen.getByRole('tab', 'Week')` |
+| `app.cells["order-1"]` | `screen.getByTestId('order-1')` or `screen.getByRole('listitem', 'Order 1')` |
+| `app.navigationBars["Settings"]`, `app.alerts["Delete?"]`, `app.sheets["Share"]` | `screen.getByRole('navigation', 'Settings')`, `getByRole('alert', 'Delete?')`, `getByRole('dialog', 'Share')` |
+| `app.otherElements["card"]`, `app.descendants(matching: .any)["card"]` | `screen.getByTestId('card')` |
+| `app.tables["orders"].cells.element(boundBy: 2)` | `screen.getByTestId('orders').getByRole('listitem').nth(2)` |
+| `.firstMatch` | `.first()` |
+| `NSPredicate(format: "label CONTAINS[c] %@", "Ada")` | `screen.getByLabel(/ada/i)` or `screen.getByLabel('Ada', { exact: false })` |
+| `NSPredicate(format: "identifier == %@ AND label == %@", "row", "Total")` | `context.locator('id=row label="Total"')` (compares case-insensitively after collapsing whitespace); when `row` is already unique, `screen.getByTestId('row')` with `expect(...).toHaveAttribute('label', 'Total')` |
+
+`getByText`, `getByLabel`, and `getByTestId` match the whole string, case
+included. Like XCUITest without `.firstMatch`, an e2e action fails with
+`LOCATOR_AMBIGUOUS` when several elements match. See
+[Roles](/reference/mobile#roles) for the full iOS type mapping.
+
+</Accordion>
+<Accordion title="Actions and gestures">
+
+| XCUITest | e2e |
+| --- | --- |
+| `.tap()`, `.doubleTap()`, `.tap(withNumberOfTaps: 3, numberOfTouches: 1)` | `.tap()`, `.doubleTap()`, `.tap({ count: 3 })` |
+| `.press(forDuration: 1.5)` | `.longPress({ duration: 1500 })` (default 1000 ms) |
+| `.typeText("Ada")` | `.fill('Ada')` (clears first) or `.pressSequentially('Ada')` (types without clearing) |
+| `.typeText("\n")`, `.typeText(XCUIKeyboardKey.delete.rawValue)` | `.press('Enter')`, `.press('Backspace')`. On Revyl iOS, Backspace is [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): `.fill()` the shorter text there |
+| `app.keys["Return"].tap()` | `context.keyboard.press('Enter')` |
+| `.swipeUp()`, `.swipeDown()`, `.swipeLeft()`, `.swipeRight()` | `.swipe({ direction: 'down' })`, `'up'`, `'right'`, `'left'`. XCUITest names the finger's direction, e2e the content's |
+| `.press(forDuration: 0.5, thenDragTo: target)` | `.dragTo(target)` |
+| `el.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()` | `.tap()`; for another 0-1 normalized offset, multiply by `el.boundingBox()` width and height for `.tap({ position: { x, y } })`, and add the box's `x` and `y` for `screen.tapAt({ x, y })` |
+| Swiping in a loop until a cell appears | `list.scrollUntilVisible(el)`, or `list.scrollTo('bottom')` / `scrollTo('top')` |
+| `UIPasteboard.general.string = "SAVE20"` | `context.setClipboard('SAVE20')`, `context.clipboard()` |
+
+</Accordion>
+<Accordion title="Assertions">
+
+| XCUITest | e2e |
+| --- | --- |
+| `XCTAssertTrue(el.waitForExistence(timeout: 10))` | `await expect(el).toBeAttached({ timeout: 10_000 })` (or `toBeVisible` when it must also be uncovered) |
+| `XCTAssertTrue(el.exists)`, `XCTAssertFalse(el.exists)` | `await expect(el).toBeAttached()`, `toBeAttached({ attached: false })` |
+| `XCTAssertTrue(el.isHittable)` | `await expect(el).toBeVisible()`, or `await expect(context.locator('id=... hittable')).toBeAttached()` when hittability itself is what the test guards |
+| `XCTAssertFalse(el.isHittable)` | `await expect(el).toBeHidden()`, `toBeDisabled()` when the element stays visible but disabled, or `await expect(context.locator('id=... hittable')).toBeAttached({ attached: false })` |
+| `el.waitForNonExistence(timeout: 5)` | `await expect(el).toBeAttached({ attached: false, timeout: 5_000 })` (use a test-id, label, or text locator when the keyboard can cover it) |
+| `XCTAssertEqual(el.label, "Welcome")` | `await expect(el).toHaveAccessibleName('Welcome')` or `toHaveText('Welcome')` |
+| `XCTAssertEqual(el.value as? String, "ada@example.test")` | `await expect(el).toHaveValue('ada@example.test')` |
+| `XCTAssertEqual(el.value as? String, "1")` (on a switch) | `await expect(el).toBeChecked()` |
+| `XCTAssertTrue(el.isEnabled)`, `XCTAssertFalse(el.isEnabled)` | `await expect(el).toBeEnabled()`, `toBeDisabled()` |
+| `XCTAssertTrue(el.isSelected)` | `await expect(el).toBeSelected()` |
+| `XCTAssertEqual(app.cells.count, 5)` | `await expect(screen.getByRole('listitem')).toHaveCount(5)` |
+| `XCTNSPredicateExpectation`, `wait(for:timeout:)` | `await expect.poll(async () => ...).toBe(...)` |
+| `XCTAttachment(screenshot: app.screenshot())` | `app.screenshot('label')`, `locator.screenshot('label')`, or [`toHaveScreenshot`](/visual-testing) to compare |
+
+</Accordion>
+<Accordion title="App, device, and lifecycle">
+
+| XCUITest | e2e |
+| --- | --- |
+| `app.launch()` | `await app.open()` (or `app.restart()` for a fresh launch mid-test) |
+| `app.activate()` | `await context.openApp('com.example.app')` without `relaunch` |
+| `app.terminate()` | `await context.closeApp()` |
+| `XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()` | `await context.openApp('com.apple.Preferences', { relaunch: true })` |
+| `app.open(URL(string: "myapp://orders/42")!)` | `await context.openLink('myapp://orders/42')` |
+| `XCUIDevice.shared.orientation = .landscapeLeft` | `await context.setOrientation('landscape-left')` |
+| `XCUIDevice.shared.press(.home)` | `await context.home()` |
+| `XCUIDevice.shared.press(.volumeUp)` | `await context.pressButton('volume-up')` (physical iPhone or iPad only) |
+| `XCUIDevice.shared.appearance = .dark` | `await context.setAppearance('dark')` |
+| `XCUIDevice.shared.location = XCUILocation(...)` | `await context.setLocation({ latitude, longitude })` |
+| `app.resetAuthorizationStatus(for: .camera)` | `await context.setPermission('camera', 'reset')` before `app.open()` |
+| `addUIInterruptionMonitor(...)` | `await context.alert('accept' \| 'dismiss')`, or set `app.permissions` up front |
+| `setUp()` / `tearDown()`, `class func setUp()` | `beforeEach` / `afterEach`, `beforeAll` / `afterAll` (`beforeAll` gets worker fixtures only) |
+| `XCTContext.runActivity(named:)` | `await test.step('name', async () => { ... })` |
+| `XCTSkip("reason")` | `test.skip('reason')` |
+
+</Accordion>
+</AccordionGroup>
+
+## Run in CI
+
+Build the simulator `.app` with `xcodebuild build` instead of
+`xcodebuild test`, install it on the booted simulator, and run e2e. See
+[Mobile jobs](/ci#mobile-jobs) for a full GitHub Actions workflow.
+
+<CodeGroup>
+```bash npm
+UDID=$(xcrun simctl create e2e-ios "iPhone 17")
+xcodebuild build -scheme MyApp -configuration Debug -destination "id=$UDID" -derivedDataPath build
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/MyApp.app
+cd e2e && npx e2e run --target ios --device "$UDID" --reporter list,junit
+```
+
+```bash pnpm
+UDID=$(xcrun simctl create e2e-ios "iPhone 17")
+xcodebuild build -scheme MyApp -configuration Debug -destination "id=$UDID" -derivedDataPath build
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/MyApp.app
+cd e2e && pnpm exec e2e run --target ios --device "$UDID" --reporter list,junit
+```
+
+```bash bun
+UDID=$(xcrun simctl create e2e-ios "iPhone 17")
+xcodebuild build -scheme MyApp -configuration Debug -destination "id=$UDID" -derivedDataPath build
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/MyApp.app
+cd e2e && bunx e2e run --target ios --device "$UDID" --reporter list,junit
+```
+</CodeGroup>
+
+## What e2e doesn't have yet
+
+Planned rows are on the roadmap, and Not yet rows have no date. Not planned
+rows are left out on purpose. A call through
+[`unstable_raw`](/reference/mobile#unstable_raw) is not a step, so it skips
+the report and secret redaction.
+
+### Planned
+
+| XCUITest | Use today |
+| --- | --- |
+| `app.launchEnvironment` | Pass a flag in `app.launchArguments` and read `ProcessInfo.processInfo.arguments` in the app |
+| `pickerWheels.adjust(toPickerWheelValue:)`, `sliders.adjust(toNormalizedSliderPosition:)` | Swipe with `screen.swipe({ from, to })` and read `.inputValue()`, or use an `agent.act` goal |
+| `pinch(withScale:velocity:)`, `rotate(_:withVelocity:)`, `twoFingerTap()` | `client.interactions.pinch()` or `client.interactions.gesture()` through [`unstable_raw`](/reference/mobile#unstable_raw) |
+| `app.state` (`.runningBackground`, `.notRunning`) | Partial: `context.isAppInstalled()` for installed. On iOS, `context.foregroundApp()` names the app the session opened, not the one in front, so foreground and background state have no equivalent |
+| SpringBoard (`com.apple.springboard`) for notification center or alerts | `context.home()`, `context.alert('accept' \| 'dismiss')`, or `screen.swipe({ from, to })` from the top edge. Push a notification with `xcrun simctl push` from Node |
+| `resetAuthorizationStatus` for `health`, `homekit`, `speech`, `userTracking` | Tap the prompt's button, or `context.alert('accept')` |
+| System logs and crash logs in `.xcresult` | Run `xcrun simctl spawn <udid> log stream` from a CI step or hook |
+
+### Not yet
+
+| XCUITest | Use today |
+| --- | --- |
+| `measure(metrics: [XCTApplicationLaunchMetric(), XCTMemoryMetric(), XCTCPUMetric()])` | Keep performance benchmarks in XCTest |
+| `XCUIDevice.shared.siriService` | Keep Siri voice-query tests in XCUITest |
+| `XCUIElement.debugDescription` tree dump | `screen.tree()` returns the tree as text, and `client.capture.snapshot()` through [`unstable_raw`](/reference/mobile#unstable_raw) returns its nodes |
+| `app.wait(for: .runningForeground, timeout:)` | Assert on a visible element in the app. On iOS, `context.foregroundApp()` names the app the session opened, even after `home()`, so polling it proves nothing |
+| `XCUIDevice.shared.press(.volumeUp)` / `.volumeDown` on a simulator | `context.pressButton()` works on a physical iPhone or iPad; a simulator throws `UNSUPPORTED_CAPABILITY` |
+| Simulated location, appearance, or clipboard on a physical iPhone | Run those tests on a simulator, see [Physical devices](/mobile#physical-devices) |
+| `XCTAttachment` for arbitrary files (JSON, logs) | Write files in the test or use a [custom reporter](/reference/reporters#custom-reporters) |
+
+### Not planned
+
+| XCUITest | Use instead |
+| --- | --- |
+| Swift or Objective-C tests inside an Xcode UI Testing Bundle | TypeScript tests in an `e2e/` folder beside the Xcode project |
+| `continueAfterFailure = true` | [`expect.soft`](/reference/expect#soft-assertions) on assertions that should record a failure and keep going |
+| `addUIInterruptionMonitor` background handlers | `context.alert('accept' \| 'dismiss')` inline, or `app.permissions` so no prompt shows |
+| Compound `NSPredicate` queries (`CONTAINS`, `MATCHES`, `AND`, `OR`) | Chain `getBy*` queries with `.filter({ has, hasText })` or pass a `RegExp` |
+| `coordinate(withNormalizedOffset:)` for every tap | Prefer locators; use `screen.tapAt({ x, y })` for controls absent from the accessibility tree |
+| `.xcresult` bundles | `--reporter list,junit` for CI, or [`htmlReporter()`](/reference/reporters#htmlreporter) |
+| Xcode UI Test Recorder | `screen.debug()`, or [`npx e2e mcp`](/coding-agents#let-the-agent-use-the-app) for a coding agent's live session |
+
+## What differs on purpose
+
+- e2e installs nothing on its own. Install the `.app` before the run, or call
+  `context.installApp()` once per device in a fixture.
+- e2e doesn't wait for the app's main queue or animations to go idle the way
+  XCUITest's quiescence check does. Actions wait for their target and
+  assertions retry. For a control that is still arriving, raise
+  [`transition`](/reference/mobile#transition); for agent actions,
+  [`settle`](/reference/mobile#settle).
+- [Locators](/reference/screen) are strict and fail with `LOCATOR_AMBIGUOUS`
+  on several matches. Narrow with `.filter()`, `.first()`, or `.nth()`.
+- A device has no `test.setup` or `{ session }`. See
+  [what differs from the web](/mobile#what-differs-from-the-web).
+- Add an Android target later and the same role-based tests run on both
+  platforms.
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Mobile" icon="mobile-screen" href="/mobile">
+    Configure your iOS app, simulators, and physical devices.
+  </Card>
+  <Card title="Mobile engine reference" icon="book" href="/reference/mobile">
+    Every option, the device methods on `context`, and the tool pack.
+  </Card>
+</CardGroup>

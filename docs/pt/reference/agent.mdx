@@ -655,7 +655,7 @@ export type ReplayHandOffReason =
   | 'action-failed'
   | 'action-uncertain'
   | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-output' | 'date';
+export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'date';
 
 export type AgentParams = Readonly<Record<string, AgentParam>>;
 
@@ -673,7 +673,7 @@ export type AgentParam =
 | --- | --- |
 | `mode` | `self-finalized`: o trace inteiro foi reproduzido e o passo passou com zero chamadas ao modelo. `agent-concluded`: um prefixo reproduzido entregou o passo ao executor. `missed`: o executor rodou o passo desde o início, ou, com [`cache.strict`](/reference/config#strict), o passo falhou sem chegar ao executor. |
 | `reason` | O motivo do cache miss ou de o agente ter assumido o passo, ausente em `self-finalized`. Cada motivo é explicado em [Por que um passo não foi reproduzido](/cache#why-a-step-was-not-replayed). |
-| `derived` | Em um `gap` em um valor digitado, a regra que tornou o valor um dado desta execução, e não do fluxo; `tool-output` (disponível a partir do `e2e` 0.27.0) quando uma ferramenta o retornou ou falhou com ele, ou quando os resultados das ferramentas do passo eram [grandes demais para guardar inteiros](/cache#limits-and-gaps). Ausente para uma lacuna em uma ferramenta do projeto que altera o estado. |
+| `derived` | Presente em um `gap` em um valor digitado ou, a partir do `e2e` 0.27.0, em uma [ferramenta do projeto](/tools#cached-runs) somente leitura cuja entrada veio da tela, de uma captura de tela ou da data atual. Nomeia a regra (`pixels`, `whole-node`, `minted-token` ou `date`) que marcou o valor como específico desta execução. |
 | `notRecorded` | Por que um passo bem-sucedido que rodou ao vivo não foi gravado. `param-collision`: um valor de `unique()` é igual ao valor de outro parâmetro, aparece escrito dentro desse valor ou é a forma codificada desse valor. |
 | `entry` | A chave de cache do passo, que dá nome ao arquivo da entrada (`<cache.dir>/<entry>.json` no armazenamento em arquivos). |
 | `detail` | A ação gravada em que o replay foi interrompido e o que deu errado ali, ou a tela em que a gravação começou comparada com a tela em que o passo começou. |

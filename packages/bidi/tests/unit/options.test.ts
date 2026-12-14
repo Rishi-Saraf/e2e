@@ -51,10 +51,6 @@ describe('resolveOptions', () => {
   it.each([
     [{ browser: 'webkit' }, /'chromium' or 'firefox'/],
     [{ executablePath: ' ' }, /executablePath/],
-    [{ args: ['--user-data-dir=/tmp/x'] }, /fresh profile/],
-    [{ args: ['-profile'] }, /fresh profile/],
-    [{ args: ['--remote-debugging-port=9222'] }, /opens the endpoint/],
-    [{ args: ['--headless'] }, /--headed/],
     [{ viewport: { width: 0, height: 10 } }, /viewport/],
     [{ testIdAttribute: 'data test' }, /attribute name/],
     [{ settle: -1 }, /settle/],

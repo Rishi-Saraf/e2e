@@ -6,16 +6,16 @@
  * appeared or moved) is withheld.
  */
 
-import { ConfigurationError, readPngSize, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
+import { ConfigurationError, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
 import type { MaskState } from '@e2e-dev/dom';
 import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import { pageCall, type PageMetrics } from './page-lib.ts';
 import type { Tab } from './tab.ts';
 
-/** A capture's pixels and, on a whole page, how many CSS pixels wide they are and how far the page is scrolled. */
+/** A capture's pixels, how many logical units wide they span, and how far a whole-page capture is scrolled. */
 interface Shot {
   readonly image: Buffer;
-  readonly cssWidth: number;
+  readonly logicalWidth: number;
   readonly scroll?: { readonly x: number; readonly y: number };
 }
 
@@ -94,7 +94,7 @@ async function captureUnderMasks(tab: Tab, region: EngineScreenshotOptions | und
 async function captureViewport(tab: Tab): Promise<Shot> {
   const metrics = await tab.call('metrics');
   const { data } = await tab.connection.send('browsingContext.captureScreenshot', { context: tab.context, origin: 'viewport', format: { type: 'image/png' } });
-  return { image: Buffer.from(data, 'base64'), cssWidth: metrics.width };
+  return { image: Buffer.from(data, 'base64'), logicalWidth: metrics.width };
 }
 
 /** The whole page, cut to the region's clip. */
@@ -114,7 +114,7 @@ async function capturePage(tab: Tab, region: EngineScreenshotOptions): Promise<S
     format: { type: 'image/png' },
     clip: { type: 'box', x: kept.x, y: kept.y, width: kept.width, height: kept.height },
   });
-  return { image: Buffer.from(data, 'base64'), cssWidth: kept.width, scroll: { x: metrics.scrollX, y: metrics.scrollY } };
+  return { image: Buffer.from(data, 'base64'), logicalWidth: kept.width, scroll: { x: metrics.scrollX, y: metrics.scrollY } };
 }
 
 /** The part of `box` inside `bounds`; undefined when none of it is. */
@@ -133,15 +133,10 @@ function overlap(
 export async function withPixels(tab: Tab, snapshot: EngineSnapshot, fullPage: boolean): Promise<EngineSnapshot> {
   const capture = await maskedCapture(tab, fullPage ? { fullPage: true } : undefined);
   if ('withheld' in capture) return { ...snapshot, maskedRegionCount: capture.masked };
-  const data = new Uint8Array(capture.image);
-  const size = readPngSize(data);
-  if (size === undefined) throw new Error('the tab capture is not a PNG');
   const pixels: ObservationPixels = {
-    data,
+    data: new Uint8Array(capture.image),
     mediaType: 'image/png',
-    width: size.width,
-    height: size.height,
-    scale: capture.cssWidth > 0 ? size.width / capture.cssWidth : 1,
+    logicalWidth: capture.logicalWidth,
     ...(capture.scroll === undefined ? {} : { scroll: capture.scroll }),
   };
   return { ...snapshot, pixels, maskedRegionCount: capture.masked };

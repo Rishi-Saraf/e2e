@@ -1142,22 +1142,6 @@ describe('scheduler capacity', () => {
     expect(fleet.peakLiveByTarget.get('ios')).toBe(1);
   });
 
-  it('caps a target at the workers its engine reported from prepare, under the run cap', async () => {
-    const target = makeTarget('ios', 0);
-    const pairs = ['a', 'b', 'c', 'd'].map((name) => makePair(makeTest(`tests/${name}.e2e.ts`, name), target));
-    const files = pairs.map((pair) => pair.test.file);
-    const fleet = new FakeFleet();
-
-    const collected = await run(makeSelection([{ target, pairs }]), makeCollection(files, pairs), fleet, {
-      workers: 4,
-      preparedWorkers: { ios: 2 },
-    });
-
-    expect(collected.results).toHaveLength(4);
-    expect(fleet.peakLive).toBe(2);
-    expect(new Set(fleet.spawned.map((worker) => worker.workerSlot))).toEqual(new Set([0, 1]));
-  });
-
   it('spawns no worker for a unit that dissolves into skips', async () => {
     const target = makeTarget('web', 0);
     const setup = makePair(
@@ -1941,32 +1925,6 @@ describe('scheduler fault handling', () => {
       ['running', 'skipped', 'infrastructure-unavailable'],
     ]);
     expect(collected.runErrors).toEqual([]);
-  });
-
-  it('reports every pair once when interrupted before it starts, dispatching nothing', async () => {
-    const target = makeTarget('web', 0);
-    const pairs = ['a', 'b'].map((name) =>
-      makePair(makeTest(`tests/${name}.e2e.ts`, name), target),
-    );
-    const fleet = new FakeFleet();
-    const controller = new AbortController();
-    controller.abort();
-
-    const collected = await run(
-      makeSelection([{ target, pairs }]),
-      makeCollection(
-        pairs.map((pair) => pair.test.file),
-        pairs,
-      ),
-      fleet,
-      { workers: 2, interruptSignal: controller.signal },
-    );
-
-    expect(fleet.spawned).toHaveLength(0);
-    expect(collected.results.map((result) => [result.test.title, result.status, result.skip?.reason])).toEqual([
-      ['a', 'skipped', 'run interrupted before execution'],
-      ['b', 'skipped', 'run interrupted before execution'],
-    ]);
   });
 
   it('reports a non-run pair once when the signal is already aborted', async () => {

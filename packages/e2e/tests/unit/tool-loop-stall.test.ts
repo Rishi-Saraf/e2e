@@ -5,15 +5,9 @@ import { z } from 'zod';
 import { withStallGuard } from '@e2e-dev/core/lib/agent/model/stall';
 import { asSdkLanguageModel } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
-import { openEngineSession } from '../helpers/engine-session.ts';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel } from '../helpers/fake-loop-model.ts';
 import { judgment } from '../helpers/fake-model.ts';
@@ -94,33 +88,9 @@ describe('withStallGuard', () => {
 
 const peek = defineTool({ inputSchema: z.object({}), execute: async () => 'looked' }, { mutates: false });
 
-/** A real fixture graph with an in-memory engine and no runner process or model provider. */
-async function runtime(overrides: Partial<E2EConfig>) {
-  const engine = defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) });
-  const config = resolveConfig(
-    { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
-    { projectRoot: process.cwd(), env: {} },
-  );
-  const signal = new AbortController().signal;
-  const steps = new StepRecorder('attempt');
-  const { fixtures } = createFixtures({
-    config,
-    target: config.targets[0]!,
-    session: await openEngineSession(engine),
-    steps,
-    budget: new AttemptBudget(signal, new Deadline(10_000)),
-    runId: 'run',
-    attemptId: 'attempt',
-    attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
-    priorSteps: () => steps.completed(),
-    agentContext: undefined,
-    saveSession: undefined,
-    models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
-  });
-  return { fixtures, steps };
-}
+/** The fixtures of one attempt on a blank screen. */
+const runtime = (config: Partial<E2EConfig>) =>
+  attemptFixtures(defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) }), { config });
 
 describe('tool loop stall', () => {
   it('sends a stalled turn again and notes it on the turn before', async () => {

@@ -8,13 +8,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   resolveExpression,
-  shownText,
   type CustomLocatorExpression,
   type LocatorExpression,
   type SemanticNode,
   type SemanticQuery,
   type TextPattern,
 } from '@e2e-dev/core/lib/engine/index';
+import { shownText } from '@e2e-dev/core/lib/engine/resolve';
 
 function node(id: string, fields: Omit<SemanticNode, 'ref'>): SemanticNode {
   return { ref: { id, revision: '' }, ...fields };
@@ -72,6 +72,18 @@ function ids(expression: LocatorExpression, nodes: readonly SemanticNode[] = SET
 }
 
 describe('resolveExpression', () => {
+  it('keeps matching parents before their children across roots and respects the accessibility tree', () => {
+    const nodes = [
+      node('outer', { role: 'group', children: [node('inner', { role: 'group' })] }),
+      node('excluded', { role: 'group', children: [node('last', { role: 'group' })] }),
+    ];
+    const groups = query('role', 'group');
+    const offTree = (item: SemanticNode) => item.ref.id === 'excluded';
+    const matches = resolveExpression(groups, nodes, { offTree });
+    expect(matches.map((match) => match.ref.id)).toEqual(['outer', 'inner', 'last']);
+    expect(resolveExpression({ kind: 'index', source: groups, index: 'last' }, nodes, { offTree })).toEqual(matches.slice(-1));
+  });
+
   it('answers role queries with name filters and skips hidden nodes', () => {
     expect(ids(query('role', 'button'))).toEqual(['back']);
     expect(ids(query('role', 'button', { name: exact('Back') }))).toEqual(['back']);
@@ -163,6 +175,28 @@ describe('resolveExpression', () => {
     const nodes = [node('label', { text: 'Email' }), node('field', { role: 'textbox', name: 'Email' }), node('button', { role: 'button', name: 'Email', text: 'Email' })];
     expect(resolveExpression(query('text', 'Email'), nodes, { textQuery: 'text' }).map((found) => found.ref.id)).toEqual(['label', 'button']);
     expect(resolveExpression(query('label', 'Email'), nodes, { textQuery: 'text' }).map((found) => found.ref.id)).toEqual(['field', 'button']);
+  });
+
+  it('matches label queries against provided labels instead of name', () => {
+    const nodes = [
+      node('button', { role: 'button', name: 'Contacts', text: 'Contacts' }),
+      node('tablist', { role: 'tablist', children: [node('tab', { role: 'tab', name: 'Contacts', text: 'C' })] }),
+      node('field', { role: 'textbox', name: 'Email address' }),
+    ];
+    const labelled = new Map<string, readonly string[]>([
+      ['tab', ['Contacts']],
+      ['tablist', ['Contacts']],
+      ['field', ['Email   address', 'Work email']],
+    ]);
+    const resolveLabel = (value: TextPattern): string[] =>
+      resolveExpression({ kind: 'query', query: { kind: 'label', value } }, nodes, { labels: (found) => labelled.get(found.ref.id) }).map((found) => found.ref.id);
+
+    // Keep every labelled match, like a browser label query, so the tab doesn't hide the tablist.
+    expect(resolveLabel(exact('Contacts'))).toEqual(['tablist', 'tab']);
+    expect(resolveLabel(exact('Email address'))).toEqual(['field']);
+    expect(resolveLabel({ kind: 'string', value: 'work', exact: false })).toEqual(['field']);
+    expect(resolveLabel({ kind: 'regexp', source: '^Work', flags: '' })).toEqual(['field']);
+    expect(resolveLabel(exact('Email'))).toEqual([]);
   });
 
   it('answers a scoped text query with the scope itself when the text is its own, only when the engine asks', () => {
@@ -331,5 +365,42 @@ describe('resolveExpression', () => {
     // A role query with a pattern would throw ENGINE_FAILURE if the scope were resolved first.
     const malformed: LocatorExpression = { kind: 'query', query: { kind: 'role', value: { kind: 'regexp', source: 'list', flags: '' } } };
     expect(() => ids(scoped(malformed), lists)).toThrowError(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
+  });
+
+  it('lets the hook of a scoped custom node resolve its source inside the scope only, in document order', () => {
+    const viaSource = (expression: CustomLocatorExpression, _candidates: readonly SemanticNode[], resolve: (inner: LocatorExpression) => readonly SemanticNode[]) =>
+      expression.source === undefined ? [] : resolve(expression.source);
+    const page = [
+      node('outside-before', { role: 'button' }),
+      node('form-1', { role: 'form', children: [node('a', { role: 'button' }), node('b', { role: 'button' })] }),
+      node('outside-between', { role: 'button' }),
+      node('form-2', { role: 'form', children: [node('c', { role: 'button' })] }),
+      node('outside-after', { role: 'button' }),
+    ];
+    const framed = (scope: LocatorExpression, source: LocatorExpression): LocatorExpression => ({ kind: 'custom', type: 'frame', value: 'iframe', source, scope });
+    expect(resolveExpression(framed(query('role', 'form'), query('role', 'button')), page, { custom: viaSource }).map((m) => m.ref.id)).toEqual(['a', 'b', 'c']);
+    // An index the source carries picks within each scope match on its own, including nested scopes.
+    const first: LocatorExpression = { kind: 'index', source: query('role', 'button'), index: 'first' };
+    expect(resolveExpression(framed(query('role', 'form'), first), page, { custom: viaSource }).map((m) => m.ref.id)).toEqual(['a', 'c']);
+    const nested = [
+      node('outer', {
+        role: 'form',
+        children: [
+          node('a', { role: 'button' }),
+          node('inner', { role: 'form', children: [node('b', { role: 'button' }), node('c', { role: 'button' })] }),
+        ],
+      }),
+    ];
+    expect(resolveExpression(framed(query('role', 'form'), first), nested, { custom: viaSource }).map((m) => m.ref.id)).toEqual(['a', 'b']);
+    expect(resolveExpression(framed(query('role', 'table'), query('role', 'button')), page, { custom: viaSource })).toEqual([]);
+    // An unsupported nested selector still fails even when the scope matches nothing or only leaves.
+    const unsupportedNested: CustomLocatorExpression = { kind: 'custom', type: 'unknown', value: 'x' };
+    const onlyFrame = (expression: CustomLocatorExpression, _candidates: readonly SemanticNode[], resolve: (inner: LocatorExpression) => readonly SemanticNode[]) => {
+      if (expression.type !== 'frame') throw new Error('UNSUPPORTED');
+      return expression.source === undefined ? [] : resolve(expression.source);
+    };
+    expect(() => resolveExpression(framed(query('role', 'table'), unsupportedNested), page, { custom: onlyFrame })).toThrow('UNSUPPORTED');
+    const leafOnly = [node('empty-form', { role: 'form' })];
+    expect(() => resolveExpression(framed(query('role', 'form'), unsupportedNested), leafOnly, { custom: onlyFrame })).toThrow('UNSUPPORTED');
   });
 });

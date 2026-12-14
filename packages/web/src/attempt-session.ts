@@ -1,13 +1,14 @@
 /** Owns one attempt's live binding, its tabs, recovery, references, and recordings. */
 import type { Browser, BrowserContext, BrowserContextOptions, Page, Request } from 'playwright-core';
-import { EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCall, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCall, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
 import { attachPersistent, recoveryFailed, targetIdentity, type CdpEndpointResolver, type SessionBinding, type TargetIdentity } from './cdp-recovery.ts';
-import { connectionAbort, withConnectionBudget, withOperationDeadline, type ConnectionBudget, type OperationBound } from './operation-budget.ts';
+import { withConnectionBudget, withOperationDeadline, type ConnectionBudget, type OperationBound } from './operation-budget.ts';
 import { RefIds, RefRegistry } from './refs.ts';
 import type { LeaseRecording } from './provider.ts';
 import { ProviderVideo } from './provider-video.ts';
 import type { WebMedia } from './media.ts';
 import { invalidState, translatePwError } from './support.ts';
+import { restoreStorage } from './storage-state.ts';
 import { closedScreen, TabSet, type TabOrigin } from './tab-set.ts';
 import { NO_PAGE_OPEN, TabTarget, type OpenPage } from './tab-target.ts';
 import type { WebScreencastOptions } from './options.ts';
@@ -175,7 +176,7 @@ export class AttemptSession {
     bound: OperationBound = 'deadline',
   ): Promise<T> {
     const signal = AbortSignal.any([operation.signal, this.lifetime.signal]);
-    if (signal.aborted) throw connectionAbort(signal, label);
+    if (signal.aborted) throw callAborted(signal, label);
     if (this.state.kind === 'failed') throw this.state.error;
     const persistent = this.options.persistent;
     const reconnect = (
@@ -198,7 +199,7 @@ export class AttemptSession {
           if (this.options.clockUsed()) throw recoveryFailed('the page clock cannot be carried across a reconnect');
           await this.video.pageClosing();
           return attachPersistent(persistent.reconnect, remaining(), previous.identity);
-        }, true);
+        }, { recover: true });
       });
     }
     // A tab change already queued (a tab that closed, one a test showed) lands
@@ -215,17 +216,20 @@ export class AttemptSession {
     previous: SessionBinding | undefined,
     budget: ConnectionBudget,
     open: () => Promise<SessionBinding>,
-    recover = false,
+    { recover, storageState }: { recover?: boolean; storageState?: StorageState | undefined } = {},
   ): Promise<void> {
-    if (budget.signal.aborted) throw connectionAbort(budget.signal, 'connection');
-    this.invalidate();
+    if (budget.signal.aborted) throw callAborted(budget.signal, 'connection');
+    // Only a storage restore can fall back to a live binding, including its tab references.
+    const fallback = storageState === undefined ? undefined : previous;
+    if (fallback === undefined) this.invalidate();
     const running = Promise.resolve().then(async () => {
-      if (budget.signal.aborted) throw connectionAbort(budget.signal, 'connection');
+      if (budget.signal.aborted) throw callAborted(budget.signal, 'connection');
       const candidate = await open();
       const close = () => { void this.release(candidate).catch(() => undefined); };
       budget.signal.addEventListener('abort', close, { once: true });
       try {
-        if (budget.signal.aborted) throw connectionAbort(budget.signal, 'connection');
+        if (budget.signal.aborted) throw callAborted(budget.signal, 'connection');
+        if (storageState !== undefined) await restoreStorage(candidate.context, storageState);
         await this.options.configure(candidate.context);
         // Offline belongs to the context and to the CDP session that set it, so a replaced context and a new transport take it again.
         if (this.offline) await candidate.context.setOffline(true);
@@ -239,8 +243,13 @@ export class AttemptSession {
           await this.emulateOnOthers(candidate.context, candidate.page, (page) => this.applyMedia(page));
           await this.video.pageOpened(candidate.page);
         }
-        if (budget.signal.aborted) throw connectionAbort(budget.signal, 'connection');
-        if (this.state !== pending) throw connectionAbort(this.lifetime.signal, 'connection');
+        if (fallback !== undefined && !budget.signal.aborted) await this.video.pageClosing();
+        if (budget.signal.aborted) throw callAborted(budget.signal, 'connection');
+        if (this.state !== pending) throw callAborted(this.lifetime.signal, 'connection');
+        if (fallback !== undefined) {
+          this.invalidate();
+          this.tabs.dropAll();
+        }
         this.state = { kind: 'ready', binding: candidate };
       } catch (cause) {
         await this.release(candidate).catch(() => undefined);
@@ -250,8 +259,10 @@ export class AttemptSession {
       }
     });
     const work = raceAbort(running, budget.signal, 'connection').catch((cause: unknown) => {
-      const error = budget.signal.aborted ? connectionAbort(budget.signal, 'connection') : translatePwError(cause, 'connection');
-      if (this.state === pending) this.state = { kind: 'failed', binding: previous, error };
+      const error = budget.signal.aborted ? callAborted(budget.signal, 'connection') : translatePwError(cause, 'connection');
+      if (this.state === pending) {
+        this.state = fallback === undefined ? { kind: 'failed', binding: previous, error } : { kind: 'ready', binding: fallback };
+      }
       throw error;
     });
     const pending: SessionState = { kind: 'pending', binding: previous, work };
@@ -705,6 +716,7 @@ export class AttemptSession {
 
   /** Sizes the open page, if any, and every page this attempt opens after it. */
   async setViewport(size: { readonly width: number; readonly height: number }): Promise<void> {
+    if (typeof size !== 'object' || size === null) throw new TestError('INVALID_ARGUMENT', 'context.setViewport takes { width, height }');
     const { width, height } = size;
     if (![width, height].every((side) => Number.isInteger(side) && side >= 0)) {
       throw new Error(`the viewport needs whole, non-negative pixels, got ${width}x${height}`);
@@ -798,13 +810,17 @@ export class AttemptSession {
   /** Replaces an ordinary context; persistent recovery never advertises this capability. */
   async replace(storageState: StorageState | undefined, operation: EngineCall): Promise<void> {
     const previous = this.current();
-    await this.video.pageClosing();
-    this.tabs.dropAll();
+    // A reset can free the provider's context slot first. A restore must keep it until the candidate is ready.
+    if (storageState === undefined) {
+      await this.video.pageClosing();
+      this.tabs.dropAll();
+    }
     await this.transition(previous, operation, async () => {
-      await previous.context.close();
-      const context = await previous.browser.newContext({ ...this.options.contextOptions, ...(storageState === undefined ? {} : { storageState }) });
+      if (storageState === undefined) await previous.context.close();
+      const context = await previous.browser.newContext(this.options.contextOptions);
       return { browser: previous.browser, context, page: null };
-    });
+    }, { storageState });
+    if (storageState !== undefined) await previous.context.close();
     if (this.video.isArmed) await this.ensurePage();
   }
 

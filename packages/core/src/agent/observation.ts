@@ -99,7 +99,7 @@ export function prepareObservation(
       ...metadata,
       kind: 'pixels',
       text: UNAVAILABLE_TREE_MARKER,
-      bytes: new TextEncoder().encode(UNAVAILABLE_TREE_MARKER).byteLength,
+      bytes: Buffer.byteLength(UNAVAILABLE_TREE_MARKER),
       pixels: { ...observation.pixels, maskedRegionCount: observation.redaction.maskedRegionCount },
     };
   }
@@ -110,14 +110,13 @@ export function prepareObservation(
   indexNodes(tree, nodes, parents);
 
   const lines: string[] = [];
-  const encoder = new TextEncoder();
   // The marker is reserved up front so a truncated observation still fits the
   // budget; the budget is what keeps the request under the token ceiling.
   const markerFor = (cutByBudget: boolean): string | undefined => {
     if (cutByBudget) return TRUNCATION_MARKER;
     return observation.truncated === true ? ENGINE_TRUNCATION_MARKER : undefined;
   };
-  const markerBytes = encoder.encode(`${markerFor(false) ?? TRUNCATION_MARKER}\n`).byteLength;
+  const markerBytes = Buffer.byteLength(markerFor(false) ?? TRUNCATION_MARKER) + 1;
   const budget = Math.max(0, options.maxBytes - markerBytes);
   let bytes = 0;
   let cutByBudget = false;
@@ -125,7 +124,7 @@ export function prepareObservation(
   const emit = (node: RedactedNode, depth: number): void => {
     if (cutByBudget) return;
     const line = formatNode(node, depth, options.appOrigin);
-    const size = encoder.encode(`${line}\n`).byteLength;
+    const size = Buffer.byteLength(line) + 1;
     if (lines.length > 0 && bytes + size > budget) {
       cutByBudget = true;
       return;
@@ -140,10 +139,8 @@ export function prepareObservation(
   const truncated = marker !== undefined;
 
   const text = lines.join('\n');
-  // Every emitted line was measured with its newline; the join has one fewer
-  // and the marker was measured up front, so the size is known without a
-  // second pass over the whole tree text.
-  const textBytes = Math.max(0, bytes + (marker === undefined ? 0 : encoder.encode(`${marker}\n`).byteLength) - 1);
+  // Every node includes a newline. The last one separates the marker if present.
+  const textBytes = marker === undefined ? bytes - 1 : bytes + Buffer.byteLength(marker);
   return {
     ...metadata,
     kind: 'semantic',

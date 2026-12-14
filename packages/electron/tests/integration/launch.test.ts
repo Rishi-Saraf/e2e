@@ -376,32 +376,18 @@ describe('windows', () => {
 describe('dialogs', () => {
   const ASKING = `new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Asking</title><script>setTimeout(() => { alert("Heads up"); document.title = String(confirm("Sure?")); }, 50)</script>')`;
 
-  it('dismisses a dialog nothing answers, and holds it as the failure of the next step', async () => {
-    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+  it('dismisses a dialog nothing answers, and reports it as an error event at once', async () => {
+    const { windows, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up; answer it with context\.onDialog/) });
-    // Once: the step after the one it failed goes on, and a flush has nothing left to report.
-    expect(dialogs.take()).toBeUndefined();
-    dialogs.report();
-    expect(dialogErrors).toEqual([]);
-  });
-
-  it('fails window.evaluate() and screen.evaluate() after a dialog nothing answered, once', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
-    await launch();
-    await expect.poll(() => windows.require().page.title()).toBe('false');
-    const surface = surfaceOver();
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 3000, origin: 'test' } satisfies EngineCall;
-    await expect(surface.evaluateInWindow(windows.require(), () => document.title, undefined, operation, 'screen.evaluate')).rejects.toMatchObject({
-      code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up/),
-    });
-    await expect(surface.evaluateInWindow(windows.require(), () => document.title, undefined, operation)).resolves.toBe('false');
+    expect(dialogErrors).toEqual([
+      expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up; answer it with context\.onDialog/) }),
+      expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) }),
+    ]);
   });
 
   it('answers every dialog as the newest handler says, until it is removed', async () => {
-    const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     dialogs.add('dismiss');
     const seen: string[] = [];
     const off = dialogs.add(async (dialog) => {
@@ -411,26 +397,27 @@ describe('dialogs', () => {
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('true');
     expect(seen).toEqual(['alert: Heads up', 'confirm: Sure?']);
-    expect(dialogs.take()).toBeUndefined();
     off();
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("Again?"))' });
     expect(await windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toBeUndefined();
+    expect(dialogErrors).toEqual([]);
   });
 
-  it('dismisses a dialog its handler leaves open or throws on, and fails the next step', async () => {
-    const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+  it('dismisses a dialog its handler leaves open or throws on, and reports it as an error event', async () => {
+    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     const off = dialogs.add(() => undefined);
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/returned without calling accept or dismiss for alert dialog: Heads up/) });
+    await dialogs.settled();
+    expect(dialogErrors.at(0)).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/returned without calling accept or dismiss for alert dialog: Heads up/) });
     off();
     dialogs.add(() => {
       throw new Error('boom');
     });
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("Again?"))' });
     expect(await windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'ENGINE_FAILURE', message: 'dialog handler failed: boom' });
+    await dialogs.settled();
+    expect(dialogErrors.at(-1)).toMatchObject({ code: 'ENGINE_FAILURE', message: 'dialog handler failed: boom' });
   });
 });
 
@@ -1453,9 +1440,9 @@ describe('pixels', () => {
     const window = windows.require();
     const devtools = new DevTools();
     const { pixels } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid' }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
-    const rgba = decodeSync(pixels!.data).data;
+    const { data: rgba, width, height } = decodeSync(pixels!.data);
     let red = 0;
-    for (let at = 0; at < rgba.length; at += rgba.length / (pixels!.width * pixels!.height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
+    for (let at = 0; at < rgba.length; at += rgba.length / (width * height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
     expect(red).toBe(0);
   });
 
@@ -1467,9 +1454,9 @@ describe('pixels', () => {
     const devtools = new DevTools();
     const { pixels, maskedRegionCount } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid' }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     if (pixels === undefined) return { pixels: false, red: 0, masked: maskedRegionCount };
-    const rgba = decodeSync(pixels.data).data;
+    const { data: rgba, width, height } = decodeSync(pixels.data);
     let red = 0;
-    for (let at = 0; at < rgba.length; at += rgba.length / (pixels.width * pixels.height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
+    for (let at = 0; at < rgba.length; at += rgba.length / (width * height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
     return { pixels: true, red, masked: maskedRegionCount };
   }
 
@@ -1540,8 +1527,9 @@ describe('pixels', () => {
     const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     const size = await window.page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    expect(pixels).toMatchObject({ width: size.width, height: size.height, scale: 1 });
-    const rgba = decodeSync(pixels!.data).data;
+    const image = decodeSync(pixels!.data);
+    expect([image.width, image.height]).toEqual([size.width, size.height]);
+    const rgba = image.data;
     const channels = rgba.length / (size.width * size.height);
     const middle = (Math.floor(size.height / 2) * size.width + Math.floor(size.width / 2)) * channels;
     // Scrolled into the green half: the document's top, which a clip that ignored the scroll would show, is red.
@@ -1577,10 +1565,13 @@ describe('pixels', () => {
     await window.page.evaluate(() => scrollTo(0, 2500));
     const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
-    expect(pixels).toMatchObject({ height: 4000, scale: 1, scroll: { x: 0, y: 2500 } });
-    const rgba = decodeSync(pixels!.data).data;
-    const channels = rgba.length / (pixels!.width * pixels!.height);
-    const at = (y: number): number[] => [...rgba.subarray(y * pixels!.width * channels, y * pixels!.width * channels + 3)];
+    expect(pixels).toMatchObject({ scroll: { x: 0, y: 2500 } });
+    const { data: rgba, width, height } = decodeSync(pixels!.data);
+    const contentWidth = await window.page.evaluate(() => document.documentElement.clientWidth);
+    // One image pixel per CSS pixel: as wide as the page itself.
+    expect([pixels!.logicalWidth, width, height]).toEqual([contentWidth, contentWidth, 4000]);
+    const channels = rgba.length / (width * height);
+    const at = (y: number): number[] => [...rgba.subarray(y * width * channels, y * width * channels + 3)];
     expect(at(10)).toEqual([255, 0, 0]);
     expect(at(3990)).toEqual([0, 128, 0]);
     // The capture paints past the viewport without moving it.
@@ -1640,7 +1631,9 @@ describe('pixels', () => {
     expect([clipped.width, clipped.height, clipped.at(10, 10)]).toEqual([150, 60, [0, 0, 0]]);
     const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
-    expect(pixels).toMatchObject({ width: 200, height: 1580, scale: 1 });
+    const image = decodeSync(pixels!.data);
+    expect(pixels).toMatchObject({ logicalWidth: 200 });
+    expect([image.width, image.height]).toEqual([200, 1580]);
   });
 
   it('refuses a whole-page capture past the pixels Electron paints in one screenshot, and takes a clip of it', async () => {

@@ -4,7 +4,7 @@
  * no mask reaches.
  */
 
-import { ConfigurationError, readPngSize, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
+import { ConfigurationError, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
 import type { DevTools } from './devtools.ts';
 import { placeMasks, removeMasks, type MaskState } from '@e2e-dev/dom';
 import { pixelRatio, viewportSize } from './in-page/node-ops.ts';
@@ -33,10 +33,11 @@ const UNREAD = 'the window\'s document could not be read to check what its masks
  */
 type Region = EngineScreenshotOptions | undefined;
 
-/** A capture's pixels and, on a whole page, how many CSS pixels wide they are and how far the page is scrolled. */
+/** A capture's pixels, how many logical units wide they span when measured, and how far a whole-page capture is scrolled. */
 interface Shot {
   readonly image: Buffer;
-  readonly page?: { readonly width: number; readonly scroll: { readonly x: number; readonly y: number } };
+  readonly logicalWidth?: number;
+  readonly scroll?: { readonly x: number; readonly y: number };
 }
 
 /** A capture with its masks painted over, or why it is withheld; `masked` says how many regions the masks cover either way. */
@@ -98,14 +99,16 @@ async function captureUnderMasks(devtools: DevTools, window: AppWindow, unmaskab
 async function captureViewport(window: AppWindow, scale: 'css' | 'device'): Promise<Shot> {
   const { page } = window;
   let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+  let logicalWidth: number | undefined;
   if (scale === 'css') {
     const [{ cssVisualViewport: scrolled }, { width, height }, ratio] = await Promise.all([page.session.send('Page.getLayoutMetrics'), page.evaluate(viewportSize), page.evaluate(pixelRatio)]);
+    logicalWidth = width;
     // A clip is in the document's coordinates, so the window's is where the document is scrolled to. It is the window's
     // whole inner size, scrollbars included, as a capture with no clip is.
     if (ratio !== 1) clip = { x: scrolled.pageX, y: scrolled.pageY, width, height, scale: 1 / ratio };
   }
   const { data } = await page.captured(() => page.session.send('Page.captureScreenshot', { format: 'png', ...(clip === undefined ? {} : { clip }) }));
-  return { image: Buffer.from(data, 'base64') };
+  return { image: Buffer.from(data, 'base64'), ...(logicalWidth === undefined ? {} : { logicalWidth }) };
 }
 
 /**
@@ -137,7 +140,7 @@ async function capturePage(window: AppWindow, scale: 'css' | 'device', region: E
   const zoom = scrolled.zoom ?? 1;
   const clip = { x: kept.x * zoom, y: kept.y * zoom, width: kept.width * zoom, height: kept.height * zoom, scale: scale === 'css' ? 1 / ratio : 1 };
   const { data } = await page.captured(() => page.session.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true }));
-  return { image: Buffer.from(data, 'base64'), page: { width: kept.width, scroll: { x: scrolled.pageX, y: scrolled.pageY } } };
+  return { image: Buffer.from(data, 'base64'), logicalWidth: kept.width, scroll: { x: scrolled.pageX, y: scrolled.pageY } };
 }
 
 /** The most pixels on a side one `Page.captureScreenshot` paints; Chromium's limit for a single compositor frame. */
@@ -160,17 +163,11 @@ export async function withPixels(devtools: DevTools, raw: WindowRead, snapshot: 
   // The pixels are of the document the snapshot describes, or the observation is taken again.
   const capture = await inDocument(raw.window, raw.generation, async () => maskedCapture(devtools, raw.window, await unmaskable(devtools, raw.window), 'css', fullPage ? { fullPage: true } : undefined));
   if ('withheld' in capture) return { ...snapshot, maskedRegionCount: capture.masked };
-  const data = new Uint8Array(capture.image);
-  const size = readPngSize(data);
-  if (size === undefined) throw new Error('the window capture is not a PNG');
-  const css = capture.page?.width ?? (await raw.window.page.evaluate(viewportSize)).width;
   const pixels: ObservationPixels = {
-    data,
+    data: new Uint8Array(capture.image),
     mediaType: 'image/png',
-    width: size.width,
-    height: size.height,
-    scale: css > 0 ? size.width / css : 1,
-    ...(capture.page === undefined ? {} : { scroll: capture.page.scroll }),
+    ...(capture.logicalWidth === undefined ? {} : { logicalWidth: capture.logicalWidth }),
+    ...(capture.scroll === undefined ? {} : { scroll: capture.scroll }),
   };
   return { ...snapshot, pixels, maskedRegionCount: capture.masked };
 }

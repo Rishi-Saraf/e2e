@@ -24,7 +24,7 @@ it('reports link targets as origin and whole path, marking a dropped query, frag
       <a href="blob:https://user:pass@files.example.test/0b7c4c1e?token=abc">Signed</a>
       <a href="blob:null/0b7c4c1e">Opaque</a>`);
     const captured = await captureDocument({
-      testIdAttribute: 'data-testid', site: undefined, reserveIds: () => 1, commit: () => {},
+      testIdAttribute: 'data-testid', base64Transfer: true, site: undefined, reserveIds: () => 1, commit: () => {},
     }, page, { framePath: [], budget: 100, deadline: Date.now() + 10_000, signal: new AbortController().signal });
 
     const hrefs = Object.fromEntries((captured.tree.children ?? []).map((node) => [node.name, node.attributes?.['href']]));

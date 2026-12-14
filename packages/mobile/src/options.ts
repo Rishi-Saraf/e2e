@@ -123,8 +123,9 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * so this budget is the only thing that keeps a test from tapping a point
    * the control has not reached. Unmoved controls are acted on immediately
    * only when keyboard visibility is unchanged. Opening or closing the
-   * keyboard also uses the remaining budget. Screen swipes in tests wait out
-   * the remaining budget before scrolling. Raise it for slower transitions.
+   * keyboard and swiping the screen also use the remaining budget. Within
+   * one `screen.scrollUntilVisible()` call, only the first swipe uses the
+   * full budget. Repeat swipes cap it at 500 ms.
    */
   readonly transition?: number | undefined;
   /**

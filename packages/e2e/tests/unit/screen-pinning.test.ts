@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { FIRST_SCREEN } from '@e2e-dev/core/lib/engine/index';
 import { credentials, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
-import type { Keyboard, Locator, WindowContext } from '@e2e-dev/core/lib/types';
+import type { Keyboard, Locator, TestWindowContext as WindowContext } from '@e2e-dev/core/lib/types';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { createFakeEngine, FAKE_APP, type FakeEngineBehavior, type RecordedOperation } from '../helpers/fake-engine.ts';
 import { installFakeModel, judgment } from '../helpers/fake-model.ts';
@@ -36,10 +36,8 @@ describe('the screen an operation names', () => {
   it('is the first screen for every screen and app call on an engine that declares screens', async () => {
     const operations = await driveScreenAndApp({ screens: {} });
     const methods = operations.map((operation) => operation.method.replace(/\(.*$/, ''));
-    expect(new Set(methods)).toEqual(new Set(['navigate', 'locate', 'perform', 'observe', 'screens.list', 'performAt', 'back', 'artifacts.screenshot']));
-    // Listing the screens is of the handle, not of one screen.
-    const pinned = operations.filter((operation) => operation.method !== 'screens.list');
-    expect(pinned.filter((operation) => operation.screen !== FIRST_SCREEN).map((operation) => operation.method)).toEqual([]);
+    expect(new Set(methods)).toEqual(new Set(['navigate', 'locate', 'perform', 'observe', 'performAt', 'back', 'artifacts.screenshot']));
+    expect(operations.filter((operation) => operation.screen !== FIRST_SCREEN).map((operation) => operation.method)).toEqual([]);
     expect(operations.every((operation) => operation.origin === 'test')).toBe(true);
   });
 

@@ -10,41 +10,41 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Infinite Scroll List"
                     group
                       group
                         group #benchmark-list
                           group
                             text "Scroll down and tap Item 137 to complete"
-                            group "Item 1" #item-1
+                            group "Item 1" #item-1 content-desc="Item 1"
                               text "Item 1"
-                            group "Item 2" #item-2
+                            group "Item 2" #item-2 content-desc="Item 2"
                               text "Item 2"
-                            group "Item 3" #item-3
+                            group "Item 3" #item-3 content-desc="Item 3"
                               text "Item 3"
-                            group "Item 4" #item-4
+                            group "Item 4" #item-4 content-desc="Item 4"
                               text "Item 4"
-                            group "Item 5" #item-5
+                            group "Item 5" #item-5 content-desc="Item 5"
                               text "Item 5"
-                            group "Item 6" #item-6
+                            group "Item 6" #item-6 content-desc="Item 6"
                               text "Item 6"
-                            group "Item 7" #item-7
+                            group "Item 7" #item-7 content-desc="Item 7"
                               text "Item 7"
-                            group "Item 8" #item-8
+                            group "Item 8" #item-8 content-desc="Item 8"
                               text "Item 8"
-                            group "Item 9" #item-9
+                            group "Item 9" #item-9 content-desc="Item 9"
                               text "Item 9"
-                            group "Item 10" #item-10
+                            group "Item 10" #item-10 content-desc="Item 10"
                               text "Item 10"
-                            group "Item 11" #item-11
+                            group "Item 11" #item-11 content-desc="Item 11"
                               text "Item 11"
-                            group "Item 12" #item-12
+                            group "Item 12" #item-12 content-desc="Item 12"
                               text "Item 12"
-                            group "Item 13" #item-13
+                            group "Item 13" #item-13 content-desc="Item 13"
                               text "Item 13"
-                            group "Item 14" #item-14
+                            group "Item 14" #item-14 content-desc="Item 14"
                               text "Item 14"
-                            group "Item 15" #item-15
+                            group "Item 15" #item-15 content-desc="Item 15"
                               text "Item 15"
-                            group "Item 16" #item-16
+                            group "Item 16" #item-16 content-desc="Item 16"

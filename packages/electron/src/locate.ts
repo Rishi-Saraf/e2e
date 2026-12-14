@@ -46,6 +46,8 @@ interface LocateRead extends WindowRead {
   readonly selected: ReadonlyMap<string, ReadonlySet<string>>;
   /** The ids of the nodes under `aria-hidden`. */
   readonly ariaHidden: ReadonlySet<string>;
+  /** Labels the reader found for each labelled node, for label queries to match. */
+  readonly labels: ReadonlyMap<string, readonly string[]>;
   /** The observation of the same document, read in the same call, when the read asked for one. */
   readonly screen?: WindowRead;
 }
@@ -119,10 +121,17 @@ async function readAll(devtools: DevTools, window: AppWindow, context: ReadConte
   if (invalid !== undefined) throw new TestError('INVALID_LOCATOR', `${JSON.stringify(invalid[0])} is not a CSS selector: ${invalid[1]}`);
   const read = built(window, generation, answer, answer, false);
   const idOf = (id: string): string => nodeId(window, generation, id);
+  const labels = new Map<string, readonly string[]>();
+  for (const [index, id] of answer.ids.entries()) {
+    const found = answer.nodes[index]?.labels;
+    if (found !== null && found !== undefined) labels.set(idOf(id), found);
+  }
+
   return {
     ...read,
     selected: new Map(Object.entries(answer.selected).map(([selector, ids]) => [selector, new Set(ids.map(idOf))])),
     ariaHidden: new Set(answer.ids.filter((_, index) => answer.nodes[index]?.ariaHidden === true).map(idOf)),
+    labels,
     ...(answer.screen === undefined ? {} : { screen: built(window, generation, answer, answer.screen, true) }),
   };
 }
@@ -178,13 +187,15 @@ export async function inDocument<T>(window: AppWindow, generation: number, read:
   return result;
 }
 
-/** A read as the snapshot the harness receives. */
-export function snapshotOf(read: WindowRead): EngineSnapshot {
+/** A read as the snapshot the harness receives, with the place of its window among the `open` ones when two or more are. */
+export function snapshotOf(read: WindowRead, open: readonly AppWindow[]): EngineSnapshot {
+  const active = open.indexOf(read.window);
   return {
     location: read.url,
     root: read.root,
     viewport: read.viewport,
     ...(read.truncated ? { truncated: true } : {}),
+    ...(open.length >= 2 && active >= 0 ? { screens: { count: open.length, active } } : {}),
   };
 }
 
@@ -206,6 +217,7 @@ export async function locateIn(
     // The tree carries every element's text, so a text query reads it alone, as web() does.
     textQuery: 'text',
     offTree: (node) => read.ariaHidden.has(node.ref.id),
+    labels: (node) => read.labels.get(node.ref.id),
     // In the tree's order, which a role query answers in too, so `nth()` picks the same element in both.
     custom: (node, candidates) => {
       if (node.type !== SELECTOR_TYPE || typeof node.value !== 'string') {

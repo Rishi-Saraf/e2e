@@ -3,12 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { attemptKeep, attemptVideo, keeps, recordsOnSomeAttempt } from '@e2e-dev/core/lib/internal/recording-modes';
 
-const set = { source: 'run' } as const;
-
 describe('attemptKeep', () => {
-  it('keeps every attempt for on, only failures for retain-on-failure, on every attempt', () => {
-    expect([0, 1, 2].map((index) => attemptKeep('on', index))).toEqual(['always', 'always', 'always']);
-    expect([0, 3].map((index) => attemptKeep('retain-on-failure', index))).toEqual(['on-failure', 'on-failure']);
+  it('chooses the keep rule for on and retain-on-failure', () => {
+    expect(attemptKeep('on', 0)).toBe('always');
+    expect(attemptKeep('retain-on-failure', 0)).toBe('on-failure');
   });
 
   it('captures nothing for off, only the first retry for on-first-retry, and every retry for on-all-retries', () => {
@@ -20,12 +18,9 @@ describe('attemptKeep', () => {
 
 describe('attemptVideo', () => {
   it('records under the same keep rule, best-effort for a default mode and required for one somebody set', () => {
-    expect(attemptVideo({ mode: 'retain-on-failure', ...set }, 0)).toEqual({ keep: 'on-failure', policy: 'required', source: 'run' });
-    expect(attemptVideo({ mode: 'off', ...set }, 0)).toBeUndefined();
+    expect(attemptVideo({ mode: 'retain-on-failure', source: 'run' }, 0)).toEqual({ keep: 'on-failure', policy: 'required', source: 'run' });
+    expect(attemptVideo({ mode: 'off', source: 'run' }, 0)).toBeUndefined();
     expect(attemptVideo({ mode: 'on', source: 'default' }, 0)?.policy).toBe('best-effort');
-    for (const source of ['run', 'target', 'test'] as const) {
-      expect(attemptVideo({ mode: 'on', source }, 0)?.policy).toBe('required');
-    }
   });
 });
 

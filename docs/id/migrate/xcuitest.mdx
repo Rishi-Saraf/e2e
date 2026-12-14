@@ -1,0 +1,329 @@
+---
+title: Migrasi dari XCUITest
+description: "Migrasikan rangkaian tes XCUITest iOS dari Swift ke TypeScript dengan e2e. Gunakan kembali build aplikasi dan nilai accessibilityIdentifier, serta lihat pemetaan XCUIApplication, query, gestur, dan assertion."
+---
+
+import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
+
+export const migrationPrompt = `Migrasikan rangkaian tes XCUITest proyek ini ke e2e, satu class tes setiap kali. Dokumentasi: \`https://e2e.com/docs/migrate/xcuitest.md\` dan \`https://e2e.com/docs/mobile.md\`
+
+1. Baca panduan migrasi di atas. Panduan itu memetakan penyiapan tes Xcode, \`XCUIApplication\`, query elemen, gestur, dan pemanggilan \`XCTAssert\` ke e2e, serta mencantumkan fitur yang belum tersedia. Panduan mobile membahas simulator, iPhone fisik, dan build aplikasi.
+2. Tes e2e berjalan di Node dengan TypeScript. Jika proyek belum memiliki \`package.json\`, buat proyek tes di folder \`e2e/\` di samping \`.xcodeproj\` atau \`.xcworkspace\`.
+3. Jika proyek tes belum memiliki konfigurasi e2e (\`e2e.config.ts\`, \`.mts\`, \`.js\`, atau \`.mjs\`), jalankan \`npx e2e init --yes --engine mobile\` (atau perintah setara pnpm atau bun). Perintah ini membuat konfigurasi mobile dengan satu target iOS dan tes contoh untuk aplikasi Settings; dependensi belum dipasang. Sesuaikan \`tests/example.e2e.ts\` untuk aplikasi Anda atau hapus file itu.
+4. Baca skill e2e (\`npx e2e guide\` menampilkannya, sedangkan \`npx e2e guide <topic>\` menampilkan topik tertentu), lalu ikuti panduannya pada setiap langkah di bawah.
+5. Jika Anda menjalankan init, tanyakan provider model untuk langkah agent: langganan ChatGPT, GitHub Copilot, OpenCode Console, atau SuperGrok; API key; atau model lokal. Konfigurasikan paket provider tersebut. Jika perlu masuk, berikan perintah \`npx e2e login\` dan tunggu konfirmasi.
+6. Pindahkan scheme Xcode dan rencana tes ke \`e2e.config.ts\`: gunakan \`mobile({ platform: 'ios', device })\` serta \`app: { bundleId, appPath, launchArguments, permissions }\` dari \`PRODUCT_BUNDLE_IDENTIFIER\` dan penyiapan tes. Simpan kata sandi dan token di \`credentials\` atau \`secrets\`.
+7. Pasang dependensi, jalankan \`npx e2e doctor\` (e2e 0.23.0 atau lebih baru), lalu perbaiki semua temuannya.
+8. Daftarkan class \`XCTestCase\` di target UI testing dan tanyakan class mana yang ingin dipindahkan lebih dulu. Sarankan alur yang sering bermasalah karena menunggu \`waitForExistence\` atau query elemen yang rapuh.
+9. Cocokkan setiap pemanggilan XCUITest di class itu dengan bagian "Fitur e2e yang belum tersedia". Gunakan padanan "Gunakan sekarang" atau "Gunakan sebagai gantinya"; atau biarkan tes tetap di XCUITest dan jelaskan alasannya. Tulis ulang tes sebagai file \`.e2e.ts\` di bawah \`tests/\` (secara bawaan e2e menjalankan \`tests/**/*.e2e.ts\`) dengan tabel pemetaan di panduan. Awali dengan \`app.open()\`, karena aplikasi tidak diluncurkan otomatis.
+10. Buat peluncuran dan assertion akhir deterministik dengan \`app.open()\` dan assertion locator. Jika rangkaian tap skrip sering rusak, usulkan tujuan \`agent.act\` sebagai gantinya.
+11. Bangun dan pasang \`.app\` di simulator, jalankan file baru dengan \`npx e2e run <file>\`, lalu perbaiki sampai berhasil. Pertahankan tes Swift di target UI testing sampai saya mengonfirmasi bahwa tes itu boleh dihapus.
+12. Ringkas tes yang dipindahkan, tes yang tetap memakai XCUITest, dan alasannya.`;
+
+e2e menggantikan Xcode UI Testing Bundle dengan tes TypeScript yang
+mengendalikan build `.app` Debug atau Release seperti biasa di simulator iOS
+atau iPhone yang tersambung. Nilai `accessibilityIdentifier` yang sudah ada
+dapat dipakai dengan `getByTestId`. Kedua rangkaian tes dapat berbagi simulator
+yang sama saat Anda memindahkan satu class tes setiap kali.
+
+<SetupPrompt>
+
+<Prompt description={migrationPrompt} children={migrationPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+Untuk migrasi yang berlangsung selama beberapa sesi, [skill
+`migrate-to-e2e`](/migrate#let-an-agent-migrate-the-suite) mencatat kemajuan
+pemindahan di sebuah file dan mempertahankan target XCUITest sampai setiap tes
+siap dihentikan.
+
+## Pindahkan penyiapan
+
+<Note>Siapkan target iOS dengan [panduan mobile](/mobile) dan model dengan [panduan cepat](/quickstart). Hanya langkah agent yang memerlukan model. Letakkan proyek e2e di folder `e2e/` di samping `.xcodeproj` atau `.xcworkspace` Anda.</Note>
+
+| XCUITest / Xcode | e2e |
+| --- | --- |
+| UI Testing Bundle target (`*UITests.swift`) | Folder `e2e/` dengan tes `tests/**/*.e2e.ts` |
+| `PRODUCT_BUNDLE_IDENTIFIER` | `app: { bundleId }` pada target |
+| Produk build `.app` di DerivedData | `app: { appPath }`, dipasang dengan `xcrun simctl install` atau `context.installApp()` |
+| `-destination 'platform=iOS Simulator,name=iPhone 17'` | `mobile({ platform: 'ios', device: 'iPhone 17' })` |
+| `app.launchArguments` | `app.launchArguments` pada target: daftar string untuk `ProcessInfo.processInfo.arguments`, atau objek untuk argumen `UserDefaults` |
+| Eksekusi paralel pada Test Plan (klona simulator) | `workers` dengan kumpulan `device: ['iPhone 17', 'iPhone 17 Pro']` |
+| Pengulangan tes di Test Plan (coba lagi saat gagal) | `retries` di `e2e.config.ts`, atau `{ retries }` pada tes |
+| Tindakan sebelum dan sesudah tes pada Scheme | [Services](/services), atau jalankan skrip penyiapan sebelum `e2e run` |
+
+```ts title="e2e/e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+export default {
+  targets: [
+    {
+      name: 'ios',
+      engine: mobile({ platform: 'ios', device: 'iPhone 17' }),
+      app: {
+        bundleId: 'com.example.app',
+        appPath: '../build/Build/Products/Debug-iphonesimulator/MyApp.app',
+        launchArguments: ['-uitesting', '-mockServer', 'http://localhost:9001'],
+        permissions: { camera: 'grant', location: 'grant' },
+      },
+    },
+  ],
+  workers: 1,
+} satisfies E2EConfig;
+```
+
+## Tulis ulang satu tes
+
+Mulai dari tes UI yang pemanggilan `waitForExistence` atau query elemen
+bersarangnya sering bermasalah.
+
+```swift title="XCUITest (LoginUITests.swift)"
+import XCTest
+
+final class LoginUITests: XCTestCase {
+    let app = XCUIApplication()
+
+    override func setUp() {
+        continueAfterFailure = false
+        app.launchArguments = ["-uitesting"]
+        app.launch()
+    }
+
+    func testSignsIn() {
+        let email = app.textFields["email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        email.tap()
+        email.typeText("ada@example.test")
+
+        let password = app.secureTextFields["password"]
+        password.tap()
+        password.typeText("hunter2")
+
+        app.buttons["Sign in"].tap()
+
+        let welcome = app.staticTexts["welcome"]
+        XCTAssertTrue(welcome.waitForExistence(timeout: 10))
+        XCTAssertEqual(welcome.label, "Welcome, Ada")
+    }
+}
+```
+
+```ts title="e2e (e2e/tests/login.e2e.ts)"
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('signs in', async ({ app, screen }) => {
+  await app.open();
+  await screen.getByTestId('email').fill('ada@example.test');
+  await screen.getByTestId('password').fill('hunter2');
+  await screen.getByRole('button', 'Sign in').tap();
+  await expect(screen.getByTestId('welcome')).toHaveText('Welcome, Ada', { timeout: 10_000 });
+});
+```
+
+- Aplikasi tidak diluncurkan otomatis, jadi tes dimulai dengan `app.open()`.
+- Tindakan menunggu elemennya dan assertion mencoba ulang, jadi `waitForExistence`
+  tidak diperlukan.
+
+Jika rangkaian tap dalam skrip sering bermasalah, satu tujuan `agent.act` dapat
+menggantikannya. [Cache replay](/cache) merekam tindakannya setelah pemeriksaan
+berikutnya berhasil, lalu memutarnya kembali pada eksekusi selanjutnya tanpa
+panggilan model. Simpan kata sandi di [credentials yang dikonfigurasi](/authentication)
+agar nilainya tidak terlihat oleh model:
+
+```ts
+import { credentials } from 'e2e';
+
+const ada = credentials.user('ada');
+await agent.act('sign in as {username}', { params: { username: ada.username, password: ada.password } });
+```
+
+## Petakan setiap pemanggilan XCUITest
+
+<AccordionGroup>
+<Accordion title="Query dan jenis elemen">
+
+| XCUITest | e2e |
+| --- | --- |
+| `app.buttons["Sign in"]` (berdasarkan label) | `screen.getByRole('button', 'Sign in')` |
+| `app.buttons["submit-btn"]` (berdasarkan `accessibilityIdentifier`) | `screen.getByTestId('submit-btn')` |
+| `app.textFields["email"]`, `secureTextFields`, `searchFields`, `textViews` | `screen.getByTestId('email')`, atau `screen.getByRole('textbox', 'Email')` |
+| `app.staticTexts["Welcome, Ada"]` | `screen.getByText('Welcome, Ada')` |
+| `app.switches["Notifications"]` | `screen.getByRole('switch', 'Notifications')` |
+| `app.sliders["Volume"]`, `app.steppers["Quantity"]` | `screen.getByRole('slider', 'Volume')`, `screen.getByRole('spinbutton', 'Quantity')` |
+| `app.tabBars.buttons["Profile"]`, `segmentedControls.buttons["Week"]` | `screen.getByRole('tab', 'Profile')`, `screen.getByRole('tab', 'Week')` |
+| `app.cells["order-1"]` | `screen.getByTestId('order-1')` atau `screen.getByRole('listitem', 'Order 1')` |
+| `app.navigationBars["Settings"]`, `app.alerts["Delete?"]`, `app.sheets["Share"]` | `screen.getByRole('navigation', 'Settings')`, `getByRole('alert', 'Delete?')`, `getByRole('dialog', 'Share')` |
+| `app.otherElements["card"]`, `app.descendants(matching: .any)["card"]` | `screen.getByTestId('card')` |
+| `app.tables["orders"].cells.element(boundBy: 2)` | `screen.getByTestId('orders').getByRole('listitem').nth(2)` |
+| `.firstMatch` | `.first()` |
+| `NSPredicate(format: "label CONTAINS[c] %@", "Ada")` | `screen.getByLabel(/ada/i)` atau `screen.getByLabel('Ada', { exact: false })` |
+| `NSPredicate(format: "identifier == %@ AND label == %@", "row", "Total")` | `context.locator('id=row label="Total"')` (membandingkan tanpa membedakan kapitalisasi setelah spasi diringkas); jika `row` sudah unik, `screen.getByTestId('row')` dengan `expect(...).toHaveAttribute('label', 'Total')` |
+
+`getByText`, `getByLabel`, dan `getByTestId` mencocokkan seluruh string,
+termasuk kapitalisasi. Seperti XCUITest tanpa `.firstMatch`, tindakan e2e gagal
+dengan `LOCATOR_AMBIGUOUS` jika ada beberapa elemen yang cocok. Lihat
+[Role](/reference/mobile#roles) untuk pemetaan lengkap jenis iOS.
+
+</Accordion>
+<Accordion title="Tindakan dan gestur">
+
+| XCUITest | e2e |
+| --- | --- |
+| `.tap()`, `.doubleTap()`, `.tap(withNumberOfTaps: 3, numberOfTouches: 1)` | `.tap()`, `.doubleTap()`, `.tap({ count: 3 })` |
+| `.press(forDuration: 1.5)` | `.longPress({ duration: 1500 })` (bawaan 1000 ms) |
+| `.typeText("Ada")` | `.fill('Ada')` (menghapus isi terlebih dahulu) atau `.pressSequentially('Ada')` (mengetik tanpa menghapus isi) |
+| `.typeText("\n")`, `.typeText(XCUIKeyboardKey.delete.rawValue)` | `.press('Enter')`, `.press('Backspace')`. Di Revyl iOS, Backspace menghasilkan [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard): gunakan `.fill()` dengan teks yang lebih pendek |
+| `app.keys["Return"].tap()` | `context.keyboard.press('Enter')` |
+| `.swipeUp()`, `.swipeDown()`, `.swipeLeft()`, `.swipeRight()` | `.swipe({ direction: 'down' })`, `'up'`, `'right'`, `'left'`. XCUITest menamai arah gerak jari, sedangkan e2e menamai arah konten |
+| `.press(forDuration: 0.5, thenDragTo: target)` | `.dragTo(target)` |
+| `el.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()` | `.tap()`; untuk offset ternormalisasi lain antara 0 dan 1, kalikan dengan lebar dan tinggi `el.boundingBox()` untuk `.tap({ position: { x, y } })`, lalu tambahkan nilai `x` dan `y` kotak untuk `screen.tapAt({ x, y })` |
+| Menggeser berulang kali sampai sebuah sel muncul | `list.scrollUntilVisible(el)`, atau `list.scrollTo('bottom')` / `scrollTo('top')` |
+| `UIPasteboard.general.string = "SAVE20"` | `context.setClipboard('SAVE20')`, `context.clipboard()` |
+
+</Accordion>
+<Accordion title="Assertion">
+
+| XCUITest | e2e |
+| --- | --- |
+| `XCTAssertTrue(el.waitForExistence(timeout: 10))` | `await expect(el).toBeAttached({ timeout: 10_000 })` (atau `toBeVisible` jika elemen juga harus tidak tertutup) |
+| `XCTAssertTrue(el.exists)`, `XCTAssertFalse(el.exists)` | `await expect(el).toBeAttached()`, `toBeAttached({ attached: false })` |
+| `XCTAssertTrue(el.isHittable)` | `await expect(el).toBeVisible()`, atau `await expect(context.locator('id=... hittable')).toBeAttached()` jika tes memang memeriksa apakah elemen dapat disentuh |
+| `XCTAssertFalse(el.isHittable)` | `await expect(el).toBeHidden()`, `toBeDisabled()` jika elemen tetap terlihat tetapi dinonaktifkan, atau `await expect(context.locator('id=... hittable')).toBeAttached({ attached: false })` |
+| `el.waitForNonExistence(timeout: 5)` | `await expect(el).toBeAttached({ attached: false, timeout: 5_000 })` (gunakan locator test-id, label, atau teks jika keyboard dapat menutupinya) |
+| `XCTAssertEqual(el.label, "Welcome")` | `await expect(el).toHaveAccessibleName('Welcome')` atau `toHaveText('Welcome')` |
+| `XCTAssertEqual(el.value as? String, "ada@example.test")` | `await expect(el).toHaveValue('ada@example.test')` |
+| `XCTAssertEqual(el.value as? String, "1")` (pada switch) | `await expect(el).toBeChecked()` |
+| `XCTAssertTrue(el.isEnabled)`, `XCTAssertFalse(el.isEnabled)` | `await expect(el).toBeEnabled()`, `toBeDisabled()` |
+| `XCTAssertTrue(el.isSelected)` | `await expect(el).toBeSelected()` |
+| `XCTAssertEqual(app.cells.count, 5)` | `await expect(screen.getByRole('listitem')).toHaveCount(5)` |
+| `XCTNSPredicateExpectation`, `wait(for:timeout:)` | `await expect.poll(async () => ...).toBe(...)` |
+| `XCTAttachment(screenshot: app.screenshot())` | `app.screenshot('label')`, `locator.screenshot('label')`, atau [`toHaveScreenshot`](/visual-testing) untuk membandingkan screenshot |
+
+</Accordion>
+<Accordion title="Aplikasi, perangkat, dan siklus hidup">
+
+| XCUITest | e2e |
+| --- | --- |
+| `app.launch()` | `await app.open()` (atau `app.restart()` untuk meluncurkan ulang di tengah tes) |
+| `app.activate()` | `await context.openApp('com.example.app')` tanpa `relaunch` |
+| `app.terminate()` | `await context.closeApp()` |
+| `XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()` | `await context.openApp('com.apple.Preferences', { relaunch: true })` |
+| `app.open(URL(string: "myapp://orders/42")!)` | `await context.openLink('myapp://orders/42')` |
+| `XCUIDevice.shared.orientation = .landscapeLeft` | `await context.setOrientation('landscape-left')` |
+| `XCUIDevice.shared.press(.home)` | `await context.home()` |
+| `XCUIDevice.shared.press(.volumeUp)` | `await context.pressButton('volume-up')` (hanya pada iPhone atau iPad fisik) |
+| `XCUIDevice.shared.appearance = .dark` | `await context.setAppearance('dark')` |
+| `XCUIDevice.shared.location = XCUILocation(...)` | `await context.setLocation({ latitude, longitude })` |
+| `app.resetAuthorizationStatus(for: .camera)` | `await context.setPermission('camera', 'reset')` sebelum `app.open()` |
+| `addUIInterruptionMonitor(...)` | `await context.alert('accept' \| 'dismiss')`, atau atur `app.permissions` sebelumnya |
+| `setUp()` / `tearDown()`, `class func setUp()` | `beforeEach` / `afterEach`, `beforeAll` / `afterAll` (`beforeAll` hanya menerima fixture worker) |
+| `XCTContext.runActivity(named:)` | `await test.step('name', async () => { ... })` |
+| `XCTSkip("reason")` | `test.skip('reason')` |
+
+</Accordion>
+</AccordionGroup>
+
+## Jalankan di CI
+
+Build `.app` untuk simulator dengan `xcodebuild build`, bukan
+`xcodebuild test`, pasang di simulator yang sudah menyala, lalu jalankan e2e.
+Lihat [Job mobile](/ci#mobile-jobs) untuk workflow GitHub Actions lengkap.
+
+<CodeGroup>
+```bash npm
+UDID=$(xcrun simctl create e2e-ios "iPhone 17")
+xcodebuild build -scheme MyApp -configuration Debug -destination "id=$UDID" -derivedDataPath build
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/MyApp.app
+cd e2e && npx e2e run --target ios --device "$UDID" --reporter list,junit
+```
+
+```bash pnpm
+UDID=$(xcrun simctl create e2e-ios "iPhone 17")
+xcodebuild build -scheme MyApp -configuration Debug -destination "id=$UDID" -derivedDataPath build
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/MyApp.app
+cd e2e && pnpm exec e2e run --target ios --device "$UDID" --reporter list,junit
+```
+
+```bash bun
+UDID=$(xcrun simctl create e2e-ios "iPhone 17")
+xcodebuild build -scheme MyApp -configuration Debug -destination "id=$UDID" -derivedDataPath build
+xcrun simctl bootstatus "$UDID" -b
+xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/MyApp.app
+cd e2e && bunx e2e run --target ios --device "$UDID" --reporter list,junit
+```
+</CodeGroup>
+
+## Fitur e2e yang belum tersedia
+
+Baris **Direncanakan** ada di roadmap; baris **Belum tersedia** belum memiliki
+tanggal. Baris **Tidak direncanakan** sengaja tidak akan ditambahkan. Pemanggilan melalui
+[`unstable_raw`](/reference/mobile#unstable_raw) bukan langkah, sehingga tidak
+dicantumkan dalam laporan dan tidak menjalankan redaksi secret.
+
+### Direncanakan
+
+| XCUITest | Gunakan sekarang |
+| --- | --- |
+| `app.launchEnvironment` | Teruskan flag melalui `app.launchArguments`, lalu baca `ProcessInfo.processInfo.arguments` di aplikasi |
+| `pickerWheels.adjust(toPickerWheelValue:)`, `sliders.adjust(toNormalizedSliderPosition:)` | Geser dengan `screen.swipe({ from, to })` dan baca `.inputValue()`, atau gunakan tujuan `agent.act` |
+| `pinch(withScale:velocity:)`, `rotate(_:withVelocity:)`, `twoFingerTap()` | `client.interactions.pinch()` atau `client.interactions.gesture()` melalui [`unstable_raw`](/reference/mobile#unstable_raw) |
+| `app.state` (`.runningBackground`, `.notRunning`) | Sebagian: `context.isAppInstalled()` memeriksa apakah aplikasi terpasang. Di iOS, `context.foregroundApp()` menamai aplikasi yang dibuka oleh sesi, bukan aplikasi yang sedang tampil, sehingga status foreground dan background belum memiliki padanan |
+| SpringBoard (`com.apple.springboard`) untuk Pusat Notifikasi atau alert | `context.home()`, `context.alert('accept' \| 'dismiss')`, atau `screen.swipe({ from, to })` dari tepi atas. Kirim notifikasi dengan `xcrun simctl push` dari Node |
+| `resetAuthorizationStatus` untuk `health`, `homekit`, `speech`, `userTracking` | Ketuk tombol pada prompt, atau gunakan `context.alert('accept')` |
+| Log sistem dan crash di `.xcresult` | Jalankan `xcrun simctl spawn <udid> log stream` dari langkah atau hook CI |
+
+### Belum tersedia
+
+| XCUITest | Gunakan sekarang |
+| --- | --- |
+| `measure(metrics: [XCTApplicationLaunchMetric(), XCTMemoryMetric(), XCTCPUMetric()])` | Pertahankan benchmark performa di XCTest |
+| `XCUIDevice.shared.siriService` | Pertahankan tes kueri suara Siri di XCUITest |
+| Dump pohon `XCUIElement.debugDescription` | `screen.tree()` mengembalikan pohon sebagai teks, sedangkan `client.capture.snapshot()` melalui [`unstable_raw`](/reference/mobile#unstable_raw) mengembalikan node-node tersebut |
+| `app.wait(for: .runningForeground, timeout:)` | Lakukan assertion pada elemen yang terlihat di aplikasi. Di iOS, `context.foregroundApp()` menamai aplikasi yang dibuka oleh sesi, bahkan setelah `home()`, sehingga polling metode ini tidak membuktikan apa pun |
+| `XCUIDevice.shared.press(.volumeUp)` / `.volumeDown` di simulator | `context.pressButton()` berfungsi pada iPhone atau iPad fisik; simulator menghasilkan `UNSUPPORTED_CAPABILITY` |
+| Lokasi, tampilan, atau clipboard simulasi pada iPhone fisik | Jalankan tes tersebut di simulator; lihat [Perangkat fisik](/mobile#physical-devices) |
+| `XCTAttachment` untuk file sembarang (JSON, log) | Tulis file di dalam tes atau gunakan [reporter kustom](/reference/reporters#custom-reporters) |
+
+### Tidak direncanakan
+
+| XCUITest | Gunakan sebagai gantinya |
+| --- | --- |
+| Tes Swift atau Objective-C di dalam Xcode UI Testing Bundle | Tes TypeScript di folder `e2e/` di samping proyek Xcode |
+| `continueAfterFailure = true` | [`expect.soft`](/reference/expect#soft-assertions) pada assertion yang perlu mencatat kegagalan lalu melanjutkan tes |
+| `addUIInterruptionMonitor` penangan latar belakang | `context.alert('accept' \| 'dismiss')` secara langsung, atau gunakan `app.permissions` agar prompt tidak muncul |
+| Query `NSPredicate` gabungan (`CONTAINS`, `MATCHES`, `AND`, `OR`) | Rangkai kueri `getBy*` dengan `.filter({ has, hasText })` atau berikan `RegExp` |
+| `coordinate(withNormalizedOffset:)` untuk setiap tap | Utamakan locator; gunakan `screen.tapAt({ x, y })` untuk kontrol yang tidak ada di pohon aksesibilitas |
+| Bundle `.xcresult` | `--reporter list,junit` untuk CI, atau [`htmlReporter()`](/reference/reporters#htmlreporter) |
+| Perekam tes UI Xcode | `screen.debug()`, atau [`npx e2e mcp`](/coding-agents#let-the-agent-use-the-app) untuk sesi langsung coding agent |
+
+## Perbedaan yang disengaja
+
+- e2e tidak memasang apa pun secara otomatis. Pasang `.app` sebelum eksekusi,
+  atau panggil `context.installApp()` sekali per perangkat di fixture.
+- e2e tidak menunggu antrean utama aplikasi atau animasi berhenti seperti
+  pemeriksaan quiescence XCUITest. Tindakan menunggu target dan assertion
+  mencoba ulang. Untuk kontrol yang masih muncul, naikkan
+  [`transition`](/reference/mobile#transition); untuk tindakan agent, gunakan
+  [`settle`](/reference/mobile#settle).
+- [Locator](/reference/screen) bersifat strict dan gagal dengan
+  `LOCATOR_AMBIGUOUS` jika ada beberapa hasil. Persempit dengan `.filter()`,
+  `.first()`, atau `.nth()`.
+- Perangkat tidak memiliki `test.setup` atau `{ session }`. Lihat
+  [perbedaan dengan web](/mobile#what-differs-from-the-web).
+- Tambahkan target Android nanti agar tes berbasis role yang sama berjalan di
+  kedua platform.
+
+## Selanjutnya
+
+<CardGroup cols={2}>
+  <Card title="Mobile" icon="mobile-screen" href="/mobile">
+    Konfigurasikan aplikasi iOS, simulator, dan perangkat fisik.
+  </Card>
+  <Card title="Referensi engine mobile" icon="book" href="/reference/mobile">
+    Semua opsi, metode perangkat pada `context`, dan kumpulan tool.
+  </Card>
+</CardGroup>

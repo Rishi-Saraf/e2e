@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAgentDeviceClient } from 'agent-device';
 import { expect, it } from 'vitest';
-import { obj, type EngineCall } from '@e2e-dev/core/engine';
+import type { EngineCall } from '@e2e-dev/core/engine';
 import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import type { AgentDeviceClient, MobileOptions } from '../../src/options.ts';
 import type { MobileHandle } from '../../src/handle.ts';
@@ -14,7 +14,7 @@ import { deviceOn, PROJECT_ROOT, stepFactory } from '../helpers/harness.ts';
 async function opened(options: MobileOptions, client: AgentDeviceClient, bundleId: string): Promise<{ handle: MobileHandle; dispose(): Promise<void> }> {
   const engine = buildEngine(mobileRuntime(options, () => client));
   const worker = await engine.start({
-    app: { declared: obj({ bundleId }) },
+    app: { declared: { bundleId } },
     projectRoot: PROJECT_ROOT,
     worker: { binding: {}, session: 'input-cancel', runId: 'run', targetName: options.platform },
     headed: false,

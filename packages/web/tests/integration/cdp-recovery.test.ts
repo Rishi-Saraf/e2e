@@ -8,6 +8,7 @@ import { FIRST_SCREEN, type EngineCall } from '@e2e-dev/core/engine';
 import { web, type WebConnectOptions, type WebEngine, type WebOptions, type Browser } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
+import { interceptDocumentReads } from '../helpers/document-reads.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { decodePng } from '../helpers/png.ts';
 import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
@@ -613,9 +614,8 @@ describe('CDP session recovery', () => {
       reconnectEndpoint: () => { requested(); return endpoint; },
     });
     const page = handle.requirePage();
-    const evaluateHandle = page.evaluateHandle.bind(page);
-    const spy = vi.spyOn(page, 'evaluateHandle').mockImplementation(async (...args) => {
-      const jsHandle = await evaluateHandle(...args);
+    const stopReading = interceptDocumentReads(page, async (read) => {
+      const jsHandle = await read();
       const dispose = jsHandle.dispose.bind(jsHandle);
       vi.spyOn(jsHandle, 'dispose').mockImplementation(async () => {
         await dispose();
@@ -646,7 +646,7 @@ describe('CDP session recovery', () => {
     } finally {
       resumePixels();
       resolveEndpoint(remote.endpoint);
-      spy.mockRestore();
+      stopReading();
       pixelSpy.mockRestore();
     }
   });

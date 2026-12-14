@@ -52,6 +52,13 @@ describe('container keys', () => {
     expect(relocateDescriptor({ role: 'button', name: 'Delete', within: 'Offsite plan' }, nodes)).toEqual({ kind: 'failed', failure: 'target-not-found' });
   });
 
+  it('ignores an exact test id in another row before falling back to the name', () => {
+    const { nodes } = table();
+    nodes.set('d1', redacted({ ...nodes.get('d1')!, testId: 'delete' }));
+    const target = { role: 'button', name: 'Delete', testId: 'delete', within: 'Vendor list' };
+    expect(relocateDescriptor(target, nodes)).toEqual({ kind: 'found', id: 'd2' });
+  });
+
   it('keys an icon button by its row\'s own label when the row has no other text, and finds it after the rows reorder', () => {
     // `<li>Alpha <button><svg/></button></li>`: the list item is named from its content, the button by nothing.
     const list = (order: readonly string[]) => {

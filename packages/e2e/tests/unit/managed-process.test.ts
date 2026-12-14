@@ -13,15 +13,17 @@ import { freePort } from '../helpers/free-port.ts';
 describe('ManagedProcess', () => {
   it('does not report planned shutdown or a successful one-shot command as an unexpected exit', async () => {
     const unexpectedExit = vi.fn();
+    const ready = vi.fn();
     const port = await freePort();
     const app = new ManagedProcess('app.command', {
       executable: process.execPath,
       args: ['-e', `require('node:http').createServer((_request, response) => response.end('ready')).listen(${port}, '127.0.0.1');`],
       shutdownTimeout: 1_000,
-    }, process.cwd(), { readyUrl: `http://127.0.0.1:${port}/` }, { unexpectedExit });
+    }, process.cwd(), { readyUrl: `http://127.0.0.1:${port}/` }, { ready, unexpectedExit });
     try {
       await app.stop();
       await app.start();
+      expect(ready).toHaveBeenCalledOnce();
     } finally {
       await app.stop();
     }

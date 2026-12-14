@@ -349,14 +349,14 @@ describe('engine targets', () => {
       expect(outcome.exitCode).toBe(0);
       expect(toy.lifecycle).toEqual(['prepare', 'start', 'open', 'close', 'dispose', 'prepare.dispose']);
       // The worker's start line arrives as the same event, its target
-      // named by the event, not again in the message.
+      // named by the event and its worker by the message.
       expect(notices).toEqual([
         { target: 'toy-sim', message: 'provisioning toy devices for toy-sim' },
         // The toy hands over two entries whatever maxWorkers asks, and the run says it uses one.
         { target: 'toy-sim', message: 'engine toy-device prepared 2 worker entries for at most 1 worker; the run uses the first 1' },
-        { target: 'toy-sim', message: 'booted sim-a' },
+        { target: 'toy-sim', message: 'worker 0: booted sim-a' },
       ]);
-      expect(sequence.indexOf('notice:booted sim-a')).toBeGreaterThan(sequence.indexOf('collected'));
+      expect(sequence.indexOf('notice:worker 0: booted sim-a')).toBeGreaterThan(sequence.indexOf('collected'));
       // The one worker got the first entry prepare handed over.
       expect(toy.booted()).toBe('sim-a');
       // Collection and provisioning are setup steps between the header and
@@ -396,7 +396,7 @@ describe('engine targets', () => {
     );
     try {
       expect(outcome.exitCode).toBe(0);
-      expect(notices).toEqual([{ target: 'hosted', message: 'watch live at https://example.test/sessions/abc' }]);
+      expect(notices).toEqual([{ target: 'hosted', message: 'worker 0: watch live at https://example.test/sessions/abc' }]);
     } finally {
       project.cleanup();
     }
@@ -419,7 +419,35 @@ describe('engine targets', () => {
     try {
       expect(outcome.exitCode).toBe(0);
       expect(notices[0]).toBe('prepared for 2 workers');
-      expect(notices.slice(1).toSorted()).toEqual(['booted {"device":"sim-0"}', 'booted {"device":"sim-1"}']);
+      // Each worker's start line names its slot, so the two boots tell apart.
+      expect(notices.slice(1).toSorted()).toEqual(['worker 0: booted {"device":"sim-0"}', 'worker 1: booted {"device":"sim-1"}']);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('says once per target that a run-wide video skips an engine that cannot record one, however many workers open on it', async () => {
+    const notices: { target: string; message: string }[] = [];
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/one.e2e.ts': SLOW_SUITE('first'), 'tests/two.e2e.ts': SLOW_SUITE('second') },
+      {
+        appUrl: '',
+        configSource: PREPARED_WORKERS_CONFIG,
+        runOptions: {
+          video: 'on',
+          onEvent: (event) => {
+            if (event.type === 'notice') notices.push({ target: event.target, message: event.message });
+          },
+        },
+      },
+    );
+    try {
+      expect(outcome.exitCode).toBe(0);
+      // Both workers booted and opened a handle that declares no video.
+      expect(notices.filter(({ message }) => message.includes(': booted '))).toHaveLength(2);
+      expect(notices.filter(({ message }) => message.includes('video'))).toEqual([
+        { target: 'pool', message: 'video records only on targets whose engine can record it; target "pool" (engine pool-fake) records no video' },
+      ]);
     } finally {
       project.cleanup();
     }

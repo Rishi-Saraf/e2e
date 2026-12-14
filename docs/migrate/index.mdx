@@ -1,7 +1,7 @@
 ---
 title: Migrating to e2e
 sidebarTitle: Overview
-description: "Migrate a Playwright, Cypress, Selenium, Appium, Detox, Maestro, or TesterArmy test suite to e2e one test at a time, by hand or with a coding agent."
+description: "Migrate a Playwright, Cypress, Selenium, Appium, Detox, Espresso, Maestro, XCUITest, or TesterArmy test suite to e2e one test at a time, by hand or with a coding agent."
 ---
 
 A migration guide maps one test runner's config, API, and commands to e2e.
@@ -28,8 +28,14 @@ suite installed while you move one test at a time, so both suites stay green.
   <Card title="Detox" icon="/images/integrations/detox.png" href="/migrate/detox">
     Mobile. Your app build and testIDs, with no Detox framework.
   </Card>
+  <Card title="Espresso" icon="/images/integrations/espresso.png" href="/migrate/espresso">
+    Android. Your existing APK and view IDs, with no instrumentation APK or IdlingResource.
+  </Card>
   <Card title="Maestro" icon="/images/integrations/maestro.svg" href="/migrate/maestro">
     Mobile. YAML flows become TypeScript tests.
+  </Card>
+  <Card title="XCUITest" icon="/images/integrations/xcuitest.png" href="/migrate/xcuitest">
+    iOS. Swift UI tests become TypeScript tests, with your existing `.app` build and identifiers.
   </Card>
   <Card title="TesterArmy" icon="/images/integrations/testerarmy.png" href="/migrate/testerarmy">
     Web and mobile. Saved tests become agent steps in your repository.

@@ -1,4 +1,4 @@
-import { createAgentDeviceClient, type LeaseAllocateOptions } from 'agent-device';
+import { createAgentDeviceClient, ensureDaemon, type LeaseAllocateOptions } from 'agent-device';
 import { leaseSession } from './session.ts';
 
 /** One lease allocation from the daemon in `stateDir`, run in its own process so the daemon gets that process's environment. */
@@ -22,6 +22,8 @@ process.once('message', (request: DriverRequest) => {
 });
 
 async function allocate({ stateDir, allocate: options }: DriverRequest): Promise<DriverGrant> {
+  // The daemon starts from this process, so it inherits the lease's credentials and plugin home.
+  await ensureDaemon({ stateDir });
   const lease = await createAgentDeviceClient({ stateDir, session: leaseSession(stateDir) }).leases.allocate(options);
   return { leaseId: lease.leaseId, tenantId: lease.tenantId, runId: lease.runId, retainOnClose: lease.retainOnClose === true };
 }

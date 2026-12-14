@@ -97,9 +97,9 @@ export interface EngineHandle<
 | `spiVersion` | 不是 `1`。 |
 | `platform` | 缺失或为空。 |
 | `workers` | 不是正的安全整数。 |
-| `observe`、`readStyle`、`viewportIntersection`、`locate`、`perform`、`performAt`、`prepare`、`finish`、`doctor`、`init`、`startAttempt`、`settleAttempt`、`endAttempt`、`dispose`、`validateApp` | 不是函数。 |
+| `observe`、`viewportIntersection`、`locate`、`perform`、`performAt`、`prepare`、`finish`、`doctor`、`init`、`startAttempt`、`settleAttempt`、`endAttempt`、`dispose`、`validateApp` | 不是函数。 |
 | 任何其他顶层键 | 对象字面量中出现此类键，包括 `app`：应在测试目标上声明应用，并在 `validateApp` 中检查。不会检查类实例的自有字段。 |
-| `readStyle`、`perform`、`locate`、`performAt`、`keyboard` | 已声明，但未声明 `observe`。 |
+| `perform`、`locate`、`performAt`、`keyboard` | 已声明，但未声明 `observe`。 |
 | `viewportIntersection` | 已声明，但未声明 `locate`。 |
 | `perform`、`actions` | 只声明了其中一个。`actions` 列表为空、包含重复的种类，或指定了 `KNOWN_LOCATOR_ACTION_KINDS` 之外的种类。 |
 | `performAt`、`pointerActions` | 只声明了其中一个。`pointerActions` 列表为空、包含重复的种类，或指定了 `POINTER_ACTION_KINDS` 之外的种类。 |
@@ -130,7 +130,6 @@ export interface EngineHandle<
 | `platform` | `string` |
 | `workers` | `number` |
 | [`observe`](#observation) | 方法 |
-| [`readStyle`](#rendered-node-properties) | 方法 |
 | [`viewportIntersection`](#viewport-intersection) | 方法 |
 | [`perform`、`actions`](#actions) | 方法、种类 |
 | [`locate`](#capabilities) | 方法 |
@@ -162,7 +161,6 @@ export interface Engine {
   readonly platform: string;
   readonly workers?: number;
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
   viewportIntersection?(ref: NodeRef, context: OperationContext): Promise<ViewportIntersection>;
   perform?(ref: NodeRef, action: LocatorAction, context: OperationContext): Promise<void>;
   readonly actions?: readonly LocatorActionKind[];
@@ -246,7 +244,6 @@ export interface OperationContext {
 | 成员 | 能力 | 依赖 | 启用的功能 |
 | --- | --- | --- | --- |
 | `observe` | `observation` | - | 判定层、提示词快照、追踪记录回放、视口滑动使用的根节点。 |
-| `readStyle` | `computed-style` | `observe` | 供只读项目工具使用的允许列表中的渲染属性。 |
 | `perform` + `actions` | `actions` | `observe` | 已声明种类的节点操作，带有平台可操作性检查。 |
 | `locate` | `location` | `observe` | `screen`、`Locator`、`expect(locator)`。 |
 | `viewportIntersection` | `viewport-intersection` | `locate` | `expect(locator).toBeInViewport()`。 |
@@ -264,20 +261,6 @@ export interface OperationContext {
 | `artifacts` | `artifacts` | - | 截图和视频。 |
 | `validateApp` | - | - | 在加载配置时检查测试目标的 `app`。 |
 | `session` | - | - | `app` 的操控方法，以及智能体的 `navigate`、`back`、`resize_viewport`、`switch_tab` 和 `close_tab` 动作。 |
-
-#### 节点的渲染属性
-
-`readStyle(ref, properties, context)` 返回请求属性的计算后 CSS 字符串，不改变应用状态。`ref` 来自最新的观察结果。为每个请求的属性返回一个字符串。如果节点不再绑定，抛出可重试的 `NODE_STALE`。测试执行框架会先对值进行脱敏，再将其返回给工具。
-
-```ts
-export type ComputedStyleProperty =
-  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
-  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
-
-export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
-```
-
-`COMPUTED_STYLE_PROPERTIES` 以冻结数组的形式导出允许列表。`validateComputedStyleProperties(properties)` 返回去重后的副本，如果列表为空或包含允许列表之外的属性，则抛出 `INVALID_ARGUMENT`。请在访问页面前调用它。关于 `ToolContext.read`，请参阅[项目工具](/tools#read-a-nodes-computed-style)。
 
 #### 视口相交
 
@@ -370,7 +353,6 @@ engine.capabilities.has('location'); // true: the engine implements locate
 ```ts
 export type EngineCapability =
   | 'observation'
-  | 'computed-style'
   | 'viewport-intersection'
   | 'actions'
   | 'location'
@@ -1094,7 +1076,7 @@ export interface EngineAppInfo {
 | `permissions` | 应用持有的权限，按名称指定：`'grant'` 表示已授予，`'deny'` 表示已拒绝，`'reset'` 表示尚未请求，因此操作系统会再次询问。各状态在平台上的具体含义由引擎决定；设备引擎会在每次全新启动前设置它们。 |
 | `allPermissions` | `app.permissions: 'all'`：授予引擎能够授予的所有权限，替代 `permissions`。 |
 
-测试执行框架只会设置 `launchArguments` 和 `launchArgumentValues` 中的一个，绝不会同时设置。在未声明 `launchArgumentValues: true` 的引擎上使用对象形式会在加载配置时以 `INVALID_CONFIG` 失败。同时支持两种形式的引擎应读取其中存在的那一项，并将对象转换为其平台启动命令的格式。iOS 或 macOS 引擎可使用 [`appleUserDefaults`](#appleuserdefaults) 进行转换：
+测试执行框架只会设置 `launchArguments` 和 `launchArgumentValues` 中的一个，绝不会同时设置。在未声明 `launchArgumentValues: true` 的引擎上使用对象形式会在加载配置时以 `INVALID_CONFIG` 失败。同时支持两种形式的引擎应读取其中存在的那一项，并将对象转换为其平台启动命令的格式。iOS 或 macOS 引擎可使用 `appleUserDefaults` 进行转换：
 
 ```ts
 const launchArguments = info.app.launchArgumentValues ?? info.app.launchArguments;
@@ -1345,21 +1327,20 @@ if (isE2EError(error) && error.category === 'configuration') throw error;
 | --- | --- |
 | [`matchesText`、`toTextPattern`、`describePattern`](#text-patterns) | `boolean`、`TextPattern`、`string` |
 | [`resolveExpression`、`expressionSelectors`](#resolveexpression) | `SemanticNode[]`、`readonly string[]` |
-| [`shownText`](#showntext) | `string \| undefined` |
+| `shownText` | `string \| undefined` |
 | [`urlMatches`](#urlmatches) | `boolean` |
 | [`siteOf`、`sameSite`](#site-helpers) | `string`、`boolean` |
-| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| `isRefusedLinkScheme` | `boolean` |
 | [`pollCondition`、`Deadline`](#pollcondition) | `Promise<void>`、`Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
-| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
-| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
+| `checkLaunchArguments` | `ResolvedLaunchArguments \| undefined` |
+| `appleUserDefaults` | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
-| [`obj`](#obj) | `WithoutUndefined<T>` |
+| `obj` | `WithoutUndefined<T>` |
 | [`raceAbort`、`withTimeout`、`sleep`、`withinCleanupBudget`](#timing-helpers) | `Promise<T>`、`Promise<T>`、`Promise<void>`、`Promise<void>` |
-| [`readPngSize`](#readpngsize) | `{ width, height } \| undefined` |
 | [`isSecret`](#issecret) | `boolean` |
-| [`isProviderRecording`、`stopProviderRecording`](#provider-recordings) | `boolean`、`Promise<VideoSegment>` |
+| `isProviderRecording`、`stopProviderRecording` | `boolean`、`Promise<VideoSegment>` |
 
 #### 文本模式
 
@@ -1402,7 +1383,7 @@ async locate(expression) {
 },
 ```
 
-- `text` 匹配节点的 `text`，当 `text` 省略或为空白时匹配其 `name`（[`shownText`](#showntext)）；`label` 匹配 `name`。
+- `text` 匹配节点的 `text`，当 `text` 省略或为空白时匹配其 `name`（`shownText`）；`label` 匹配 `name`。
 - `filter` 的 `hasText` 读取 `name`、`text` 和 `value`，因此它会保留被 `text` 查询跳过的节点。
 - 当容器重复包含后代节点的文本时，`text` 和 `label` 返回最内层的匹配。
 - 使用 `textQuery: 'text'` 时，`text` 查询只匹配 `text`，与浏览器行为一致，适用于携带每个元素文本的语义树。此时限定作用域的文本查询在文本属于作用域元素自身时也会返回该作用域元素。
@@ -1624,14 +1605,6 @@ const operation = context.operation(stepTimeout(options?.timeout, 'kiosk.print')
 - `sleep` 等待 `ms`，并在 `signal` 中止时立即拒绝：如果信号携带的中止原因是运行器错误则以该错误拒绝，否则以 `CANCELLED` 拒绝。等待某个条件时请改用 `pollCondition`。
 - `stepTimeout` 将调用自身的 `timeout` 选项转换为 `context.operation` 的预算：`0` 表示等待到测试超时，在 `afterEach` 中则等待到 `cleanupTimeout`；负值、`NaN` 或无限值会产生 `INVALID_ARGUMENT`。
 - `withinCleanupBudget` 永远不会拒绝。Promise 结束时（包括失败）、`signal` 中止时，或经过 `timeoutMs` 时，它都会完成。
-
-#### `readPngSize`
-
-```ts
-export function readPngSize(data: Uint8Array): { readonly width: number; readonly height: number } | undefined;
-```
-
-从 PNG 文件头读取像素尺寸，用于 `ObservationPixels.width` 和 `height`：该尺寸必须与字节数据一致，因为模型的坐标是相对于字节图像计算的。如果字节数据不是 PNG，返回 `undefined`。
 
 #### `isSecret`
 

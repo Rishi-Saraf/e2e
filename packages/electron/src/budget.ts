@@ -1,59 +1,11 @@
-/**
- * One operation's budget: its deadline, the check every input passes, and
- * whether any input went out, which decides how a failure is reported.
- */
+/** One operation's budget, as core's `CallBudget` keeps it, with this engine's failure translation. */
 
-import { Deadline, EngineError, withTimeout, type EngineCall } from '@e2e-dev/core/engine';
-import { aborted, raceCall, translate } from './errors.ts';
+import { CallBudget, withTimeout, type EngineCall } from '@e2e-dev/core/engine';
+import { translate } from './errors.ts';
 
-/** How long before the operation's end a wait inside it gives up, at most. */
-const WAIT_MARGIN_MS = 250;
-
-/**
- * The deadline a wait inside a call of `timeoutMs` gives up at: a little
- * before the call's own, whose signal aborts at its end, so the wait reports
- * what it waited for rather than a bare timeout.
- */
-export function waitDeadline(timeoutMs: number): Deadline {
-  return new Deadline(Math.max(0, timeoutMs - Math.min(WAIT_MARGIN_MS, timeoutMs / 10)));
-}
-
-export class Budget {
-  readonly operation: EngineCall;
-  readonly label: string;
-  /** The operation's end. */
-  readonly deadline: Deadline;
-  /**
-   * The deadline a wait inside the operation gives up at: a little before
-   * the operation's own, so the wait reports what it waited for rather than a
-   * bare timeout.
-   */
-  readonly waits: Deadline;
-  private sent = false;
-  /** Set when the timeout fired. The timer and the deadline read different clocks, so the timer can fire a millisecond before the deadline says it expired. */
-  private ended = false;
-
+export class Budget extends CallBudget {
   constructor(operation: EngineCall, label: string) {
-    this.operation = operation;
-    this.label = label;
-    this.deadline = new Deadline(operation.timeoutMs);
-    this.waits = waitDeadline(operation.timeoutMs);
-  }
-
-  /** Throws once the operation ended: its caller stopped waiting, and nothing more may reach the app. */
-  check(): void {
-    if (this.operation.signal.aborted) throw aborted(this.operation.signal, this.label);
-    if (this.ended || this.deadline.expired()) throw this.timedOut();
-  }
-
-  /**
-   * Sends one input, through the check. From here on a timeout or a vanished
-   * node is `ACTION_MAY_HAVE_COMMITTED`, which the harness never retries.
-   */
-  send<T>(input: () => Promise<T>): Promise<T> {
-    this.check();
-    this.sent = true;
-    return input();
+    super(operation, label, translate);
   }
 
   /**
@@ -64,26 +16,8 @@ export class Budget {
   async sendUnlessRefused<T>(input: () => Promise<T>, refused: (answer: T) => boolean): Promise<T> {
     const before = this.sent;
     const answer = await this.send(input);
-    if (refused(answer)) this.sent = before;
+    if (refused(answer) && !before) this.withdraw();
     return answer;
-  }
-
-  /** Runs `work` within the budget and the operation's signal, its failures translated into engine errors. */
-  async run<T>(work: () => Promise<T>): Promise<T> {
-    try {
-      return await raceCall(() => withTimeout(work(), Math.max(1, this.deadline.remaining()), () => this.end()), this.operation.signal, this.label);
-    } catch (cause) {
-      throw translate(cause, this.label, this.sent);
-    }
-  }
-
-  private end(): EngineError {
-    this.ended = true;
-    return this.timedOut();
-  }
-
-  private timedOut(): EngineError {
-    return new EngineError('OPERATION_TIMEOUT', `${this.label} timed out after ${this.operation.timeoutMs}ms`, { retryable: false });
   }
 }
 

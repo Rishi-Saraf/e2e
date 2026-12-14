@@ -97,9 +97,9 @@ export interface EngineHandle<
 | `spiVersion` | `1` 以外。 |
 | `platform` | ない、または空。 |
 | `workers` | 正の安全な整数でない。 |
-| `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | 関数でない。 |
+| `observe`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | 関数でない。 |
 | その他の最上位キー | オブジェクトリテラルでは `app` も含めて拒否。アプリはターゲットに宣言し、`validateApp` で検証します。クラスインスタンス自身のフィールドは検査しません。 |
-| `readStyle`, `perform`, `locate`, `performAt`, `keyboard` | `observe` なしで宣言。 |
+| `perform`, `locate`, `performAt`, `keyboard` | `observe` なしで宣言。 |
 | `viewportIntersection` | `locate` なしで宣言。 |
 | `perform`, `actions` | 片方しかない。`actions` が空、種類が重複、または `KNOWN_LOCATOR_ACTION_KINDS` にない種類を含む。 |
 | `performAt`, `pointerActions` | 片方しかない。`pointerActions` が空、種類が重複、または `POINTER_ACTION_KINDS` にない種類を含む。 |
@@ -130,7 +130,6 @@ export interface EngineHandle<
 | `platform` | `string` |
 | `workers` | `number` |
 | [`observe`](#observation) | メソッド |
-| [`readStyle`](#rendered-node-properties) | メソッド |
 | [`viewportIntersection`](#viewport-intersection) | メソッド |
 | [`perform`, `actions`](#actions) | メソッド、種類 |
 | [`locate`](#capabilities) | メソッド |
@@ -162,7 +161,6 @@ export interface Engine {
   readonly platform: string;
   readonly workers?: number;
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
   viewportIntersection?(ref: NodeRef, context: OperationContext): Promise<ViewportIntersection>;
   perform?(ref: NodeRef, action: LocatorAction, context: OperationContext): Promise<void>;
   readonly actions?: readonly LocatorActionKind[];
@@ -246,7 +244,6 @@ export interface OperationContext {
 | メンバー | 機能名 | 必須のメンバー | 有効になる機能 |
 | --- | --- | --- | --- |
 | `observe` | `observation` | - | 判定、プロンプト用スナップショット、トレースの再生、表示領域の swipe に使うルート。 |
-| `readStyle` | `computed-style` | `observe` | 読み取り専用プロジェクトツール向けの、許可リスト内の描画プロパティ。 |
 | `perform` + `actions` | `actions` | `observe` | 宣言した種類のノード操作と、プラットフォームの操作可否の検査。 |
 | `locate` | `location` | `observe` | `screen`、`Locator`、`expect(locator)`。 |
 | `viewportIntersection` | `viewport-intersection` | `locate` | `expect(locator).toBeInViewport()`。 |
@@ -264,20 +261,6 @@ export interface OperationContext {
 | `artifacts` | `artifacts` | - | スクリーンショットと動画。 |
 | `validateApp` | - | - | 設定読み込み時のターゲットの `app` の検証。 |
 | `session` | - | - | `app` の操作メソッドと、エージェントの `navigate`、`back`、`resize_viewport`、`switch_tab`、`close_tab`。 |
-
-#### ノードの描画プロパティ
-
-`readStyle(ref, properties, context)` は、アプリの状態を変えずに、指定したプロパティの計算済み CSS 文字列を返します。`ref` は最新の観測から取得します。要求された各プロパティに文字列を返してください。ノードを解決できなくなっていれば、リトライ可能な `NODE_STALE` を投げます。ハーネスは、ツールに返す前に値を秘匿します。
-
-```ts
-export type ComputedStyleProperty =
-  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
-  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
-
-export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
-```
-
-`COMPUTED_STYLE_PROPERTIES` は、許可リストを凍結した配列としてエクスポートします。`validateComputedStyleProperties(properties)` は重複を除いたコピーを返し、空リストや許可リスト外のプロパティには `INVALID_ARGUMENT` を投げます。ページへのアクセス前に呼び出してください。`ToolContext.read` については[プロジェクトツール](/tools#read-a-nodes-computed-style)を参照してください。
 
 #### ビューポートとの交差
 
@@ -370,7 +353,6 @@ engine.capabilities.has('location'); // true: the engine implements locate
 ```ts
 export type EngineCapability =
   | 'observation'
-  | 'computed-style'
   | 'viewport-intersection'
   | 'actions'
   | 'location'
@@ -1094,7 +1076,7 @@ export interface EngineAppInfo {
 | `permissions` | アプリが保持する権限を名前ごとに示します。`'grant'` は許可済み、`'deny'` は拒否済み、`'reset'` は未確認（OS が再確認する状態）です。プラットフォーム上で各状態が何を意味するかはエンジン側が決めます。デバイスでは新規起動ごとに設定します。 |
 | `allPermissions` | `app.permissions: 'all'`。`permissions` の代わりに、エンジンが許可できるすべての権限を付与します。 |
 
-ハーネスは `launchArguments` と `launchArgumentValues` のどちらか一方だけを設定し、両方同時に設定することはありません。`launchArgumentValues: true` のないエンジンにオブジェクトを渡すと、設定読み込み時に `INVALID_CONFIG` で失敗します。両方を受け付けるエンジンは、存在する方を読み取り、オブジェクトをプラットフォームの起動コマンド形式に変換します。iOS や macOS のエンジンでは [`appleUserDefaults`](#appleuserdefaults) で変換します。
+ハーネスは `launchArguments` と `launchArgumentValues` のどちらか一方だけを設定し、両方同時に設定することはありません。`launchArgumentValues: true` のないエンジンにオブジェクトを渡すと、設定読み込み時に `INVALID_CONFIG` で失敗します。両方を受け付けるエンジンは、存在する方を読み取り、オブジェクトをプラットフォームの起動コマンド形式に変換します。iOS や macOS のエンジンでは `appleUserDefaults` で変換します。
 
 ```ts
 const launchArguments = info.app.launchArgumentValues ?? info.app.launchArguments;
@@ -1345,21 +1327,20 @@ if (isE2EError(error) && error.category === 'configuration') throw error;
 | --- | --- |
 | [`matchesText`, `toTextPattern`, `describePattern`](#text-patterns) | `boolean`, `TextPattern`, `string` |
 | [`resolveExpression`, `expressionSelectors`](#resolveexpression) | `SemanticNode[]`, `readonly string[]` |
-| [`shownText`](#showntext) | `string \| undefined` |
+| `shownText` | `string \| undefined` |
 | [`urlMatches`](#urlmatches) | `boolean` |
 | [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
-| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| `isRefusedLinkScheme` | `boolean` |
 | [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
-| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
-| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
+| `checkLaunchArguments` | `ResolvedLaunchArguments \| undefined` |
+| `appleUserDefaults` | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
-| [`obj`](#obj) | `WithoutUndefined<T>` |
+| `obj` | `WithoutUndefined<T>` |
 | [`raceAbort`, `withTimeout`, `sleep`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>`, `Promise<void>` |
-| [`readPngSize`](#readpngsize) | `{ width, height } \| undefined` |
 | [`isSecret`](#issecret) | `boolean` |
-| [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
+| `isProviderRecording`, `stopProviderRecording` | `boolean`, `Promise<VideoSegment>` |
 
 #### テキストパターン
 
@@ -1402,7 +1383,7 @@ async locate(expression) {
 },
 ```
 
-- `text` はノードの `text` に一致し、`text` が省略または空欄の場合は `name` に一致します（[`shownText`](#showntext)）。`label` は `name` に一致します。
+- `text` はノードの `text` に一致し、`text` が省略または空欄の場合は `name` に一致します（`shownText`）。`label` は `name` に一致します。
 - `filter` の `hasText` は `name`、`text`、`value` を読み取るため、`text` 検索が飛ばすノードも残します。
 - コンテナーが子孫のテキストを繰り返す場合、`text` と `label` は最も内側の一致を返します。
 - `textQuery: 'text'` を指定すると、すべての要素のテキストを持つツリー向けに、`text` 検索がブラウザと同様に `text` のみに一致します。スコープ付きテキスト検索では、そのテキストがスコープ要素自身のものであればスコープ要素も返します。
@@ -1613,14 +1594,6 @@ const operation = context.operation(stepTimeout(options?.timeout, 'kiosk.print')
 - `sleep` は `ms` ミリ秒待機し、`signal` が中断されると即座に reject します（中断理由がランナーのエラーならそのエラー、それ以外は `CANCELLED`）。条件の待機には `pollCondition` を使ってください。
 - `stepTimeout` は、呼び出し自身の `timeout` オプションを `context.operation` の制限時間に変換します。`0` はテストのタイムアウトまで、`afterEach` では `cleanupTimeout` まで待ちます。負数、`NaN`、無限大は `INVALID_ARGUMENT` です。
 - `withinCleanupBudget` は reject しません。失敗を含めて Promise が完了したとき、`signal` が中断したとき、`timeoutMs` を過ぎたときに resolve します。
-
-#### `readPngSize`
-
-```ts
-export function readPngSize(data: Uint8Array): { readonly width: number; readonly height: number } | undefined;
-```
-
-PNG のヘッダーからピクセルサイズを読み取ります（`ObservationPixels.width` と `height` 用）。モデルの座標はバイト列の寸法を基準にするため、サイズはそのバイト列と一致している必要があります。PNG でないバイト列には `undefined` を返します。
 
 #### `isSecret`
 

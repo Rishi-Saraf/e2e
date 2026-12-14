@@ -10,7 +10,7 @@
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import type { AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
 import type { StepHoldRequest } from '@e2e-dev/core/lib/run/steps';
-import type { EngineCall, TargetSession } from '@e2e-dev/core/lib/engine/surface';
+import { diagnosticCall, type EngineCall, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { HeldTestAttachment } from './step-attachment-wire.ts';
 import { traceScreen, type TraceScreenOptions } from '@e2e-dev/core/lib/run/step-screens';
 import type { PausedKey, PausedStep, RunEventOf } from './events.ts';
@@ -268,7 +268,7 @@ export async function readHeldScreen(
   options: TraceScreenOptions,
 ): Promise<string | undefined> {
   try {
-    const screen = traceScreen(await session.observe(operation), options);
+    const screen = traceScreen(await session.observe(diagnosticCall(operation)), options);
     if (screen === undefined) return undefined;
     return [...(screen.location === undefined ? [] : [screen.location]), ...screen.lines.map((line) => line.text)].join('\n');
   } catch {

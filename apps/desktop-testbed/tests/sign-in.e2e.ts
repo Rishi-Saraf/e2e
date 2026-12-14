@@ -1,4 +1,5 @@
 import { test } from '@e2e-dev/desktop';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { decodeSync } from '@swc/anyfiles-image';
 import { credentials, expect } from 'e2e';
@@ -80,6 +81,39 @@ test.describe('sign-in form', () => {
     await expect(screen.getByTestId('status')).toHaveText('Not signed in');
     await context.keyboard.press('Meta+j');
     await expect(screen.getByTestId('status')).toHaveText('Stamped');
+  });
+
+  test('selects, cuts, copies, and pastes text in the background, off the system clipboard', async ({ screen }) => {
+    // A headed or physical-input run brings the app forward, where these keys go through the app's own menus.
+    test.skip(frontmost() === TESTBED_APP, 'the app is in front');
+    const front = frontmost();
+    const clipboard = execFileSync('pbpaste', { encoding: 'utf8' });
+    const username = screen.getByRole('textbox', 'Username');
+    const password = screen.getByRole('textbox', 'Password');
+    // Nothing was copied in this test yet: a Paste reads no clipboard, and sends nothing.
+    await username.fill('Ada');
+    await expect(username.press('ControlOrMeta+v')).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('nothing was copied') });
+    await username.press('ControlOrMeta+a');
+    await username.press('ControlOrMeta+x');
+    await expect(username).toHaveValue('');
+    await username.press('ControlOrMeta+v');
+    await username.press('ControlOrMeta+v');
+    await expect(username).toHaveValue('AdaAda');
+    // A paste as long as the selection it replaces leaves the length alone: the caret confirms it.
+    await username.press('ControlOrMeta+a');
+    await username.press('ControlOrMeta+c');
+    await username.press('ControlOrMeta+v');
+    await expect(username).toHaveValue('AdaAda');
+    // A password field takes no paste through accessibility, and never gives its text to be copied.
+    await expect(password.press('ControlOrMeta+v')).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('password field') });
+    await password.fill('testing');
+    await password.press('ControlOrMeta+a');
+    await expect(password.press('ControlOrMeta+c')).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('password field') });
+    await screen.getByRole('button', 'Sign in').tap();
+    await expect(screen.getByTestId('status')).toHaveText('Signed in as AdaAda on Pro (password: 7 characters)');
+    expect(frontmost()).toBe(front);
+    // Compared as a boolean, so a failure never prints the clipboard, which can hold a password.
+    expect(execFileSync('pbpaste', { encoding: 'utf8' }) === clipboard).toBe(true);
   });
 
   test('puts the keyboard in the password field when it is tapped', async ({ screen, context }) => {

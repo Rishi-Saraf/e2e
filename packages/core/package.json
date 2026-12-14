@@ -61,7 +61,7 @@
     "test:unit": "vitest run tests/unit"
   },
   "dependencies": {
-    "@swc/anyfiles-image": "0.2.5",
+    "@swc/anyfiles-image": "0.3.1",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -73,8 +73,8 @@
     }
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "ai": "7.1.1",
+    "@types/node": "26.6.12",
+    "ai": "7.1.4",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },

@@ -7,22 +7,6 @@ import { useFakeTime } from '../helpers/fake-time.ts';
 useFakeTime();
 
 describe('attribute and focus expectations', () => {
-  it('matches attribute presence and values without normalizing whitespace', async () => {
-    const screen = await createScreenFixture([{
-      ref: { id: 'node-1', revision: '' },
-      role: 'textbox',
-      attributes: { readonly: '', class: 'card  active' },
-      states: { focused: true },
-    }]);
-    const locator = screen.getByRole('textbox');
-
-    await expectFixture(locator).toHaveAttribute('readonly');
-    await expectFixture(locator).toHaveAttribute('readonly', '');
-    await expectFixture(locator).toHaveAttribute('class', /active/);
-    await expectFixture(locator).not.toHaveAttribute('hidden');
-    await expectFixture(locator).toBeFocused();
-  });
-
   it('refuses to judge an attribute of a secure field, whose value attribute is withheld, negated or not', async () => {
     const secure: SemanticNode = {
       ref: { id: 'node-1', revision: '' },

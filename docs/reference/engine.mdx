@@ -78,20 +78,18 @@ export default {
 
 ### defineEngine
 
-Validates an engine, freezes it, and returns a branded handle.
-`isEngineHandle` tells such a handle from any other value. What a target can
-do is not known yet: the runner reads it off each
+Validates an engine, freezes it, and returns a branded handle. What a target
+can do is not known yet: the runner reads it off each
 [session handle](#enginesessionhandle) as it opens.
 
 ```ts
-import { defineEngine, isEngineHandle, type EngineHandle } from 'e2e/engine';
+import { defineEngine, type EngineHandle } from 'e2e/engine';
 
 export function defineEngine<
   WorkerData = undefined,
   Platform extends string = string,
   Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>,
 >(engine: Engine<WorkerData, Platform, Extension>): EngineHandle<WorkerData, Platform, Extension>;
-export function isEngineHandle(value: unknown): value is EngineHandle;
 
 export interface EngineHandle<
   WorkerData = unknown,
@@ -107,7 +105,7 @@ instance is as valid a body as an object literal.
 | --- | --- |
 | `WorkerData` | One entry of what [`prepare`](#prepare) hands each worker, which [`start`](#start) receives. |
 | `Platform` | The literal type of `platform`, such as `'ios'`. It tells targets apart when [a config's fixtures are typed](/reference/test#engine-fixtures-across-targets), and it is the type of `context.platform`. |
-| `Extension` | What the handles' [`extend`](#extensions) returns, an `EngineExtension<Context, Metadata, Aliases, ScreenMembers, Windowed, AppType>`. With it, `launch` from [`@e2e-dev/core`](/core) and `test.extend` type `context` without a hand-written argument. It is a type only; nothing checks it at runtime. |
+| `Extension` | What the handles' [`extend`](#extensions) returns, an `EngineExtension<Context, Metadata, Aliases, ScreenMembers, Windowed, AppType, MultiContext>`. With it, `launch` from [`@e2e-dev/core`](/core), [`createTest`](/reference/test#createtest), and `test.extend` type `context` without a hand-written argument. It is a type only; nothing checks it at runtime. |
 
 `defineEngine` infers them from the engine. Pass them explicitly to name
 your own types, as the web engine does:
@@ -188,7 +186,6 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 | `locate` | method |
 | [`perform`, `actions`](#actions) | method, `EngineActions` |
 | [`performAt`, `pointerActions`](#pointer-actions) | method, `EnginePointerActions` |
-| [`readStyle`](#rendered-node-properties) | method |
 | [`measureViewportIntersection`](#viewport-intersection) | method |
 | [`info`](#info) | method |
 | [`navigate`, `back`, `resize`, `restart`, `reset`](#navigation) | methods |
@@ -208,7 +205,6 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
   readonly actions?: EngineActions;
   performAt?(point: ViewportPoint, action: PointerAction, call: EngineCall): Promise<void>;
   readonly pointerActions?: EnginePointerActions;
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], call: EngineCall): Promise<ComputedStyleValues>;
   measureViewportIntersection?(ref: NodeRef, call: EngineCall): Promise<ViewportIntersection>;
   info?(call: EngineCall): Promise<Readonly<Record<string, string>>>;
   navigate?(options: EngineNavigateOptions, call: EngineCall): Promise<void>;
@@ -284,7 +280,6 @@ which member. Two gaps are found as the handle opens:
 | Member | Requires | Unlocks |
 | --- | --- | --- |
 | `observe` | - | The judgment tier, prompt snapshots, trace replay, the viewport swipe's root. |
-| `readStyle` | `observe` | Allow-listed rendered properties for read-only project tools. |
 | `perform` + `actions` | `observe` | Node actions of the declared kinds, with platform actionability checks. |
 | `actions.modifiers: true` | `perform` | `modifiers` on `tap`, `doubleTap`, `multiTap`, and `secondaryTap`. |
 | `locate` | `observe` | `screen`, `Locator`, `expect(locator)`. |
@@ -298,28 +293,6 @@ which member. Two gaps are found as the handle opens:
 | `flush` | - | Waiting for background handlers before the verdict. See [`flush`](#flush). |
 | `info` | - | Facts about the handle on the trace page. |
 | `extend` | - | Members on `context` and each screen, and agent tools. See [Extensions](#extensions). |
-
-#### Rendered node properties
-
-`readStyle(ref, properties, call)` returns computed CSS strings for
-the requested properties without changing app state. `ref` comes from the
-newest observation. Return a string for every requested property. Throw
-retryable `NODE_STALE` if the node no longer binds. The harness redacts
-values before returning them to tools.
-
-```ts
-export type ComputedStyleProperty =
-  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
-  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
-
-export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
-```
-
-`COMPUTED_STYLE_PROPERTIES` exports the allow-list as a frozen array.
-`validateComputedStyleProperties(properties)` returns a deduplicated copy and
-throws `INVALID_ARGUMENT` for an empty list or a property outside the
-allow-list. Call it before page access.
-See [Project tools](/tools#read-a-nodes-computed-style) for `ToolContext.read`.
 
 #### Viewport intersection
 
@@ -672,7 +645,7 @@ export interface EngineWorker<Extension extends AnyEngineExtension = AnyEngineEx
 | `worker` | This worker's entry of `prepare`'s `workers`. A replacement worker gets the same one. Absent when `prepare` returned none. |
 | `headed` | Whether the run asked for a visible surface (`--headed`). |
 | `signal` | Aborts on interrupt and when `start` exceeds the launch timeout; `start` must stop promptly. |
-| `onEvent` | Reports one line of progress as `{ type: 'notice', message }`. The runner streams it as a `notice` run event, prefixed with the target, to the reporter and every host sink. Use it for a fact that only exists once the worker is up, such as the URL a hosted browser can be watched at. The line is shown as is, so keep tokens and other secrets out of it. |
+| `onEvent` | Reports one line of progress as `{ type: 'notice', message }`. The runner streams it as a `notice` run event that names the target, to the reporter and every host sink. In `e2e run` the line starts with the worker's slot, as in `worker 1: booted`. Use it for a fact that only exists once the worker is up, such as the URL a hosted browser can be watched at. The line is shown as is, so keep tokens and other secrets out of it. |
 
 #### `open`
 
@@ -703,8 +676,10 @@ open: async ({ basicAuth, onEvent, signal }) => {
 
 ```ts
 export interface EngineOpenOptions {
+  readonly attemptId?: string;
   readonly basicAuth?: { readonly username: string; readonly password: string };
   readonly traced?: boolean;
+  readonly onTiming?: (phase: string, durationMs: number) => void;
   readonly onEvent?: (event: EngineEvent) => void;
   readonly signal: AbortSignal;
 }
@@ -712,8 +687,10 @@ export interface EngineOpenOptions {
 
 | Field | Description |
 | --- | --- |
+| `attemptId` | The id of the attempt the handle serves. Name what the handle leases or records outside the machine by it (a cloud browser, a provider recording). A test's or serial group's handle gets the attempt's `id` in `report.json`. A handle from `context.create()` or `launch()` gets a fresh id of its own; a made context's steps record under its parent attempt. Core always passes it; generate one when it is absent. |
 | `basicAuth` | Resolved HTTP Basic credentials for `app.origin`, when the target's app declares [`basicAuth`](/reference/config#the-app-under-test). The harness has already registered the password and the base64 forms of `username:password` for redaction, so a page echoing its request headers is redacted too. A page that shows the password outside a secure field is not masked in screenshots. |
 | `traced` | The handle keeps a trace: the engine may emit `snapshot` events. |
+| `onTiming` | With [`--debug`](/reference/cli#debug-output), records one completed phase in milliseconds. Use a fixed name such as `mobile.snapshot`. Keep arguments and app content out of phase names. |
 | `onEvent` | Reports what the app did on its own, progress, and failures on a path no step awaited. See [Events](#events). |
 | `signal` | Aborts with the attempt, and when `open` exceeds the launch timeout. |
 
@@ -734,6 +711,7 @@ export type EngineEvent =
       readonly method: string;
       readonly url: string;
       readonly status?: number;
+      readonly statusText?: string;
       readonly error?: string;
     }
   | { readonly type: 'system'; readonly level: 'error' | 'warning' | 'info'; readonly text: string }
@@ -745,10 +723,10 @@ export type EngineEvent =
 
 | Event | Reports |
 | --- | --- |
-| `notice` | One line of progress, such as a device lease. It goes where `start`'s notices go, prefixed with the target, and is redacted with the session's secrets first. |
+| `notice` | One line of progress, such as a device lease. It goes where `start`'s notices go, with the same worker prefix in `e2e run`, and is redacted with the session's secrets first. |
 | `console` | A line of the app's console. |
 | `pageError` | An error nothing in the app caught. |
-| `network` | A request that failed (`error`) or was answered with an error status. One line of method, URL, and outcome: a warning from status 400, an error from 500 or on `error`. |
+| `network` | A request that failed (`error`) or received an error status. The app log shows the method, URL, and error or status, including the HTTP reason phrase (`statusText`) when present. Statuses from 400 are warnings. Statuses from 500 and failed requests are errors. |
 | `system` | The system the app runs on, such as a crash or an OS log. |
 | `navigation` | Where the app went on its own, as one line such as `navigated to /login`: a navigation the engine did not start, a tab, a frame. Shown under the step that was running. |
 | `download` | A file the app downloaded, as a `Blob`. Core writes it into the attempt's folder, a text file redacted first; see [Redaction](#redaction). `openAsBlob(file)` from `node:fs` hands over a file on disk without reading it into memory; keep the file until the handle is disposed. Core keeps only a known extension of `suggestedFilename`. |
@@ -764,15 +742,28 @@ export type EngineEvent =
 #### `flush`
 
 An `error` event reports a failure on a path no step awaited, such as a throwing
-request interceptor, a dialog handler, or an unhandled native dialog. The
-attempt fails with the first one the way a step would, and an error already
-classified keeps its code. Report each failure once.
+request interceptor, a dialog handler, or an unhandled native dialog. Report
+each failure once, as it happens. Core holds it for the test: the next step
+that reaches the handle fails with it before the engine sees the step, and so
+does a step whose call fails while the event arrives, since the event is its
+cause. That covers the handle's operations and the steps an engine builds
+with [`step`](#steps). A step built with `step` that verifies (an assertion,
+or `verifies: true`) fails with an event that arrives while it runs, even
+when its read matched: core aborts its `call.signal`, so a wait in it ends at
+once. Don't check for failures inside your own poll loops. Core's own reads
+(`info`, `flush`, the attempt's video, the failure evidence) leave it alone,
+and so does a call that failed with `ACTION_MAY_HAVE_COMMITTED`. With no step
+left, the attempt fails with the first one as it settles, and the rest are
+dropped. An error already classified keeps its code, but a retryable one
+reaches the step as not retryable, so no retry loop drops it. Don't hold
+failures in the engine to throw from a later call: core already does that.
 
 `flush(call)` waits for handlers still running, so the failure they
 report lands before core captures failure evidence and fixes the verdict.
 Core calls it after the body has settled and again after teardown, within
-the cleanup budget. Report failures as `error` events, never by throwing from
-`flush`.
+the cleanup budget, but not while a reported failure waits, since that
+failure is the verdict already. Report failures as `error` events, never by
+throwing from `flush`.
 
 ```ts
 async flush() {
@@ -819,7 +810,8 @@ export interface EngineDisposeOptions {
 - Each runs within `cleanupTimeout`; the `prepare` results of every target
   share one. `signal` aborts when the budget is spent or on a second Ctrl+C.
   A dispose that ignores its signal is abandoned at the deadline with
-  `CLEANUP_TIMEOUT`.
+  `CLEANUP_TIMEOUT`. A `prepare` result's dispose first gets a brief grace
+  after its signal aborts to reject with its own failure.
 - `timeoutMs` is the budget left when the dispose starts, so a dispose can
   split it, such as keeping time for a lease release after a slow step.
   Core always gives it.
@@ -845,6 +837,7 @@ surface under test.
 | `viewport` | `ViewportSize` |
 | [`truncated`](#truncated-trees) | `boolean` |
 | `keyboardVisible` | `boolean` |
+| `screens` | `{ count, active }` |
 | [`treeUnavailable`](#pixel-fallback) | `true` |
 | `pixels` | `ObservationPixels` |
 | `maskedRegionCount` | `number` |
@@ -852,8 +845,16 @@ surface under test.
 Return the surface as it is right now. The runner mints the revision and
 stamps it onto every ref; it also owns secret redaction and the observation
 byte budget. A valid empty tree may have a childless root and include
-`pixels`. The harness reads open tabs from [`screens.list`](#screens), not
-from the snapshot.
+`pixels`.
+
+`screens` is optional. A multi-screen engine sets it when two or more
+screens are open: `count`, and `active`, the zero-based place of the screen
+`root` reads in the order [`screens.list`](#screens) gives them. Leave it out
+with one screen open; a single-screen engine, such as mobile, never sets it.
+The harness never lists screens to fill it in, so an engine that declares
+the `screens` group and leaves this out still gives the model `switch_tab`
+and `close_tab`, but no `tab N of M` line and no note that a tab opened.
+Available from `e2e` 0.27.0.
 
 `maskedRegionCount` is the number of regions masked in the screenshot; the
 harness checks that it covers every secure node. An engine asked for pixels
@@ -870,9 +871,18 @@ export interface EngineSnapshot {
   readonly viewport: ViewportSize;
   readonly truncated?: boolean;
   readonly keyboardVisible?: boolean;
+  readonly screens?: { readonly count: number; readonly active: number };
   readonly treeUnavailable?: true;
   readonly pixels?: ObservationPixels;
   readonly maskedRegionCount?: number;
+}
+
+export interface ObservationPixels {
+  readonly data: Uint8Array;
+  readonly mediaType: 'image/png';
+  readonly logicalWidth?: number;
+  readonly scale?: number;
+  readonly scroll?: { readonly x: number; readonly y: number };
 }
 
 export interface EngineObserveOptions {
@@ -890,15 +900,18 @@ export interface EngineObserveOptions {
 | `viewport` | The viewport `SemanticNode.rect` and `ViewportPoint` are measured in, in CSS pixels. |
 | `keyboardVisible` | Whether an on-screen keyboard is showing, as the engine measured it apart from `root`. Set `false` when it measured none; omit it only when the engine did not measure it. |
 | `pixels` | Masked pixels, when requested and producible; omitted otherwise. |
+| `pixels.data` | The PNG bytes. e2e reads the image's size from the PNG header; bytes without a readable PNG header fail the observation with `ENGINE_FAILURE`. |
+| `pixels.logicalWidth` | How many logical units (CSS pixels on web, points on native) wide the image is. e2e divides the image's pixel width by it for the scale. Defaults to `viewport.width`. Available from `e2e` 0.27.0. |
+| `pixels.scale` | Image pixels per logical unit, for an engine that knows the ratio, such as a display's scale factor. When set to a finite positive number, e2e doesn't read `logicalWidth`. Optional from `e2e` 0.27.0; earlier releases require `width`, `height`, and `scale`. |
 | `options.pixels` | Requests masked pixels of the viewport, or of the whole page with `fullPage`, for the same revision as the tree. |
 | `options.pixelFallback` | Permits the [pixel fallback](#pixel-fallback). |
 | `options.comparable` | The pixels are compared against a stored screenshot: hold system chrome, such as a status bar's clock and battery, in a fixed state where the platform can. |
 | `options.fullPage` | With `pixels`, the whole scrollable page rather than the viewport. Mask every secure field on the page and count them all in `maskedRegionCount`: the harness checks the count against the tree's secure nodes, so a tree read only to the viewport proves nothing below it. Throw `UNSUPPORTED_CAPABILITY` when the surface cannot capture beyond the viewport. Available from `e2e` 0.27.0. |
 
 Full-page pixels set `ObservationPixels.scroll` to how far the page is
-scrolled, in CSS pixels, and `scale` to image pixels per CSS pixel of the
-page. The harness moves every node rect by `scroll` to place masks on the
-page.
+scrolled, in logical units, and `logicalWidth` to the page's width, or `scale`
+to image pixels per logical unit of the page. The harness moves every node rect by
+`scroll` to place masks on the page.
 
 #### Truncated trees
 
@@ -987,7 +1000,7 @@ dispatch on a handle without it.
 | `setInputFiles` | `paths`; empty clears the input | yes | - |
 | `setInputFilePayloads` | `files` with `name`, `mimeType`, and `Uint8Array` `buffer`. An empty `files` array clears the input. The runner uses it to clear when the engine declares this action without `setInputFiles`. | yes | - |
 | `dragTo` | `target`: a `NodeRef` or a `ViewportPoint` | yes | yes |
-| `swipe` | `direction`, `momentum?` | yes | yes |
+| `swipe` | `direction`, `momentum?`, `continuation?` | yes | yes |
 | `scrollTo` | `edge`: `'top'`, `'bottom'`, `'left'`, or `'right'`. Not in `LOCATOR_ACTION_KINDS`, so list it explicitly. | yes | - |
 | `swipeTo` | `target`, `durationMs?` | - | yes |
 
@@ -995,6 +1008,12 @@ The grammar is closed. Anything beyond it is an agent-side `defineTool`, or
 an agent tool an engine adds through [`extend`](#agent-tools).
 
 #### Locator actions
+
+On a viewport swipe, `continuation: true` means the same
+`screen.scrollUntilVisible()` call has already swiped and checked the target
+again. Engines can use it to shorten the wait between swipes. The first
+swipe, standalone swipes and agent replay omit it. Available from `e2e`
+0.27.0. Earlier versions sent no hint.
 
 ```ts
 async perform(ref, action, call) {
@@ -1044,6 +1063,7 @@ export type LocatorAction =
       readonly kind: 'swipe';
       readonly direction: ScrollDirection;
       readonly momentum?: Momentum;
+      readonly continuation?: true;
     }
   | {
       readonly kind: 'scrollTo';
@@ -1070,8 +1090,6 @@ export const LOCATOR_ACTION_KINDS = [
   'dragTo',
   'swipe',
 ] as const satisfies readonly LocatorActionKind[];
-
-export const KNOWN_LOCATOR_ACTION_KINDS = [...LOCATOR_ACTION_KINDS, 'blur', 'setInputFilePayloads', 'multiTap', 'scrollTo'] as const satisfies readonly LocatorActionKind[];
 ```
 
 - `perform` acts on a ref from the newest observation or `locate`, with the
@@ -1090,8 +1108,8 @@ export const KNOWN_LOCATOR_ACTION_KINDS = [...LOCATOR_ACTION_KINDS, 'blur', 'set
   when it is there already or nothing scrolls along that axis, and stop when
   the operation's budget runs out.
 - `LOCATOR_ACTION_KINDS` holds the kinds of the first contract version; list
-  newer kinds explicitly. `KNOWN_LOCATOR_ACTION_KINDS` holds every kind this
-  version of core understands: use it to check a kind.
+  newer kinds (`blur`, `setInputFilePayloads`, `multiTap`, `scrollTo`)
+  explicitly.
 
 | Throws | When |
 | --- | --- |
@@ -1159,7 +1177,7 @@ parseKey('Ctrl+a'); // undefined: Ctrl is not a modifier of the grammar
 ```ts
 export type Key = string;
 
-export const KEY_MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'ControlOrMeta'] as const;
+export type KeyModifier = 'Shift' | 'Control' | 'Alt' | 'Meta' | 'ControlOrMeta';
 
 export const KEY_NAMES = [
   'Enter',
@@ -1201,7 +1219,7 @@ export function parseKey(key: string): ParsedKey | undefined;
 
 - A key is zero or more modifiers and one key, joined by `+`: `Control+a`,
   `Shift+Tab`, `Enter`, `$`.
-- The modifiers are those in `KEY_MODIFIERS`. `ControlOrMeta` is Control on
+- The modifiers are those in `KeyModifier`. `ControlOrMeta` is Control on
   Windows and Linux, Meta on macOS.
 - The key is a name in `KEY_NAMES` or any single printable character (`a`,
   `A`, `1`, `$`), typed as itself.
@@ -1288,21 +1306,15 @@ export interface EngineValidateResult {
 }
 
 export type AppPermissionState = 'grant' | 'deny' | 'reset';
-
-export type LaunchArgumentValue = string | number | boolean | readonly string[];
-
-export type LaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumentValue | undefined>>;
-
-export type LaunchArgumentValues = Readonly<Record<string, LaunchArgumentValue>>;
-
-export type ResolvedLaunchArguments = readonly string[] | LaunchArgumentValues;
 ```
+
+`LaunchArgumentValue` and `LaunchArguments` are exported from `@e2e-dev/core` and `e2e`.
 
 | Field | Description |
 | --- | --- |
 | `bundleId` | The installed app to launch. |
 | `appPath` | The build to install, relative to `projectRoot`. |
-| `launchArguments` | A list of strings, or an object of `LaunchArgumentValue`s with every `undefined` property left out. An iOS or macOS engine spells an object with [`appleUserDefaults`](#appleuserdefaults); an engine for another platform spells it itself. |
+| `launchArguments` | A list of strings, or an object of `LaunchArgumentValue`s with every `undefined` property left out. An iOS or macOS engine spells an object as user defaults (`-name value`); an engine for another platform spells it its own way. |
 | `permissions` | The permissions the app holds, by name: `'grant'` for held, `'deny'` for refused, `'reset'` for not asked for yet, so the OS asks again. What each state means on the platform is the engine's; a device sets them before every fresh launch. `'all'` grants every permission the engine can grant. |
 
 #### `EngineApp`
@@ -1337,13 +1349,8 @@ export interface NormalizedBaseUrl {
 | --- | --- |
 | `base` | The app's `url` as core normalized it, on the run's port: what [`resolveNavigationUrl`](#resolvenavigationurl) resolves a relative URL against. A file app has one, with `origin` `file://`. Absent when the app has no URL, and for a free port the run has not assigned. |
 | `origin` | The app URL's origin on the run's port (`scheme://host:port`, as `URL.origin` serializes it). Absent when the app has no URL or its URL is a file, and for a free port the run has not assigned (`e2e doctor`). |
-| `site` | The app URL's registrable domain, as `siteOf` reads it. Absent when the app has no URL or its URL is a file. |
+| `site` | The app URL's registrable domain. Absent when the app has no URL or its URL is a file. |
 | `declared` | The declaration [`validate`](#validate) accepted. |
-
-```ts
-const declared = app.declared.launchArguments as ResolvedLaunchArguments | undefined;
-const args = declared === undefined ? [] : appleUserDefaults(declared);
-```
 
 ### Navigation
 
@@ -1475,29 +1482,21 @@ export class EngineError extends Error {
   readonly retryable: boolean;
 }
 
-export const ENGINE_ERROR_CODES = [
-  'NODE_STALE',
-  'FRAME_NOT_FOUND',
-  'FRAME_AMBIGUOUS',
-  'NOT_ACTIONABLE',
-  'ACTION_MAY_HAVE_COMMITTED',
-  'OPERATION_TIMEOUT',
-  'CANCELLED',
-  'UNSUPPORTED_CAPABILITY',
-  'INVALID_STATE',
-  'ENGINE_FAILURE',
-] as const;
-
-export type EngineErrorCode = (typeof ENGINE_ERROR_CODES)[number];
-
-export const RETRYABLE_ENGINE_ERROR_CODES: ReadonlySet<EngineErrorCode> = new Set([
-  'NODE_STALE',
-  'FRAME_NOT_FOUND',
-]);
+export type EngineErrorCode =
+  | 'NODE_STALE'
+  | 'FRAME_NOT_FOUND'
+  | 'FRAME_AMBIGUOUS'
+  | 'NOT_ACTIONABLE'
+  | 'ACTION_MAY_HAVE_COMMITTED'
+  | 'OPERATION_TIMEOUT'
+  | 'CANCELLED'
+  | 'UNSUPPORTED_CAPABILITY'
+  | 'INVALID_STATE'
+  | 'ENGINE_FAILURE';
 ```
 
-`retryable` says whether the runner may re-resolve and retry. Only the codes
-in `RETRYABLE_ENGINE_ERROR_CODES` may be retryable, since both describe a
+`retryable` says whether the runner may re-resolve and retry. Only
+`NODE_STALE` and `FRAME_NOT_FOUND` may be retryable, since both describe a
 repeatable read. Any other retryable claim is coerced to a non-retryable
 `ENGINE_FAILURE`.
 
@@ -1572,22 +1571,16 @@ carrying a copy.
 | --- | --- |
 | [`matchesText`, `toTextPattern`, `describePattern`](#text-patterns) | `boolean`, `TextPattern`, `string` |
 | [`resolveExpression`](#resolveexpression) | `SemanticNode[]` |
-| [`shownText`](#showntext) | `string \| undefined` |
 | [`urlMatches`](#urlmatches) | `boolean` |
 | [`resolveNavigationUrl`](#resolvenavigationurl) | `{ url }` |
-| [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
-| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| [`sameSite`](#site-helpers) | `boolean` |
 | [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
-| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
-| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
-| [`obj`](#obj) | `WithoutUndefined<T>` |
-| [`raceAbort`, `withTimeout`, `sleep`, `stepTimeout`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>`, `number \| undefined`, `Promise<void>` |
-| [`readPngSize`](#readpngsize) | `{ width, height } \| undefined` |
+| [`raceAbort`, `callAborted`, `withTimeout`, `sleep`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `EngineError`, `Promise<T>`, `Promise<void>`, `Promise<void>` |
+| [`CallBudget`, `waitDeadline`, `translateCallFailure`](#callbudget) | `CallBudget`, `Deadline`, `Error` |
 | [`isSecret`](#issecret) | `boolean` |
-| [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
 
 #### Text patterns
 
@@ -1629,6 +1622,7 @@ export interface ResolveExpressionOptions {
   ) => readonly SemanticNode[];
   readonly textQuery?: 'nameOrText' | 'text';
   readonly offTree?: (node: SemanticNode) => boolean;
+  readonly labels?: (node: SemanticNode) => readonly string[] | undefined;
 }
 ```
 
@@ -1640,7 +1634,7 @@ async locate(expression) {
 ```
 
 - `text` matches a node's `text`, or its `name` when `text` is omitted or
-  blank ([`shownText`](#showntext)); `label` matches the `name`.
+  blank; `label` matches the `name`.
 - A `filter`'s `hasText` reads `name`, `text`, and `value`, so it keeps a
   node a `text` query skips.
 - `text` and `label` answer with the innermost match when a container echoes
@@ -1652,6 +1646,13 @@ async locate(expression) {
   `true` for: one out of the accessibility tree that still renders, as under
   `aria-hidden` on the web. Other query kinds and `visible` still keep it.
   Available from `e2e` 0.27.0.
+- With `labels`, a `label` query matches the strings the callback returns for
+  a node instead of its `name`. On the web, that includes `aria-label`, each
+  `aria-labelledby` target, and each associated `<label>`, so a button named
+  by its own text doesn't match. It also keeps every match instead of only the
+  innermost one. Without `labels`, a `label` query matches `name`, which on a
+  device or desktop app is the accessibility label.
+  Available from `e2e` 0.27.0.
 - An engine whose tree is the whole truth (a device, a desktop app) calls
   it. A browser engine answers with its own query engine, where `text` reads
   text content and never an accessible name.
@@ -1659,26 +1660,13 @@ async locate(expression) {
   synchronously with the nodes it addresses among `candidates`, in document
   order. `candidates` are the descendants of what the node's `scope`
   matches, in one call, or the whole range without one. `resolve` resolves
-  another expression, such as the node's `source`, over the same range.
-  Without the option, a custom node is `UNSUPPORTED_CAPABILITY`.
+  another expression, such as the node's `source`, within each scope match
+  on its own, merged in document order (or over the whole range without a
+  scope). When no scope matches or all scope matches are leaves, `resolve`
+  still evaluates the inner expression once against an empty range so an
+  unsupported selector that evaluation reaches still throws. Without the
+  option, a custom node is `UNSUPPORTED_CAPABILITY`.
 - A `union` expression matches either branch in document order, without duplicate nodes.
-
-#### `shownText`
-
-The string a `text` query reads a node by: its `text`, or its `name` when
-`text` is omitted or blank.
-
-```ts
-export function shownText(node: Pick<SemanticNode, 'name' | 'text'>): string | undefined;
-```
-
-```ts
-shownText({ name: 'Words', text: '5' }); // '5'
-shownText({ name: 'Close' }); // 'Close'
-```
-
-An engine that matches text itself calls it, so its `getByText` agrees with
-`resolveExpression`.
 
 #### `urlMatches`
 
@@ -1730,27 +1718,11 @@ const { url } = resolveNavigationUrl('/cart', app.base);
 
 #### Site helpers
 
-`siteOf` reads a hostname's registrable domain, the form
-`EngineApp.site` takes. `sameSite` tells whether a URL is on a site.
+`sameSite` tells whether a URL is on a site, a registrable domain such as
+[`EngineApp.site`](#engineapp).
 
 ```ts
-export function siteOf(hostname: string): string;
 export function sameSite(url: string | URL, site: string): boolean;
-```
-
-#### `isRefusedLinkScheme`
-
-Whether a link's scheme is one no app link may take: `file:`, `data:`,
-`javascript:`, `view-source:`, `blob:`, or `filesystem:`. An engine that
-opens app links refuses these with `POLICY_DENIED`, as `app.open` does with
-`app.linkBase`.
-
-```ts
-export function isRefusedLinkScheme(protocol: string): boolean;
-```
-
-```ts
-if (isRefusedLinkScheme(new URL(link).protocol)) throw new ConfigurationError('POLICY_DENIED', 'refused link scheme');
 ```
 
 #### `pollCondition`
@@ -1832,55 +1804,6 @@ rejectUnknownKeys('web()', options, ['browser', 'viewport']);
 - Pass `'INVALID_ARGUMENT'` as `code` for an object a test passes to an
   extension member.
 
-#### `checkLaunchArguments`
-
-The shape check the runner runs on a target's `app.launchArguments`, for a
-launch a test asks for by hand, such as `context.openApp(app, { launchArguments })`.
-Returns the arguments with every `undefined` object property left out, or
-throws; an `undefined` list item is refused like any other non-string.
-
-```ts
-export function checkLaunchArguments(
-  label: string,
-  declared: unknown,
-  code?: 'INVALID_CONFIG' | 'INVALID_ARGUMENT', // default: 'INVALID_CONFIG'
-): ResolvedLaunchArguments | undefined;
-```
-
-```ts
-const launchArguments = checkLaunchArguments('device.openApp({ launchArguments })', options.launchArguments, 'INVALID_ARGUMENT');
-// device.openApp({ launchArguments }).env must be a string, number, boolean, or array of strings, got null
-```
-
-- A list holds strings. An object maps a non-empty name to a string, a finite
-  number below 2^53 in magnitude, a boolean, or a list of strings. A name has
-  no control characters, and no whitespace but spaces inside it. Nothing holds a NUL character.
-- An object's argument name does not start with a dash: write `AppleLocale`,
-  not `-AppleLocale`. The engine adds the dash, so a dashed name fails.
-- The engine adds its platform's rules after this check, with the same
-  `code`.
-
-#### `appleUserDefaults`
-
-Spells launch arguments as the process arguments of an iOS or macOS app. A
-list stays as it is. An object becomes `-name value` for each entry, in the
-form `NSUserDefaults` reads. Pass the result to the launch command.
-
-```ts
-export function appleUserDefaults(launchArguments: ResolvedLaunchArguments): readonly string[];
-```
-
-```ts
-appleUserDefaults({ AppleLanguages: ['fr', 'en-GB'], e2e: true, offset: -1, mode: '(draft)' });
-// ['-AppleLanguages', '(fr, en-GB)', '-e2e', 'YES', '-offset', '"-1"', '-mode', '"(draft)"']
-```
-
-- A boolean is `YES` or `NO`. A list is an old-style plist array.
-- A string or number is bare when it holds only letters, digits, and
-  `_ $ / : . -` and does not start with `-` or `//`. Other values are quoted,
-  with `\` and `"` escaped. The same rule applies to each item of a list, so
-  `{ cdn: ['//cdn.example'] }` is `-cdn ("//cdn.example")`.
-
 #### `rejectUnknownOptions`
 
 Refuses an option key an extension member or matcher does not take, so a
@@ -1905,22 +1828,13 @@ rejectUnknownOptions('kiosk.print', options, ['copies']);
   array is refused.
 - Non-enumerable own keys count as keys.
 
-#### `obj`
-
-Drops `undefined`-valued keys, so a result built from optional inputs
-satisfies exact optional property types.
-
-```ts
-obj({ a: 1, b: undefined, c: 3 }); // { a: 1, c: 3 }
-```
-
 #### Timing helpers
 
 ```ts
 export function raceAbort<T>(work: Promise<T> | (() => Promise<T>), signal: AbortSignal, label: string): Promise<T>;
+export function callAborted(signal: AbortSignal, label: string): EngineError;
 export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T>;
 export function sleep(ms: number, signal?: AbortSignal): Promise<void>;
-export function stepTimeout(timeout: unknown, api: string): number | undefined;
 export function withinCleanupBudget(
   promise: Promise<unknown>,
   budget: { readonly signal: AbortSignal; readonly timeoutMs: number },
@@ -1929,32 +1843,73 @@ export function withinCleanupBudget(
 
 ```ts
 await raceAbort(() => session.tap(ref.id), call.signal, 'kiosk tap');
-const print = step({ name: 'kiosk.print', timeout: (_text: string, options?: { timeout?: number }) => stepTimeout(options?.timeout, 'kiosk.print') }, run);
 ```
 
-- `raceAbort` abandons the wait when `signal` aborts. Pass a thunk to check
-  cancellation before dispatch.
+- `raceAbort` abandons the wait when `signal` aborts, and throws what
+  `callAborted` makes of the abort, also when the work rejects first with
+  `CANCELLED` of its own, such as a `sleep` on the same signal. Pass a thunk
+  to check cancellation before dispatch.
+- `callAborted` is the error for a call whose signal aborted:
+  `OPERATION_TIMEOUT` when its budget ran out (an `OPERATION_TIMEOUT` reason
+  from any copy of the contract, as itself when it's this copy's, or the
+  `TimeoutError` of `AbortSignal.timeout`), and `CANCELLED` otherwise.
 - `withTimeout` races a promise against a timeout and throws what
   `onTimeout` builds.
 - `sleep` waits `ms`, and rejects as soon as `signal` aborts, with the
   error the signal was aborted with when it is a runner error, else
   `CANCELLED`. A wait for a condition uses `pollCondition` instead.
-- `stepTimeout` turns a call's own `timeout` option into a step budget, for
-  a [step's](#steps) `timeout` function: `0` waits until the test timeout,
-  or `cleanupTimeout` in `afterEach`, `undefined` takes the action timeout,
-  and a negative, `NaN`, or infinite one is `INVALID_ARGUMENT`.
 - `withinCleanupBudget` never rejects. It resolves when the promise settles,
   failures included, when `signal` aborts, or when `timeoutMs` passes.
 
-#### `readPngSize`
+#### `CallBudget`
+
+One call's budget: its deadline, the check each input passes, and whether
+any input went out, which decides how a failure is reported.
 
 ```ts
-export function readPngSize(data: Uint8Array): { readonly width: number; readonly height: number } | undefined;
+export class CallBudget {
+  constructor(call: EngineCall, label: string, translate?: CallFailureTranslation);
+  readonly call: EngineCall;
+  readonly label: string;
+  readonly deadline: Deadline;
+  readonly waits: Deadline;
+  readonly sent: boolean;
+  live(): boolean;
+  check(): void;
+  send<T>(input: () => Promise<T>): Promise<T>;
+  withdraw(): () => void;
+  run<T>(work: () => Promise<T>): Promise<T>;
+}
+export type CallFailureTranslation = (cause: unknown, label: string, committed: boolean) => Error;
+export function translateCallFailure(cause: unknown, label: string, committed: boolean): Error;
+export function waitDeadline(timeoutMs: number): Deadline;
 ```
 
-Reads a PNG's pixel size from its header, for `ObservationPixels.width` and
-`height`: the size must be that of the bytes, since the model's coordinates
-are relative to them. Returns `undefined` for bytes that are not a PNG.
+```ts
+async tap(ref: NodeRef, call: EngineCall) {
+  const budget = new CallBudget(call, 'kiosk tap', kioskTranslate);
+  return budget.run(async () => {
+    const node = await session.find(ref.id); // nothing sent yet: a timeout here is OPERATION_TIMEOUT
+    await budget.send(() => session.tap(node));
+  });
+}
+```
+
+| Member | Description |
+| --- | --- |
+| `deadline` | When the call ends. |
+| `waits` | A little before `deadline` (`waitDeadline`), for a wait inside the call, so it reports what it waited for rather than a bare timeout. |
+| `check()` | Throws `CANCELLED` once the call is cancelled, and `OPERATION_TIMEOUT` once its budget ran out. `live()` asks the same without throwing. |
+| `send(input)` | Checks, then runs one input. From here on `sent` is `true`, and a timeout, a cancellation, or a retryable failure is `ACTION_MAY_HAVE_COMMITTED`, which the runner never retries. |
+| `withdraw()` | Takes back what `send` marked, for an input that reached nothing after all, such as a refusal; returns what marks it sent again. Only for the call's first input. |
+| `run(work)` | Checks, then runs `work` within the deadline and the call's signal, and passes a failure to `translate` with `sent`. |
+
+`translate` defaults to `translateCallFailure`, which keeps a runner error and
+an `EngineError` from any copy of the contract as they are, applies the rule
+`send` describes, and makes
+anything else `ENGINE_FAILURE`, or `ACTION_MAY_HAVE_COMMITTED` once input went
+out. An engine with its own failures, such as a protocol's "node is gone",
+maps those first and hands the rest to `translateCallFailure`.
 
 #### `isSecret`
 
@@ -2109,81 +2064,6 @@ returns before the next start.
 | `mediaType` | The media type of what the URL serves: `video/mp4`, or `text/html` for a player page. |
 | `startedAt` | When the segment started recording, as an ISO timestamp. Its first frame is at or just after it. |
 
-#### Provider recordings
-
-An engine that leases its browser or device from a hosted service can let the
-service record the attempt in place of its own capture, as
-[`BrowserProvider.record`](/reference/web#recording-on-the-provider) and
-[`DeviceProvider.record`](/mobile#hosted-devices) do. `stopProviderRecording`
-turns a provider's recording into a `VideoSegment`.
-
-```ts
-async stopVideo(call) {
-  if (session.recording === undefined) return [];
-  return [await stopProviderRecording(session.recording, { dir: session.videoDir, provider: 'browser provider "kernel"', leaseId, signal: call.signal })];
-},
-```
-
-- `isProviderRecording(value)` tells whether what a provider's `record`
-  resolved to is a recording: a parseable `startedAt` and a `stop`. Check it
-  before keeping one, so a malformed recording fails the start, named,
-  instead of the stop.
-- `stopProviderRecording` creates `target.dir` and calls `stop` with it. A
-  file must be a plain name that exists in that directory; a link must be an
-  `http(s)` URL with a media type.
-- It returns `{ data, startedAt }`, with the file in `target.dir` as a
-  `Blob` read from disk, or `{ url, mediaType, startedAt }`, for `stopVideo`
-  to hand back.
-- The target argument's type is exported as `ProviderRecordingTarget`.
-
-| Throws | When |
-| --- | --- |
-| `ENGINE_FAILURE` | `stop` throws or returns anything else. The message names the provider and the lease. |
-
-```ts
-export interface ProviderRecordContext {
-  readonly runId: string;
-  readonly targetName: string;
-  readonly attemptId: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly signal: AbortSignal;
-}
-
-export interface ProviderRecording {
-  readonly startedAt: string;
-  stop(context: ProviderRecordingStopContext): Promise<ProviderRecordingResult>;
-}
-
-export interface ProviderRecordingStopContext {
-  readonly dir: string;
-  readonly signal: AbortSignal;
-}
-
-export type ProviderRecordingResult =
-  | { readonly file: string }
-  | { readonly url: string; readonly mediaType: string };
-
-export function isProviderRecording(value: unknown): value is ProviderRecording;
-
-export function stopProviderRecording(
-  recording: ProviderRecording,
-  target: {
-    readonly dir: string;
-    readonly provider: string;
-    readonly leaseId: string;
-    readonly signal: AbortSignal;
-  },
-): Promise<VideoSegment>;
-```
-
-| Field | Description |
-| --- | --- |
-| `ProviderRecordContext` | Handed to a provider's `record`, once per attempt that records video. Its `env` is the run's environment, the same the provider's `acquire` saw. Its `signal` aborts when the attempt is cancelled or its launch budget is spent. |
-| `ProviderRecording.startedAt` | When the recording started, as an ISO timestamp. Its first frame is at or just after it. |
-| `ProviderRecordingStopContext` | Handed to `stop`, once per recording. `dir` is an absolute directory, already created, that a recording written as a file goes into. `signal` aborts when the cleanup budget is spent. |
-| `target.dir` | An absolute directory of the engine's own that a file recording goes into. Keep the file until the handle is disposed: the harness reads it into the attempt's folder. |
-| `target.provider` | The provider as error messages name it: `browser provider "kernel"`. |
-
 #### Redaction
 
 - Videos are unmasked and carry `redaction: 'incomplete'`.
@@ -2249,6 +2129,7 @@ export interface EngineExtension<
   ScreenMembers extends object = {},
   Windowed extends EngineWindowing = EngineWindowing,
   AppType extends App = App,
+  MultiContext extends boolean = boolean,
 > {
   readonly context?: Context;
   readonly metadata?: Metadata;
@@ -2259,7 +2140,7 @@ export interface EngineExtension<
 
 export type EngineContextAliases = Partial<Readonly<Record<'browser' | 'device' | 'electron' | 'desktop', object>>>;
 export type EngineWindowing = boolean | 'opens';
-export type AnyEngineExtension = EngineExtension<object, object, EngineContextAliases, object, EngineWindowing, App>;
+export type AnyEngineExtension = EngineExtension<object, object, EngineContextAliases, object, EngineWindowing, App, boolean>;
 ```
 
 | Member | Description |
@@ -2278,18 +2159,19 @@ export type AnyEngineExtension = EngineExtension<object, object, EngineContextAl
 Type the members with `defineEngine`'s `Extension` parameter, so a config's
 tests and `launch` sessions read them; see
 [Engine fixtures across targets](/reference/test#engine-fixtures-across-targets).
-The last three parameters are types only, with no member behind them:
+The last four parameters are types only, with no member behind them:
 
 | Parameter | Description |
 | --- | --- |
 | `ScreenMembers` | What each screen has beyond `Screen`, such as the members `screen` adds. |
 | `Windowed` | `true` when the handle holds the windows the app opens, so `context` has `screens()` and `waitForScreen()` and each screen is a `WindowScreen`; `'opens'` when `context.newScreen()` opens one too; `false`, or left unset, for one screen. |
 | `AppType` | The `app` tests read, such as one with `baseUrl` always set. |
+| `MultiContext` | Whether the engine supports `context.create()` (`boolean` by default). Set it to `false` on a single-context engine so `createTest` and `test.extend` omit `context.create()` from the context type instead of letting calls compile and fail at run time with `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
 
 #### Steps
 
 `step(options, run)` builds a member that records one step per call. The step
-opens before any engine code runs, so attachments and failures from
+opens before `run` starts, so attachments and failures from
 synchronous and asynchronous work land on it. `run` receives an
 [`EngineCall`](#enginecall) bounded by the step's budget, then the member's
 arguments.
@@ -2306,6 +2188,7 @@ export interface EngineStepOptions<Args extends unknown[]> {
   readonly name: string;
   readonly kind?: 'resource' | 'assertion';
   readonly label?: (...args: Args) => string;
+  readonly viewport?: (...args: Args) => { readonly width: number; readonly height: number; readonly scale: number } | undefined;
   readonly timeout?: EngineStepBudget | ((...args: Args) => EngineStepBudget | undefined);
   readonly verifies?: boolean;
 }
@@ -2316,15 +2199,24 @@ export interface EngineStepOptions<Args extends unknown[]> {
 | `name` | dotted lower-camel identifiers, such as `browser.goto` | required |
 | `kind` | `'resource'` or `'assertion'` | `'resource'` |
 | `label` | `(...args) => string` | none |
+| `viewport` | A function of the arguments that returns the viewport to record after success, or `undefined` | none |
 | `timeout` | `'action'`, `'assertion'`, `'test'`, milliseconds, `false`, or a function of the arguments returning one, such as `(url, options) => options?.timeout ?? 'test'` | `'action'` |
 | `verifies` | `boolean` | `true` for assertions |
 
+- When the caller invokes the step, core reads `viewport` and copies only
+  `width`, `height`, and `scale`. A successful step records the copy if both
+  dimensions are positive integers and the scale is a finite positive number.
+  If the callback throws or returns an invalid viewport, the step runs without
+  viewport metadata.
 - `name` is the step's API name in reports and traces. Anything else is
   `INVALID_CONFIG` when `step` is called.
-- Arguments enter reports only through `label`.
 - `timeout: false` means the step owns its deadline; only the running
   phase's bounds it. A function that returns `undefined` takes the action
-  timeout.
+  timeout, so `(options) => options?.timeout` passes a call's own `timeout`
+  option through.
+- A number is milliseconds. `0` waits until the test timeout, or
+  `cleanupTimeout` in `afterEach`. A negative, `NaN`, or infinite one fails
+  the call with `INVALID_ARGUMENT`.
 - A step whose arguments ask for time on top of the action, such as a typing
   delay per character, returns `'test'` from its `timeout` function for
   them.
@@ -2423,13 +2315,12 @@ extend() {
 `LocatorAction`, `LocatorActionKind`, `PointerAction`, `PointerActionKind`,
 `ScrollDirection`, `ScrollEdge`, `Momentum`, `SelectOption`, `Key`,
 `KeyModifier`, `KeyName`, `ParsedKey`, `FIRST_SCREEN`, `LOCATOR_ACTION_KINDS`,
-`KNOWN_LOCATOR_ACTION_KINDS`, `POINTER_ACTION_KINDS`, `KEY_MODIFIERS`,
-`KEY_NAMES`, `parseKey`, `ENGINE_ERROR_CODES`, `RETRYABLE_ENGINE_ERROR_CODES`,
-`EngineErrorCode`, `JsonWorkerCheck`, `AgentTool`, `Expectable`, `Locator`,
-`Screen`, `Secret`, `isSecret`, `TextMatch`, `JsonValue`, `JsonValueRules`,
-`ResolveExpressionOptions`, `PollConditionOptions`, `Deadline`, `ReadWindow`,
-`WithoutUndefined`, `OBSERVED_NAME_LIMIT`, and `OBSERVED_TEXT_LIMIT` are
-exported from `e2e/engine`, beside every interface on this page.
+`POINTER_ACTION_KINDS`, `KEY_NAMES`, `parseKey`, `EngineErrorCode`,
+`Expectable`, `Locator`, `Screen`, `Secret`, `isSecret`, `TextMatch`,
+`JsonValue`, `JsonValueRules`, `ResolveExpressionOptions`,
+`PollConditionOptions`, `Deadline`, `CallFailureTranslation`,
+`OBSERVED_NAME_LIMIT`, and `OBSERVED_TEXT_LIMIT` are exported from
+`e2e/engine`, beside every interface on this page.
 
 ### `SemanticNode`
 

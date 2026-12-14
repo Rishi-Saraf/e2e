@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { performAtPoint, performOnNode, typeText } from '../../src/actions.ts';
 import { Budget } from '../../src/budget.ts';
 import { LIBRARY_CALL } from '../../src/page-lib.ts';
@@ -31,7 +31,7 @@ type PageAnswer = { readonly value: unknown } | { readonly exception: string };
  * name and arguments (a node op as `op` with the op's name first), and every
  * other script with `script`. Input goes through and is recorded in `inputs`.
  */
-function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer, script: () => unknown): { tab: Tab; inputs: unknown[] } {
+function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer | Promise<PageAnswer>, script: () => unknown): { tab: Tab; inputs: unknown[] } {
   let receive: (message: string) => void = () => undefined;
   const inputs: unknown[] = [];
   const reply = (id: number, result: unknown): void => queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result })));
@@ -47,9 +47,11 @@ function scriptedTab(answer: (name: string, args: unknown[]) => PageAnswer, scri
       const library = params.functionDeclaration === LIBRARY_CALL;
       if (!library || name === undefined || json === undefined) return reply(id, { type: 'success', result: script(), realm: 'r' });
       const args = JSON.parse(json.value) as unknown[];
-      const got = name.value === 'op' ? answer(String(args[1]), (args[2] as unknown[] | undefined) ?? []) : answer(name.value, args);
-      if ('exception' in got) return reply(id, { type: 'exception', exceptionDetails: { text: got.exception }, realm: 'r' });
-      reply(id, { type: 'success', result: { type: 'string', value: JSON.stringify(got.value ?? null) }, realm: 'r' });
+      const answered = name.value === 'op' ? answer(String(args[1]), (args[2] as unknown[] | undefined) ?? []) : answer(name.value, args);
+      void Promise.resolve(answered).then((got) => {
+        if ('exception' in got) return reply(id, { type: 'exception', exceptionDetails: { text: got.exception }, realm: 'r' });
+        reply(id, { type: 'success', result: { type: 'string', value: JSON.stringify(got.value ?? null) }, realm: 'r' });
+      });
     },
     onMessage: (handler) => {
       receive = handler;
@@ -95,7 +97,7 @@ function replacedCheckbox(): (name: string) => PageAnswer {
     const answers: Record<string, unknown> = {
       isNativeRadio: false,
       checkEnabled: { ok: true },
-      box: { x: 10, y: 10, width: 20, height: 20 },
+      stableBox: { box: { x: 10, y: 10, width: 20, height: 20 }, moving: false },
       metrics: { width: 800, height: 600 },
       hitTest: { ok: true },
     };
@@ -120,6 +122,118 @@ describe('check', () => {
   });
 });
 
+/** What the pointer did, in order: each button press and release, and each move with where it went. */
+const pointer = (inputs: unknown[]): string[] =>
+  (inputs as { actions: { actions: { type: string; x?: number; y?: number }[] }[] }[])
+    .flatMap((input) => input.actions.flatMap((source) => source.actions))
+    .filter((each) => each.type.startsWith('pointer'))
+    .map((each) => (each.type === 'pointerMove' ? `move ${each.x},${each.y}` : each.type));
+
+/** The answers of a page whose node is ready for a click, with the box that `stableBox` reads each time it is asked. */
+function boxes(next: () => { x: number; y: number; moving: boolean }, enabled: () => boolean = () => true): (name: string) => PageAnswer {
+  return (name) => {
+    if (name === 'stableBox') {
+      const { x, y, moving } = next();
+      return { value: { box: { x, y, width: 20, height: 20 }, moving } };
+    }
+    if (name === 'checkEnabled') return { value: enabled() ? { ok: true } : { ok: false, reason: 'it is disabled' } };
+    const answers: Record<string, unknown> = { metrics: { width: 800, height: 600 }, hitTest: { ok: true } };
+    return { value: answers[name] ?? null };
+  };
+}
+
+describe('tap on a moving element', () => {
+  const home = (tab: Tab) => ({ tab, context: 'top', pageId: 'n1' });
+  const tap = (tab: Tab, budget: Budget): Promise<void> => budget.run(() => performOnNode({ projectRoot: '.', home: () => home(tab) }, home(tab), { kind: 'tap' }, budget));
+
+  it('waits for the element to stop moving and clicks where it settled', async () => {
+    let reads = 0;
+    const { tab, inputs } = scriptedTab(
+      boxes(() => {
+        reads += 1;
+        return reads < 3 ? { x: reads * 50, y: 10, moving: true } : { x: 200, y: 10, moving: false };
+      }),
+      () => ({ type: 'null' }),
+    );
+    await tap(tab, budgetFor('tap'));
+    expect(reads).toBe(3);
+    expect(pointer(inputs)).toEqual(['move 210,20', 'pointerDown', 'pointerUp']);
+  });
+
+  it('times out saying the element is still moving when it never stops', async () => {
+    const { tab, inputs } = scriptedTab(
+      boxes(() => ({ x: 10, y: 10, moving: true })),
+      () => ({ type: 'null' }),
+    );
+    await expect(tap(tab, budgetFor('tap'))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/still moving/) });
+    expect(inputs).toEqual([]);
+  });
+
+  // A read that answers after the wait's deadline would otherwise run into the operation's own, which reports a bare timeout.
+  it('still says the element is moving when slow reads run past the timeout', async () => {
+    const answer = boxes(() => ({ x: 10, y: 10, moving: true }));
+    const { tab, inputs } = scriptedTab(
+      (name) => (name === 'stableBox' ? new Promise((resolve) => setTimeout(() => resolve(answer(name)), 250)) : answer(name)),
+      () => ({ type: 'null' }),
+    );
+    vi.useFakeTimers();
+    try {
+      // 1050 ms: the wait gives up at 945 ms, and its last read starts at 900 ms, on the poll's 100 ms beat, with 45 ms left.
+      const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 1050, origin: 'test' }, 'tap');
+      const tapped = expect(tap(tab, budget)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/still moving/) });
+      await vi.advanceTimersByTimeAsync(1100);
+      await tapped;
+      expect(inputs).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails as disabled, not moving, when a disabled element keeps moving', async () => {
+    const { tab, inputs } = scriptedTab(
+      boxes(() => ({ x: 10, y: 10, moving: true }), () => false),
+      () => ({ type: 'null' }),
+    );
+    await expect(tap(tab, budgetFor('tap'))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/it is disabled/) });
+    expect(inputs).toEqual([]);
+  });
+
+  it('does not scroll to a disabled element', async () => {
+    const calls: string[] = [];
+    const { tab } = scriptedTab(
+      (name) => {
+        calls.push(name);
+        return boxes(() => ({ x: 10, y: 10, moving: false }), () => false)(name);
+      },
+      () => ({ type: 'null' }),
+    );
+    await expect(tap(tab, budgetFor('tap'))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(calls.filter((name) => name.startsWith('scroll'))).toEqual([]);
+  });
+
+  it('waits to click until an element disabled during scroll is enabled again', async () => {
+    let disabled = false;
+    let inputsWhenEnabled: number | undefined;
+    const page = scriptedTab(
+      (name) => {
+        // The app disables the element as it scrolls in, and enables it again 150 ms later.
+        if (name === 'scrollIntoViewIfNeeded' && inputsWhenEnabled === undefined) {
+          disabled = true;
+          setTimeout(() => {
+            disabled = false;
+            inputsWhenEnabled = page.inputs.length;
+          }, 150);
+        }
+        return boxes(() => ({ x: 10, y: 10, moving: false }), () => !disabled)(name);
+      },
+      () => ({ type: 'null' }),
+    );
+    await tap(page.tab, budgetFor('tap'));
+    expect(inputsWhenEnabled).toBe(0);
+    expect(pointer(page.inputs)).toEqual(['move 20,20', 'pointerDown', 'pointerUp']);
+  });
+});
+
 describe('dragTo', () => {
   it('refuses a drop target in another tab before any input', async () => {
     const source = scriptedTab(() => ({ value: null }), () => ({ type: 'null' }));
@@ -132,12 +246,6 @@ describe('dragTo', () => {
     expect(source.inputs).toEqual([]);
   });
 
-  /** What the pointer did during a drag, in order: each button press and release, and each move with where it went. */
-  const pointer = (inputs: unknown[]): string[] =>
-    (inputs as { actions: { actions: { type: string; x?: number; y?: number }[] }[] }[])
-      .flatMap((input) => input.actions.flatMap((source) => source.actions))
-      .filter((each) => each.type.startsWith('pointer'))
-      .map((each) => (each.type === 'pointerMove' ? `move ${each.x},${each.y}` : each.type));
   const buttons = (inputs: unknown[]): string[] => pointer(inputs).filter((each) => !each.startsWith('move'));
 
   it.each(['none', 'cancelled'] as const)('drags with the pointer when the HTML drag answers %s', async (answer) => {

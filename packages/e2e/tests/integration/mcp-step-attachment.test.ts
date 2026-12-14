@@ -30,10 +30,8 @@ const { engine } = createFakeEngine({
   video: true,
   pixels: () => ({
     pixels: {
-      data: Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      data: new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')),
       mediaType: 'image/png',
-      width: 1,
-      height: 1,
       scale: 1,
     },
     maskedRegionCount: 1,

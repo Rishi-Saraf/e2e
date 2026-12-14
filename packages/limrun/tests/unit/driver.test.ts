@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DriverRequest } from '../../src/driver.ts';
 
-const mocks = vi.hoisted(() => ({ install: vi.fn(), create: vi.fn() }));
-vi.mock('agent-device', () => ({ createAgentDeviceClient: (config: unknown) => {
+const mocks = vi.hoisted(() => ({ install: vi.fn(), create: vi.fn(), ensure: vi.fn(async (_options: unknown) => ({})) }));
+vi.mock('agent-device', () => ({ ensureDaemon: mocks.ensure, createAgentDeviceClient: (config: unknown) => {
   mocks.create(config);
   return {
     leases: { allocate: async () => ({ retainOnClose: true, tenantId: 'e2e', runId: 'run', leaseId: 'lease', backend: 'ios-instance' }) },
@@ -38,4 +38,5 @@ it('names a session for its own clients and keeps it out of the client configura
     binding: { client: scope, deviceId: 'limrun:ios:lease', installedApp: 'com.example.app' },
   });
   expect(mocks.create.mock.calls).toEqual([[{ stateDir: '/daemon', session }], [{ ...scope, session }]]);
+  expect(mocks.ensure.mock.calls).toEqual([[{ stateDir: '/daemon' }]]);
 });

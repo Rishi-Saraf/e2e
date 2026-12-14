@@ -108,6 +108,18 @@ describe('toBeInViewport', () => {
       code: 'ASSERTION_FAILED',
       message: expect.stringContaining('observed: a node that went stale before it was measured'),
     });
+
+    // A non-retryable NODE_STALE (such as one delivered from a pending error event) is never retried or swallowed.
+    let nonRetryableCalls = 0;
+    const nonRetryable = (await screenMeasuring(() => {
+      nonRetryableCalls += 1;
+      throw new EngineError('NODE_STALE', 'route handler failed', { retryable: false });
+    })).getByTestId('target');
+    expect(await failure(expectFixture(nonRetryable).toBeInViewport({ timeout: 200 }))).toMatchObject({
+      code: 'LOCATOR_NOT_FOUND',
+      cause: expect.objectContaining({ code: 'NODE_STALE', message: 'route handler failed' }),
+    });
+    expect(nonRetryableCalls).toBe(1);
   });
 
   it('measures a secure field without reading or printing its value', async () => {

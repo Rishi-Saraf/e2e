@@ -100,8 +100,6 @@ describe.skipIf(process.platform === 'win32')('moli()', () => {
     const provider = moli({ binary });
     const request = browserRequest({ env: { MOLI_TEST_MARKER: 'worker-environment' } });
     const lease = await acquire(provider, request);
-    expect(provider.name).toBe('moli');
-    expect(provider.scope).toBeUndefined();
     expect(lease.cdpEndpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(lease.id).toBe(lease.cdpEndpoint);
     expect(request.lines).toEqual([`moli 1.1.25-test at ${lease.cdpEndpoint}`]);

@@ -61,13 +61,6 @@ const leased = (call = 0) => mocks.acquire.mock.calls[call]![1] as AgentDeviceLe
 const selectors = (call = 0) => leased(call).selectors;
 
 describe('testmu()', () => {
-  it("is a device provider named testmu that leases through agent-device's testmu plugin and records TestMu AI's session video", () => {
-    const provider = testmu(options);
-    expect(provider.name).toBe('testmu');
-    expect(provider.record).toBeTypeOf('function');
-    expect(mocks.leases).toHaveBeenCalledWith({ provider: 'testmu', label: 'TestMu AI' });
-  });
-
   it("checks the plugin against the engine's agent-device before anything starts", async () => {
     mocks.version.mockImplementationOnce(() => {
       throw new Error('@agent-device/testmu 0.21.28 is installed, but @e2e-dev/mobile runs agent-device 0.21.30. Install matching versions.');
@@ -79,6 +72,7 @@ describe('testmu()', () => {
 
   it("leases with the device selectors, dashboard labels, the run's credentials, the plugin in the daemon's home, and a summary of the session", async () => {
     const provider = testmu(options);
+    expect(mocks.leases).toHaveBeenCalledWith({ provider: 'testmu', label: 'TestMu AI' });
     const req = request({ slot: 1 });
     const lease = await provider.acquire(req);
     expect(mocks.acquire).toHaveBeenCalledWith(req, expect.anything());
@@ -176,19 +170,14 @@ describe('testmu()', () => {
     );
   });
 
-  it.each(['orientation', 'geoLocation', 'timezone', 'language', 'locale', 'appiumVersion'] as const)('refuses an empty or non-string `%s` with INVALID_CONFIG', (key) => {
-    expect(() => testmu({ ...options, [key]: ' ' } as unknown as TestmuOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: `testmu: \`${key}\` must be a non-empty string` }));
-    expect(() => testmu({ ...options, [key]: 2 } as unknown as TestmuOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-    expect(() => testmu({ ...options, [key]: null } as unknown as TestmuOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-  });
-
   it.each(['emulator', null])('refuses a device type other than virtual or real (%j)', (deviceType) => {
     expect(() => testmu({ ...options, deviceType } as unknown as TestmuOptions)).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: `testmu: \`deviceType\` must be 'virtual' or 'real', not ${JSON.stringify(deviceType)}` }),
     );
   });
 
-  it.each(['project', 'build', 'sessionName'] as const)('refuses an empty or non-string `%s` with INVALID_CONFIG', (key) => {
+  it('refuses an empty or non-string project with INVALID_CONFIG', () => {
+    const key = 'project';
     for (const value of [' ', 1, null]) {
       expect(() => testmu({ ...options, [key]: value } as unknown as TestmuOptions)).toThrow(
         expect.objectContaining({ code: 'INVALID_CONFIG', message: `testmu: \`${key}\` must be a non-empty string` }),

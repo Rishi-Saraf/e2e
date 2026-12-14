@@ -1,13 +1,13 @@
 /**
  * What one worker slot drives, and how it travels from the run's `prepare`
- * to the worker's `start`. Every way a pool comes by devices (a configured
- * list, the booted devices it discovered, the leases a provider granted) is
- * one `DeviceSource` that ends in one `SlotBinding` per slot, so the worker
- * reads one shape, its `MobileWorkerData`, whatever produced it.
+ * to the worker's `start`. Every way a target comes by devices (a configured
+ * list, the booted devices it discovered, the leases a provider granted)
+ * ends in one `SlotBinding` per slot, so the worker reads one shape, its
+ * `MobileWorkerData`, whatever produced it.
  */
 
 import type { createAgentDeviceClient } from 'agent-device';
-import { obj } from '@e2e-dev/core/engine';
+import { obj } from './objects.ts';
 import type { MobileApp } from './app.ts';
 import type { MobilePlatform } from './options.ts';
 
@@ -73,7 +73,7 @@ export interface MobileWorkerData {
   readonly reservedDevices?: readonly string[] | undefined;
 }
 
-/** What a device source binds from: the run's `prepare`, in the vocabulary a provider's request speaks. */
+/** What a target's `prepare` binds devices with, in the vocabulary a provider's request speaks. */
 export interface PoolPrepareInfo {
   readonly runId: string;
   readonly targetName: string;
@@ -85,36 +85,6 @@ export interface PoolPrepareInfo {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly signal: AbortSignal;
   readonly log: (line: string) => void;
-}
-
-/** What a device source releases with, once the run's last worker is gone. */
-export interface PoolFinishInfo {
-  readonly runId: string;
-  readonly targetName: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
-  readonly signal: AbortSignal;
-  /** The cleanup budget left when the release starts, in milliseconds, when the dispose was given one. */
-  readonly timeoutMs?: number | undefined;
-  readonly log: (line: string) => void;
-}
-
-/**
- * What one `prepare` holds until it is disposed. A source registers how to
- * give back what `bind` acquired as soon as it acquires it, so a `bind` that
- * throws part-way is still released, and two runs sharing one engine never
- * release each other's devices.
- */
-export interface PreparedRunLedger {
-  /** Runs `release` once when the run's `prepare` result is disposed, or when the `prepare` fails. */
-  onFinish(release: (info: PoolFinishInfo) => Promise<void>): void;
-}
-
-/** Where a pool's devices come from. `bind` runs once per run and target in `prepare`. */
-export interface DeviceSource {
-  /** Devices the source holds at most, when known before `prepare`. */
-  readonly size?: number | undefined;
-  /** One binding per worker slot the run will use, `info.slots` at most and never none. */
-  bind(info: PoolPrepareInfo, run: PreparedRunLedger): Promise<readonly SlotBinding[]>;
 }
 
 /** What a binding's device is known by to the pool: its id, else the name it was configured by. */
@@ -162,10 +132,10 @@ export function deviceSelection(
 }
 
 /**
- * The app a slot's `app.open()` launches, and its warm-up opens once: the
- * target's `bundleId`, else the app the build `appPath` installed, once the
- * suite's `context.installApp()` (or a device provider) has. `undefined` with
- * a build nobody has installed and no `bundleId`.
+ * The app a slot's `app.open()` launches: the target's `bundleId`, else the
+ * app the build `appPath` installed, once the suite's `context.installApp()`
+ * (or a device provider) has. `undefined` with a build nobody has installed
+ * and no `bundleId`.
  */
 export function pinnedApp(app: Pick<MobileApp, 'bundleId'>, installedApp: string | undefined): string | undefined {
   return app.bundleId ?? installedApp;

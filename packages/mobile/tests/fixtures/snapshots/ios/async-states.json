@@ -1,179 +1,167 @@
 {
   "nodes": [
     {
-      "enabled": true,
-      "depth": 0,
-      "label": "e2e Benchmark",
-      "hittable": false,
+      "index": 0,
       "type": "Application",
+      "role": "UIApplication",
+      "label": "e2e Benchmark",
       "rect": {
         "x": 0,
         "y": 0,
-        "height": 874,
-        "width": 402
+        "width": 402,
+        "height": 874
       },
-      "index": 0,
+      "enabled": true,
+      "depth": 0,
+      "pid": 14229,
+      "hittable": false,
       "ref": "e1",
       "kind": "application"
     },
     {
+      "index": 1,
+      "parentIndex": 0,
+      "type": "NavigationBar",
+      "role": "UINavigationBar",
+      "identifier": "Async States",
+      "rect": {
+        "x": 0,
+        "y": 62,
+        "width": 402,
+        "height": 54
+      },
       "enabled": true,
       "depth": 1,
-      "label": "Benchmark Examples",
-      "parentIndex": 0,
+      "pid": 14229,
       "hittable": true,
-      "type": "Other",
-      "rect": {
-        "x": 0,
-        "y": 0,
-        "height": 874,
-        "width": 402
-      },
-      "index": 1,
       "ref": "e2",
-      "kind": "other"
-    },
-    {
-      "enabled": true,
-      "depth": 2,
-      "label": "Benchmark Examples",
-      "identifier": "Async States",
-      "parentIndex": 1,
-      "hittable": true,
-      "type": "NavigationBar",
-      "rect": {
-        "y": 62,
-        "height": 54,
-        "x": 0,
-        "width": 402
-      },
-      "index": 2,
-      "ref": "e3",
       "kind": "navigation-bar"
     },
     {
-      "enabled": true,
-      "depth": 3,
+      "index": 2,
+      "parentIndex": 1,
+      "type": "Button",
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
       "identifier": "BackButton",
-      "parentIndex": 2,
-      "hittable": true,
       "rect": {
         "x": 16.00000000000001,
         "y": 62,
         "width": 219.66666666666666,
         "height": 44
       },
-      "type": "Button",
-      "index": 3,
-      "ref": "e4",
+      "enabled": true,
+      "depth": 2,
+      "pid": 14229,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
+      "index": 3,
+      "parentIndex": 1,
+      "type": "StaticText",
+      "role": "UILabel",
+      "label": "Async States",
       "rect": {
         "x": 247.66666666666663,
         "y": 73.66666666666666,
         "width": 104.33333333333331,
         "height": 20.66666666666667
       },
-      "parentIndex": 2,
-      "hittable": true,
-      "label": "Async States",
       "enabled": true,
-      "index": 4,
-      "type": "StaticText",
-      "depth": 3,
-      "ref": "e5",
+      "depth": 2,
+      "pid": 14229,
+      "hittable": true,
+      "ref": "e4",
       "kind": "text"
     },
     {
-      "rect": {
-        "width": 402,
-        "y": 0,
-        "x": 0,
-        "height": 874
-      },
-      "parentIndex": 1,
-      "hittable": true,
-      "label": "Loading…",
-      "index": 5,
-      "enabled": true,
+      "index": 4,
+      "parentIndex": 0,
       "type": "Other",
-      "depth": 2,
-      "ref": "e6",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "width": 402,
-        "y": 116,
-        "x": 0,
-        "height": 758
-      },
-      "parentIndex": 5,
-      "hittable": true,
-      "label": "In progress",
-      "index": 6,
-      "enabled": true,
-      "type": "Other",
-      "depth": 3,
-      "ref": "e7",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "width": 36,
-        "y": 462.6666564941406,
-        "x": 183,
-        "height": 36
-      },
-      "parentIndex": 6,
-      "hittable": true,
-      "label": "In progress",
+      "role": "RCTActivityIndicatorViewComponentView",
+      "subrole": "UIView",
       "identifier": "initial-loading",
-      "index": 7,
+      "rect": {
+        "x": 183,
+        "y": 462.6666564941406,
+        "width": 36,
+        "height": 36
+      },
       "enabled": true,
-      "type": "Other",
-      "depth": 4,
-      "ref": "e8",
+      "depth": 1,
+      "pid": 14229,
+      "hittable": true,
+      "ref": "e5",
       "kind": "other"
     },
     {
+      "index": 5,
+      "parentIndex": 4,
+      "type": "ActivityIndicator",
+      "role": "UIActivityIndicatorView",
+      "label": "In progress",
+      "value": "1",
       "rect": {
-        "width": 36,
-        "y": 462.6666564941406,
         "x": 183,
+        "y": 462.6666564941406,
+        "width": 36,
         "height": 36
       },
-      "parentIndex": 7,
-      "hittable": true,
-      "label": "In progress",
-      "index": 8,
       "enabled": true,
-      "value": "1",
-      "type": "ActivityIndicator",
-      "depth": 5,
-      "ref": "e9",
+      "depth": 2,
+      "pid": 14229,
+      "hittable": true,
+      "ref": "e6",
       "kind": "activity-indicator"
     },
     {
+      "index": 6,
+      "parentIndex": 0,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Loading…",
       "rect": {
-        "width": 62.666656494140625,
-        "y": 510.3333435058594,
         "x": 169.6666717529297,
+        "y": 510.3333435058594,
+        "width": 62.666656494140625,
         "height": 17
       },
-      "parentIndex": 6,
-      "hittable": true,
-      "label": "Loading…",
-      "index": 9,
       "enabled": true,
+      "depth": 1,
+      "pid": 14229,
+      "hittable": true,
+      "ref": "e7",
+      "kind": "text"
+    },
+    {
+      "index": 7,
+      "parentIndex": 6,
       "type": "StaticText",
-      "depth": 4,
-      "ref": "e10",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Loading…",
+      "rect": {
+        "x": 169.6666717529297,
+        "y": 510.3333435058594,
+        "width": 62.666656494140625,
+        "height": 17
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 14229,
+      "hittable": true,
+      "ref": "e8",
       "kind": "text"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

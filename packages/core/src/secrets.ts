@@ -153,13 +153,13 @@ export function isSecretReference(secret: Secret): boolean {
   return Reflect.get(secret, secretReferenceBrand) === true;
 }
 
-/** Error message for a `secrets.get(name)` absent from `config.secrets`, naming the credential when one matches. */
+/** Error message for a `secrets.get(name)` absent from `config.secrets` and `launch({ secrets })`, naming the credential when one matches. */
 export function missingSecretMessage(name: string, configuredCredentials: SecretStore['credentials']): string {
   const credential = credentialNamed(name, configuredCredentials);
   const hint = credential === undefined
     ? ''
     : `; credential "${credential.name}"'s password is credentials.user(${JSON.stringify(credential.name)}).password`;
-  return `secret "${name}" is not configured; add it to config.secrets or set ${envName('E2E_SECRET', name)}${hint}`;
+  return `secret "${name}" is not configured; add it to config.secrets (launch({ secrets }) in a program) or set ${envName('E2E_SECRET', name)}${hint}`;
 }
 
 /**

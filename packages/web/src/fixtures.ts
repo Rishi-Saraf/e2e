@@ -1,7 +1,7 @@
 /** What a `web()` target adds to a test's `context` and each `screen`, as types only. */
 
-import type { App, JsonValue, Locator, Screen, WindowContext, WindowScreen } from '@e2e-dev/core';
-import type { EngineExtension } from '@e2e-dev/core/engine';
+import type { App, JsonValue, Locator, Screen, WindowScreen } from '@e2e-dev/core';
+import type { EngineExtension, TestWindowContext } from '@e2e-dev/core/engine';
 import type { Browser, BrowserMembers, WebMetadata } from './browser.ts';
 import type { GotoOptions } from './page-members.ts';
 
@@ -77,7 +77,7 @@ export type WebExtension = EngineExtension<
  * `context.cookies()`, `expect(context).toHaveURL()`. `metadata` names the
  * browser and its version.
  */
-export interface WebContext extends WindowContext<WebScreen, 'web', WebMetadata>, WebContextMembers {
+export interface WebContext extends TestWindowContext<WebScreen, 'web', WebMetadata>, WebContextMembers {
   readonly metadata: WebMetadata;
   /** Opens a blank tab, which becomes neither the active one nor `screen`. */
   newScreen(): Promise<WebScreen>;

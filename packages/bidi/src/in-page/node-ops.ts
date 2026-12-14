@@ -27,13 +27,8 @@ export interface NodeOps {
   checkEnabled(enabled: boolean): Readiness;
   /** Whether a click at the viewport point lands on the element, a node inside it, or a label for it. */
   hitTest(x: number, y: number): Readiness;
+  /** Scrolls the element to the viewport's centre, or the label that draws it (see `stableBox`). */
   scrollIntoView(): void;
-  /**
-   * For a checkbox or radio with no box that a label of its own draws: the
-   * viewport point at that label's centre, scrolled into view, which a click
-   * reaches the control through. Null for any other node.
-   */
-  labelPoint(): { readonly x: number; readonly y: number } | null;
   /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `none` when it cannot take focus and focus stayed where it was. */
   focus(): 'held' | 'moved' | 'none';
   blur(): void;
@@ -69,18 +64,29 @@ export interface NodeOps {
   isFileInput(): boolean;
   /** Whether the node, the focused element, takes typed text, typed keys as a widget's typeahead, or keys the app handles itself. */
   takesText(): boolean;
-  /** The element's computed value of each named CSS property. */
-  readStyle(names: readonly string[]): Record<string, string>;
   /** How much of the element's box is inside the window, past what its scrolling ancestors clip. */
   viewportIntersection(): { readonly intersects: boolean; readonly ratio: number };
   /** The element's first box with an area, in its document's viewport; null when it lays out none. */
   box(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
   /**
+   * The box a pointer action aims at: the element's `box`, else, for a
+   * checkbox or radio with no box that a label of its own draws, the
+   * one-pixel box at that label's centre, which a click reaches the control
+   * through; null when it has neither. `moving` when, between two
+   * consecutive frames, the bounding rect of the element or of that label
+   * differs, or the element's `box` does (as when it lays one out, or a
+   * wrapped line moves), as in a transition or animation. The box is the
+   * second frame's. Reads only: it scrolls nothing.
+   */
+  stableBox(): Promise<{ readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null; readonly moving: boolean }>;
+  /**
    * Scrolls the element to the viewport's centre unless its whole box is in
    * view already. Whether the element lays out a box, one of no size
    * included; an element that lays out none (`display: none`) is not scrolled.
+   * With `label`, a checkbox or radio a label draws (see `stableBox`) scrolls
+   * that label into view instead.
    */
-  scrollIntoViewIfNeeded(): boolean;
+  scrollIntoViewIfNeeded(label?: boolean): boolean;
   /** Selects the whole content of the element, which holds focus: a field's value, or an editing host's text. False, with nothing selected, when the element takes no text (focus fell back to the page) or is a frame, whose content is another document's. */
   selectAll(): boolean;
   /**
@@ -190,6 +196,43 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     target.dispatchEvent(new Event('change', { bubbles: true }));
   };
 
+  /** The label that draws a checkbox or radio with no box of its own: the first of its labels shown with a box. */
+  const drawingLabel = (element: Element): Element | null => {
+    if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
+    const own = element.getBoundingClientRect();
+    if (own.width > 0 && own.height > 0) return null;
+    for (const label of element.labels ?? []) {
+      if (!label.checkVisibility({ visibilityProperty: true })) continue;
+      const box = label.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) return label;
+    }
+    return null;
+  };
+  /** How much of `target`'s box is inside the window, past what its scrolling ancestors clip. */
+  const intersection = (target: Element): { readonly intersects: boolean; readonly ratio: number } => {
+    const box = target.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return { intersects: false, ratio: 0 };
+    let { left, top, right, bottom } = box;
+    const clip = (by: { left: number; top: number; right: number; bottom: number }, x: boolean, y: boolean): void => {
+      if (x) [left, right] = [Math.max(left, by.left), Math.min(right, by.right)];
+      if (y) [top, bottom] = [Math.max(top, by.top), Math.min(bottom, by.bottom)];
+    };
+    // A fixed box is clipped by the window alone; an absolute one by the scrollers that position it.
+    let position = getComputedStyle(target).position;
+    for (let parent = target.parentElement ?? (target.getRootNode() as ShadowRoot).host ?? null; parent !== null && position !== 'fixed'; parent = parent.parentElement ?? (parent.getRootNode() as ShadowRoot).host ?? null) {
+      const style = getComputedStyle(parent);
+      if (position !== 'absolute' || style.position !== 'static') {
+        const inner = parent.getBoundingClientRect();
+        const edge = { left: inner.left + parent.clientLeft, top: inner.top + parent.clientTop, right: inner.left + parent.clientLeft + parent.clientWidth, bottom: inner.top + parent.clientTop + parent.clientHeight };
+        if (parent !== document.documentElement && parent !== document.body) clip(edge, style.overflowX !== 'visible', style.overflowY !== 'visible');
+        position = style.position;
+      }
+    }
+    clip({ left: 0, top: 0, right: innerWidth, bottom: innerHeight }, true, true);
+    const inside = Math.max(0, right - left) * Math.max(0, bottom - top);
+    const ratio = Math.min(1, inside / (box.width * box.height));
+    return { intersects: inside > 0, ratio };
+  };
   const ops: NodeOps = {
     checkConnected() {
       live();
@@ -220,21 +263,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (label !== null && label.control === element && !label.contains(hit.closest(INTERACTIVE))) return { ok: true };
       return { ok: false, reason: `another element (${hit.tagName.toLowerCase()}${hit.id === '' ? '' : `#${hit.id}`}) would receive the click` };
     },
-    labelPoint() {
-      const element = live();
-      if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
-      const own = element.getBoundingClientRect();
-      if (own.width > 0 && own.height > 0) return null;
-      for (const label of element.labels ?? []) {
-        if (!label.checkVisibility({ visibilityProperty: true })) continue;
-        label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const box = label.getBoundingClientRect();
-        if (box.width > 0 && box.height > 0) return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
-      }
-      return null;
-    },
     scrollIntoView() {
-      live().scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const element = live();
+      const target = drawingLabel(element) ?? element;
+      target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     },
     focus() {
       const target = live();
@@ -384,36 +416,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const target = live();
       return target instanceof HTMLInputElement && target.type === 'file';
     },
-    readStyle(names) {
-      const computed = getComputedStyle(live());
-      return Object.fromEntries(names.map((property) => [property, computed.getPropertyValue(property)]));
-    },
     // Measured from the boxes rather than with an IntersectionObserver, which answers at the page's next frame: a
     // window the app keeps hidden draws none.
     viewportIntersection() {
-      const target = live();
-      const box = target.getBoundingClientRect();
-      if (box.width <= 0 || box.height <= 0) return { intersects: false, ratio: 0 };
-      let { left, top, right, bottom } = box;
-      const clip = (by: { left: number; top: number; right: number; bottom: number }, x: boolean, y: boolean): void => {
-        if (x) [left, right] = [Math.max(left, by.left), Math.min(right, by.right)];
-        if (y) [top, bottom] = [Math.max(top, by.top), Math.min(bottom, by.bottom)];
-      };
-      // A fixed box is clipped by the window alone; an absolute one by the scrollers that position it.
-      let position = getComputedStyle(target).position;
-      for (let parent = target.parentElement ?? (target.getRootNode() as ShadowRoot).host ?? null; parent !== null && position !== 'fixed'; parent = parent.parentElement ?? (parent.getRootNode() as ShadowRoot).host ?? null) {
-        const style = getComputedStyle(parent);
-        if (position !== 'absolute' || style.position !== 'static') {
-          const inner = parent.getBoundingClientRect();
-          const edge = { left: inner.left + parent.clientLeft, top: inner.top + parent.clientTop, right: inner.left + parent.clientLeft + parent.clientWidth, bottom: inner.top + parent.clientTop + parent.clientHeight };
-          if (parent !== document.documentElement && parent !== document.body) clip(edge, style.overflowX !== 'visible', style.overflowY !== 'visible');
-          position = style.position;
-        }
-      }
-      clip({ left: 0, top: 0, right: innerWidth, bottom: innerHeight }, true, true);
-      const inside = Math.max(0, right - left) * Math.max(0, bottom - top);
-      const ratio = Math.min(1, inside / (box.width * box.height));
-      return { intersects: inside > 0, ratio };
+      return intersection(live());
     },
     box() {
       const element = live();
@@ -422,14 +428,62 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       }
       return null;
     },
-    scrollIntoViewIfNeeded() {
+    async stableBox() {
       const element = live();
-      if (element.getClientRects().length === 0) return false;
-      const rect = element.getBoundingClientRect();
+      // Picked again in each frame: a checkbox can lay out a box of its own as it scrolls in, and its label can hide or leave.
+      const read = () => {
+        const own = ops.box();
+        const drawn = own === null ? drawingLabel(element) : element;
+        if (drawn === null) return null;
+        const { left, top, width, height } = drawn.getBoundingClientRect();
+        return { own, left, top, width, height };
+      };
+      if (read() === null) return { box: null, moving: false };
+      // Read in two consecutive frames, as Playwright's stable check does: a transition started since the last frame has its
+      // start time set by the next one, so a read now and one a frame later both see where it starts. A hidden window renders
+      // no frame, and reads twice at once. Chromium renders no frame either in a cross-origin frame scrolled out of view,
+      // until the probe's hit test finds it covered and scrolls it in, so a frame that does not come in 100 ms is not waited for.
+      const frame = () => {
+        if (document.visibilityState === 'hidden') return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            cancelAnimationFrame(request);
+            resolve();
+          }, 100);
+          const request = requestAnimationFrame(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      };
+      await frame();
+      const before = read();
+      await frame();
+      const after = read();
+      if (after === null) return { box: null, moving: false };
+      // The box aimed at is compared too: a wrapped link can move its first line while its bounding rect holds.
+      const moving =
+        before === null ||
+        before.left !== after.left ||
+        before.top !== after.top ||
+        before.width !== after.width ||
+        before.height !== after.height ||
+        before.own?.x !== after.own?.x ||
+        before.own?.y !== after.own?.y ||
+        before.own?.width !== after.own?.width ||
+        before.own?.height !== after.own?.height;
+      if (after.own !== null) return { box: after.own, moving };
+      return { box: { x: Math.round(after.left + after.width / 2) - 0.5, y: Math.round(after.top + after.height / 2) - 0.5, width: 1, height: 1 }, moving };
+    },
+    scrollIntoViewIfNeeded(label = false) {
+      const element = live();
+      const target = (label ? drawingLabel(element) : null) ?? element;
+      if (target.getClientRects().length === 0) return false;
+      const rect = target.getBoundingClientRect();
       const inside = rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
       // A box the window holds whole can still sit past the visible part of a scrolling ancestor.
-      const clipped = rect.width > 0 && rect.height > 0 && ops.viewportIntersection().ratio < 1;
-      if (!inside || clipped) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      const clipped = rect.width > 0 && rect.height > 0 && intersection(target).ratio < 1;
+      if (!inside || clipped) target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       return true;
     },
     selectAll() {

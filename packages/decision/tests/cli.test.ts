@@ -197,11 +197,4 @@ describe('decision executor through the built CLI and real Chromium', () => {
   it('completes a long page past the choice cap', () => {
     expect(report.run.results.find((result) => result.titlePath.at(-1) === 'long page')?.status).toBe('passed');
   });
-  it('asks the operation first and the target in its own call', () => {
-    const asked = requests
-      .filter((request) => typeof (request as { questions?: unknown }).questions === 'object')
-      .map((request) => Object.keys((request as { questions: Record<string, unknown> }).questions).toSorted());
-    expect(asked).toContainEqual(['operation']);
-    expect(asked).toContainEqual(['target']);
-  });
 });

@@ -32,6 +32,7 @@ interface Swipe {
   readonly ref: string;
   readonly direction: string;
   readonly momentum: string | undefined;
+  readonly continuation?: true;
 }
 
 interface ScrollScript {
@@ -71,7 +72,7 @@ async function scrollScreen(script: ScrollScript) {
             }
             // A swipe resolves once the scroll it caused is on screen, a frame or more later.
             await sleep(SWIPE_MS);
-            swipes.push({ ref: ref.id, direction: action.direction, momentum: action.momentum });
+            swipes.push({ ref: ref.id, direction: action.direction, momentum: action.momentum, ...(action.continuation ? { continuation: true } : {}) });
           },
         }),
     timeoutMs: script.actionTimeout ?? 1_000,
@@ -121,11 +122,13 @@ describe('screen.scrollUntilVisible', () => {
     expect(swipes).toEqual([]);
   });
 
-  it('swipes down slowly at the observation root until the target appears, then stops', async () => {
-    const { screen, swipes } = await scrollScreen({ screens: [[], [], [TARGET]] });
+  it('marks only repeat swipes within the same viewport search', async () => {
+    const { screen, swipes } = await scrollScreen({ screens: [[], [], [TARGET], [feed()]] });
     await screen.scrollUntilVisible(screen.getByText('Accept'));
+    await screen.scrollUntilVisible(screen.getByRole('list'));
     expect(swipes).toEqual([
       { ref: 'root', direction: 'down', momentum: 'slow' },
+      { ref: 'root', direction: 'down', momentum: 'slow', continuation: true },
       { ref: 'root', direction: 'down', momentum: 'slow' },
     ]);
   });

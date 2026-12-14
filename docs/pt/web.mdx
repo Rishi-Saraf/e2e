@@ -127,11 +127,11 @@ Definir `headers` desativa o cache HTTP do navegador e bloqueia service
 workers.
 </Note>
 
-Para autenticação HTTP básica, use `basicAuth`. Essa opção responde a um
-`401` vindo de `app.url` e de qualquer origem em `credentialOrigins` (no
-WebKit, de qualquer origem se uma dessas origens usar uma porta padrão ou um host
-IPv6). Declare a senha em `secrets` e passe `secrets.get(name)` para que o e2e
-mantenha a senha fora dos relatórios, dos logs e da entrada do modelo:
+Para autenticação HTTP básica, defina `app.basicAuth`. Essa chave responde a um
+`401` vindo de `app.url` e de qualquer origem em `credentialOrigins` (no WebKit,
+de qualquer origem se uma dessas origens usar uma porta padrão ou um host IPv6).
+Declare a senha em `secrets` e passe `secrets.get(name)` para que o e2e mantenha
+a senha fora dos relatórios, dos logs e da entrada do modelo:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -141,23 +141,25 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [
     {
-      engine: web({
+      engine: web(),
+      app: {
+        url: 'https://staging.example.com',
         basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
-      }),
-      app: { url: 'https://staging.example.com' },
+      },
     },
   ],
   secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
 } satisfies E2EConfig;
 ```
 
-Senhas em string simples também funcionam, mas apenas as senhas de
-`secrets.get()` são ocultadas.
+Uma senha em string simples também funciona e é ocultada do mesmo jeito. Antes
+do `e2e` 0.27.0 e do `@e2e-dev/web` 0.18.0, `basicAuth` era uma opção de
+`web()`.
 
 ## Viewports
 
 Defina um viewport no alvo para rodar uma suíte nesse tamanho, ou chame
-`browser.setViewport()` durante um teste. O agente redimensiona com sua
+`context.setViewport()` durante um teste. O agente redimensiona com sua
 ferramenta [`resize_viewport`](/reference/agent#action-tools).
 
 ### Um tamanho por alvo
@@ -217,12 +219,12 @@ vivo mostraria uma página de 1280 por 720 em um canto:
 ```
 
 Uma inicialização headed local abre uma janela pequena. Um navegador hospedado
-usa o tamanho de janela que você solicitou ao serviço. `browser.setViewport`
+usa o tamanho de janela que você solicitou ao serviço. `context.setViewport`
 continua funcionando.
 
 ### Redimensionar dentro de um teste
 
-`browser.setViewport` redimensiona a página pelo resto da tentativa, inclusive
+`context.setViewport` redimensiona a página pelo resto da tentativa, inclusive
 depois de `app.restart()` e `app.clearState()`. Use quando um teste verifica um
 layout antes e depois de um redimensionamento:
 
@@ -230,11 +232,11 @@ layout antes e depois de um redimensionamento:
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the menu collapses on a narrow screen', async ({ app, screen, browser }) => {
+test('the menu collapses on a narrow screen', async ({ app, screen, context }) => {
   await app.open('/');
   await expect(screen.getByRole('navigation')).toBeVisible();
 
-  await browser.setViewport({ width: 390, height: 844 });
+  await context.setViewport({ width: 390, height: 844 });
   await expect(screen.getByRole('button', 'Menu')).toBeVisible();
   await expect(screen.getByRole('navigation')).toBeHidden();
 });

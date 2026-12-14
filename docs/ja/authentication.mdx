@@ -276,7 +276,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 
 - `session` を省略すると、新しいコンテキストはサインアウト状態で開始します。
 - レポートにはそのステップと動画が `name` 配下に記録され、テストの終了とともに閉じられます。
-- Web、BiDi、Electron ターゲットで動作します。Electron はセッションを保存しないため、2 つ目のアプリプロセスは空のデータで開始します。デスクトップやモバイルターゲットでは、代わりに[テスト内で 2 つ目のホストを開いてください](/core#open-a-host-inside-a-test)。
+- Web、BiDi、Electron ターゲットで動作します。Electron はセッションを保存しないため、2 つ目のアプリプロセスは空のデータで開始します。デスクトップやモバイルターゲットでは、代わりに[テスト内で 2 つ目のホストを開いてください](/core)。
 
 名前の規則とエラーについては [`context.create`](/reference/context#create) を参照してください。
 

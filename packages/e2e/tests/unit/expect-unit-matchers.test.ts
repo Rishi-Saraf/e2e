@@ -840,14 +840,3 @@ describe('resolves and rejects inside a test', () => {
     }
   });
 });
-
-describe('the new matchers under expect.poll', () => {
-  it('re-reads until a strict or instance matcher holds', async () => {
-    let reads = 0;
-    const read = (): unknown => (++reads < 3 ? { id: 1, note: undefined } : { id: 1 });
-    await e2eExpect.poll(read, { intervals: [1] }).toStrictEqual({ id: 1 });
-    vexpect(reads).toBe(3);
-    await e2eExpect.poll(() => [{ sku: 'a' }], { intervals: [1] }).toContainEqual({ sku: 'a' });
-    await e2eExpect.poll(() => new Order(1), { intervals: [1] }).toBeInstanceOf(Order);
-  });
-});

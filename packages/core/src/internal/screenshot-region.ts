@@ -7,8 +7,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describeValue } from '../config/validate.ts';
 import { ConfigurationError, isE2EError, TestError } from './errors.ts';
-import { clipBox, cropImage, decodePng, encodePng, type ImageBox, type RgbaImage } from './image.ts';
+import { clipBox, cropPng, type ImageBox } from './image.ts';
 import { isPlainObject, rejectUnknownOptions } from './options.ts';
+import { readPngSize } from './png.ts';
 
 const CLIP_KEYS = ['x', 'y', 'width', 'height'] as const;
 
@@ -67,26 +68,25 @@ export function describeClip(clip: ImageBox): string {
  * leaves the file as it was.
  */
 export async function cutScreenshotFile(file: string, viewportWidth: number, box: ImageBox, api: string, signal: AbortSignal): Promise<boolean> {
-  const image = await decodeScreenshot(file, api);
-  // One scale for both axes, from the width, as the engines place their own masks.
-  const scale = image.width / viewportWidth;
-  const kept = clipBox(image, { x: box.x * scale, y: box.y * scale, width: box.width * scale, height: box.height * scale });
-  if (kept === undefined) return false;
-  const png = await encodePng(cropImage(image, kept));
-  signal.throwIfAborted();
-  writeFileSync(file, png);
-  return true;
-}
-
-/** An engine's screenshot as pixels, for `api` to cut. An engine may write another format, which a plain `app.screenshot()` passes on and a cut cannot read. */
-async function decodeScreenshot(file: string, api: string): Promise<RgbaImage> {
   const bytes = readFileSync(file);
+  const size = readPngSize(bytes);
+  if (size === undefined) {
+    throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api} cuts a PNG of the viewport, and this engine's screenshot could not be read as one`);
+  }
+  // One scale for both axes, from the width, as the engines place their own masks.
+  const scale = size.width / viewportWidth;
+  const kept = clipBox(size, { x: box.x * scale, y: box.y * scale, width: box.width * scale, height: box.height * scale });
+  if (kept === undefined) return false;
+  let png: Uint8Array;
   try {
-    return await decodePng(bytes);
+    png = await cropPng(bytes, kept);
   } catch (cause) {
     if (isE2EError(cause)) throw cause;
     throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api} cuts a PNG of the viewport, and this engine's screenshot could not be read as one`, { cause });
   }
+  signal.throwIfAborted();
+  writeFileSync(file, png);
+  return true;
 }
 
 function isFiniteNumber(value: unknown): value is number {

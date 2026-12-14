@@ -1,197 +1,196 @@
 {
   "nodes": [
     {
-      "hittable": false,
-      "label": "e2e Benchmark",
       "index": 0,
+      "type": "Application",
+      "role": "UIApplication",
+      "label": "e2e Benchmark",
       "rect": {
+        "x": 0,
         "y": 0,
         "width": 402,
-        "height": 874,
-        "x": 0
+        "height": 874
       },
-      "depth": 0,
-      "type": "Application",
       "enabled": true,
+      "depth": 0,
+      "pid": 10818,
+      "hittable": false,
       "ref": "e1",
       "kind": "application"
     },
     {
-      "hittable": true,
-      "label": "Benchmark Examples",
       "index": 1,
-      "rect": {
-        "y": 0,
-        "width": 402,
-        "height": 874,
-        "x": 0
-      },
-      "depth": 1,
-      "type": "Other",
       "parentIndex": 0,
-      "enabled": true,
-      "ref": "e2",
-      "kind": "other"
-    },
-    {
+      "type": "NavigationBar",
+      "role": "UINavigationBar",
       "identifier": "Login Form",
-      "label": "Benchmark Examples",
-      "index": 2,
-      "hittable": true,
       "rect": {
+        "x": 0,
         "y": 62,
         "width": 402,
-        "height": 54,
-        "x": 0
+        "height": 54
       },
-      "depth": 2,
-      "type": "NavigationBar",
-      "parentIndex": 1,
       "enabled": true,
-      "ref": "e3",
+      "depth": 1,
+      "pid": 10818,
+      "hittable": true,
+      "ref": "e2",
       "kind": "navigation-bar"
     },
     {
-      "identifier": "BackButton",
+      "index": 2,
+      "parentIndex": 1,
+      "type": "Button",
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "index": 3,
-      "hittable": true,
+      "identifier": "BackButton",
       "rect": {
+        "x": 16.00000000000001,
         "y": 62,
         "width": 219.66666666666666,
-        "height": 44,
-        "x": 16.00000000000001
+        "height": 44
       },
-      "depth": 3,
-      "type": "Button",
-      "parentIndex": 2,
       "enabled": true,
-      "ref": "e4",
+      "depth": 2,
+      "pid": 10818,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
-      "hittable": true,
+      "index": 3,
+      "parentIndex": 1,
+      "type": "StaticText",
+      "role": "UILabel",
       "label": "Login Form",
-      "enabled": true,
-      "index": 4,
       "rect": {
+        "x": 247.66666666666669,
         "y": 73.66666666666666,
         "width": 89,
-        "height": 20.66666666666667,
-        "x": 247.66666666666669
+        "height": 20.66666666666667
       },
-      "depth": 3,
+      "enabled": true,
+      "depth": 2,
+      "pid": 10818,
+      "hittable": true,
+      "ref": "e4",
+      "kind": "text"
+    },
+    {
+      "index": 4,
+      "parentIndex": 0,
       "type": "StaticText",
-      "parentIndex": 2,
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Use tester@tester.army / benchmark123",
+      "rect": {
+        "x": 24,
+        "y": 406,
+        "width": 354,
+        "height": 15.666656494140625
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 10818,
+      "hittable": true,
       "ref": "e5",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "Use tester@tester.army / benchmark123",
-      "enabled": true,
       "index": 5,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Use tester@tester.army / benchmark123",
       "rect": {
-        "y": 0,
-        "width": 402,
-        "height": 874,
-        "x": 0
-      },
-      "depth": 2,
-      "type": "Other",
-      "parentIndex": 1,
-      "ref": "e6",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
-      "enabled": true,
-      "index": 6,
-      "rect": {
-        "y": 116,
-        "width": 402,
-        "height": 758,
-        "x": 0
-      },
-      "depth": 3,
-      "type": "Other",
-      "parentIndex": 5,
-      "ref": "e7",
-      "kind": "other",
-      "inheritsLabel": true
-    },
-    {
-      "hittable": true,
-      "enabled": true,
-      "index": 7,
-      "rect": {
+        "x": 24,
         "y": 406,
         "width": 354,
-        "height": 15.666656494140625,
-        "x": 24
-      },
-      "depth": 4,
-      "type": "StaticText",
-      "parentIndex": 6,
-      "ref": "e8",
-      "kind": "text",
-      "inheritsLabel": true
-    },
-    {
-      "hittable": true,
-      "rect": {
-        "y": 434.6666564941406,
-        "width": 352,
-        "height": 39.333343505859375,
-        "x": 25
+        "height": 15.666656494140625
       },
       "enabled": true,
-      "index": 8,
-      "placeholder": "Email",
-      "depth": 4,
-      "identifier": "email-input",
+      "depth": 2,
+      "pid": 10818,
+      "hittable": true,
+      "ref": "e6",
+      "kind": "text"
+    },
+    {
+      "index": 6,
+      "parentIndex": 0,
       "type": "TextField",
-      "parentIndex": 6,
-      "ref": "e9",
+      "role": "RCTUITextField",
+      "subrole": "UITextField",
+      "value": "Email",
+      "placeholder": "Email",
+      "identifier": "email-input",
+      "rect": {
+        "x": 25,
+        "y": 434.6666564941406,
+        "width": 352,
+        "height": 39.333343505859375
+      },
+      "enabled": true,
+      "depth": 1,
+      "password": false,
+      "editable": true,
+      "pid": 10818,
+      "hittable": true,
+      "ref": "e7",
       "kind": "text-field"
     },
     {
-      "hittable": true,
+      "index": 7,
+      "parentIndex": 0,
+      "type": "SecureTextField",
+      "role": "RCTUITextField",
+      "subrole": "UITextField",
+      "value": "Password",
+      "placeholder": "Password",
+      "identifier": "password-input",
       "rect": {
+        "x": 25,
         "y": 488,
         "width": 352,
-        "height": 39.333343505859375,
-        "x": 25
+        "height": 39.333343505859375
       },
       "enabled": true,
-      "index": 9,
-      "placeholder": "Password",
-      "depth": 4,
-      "identifier": "password-input",
-      "type": "SecureTextField",
-      "parentIndex": 6,
-      "ref": "e10",
+      "depth": 1,
+      "password": true,
+      "editable": true,
+      "pid": 10818,
+      "hittable": true,
+      "ref": "e8",
       "kind": "securetextfield"
     },
     {
-      "hittable": true,
+      "index": 8,
+      "parentIndex": 0,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
       "label": "Log in",
-      "enabled": true,
-      "index": 10,
+      "identifier": "login-button",
       "rect": {
+        "x": 24,
         "y": 540.6666564941406,
         "width": 354,
-        "height": 43.333343505859375,
-        "x": 24
+        "height": 43.333343505859375
       },
-      "depth": 4,
-      "identifier": "login-button",
-      "type": "Other",
-      "parentIndex": 6,
-      "ref": "e11",
+      "enabled": true,
+      "depth": 1,
+      "pid": 10818,
+      "hittable": true,
+      "ref": "e9",
       "kind": "other"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

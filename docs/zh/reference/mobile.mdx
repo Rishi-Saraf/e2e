@@ -942,11 +942,12 @@ await device.keyboard.press('Backspace');
 await device.keyboard.press('Enter');
 ```
 
-`locator.press` 在已列出的字段上接受相同的按键。除选择器 `combobox` 外，对任何 `fill` 可输入的字段，如果该字段尚未获得焦点，它会先点击该字段。它拒绝在非已启用、可编辑的 `textbox`、`searchbox` 或 `combobox` 控件上执行 `Backspace`，因为删除操作会落到当前保持焦点的其他字段中。这包括未分类的 iOS 元素（角色为 `other`，Compose Multiplatform 和 Flutter 字段会读取为此角色），它可能是文本容器而非输入框：对其请改用 `fill` 或 `clear`。
+`locator.press` 在已列出的字段上接受相同的按键。除选择器 `combobox` 外，对任何 `fill` 可输入的字段，如果该字段尚未获得焦点，它会先点击该字段。此类字段被禁用时，点击不会让它获得焦点，因此在未获得焦点的已禁用此类字段上按字符、`Space` 或 `Enter` 会以 `ACTION_FAILED` 失败且不发送任何内容，否则按键会落到当前保持焦点的其他字段中。它拒绝在非已启用、可编辑的 `textbox`、`searchbox` 或 `combobox` 控件上执行 `Backspace`，因为删除操作会落到当前保持焦点的其他字段中。这包括未分类的 iOS 元素（角色为 `other`，Compose Multiplatform 和 Flutter 字段会读取为此角色），它可能是文本容器而非输入框：对其请改用 `fill` 或 `clear`。
 
 | 抛出错误 | 发生条件 |
 | --- | --- |
 | `INVALID_ARGUMENT` | `type` 收到非字符串，或 `press` 收到不符合[按键语法](/reference/engine#keys)的字符串。 |
+| `ACTION_FAILED` | `locator.press` 以字符、`Space` 或 `Enter` 作用于一个会先点击的字段（除选择器 `combobox` 外任何 `fill` 可输入的字段），而该字段已禁用且未获得焦点。不会点击或发送任何内容。在该字段上按 `Backspace` 仍为 `UNSUPPORTED_CAPABILITY`。 |
 | `UNSUPPORTED_CAPABILITY` | `press` 收到修饰键或 `Enter`、`Space`、`Backspace` 以外的具名按键，例如 `Tab`、`Escape` 或方向键。或者在云提供方通过 agent-device 租用的 Android 设备（BrowserStack、TestMu AI、Revyl）上向 `press` 传入 `Backspace`，此时 agent-device 不会发送删除键。不会发送任何输入。在 Revyl iOS 设备上，`type` 以及传入字符、`Space` 或 `Backspace` 的 `press` 也会失败，因为 Revyl 只能在坐标点输入文本；此时 `locator.press` 已先点击该字段使其获得焦点。 |
 
 #### `clipboard`

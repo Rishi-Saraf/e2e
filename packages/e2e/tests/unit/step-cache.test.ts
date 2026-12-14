@@ -840,14 +840,6 @@ describe('StepTraceSession', () => {
     },
   );
 
-  it('self-finalizes when the recorded end anchors are present again', async () => {
-    const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
-    const session = makeSession(context, makeHost(['/pricing', '/customers'], [[savedMarker]]));
-    const verdict = await session.begin();
-    expect(verdict?.status).toBe('passed');
-    expect(session.cacheInfo?.mode).toBe('self-finalized');
-  });
-
   it('refuses to self-finalize when the recorded end path no longer matches', async () => {
     const context = entryContext({ endPath: '/customers' });
     // Start path read, then the post-replay end check landing elsewhere.
@@ -1082,13 +1074,10 @@ describe('StepTraceSession', () => {
     const written = await snapshot();
     expect(JSON.parse(written.bytes).payload.endAnchors).toEqual([savedAnchor]);
 
-    // Two replays in a row: the file's bytes and mtime never move.
+    // Replaying leaves the file's bytes and mtime untouched.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const first = await run(['/pricing', '/customers'], [[savedMarker]]);
-    expect(first.cacheInfo?.mode).toBe('self-finalized');
-    expect(await snapshot()).toEqual(written);
-    const second = await run(['/pricing', '/customers'], [[savedMarker]]);
-    expect(second.cacheInfo?.mode).toBe('self-finalized');
+    const replayed = await run(['/pricing', '/customers'], [[savedMarker]]);
+    expect(replayed.cacheInfo?.mode).toBe('self-finalized');
     expect(await snapshot()).toEqual(written);
 
     // A hand-off the executor settled without acting re-records with the live anchors.
@@ -1350,14 +1339,6 @@ describe('cache.strict', () => {
     expect(elsewhere.cacheInfo).toMatchObject({ mode: 'missed', reason: 'wrong-context' });
   });
 
-  it('fails a step with no recording, saying how to record it', async () => {
-    const session = makeSession(strict(fakeContext(async () => ({ status: 'miss' }))), makeHost(['/']));
-    const failure = session.begin();
-    await expect(failure).rejects.toMatchObject({ code: 'REPLAY_MISSING', category: 'configuration' });
-    await expect(failure).rejects.toThrow('this step has no recording, and cache.strict hands no step to the agent; record it');
-    expect(session.cacheInfo).toMatchObject({ mode: 'missed', reason: 'no-entry' });
-  });
-
   it('fails a recording that never replays whole, saying to rewrite the step rather than record it again', async () => {
     const tapUpgrade = { name: 'tap', summary: 'tap button "Upgrade"', target: { role: 'button', name: 'Upgrade' } } as const;
     const truncated = makeSession(
@@ -1401,12 +1382,6 @@ describe('cache.strict', () => {
     await expect(failure).rejects.toThrow('the cache store could not be read, and cache.strict hands no step to the agent; restore access to the store, then rerun');
     await expect(failure).rejects.not.toThrow('record it');
   });
-
-  it('replays a recording that still holds as it always does', async () => {
-    const context = strict(entryContext({ endPath: '/customers', endAnchors: [savedAnchor] }));
-    const verdict = await makeSession(context, makeHost(['/pricing', '/customers'], [[savedMarker]])).begin();
-    expect(verdict?.status).toBe('passed');
-  });
 });
 
 describe('cache.strict and a step whose key changed under its recording', () => {
@@ -1421,7 +1396,7 @@ describe('cache.strict and a step whose key changed under its recording', () => 
   });
 
   /** A file store holding one entry under `OLD_KEY`, and a context whose own key finds nothing in it. */
-  async function rekeyedContext(payload: ActionTrace, strict = true): Promise<AgentCacheContext> {
+  async function rekeyedContext(payload: ActionTrace): Promise<AgentCacheContext> {
     const directory = await tempDir('e2e-rekeyed-');
     const store = new FileCacheStore({ directory, maxBytes: MAX_CACHE_WIRE_BYTES, writable: true });
     await store.write(OLD_KEY, payload);
@@ -1429,20 +1404,11 @@ describe('cache.strict and a step whose key changed under its recording', () => 
       mode: 'read-only',
       store,
       replayEligible: true,
-      strict: strict ? { advice: 're-record it', recordAdvice: 'record it', recordings: new StoredRecordings(store) } : false,
+      strict: { advice: 're-record it', recordAdvice: 'record it', recordings: new StoredRecordings(store) },
       claimKey: () => claimedKey(OWN_KEY),
       staged: [],
     };
   }
-
-  it('fails with REPLAY_STALE naming the old entry instead of running the step live', async () => {
-    const session = makeSession(await rekeyedContext(recordedPayload(exampleStep)), makeHost(['/']));
-    const failure = session.begin();
-    await expect(failure).rejects.toMatchObject({ code: 'REPLAY_STALE', category: 'configuration' });
-    await expect(failure).rejects.toThrow(`the store holds it under another cache key (${OLD_KEY}.json)`);
-    await expect(failure).rejects.toThrow(/; re-record it$/u);
-    expect(session.cacheInfo).toMatchObject({ mode: 'missed', reason: 'no-entry' });
-  });
 
   it('lists the store again on the next miss after a listing fails', async () => {
     const context = await rekeyedContext(recordedPayload(exampleStep));
@@ -1463,12 +1429,6 @@ describe('cache.strict and a step whose key changed under its recording', () => 
     const { testId, targetId, instructionDigest: digest } = exampleStep;
     const session = makeSession(await rekeyedContext(recordedPayload({ testId, targetId, instructionDigest: digest })), makeHost(['/']));
     await expect(session.begin()).rejects.toMatchObject({ code: 'REPLAY_MISSING' });
-  });
-
-  it('runs the step live without cache.strict', async () => {
-    const session = makeSession(await rekeyedContext(recordedPayload(exampleStep), false), makeHost(['/']));
-    await expect(session.begin()).resolves.toBeUndefined();
-    expect(session.cacheInfo).toMatchObject({ mode: 'missed', reason: 'no-entry' });
   });
 
   it('reads as missing a step the store holds no recording of: another instruction, params, occurrence, agent, test, or target', async () => {

@@ -51,7 +51,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import nodeModule, { type LoadHookSync, type ResolveHookContext, type ResolveHookSync } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -117,6 +117,28 @@ const freshness = freshnessSlot.get(globalThis) ?? {
 };
 freshnessSlot.set(globalThis, freshness);
 const { atWork, keys, graphs } = freshness;
+
+/** Active `loadConfigModule` scope: captures the canonical resolved entry URL. */
+interface LoadingConfigScope {
+  readonly key: string;
+  resolvedUrl: string | undefined;
+}
+
+/** Loaded config URLs shared across copies of `e2e` in one process, so test files importing the active config receive the same instance. */
+interface LoadedConfigState {
+  readonly loading: AsyncLocalStorage<LoadingConfigScope>;
+  readonly byFile: Map<string, string>;
+  readonly basenames: Set<string>;
+}
+
+const MAX_LOADED_CONFIGS = 64;
+const loadedConfigsSlot = realmSlot<LoadedConfigState>('e2e.typescript-loader-configs.v1');
+const loadedConfigs = loadedConfigsSlot.get(globalThis) ?? {
+  loading: new AsyncLocalStorage<LoadingConfigScope>(),
+  byFile: new Map<string, string>(),
+  basenames: new Set<string>(),
+};
+loadedConfigsSlot.set(globalThis, loadedConfigs);
 
 /** A sequence shared by every copy using the process loader. */
 export function nextFreshLoadSequence(): number {
@@ -196,6 +218,70 @@ export function importFreshModule(absolutePath: string, key: string, graph: stri
     graphs.add(graph);
   }
   return atWork.run(key, () => import(url.href));
+}
+
+/** Resolves symlinks for a config's cache key, keeping the absolute path if the file is gone. */
+function realFileOrSame(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
+/**
+ * Evaluates a config module afresh and returns a `commit` callback that
+ * records its resolved URL once default-export validation succeeds, so project
+ * files (such as `tests/e2e-fixtures.ts`) importing that exact config file receive
+ * the same module instance instead of evaluating it a second time.
+ */
+export function importFreshConfigModule(
+  absolutePath: string,
+  key: string,
+  graph: string | undefined,
+): { readonly module: Promise<unknown>; readonly commit: () => void } {
+  const fallbackUrl = pathToFileURL(absolutePath);
+  fallbackUrl.searchParams.set(FRESH_PARAM, key);
+  if (graph !== undefined) fallbackUrl.searchParams.set(GRAPH_PARAM, graph);
+  const scope: LoadingConfigScope = { key, resolvedUrl: undefined };
+  const module = loadedConfigs.loading.run(scope, () => importFreshModule(absolutePath, key, graph));
+  const commit = (): void => {
+    const resolvedUrl = scope.resolvedUrl ?? fallbackUrl.href;
+    const realFile = realFileOrSame(absolutePath);
+    const cacheKey = `${realFile}\0${graph ?? ''}`;
+    loadedConfigs.byFile.delete(cacheKey);
+    loadedConfigs.byFile.set(cacheKey, resolvedUrl);
+    loadedConfigs.basenames.add(path.basename(absolutePath));
+    loadedConfigs.basenames.add(path.basename(realFile));
+    while (loadedConfigs.byFile.size > MAX_LOADED_CONFIGS) {
+      const oldest = loadedConfigs.byFile.keys().next().value;
+      if (oldest === undefined) break;
+      loadedConfigs.byFile.delete(oldest);
+    }
+  };
+  return { module, commit };
+}
+
+/** Reuses the active loaded config URL when a project file imports that exact config file with a plain specifier (no written query or hash). */
+function reuseLoadedConfig(specifier: string, parentURL: string | undefined, graph: string | null, resolution: Resolution): Resolution {
+  const scope = loadedConfigs.loading.getStore();
+  if (scope !== undefined) {
+    if (resolution.url.startsWith('file:') && writtenIn(resolution.url)?.key === scope.key) {
+      scope.resolvedUrl = resolution.url;
+    }
+    return resolution;
+  }
+  // The hooks stay installed after list() or run() returns. Leave the host's own imports alone.
+  if (atWork.getStore() === undefined || loadedConfigs.byFile.size === 0 || parentURL?.startsWith('file:') !== true || !resolution.url.startsWith('file:')) return resolution;
+  // A leading `#` is a package subpath import (`#e2e-config`), not a URL fragment.
+  if (specifier.includes('?') || specifier.indexOf('#', 1) !== -1) return resolution;
+  const child = new URL(resolution.url);
+  const childFile = fileURLToPath(child);
+  if (!loadedConfigs.basenames.has(path.basename(childFile))) return resolution;
+  const parent = new URL(parentURL);
+  if (!isProjectFile(parent) || !isProjectFile(child)) return resolution;
+  const cachedUrl = loadedConfigs.byFile.get(`${realFileOrSame(childFile)}\0${graph ?? ''}`);
+  return cachedUrl === undefined ? resolution : { ...resolution, url: cachedUrl };
 }
 
 /** The first of `candidates` that is a file. */
@@ -418,6 +504,8 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   );
   // CommonJS caches modules by file, with no query to make one fresh.
   if (requires(context)) return resolution;
+  const reused = reuseLoadedConfig(specifier, context.parentURL, graph, resolution);
+  if (reused !== resolution) return reused;
   return inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore());
 };
 

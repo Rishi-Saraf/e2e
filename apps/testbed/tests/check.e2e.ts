@@ -114,4 +114,16 @@ test.describe('page check', { platforms: ['web'], tags: ['playwright'] }, () => 
     const error = await screen.locator('#radio').uncheck().catch((caught: Error) => caught);
     expect((error as Error).message).toContain('uncheck cannot clear a radio button');
   });
+
+  test('check reaches a visually hidden checkbox whose label is far below the fold', async ({ screen, context }) => {
+    await context.goto(content(`
+      <style>input { position: absolute; top: 0; left: 0; width: 0; height: 0; margin: 0; opacity: 0; }</style>
+      <input id=box type=checkbox>
+      <div style="height: 6000px"></div>
+      <label for=box>Agree</label>
+      <div style="height: 1000px"></div>
+    `));
+    await screen.locator('#box').check();
+    expect(await context.evaluate('document.querySelector("#box").checked')).toBe(true);
+  });
 });

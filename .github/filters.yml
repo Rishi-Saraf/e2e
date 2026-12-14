@@ -22,16 +22,28 @@ runner: &runner
   - 'pnpm-workspace.yaml'
   - 'tsconfig.base.json'
   - 'turbo.json'
-  - 'scripts/**'
+  # Every package build stamps its dist; the other scripts build nothing the
+  # suites run.
+  - 'scripts/stamp-dist.ts'
   - '.github/filters.yml'
 
 web:
   - *runner
   - 'packages/web/**'
+  - 'packages/dom/**'
   - 'packages/github/**'
   - 'apps/web-benchmark/**'
   - '.github/workflows/benchmark.yml'
   - '.github/actions/chromium/**'
+
+# The web benchmark's cross-check step runs the web engine's crosscheck test
+# against its committed disagreements. A filter of its own, since `web`
+# excludes every package's tests; benchmark.yml reads it beside `web`, which
+# names this file and the workflow.
+web-crosscheck:
+  - 'packages/web/tests/crosscheck/**'
+  - 'packages/web/tests/helpers/published.ts'
+  - 'packages/web/tests/integration/crosscheck.test.ts'
 
 mobile:
   - *runner

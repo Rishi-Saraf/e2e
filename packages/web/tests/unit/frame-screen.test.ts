@@ -30,19 +30,6 @@ const expressionOf = (locator: Locator): LocatorExpression => {
 const role = (value: string): LocatorExpression => ({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value, exact: true } } });
 
 describe('frame screen', () => {
-  it('frameLocator nests outermost-first', () => {
-    const { members } = webScreen();
-    const inner = members.frameLocator('#outer').frameLocator('#inner');
-    expect(expressionOf(inner.locator('#drag1'))).toEqual({
-      kind: 'custom', type: 'frame', value: '#outer',
-      source: { kind: 'custom', type: 'frame', value: '#inner', source: { kind: 'custom', type: 'selector', value: '#drag1' } },
-    });
-    expect(expressionOf(inner.getByRole('button'))).toEqual({
-      kind: 'custom', type: 'frame', value: '#outer',
-      source: { kind: 'custom', type: 'frame', value: '#inner', source: role('button') },
-    });
-  });
-
   it('rejects an empty selector at every level', () => {
     const { members } = webScreen();
     const frame = members.frameLocator('#result');

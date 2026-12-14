@@ -261,6 +261,38 @@ describe('deterministic actions', () => {
 
   beforeEach(autoAdvanceTimers);
 
+  it('reports mobile debug phases without device arguments, counting only actual waits and dispatches', async () => {
+    const h = harness({ transition: 120 });
+    const timings: [string, number][] = [];
+    await h.start();
+    await h.open({ onTiming: (phase, ms) => timings.push([phase, ms]) });
+    await h.handle.restart!(operation());
+    const root = await screenRootOf(h);
+    await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
+    await sleep(2_000);
+    const field = await observed(h, 'Search');
+    await h.handle.perform!(field.ref, { kind: 'fill', value: 'private-value', sensitive: true }, test());
+
+    expect(timings.filter(([phase]) => phase === 'mobile.wait.transition')).toEqual([['mobile.wait.transition', 120]]);
+    expect(timings.filter(([phase]) => phase === 'mobile.snapshot')).toHaveLength(
+      h.fake.methods().filter((method) => method === 'capture.snapshot').length,
+    );
+    expect(timings.filter(([phase]) => phase !== 'mobile.snapshot').map(([phase]) => phase))
+      .toEqual(['mobile.launch', 'mobile.wait.transition', 'mobile.swipe', 'mobile.relocate', 'mobile.input']);
+  });
+
+  it('keeps device errors intact when the timing listener throws', async () => {
+    const h = harness();
+    await h.start();
+    const listener = vi.fn(() => { throw new Error('diagnostic failure'); });
+    await h.open({ onTiming: listener });
+    await h.handle.restart!(operation());
+    const root = await screenRootOf(h);
+    h.fake.respond('interactions.scroll', () => { throw new Error('scroll failed'); });
+    await expect(h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, operation())).rejects.toThrow('scroll failed');
+    expect(listener).toHaveBeenCalledWith('mobile.swipe', expect.any(Number));
+  });
+
   it('keeps agent-origin screen swipes immediate with driver settling', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
@@ -287,6 +319,43 @@ describe('deterministic actions', () => {
 
     expect(Date.now() - firstSwipeAt).toBe(120);
     expect(h.fake.calls.filter((call) => call.method === 'interactions.scroll')).toHaveLength(2);
+  });
+
+  it('shortens only repeat swipes, counting the read and preserving the next transition', async () => {
+    const h = harness({ transition: 1_500 });
+    await openHandle(h);
+    const screen = await screenRootOf(h);
+    const swipe = { kind: 'swipe', direction: 'down' } as const;
+    const start = Date.now();
+    await h.handle.perform!(screen.ref, swipe, test());
+    expect(Date.now() - start).toBe(1_500);
+    await sleep(200);
+    await h.handle.perform!(screen.ref, { ...swipe, continuation: true }, test());
+    expect(Date.now() - start).toBe(2_000);
+    await h.handle.perform!(screen.ref, swipe, test());
+    expect(Date.now() - start).toBe(3_500);
+  });
+
+  it.each([0, 120, 500])('never extends a %i ms transition for a repeat swipe', async (transition) => {
+    const h = harness({ transition });
+    await openHandle(h);
+    const screen = await screenRootOf(h);
+    const swipe = { kind: 'swipe', direction: 'down' } as const;
+    await h.handle.perform!(screen.ref, swipe, test());
+    const start = Date.now();
+    await h.handle.perform!(screen.ref, { ...swipe, continuation: true }, test());
+    expect(Date.now() - start).toBe(transition);
+  });
+
+  it('does not dispatch a repeat swipe when the remaining deadline cannot fit the interval', async () => {
+    const h = harness({ transition: 1_500 });
+    await openHandle(h);
+    const screen = await screenRootOf(h);
+    const swipe = { kind: 'swipe', direction: 'down' } as const;
+    await h.handle.perform!(screen.ref, swipe, test());
+    await expect(h.handle.perform!(screen.ref, { ...swipe, continuation: true }, { ...test(), timeoutMs: 200 }))
+      .rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(h.fake.methods().filter((method) => method === 'interactions.scroll')).toHaveLength(1);
   });
 
   it('does not dispatch a screen swipe whose transition wait was cancelled', async () => {
@@ -724,8 +793,9 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
     await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test());
-    // The control moved from y 320 to 350 after the gesture, then rested.
-    expect(reads).toBe(2);
+    // The control moved from y 320 to 350 after the gesture, then rested; the
+    // third read is the swipe's own read of the keyboard-aware region.
+    expect(reads).toBe(3);
     expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { y: expect.any(Number) } });
   });
 
@@ -833,6 +903,44 @@ describe('deterministic actions', () => {
     const placed = await observed(h, 'Scroller');
     await h.handle.perform!(placed.ref, { kind: 'swipe', direction: 'down' }, test());
     expect(h.fake.lastArgs('interactions.swipe')).toMatchObject(swipeWithin(placed.rect!, 'down', undefined));
+  });
+
+  it('swipes a node inside the part of its box above the soft keyboard', async () => {
+    const h = harness({ settle: false, transition: 0 });
+    await openHandle(h);
+    // The keyboard covers the screen from y 583, while the Scroller runs y 320..720.
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      viewport: { width: 390, height: 844 },
+      keyboard: { kind: 'visible', frame: { x: 0, y: 583, width: 390, height: 261 } },
+    }));
+    const scroller = await observed(h, 'Scroller');
+
+    await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test());
+
+    // The swipe runs in the box cut off at the keyboard, y 320..583: both
+    // ends of the gesture stay above it.
+    expect(h.fake.lastArgs('interactions.swipe')).toEqual({
+      from: { x: 195, y: 517.25 },
+      to: { x: 195, y: 385.75 },
+      postGestureStabilization: false,
+    });
+  });
+
+  it.each([
+    ['a keyboard that covers the whole node', { kind: 'visible', frame: { x: 0, y: 300, width: 390, height: 544 } }, /the soft keyboard covers node/],
+    ['a keyboard that is up with no bounds', { kind: 'visibility-only', visible: true }, /keyboard is up and its bounds are unknown/],
+  ])('refuses a node swipe with %s, and sends nothing', async (_name, keyboard, message) => {
+    const h = harness({ settle: false, transition: 0 });
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, viewport: { width: 390, height: 844 }, keyboard }));
+    const scroller = await observed(h, 'Scroller');
+
+    await expect(h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: expect.stringMatching(message),
+    });
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
   });
 
   it('leaves a screen swipe and a ref tap on a capture without the window origin to agent-device', async () => {

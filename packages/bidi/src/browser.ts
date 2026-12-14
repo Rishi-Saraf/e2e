@@ -12,17 +12,20 @@ import {
   isSecret,
   matchesText,
   pollCondition,
+  raceAbort,
   rejectUnknownOptions,
   TestError,
   toTextPattern,
   urlMatches,
+  waitDeadline,
   withTimeout,
   type EngineCall,
   type EngineStepFactory,
   type Expectable,
   type Locator,
+  type ViewportSize,
 } from '@e2e-dev/core/engine';
-import { waitDeadline, type Budget } from './budget.ts';
+import type { Budget } from './budget.ts';
 import { cookieMatchesUrl, cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
 import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
@@ -93,8 +96,6 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
       signal: call.signal,
       negated: what.negated,
       evaluate: async () => {
-        // A dialog nothing answered fails this step, as it fails any other: one that opens under the wait, too.
-        surface.failOnDialog();
         try {
           last = await read(deadline.remaining());
         } catch (cause) {
@@ -102,8 +103,6 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
           if (!(cause instanceof EngineError && cause.retryable)) throw cause;
           last = { matches: undefined, observed: last?.observed ?? 'nothing: the page was loading' };
         }
-        // One that opened while the read ran is this step's too. Outside the catch: it is no read to wait through.
-        surface.failOnDialog();
         return last.matches;
       },
       onTimeout: (cause) =>
@@ -120,7 +119,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
         return expectation(!negated);
       },
       toHaveURL: step<[expected: string | RegExp, options?: { ignoreCase?: boolean; timeout?: number }], void>(
-        { name: 'expect.toHaveURL', kind: 'assertion', label: (expected) => String(expected), timeout: (_expected, options) => timeoutOption(options) ?? 'assertion' },
+        { name: `${prefix}toHaveURL`, kind: 'assertion', label: (expected) => String(expected), timeout: (_expected, options) => timeoutOption(options) ?? 'assertion' },
         async (call, expected, options) => {
           validate('toHaveURL', options, ['ignoreCase', 'timeout']);
           const ignoreCase = options?.ignoreCase;
@@ -133,7 +132,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
         },
       ),
       toHaveTitle: step<[expected: string | RegExp, options?: Options], void>(
-        { name: 'expect.toHaveTitle', kind: 'assertion', label: (expected) => String(expected), timeout: (_expected, options) => timeoutOption(options) ?? 'assertion' },
+        { name: `${prefix}toHaveTitle`, kind: 'assertion', label: (expected) => String(expected), timeout: (_expected, options) => timeoutOption(options) ?? 'assertion' },
         async (call, expected, options) => {
           validate('toHaveTitle', options);
           const pattern = toTextPattern(expected, { exact: true });
@@ -144,15 +143,15 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
         },
       ),
       toHaveClass: step<[target: Locator, expected: string | RegExp, options?: Options], void>(
-        { name: 'expect.toHaveClass', kind: 'assertion', label: (_target, expected) => String(expected), timeout: (_target, _expected, options) => timeoutOption(options) ?? 'assertion' },
+        { name: `${prefix}toHaveClass`, kind: 'assertion', label: (_target, expected) => String(expected), timeout: (_target, _expected, options) => timeoutOption(options) ?? 'assertion' },
         async (call, target, expected, options) => {
           validate('toHaveClass', options);
           const pattern = toTextPattern(expected, { exact: true });
           await poll(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (remaining) => {
             let value: string | null | undefined;
             try {
-              // A locator read takes the action timeout; the poll's deadline is the tighter bound.
-              value = await withTimeout(readClass(target), remaining, () => new EngineError('OPERATION_TIMEOUT', 'class read timed out', { retryable: false }));
+              // A locator read takes the action timeout; the poll's deadline and verifier abort signal are the tighter bounds.
+              value = await withTimeout(raceAbort(() => readClass(target), call.signal, 'class read'), remaining, () => new EngineError('OPERATION_TIMEOUT', 'class read timed out', { retryable: false }));
             } catch (cause) {
               if ((cause as { readonly code?: unknown }).code === 'LOCATOR_NOT_FOUND') return { matches: undefined, observed: 'no node' };
               throw cause;
@@ -189,6 +188,14 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
       rejectUnknownOptions(`context.${name}`, options, ['timeout']);
       await run(shown(call), call);
     });
+
+  const resize = step<[size: ViewportSize], void>(
+    { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: 1 }) },
+    async (call, size) => {
+      if (!isSize(size)) throw new TestError('INVALID_ARGUMENT', 'context.setViewport takes { width, height }, whole CSS pixels above 0');
+      await surface.resize(size, call);
+    },
+  );
 
   const members: Omit<BidiBrowser, 'name' | 'version' | keyof Expectable<BidiBrowserExpectation>> = {
     ...pageMembers(surface, step, resolveUrl, 'context'),
@@ -256,11 +263,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
       const all = await surface.cookies(call);
       await surface.clearCookies(all.filter((cookie) => cookieFilterMatches(options, cookie)), call);
     }),
-    setViewport: step({ name: 'context.setViewport' }, async (call, size: { width: number; height: number }) => {
-      if (!isSize(size)) throw new TestError('INVALID_ARGUMENT', 'context.setViewport takes { width, height }, whole CSS pixels above 0');
-      surface.failOnDialog();
-      await surface.resize({ width: size.width, height: size.height }, call);
-    }),
+    setViewport: (size) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
     // A step, so the registration is recorded as `context.onDialog`.
     onDialog: step({ name: 'context.onDialog' }, async (_call, handler: DialogHandler) => {
       if (handler !== 'accept' && handler !== 'dismiss' && typeof handler !== 'function') {

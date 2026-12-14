@@ -16,26 +16,48 @@ import type { Frame, JSHandle, Page } from 'playwright-core';
 const FRAME_BUDGET_MS = 1_000;
 
 /**
- * Runs in the page. Adopts the caret stylesheet into the frame's document and
- * every shadow root below it, open or closed, and returns the function that
- * takes it back. Closed roots are reached through the record the init script
- * keeps, since nothing else can name them.
+ * Runs in the page. A caret shows only in the focused editable, so the sheet
+ * goes to the one root holding it, found by following `activeElement` through
+ * shadow hosts; closed roots come from the record the init script keeps. A
+ * sheet restyles its whole root, milliseconds each way on a large document, so
+ * an unfocused page gets none and the rule matches only the focused element
+ * and the `[contenteditable]` elements inside it, which may set their own
+ * caret color. Focus that moves
+ * during the capture takes the sheet along; `focusin` between two elements of
+ * one shadow tree stops at that tree, so every root on the focus chain is
+ * watched too. Returns the function that takes it back.
  */
 function hideCaret(): () => void {
   const closed: WeakMap<Element, ShadowRoot> | undefined = Reflect.get(globalThis, Symbol.for('e2e.closedShadowRoots'));
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync('input, textarea, [contenteditable] { caret-color: transparent !important; }');
-  const roots: (Document | ShadowRoot)[] = [];
-  const visit = (root: Document | ShadowRoot): void => {
-    roots.push(root);
-    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
-    for (const element of root.querySelectorAll('*')) {
-      const shadow = element.shadowRoot ?? closed?.get(element);
-      if (shadow !== null && shadow !== undefined) visit(shadow);
-    }
+  sheet.replaceSync(':focus, :focus [contenteditable] { caret-color: transparent !important; }');
+  const roots = new Set<Document | ShadowRoot>();
+  const watched = new Set<EventTarget>();
+  const watch = (target: EventTarget): void => {
+    if (watched.has(target)) return;
+    watched.add(target);
+    target.addEventListener('focusin', follow, true);
   };
-  visit(document);
+  const follow = (): void => {
+    let root: Document | ShadowRoot = document;
+    let active = root.activeElement;
+    while (active !== null) {
+      const shadow = active.shadowRoot ?? closed?.get(active);
+      if (shadow) watch(shadow);
+      if (!shadow?.activeElement) break;
+      root = shadow;
+      active = shadow.activeElement;
+    }
+    const editable = active !== null
+      && (active.localName === 'input' || active.localName === 'textarea' || (active as Partial<HTMLElement>).isContentEditable === true);
+    if (!editable || roots.has(root)) return;
+    roots.add(root);
+    root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+  };
+  watch(globalThis);
+  follow();
   return () => {
+    for (const target of watched) target.removeEventListener('focusin', follow, true);
     for (const root of roots) root.adoptedStyleSheets = root.adoptedStyleSheets.filter((other) => other !== sheet);
   };
 }

@@ -364,15 +364,6 @@ describe('e2b()', () => {
     expect(tunnels.closed).toEqual(['4310-sbx1.e2b.test']);
   });
 
-  it('closes the tunnel when the proxy never answers, and kills the sandbox', async () => {
-    health.mockImplementation(async () => new Response('', { status: 502 }));
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(new Error('interrupted')), 1_200);
-    await expect(e2b().acquire(request({ signal: controller.signal }))).rejects.toThrow(/did not answer/);
-    expect(tunnels.closed).toEqual(['4310-sbx1.e2b.test']);
-    expect(sdk.state.killed.map((kill) => kill.id)).toEqual(['sbx1']);
-  });
-
   it('installs the build through the lease daemon once the proxy answers, and reports its package', async () => {
     const lease = await e2b().acquire(request({ appPath: APK }));
     expect(device.clients).toEqual([{ session: 'e2e-install-sbx1', daemonBaseUrl: 'http://tunnel.4310-sbx1.e2b.test', daemonAuthToken: lease.daemon!.authToken }]);

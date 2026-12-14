@@ -195,8 +195,9 @@ fn keeper() -> MutexGuard<'static, Keeper> {
 /// Runs `press` for a Copy or Cut from `holder`, after any other in the process ends. `press` calls `before_send` after its
 /// menu scan, which saves the pasteboard, and again just before the key, which refuses the key when the pasteboard changed
 /// in between: a copy the user made during the press's last checks would be taken for the app's. Once a key that may
-/// have landed went out, the app's write is watched; a key refused after the save takes back the hold it added.
-pub fn around_press(holder: u32, deadline: Instant, press: impl FnOnce(&mut dyn FnMut() -> Outcome<()>) -> Outcome<()>) -> Outcome<()> {
+/// have landed went out, the app's write is watched; a key refused after the save takes back the hold it added. A press
+/// that never calls `before_send`, as a background edit done through accessibility, saves and watches nothing.
+pub fn around_press<T>(holder: u32, deadline: Instant, press: impl FnOnce(&mut dyn FnMut() -> Outcome<()>) -> Outcome<T>) -> Outcome<T> {
     let _turn = turn(deadline)?;
     let mut hold: Option<Hold> = None;
     let pressed = press(&mut || {

@@ -39,9 +39,9 @@
     "@e2e-dev/mobile": "workspace:*",
     "@expo/fingerprint": "0.20.17",
     "@expo/repack-app": "0.10.4",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
-    "ai": "7.1.1",
+    "ai": "7.1.4",
     "e2e": "workspace:*",
     "typescript": "7.0.2"
   }

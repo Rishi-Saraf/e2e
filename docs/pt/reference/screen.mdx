@@ -768,9 +768,8 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
 - O tempo em pausa não conta para nenhum tempo limite.
 - Um teste não é pausado em uma sessão aberta por um `open_session {test}` do
   [MCP](/coding-agents#let-the-agent-use-the-app), em um programa sobre
-  `@e2e-dev/core` ou `openHost`, nem em `run()` de `e2e/runner`. Com `CI`
-  definida, o teste falha mesmo assim com `PAUSE_UNAVAILABLE` em `run()`, como
-  em `e2e run`.
+  `@e2e-dev/core`, nem em `run()` de `e2e/runner`. Com `CI` definida, o teste
+  falha mesmo assim com `PAUSE_UNAVAILABLE` em `run()`, como em `e2e run`.
 - Em `e2e run --watch`, só a execução atual é cancelada quando `q` é
   pressionado em uma pausa ou quando `e2e run --step stop` roda.
 - Um localizador não tem esse método.

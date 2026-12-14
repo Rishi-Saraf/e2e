@@ -1,5 +1,5 @@
-import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
 test('the agent opens General', async ({ agent, app, context }) => {
   await app.open();

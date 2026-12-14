@@ -10,22 +10,13 @@
  * a machine down the hall are each one small provider in user code.
  */
 
-import path from 'node:path';
-import {
-  ConfigurationError,
-  EngineError,
-  isE2EError,
-  isProviderRecording,
-  obj,
-  type ProviderRecordContext,
-  type ProviderRecording,
-} from '@e2e-dev/core/engine';
-import { isSlotBinding, type DeviceClientConfig, type DeviceDaemon, type DeviceSource, type PoolFinishInfo, type PoolPrepareInfo, type PreparedRunLedger, type SlotBinding } from './bindings.ts';
+import { ConfigurationError, EngineError } from '@e2e-dev/core/engine';
+import type { DeviceClientConfig, DeviceDaemon, SlotBinding } from './bindings.ts';
 import { message } from './errors.ts';
-import { installedPackage } from './lease/package.ts';
-import { isLink } from './links.ts';
+import { obj } from './objects.ts';
+import { isProviderRecording, type ProviderRecordContext, type ProviderRecording } from './provider-recording.ts';
 import { cancelled } from './support.ts';
-import type { MobileOptions, MobilePlatform } from './options.ts';
+import type { MobilePlatform } from './options.ts';
 
 /** What the engine asks a provider for: one device for one worker slot of a run. */
 export interface DeviceRequest {
@@ -138,7 +129,7 @@ export interface DeviceProvider {
    * records with agent-device. `lease` is the lease as it traveled to the
    * worker: its `id` and the other fields declared on `DeviceLease`, never
    * what else the provider kept on the object `acquire` returned.
-   * `ProviderRecording` comes from `@e2e-dev/core/engine`: its `stop` writes a file
+   * `ProviderRecording` comes from `@e2e-dev/mobile`: its `stop` writes a file
    * into the directory it is given, or names a recording the service keeps
    * by URL.
    */
@@ -196,126 +187,4 @@ export async function recordLease(provider: RecordingDeviceProvider, lease: Devi
   }
   if (!isProviderRecording(recording)) throw failure('returned a recording without a start time and a stop()');
   return recording;
-}
-
-let resolvedAgentDeviceVersion: string | undefined;
-
-/** The installed agent-device version, resolved when a provider first needs it. */
-function agentDeviceVersion(): string {
-  return resolvedAgentDeviceVersion ??= installedPackage(import.meta.resolve('agent-device')).version;
-}
-
-/** An object with a lease id: something the provider granted and `release` is owed, whatever the field check makes of it. */
-function isGrantedLease(value: unknown): value is Pick<DeviceLease, 'id'> {
-  return typeof value === 'object' && value !== null && typeof (value as { id?: unknown }).id === 'string';
-}
-
-/** A granted lease checked field by field: the engine trusts nothing it did not write. */
-function isDeviceLease(lease: Pick<DeviceLease, 'id'>): lease is DeviceLease {
-  // `leaseId` and `session` are the engine's own fields on a binding; a provider may keep fields of those names on its
-  // lease, and the binding built from it never copies them.
-  const declared: unknown = { ...lease, leaseId: undefined, session: undefined };
-  return isSlotBinding(declared) && (declared.daemon !== undefined || declared.client !== undefined);
-}
-
-const REJECTED_LEASE = 'returned a lease without an id and a daemon baseUrl or JSON client configuration (no `session` or daemon keys)';
-
-/** Runs every task, then reports the first failure: nothing is skipped because a sibling failed. */
-async function allOrFirstFailure<T>(tasks: readonly (() => Promise<T>)[], describe: string): Promise<T[]> {
-  // `async` so a task that throws before its first await is a rejection like any other, not an escape.
-  const settled = await Promise.allSettled(tasks.map(async (task) => task()));
-  const failed = settled.find((result) => result.status === 'rejected');
-  if (failed !== undefined) {
-    // A provider's configuration error (a missing key, an unknown device) stays one, so the run exits with its code.
-    // `isE2EError`, not `instanceof`: a provider package with its own copy of `@e2e-dev/core` throws another class.
-    if (isE2EError(failed.reason) && failed.reason.category === 'configuration') {
-      throw new ConfigurationError(failed.reason.code, `${describe}: ${failed.reason.message}`, { cause: failed.reason });
-    }
-    throw new EngineError('ENGINE_FAILURE', `${describe}: ${message(failed.reason)}`, { retryable: false, cause: failed.reason });
-  }
-  return settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
-}
-
-/**
- * Devices a provider leases, one per slot, all at once: hosted sessions start
- * in parallel and are billed from the moment they do, so nothing waits on a
- * sibling. Every lease granted is held for `finish` before the outcome is
- * known, so a slot that fails to lease fails the run and the others are
- * still released, each one whatever happened to the rest.
- */
-export class LeasedDevices implements DeviceSource {
-  /** The provider when its service records the devices it leases; `undefined` leaves video to agent-device. */
-  readonly recorder: RecordingDeviceProvider | undefined;
-
-  constructor(
-    private readonly provider: DeviceProvider,
-    private readonly options: Pick<MobileOptions, 'platform'>,
-  ) {
-    this.recorder = provider.record === undefined ? undefined : (provider as RecordingDeviceProvider);
-  }
-
-  /**
-   * Leases one device per slot. The leases granted are held by `run`, filled
-   * as each `acquire` settles (a lease the engine then rejects among them),
-   * never by this source: one engine shared by two hosts prepares twice, and
-   * each run releases only its own.
-   */
-  async bind(info: PoolPrepareInfo, run: PreparedRunLedger): Promise<readonly SlotBinding[]> {
-    const { provider } = this;
-    const { platform } = this.options;
-    const app = info.app.bundleId;
-    const appPath = info.app.appPath === undefined ? undefined : path.resolve(info.projectRoot, info.app.appPath);
-    const held: DeviceLease[] = [];
-    run.onFinish((finish) => this.release(held, finish));
-    info.log(`leasing ${info.slots} ${platform} device(s) from ${provider.name}`);
-    const leases = await allOrFirstFailure(
-      Array.from({ length: info.slots }, (_, slot) => async () => {
-        const lease: unknown = await provider.acquire({
-          platform,
-          runId: info.runId,
-          targetName: info.targetName,
-          slot,
-          slots: info.slots,
-          agentDeviceVersion: agentDeviceVersion(),
-          app,
-          appPath,
-          projectRoot: info.projectRoot,
-          env: info.env,
-          signal: info.signal,
-          log: (line) => info.log(`${provider.name} (${slot + 1} of ${info.slots}): ${line}`),
-        });
-        if (!isGrantedLease(lease)) throw new Error(REJECTED_LEASE);
-        // Held before it is checked: the provider bills for what it granted,
-        // and `release` is owed this same object however the check goes.
-        held.push(lease);
-        if (!isDeviceLease(lease)) throw new Error(REJECTED_LEASE);
-        if (lease.installedApp !== undefined && appPath === undefined) {
-          throw new Error('reported an installed app for a request without `appPath`');
-        }
-        // The pool opens this on the device in `prepare`; agent-device would open a link as a URL.
-        if (lease.installedApp !== undefined && isLink(lease.installedApp)) {
-          throw new Error('reported an installed app that is a link, not a bundle id or package');
-        }
-        info.log(`${provider.name}: leased ${lease.id}${lease.device === undefined ? '' : ` (${lease.device})`}`);
-        return lease;
-      }),
-      `device provider "${provider.name}" could not lease a device`,
-    );
-    return leases.map((lease) =>
-      obj({ leaseId: lease.id, device: lease.device, deviceId: lease.deviceId, daemon: lease.daemon, client: lease.client, installedApp: lease.installedApp }),
-    );
-  }
-
-  /** Releases one run's leases, each whatever happened to the rest. */
-  private async release(held: DeviceLease[], info: PoolFinishInfo): Promise<void> {
-    const { provider } = this;
-    const leases = held.splice(0);
-    if (leases.length === 0) return;
-    const context = { runId: info.runId, targetName: info.targetName, env: info.env, signal: info.signal, timeoutMs: info.timeoutMs, log: (line: string) => info.log(`${provider.name}: ${line}`) };
-    await allOrFirstFailure(
-      leases.map((lease) => () => provider.release(lease, context)),
-      `device provider "${provider.name}" could not release a device`,
-    );
-    info.log(`${provider.name}: released ${leases.length} device(s)`);
-  }
 }

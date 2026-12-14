@@ -10,7 +10,7 @@ import { isPlainObject, rejectUnknownOptions } from '@e2e-dev/core/lib/internal/
 import { parseScreenshotRegion, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
 import { locatorInternals, ownedLocator, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
-import type { ScreenScreenshotOptions } from '@e2e-dev/core/lib/types';
+import type { ScreenScreenshotOptions } from '../types/expect.ts';
 
 /** One checked call. */
 export interface ScreenshotCall {

@@ -31,7 +31,7 @@ function resolveEntry(): { path: string; execArgv: string[] } {
 }
 
 /** Run-wide settings every child-process worker boots with. */
-export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'worker'> & {
+export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot' | 'worker'> & {
   /** The environment every worker process is spawned with. */
   readonly env: NodeJS.ProcessEnv;
   /** The entry of what the target's engine prepared that the worker in `workerSlot` starts with; see `WorkerBootstrap.worker`. */
@@ -46,7 +46,7 @@ export function childProcessSpawner(options: ChildProcessSpawnOptions): SpawnUni
   return (targetName, workerSlot, events) => {
     const worker = workerFor(targetName, workerSlot);
     return new ChildProcessRunner(
-      { ...bootstrap, targetName, ...(worker === undefined ? {} : { worker }) },
+      { ...bootstrap, targetName, workerSlot, ...(worker === undefined ? {} : { worker }) },
       { projectRoot: bootstrap.projectRoot, env, callService },
       events,
     );

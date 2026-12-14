@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
+import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, Pressed, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 /** One scripted answer: an envelope, with what the fake does before it answers. */
@@ -19,6 +19,8 @@ export interface Answer {
   readonly error?: DriverError;
   /** How long the call takes before it answers. */
   readonly sleepMs?: number;
+  /** Holds the answer until this settles, so a test decides when a call ends. */
+  readonly until?: Promise<unknown>;
   /** For `snapshot`: the answer to the same call made with `interactive: true`. */
   readonly interactive?: Answer;
   /** For `screenshot`: writes an opaque black PNG of this size to the call's `path`. */
@@ -213,7 +215,7 @@ export class FakeDriver implements DesktopDriver {
     return Promise.resolve({ ok: true, data: {} });
   }
 
-  press(options: Parameters<DesktopDriver['press']>[0]): Promise<Envelope<unknown>> {
+  press(options: Parameters<DesktopDriver['press']>[0]): Promise<Envelope<Pressed>> {
     return this.answer('press', [options], ok({}));
   }
 
@@ -267,6 +269,7 @@ export class FakeDriver implements DesktopDriver {
     if (method === 'snapshot' && (args[0] as { interactive: boolean }).interactive && answer.interactive !== undefined) answer = answer.interactive;
     if (answer.writePng !== undefined) writeFileSync((args[0] as { path: string }).path, blackPng(answer.writePng.width, answer.writePng.height));
     if (answer.sleepMs !== undefined) await new Promise((resolve) => setTimeout(resolve, answer.sleepMs));
+    if (answer.until !== undefined) await answer.until;
     return (answer.ok ? { ok: true, data: answer.data } : { ok: false, error: answer.error ?? { code: 'INTERNAL', message: 'failed' } }) as Envelope<T>;
   }
 }

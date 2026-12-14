@@ -15,7 +15,7 @@
 
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
-import { content, CROSS } from './helpers.ts';
+import { content, CROSS, failure } from './helpers.ts';
 
 test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] }, () => {
   test('should not hit scroll bar', async ({ screen, context }) => {
@@ -99,5 +99,15 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     expect(await context.evaluate('window.clicked')).toBe(true);
     const scrolls = await context.evaluate<number[]>("() => window['scrolls']");
     expect(scrolls.length).toBeLessThanOrEqual(2);
+  });
+
+  test('a tap on an offscreen disabled button fails without scrolling the page', async ({ screen, context }) => {
+    await context.goto(content(`
+      <div style="height: 3000px"></div>
+      <button disabled>Off</button>
+    `));
+    const error = await failure(() => screen.locator('button').tap({ timeout: 500 }));
+    expect(error).toMatchObject({ code: 'ACTION_FAILED' });
+    expect(await context.evaluate('scrollY')).toBe(0);
   });
 });

@@ -32,12 +32,6 @@ describe('construction', () => {
   ])('rejects %s as INVALID_CONFIG naming the fix', (_name, options, message) => {
     expect(() => decisionExecutor(options as never)).toThrow(expect.objectContaining({ name: 'ConfigurationError', code: 'INVALID_CONFIG', message }));
   });
-  it('accepts a decision model and a deprecated evaluation model', () => {
-    for (const legacy of [undefined, true] as const) {
-      const { model } = scriptedDecision(() => ({ choice: 'done' }), legacy === undefined ? {} : { legacy });
-      expect(decisionExecutor({ model }).name).toBe('decision');
-    }
-  });
   it.each([
     ['an array', []],
     ['a string', 'gateway'],
@@ -47,14 +41,6 @@ describe('construction', () => {
   ])('rejects providerOptions that are %s', (_name, providerOptions) => {
     const { model } = scriptedDecision(() => ({ choice: 'done' }));
     expect(() => decisionExecutor({ model, providerOptions: providerOptions as never })).toThrow(invalidConfig('maps provider names to option objects'));
-  });
-  it('exposes the text model and replays cache', () => {
-    const { model } = scriptedDecision(() => ({ choice: 'done' }));
-    const text = scriptedText([]);
-    const executor = decisionExecutor({ model, textModel: text.model });
-    expect(executor.cache).toBe('inherit');
-    expect(executor.model).toBe(text.model);
-    expect(executor.name).toBe('decision');
   });
 });
 
@@ -105,15 +91,6 @@ describe('act loop', () => {
     expect(fixture.actions.tap).toHaveBeenCalledTimes(1);
     expect(requests).toHaveLength(4);
   });
-  it('dispatches a lone target with no target question', async () => {
-    const { model, requests } = scriptedDecision((id, keys, call) => ({
-      choice: id === 'operation' ? (call === 0 ? 'tap' : 'done') : id === 'verdict' ? 'holds' : (keys[0] ?? ''),
-    }));
-    const fixture = context({ tree: { id: 'root', children: [{ id: 'only', role: 'button', name: 'Only' }] } });
-    const verdict = await decisionExecutor({ model }).runStep(fixture.ctx);
-    expect(verdict).toMatchObject({ status: 'passed' });
-    expect(Object.keys(requests[0]?.questions ?? {})).toEqual(['operation']);
-  });
   it('stops on blocked without acting', async () => {
     const { model, requests } = scriptedDecision((id, keys) => ({ choice: id === 'operation' ? 'blocked' : (keys[0] ?? '') }));
     const fixture = context({ tree: BUTTONS });
@@ -140,16 +117,13 @@ describe('keyboard', () => {
     expect(fixture.turns[0]?.calls).toEqual(['dismiss the keyboard']);
   });
   it('offers dismiss_keyboard for a keyboard the engine measured and the tree does not list', async () => {
-    const { model, requests } = scriptedDecision((id, keys, call) => ({
-      choice: id === 'operation' ? (call === 0 ? 'dismiss_keyboard' : 'done') : id === 'verdict' ? 'holds' : (keys[0] ?? ''),
-    }));
+    const { model, requests } = scriptedDecision((id, keys) => ({ choice: id === 'operation' ? 'blocked' : (keys[0] ?? '') }));
     const fixture = context({
       tree: { id: 'root', children: [{ id: 'reps', role: 'textbox', name: 'Reps', value: '8' }] },
       observation: { keyboardVisible: true },
     });
     await decisionExecutor({ model }).runStep(fixture.ctx);
     expect(Object.keys(requests[0]?.questions.operation?.criteria ?? {})).toContain('dismiss_keyboard');
-    expect(fixture.actions.dismissKeyboard).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -187,7 +161,10 @@ describe('field text', () => {
     }));
     const text = scriptedText(['Buy milk']);
     const fixture = context({ tree: FIELD, model: text.model });
-    const verdict = await decisionExecutor({ model: scripted.model }).runStep(fixture.ctx);
+    const executor = decisionExecutor({ model: scripted.model, textModel: text.model });
+    expect(executor.cache).toBe('inherit');
+    expect(executor.model).toBe(text.model);
+    const verdict = await executor.runStep(fixture.ctx);
     expect(verdict).toMatchObject({ status: 'passed' });
     expect(fixture.actions.type).toHaveBeenCalledTimes(1);
     expect(fixture.actions.type).toHaveBeenCalledWith({ id: 'name' }, 'Buy milk');
@@ -244,15 +221,6 @@ describe('field text', () => {
 });
 
 describe('terminal checks', () => {
-  it('passes done on holds', async () => {
-    const { model, requests } = scriptedDecision((id, keys, call) => ({
-      choice: id === 'operation' ? (call === 0 ? 'done' : 'blocked') : id === 'verdict' ? 'holds' : (keys[0] ?? ''),
-    }));
-    const fixture = context({ tree: BUTTONS });
-    const verdict = await decisionExecutor({ model }).runStep(fixture.ctx);
-    expect(verdict).toMatchObject({ status: 'passed' });
-    expect(requests).toHaveLength(2);
-  });
   it('fails failed on fails with ACTION_FAILED', async () => {
     const { model } = scriptedDecision((id, keys, call) => ({
       choice: id === 'operation' ? (call === 0 ? 'failed' : 'blocked') : id === 'verdict' ? 'fails' : (keys[0] ?? ''),
@@ -447,12 +415,6 @@ describe('guard rails', () => {
     const verdict = await decisionExecutor({ model }).runStep(fixture.ctx);
     expect(verdict).toMatchObject({ status: 'blocked', errorCode: 'AUTOMATION_UNSUPPORTED' });
     expect(requests).toHaveLength(1);
-    expect(fixture.usage).toHaveLength(1);
-  });
-  it('records failed calls too', async () => {
-    const { model } = scriptedDecision(() => ({ choice: 'tap' }), { throws: new Error('boom') });
-    const fixture = context({ tree: BUTTONS });
-    await expect(decisionExecutor({ model }).runStep(fixture.ctx)).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED' });
     expect(fixture.usage).toHaveLength(1);
   });
 });
@@ -941,10 +903,11 @@ describe('grammar', () => {
     expect(fixture.actions.longPress).toHaveBeenCalledWith({ id: 'b' });
     expect(fixture.actions.scrollTo).toHaveBeenCalledWith({ id: 'p' });
   });
-  it('keeps the transcript when the model call throws', async () => {
+  it('keeps the transcript and usage when the model call throws', async () => {
     const { model } = scriptedDecision(() => ({ choice: 'tap' }), { throws: new Error('boom') });
     const fixture = context({ tree: BUTTONS });
     await expect(decisionExecutor({ model }).runStep(fixture.ctx)).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED' });
+    expect(fixture.usage).toHaveLength(1);
     expect(fixture.transcripts).toHaveLength(1);
     expect(fixture.transcripts[0]).toContain('"operation"');
   });

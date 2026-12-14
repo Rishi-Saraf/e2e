@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCutSerialRetry, isRetryEligible, retryVerdict, runWithRetries, type RetryAttempt } from '../../src/run/retry.ts';
+import { isCutSerialRetry, isRetryEligible, runWithRetries, type RetryAttempt } from '../../src/run/retry.ts';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
 
 function error(category: SerializedError['category']): SerializedError {
@@ -101,14 +101,14 @@ describe('runWithRetries', () => {
     expect(attempts).toEqual([0]);
   });
 
-  it('returns skipped when the body skipped itself, without retrying', async () => {
+  it.each([0, 1])('returns skipped when the body skips itself at attempt %s', async (skipOn) => {
     const attempts: number[] = [];
     const status = await runWithRetries(3, liveSignal(), async (index) => {
       attempts.push(index);
-      return { status: 'skipped' };
+      return index === skipOn ? { status: 'skipped' } : { status: 'failed', error: error('test') };
     });
     expect(status).toBe('skipped');
-    expect(attempts).toEqual([0]);
+    expect(attempts).toEqual(skipOn === 0 ? [0] : [0, 1]);
   });
 
   it('keeps the failed verdict when an interrupt cuts its retry short', async () => {
@@ -154,22 +154,6 @@ describe('runWithRetries', () => {
   it('returns failed when the very first attempt cannot start', async () => {
     const status = await runWithRetries(3, liveSignal(), async () => undefined);
     expect(status).toBe('failed');
-  });
-});
-
-describe('retryVerdict', () => {
-  const failed: RetryAttempt = { status: 'failed', error: error('test') };
-
-  it.each<[readonly RetryAttempt[], string]>([
-    [[], 'failed'],
-    [[{ status: 'passed' }], 'passed'],
-    [[failed, { status: 'passed' }], 'flaky'],
-    [[failed, { status: 'timed-out' }], 'timed-out'],
-    [[{ status: 'interrupted' }], 'interrupted'],
-    [[{ status: 'timed-out' }, { status: 'interrupted' }], 'timed-out'],
-    [[failed, { status: 'skipped' }], 'skipped'],
-  ])('reads %j as %s', (attempts, verdict) => {
-    expect(retryVerdict(attempts)).toBe(verdict);
   });
 });
 

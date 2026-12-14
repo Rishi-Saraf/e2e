@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defineEngine, LOCATOR_ACTION_KINDS } from '@e2e-dev/core/lib/engine/index';
 import { createProject, runExisting } from '../helpers/run-project.ts';
-import { snapshot } from '../helpers/snapshot.ts';
+import { snapshot, TINY_PIXELS } from '../helpers/snapshot.ts';
 
 const SENTINEL = 'synthetic-serial-secret-2718';
 
@@ -33,7 +33,7 @@ describe('serial session secrecy', () => {
               if (options?.pixels) pixelCaptures += 1;
               return snapshot(
                 [{ ref: { id: 'echo', revision: '' }, role: 'status', text: echo }],
-                options?.pixels ? { pixels: { data: new Uint8Array([1]), mediaType: 'image/png' as const, width: 1, height: 1, scale: 1 }, maskedRegionCount: 0 } : {},
+                options?.pixels ? { pixels: TINY_PIXELS, maskedRegionCount: 0 } : {},
               );
             },
             locate: async () => [{ ref: { id: 'field', revision: '' }, role: 'textbox' }],

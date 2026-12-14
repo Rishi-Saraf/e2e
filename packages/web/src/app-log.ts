@@ -68,7 +68,8 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
   context.on('response', (response) => {
     const status = response.status();
     if (status < 400 || isMissingFavicon(response)) return;
-    report({ type: 'network', method: response.request().method(), url: response.url(), status });
+    const statusText = response.statusText();
+    report({ type: 'network', method: response.request().method(), url: response.url(), status, ...(statusText === '' ? {} : { statusText }) });
   });
   /** The URL each tab the app opened was told at, which its first navigation commits and need not tell again. */
   const announced = new WeakMap<Page, string>();

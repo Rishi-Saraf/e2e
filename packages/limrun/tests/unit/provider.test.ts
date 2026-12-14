@@ -5,6 +5,7 @@ import type { DeviceRequest } from '@e2e-dev/mobile';
 const mocks = vi.hoisted(() => {
   const endpoints = () => ({ create: vi.fn(), get: vi.fn(), delete: vi.fn<(id: string, options: { signal: AbortSignal }) => Promise<void>>(async () => {}) });
   return {
+    plugin: vi.fn(), home: vi.fn(async (_home: string) => {}),
     heartbeat: vi.fn(), stopHeartbeat: vi.fn(async () => {}), ios: endpoints(), android: endpoints(), options: vi.fn(), start: vi.fn(), stop: vi.fn(async () => {}), version: vi.fn(), androidTools: vi.fn(async () => {}),
     NotFoundError: class NotFoundError extends Error {},
   };
@@ -15,6 +16,7 @@ vi.mock('@limrun/api', () => ({ default: class {
   androidInstances = mocks.android;
   constructor(options: unknown) { mocks.options(options); }
 } }));
+vi.mock('@e2e-dev/mobile/lease', () => ({ agentDevicePlugin: () => ({ assertVersion: mocks.plugin, prepareHome: mocks.home }) }));
 vi.mock('../../src/heartbeat.ts', () => ({ startHeartbeat: mocks.heartbeat }));
 vi.mock('../../src/daemon.ts', () => ({ assertAndroidTools: mocks.androidTools, assertDriverVersion: mocks.version, startDriver: mocks.start, stopDriver: mocks.stop }));
 
@@ -40,6 +42,13 @@ it('requires the run key and matching driver before creating a device', async ()
   await expect(limrun().acquire(request({ env: {} }))).rejects.toThrow(/LIMRUN_API_KEY/);
   expect(mocks.ios.create).not.toHaveBeenCalled();
   expect(mocks.version).toHaveBeenCalledWith('0.21.22');
+  expect(mocks.plugin).toHaveBeenCalledWith('0.21.22');
+});
+
+it("checks the Limrun plugin against the engine's agent-device before creating a device", async () => {
+  mocks.plugin.mockImplementationOnce(() => { throw new Error('@agent-device/limrun 0.21.21 is installed, but @e2e-dev/mobile runs agent-device 0.21.22. Install matching versions.'); });
+  await expect(limrun().acquire(request())).rejects.toThrow(/Install matching versions/);
+  expect(mocks.ios.create).not.toHaveBeenCalled();
 });
 
 it.each([undefined, 'https://run.example'])('selects the API endpoint from the run environment: %s', async (baseURL) => {
@@ -65,6 +74,9 @@ it('isolates concurrent slots and targets, uses run credentials, and never mutat
     expect(calls[0]![1]).toMatchObject({ LIMRUN_API_KEY: 'run-key', LIM_IOS_INSTANCE_URL: 'https://device.example', LIM_IOS_INSTANCE_TOKEN: 'instance-secret' });
     expect(calls[1]![1].LIM_IOS_INSTANCE_URL).toBeUndefined();
     expect(calls[0]![1].AGENT_DEVICE_STATE_DIR).toBeUndefined();
+    // Each daemon loads the Limrun plugin from a home of its own, never the user's.
+    expect(calls[0]![1].AGENT_DEVICE_HOME).not.toBe(calls[1]![1].AGENT_DEVICE_HOME);
+    expect(mocks.home.mock.calls.map(([home]) => home).toSorted()).toEqual([calls[0]![1].AGENT_DEVICE_HOME, calls[1]![1].AGENT_DEVICE_HOME].toSorted());
     expect(calls[0]![1].AGENT_DEVICE_DAEMON_POLICY).toBe('/policy.json');
     expect(process.env).toEqual(before);
   } finally {

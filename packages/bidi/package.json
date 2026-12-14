@@ -53,8 +53,8 @@
   },
   "dependencies": {
     "@e2e-dev/dom": "workspace:*",
-    "chromium-bidi": "159.0.8154-77",
-    "ws": "8.23.1",
+    "chromium-bidi": "159.0.8154-102",
+    "ws": "8.23.2",
     "webdriver-bidi-protocol": "1.0.2"
   },
   "peerDependencies": {
@@ -68,7 +68,7 @@
   },
   "devDependencies": {
     "@e2e-dev/core": "workspace:*",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
     "e2e": "workspace:*",
     "typescript": "7.0.2",

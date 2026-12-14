@@ -86,19 +86,15 @@ removes the label.
 The PR description is the source of truth for the change. Reviewers read it
 before the diff, so it follows the template:
 
-- `## Why`: the problem that led to it, in plain words, for someone who
-  has not seen this code.
-- `## What`: new or changed API as a code sample, then what behaves
-  differently for existing users, one line each.
-- `## How it works`: one sentence with a `file:line` for a small fix, a
-  `<details>` fold for more.
-- `## Verified`: what you saw when you ran it, in up to three bullets, with
-  the commands and output in a fold; `main` beside your branch for a fix;
-  the `pnpm bench:ab` output for a speedup or a runner, agent, or engine
-  change; a `pnpm record:terminal`
-  recording when the terminal output or UI changes.
+- `## Why`: what's broken for a user or what this enables, in 1-2 plain
+  sentences.
+- `## What`: new or changed API as a code sample, then a few short,
+  high-level bullets on what changed.
+- `## Verified`: 1-2 short lines on what you checked locally (plus a
+  screenshot, GIF, or video for visual/CLI changes, or `pnpm bench:ab` for
+  perf, runner, agent, or engine changes). Skip raw terminal log dumps.
 
-Keep it to at most 180 words outside code and folds, and do not list what the
+Keep it to at most 120 words outside code and folds, and do not list what the
 diff touches.
 
 Keep it true to the latest commit: when a push changes the behavior, the
@@ -147,8 +143,8 @@ places, and a change to any of them is a contract change:
   session, agent judgment, agent tool), each with a valid and an invalid
   fixture. A wire change edits the producer, the schema, and both fixtures in
   one review.
-- Security invariants are the list in [`SECURITY.md`](./SECURITY.md) and the
-  Gotchas section of [`AGENTS.md`](./AGENTS.md), enforced by
+- Security invariants are the list in [`SECURITY.md`](./SECURITY.md) and
+  [`AGENTS.md`](./AGENTS.md), enforced by
   `tests/integration/agent-policy.test.ts` and the secret-ledger unit tests.
 
 Where the docs and the code disagree, the code wins and the docs are a bug.
@@ -171,7 +167,7 @@ This project is a pnpm monorepo. `packages/` holds what publishes to npm,
 - `docs/`: the documentation pages
 - `skills/e2e/`: the agent skill shipped with the package and installed by `e2e init`
 - `skills/create-verification-skill/`: the generator of a project-local `verify-<app>` skill, installed with `npx skills add e2e-inc/e2e --skill create-verification-skill`
-- `skills/migrate-to-e2e/`: ports an existing Playwright, Cypress, Selenium, Appium, Detox, Maestro, or TesterArmy suite one slice at a time, installed with `npx skills add e2e-inc/e2e --skill migrate-to-e2e`
+- `skills/migrate-to-e2e/`: ports an existing Playwright, Cypress, Selenium, Appium, Detox, Espresso, Maestro, XCUITest, or TesterArmy suite one slice at a time, installed with `npx skills add e2e-inc/e2e --skill migrate-to-e2e`
 - `skills/desktop-computer-use/`: operates a desktop app on the user's computer over `e2e mcp` with no project, installed with `npx skills add e2e-inc/e2e --skill desktop-computer-use`
 - `plugins/e2e/`: the Claude Code, Codex, Cursor, and Devin plugin of the four skills, installed from this repository as a marketplace with `claude plugin marketplace add e2e-inc/e2e` or `codex plugin marketplace add e2e-inc/e2e`, or copied into `~/.cursor/plugins/local/` for Cursor, or added in Devin from this repository with the subdirectory `plugins/e2e`
 - `.dev/skills/`: the skills coding agents use to work on this repo, symlinked from `.claude/skills/` so `npx skills add e2e-inc/e2e` offers only `skills/*`
@@ -221,7 +217,7 @@ pnpm bench:ab -- tests-agent/control-inventory.e2e.ts --config e2e.agent.config.
 ```
 
 It prints a markdown table to paste into the PR, and lists first any test
-whose behavior changed. `AGENTS.md` describes the output.
+whose behavior changed (see `scripts/bench-ab.ts` for options).
 
 ### Commit message convention
 
@@ -249,7 +245,9 @@ versions. It handles bumping the version based on semver, writing the
 changelog, and creating tags and GitHub releases.
 
 If your change affects `e2e`, `@e2e-dev/core`, `@e2e-dev/web`,
-`@e2e-dev/mobile`, `@e2e-dev/decision`, or `@e2e-dev/acp`, add a changeset:
+`@e2e-dev/mobile`, `@e2e-dev/decision`, or `@e2e-dev/acp`, add a changeset
+following the [`writing-changesets`](./.dev/skills/writing-changesets/SKILL.md)
+skill:
 
 ```sh
 pnpm changeset

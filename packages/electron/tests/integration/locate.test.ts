@@ -4,7 +4,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
+import type { LocatorExpression, SemanticNode, TextPattern } from '@e2e-dev/core/engine';
 import { DevTools } from '../../src/devtools.ts';
 import { locateIn, selectorExpression } from '../../src/locate.ts';
 import { ROOT_ID, Windows, type AppWindow } from '../../src/windows.ts';
@@ -88,6 +88,45 @@ describe('a role query', () => {
   });
 });
 
+describe('a label query', () => {
+  const label = (value: TextPattern): LocatorExpression => ({ kind: 'query', query: { kind: 'label', value } });
+
+  it('matches a labelled element and skips a button named by its own text', async () => {
+    await opened.setContent(`<button>Contacts</button><div role="tab" aria-label="Contacts">C</div>`);
+    expect((await locate(label(text('Contacts')))).map((node) => node.role)).toEqual(['tab']);
+  });
+
+  it('matches a control by exact, substring, and regex label queries', async () => {
+    await opened.setContent(`<label for="email">Work   email</label><input id="email"><button>Work email</button>`);
+    const field = [['textbox', 'Work email']];
+    expect((await locate(label(text('Work email')))).map((node) => [node.role, node.name])).toEqual(field);
+    expect((await locate(label({ kind: 'string', value: 'work', exact: false }))).map((node) => [node.role, node.name])).toEqual(field);
+    expect((await locate(label({ kind: 'regexp', source: '^Work\\s+email$', flags: '' }))).map((node) => [node.role, node.name])).toEqual(field);
+    expect(await locate(label(text('Work')))).toHaveLength(0);
+  });
+
+  it('matches a control labelled by aria-labelledby or by a label around it', async () => {
+    await opened.setContent(`
+      <span id="billing">Billing address</span><input aria-labelledby="billing"><button>Billing address</button>
+      <label>Phone <input></label><button>Phone</button>`);
+    for (const name of ['Billing address', 'Phone']) {
+      expect((await locate(label(text(name)))).map((node) => [node.role, node.name])).toEqual([['textbox', name]]);
+    }
+  });
+
+  it('skips elements named only by a placeholder, title, alt text, or fieldset legend', async () => {
+    await opened.setContent(`
+      <input placeholder="Search">
+      <input title="Coupon code">
+      <img alt="Company logo" width="10" height="10">
+      <fieldset><legend>Shipping</legend><input></fieldset>`);
+    for (const [kind, name] of [['textbox', 'Search'], ['textbox', 'Coupon code'], ['image', 'Company logo'], ['group', 'Shipping']] as const) {
+      expect(await locate(role(kind, name))).toHaveLength(1);
+      expect(await locate(label(text(name)))).toHaveLength(0);
+    }
+  });
+});
+
 describe('a selector', () => {
   it('finds an element the reader does not read: the head\'s, a column, a canvas\'s fallback content', async () => {
     await opened.setContent(`<html><head><title>Invoices</title><meta name="theme-color" content="#123456"></head><body>
@@ -102,12 +141,11 @@ describe('a selector', () => {
   });
 
   it('answers the document\'s element as a node its operations take', async () => {
-    await opened.setContent(`<html style="color: rgb(1, 2, 3)"><body><p>Text</p></body></html>`);
+    await opened.setContent(`<html><body><p>Text</p></body></html>`);
     const [html] = await locate(css('html'));
     expect(html?.ref.id).not.toBe(ROOT_ID);
     const { node } = windows.bind(html!.ref);
     const backend = await devtools.backendNodeOf(window.page, node);
-    expect(await devtools.callOn(window.page, backend, 'readStyle', ['color'])).toEqual({ color: 'rgb(1, 2, 3)' });
     expect((await devtools.callOn(window.page, backend, 'viewportIntersection')).ratio).toBeGreaterThan(0);
   });
 });

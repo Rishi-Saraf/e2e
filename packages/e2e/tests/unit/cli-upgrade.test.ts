@@ -304,7 +304,7 @@ describe('e2e upgrade', () => {
     project({ devDependencies: { e2e: '^0.20.0', '@e2e-dev/web': '^0.15.0' } });
     REGISTRY['e2e']!.versions['0.10.0'] = {};
     try {
-      expect((await run({ kind: 'version', version: '0.10.0' })).exitCode).toBe(2);
+      expect(await run({ kind: 'version', version: '0.10.0' })).toMatchObject({ result: 'incompatible', exitCode: 2, target: { kind: 'version' }, toVersion: '0.10.0' });
     } finally {
       delete REGISTRY['e2e']!.versions['0.10.0'];
     }
@@ -492,16 +492,6 @@ describe('e2e upgrade', () => {
     project({ devDependencies: { e2e: '^0.20.0' } });
     fetchMock.mockResolvedValue(new Response('', { status: 500 }));
     expect(await outcome()).toMatchObject({ result: 'registry-failed', exitCode: 3 });
-  });
-
-  it('names a sibling with no release that fits as incompatible', async () => {
-    project({ devDependencies: { e2e: '^0.20.0', '@e2e-dev/web': '^0.15.0' } });
-    REGISTRY['e2e']!.versions['0.10.0'] = {};
-    try {
-      expect(await run({ kind: 'version', version: '0.10.0' })).toMatchObject({ result: 'incompatible', target: { kind: 'version' }, toVersion: '0.10.0' });
-    } finally {
-      delete REGISTRY['e2e']!.versions['0.10.0'];
-    }
   });
 
   describe('the agent skill', () => {

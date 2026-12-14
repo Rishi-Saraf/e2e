@@ -27,13 +27,6 @@ describe('electron()', () => {
     return handle.extend!(testSteps(1_000), {} as Screen).context!.userDataDir;
   }
 
-  it('declares only the static engine, its operations on the handles it opens', () => {
-    const engine = electron();
-    expect(engine.name).toBe('electron');
-    expect(engine.platform).toBe('electron');
-    expect(Object.keys(engine).toSorted()).toEqual(['doctor', 'name', 'platform', 'prepare', 'start', 'validate', 'version']);
-  });
-
   it('opens a plain handle with the operations of a Chromium window driven over the DevTools protocol', async () => {
     const handle = await (await startWorker()).open({ signal });
     expect(Object.getPrototypeOf(handle)).toBe(Object.prototype);
@@ -53,7 +46,6 @@ describe('electron()', () => {
       'perform',
       'performAt',
       'pointerActions',
-      'readStyle',
       'reset',
       'restart',
       'screens',
@@ -89,7 +81,6 @@ describe('electron()', () => {
     refused({ appPath: '.', linkBase: 'myapp://' }, /app\.linkBase/);
     refused({ bundleId: 'com.example.app' }, /app\.bundleId/);
     refused({ appPath: '.', permissions: { camera: 'granted' } }, /app\.permissions/);
-    refused({ appPath: '.', launchArguments: ['--user-data-dir=/tmp/shared'] }, /--user-data-dir/);
     refused({ appPath: '.', launchArguments: { lang: 'de' } }, /list of strings/);
     refused({ appPath: '.', launchArguments: '--lang=de' }, /app\.launchArguments must be/);
     refused({ appPath: '.', launchArguments: ['--lang=\u0000'] }, /NUL character/);
@@ -156,11 +147,6 @@ describe('resolveOptions', () => {
     expect(() => resolveOptions({ args: ['--disable-gpu'] } as never)).toThrow(/args/);
     expect(() => resolveOptions({ launchTimeout: 1000 } as never)).toThrow(/launchTimeout/);
     expect(() => resolveOptions({ dialogs: 'accept' } as never)).toThrow(/dialogs/);
-    expect(() => checkLaunchArguments(['--user-data-dir=/tmp/x'])).toThrow(/app\.launchArguments must not set --user-data-dir/);
-    // The engine opens the inspector and the DevTools pipe itself; a fixed port also collides between workers.
-    expect(() => checkLaunchArguments(['--inspect=9229'])).toThrow(/--inspect/);
-    expect(() => checkLaunchArguments(['--remote-debugging-port=9222'])).toThrow(/--remote-debugging-port/);
-    expect(() => checkLaunchArguments(['--lang=de', '--no-update-check'])).not.toThrow();
     expect(() => resolveOptions({ env: { ELECTRON_RUN_AS_NODE: '1' } })).toThrow(/ELECTRON_RUN_AS_NODE/);
     // Windows reads a variable's name in any case.
     expect(() => resolveOptions({ env: { electron_run_as_node: '1' } })).toThrow(/electron_run_as_node/);

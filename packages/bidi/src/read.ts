@@ -37,6 +37,8 @@ export interface ReadContext {
   readonly testIdAttribute: string;
   /** The app's site; a frame off it stays a boundary node in an observation. Undefined admits no child frame but blank ones. */
   readonly site: string | undefined;
+  /** Whether a read with non-ASCII text crosses the protocol as base64 (`prefersBase64Transfer`). */
+  readonly base64Transfer: boolean;
   /** Reserves `count` ids for a read and returns the first. */
   reserveIds(count: number): number;
 }
@@ -52,6 +54,8 @@ interface Captured {
   readonly selected: Map<string, Set<string>>;
   /** The ids of the nodes under `aria-hidden`, across every document read. */
   readonly ariaHidden: Set<string>;
+  /** Labels the reader found across all read documents for label queries to match. */
+  readonly labels: Map<string, readonly string[]>;
   /** The browsing context each node's document is, so a selector answers within one document. */
   readonly documentOf: Map<string, string>;
   /** The browsing context of the document each entered iframe node shows. */
@@ -78,7 +82,7 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
         ? { kind: 'tree', maxNodes: budget, idSeed: walk.context.reserveIds(budget), nameLimit: OBSERVED_NAME_LIMIT, textLimit: OBSERVED_TEXT_LIMIT }
         : { kind: 'all', maxNodes: budget, idSeed: walk.context.reserveIds(budget) },
   };
-  const answer = await pageRead(walk.tab.connection, browsingContext, options, walk.selectors);
+  const answer = await pageRead(walk.tab.connection, browsingContext, options, walk.selectors, walk.context.base64Transfer);
   const invalid = Object.entries(answer.invalid)[0];
   if (invalid !== undefined) throw new EngineError('INVALID_STATE', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`, { retryable: false });
   const { nodes } = answer;
@@ -92,6 +96,11 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
   const selected = new Map<string, Set<string>>();
   for (const [selector, matched] of Object.entries(answer.selected)) selected.set(selector, new Set(matched.map((id) => (framePath.length === 0 && id === walk.tab.rootPageId ? ROOT_ID : id))));
   const ariaHidden = new Set(ids.filter((_, index) => nodes[index]?.ariaHidden === true));
+  const labels = new Map<string, readonly string[]>();
+  for (const [index, id] of ids.entries()) {
+    const found = nodes[index]?.labels;
+    if (found !== null && found !== undefined) labels.set(id, found);
+  }
   const documentOf = new Map<string, string>(ids.map((id) => [id, browsingContext]));
   const frameContexts = new Map<string, string>();
   let nodeCount = nodes.length;
@@ -140,13 +149,14 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
     truncated ||= read.truncated;
     // A frame under aria-hidden is out of the accessibility tree with everything in it.
     for (const id of raw.ariaHidden === true ? read.documentOf.keys() : read.ariaHidden) ariaHidden.add(id);
+    for (const [id, found] of read.labels) labels.set(id, found);
     for (const [selector, matched] of read.selected) {
       const into = selected.get(selector) ?? new Set();
       for (const id of matched) into.add(id);
       selected.set(selector, into);
     }
   }
-  return { tree: assembleTree(nodes, ids, framePath, children), nodeCount, truncated, answer, selected, ariaHidden, documentOf, frameContexts };
+  return { tree: assembleTree(nodes, ids, framePath, children), nodeCount, truncated, answer, selected, ariaHidden, labels, documentOf, frameContexts };
 }
 
 /** The URL a frame's browsing context shows, as the browser reports it. */
@@ -303,6 +313,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
   };
   index(read.tree);
   const offTree = (node: SemanticNode): boolean => read.ariaHidden.has(node.ref.id);
+  const labels = (node: SemanticNode): readonly string[] | undefined => read.labels.get(node.ref.id);
   const answers = new Map<string, ReadonlySet<string>>();
   for (const [selector, ids] of read.selected) answers.set(selector, ids);
   const position = (node: SemanticNode): number => order.get(node.ref.id) ?? Number.MAX_SAFE_INTEGER;
@@ -396,7 +407,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
           const within = rewrite(node.scope, scope);
           oneDocument(within, scope);
           const document = documentIn(within) ?? scope;
-          return markOf(resolveExpression({ ...part, scope: within }, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, custom: answerIn(document) }), document);
+          return markOf(resolveExpression({ ...part, scope: within }, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) }), document);
         }
         const iframes = [...(answers.get(node.selector) ?? [])].filter((id) => read.documentOf.get(id) === scope && byId.get(id)?.role !== 'document');
         if (iframes.length === 0) throw new EngineError('FRAME_NOT_FOUND', `no frame matches ${JSON.stringify(node.selector)}`, { retryable: true });
@@ -409,7 +420,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
         const source = rewrite(node.source, inner);
         const within = documentIn(source) ?? inner;
         // Its selectors and queries already answer within this document; a mark of a frame inside it points into that frame's nodes.
-        return markOf(resolveExpression(source, documents, { textQuery: 'text', offTree, custom: answerIn(within) }), within);
+        return markOf(resolveExpression(source, documents, { textQuery: 'text', offTree, labels, custom: answerIn(within) }), within);
       }
       case 'query': {
         // A role, text, or label query reads one document, as a selector does: never into a frame inside it. Scoped to a frame's matches, it reads that frame's.
@@ -417,7 +428,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
         if (within !== undefined) oneDocument(within, scope);
         const document = (within === undefined ? undefined : documentIn(within)) ?? scope;
         const query = within === undefined ? part : { ...part, scope: within };
-        return markOf(resolveExpression(query, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, custom: answerIn(document) }), document);
+        return markOf(resolveExpression(query, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) }), document);
       }
       case 'filter': {
         const source = rewrite(part.source, scope);
@@ -438,7 +449,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
     }
   };
   const resolved = framed ? rewrite(expression, tab.context) : expression;
-  const nodes = resolveExpression(resolved, [read.tree], { textQuery: 'text', offTree, custom: answerIn(documentIn(resolved) ?? tab.context) });
+  const nodes = resolveExpression(resolved, [read.tree], { textQuery: 'text', offTree, labels, custom: answerIn(documentIn(resolved) ?? tab.context) });
   // A read cut at its node cap (or a frame that closed under it) can leave the one match out: no match is not proof of absence, so the locator reads again until its deadline.
   if (read.truncated && nodes.length === 0) throw stale(`the page was read only in part (more than ${MAX_LOCATE_NODES} elements, or a frame that changed under the read), so no match does not show the element is absent`);
   const screen: EngineSnapshot = { location: read.answer.href, root: read.tree, viewport: read.answer.viewport, ...(read.truncated ? { truncated: true } : {}) };

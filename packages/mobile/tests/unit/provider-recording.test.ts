@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ProviderRecordContext, ProviderRecording, ProviderRecordingResult, ProviderRecordingStopContext } from '@e2e-dev/core/engine';
+import type { ProviderRecordContext, ProviderRecording, ProviderRecordingResult, ProviderRecordingStopContext } from '../../src/provider-recording.ts';
 import type { DeviceLease, DeviceProvider } from '../../src/provider.ts';
 import { cleanup, harness, testCall, type Harness } from '../helpers/harness.ts';
 import { deferred } from '../helpers/engine.ts';
@@ -129,6 +129,16 @@ describe('device provider recording', () => {
     expect(new Set(stopDirs(cloud.stopped)).size).toBe(2);
   });
 
+  it('names the recording by the attempt id the open hands it', async () => {
+    const cloud = recordingProvider();
+    const worker = await leasedWorker(cloud.impl);
+    await worker.handle.dispose(cleanup());
+    await worker.open({ attemptId: 'attempt-1' });
+    await worker.handle.artifacts!.startVideo!(testCall());
+    await worker.handle.artifacts!.stopVideo!(testCall());
+    expect(cloud.recorded.map(({ context }) => context.attemptId)).toEqual(['attempt-1']);
+  });
+
   it('reports a recording the service keeps as a link', async () => {
     const cloud = recordingProvider({ stop: async () => ({ url: 'https://toy.example/replays/lease-0.mp4', mediaType: 'video/mp4' }) });
     const worker = await leasedWorker(cloud.impl);
@@ -209,18 +219,6 @@ describe('device provider recording', () => {
     await worker.worker.dispose(cleanup(true));
     expect(stopDirs(cloud.stopped)).toEqual([expect.stringMatching(VIDEO_DIR)]);
     expect(worker.fake.calls).toEqual([{ method: 'devices.boot', args: { platform: 'ios', device: 'sim-0' } }]);
-  });
-
-  it('keeps a reusable leased session when the provider recording still cannot stop during disposal', async () => {
-    const cloud = recordingProvider({ stop: async () => { throw new Error('stop unavailable'); } });
-    const worker = await leasedWorker(cloud.impl);
-    await worker.handle.artifacts!.startVideo!(testCall());
-    await expect(worker.handle.artifacts!.stopVideo!(testCall())).rejects.toThrow('stop unavailable');
-    await worker.handle.dispose(cleanup());
-    await worker.worker.dispose(cleanup(true));
-    expect(cloud.stopped).toHaveLength(3);
-    expect(new Set(stopDirs(cloud.stopped)).size).toBe(1);
-    expect(worker.fake.methods()).toEqual(['devices.boot']);
   });
 
   it('keeps a recording whose stop failed, so closing the handle stops it once more', async () => {
@@ -454,10 +452,13 @@ describe('device provider recording', () => {
     expect(worker.fake.methods()).toEqual(['devices.boot']);
   });
 
-  it('retries an unconfirmed provider stop during disposal after the handle closed', async () => {
+  it.each([
+    ['succeeds', 2],
+    ['fails again', 3],
+  ] as const)('keeps the reusable session when the disposal retry %s', async (_outcome, failedStops) => {
     let stops = 0;
     const cloud = recordingProvider({ stop: async () => {
-      if (++stops < 3) throw new Error('stop unavailable');
+      if (++stops <= failedStops) throw new Error('stop unavailable');
       return { url: 'https://toy.example/replay.mp4', mediaType: 'video/mp4' };
     } });
     const worker = await leasedWorker(cloud.impl);
@@ -470,7 +471,7 @@ describe('device provider recording', () => {
     expect(worker.fake.methods()).toEqual(['devices.boot']);
   });
 
-  it('shares a pending provider stop and closes a session it may not keep before the stop resolves', async () => {
+  it('closes a revoked session while the provider stop is pending and waits for the close', async () => {
     const stopping = deferred<void>();
     const stopped = deferred<ProviderRecordingResult>();
     const cloud = recordingProvider({ stop: () => { stopping.resolve(); return stopped.promise; } });
@@ -482,15 +483,23 @@ describe('device provider recording', () => {
     budget.abort();
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
     await worker.handle.dispose({ signal: budget.signal });
-    worker.fake.respond('sessions.close', () => ({}));
-    const disposing = worker.worker.dispose(cleanup(false));
+    const closed = deferred<void>();
+    worker.fake.respond('sessions.close', () => closed.promise);
+    const reuse = new AbortController();
+    const disposing = worker.worker.dispose(cleanup(reuse.signal));
     try {
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(worker.fake.methods()).not.toContain('sessions.close');
+      reuse.abort();
       expect(worker.fake.calls.at(-1)).toEqual({ method: 'sessions.close', args: undefined });
       expect(cloud.stopped).toHaveLength(1);
+      stopped.resolve({ url: 'https://toy.example/replay.mp4', mediaType: 'video/mp4' });
+      const nextTurn = new Promise<string>((resolve) => setImmediate(() => resolve('pending')));
+      expect(await Promise.race([disposing, nextTurn])).toBe('pending');
     } finally {
       stopped.resolve({ url: 'https://toy.example/replay.mp4', mediaType: 'video/mp4' });
+      closed.resolve();
       await disposing;
     }
+    expect(worker.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(1);
   });
 });

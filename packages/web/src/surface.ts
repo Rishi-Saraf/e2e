@@ -13,14 +13,11 @@ import os from 'node:os';
 import path from 'node:path';
 import type { BrowserContext, ElementHandle, Frame, FrameLocator, Locator, Page, Request, Route } from 'playwright-core';
 import {
-  Deadline,
+  callAborted,
   EngineError,
   LOCATOR_ACTION_KINDS,
   POINTER_ACTION_KINDS,
   TestError,
-  type ComputedStyleProperty,
-  type ComputedStyleValues,
-  validateComputedStyleProperties,
   type EngineActions,
   type EngineArtifacts,
   type EngineCall,
@@ -70,15 +67,15 @@ import { maskOptions, secureFieldMasks } from './observe.ts';
 import { clipOutsidePage, regionOptions } from './screenshot-region.ts';
 import { SHOWN_SELECTOR } from './shown-selector.ts';
 import { withHiddenCaret } from './screenshot-caret.ts';
-import { NAVIGATION_EVENT_GRACE_MS, watchDocuments } from './document-watch.ts';
+import { readThroughNavigation } from './navigation-reads.ts';
 import { measureViewportIntersection } from './viewport-measure.ts';
-import { connectionAbort, withOperationDeadline, type OperationBound } from './operation-budget.ts';
+import { withOperationDeadline, type OperationBound } from './operation-budget.ts';
 import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
 import { installReaderScripts } from './document-scripts.ts';
 import { scrollToEdge } from './scroll-to.ts';
 import type { WebMedia } from './media.ts';
 import { applyClockCall, readClockNow, type ClockCall } from './clock.ts';
-import { locatedNode, readSemanticsFunction, SECURE_FIELD_SELECTOR, type LocatedFrame, type RawNodeData } from '@e2e-dev/dom';
+import { locatedNode, prefersBase64Transfer, readSemanticsFunction, SECURE_FIELD_SELECTOR, type LocatedFrame, type RawNodeData } from '@e2e-dev/dom';
 import { readSelector, takeReadsFunction } from './read-selector.ts';
 import { httpCredentials, installConfiguredHeaders, configuredHeadersFor } from './protected-app.ts';
 import { RefRegistry } from './refs.ts';
@@ -87,10 +84,9 @@ import { isPersistent, persistentContextLimit } from './options.ts';
 import type { WebWorker } from './worker.ts';
 import {
   dispatchedInput,
-  ErrorLatch,
+  BackgroundHandlers,
   invalidState,
   isClassified,
-  isNavigationRace,
   isPwTimeout,
   message,
   navigationStaleOr,
@@ -98,6 +94,7 @@ import {
   pageScriptFailure,
   staleOr,
   translatePwError,
+  traverseHistory,
 } from './support.ts';
 
 /** Default budget Playwright applies to context operations that carry no explicit timeout. */
@@ -151,15 +148,16 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     stopVideo: (call) => this.requireSession().collectVideo(call),
   };
   /**
-   * Errors raised where nobody awaits them (dialog routing, route handlers)
-   * wait here, reach `onEvent` as `error` events, and fail the next step that enters the handle.
+   * The handlers nobody awaits (dialog routing, route handlers): what they
+   * fail with reaches `onEvent` as `error` events, which core throws from
+   * the next step that enters the handle.
    */
-  readonly latch: ErrorLatch;
+  readonly handlers: BackgroundHandlers;
   readonly dialogs: DialogRouter;
   readonly browserName: BrowserName;
   readonly testIdAttribute: string;
-  /** Opaque id the provider's per-handle lease and recording are named by. */
-  private readonly attemptId = randomUUID();
+  /** The attempt's id, or an opaque one: the provider's per-handle lease and recording are named by it. */
+  private readonly attemptId: string;
   private session: AttemptSession | undefined;
   /** The browser a provider leased for this handle alone, released when it closes. */
   private lease: BrowserLease | undefined;
@@ -195,8 +193,9 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     const { settings } = worker;
     this.browserName = settings.browserName;
     this.testIdAttribute = settings.testIdAttribute;
-    this.latch = new ErrorLatch((error) => this.emit({ type: 'error', error }));
-    this.dialogs = new DialogRouter(this.latch);
+    this.attemptId = options.attemptId ?? randomUUID();
+    this.handlers = new BackgroundHandlers((error) => this.emit({ type: 'error', error }));
+    this.dialogs = new DialogRouter(this.handlers);
     this.documentSetup = worker.configuredInitScripts().map((script) => ({ script }));
     const onEvent = options.onEvent;
     this.emit = (event) => {
@@ -208,7 +207,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     };
     if (!isPersistent(settings)) this.storage = storageOf(this);
     this.trace = options.traced === true
-      ? new TraceFeed((snapshot) => this.emit({ type: 'snapshot', snapshot }), (screen) => this.openTarget(screen), { testIdAttribute: this.testIdAttribute, site: worker.app.site })
+      ? new TraceFeed((snapshot) => this.emit({ type: 'snapshot', snapshot }), (screen) => this.openTarget(screen), { testIdAttribute: this.testIdAttribute, site: worker.app.site, base64Transfer: prefersBase64Transfer(this.browserName) })
       : undefined;
   }
 
@@ -309,12 +308,9 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     }
   }
 
-  /**
-   * Waits for a route or dialog handler still running and reports the error
-   * one of them latched as an `error` event; never throws.
-   */
+  /** Waits for the route and dialog handlers still running, whose failures go out as `error` events; never throws. */
   flush(call: EngineCall): Promise<void> {
-    return this.latch.flush(call);
+    return this.handlers.flush(call);
   }
 
   /** The browser the handle runs on and the user agent its page reports, for the trace header. */
@@ -418,16 +414,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   // --- page access shared with the browser fixture ---
 
-  /**
-   * The attempt's open page, or undefined, for a reader beside the test (the
-   * trace): unlike `requirePage`, it leaves an error a handler latched for
-   * the test's next operation to throw.
-   */
+  /** The attempt's open page, or undefined, for a reader beside the test (the trace): unlike `requirePage`, it never throws. */
   private openPage(): Page | undefined {
     return this.openTarget(undefined)?.page;
   }
 
-  /** The open tab `screen` names, or the one shown for none, without the error latch; undefined when it is not open. */
+  /** The open tab `screen` names, or the one shown for none; undefined when it is not open. */
   private openTarget(screen: string | undefined): TabTarget | undefined {
     try {
       return this.session?.target(screen);
@@ -443,7 +435,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * when it has none.
    */
   async targetOf(operation: EngineCall, options: OpenPage = {}): Promise<TabTarget> {
-    this.latch.throwPending();
     const target = await this.requireSession().readyTarget(operation.screenId, options);
     target.checkpoint(operation.signal, 'tab setup')();
     return target;
@@ -455,7 +446,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * in the order they were made.
    */
   onTab<T>(operation: EngineCall, work: (tab: TabTarget) => Promise<T>): Promise<T> {
-    this.latch.throwPending();
     const { target, ready } = this.requireSession().resolved(operation.screenId);
     if (ready === undefined) return work(target);
     // The setup can outlast the operation: nothing reaches the page once its caller was told it failed.
@@ -466,14 +456,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   requirePage(): Page {
-    this.latch.throwPending();
     const page = this.requireSession().current().page;
     if (page === null || page.isClosed()) throw invalidState(NO_PAGE_OPEN);
     return page;
   }
 
   requireContext(): BrowserContext {
-    this.latch.throwPending();
     return this.requireSession().current().context;
   }
 
@@ -514,8 +502,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   /**
-   * The single entry of every operation: rethrows an error latched on an
-   * unawaited path, refuses a cancelled operation, races `fn` against the
+   * The single entry of every operation: refuses a cancelled operation, races `fn` against the
    * operation signal so an abort mid-call surfaces as `CANCELLED` instead of
    * waiting out Playwright, bounds it by the operation's budget so a call a
    * hung page never answers is `OPERATION_TIMEOUT`, and translates raw errors at the contract
@@ -530,15 +517,11 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     translate: (cause: unknown, label: string) => Error = translatePwError,
     bound: OperationBound = 'deadline',
   ): Promise<T> {
-    this.latch.throwPending();
     try {
       return this.session === undefined
         ? await withOperationDeadline(operation, label, (remaining) => fn({ ...operation, ...remaining() }), bound)
         : await this.session.run(operation, label, fn, bound);
     } catch (cause) {
-      // A handler error latched while the operation ran is its cause: a route
-      // that refused its own arguments aborts the request the step waited on.
-      this.latch.throwPending();
       throw translate(cause, label);
     }
   }
@@ -559,7 +542,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   back(operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'navigation', (currentOperation) =>
-      this.navigating(currentOperation, (page) => page.goBack({ waitUntil: 'load', timeout: currentOperation.timeoutMs })),
+      this.navigating(currentOperation, (page) => traverseHistory(page, 'back', this.browserName, currentOperation)),
     ));
   }
 
@@ -583,7 +566,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   /** The attempt's open tabs, in the order they opened. */
   tabs(): readonly AttemptTab[] {
-    this.latch.throwPending();
     return this.requireSession().openTabs();
   }
 
@@ -621,7 +603,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   resize(size: ViewportSize, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'resize', async (currentOperation) => {
       await this.setViewport(size);
-      if (currentOperation.signal.aborted) throw connectionAbort(currentOperation.signal, 'resize');
+      if (currentOperation.signal.aborted) throw callAborted(currentOperation.signal, 'resize');
       if (operation.screenId !== undefined) await this.targetOf(currentOperation);
     }));
   }
@@ -677,31 +659,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     }
   }
 
-  /**
-   * Runs page code that may send the page to another document. When it fails
-   * because the page navigated under it, the new document is left to load
-   * before the failure is thrown, so the step after it does not race that
-   * navigation. The failure itself is thrown unchanged.
-   */
-  async throughNavigation<T>(page: Page, operation: EngineCall, work: () => Promise<T>): Promise<T> {
-    const deadline = new Deadline(operation.timeoutMs);
-    const documents = watchDocuments(page);
-    try {
-      return await work();
-    } catch (cause) {
-      if (isNavigationRace(cause) && !isPwTimeout(cause) && !operation.signal.aborted) {
-        // As in `screenshot`: the rejection can arrive before the commit's `framenavigated`.
-        await documents.whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
-        if (documents.replaced()) {
-          await page.waitForLoadState('load', { timeout: Math.max(1, deadline.remaining()) }).catch(() => undefined);
-        }
-      }
-      throw cause;
-    } finally {
-      documents.stop();
-    }
-  }
-
   /** Resolves with what an action resolved with once the trace has the screen it left (`TraceFeed.screenAfterAction`); an action that failed leaves none. */
   private async acted<T>(operation: EngineCall, work: Promise<T>): Promise<T> {
     const result = await work;
@@ -724,33 +681,13 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     });
   }
 
-  /** Reads computed styles from the element an observation ref names, without input or actionability waits. */
-  async readStyle(ref: NodeRef, properties: readonly ComputedStyleProperty[], operation: EngineCall): Promise<ComputedStyleValues> {
-    const requested = validateComputedStyleProperties(properties);
-    return this.guard(operation, 'read computed style', (currentOperation) => this.onTab(currentOperation, async ({ refs }) => {
-      const target = await refs.lookup(ref);
-      if (target.kind !== 'element') {
-        throw new EngineError('NODE_STALE', `node reference ${ref.id} is not from an observation`, { retryable: false });
-      }
-      currentOperation.signal.throwIfAborted();
-      const style = await target.element.evaluate((element, names) => {
-        const view = element.ownerDocument.defaultView;
-        if (!element.isConnected || view === null) return null;
-        const computed = view.getComputedStyle(element);
-        return Object.fromEntries(names.map((name) => [name, computed.getPropertyValue(name)]));
-      }, requested);
-      if (style === null) throw new EngineError('NODE_STALE', 'node is detached; observe again before reading', { retryable: true });
-      return style;
-    }), navigationStaleOr);
-  }
-
   /**
    * Measures how much of a located or observed element is inside the
    * viewport with the page's `IntersectionObserver`, the check Playwright's
    * `toBeInViewport` makes, so scrolling and overflow ancestors and frames
    * clip it. An element with no box, or an empty one, is outside. It runs
-   * in the page's own world, as `readStyle` does, so an app that replaces
-   * `IntersectionObserver` changes what it reads.
+   * in the page's own world, so an app that replaces `IntersectionObserver`
+   * changes what it reads.
    */
   measureViewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection> {
     return this.guard(operation, 'measure viewport intersection', (currentOperation) => this.readingTab(currentOperation, async (tab) => {
@@ -890,7 +827,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           );
     if (currentOperation.signal.aborted) {
       releaseHandles();
-      throw connectionAbort(currentOperation.signal, 'locate');
+      throw callAborted(currentOperation.signal, 'locate');
     }
     try { tab.check(); } catch (cause) {
       releaseHandles();
@@ -1096,15 +1033,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   /** Redacted at the source: secure fields in every frame are masked, and the caret is hidden without editing styles, as in observation pixels. The viewport, or the page region `options` asks for. */
   private screenshot(options: EngineScreenshotOptions, operation: EngineCall): Promise<Blob> {
-    return this.guard(operation, 'screenshot', (currentOperation) => this.onTab(currentOperation, async ({ page }) => {
-      const deadline = new Deadline(currentOperation.timeoutMs);
+    return this.guard(operation, 'screenshot', (currentOperation) => this.onTab(currentOperation, ({ page }) => {
       // The masks are resolved in the document showing when the capture
       // starts. A capture that fails while the page replaces that document
       // is taken of the replacing one, masked by the same rule, within the
       // step's own deadline.
-      for (;;) {
-        this.latch.throwPending();
-        const documents = watchDocuments(page);
+      return readThroughNavigation(page, currentOperation, 'screenshot', async (deadline) => {
         try {
           const masks = await secureFieldMasks(page);
           const png = await withHiddenCaret(page, () => page.screenshot({
@@ -1115,26 +1049,9 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           }));
           return new Blob([new Uint8Array(png)], { type: 'image/png' });
         } catch (cause) {
-          const outside = clipOutsidePage(cause, options);
-          if (outside !== undefined) throw outside;
-          // The capture can reject before `framenavigated` is delivered. The
-          // event is already in flight when the context was destroyed, so a
-          // short wait tells a real navigation from an error that only looks
-          // like one.
-          if (!documents.replaced() && isNavigationRace(cause) && !isPwTimeout(cause) && !currentOperation.signal.aborted) {
-            await documents.whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
-          }
-          if (!documents.replaced() || isPwTimeout(cause) || currentOperation.signal.aborted) throw cause;
-          if (deadline.expired()) {
-            throw new EngineError('OPERATION_TIMEOUT', `screenshot timed out: the page replaced its document during every capture for ${currentOperation.timeoutMs}ms`, {
-              retryable: false,
-              cause,
-            });
-          }
-        } finally {
-          documents.stop();
+          throw clipOutsidePage(cause, options) ?? cause;
         }
-      }
+      });
     }));
   }
 
@@ -1171,15 +1088,15 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     const { refs, page } = tab;
     const capture = refs.beginCapture();
     const captured = await captureObservation(page, refs, {
-      testIdAttribute: this.testIdAttribute, site: this.worker.app.site,
+      testIdAttribute: this.testIdAttribute, site: this.worker.app.site, base64Transfer: prefersBase64Transfer(this.browserName),
     }, operation, options);
     const { snapshot, generation } = captured;
     try {
-      if (operation.signal.aborted) throw connectionAbort(operation.signal, 'observe');
+      if (operation.signal.aborted) throw callAborted(operation.signal, 'observe');
       tab.check();
       refs.publish(capture, captured);
       tab.observed();
-      return snapshot;
+      return withScreens(snapshot, this.requireSession(), tab.tab);
     } catch (cause) {
       RefRegistry.dispose(generation);
       throw cause;
@@ -1192,6 +1109,13 @@ function frameScope(page: Page, expression: LocatorExpression): Page | FrameLoca
   let scope: Page | FrameLocator = page;
   for (const selector of frameSelectors(expression)) scope = scope.frameLocator(selector);
   return scope;
+}
+
+/** The snapshot with the open tabs, two or more, and the place of the one observed, read off the session: no tab's page is asked anything. */
+function withScreens(snapshot: EngineSnapshot, session: AttemptSession, observed: AttemptTab): EngineSnapshot {
+  const open = session.openTabs().filter((tab) => session.isOpen(tab));
+  const active = open.indexOf(observed);
+  return open.length >= 2 && active >= 0 ? { ...snapshot, screens: { count: open.length, active } } : snapshot;
 }
 
 /** The frame a request belongs to; undefined for a popup's first navigation, which Playwright issues before the popup's frame exists. */

@@ -1,6 +1,7 @@
 /** Compile-time assertions for the handle `mobile()` returns: named by this package, accepted wherever an engine handle is. */
+import { launch, type Context } from '@e2e-dev/core';
 import type { EngineHandle, EngineSessionHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
-import { test as baseTest } from 'e2e';
+import { createTest, defineConfig, test as baseTest, type Context as TestContext } from 'e2e';
 import { mobile, test, type Device, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
 import type {
   Device as EntryDevice,
@@ -34,6 +35,20 @@ void (entryDevice.viewport() satisfies Promise<ViewportSize>);
 void (fixtures.context.viewport() satisfies Promise<ViewportSize>);
 void (fixtures.context.metadata.deviceId satisfies string);
 void (fixtures.context.platform satisfies 'ios' | 'android');
+void (fixtures.context satisfies TestContext);
+// @ts-expect-error a mobile test fixture has no storage API
+void fixtures.context.storage;
+const phone = await launch(mobile({ platform: 'ios' }));
+void (phone satisfies Context<MobileEngine<'ios'>>);
+void (phone satisfies Context);
+const sibling = await phone.create({ storage: await phone.storage.get() });
+void (sibling.platform satisfies 'ios');
+void (sibling.screen.keyboard.dismiss() satisfies Promise<void>);
+void (sibling.viewport() satisfies Promise<ViewportSize>);
+// @ts-expect-error the mobile engine has one screen
+void sibling.screens();
+// @ts-expect-error launched contexts have no test name
+void sibling.name;
 // The deprecated `device` fixture has the same members.
 void (fixtures.device.viewport() satisfies Promise<ViewportSize>);
 
@@ -101,3 +116,12 @@ configTest.beforeAll(async ({ platform }) => { void platform; });
 configTest.beforeAll(async ({ device: workerDevice }) => { await workerDevice.lock(); });
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 configTest.beforeAll(async ({ context }) => { void context.name; });
+
+// createTest preserves the mobile context type on context.create().
+const createdMobileTest = createTest(defineConfig({ targets: [{ engine: mobile({ platform: 'ios' }) }] }));
+createdMobileTest('preserves mobile context on create()', async ({ context }) => {
+  const second = await context.create({ name: 'second' });
+  await second.setLocale('pl-PL');
+  await second.installApp();
+  await second.close();
+});

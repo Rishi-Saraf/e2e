@@ -7,7 +7,7 @@
 import { stripVTControlCharacters } from 'node:util';
 import picocolors from 'picocolors';
 import type { CacheWrite } from '@e2e-dev/core/lib/cache/context';
-import { sanitizeText, truncateUtf8 } from '@e2e-dev/core/lib/internal/errors';
+import { recordedText, sanitizeText, truncateUtf8 } from '@e2e-dev/core/lib/internal/errors';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import type { ResultStatus } from '@e2e-dev/core/lib/run/records';
 import type { StepModelInfo, StepRecord } from '@e2e-dev/core/lib/run/steps';
@@ -22,7 +22,7 @@ export const F_CROSS = '×';
 
 /**
  * A step's call under the session it ran on when that is not the test's
- * own, `launch-1 › locator.tap`: how the terminal and the trace page list
+ * own, `reviewer › locator.tap`: how the terminal and the trace page list
  * such a step. `actor` and `call` come already escaped for the format.
  */
 export function withActor(actor: string | undefined, call: string): string {
@@ -50,7 +50,7 @@ export function bounded(text: string): string {
  * when no list reporter shows it.
  */
 export function failureLine(error: { readonly code: string; readonly message: string }): string {
-  return `${bounded(error.code)}: ${bounded(redactError(error.message))}\n`;
+  return `${bounded(error.code)}: ${bounded(recordedText(error.message, redactError))}\n`;
 }
 
 /**
@@ -74,9 +74,15 @@ export function terminalRows(): number {
   return process.stdout.rows || process.stderr.rows || 40;
 }
 
-/** vitest's duration format: whole milliseconds under a second, two decimals above. */
+/**
+ * vitest's duration format: whole milliseconds under a second, two decimals
+ * from a second up. Rounds before choosing the unit, so 999.6 ms is `1.00s`
+ * and never `1000ms`.
+ */
 export function formatTime(ms: number): string {
-  return ms > 1_000 ? `${(ms / 1_000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+  const rounded = Math.round(ms);
+  if (rounded < 1_000) return `${rounded}ms`;
+  return `${(ms / 1_000).toFixed(2)}s`;
 }
 
 /** A span as `11m 23s`. Rounds to whole seconds first, so 119.5 s is `2m 0s` and never `1m 60s`. */

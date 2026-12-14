@@ -1,0 +1,227 @@
+---
+title: Komentarze w pull requestach
+sidebarTitle: Komentarze w PR-ach na GitHubie
+description: "Publikuj wyniki testów e2e jako komentarz w pull requeście z GitHub Actions za pomocą reportera @e2e-dev/github, który dla każdego przebiegu utrzymuje jeden, zawsze aktualny komentarz."
+"og:image": "https://e2e.com/docs/images/og/github.png?v=be9fcc65d9"
+"twitter:image": "https://e2e.com/docs/images/og/github.png?v=be9fcc65d9"
+---
+
+`@e2e-dev/github` to reporter, który publikuje wyniki testów jako komentarz
+w pull requeście z GitHub Actions i zapisuje je w podsumowaniu joba.
+Ponowne uruchomienie aktualizuje ten sam komentarz.
+
+## Konfiguracja
+
+<CodeGroup>
+```bash npm
+npm install --save-dev @e2e-dev/github
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/github
+```
+
+```bash bun
+bun add -d @e2e-dev/github
+```
+</CodeGroup>
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { github } from '@e2e-dev/github';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  reporters: ['list', github()],
+} satisfies E2EConfig;
+```
+
+Nadaj workflowowi uprawnienie `pull-requests: write`. Przekaż `GITHUB_TOKEN`
+do kroku z testami:
+
+```yaml title=".github/workflows/e2e.yml"
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  e2e:
+    steps:
+      # ...checkout, install, browsers
+      - name: Run e2e
+        run: npx e2e run --reporter list,junit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Upload artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts
+          path: .e2e/results
+```
+
+Przesyłaj artefakty także wtedy, gdy test przejdzie przy ponownej próbie:
+linki do dowodów przy każdym błędzie otwierają sekcję Artifacts przebiegu
+workflowu. Zostaw `path: .e2e/results`, aby pobrane pliki miały te same
+katalogi dla poszczególnych testów co raport.
+
+Linki do kodu źródłowego zaczynają się od najbliższego katalogu z `.git`
+wewnątrz `GITHUB_WORKSPACE`. Projekt w podkatalogu, np. `packages/e2e-tests`,
+dostaje linki z tą ścieżką. `actions/checkout` z parametrem `path` też
+działa.
+
+## Komentarz
+
+```markdown expandable
+### 🔴 e2e: 1 failed, 1 flaky, 3 passed, 1 skipped
+9 agent steps · 4 replayed from cache · 31 model calls · 128k tokens (62% cached) · $0.31
+
+**🔴 billing › upgrades to Pro**  
+[tests/billing.e2e.ts:12](https://github.com/acme/shop/blob/1a2b3c/tests/billing.e2e.ts#L12)
+
+**ASSERTION_FAILED** at step 4 of 6: `agent.act` "Pick the Pro plan and pay", after 38.0s and 12 model calls
+
+> expected heading "Your cart" to be visible
+> The Pay button opened a page that still shows the Free plan.
+
+- Failed the same way on both attempts: **ASSERTION_FAILED** at step 4.
+- Turn 9: `tap({"target":"n41"})` → Screen changed: /checkout/plan. New: #n50 heading "Free plan"
+- Screen: `/checkout/plan`
+
+Evidence: [screenshot](https://github.com/acme/shop/actions/runs/123#artifacts), [video](https://github.com/acme/shop/actions/runs/123#artifacts)
+
+<details>
+<summary>⚠️ 1 flaky test passed on a retry</summary>
+
+**⚠️ invite a member by email**  
+[tests/team.e2e.ts:21](https://github.com/acme/shop/blob/1a2b3c/tests/team.e2e.ts#L21)
+
+**STEP_TIMEOUT** at step 3 of 3: `agent.waitFor` "the invitation email", after 30.0s
+
+> the invitation email took too long
+
+Evidence: [screenshot](https://github.com/acme/shop/actions/runs/123#artifacts)
+</details>
+
+<details>
+<summary>All 6 tests in 5 files</summary>
+
+| | Test | Agent | Time |
+| --- | --- | --- | --- |
+| 🔴 | **tests/billing.e2e.ts** · 1 failed | 3 steps · 19 calls | 41.2s |
+| 🔴 | billing › upgrades to Pro | 3 steps · 19 calls | 41.2s |
+| ⚠️ | **tests/team.e2e.ts** · 1 flaky | 1 step | 6.4s |
+| ⚠️ | invite a member by email (1 failed attempt first) | 1 step | 6.4s |
+...
+</details>
+
+<sub>Tested by [e2e](https://e2e.com) 0.13.0 · 2m 15s · web · [run artifacts](https://github.com/acme/shop/actions/runs/123#artifacts)</sub>
+```
+
+Błędy całego przebiegu, jeśli wystąpią, pojawiają się przed nieudanymi
+testami. Lista testów ma kolumnę agenta tylko wtedy, gdy przebieg korzystał
+z agenta.
+
+Gdy [filtry testów](/filters) pominęły część testów, nagłówek komentarza to
+pokazuje, np. `e2e: 7 passed, 35 left out by filters`, więc taki przebieg
+nigdy nie wygląda na przebieg całego zestawu testów. Nad listą testów jedna
+linia wskazuje zmianę, którą oceniały filtry, np.
+`12 files changed since abc1234`, potem każdy filtr ma własną linię z testami, które
+zachował, a zwinięta tabela wymienia każdy pominięty test z powodem. Gdy
+żaden filtr się nie uruchomił, np. dlatego, że nie zmienił się żaden plik,
+linia podaje powód.
+
+Reporter skraca duży raport, aby zmieścił się w limicie długości komentarza
+na GitHubie. Tekst z aplikacji, który GitHub zamieniłby na wzmiankę, link do
+issue lub URL, pojawia się jako kod, więc ekran z tekstem `@someone` nikogo
+nie powiadamia. Wbudowany reporter `markdown` zapisuje to samo podsumowanie
+w `.e2e/summary.md`.
+
+## Ponowne uruchamianie nieudanych testów
+
+Ponowne uruchomienie z `--last-failed` aktualizuje komentarz tak, że razem
+z pierwszym przebiegiem tworzy jeden przebieg obejmujący cały zestaw testów:
+
+```yaml
+      - name: Run e2e
+        run: npx e2e run || npx e2e run --last-failed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+```
+
+| Pierwszy przebieg | Ponowne uruchomienie | Komentarz pokazuje |
+| --- | --- | --- |
+| nie przeszedł | przeszedł | flaky |
+| nie przeszedł | nie przeszedł | failed |
+| przerwany | przeszedł | passed |
+| dowolny inny wynik | nieuruchomiony | wynik z pierwszego przebiegu |
+
+Komentarz zachowuje linie filtrów i pominięte testy z pierwszego przebiegu.
+Drugie ponowne uruchomienie jest dołączane w ten sam sposób, więc wyniki
+pierwszego przebiegu zostają w komentarzu.
+
+Komentarz pozostaje czerwony, jeśli ponowne uruchomienie pominęło coś, co
+miało uruchomić: nieudany test, test, który `--max-failures` lub
+`--max-duration` zatrzymały przed jego uruchomieniem, albo nieudany hook
+`beforeAll` lub `afterAll`, którego testy wykluczył inny filtr. Komentarz
+pokazuje ⏹️, gdy ponowne uruchomienie pominęło test, którego pierwszy
+przebieg nie dokończył. Kod wyjścia samego ponownego uruchomienia uwzględnia
+tylko to, co ono uruchomiło. Dowody każdej próby prowadzą do jej własnych
+plików.
+
+## Joby z macierzą
+
+Reporter znajduje swój komentarz po projekcie, workflowie i jobie, a te są
+wspólne dla wszystkich jobów z macierzy. Ustaw każdemu wpisowi macierzy
+własny `key`:
+
+```ts
+reporters: ['list', github({ key: process.env.MATRIX_BROWSER })],
+```
+
+Ustaw `MATRIX_BROWSER: ${{ matrix.browser }}` w `env` kroku. Klucz pojawia
+się w nagłówku, np. `e2e chromium: 77 passed`. Nie zmieniaj go między
+przebiegami, aby ponowne uruchomienie aktualizowało istniejący komentarz.
+
+## Eksploracje
+
+Przebieg [`e2e explore`](/explore) publikuje własny komentarz, więc jeden
+job może uruchomić testy, a potem eksplorację. Podaj eksploracji osobny
+`--output`, np. `npx e2e explore --output .e2e-explore`, i prześlij też ten
+katalog. W przeciwnym razie eksploracja zastąpi wyniki przebiegu testów,
+a linki do dowodów w komentarzu z przebiegu testów przestaną działać.
+
+## Gdy nic nie zostaje opublikowane
+
+Reporter nigdy nie zmienia statusu ani kodu wyjścia przebiegu. Gdy nie może
+opublikować komentarza, jeden wiersz pod podsumowaniem podaje powód:
+
+```
+       GitHub  not posted: set GITHUB_TOKEN in the step's env (GITHUB_TOKEN: ${{ github.token }}); written to the job summary
+```
+
+| Sytuacja | Co się dzieje |
+| --- | --- |
+| Poza GitHub Actions | Nic nie zostaje zapisane. Wiersz o tym informuje. |
+| Przebieg workflowu uruchomiony przez `push`, `schedule` lub `workflow_dispatch` | Podsumowanie joba zostaje zapisane. Nie ma pull requesta, w którym można dodać komentarz. |
+| Brak `GITHUB_TOKEN` w `env` kroku | Podsumowanie joba zostaje zapisane. Wiersz pokazuje linię do dodania. Reporter odczytuje też `GH_TOKEN`. |
+| Zdarzenie `pull_request` z forka | Token jest tylko do odczytu, więc publikowanie kończy się błędem. Wiersz podaje przyczynę. |
+| Zdarzenie `issue_comment` | W wątku pull requesta komentarz nie ma linków do kodu źródłowego, bo commit pobrany w jobie jest na domyślnym branchu. |
+| Brak `pull-requests: write` | Publikowanie kończy się błędem, a reporter podaje nazwę brakującego uprawnienia. |
+| Limit zapytań do API GitHuba | Publikowanie zostaje przerwane, a reporter zgłasza przekroczenie limitu zapytań. Zanim ponownie uruchomisz job, poczekaj na reset limitu lub na czas z `Retry-After`. |
+
+Reporter odczytuje token po zakończeniu przebiegu, a raport go nie zawiera.
+Na GitHub Enterprise Server reporter korzysta z `GITHUB_SERVER_URL`
+i `GITHUB_API_URL`.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="GitHub Actions" icon="/images/integrations/github-actions.svg" href="/ci/github-actions">
+    Pełny workflow: instalacja, przeglądarki, cache i artefakty.
+  </Card>
+  <Card title="Debugowanie przebiegu" icon="magnifying-glass" href="/debugging">
+    Przejrzyj stronę trace'a, do której linkuje każdy błąd.
+  </Card>
+</CardGroup>

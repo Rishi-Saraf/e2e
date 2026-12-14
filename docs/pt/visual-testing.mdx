@@ -129,9 +129,10 @@ Essa máquina também não escreve capturas de tela, nem com
 ## Quando falha
 
 O matcher tira capturas de tela até que uma corresponda, ou até que o tempo
-limite da asserção (`assertionTimeout`, 5 s) acabe. Em uma divergência, a
-falha informa o número de pixels diferentes e três imagens nos resultados do
-teste: `-diff`, com os pixels alterados em vermelho, `-actual` e `-expected`.
+limite da asserção ([`expect.timeout`](/reference/config#expect-timeout), 5 s)
+acabe. Em uma divergência, a falha informa o número de pixels diferentes e
+três imagens nos resultados do teste: `-diff`, com os pixels alterados em
+vermelho, `-actual` e `-expected`.
 
 ```text
 2173 pixels (0.24% of the image) differ from tests/home.e2e.ts-snapshots/screen-web-darwin.png; run with --update-snapshots to keep this run's
@@ -160,7 +161,7 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `maxDiffPixelRatio` | `0` | Que fração dos pixels pode diferir, de 0 a 1 |
 | `mask` | nenhum | Localizadores pintados por cima antes da comparação, para conteúdo que muda entre execuções |
 | `maskColor` | `#ff00ff` | Cor das caixas da máscara |
-| `timeout` | `assertionTimeout` | Orçamento da asserção em milissegundos |
+| `timeout` | `expect.timeout` | Orçamento da asserção em milissegundos |
 
 Para definir uma tolerância para todas as chamadas, coloque-a na configuração
 (disponível a partir do `e2e` 0.27.0). Uma opção que uma chamada define

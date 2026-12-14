@@ -52,6 +52,8 @@ export interface TargetWorkerDeps {
   /** See `TargetExecutorOptions.rerunDir`. */
   readonly rerunDir: string | undefined;
   readonly headed: boolean;
+  /** See `WorkerBootstrap.workerSlot`. */
+  readonly workerSlot: number;
   /** See `WorkerEngineOptions.worker`. */
   readonly worker?: unknown;
   /** Whether the worker has a process of its own; see `TargetExecutorOptions.isolated`. */
@@ -150,6 +152,8 @@ export class TargetWorker {
         onEvent: (event) => {
           if (event.type === 'notice') this.host.emit({ type: 'notice', message: event.message });
         },
+        noticeLabel: `worker ${String(deps.workerSlot)}`,
+        onTargetNotice: (message) => this.host.emit({ type: 'notice', message, perTarget: true }),
         events: {
           onResult: (result) => {
             // Teardown after the result (an afterAll) belongs to no pair.

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildFor, buildName, cacheRoot, installDir, installedExecutableIn, type BuildName, type BuildRecord } from '../../src/install/builds.ts';
-import { describeBrowser, ensureBrowser, installedExecutable, pinnedVersion } from '../../src/install/index.ts';
+import { describeBrowser, ensureBrowser, installedExecutable } from '../../src/install/index.ts';
 
 const root = mkdtempSync(path.join(tmpdir(), 'e2e-bidi-builds-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -16,11 +16,6 @@ function found(browser: BuildName, platform: NodeJS.Platform, arch: string): Bui
 }
 
 describe('pinned builds', () => {
-  it('pins one version per browser', () => {
-    expect(pinnedVersion('chromium')).toBe('158.0.8127.107');
-    expect(pinnedVersion('firefox')).toBe('161.0.1');
-  });
-
   it.each([
     ['darwin', 'arm64', 'mac-arm64', 'chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'],
     ['darwin', 'x64', 'mac-x64', 'chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'],

@@ -1,0 +1,100 @@
+name: pr-triage
+
+# Applies size and team labels, checks community PR policy, and drops a stale
+# Ready for Human Review label. The markers run with no permissions. This
+# workflow reads the PR from GitHub and checks out only the default branch.
+on:
+  workflow_run:
+    workflows: [pr-pushed, pr-updated]
+    types: [requested, completed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+# Pushes and real updates each have their own queue per head branch, so an
+# update event can never cancel a pending push drop, and a skipped same-repo
+# update stays in a throwaway queue of its own.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event.workflow_run.name }}-${{ github.event.action }}-${{ github.event.workflow_run.name == 'pr-updated' && github.event.workflow_run.conclusion == 'skipped' && github.event.workflow_run.head_repository.full_name == github.repository && 'skip' || 'run' }}-${{ github.event.workflow_run.head_repository.full_name }}:${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  triage:
+    # requested keeps the push drop immediate. Only same-repo updates can
+    # opt out of triage by skipping their marker. All triage decisions use
+    # live GitHub API data.
+    if: >-
+      ${{ github.event.workflow_run.event == 'pull_request'
+          && github.event.workflow_run.head_repository
+          && (github.event.workflow_run.name == 'pr-pushed' && github.event.action == 'requested'
+              || github.event.workflow_run.name == 'pr-updated' && github.event.action == 'completed'
+                 && !(github.event.workflow_run.conclusion == 'skipped'
+                      && github.event.workflow_run.head_repository.full_name == github.repository)) }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          # Cone mode includes .github/team.txt and scripts/docs-languages.ts.
+          sparse-checkout: |
+            scripts/pr-policy
+            scripts/pr-size
+            scripts/workflow-run
+            .github/actions/node
+          persist-credentials: false
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+      - name: Find the PR
+        id: pr
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/workflow-run/pull-request.ts
+      - name: Drop the review label
+        if: ${{ steps.pr.outputs.number }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          PUSHED: ${{ github.event.workflow_run.name == 'pr-pushed' }}
+        run: |
+          pr_status=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.draft, any(.labels[]; .name == "Ready for Human Review"), any(.labels[]; .name == "needs:maintainer-decision")] | @tsv')
+          read -r draft ready decision <<< "$pr_status"
+          if [ "$ready" != true ]; then exit 0; fi
+          if [ "$PUSHED" != true ] && [ "$draft" != true ] && [ "$decision" != true ]; then exit 0; fi
+          # The review sweep can remove the label after the read.
+          if ! out=$(gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/Ready%20for%20Human%20Review" --silent 2>&1); then
+            grep -q 'HTTP 404' <<< "$out" || { echo "$out" >&2; exit 1; }
+          fi
+      - name: Label the PR size
+        if: ${{ !cancelled() && steps.pr.outputs.number && github.event.workflow_run.name == 'pr-pushed' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIAGE_PULL_REQUEST: ${{ steps.pr.outputs.snapshot }}
+        run: node scripts/pr-size/label.ts
+      - name: Label team PRs
+        if: ${{ !cancelled() && steps.pr.outputs.number && github.event.workflow_run.name == 'pr-pushed' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          AUTHOR: ${{ steps.pr.outputs.author }}
+        run: |
+          # Private org members and outside collaborators can have the same
+          # author association. Use the explicit team list instead.
+          if grep -qixF -- "$AUTHOR" .github/team.txt; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=e2e team' --silent
+          fi
+      - name: Check the PR policy
+        if: ${{ !cancelled() && steps.pr.outputs.number }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIAGE_PULL_REQUEST: ${{ steps.pr.outputs.snapshot }}
+        run: node scripts/pr-policy/check.ts
+      - name: Announce a takeover
+        if: ${{ !cancelled() && steps.pr.outputs.number }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TRIAGE_PULL_REQUEST: ${{ steps.pr.outputs.snapshot }}
+        run: node scripts/pr-policy/takeover.ts

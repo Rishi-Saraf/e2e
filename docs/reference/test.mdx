@@ -45,6 +45,7 @@ describe('checkout', { tags: ['billing'] }, () => {
 | [`test.only`](#test-only) | `TestCase` |
 | [`test.setup`](#test-setup) | `TestCase` |
 | [`test.extend`](#test-extend) | `TestAPI` |
+| [`createTest`](#createtest) | `TestAPI` |
 | [`describe`](#describe) | `void` |
 | [`describe.fail`](#describe-fail) | `void` |
 | [`describe.configure`](#describe-configure) | `void` |
@@ -485,6 +486,45 @@ export const test = base.extend<MobileFixtures>(); // types only
   3. The config's type (`typeof config`), used to type fixtures from the
      config.
      See [Engine fixtures across targets](#engine-fixtures-across-targets).
+
+#### `createTest`
+
+Available from `e2e` 0.27.0.
+
+Returns a `test` function tied to `config`, typed with the test and worker
+fixtures of every target and [`services`](/reference/config#services) entry in
+`config`.
+
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+```
+
+- Infers target, platform, and service types directly from `config` without
+  writing `test.extend<{}, {}, typeof config>()`. Write `e2e.config.ts` with
+  [`defineConfig`](/reference/config#defineconfig) or
+  `as const satisfies E2EConfig` so the target types stay inferred.
+- Chain `.extend(...)` on the returned `test` to add custom fixtures on top of
+  the inferred engine and service fixtures.
+- If you publish the fixture from a shared package, list `@e2e-dev/core` in
+  its `dependencies` or `peerDependencies`. TypeScript can then name the
+  engine types in the package's declarations with pnpm.
+- If `--config` loads a different config, collecting tests or hooks from this
+  fixture throws `COLLECTION_ERROR`. This includes a CI config that spreads
+  the original into a new object. Avoid mutating and re-exporting the same
+  object from another file. The runner can't distinguish the two exports,
+  and the fixture types can then disagree with the target that runs.
+  Use `process.env.CI` inside one config for CI overrides.
+- In a long-lived `e2e/runner` process, restart after a mismatch error or a run
+  with an inline config before running with the matching config file (this does
+  not affect the CLI, `--watch`, or `e2e mcp`).
+- Import the config with a plain path, such as
+  `import config from '../e2e.config.js'` (a query string or hash fails the
+  check when running with a config file).
+- See [`e2e init`](/reference/cli#e2e-init) for the generated project layout.
 
 #### `describe`
 
@@ -1251,14 +1291,20 @@ export const test = base.extend<{}, { database: Database }>({
 #### Engine fixtures across targets
 
 On web, `context.clearKeychain` is `undefined`, so a test that checks for it
-can run there too. The fixtures of every target are typed by the third type
-argument of [`test.extend`](#test-extend):
+can run there too. The fixtures of every target are inferred from
+`e2e.config.ts` by [`createTest`](#createtest) (available from `e2e` 0.27.0) or
+the third type argument of [`test.extend`](#test-extend):
 
-```ts
-import { test as base } from 'e2e';
-import type config from '../e2e.config.ts';
+```ts title="tests/e2e-fixtures.ts"
+import { createTest } from 'e2e';
+import config from '../e2e.config.js';
 
-export const test = base.extend<{}, {}, typeof config>();
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+```
+
+```ts title="tests/sign-out.e2e.ts"
+import { test } from './e2e-fixtures.js';
 
 test('signs out', async ({ app, context }) => {
   if (context.platform === 'ios') {

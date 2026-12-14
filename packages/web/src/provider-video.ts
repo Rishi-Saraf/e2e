@@ -9,8 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
-import { EngineError, stopProviderRecording, type VideoSegment } from '@e2e-dev/core/engine';
-import { connectionAbort } from './operation-budget.ts';
+import { callAborted, EngineError, type VideoSegment } from '@e2e-dev/core/engine';
+import { stopProviderRecording } from './provider-recording.ts';
 import type { LeaseRecording } from './provider.ts';
 import type { AttemptVideo } from './video.ts';
 
@@ -44,7 +44,7 @@ export class ProviderVideo implements AttemptVideo {
       return;
     }
     await this.discard(started);
-    throw signal.aborted ? connectionAbort(signal, 'video') : new EngineError('INVALID_STATE', 'the video started after its handle closed', { retryable: false });
+    throw signal.aborted ? callAborted(signal, 'video') : new EngineError('INVALID_STATE', 'the video started after its handle closed', { retryable: false });
   }
 
   /** Pages come and go under one recording of the browser. */

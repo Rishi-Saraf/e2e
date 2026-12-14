@@ -18,6 +18,8 @@ import { checkInputWindow, holdInput } from './input-window.ts';
 import { activeUnder, nextFrame, nodeOp, type NodeOps } from './in-page/node-ops.ts';
 import {
   CLOSED_SHADOW_ROOTS_KEY,
+  decodeJsonTransfer,
+  encodeJsonTransfer,
   placeMasks,
   READER_INIT_SCRIPTS,
   readSemanticsFunction,
@@ -29,18 +31,23 @@ import {
 } from '@e2e-dev/dom';
 
 /**
- * Registers the scripts every page of `userContext` runs before its own. The
- * engine opens each attempt's user context through this, and so does anything
- * that reads a page as the engine does, so a script added here reaches both.
+ * Registers the scripts every page runs before its own, for one `userContext`
+ * or for every user context of the browser session when `userContext` is
+ * omitted. The worker opens each browser session through this, and standalone
+ * readers can still scope it to one user context.
  */
-export async function installPreloadScripts(connection: BidiConnection, userContext: string): Promise<void> {
-  for (const script of READER_INIT_SCRIPTS) await connection.send('script.addPreloadScript', { functionDeclaration: `() => { ${script} }`, userContexts: [userContext] });
+export async function installPreloadScripts(connection: BidiConnection, userContext?: string): Promise<void> {
+  await Promise.all(
+    READER_INIT_SCRIPTS.map((script) =>
+      connection.send('script.addPreloadScript', { functionDeclaration: `() => { ${script} }`, ...(userContext === undefined ? {} : { userContexts: [userContext] }) }),
+    ),
+  );
 }
 
 /** The library's entries, by name, with the arguments each takes and what it answers. */
 export interface PageLibrary {
-  /** Reads the document; with `selectors`, also the ids of the elements each one matches. */
-  read(options: ReadOptions, selectors: readonly string[]): ReadAnswer;
+  /** Reads the document; with `selectors`, also the ids of the elements each one matches; `base64` as `encodeJsonTransfer` takes it. */
+  read(options: ReadOptions, selectors: readonly string[], base64: boolean): ReadAnswer;
   /** Runs one node operation on the element a read stamped with `id`. */
   op<K extends keyof NodeOps>(id: string, name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]>;
   /** Runs one node operation on the focused element, through open and recorded shadow roots; null when nothing holds focus. */
@@ -107,6 +114,7 @@ export interface ReadAnswer {
 /** The library as one expression. */
 const LIBRARY = `(() => {
   const readSemantics = ${readSemanticsFunction.toString()};
+  const encodeJsonTransfer = ${encodeJsonTransfer.toString()};
   const nodeOp = ${nodeOp.toString()};
   const activeUnder = ${activeUnder.toString()};
   const placeMasks = ${placeMasks.toString()};
@@ -163,7 +171,7 @@ const LIBRARY = `(() => {
   };
   const REF_KEY = Symbol.for('e2e.observation.ref');
   return {
-    read(options, selectors) {
+    read(options, selectors, base64) {
       // No prototype: __proto__ is a selector too, and an entry like any other.
       const matched = Object.create(null);
       const invalid = Object.create(null);
@@ -191,7 +199,9 @@ const LIBRARY = `(() => {
         selected,
         invalid,
       };
-      return [JSON.stringify(meta), ...read.frames];
+      const sent = encodeJsonTransfer(meta, base64);
+      // The engine takes no structured read here: a page that replaced the serializer answers through its own.
+      return [typeof sent === 'string' ? sent : JSON.stringify(meta), ...read.frames];
     },
     op(id, name, args) {
       return nodeOp(element(id), name, args);
@@ -371,11 +381,11 @@ export async function pageCall<K extends Exclude<keyof PageLibrary, 'read' | 'fo
   context: string,
   name: K,
   ...args: Parameters<PageLibrary[K]>
-): Promise<ReturnType<PageLibrary[K]>> {
+): Promise<Awaited<ReturnType<PageLibrary[K]>>> {
   const result = await callFunction(connection, context, name, args);
-  if (result.type !== 'string' || typeof result.value !== 'string') return null as ReturnType<PageLibrary[K]>;
+  if (result.type !== 'string' || typeof result.value !== 'string') return null as Awaited<ReturnType<PageLibrary[K]>>;
   // oxlint-disable-next-line e2e/no-unchecked-json -- the library's own JSON answer
-  return JSON.parse(result.value) as ReturnType<PageLibrary[K]>;
+  return JSON.parse(result.value) as Awaited<ReturnType<PageLibrary[K]>>;
 }
 
 /** The browsing context of the iframe that holds a document's focus; null when focus is in the document itself. */
@@ -386,13 +396,13 @@ export async function focusedFrame(connection: BidiConnection, context: string):
 }
 
 /** Reads one document of a browsing context. */
-export async function pageRead(connection: BidiConnection, context: string, options: ReadOptions, selectors: readonly string[]): Promise<ReadAnswer> {
-  const result = await callFunction(connection, context, 'read', [options, selectors]);
+export async function pageRead(connection: BidiConnection, context: string, options: ReadOptions, selectors: readonly string[], base64: boolean): Promise<ReadAnswer> {
+  const result = await callFunction(connection, context, 'read', [options, selectors, base64]);
   const items = result.type === 'array' && Array.isArray(result.value) ? (result.value as RemoteValue[]) : [];
   const first = items[0];
   if (first?.type !== 'string' || typeof first.value !== 'string') throw new PageCallError('the page answered the read with no data');
-  // oxlint-disable-next-line e2e/no-unchecked-json -- the reader's own JSON answer; the ids and nodes alignment is checked by the caller
-  const meta = JSON.parse(first.value) as Omit<ReadAnswer, 'frames'>;
+  // The reader's own answer; the ids and nodes alignment is checked by the caller.
+  const meta = decodeJsonTransfer<Omit<ReadAnswer, 'frames'>>(first.value);
   const frames = items.slice(1).map((item) => {
     const value = item.value as { context?: unknown } | undefined;
     return item.type === 'window' && typeof value?.context === 'string' ? value.context : null;

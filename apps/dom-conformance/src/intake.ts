@@ -5,7 +5,7 @@
  * (`intakes.ts`).
  */
 
-import type { SemanticNode } from '@e2e-dev/core/engine';
+import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 
 /** One raw node as the in-page reader answered it. Each engine types its own; here it is data. */
 export type RawNode = Readonly<Record<string, unknown>>;
@@ -25,6 +25,8 @@ export interface Observation {
 export interface IntakeSession {
   /** Loads `url` and reads the page once it loaded. */
   read(url: string): Promise<Observation>;
+  /** Loads `url` and resolves each expression the same way the engine's `locate` does for `screen.getBy...` locators. */
+  locate(url: string, expressions: readonly LocatorExpression[]): Promise<(readonly SemanticNode[])[]>;
   close(): Promise<void>;
 }
 

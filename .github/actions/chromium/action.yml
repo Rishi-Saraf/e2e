@@ -1,19 +1,23 @@
 name: chromium
 description: >-
-  Installs Playwright's Chromium and its system packages, with the .deb files
-  apt downloads for them restored from and saved to the Actions cache.
+  Installs Playwright's Chromium and its system packages, with the browser
+  and the .deb files apt downloads for them restored from and saved to the
+  Actions cache. Only a push to main saves the browser.
 
-# `--with-deps` runs `apt-get update` and then installs about 38 MB of
+# `install-deps` runs `apt-get update` and then installs about 38 MB of
 # packages, both from the Ubuntu mirror, which often serves them at 50 to
 # 200 kB/s: the step then takes 2 to 14 minutes instead of 15 seconds. When the
 # cache restores the packages, apt installs them from their files and the job
-# never reaches the mirror. When that fails, `--with-deps` runs as before, with
-# apt reading the restored files, so it downloads only the packages whose
+# never reaches the mirror. When that fails, `install-deps` runs as before,
+# with apt reading the restored files, so it downloads only the packages whose
 # version changed.
 inputs:
   only-shell:
     description: Install only the headless shell, not the full browser.
     default: 'true'
+  deps-only:
+    description: Install only the system packages, for a job that brings its own Chromium, such as Electron.
+    default: 'false'
 
 runs:
   using: composite
@@ -31,6 +35,7 @@ runs:
       shell: bash
       env:
         ARCHIVES: /var/cache/chromium-apt
+        ONLY_SHELL: ${{ inputs.only-shell }}
       run: |
         set -euo pipefail
         . /etc/os-release
@@ -41,6 +46,7 @@ runs:
           | sudo tee /etc/apt/apt.conf.d/99chromium-archives > /dev/null
         echo "archives=$ARCHIVES" >> "$GITHUB_OUTPUT"
         echo "prefix=chromium-apt-$ID-$VERSION_ID-$(uname -m)-playwright-$PLAYWRIGHT" >> "$GITHUB_OUTPUT"
+        echo "browser=chromium-browser-$ID-$VERSION_ID-$(uname -m)-playwright-$PLAYWRIGHT-$([[ "$ONLY_SHELL" == true ]] && echo shell || echo full)" >> "$GITHUB_OUTPUT"
     # No entry has exactly this key: restore-keys picks the newest entry with
     # the prefix.
     - name: Restore the archives
@@ -50,6 +56,15 @@ runs:
         path: ${{ steps.apt.outputs.archives }}/*.deb
         key: ${{ steps.apt.outputs.prefix }}
         restore-keys: ${{ steps.apt.outputs.prefix }}-
+    # A Playwright release pins one Chromium build, so the key names the
+    # browser exactly and a hit needs no download.
+    - name: Restore the browser
+      id: browser
+      if: inputs.deps-only != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.apt.outputs.browser }}
     # Entries saved before the set was pruned to the installed versions can
     # hold two versions of one package; apt takes one file per package.
     - name: Keep the newest version of each package
@@ -72,19 +87,20 @@ runs:
             rm -f "$deb"
           fi
         done
-    # A restored entry holds every package `--with-deps` installed or upgraded
-    # on the image that saved it, so apt resolves them
+    # A restored entry holds every package `install-deps` installed or
+    # upgraded on the image that saved it, so apt resolves them
     # against the installed ones with no package lists and nothing to
     # download. On a different image apt may need a downgrade or a removal,
     # which it refuses, and the dry run fails when the image lacks a package
-    # Playwright needs; in each case `--with-deps` runs instead. Once the cache
-    # installs, nothing is downloaded, so the versions stay those of the saved
-    # entry until a fallback saves a new one.
+    # Playwright needs; in each case `install-deps` runs instead. Once the
+    # cache installs, nothing is downloaded, so the versions stay those of the
+    # saved entry until a fallback saves a new one.
     - name: Install Chromium
       shell: bash
       env:
         ARCHIVES: ${{ steps.apt.outputs.archives }}
         RESTORED: ${{ steps.restore.outputs.cache-matched-key }}
+        BROWSER: ${{ inputs.deps-only != 'true' && steps.browser.outputs.cache-hit != 'true' }}
         ONLY_SHELL: ${{ inputs.only-shell == 'true' && '--only-shell' || '' }}
       run: |
         set -euo pipefail
@@ -96,11 +112,12 @@ runs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-download --no-remove --no-install-recommends "${debs[@]}" || return 1
           playwright install-deps --dry-run chromium
         }
-        if from_cache; then
-          playwright install chromium $ONLY_SHELL
-        else
+        if ! from_cache; then
           [[ -z "$RESTORED" ]] || echo "::notice::The cached packages did not cover Playwright's dependencies; installing from the Ubuntu mirror."
-          playwright install chromium --with-deps $ONLY_SHELL
+          playwright install-deps chromium
+        fi
+        if [[ "$BROWSER" == true ]]; then
+          playwright install chromium $ONLY_SHELL
         fi
     # Keeps only the files of the installed versions, so a fallback that
     # upgraded a package drops the old file and the set changes only when a
@@ -130,3 +147,13 @@ runs:
       with:
         path: ${{ steps.apt.outputs.archives }}/*.deb
         key: ${{ steps.set.outputs.key }}
+    # A miss only: a hit restored this exact key. A push to main alone saves,
+    # since an entry is scoped to the ref that saved it, and a copy of about
+    # 100 MB from every pull request would evict the entries main shares
+    # under the repository's 10 GB limit.
+    - name: Save the browser
+      if: inputs.deps-only != 'true' && steps.browser.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.apt.outputs.browser }}

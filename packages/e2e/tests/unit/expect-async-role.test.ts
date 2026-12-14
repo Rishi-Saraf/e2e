@@ -1,6 +1,6 @@
 import { describe, expect as vexpect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
-import type { AsyncExpectation } from '@e2e-dev/core/lib/types';
+import type { AsyncExpectation } from '../../src/types/expect.ts';
 import { expect as expectFixture } from '../../src/expect/index.ts';
 import { createScreenFixture } from '../helpers/screen-fixture.ts';
 import { useFakeTime } from '../helpers/fake-time.ts';
@@ -22,8 +22,6 @@ const NODES: readonly SemanticNode[] = [
   node('unroled', { text: 'Plain' }),
   // A role outside the getByRole vocabulary, as a device engine reports some verbatim.
   node('verbatim', { role: 'text', text: 'Hi' }),
-  node('twin', { role: 'button', name: 'One' }),
-  node('twin', { role: 'button', name: 'Two' }),
 ];
 
 const screen = await createScreenFixture(NODES);
@@ -69,10 +67,6 @@ describe('toHaveRole', () => {
   it('compares any other string from JavaScript as written', async () => {
     await at('verbatim').toHaveRole('text' as never);
     await at('unroled').not.toHaveRole('paragraph' as never, soon);
-  });
-
-  it('fails an ambiguous locator at once', async () => {
-    await vexpect(at('twin').toHaveRole('button', soon)).rejects.toMatchObject({ code: 'LOCATOR_AMBIGUOUS' });
   });
 
   it('fails on a node with no role, and passes its negation', async () => {

@@ -14,13 +14,13 @@ import {
   toTextPattern,
   urlMatches,
   withTimeout,
+  raceAbort,
+  waitDeadline,
   type Deadline,
   type EngineCall,
   type EngineStepFactory,
   type Locator,
 } from '@e2e-dev/core/engine';
-import { waitDeadline } from './budget.ts';
-import { raceCall } from './errors.ts';
 import { timeoutOption } from './fixture-arguments.ts';
 import type { ElectronExpectation } from './fixtures.ts';
 import type { ElectronSurface } from './surface.ts';
@@ -46,13 +46,11 @@ export class WindowConditions {
   private async poll(call: PollCall, label: string, read: (deadline: Deadline) => Promise<Sample>, engineCall: EngineCall): Promise<void> {
     const deadline = waitDeadline(engineCall.timeoutMs);
     let last: Sample | undefined;
-    await raceCall(() => pollCondition({
+    await raceAbort(() => pollCondition({
       deadline,
       signal: engineCall.signal,
       negated: call.negated,
       evaluate: async () => {
-        // A dialog nothing answered fails this step, as it fails any other: one that opens under the wait, too.
-        this.surface.failOnDialog();
         try {
           last = await read(deadline);
         } catch (cause) {
@@ -60,8 +58,6 @@ export class WindowConditions {
           // What the read before it saw stays what the failure reports: this one saw nothing.
           last = { matches: undefined, observed: last?.observed ?? 'nothing: the window was loading or closing' };
         }
-        // One that opened while the read ran is this step's too. Outside the catch: it is no read to wait through.
-        this.surface.failOnDialog();
         return last.matches;
       },
       onTimeout: (cause) =>

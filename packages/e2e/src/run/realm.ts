@@ -1,5 +1,6 @@
 /** Suite realm lifecycle: module re-import, beforeAll/afterAll scope tracking. */
 
+import type { ActiveConfigContext } from '../config/config-identity.ts';
 import { collectFile, inLoadOf } from '../collect/collect-file.ts';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import {
@@ -96,6 +97,7 @@ export interface RealmManagerOptions {
   readonly runErrors: RunError[];
   /** What collection rewrites titles with (`collectModule`), so a realm's tests match the collected ids. */
   readonly redactTitle: (title: string) => string;
+  readonly activeConfig?: ActiveConfigContext | undefined;
   readonly debug?: DebugTrace;
 }
 
@@ -119,7 +121,7 @@ export class RealmManager {
   async create(file: FileRef): Promise<Realm> {
     this.realmCounter += 1;
     const registration = await this.debug.time('realm.import', () =>
-      collectFile(file.absolutePath, `${this.options.targetName}-${this.realmCounter}`, this.options.redactTitle),
+      collectFile(file.absolutePath, `${this.options.targetName}-${this.realmCounter}`, this.options.redactTitle, undefined, this.options.activeConfig),
     );
     return this.adopt(registration, file);
   }

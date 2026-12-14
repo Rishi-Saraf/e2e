@@ -61,13 +61,15 @@ already has the e2e plugin, pass `--skills none --mcp none`, since the
 plugin gives both.
 
 Init adds dependencies and a `test:e2e` script to `package.json`, writes
-`e2e.config.ts` and `tests/example.e2e.ts`, updates `.gitignore`, and leaves
-existing configs and tests alone. Re-running is safe: beside an existing
-config it writes no example test and adds the engine and model packages the
-config imports that `package.json` lacks, unless `package.json` declares
-another `e2e` than the one running init (then run the project's own
-`e2e init` after installing). Re-run after upgrading to refresh the skill
-and MCP entries; it keeps the MCP server's environment and client settings.
+`e2e.config.ts` (using `defineConfig`), `tests/e2e-fixtures.ts` (using
+`createTest(config)`), and example test file(s) under `tests/`, updates
+`.gitignore`, and leaves existing configs and tests alone. Re-running is safe: beside
+an existing config it writes no fixture or example test and adds the engine and
+model packages the config imports that `package.json` lacks, unless
+`package.json` declares another `e2e` than the one running init (then run the
+project's own `e2e init` after installing). Re-run after upgrading to refresh
+the skill and MCP entries; it keeps the MCP server's environment and client
+settings.
 `init` can restore a missing `SKILL.md` in an existing copy when pnpm links
 the skill in another directory.
 Codex reads `.codex/config.toml` only in trusted projects; start a new
@@ -332,17 +334,22 @@ export default {
   and more).
   Portable suites declare `platforms: ['ios', 'android']`; a check for one
   platform takes `{ platforms: ['ios'] }`.
+- Raising `mobile()`'s `transition` gives moving controls longer to settle.
+  Within one `screen.scrollUntilVisible()` call, repeat swipes cap that wait
+  at 500 ms. The first swipe and later taps keep the configured budget.
 - `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`, and
   `modifiers` are `UNSUPPORTED_CAPABILITY` on a device. `setNetwork('offline')`
   and `setAirplaneMode(true)` are Android only.
 - `press` on a device takes `Enter`, `Space`, `Backspace`, or one character;
   `Tab`, other named keys, and modifiers are `UNSUPPORTED_CAPABILITY`. With
   no locator for the field, `context.keyboard.type(text)` and
-  `context.keyboard.press(key)` go to whatever field holds focus. `Backspace`
-  is `UNSUPPORTED_CAPABILITY` on a control that is not an enabled, editable
-  text field, on an Android device from BrowserStack, TestMu AI, or Revyl, and
-  on Revyl iOS, where typing into the focused field fails at all: use
-  `fill()` with the shorter text there.
+  `context.keyboard.press(key)` go to whatever field holds focus. A tap cannot
+  focus a disabled text field, so `locator.press` with a character, `Space`,
+  or `Enter` on one without focus is `ACTION_FAILED`. `Backspace` is
+  `UNSUPPORTED_CAPABILITY` on a control that is not an enabled, editable text
+  field, on an Android device from BrowserStack, TestMu AI, or Revyl, and on
+  Revyl iOS, where typing into the focused field fails at all: use `fill()`
+  with the shorter text there.
 - A node the soft keyboard covers is hidden, so `toBeVisible()` fails and a
   tap fails `ACTION_FAILED` naming the cover: dismiss the keyboard or scroll
   the target clear.

@@ -12,6 +12,7 @@ use crate::windows;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+mod edit;
 mod menu_clicks;
 mod menus;
 mod pointer;
@@ -565,12 +566,28 @@ fn run(reference: &str, action: Action, deadline: Instant) -> Outcome<()> {
     }
 }
 
+/// Whether a press may do Select All, Copy, Cut, and Paste on the focused text of an app in the background through
+/// accessibility, and what a Paste then inserts.
+#[derive(Clone, Copy)]
+pub enum BackgroundEdits<'a> {
+    /// The key goes to the app as before: for a caller that keeps no copied text, which a Cut done this way would lose.
+    Off,
+    /// The edits are done through accessibility, and a Paste inserts `paste`, the text the caller copied last.
+    On { paste: Option<&'a str> },
+}
+
 /// Presses a key combo into a window of `pid`. Without physical input the
 /// key goes to the process, which hands it to its key window: the window
 /// must be that one. With it, the window comes forward first. No key goes
 /// out once `input_id` was cancelled or `deadline` passed.
 /// With `focused`, the key goes only while the element that ref names holds the app's focus: a window that came forward
 /// can open a sheet that takes it, and a locator's key must reach its own control.
+///
+/// Without physical input and with `edits` on, Select All, Copy, Cut, and Paste into an app in the background are done
+/// on its focused text through accessibility (`edit`), since AppKit disables their menu items there. Paste inserts the
+/// text `edits` names, what the session copied last. Answers the text a Copy or Cut took that way. An edit done so
+/// sends no key and never calls `before_send`, so it leaves the clipboard alone.
+///
 /// `before_send` runs once the menu scan passed, before the last checks on the app, and again after them, before the key;
 /// either call can refuse the key.
 #[expect(clippy::too_many_arguments, reason = "the fields of the napi `PressOptions`, and the clipboard keeper's hook")]
@@ -580,27 +597,38 @@ pub fn press(
     combo: &str,
     physical: bool,
     focused: Option<&str>,
+    edits: BackgroundEdits<'_>,
     input_id: Option<u32>,
     deadline: Instant,
     before_send: &mut dyn FnMut() -> Outcome<()>,
-) -> Outcome<()> {
+) -> Outcome<Option<String>> {
     let combo = input::parse_combo(combo)?;
     guarded(input_id, deadline, || {
         let element = windows::find(pid, window)?;
-        let route = if physical {
-            raise(pid, &element)?;
-            Route::Physical
-        } else {
-            // Before the focus checks: the menu scan takes time, in which a sheet can open and take the key.
-            background_shortcut(pid, &combo, deadline)?;
-            key_window(pid, &element)?;
-            Route::Process(pid)
-        };
         let control = match focused {
             Some(reference) => {
                 Some(refs::get(reference).ok_or_else(|| Failure::refused(codes::STALE_REF, format!("{reference} names no element of a recent snapshot")))?)
             }
             None => None,
+        };
+        let route = if physical {
+            raise(pid, &element)?;
+            Route::Physical
+        } else {
+            if let BackgroundEdits::On { paste } = edits
+                && let Some(edit) = edit::Edit::of(&combo)
+                && !frontmost(pid)?
+            {
+                // The edit acts on the focused text, which must be in the window the key is for.
+                key_window(pid, &element)?;
+                if let Some(copied) = edit::in_background(pid, &element, edit, control.as_ref().map(|entry| &entry.element), paste, deadline)? {
+                    return Ok(copied);
+                }
+            }
+            // Before the focus checks: the menu scan takes time, in which a sheet can open and take the key.
+            background_shortcut(pid, &combo, deadline)?;
+            key_window(pid, &element)?;
+            Route::Process(pid)
         };
         // After the menu scan, which can take a second, and before the window, focus, and frontmost reads, so the last
         // check on the app still comes right before the key: the hook can take a while. It runs again after those reads.
@@ -627,7 +655,8 @@ pub fn press(
         // the last check on the app and the key.
         before_send()?;
         go("press")?;
-        input::press(&combo, route).map_err(Failure::delivered)
+        input::press(&combo, route).map_err(Failure::delivered)?;
+        Ok(None)
     })
 }
 

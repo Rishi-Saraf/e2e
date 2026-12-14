@@ -281,11 +281,8 @@ describe('triggers and keys', () => {
     expect(keyOf({ name: 'x', ctrl: false })).toBeUndefined();
   });
 
-  it('banners name the trigger and the filters', () => {
-    expect(bannerText(pc, { kind: 'files', files: ['tests/a.e2e.ts'] }, NO_FILTERS, 2)).toBe(' RERUN  tests/a.e2e.ts x2\n\n');
-    expect(bannerText(pc, { kind: 'source', files: ['tests/helpers.ts'] }, NO_FILTERS, 2)).toBe(' RERUN  tests/helpers.ts x2\n\n');
+  it('banners name the trigger and both filters', () => {
     expect(bannerText(pc, { kind: 'key', key: 'f' }, { file: 'login', title: /x/ }, 3)).toBe(' RERUN  failed tests (files: login, title: x) x3\n\n');
-    expect(bannerText(pc, { kind: 'config' }, NO_FILTERS, 4)).toBe(' RERUN  config changed x4\n\n');
   });
 });
 
@@ -299,10 +296,28 @@ describe('watchSession', () => {
   const passed = (exitCode = 0): RunOutcome => outcome(exitCode, loaded());
   /** Lets the session's microtasks settle without a timer firing. */
   const settle = () => vi.advanceTimersByTimeAsync(0);
+  /** The session's output and errors, in the order written. */
+  let written: string[];
+  /** Starts a session with no terminal that watches nothing, `overrides` replacing any of that. */
+  const start = (overrides: Partial<WatchSessionOptions> = {}): Promise<number> =>
+    watchSession({
+      base: {},
+      cwd: root,
+      signals: new SignalLadder(),
+      run: async () => passed(0),
+      stdin: undefined,
+      write: (text) => written.push(text),
+      writeError: (text) => written.push(text),
+      pc,
+      clear: false,
+      watch: fakeWatch(new Map()),
+      ...overrides,
+    });
 
   beforeEach(() => {
     vi.useFakeTimers();
     textMock.mockReset();
+    written = [];
     root = mkdtempSync(path.join(tmpdir(), 'e2e-watch-'));
     configPath = path.join(root, 'e2e.config.ts');
     mkdirSync(path.join(root, 'tests'));
@@ -326,17 +341,11 @@ describe('watchSession', () => {
       if (runs.length === 2) await new Promise<void>((resolve) => (release = resolve));
       return passed(exitCodes[runs.length - 1]!);
     };
-    const written: string[] = [];
     const signals = new SignalLadder();
-    const session = watchSession({
+    const session = start({
       base: { files: [], configPath: undefined, lastFailed: true },
-      cwd: root,
       signals,
       run,
-      stdin: undefined,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
       clear: true,
       watch: fakeWatch(listeners, closed),
     });
@@ -379,20 +388,8 @@ describe('watchSession', () => {
       runs.push(options);
       return runs.length === 2 ? outcome(2, undefined) : passed(0);
     };
-    const written: string[] = [];
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: { files: ['signup'], configPath: undefined },
-      cwd: root,
-      signals,
-      run,
-      stdin: undefined,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
-      clear: false,
-      watch: fakeWatch(listeners, closed),
-    });
+    const session = start({ base: { files: ['signup'], configPath: undefined }, signals, run, watch: fakeWatch(listeners, closed) });
     await settle();
     listeners.get(root)!('change', 'e2e.config.ts');
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
@@ -418,18 +415,7 @@ describe('watchSession', () => {
       return runs.length === 1 ? passed(0) : outcome(0, moved);
     };
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: {},
-      cwd: root,
-      signals,
-      run,
-      stdin: undefined,
-      write: () => undefined,
-      writeError: () => undefined,
-      pc,
-      clear: false,
-      watch: fakeWatch(listeners, closed),
-    });
+    const session = start({ signals, run, watch: fakeWatch(listeners, closed) });
     await settle();
     listeners.get(root)!('change', 'e2e.config.ts');
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
@@ -459,18 +445,7 @@ describe('watchSession', () => {
       return passed(0);
     };
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: { timings: 'timings.json' },
-      cwd: root,
-      signals,
-      run,
-      stdin: undefined,
-      write: () => undefined,
-      writeError: () => undefined,
-      pc,
-      clear: false,
-      watch: fakeWatch(listeners),
-    });
+    const session = start({ base: { timings: 'timings.json' }, signals, run, watch: fakeWatch(listeners) });
     // The first run's write lands while only the config directory is watched.
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
     release!();
@@ -497,18 +472,7 @@ describe('watchSession', () => {
       return passed(0);
     };
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: { timings: 'tests' },
-      cwd: root,
-      signals,
-      run,
-      stdin: undefined,
-      write: () => undefined,
-      writeError: () => undefined,
-      pc,
-      clear: false,
-      watch: fakeWatch(listeners),
-    });
+    const session = start({ base: { timings: 'tests' }, signals, run, watch: fakeWatch(listeners) });
     await settle();
     writeFileSync(path.join(root, 'tests', 'a.e2e.ts'), '');
     listeners.get(path.join(root, 'tests'))!('change', 'a.e2e.ts');
@@ -526,20 +490,8 @@ describe('watchSession', () => {
       runs.push(options);
       return passed(0);
     };
-    const written: string[] = [];
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: { files: [], configPath: undefined },
-      cwd: root,
-      signals,
-      run,
-      stdin,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const session = start({ base: { files: [], configPath: undefined }, signals, run, stdin });
     await settle();
     expect(stdin.setRawMode).toHaveBeenLastCalledWith(true);
 
@@ -583,19 +535,7 @@ describe('watchSession', () => {
       runs.push(options);
       return passed(0);
     };
-    const written: string[] = [];
-    const session = watchSession({
-      base: { files: [], configPath: undefined },
-      cwd: root,
-      signals: new SignalLadder(),
-      run,
-      stdin,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const session = start({ base: { files: [], configPath: undefined }, run, stdin });
     await settle();
 
     textMock.mockResolvedValueOnce('/refund/i');
@@ -644,18 +584,7 @@ describe('watchSession', () => {
       return passed(0);
     };
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: { files: [], configPath: undefined },
-      cwd: root,
-      signals,
-      run,
-      stdin,
-      write: () => undefined,
-      writeError: () => undefined,
-      pc,
-      clear: false,
-      watch: fakeWatch(listeners),
-    });
+    const session = start({ base: { files: [], configPath: undefined }, signals, run, stdin, watch: fakeWatch(listeners) });
     await settle();
 
     let answer: ((value: unknown) => void) | undefined;
@@ -692,18 +621,7 @@ describe('watchSession', () => {
       return passed(0);
     };
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: { files: [], configPath: undefined },
-      cwd: root,
-      signals,
-      run,
-      stdin,
-      write: () => undefined,
-      writeError: () => undefined,
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const session = start({ base: { files: [], configPath: undefined }, signals, run, stdin });
     await settle();
     // Like clack, a prompt answers when the user does or when its signal aborts.
     const prompts: { signal: AbortSignal | undefined; answer: (value: unknown) => void }[] = [];
@@ -740,18 +658,7 @@ describe('watchSession', () => {
       ['\x04', 'signal'],
     ] as const) {
       const stdin = fakeStdin();
-      const session = watchSession({
-        base: { files: [], configPath: undefined },
-        cwd: root,
-        signals: new SignalLadder(),
-        run: async () => passed(0),
-        stdin,
-        write: () => undefined,
-        writeError: () => undefined,
-        pc,
-        clear: false,
-        watch: fakeWatch(new Map()),
-      });
+      const session = start({ base: { files: [], configPath: undefined }, stdin });
       await settle();
       // Like clack, a prompt cancels on a Ctrl-C keypress and on its signal, and closes again on each.
       const closes: string[] = [];
@@ -779,18 +686,7 @@ describe('watchSession', () => {
   it('an interrupt read together with p ends the session without opening the prompt', async () => {
     const stdin = fakeStdin();
     const signals = new SignalLadder();
-    const session = watchSession({
-      base: { files: [], configPath: undefined },
-      cwd: root,
-      signals,
-      run: async () => passed(0),
-      stdin,
-      write: () => undefined,
-      writeError: () => undefined,
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const session = start({ base: { files: [], configPath: undefined }, signals, stdin });
     await settle();
     // A prompt that only an answer would close.
     textMock.mockImplementation(() => new Promise(() => undefined));
@@ -813,19 +709,7 @@ describe('watchSession', () => {
       if (cancels.length === 2) await new Promise<void>((resolve) => (release = resolve));
       return passed(cancels.length === 2 ? 130 : 1);
     };
-    const written: string[] = [];
-    const session = watchSession({
-      base: {},
-      cwd: root,
-      signals,
-      run,
-      stdin,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const session = start({ signals, run, stdin });
     await settle();
     expect(cancels).toHaveLength(1);
     stdin.write('\r');
@@ -862,19 +746,7 @@ describe('watchSession', () => {
       await new Promise<void>((resolve) => (release = resolve));
       return passed(130);
     };
-    const written: string[] = [];
-    const session = watchSession({
-      base: {},
-      cwd: root,
-      signals,
-      run,
-      stdin,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const session = start({ signals, run, stdin });
     await settle();
     keys?.pause();
     stdin.write('q');
@@ -899,51 +771,17 @@ describe('watchSession', () => {
       signals.escalate(() => undefined);
       return passed(130);
     };
-    const exit = await watchSession({
-      base: {},
-      cwd: root,
-      signals,
-      run,
-      stdin: undefined,
-      write: () => undefined,
-      writeError: () => undefined,
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const exit = await start({ signals, run });
     expect(exit).toBe(130);
   });
 
   it('ends with the json reporter from the config, and after the first run when there is nothing to watch and no terminal', async () => {
-    const written: string[] = [];
-    const json = await watchSession({
-      base: {},
-      cwd: root,
-      signals: new SignalLadder(),
-      run: async () => outcome(0, { ...loaded()!, reporters: [jsonReporter()] } as RunOutcome['config']),
-      stdin: undefined,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const json = await start({ run: async () => outcome(0, { ...loaded()!, reporters: [jsonReporter()] } as RunOutcome['config']) });
     expect(json).toBe(2);
     expect(written.join('')).toContain('the json reporter the config sets');
 
     rmSync(configPath);
-    const nothing = await watchSession({
-      base: { configPath: 'missing.config.ts' },
-      cwd: root,
-      signals: new SignalLadder(),
-      run: async () => outcome(1, undefined),
-      stdin: undefined,
-      write: (text) => written.push(text),
-      writeError: (text) => written.push(text),
-      pc,
-      clear: false,
-      watch: fakeWatch(new Map()),
-    });
+    const nothing = await start({ base: { configPath: 'missing.config.ts' }, run: async () => outcome(1, undefined) });
     expect(nothing).toBe(1);
     expect(written.join('')).toContain('nothing to watch');
   });

@@ -10,7 +10,15 @@
  * inside; `navigate` narrows that further (`navigationLink`).
  */
 
-import { ConfigurationError, isRefusedLinkScheme, TestError } from '@e2e-dev/core/engine';
+import { ConfigurationError, TestError } from '@e2e-dev/core/engine';
+
+/** The schemes a device link may not take: the ones that read local content or inline a document, and the browser wrappers that carry one inside. */
+const REFUSED_LINK_SCHEMES: ReadonlySet<string> = new Set(['file:', 'data:', 'javascript:', 'view-source:', 'blob:', 'filesystem:']);
+
+/** Whether a link's scheme (`URL.protocol`, with its colon) is one no app link may take. */
+function isRefusedLinkScheme(protocol: string): boolean {
+  return REFUSED_LINK_SCHEMES.has(protocol.toLowerCase());
+}
 
 /**
  * What agent-device opens as a URL instead of resolving as an app: a

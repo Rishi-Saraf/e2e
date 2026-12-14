@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/index';
-import type { WindowContext } from '@e2e-dev/core/lib/types';
+import type { TestWindowContext as WindowContext } from '@e2e-dev/core/lib/types';
 import { expect as expectFixture } from '../../src/expect/index.ts';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { engineFailure } from '../helpers/engine-runtime.ts';

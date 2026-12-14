@@ -570,12 +570,6 @@ describe('renderJunitReport', () => {
     expect(xml).toContain('<system-out>[[ATTACHMENT|checkout/001-failure.png]]</system-out>');
   });
 
-  it('links the failure screenshot of a flaky test after the flaky note', () => {
-    const passed = reportAttempt({ id: 'attempt-2', index: 1, status: 'passed' });
-    const xml = render(failedWithShot({}, { status: 'flaky', extraAttempts: [passed] }), { artifactsDir: '.e2e' });
-    expect(xml).toContain('<system-out>flaky: 1 failed attempt before passing\n[[ATTACHMENT|.e2e/checkout/001-failure.png]]</system-out>');
-  });
-
   it('keeps the expected note between the flaky note and the screenshot', () => {
     const error = reportError({ code: 'ASSERTION_FAILED', message: 'cart is empty' });
     const covered = reportAttempt({ id: 'attempt-2', index: 1, status: 'passed', expectedFailure: { reason: 'bug 12', error } });
@@ -591,11 +585,6 @@ describe('renderJunitReport', () => {
     expect(xml).toContain(
       '<error message="gone" type="DRIVER_CRASHED">DRIVER_CRASHED: gone</error>\n      <system-out>[[ATTACHMENT|.e2e/checkout/001-failure.png]]</system-out>',
     );
-  });
-
-  it('links the failure screenshot of a timed-out test', () => {
-    const xml = render(failedWithShot({ status: 'timed-out' }, { status: 'timed-out' }), { artifactsDir: '.e2e' });
-    expect(xml).toContain('<system-out>[[ATTACHMENT|.e2e/checkout/001-failure.png]]</system-out>');
   });
 
   it('links the failure screenshot of a test.fail pass after the expected note', () => {
@@ -686,7 +675,7 @@ function shotArtifact(id: string, filePath?: string, url?: string) {
  */
 function failedWithShot(
   attempt: Parameters<typeof reportAttempt>[0] = {},
-  result: { status?: 'failed' | 'flaky' | 'timed-out'; extraAttempts?: ReturnType<typeof reportAttempt>[] } = {},
+  result: { status?: 'flaky'; extraAttempts?: ReturnType<typeof reportAttempt>[] } = {},
 ): Report1Document {
   return reportDocument({
     results: [

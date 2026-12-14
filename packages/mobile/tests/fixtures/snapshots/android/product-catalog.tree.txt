@@ -10,42 +10,42 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Product Catalog"
                     group
                       group
                         group
                           group
                             text "Add exactly 2 × Trail Mix 500 g to the cart, then review the cart"
-                            group "Cart (0)" #open-cart
+                            group "Cart (0)" #open-cart content-desc="Cart (0)"
                               text "Cart (0)"
-                            group "Trail Mix, 250 g · $3.99" #product-trail-mix-250
+                            group "Trail Mix, 250 g · $3.99" #product-trail-mix-250 content-desc="Trail Mix, 250 g · $3.99"
                               text "Trail Mix"
                               text "250 g · $3.99"
-                            group "Favorite Trail Mix 250 g" #favorite-trail-mix-250
+                            group "Favorite Trail Mix 250 g" #favorite-trail-mix-250 content-desc="Favorite Trail Mix 250 g"
                               text "♡"
-                            group "Trail Mix, 500 g · $6.99" #product-trail-mix-500
+                            group "Trail Mix, 500 g · $6.99" #product-trail-mix-500 content-desc="Trail Mix, 500 g · $6.99"
                               text "Trail Mix"
                               text "500 g · $6.99"
-                            group "Favorite Trail Mix 500 g" #favorite-trail-mix-500
+                            group "Favorite Trail Mix 500 g" #favorite-trail-mix-500 content-desc="Favorite Trail Mix 500 g"
                               text "♡"
-                            group "Trail Mix, 1 kg · $11.99" #product-trail-mix-1000
+                            group "Trail Mix, 1 kg · $11.99" #product-trail-mix-1000 content-desc="Trail Mix, 1 kg · $11.99"
                               text "Trail Mix"
                               text "1 kg · $11.99"
-                            group "Favorite Trail Mix 1 kg" #favorite-trail-mix-1000
+                            group "Favorite Trail Mix 1 kg" #favorite-trail-mix-1000 content-desc="Favorite Trail Mix 1 kg"
                               text "♡"
-                            group "Granola, 500 g · $5.49" #product-granola-500
+                            group "Granola, 500 g · $5.49" #product-granola-500 content-desc="Granola, 500 g · $5.49"
                               text "Granola"
                               text "500 g · $5.49"
-                            group "Favorite Granola 500 g" #favorite-granola-500
+                            group "Favorite Granola 500 g" #favorite-granola-500 content-desc="Favorite Granola 500 g"
                               text "♡"
-                            group "Almonds, 250 g · $7.99" #product-almonds-250
+                            group "Almonds, 250 g · $7.99" #product-almonds-250 content-desc="Almonds, 250 g · $7.99"
                               text "Almonds"
                               text "250 g · $7.99"
-                            group "Favorite Almonds 250 g" #favorite-almonds-250
+                            group "Favorite Almonds 250 g" #favorite-almonds-250 content-desc="Favorite Almonds 250 g"
                               text "♡"
-                            group "Cashews, 250 g · $8.49" #product-cashews-250
+                            group "Cashews, 250 g · $8.49" #product-cashews-250 content-desc="Cashews, 250 g · $8.49"
                               text "Cashews"
                               text "250 g · $8.49"
-                            group "Favorite Cashews 250 g" #favorite-cashews-250
+                            group "Favorite Cashews 250 g" #favorite-cashews-250 content-desc="Favorite Cashews 250 g"
                               text "♡"

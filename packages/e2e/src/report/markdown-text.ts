@@ -34,21 +34,31 @@ const BLOCK_OPENER = /^(\d{1,9})([.)])(?=\s|$)|^[#+=_-]/;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /**
+ * Where the text goes. `table` is a table cell, where a code span's `|` has
+ * to be escaped (GFM splits the row before it reads code spans, then drops
+ * the backslash). Anywhere else that backslash shows, so it is left out.
+ */
+export interface MarkdownPlace {
+  readonly table?: boolean | undefined;
+}
+
+/**
  * Text safe inside a table cell, a list item, or at the start of a line: one
  * line, clipped by code point so an emoji at the cut survives whole, markdown
  * that could open a construct escaped, ampersands and angle brackets as
  * entities so no HTML or entity gets through, and the cell separator
- * escaped. A token GitHub would link on its own (a mention, an issue number,
- * a URL) is shown as code, the one rendering GitHub's autolink filters leave
- * alone, so screen text from the app under test cannot notify anyone or plant
- * a link in a pull request comment. An underscore inside a word stays: GitHub
+ * escaped (inside a code span, only `place.table`). A token GitHub would
+ * link on its own (a mention, an issue number, a URL) is shown as code, the
+ * one rendering GitHub's autolink filters leave alone, so screen text from
+ * the app under test cannot notify anyone or plant a link in a pull request
+ * comment. An underscore inside a word stays: GitHub
  * never reads it as emphasis there, and error codes are full of them. One at
  * the edge of a word is escaped, so `__proto__` or `_id_` is not bold or italic.
  */
-export function cell(text: string, max = MAX_CELL_CHARS): string {
+export function cell(text: string, max = MAX_CELL_CHARS, place: MarkdownPlace = {}): string {
   const line = ellipsize(collapseText(text), max)
     .split(' ')
-    .map((token) => (LINKABLE_TOKEN.test(token) ? codeSpan(token) : escapeInline(token)))
+    .map((token) => (LINKABLE_TOKEN.test(token) ? codeSpan(token, place) : escapeInline(token)))
     .join(' ');
   return line.replace(BLOCK_OPENER, (opener, digits: string | undefined, mark: string | undefined) =>
     digits === undefined ? `\\${opener}` : `${digits}\\${mark}`,
@@ -87,19 +97,20 @@ function escapeEdgeUnderscores(run: string, offset: number, token: string): stri
 /**
  * A code span around text that may hold backticks: the delimiter is one
  * backtick longer than the longest run inside and, when longer than one,
- * padded with a space GFM strips, so no character of the text is lost. The
- * cell separator is escaped, which GFM honours inside a span in a table.
+ * padded with a space GFM strips, so no character of the text is lost. In a
+ * table the cell separator is escaped, which GFM honours inside a span there;
+ * outside one a backslash in a code span is literal, so the text goes as is.
  */
-function codeSpan(text: string): string {
+function codeSpan(text: string, place: MarkdownPlace): string {
   const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), (run) => run[0].length));
   const fence = '`'.repeat(longest + 1);
-  const inner = text.replaceAll('|', '\\|');
+  const inner = place.table === true ? text.replaceAll('|', '\\|') : text;
   return longest === 0 ? `${fence}${inner}${fence}` : `${fence} ${inner} ${fence}`;
 }
 
-/** A path or label inside backticks: only the cell separator is escaped; a backtick inside lengthens the delimiter. */
-export function code(text: string, max = MAX_CELL_CHARS): string {
-  return codeSpan(ellipsize(collapseText(text), max));
+/** A path or label inside backticks: only the cell separator is escaped, in a table; a backtick inside lengthens the delimiter. */
+export function code(text: string, max = MAX_CELL_CHARS, place: MarkdownPlace = {}): string {
+  return codeSpan(ellipsize(collapseText(text), max), place);
 }
 
 /**

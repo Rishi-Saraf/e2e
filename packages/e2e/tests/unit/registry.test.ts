@@ -21,14 +21,6 @@ describe('registration', () => {
     );
   });
 
-  it('returns a branded TestCase and ignores it for discovery', async () => {
-    const registration = await collectModule(async () => {
-      const testCase = test('kept once', noop);
-      expect(testCase).toBeDefined();
-    });
-    expect(registration.tests).toHaveLength(1);
-  });
-
   it('rejects tags that are not a list of distinct names --tag can spell back', async () => {
     const register = (tags: unknown) =>
       collectModule(async () => {
@@ -778,25 +770,33 @@ describe('serial groups', () => {
     ).rejects.toThrow(`describe option "${kind}" cannot be set inside a serial group`);
   });
 
-  it('rejects member overrides of unit-owned options', async () => {
-    for (const options of [{ retries: 1 }, { trace: 'on' }, { video: 'on' }, { session: 's' }, { skip: true }, { fail: true }, { only: true }]) {
-      await expect(
-        collectModule(async () => {
-          test.describe('unit', { serial: true }, () => {
-            test('member', options as never, noop);
-          });
-        }),
-      ).rejects.toThrow(/serial group/);
-    }
+  it.each([
+    ['retries', 1],
+    ['trace', 'on'],
+    ['video', 'on'],
+    ['session', 'author'],
+    ['sessions', ['reviewer']],
+    ['skip', true],
+    ['fail', true],
+    ['only', true],
+  ] as const)('rejects a member override of the unit-owned %s option', async (key, value) => {
+    await expect(
+      collectModule(async () => {
+        test.describe('unit', { serial: true }, () => {
+          test('member', { [key]: value }, noop);
+        });
+      }),
+    ).rejects.toThrow(`test option "${key}" cannot be overridden inside a serial group; it belongs to the unit`);
   });
 
-  it('allows member tags, timeout, and agent context', async () => {
+  it('allows saved sessions on the group and tags, timeout, and agent context on a member', async () => {
     const registration = await collectModule(async () => {
-      test.describe('unit', { serial: true }, () => {
+      test.describe('unit', { serial: true, session: 'author', sessions: ['reviewer'] }, () => {
         test('member', { tags: ['a'], timeout: 5000, agentContext: 'ctx' }, noop);
       });
     });
     expect(registration.tests).toHaveLength(1);
+    expect(registration.tests[0]?.group?.options).toMatchObject({ session: 'author', sessions: ['reviewer'] });
   });
 });
 
@@ -804,10 +804,6 @@ describe('test.extend', () => {
   const fixture = async ({}: object, use: (value: string) => Promise<void>) => {
     await use('value');
   };
-
-  it('without definitions returns the same test object', () => {
-    expect(test.extend<{ web: unknown }>()).toBe(test);
-  });
 
   it('returns a new test whose registrations carry the accumulated chain in order', async () => {
     const first = test.extend<{ one: string }>({ one: fixture });

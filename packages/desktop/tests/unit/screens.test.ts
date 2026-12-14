@@ -298,6 +298,43 @@ describe('DesktopSurface: screens', () => {
     expect(await surface.screens(operation())).toEqual([main, panel, { id: '103', title: '', location: 'SpikeForm', focused: false, first: false }]);
   });
 
+  it('places the window an observation read among the listed ones from the listing that found it, and leaves out one window alone', async () => {
+    const { surface, fake, app } = await launched([MAIN, PANEL]);
+    const observed = async (screen?: string) => {
+      const listings = fake.of('listWindows').length;
+      const { screens } = await surface.observe(operation(screen), undefined);
+      expect(fake.of('listWindows')).toHaveLength(listings + 1);
+      return screens;
+    };
+    expect(await observed()).toEqual({ count: 2, active: 0 });
+    expect(await observed('102')).toEqual({ count: 2, active: 1 });
+    await surface.activateScreen('102', operation());
+    expect(await observed()).toEqual({ count: 2, active: 1 });
+    expect(await observed(FIRST_SCREEN)).toEqual({ count: 2, active: 0 });
+    app.open = [MAIN];
+    expect(await observed()).toBeUndefined();
+  });
+
+  it('places the observed window by the listing that found it when a window closes while its pixels are captured', async () => {
+    const OTHER: Window = { id: '103', title: 'Other' };
+    const { surface, fake, app, scenario } = await launched([MAIN, PANEL, OTHER]);
+    const form = (windowId: string) => JSON.parse(JSON.stringify(snapshotAnswer('macos/sign-in-form')).replaceAll('w-8321', windowId).replaceAll('"secure"', '"required"')) as { ok: true; data: { tree: { bounds: { width: number; height: number } } } };
+    const { width, height } = form('102').data.tree.bounds;
+    fake.rescript({
+      ...scenario,
+      snapshot: [(_fake, args) => form((args[0] as { windowId: string }).windowId)],
+      screenshot: [
+        () => {
+          app.open = [PANEL, OTHER];
+          return { ok: true, writePng: { width, height }, data: { scale_factor: 1 } };
+        },
+      ],
+    });
+    const snapshot = await surface.observe(operation('102'), { pixels: true });
+    expect(snapshot.pixels).toBeDefined();
+    expect(snapshot.screens).toEqual({ count: 3, active: 1 });
+  });
+
   it('orders windows one listing shows for the first time by their window server ids', async () => {
     const { surface } = await launched([MAIN, { id: '300', title: 'C' }, { id: '200', title: 'B' }]);
     expect((await surface.screens(operation())).map((screen) => screen.id)).toEqual(['101', '200', '300']);

@@ -14,6 +14,7 @@
  * | a covered or keyboard-occluded target, `dispatched: no`      | NOT_ACTIONABLE, with the hint |
  * | a target with no screen origin to aim at, `dispatched: no`   | NOT_ACTIONABLE, with the hint |
  * | screen.swipe({ from, to }) off agent-device's viewport       | NOT_ACTIONABLE, with the hint |
+ * | APP_NOT_INSTALLED on an open, clear-state, or app-targeted permission | TEST_SETUP_FAILED, naming the app |
  * | the iOS runner busy, wedged, or past its watchdog           | ENGINE_FAILURE, naming the   |
  * | a snapshot the iOS runner acquired but could not present    |   runner and the recovery    |
  * | anything else, agent-device's own timeouts included         | ENGINE_FAILURE with the text |
@@ -28,7 +29,7 @@
  * stays `ENGINE_FAILURE` and keeps its message and hint.
  */
 
-import { isAgentDeviceError, isUnreadableCaptureContentError, normalizeAgentDeviceError } from 'agent-device';
+import { isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
 import { EngineError, ConfigurationError, InfrastructureError, TestError, raceAbort, type ViewportSize } from '@e2e-dev/core/engine';
 import { cancelled } from './support.ts';
@@ -265,7 +266,7 @@ export function translateError(cause: unknown, operation: string, where?: string
 /**
  * True for a translated failure of the iOS automation runner itself: busy,
  * wedged, or past its watchdog. The runner, not the app, is what needs
- * attention, so a caller that tolerates an app that did not open (warm-up)
+ * attention, so a caller that tolerates a runner that did not start (warm-up)
  * must not tolerate this.
  */
 export function isRunnerFailure(error: unknown): boolean {
@@ -287,8 +288,11 @@ export function isSnapshotPresentationFailure(error: unknown): boolean {
  * caller that polls may read it as nothing there yet.
  */
 export function isUnreadableCapture(error: unknown): boolean {
-  return error instanceof Error && isUnreadableCaptureContentError(error.cause);
+  return error instanceof Error && UNREADABLE_CAPTURE_REASONS.has(details(error.cause).androidSnapshotHelperFailureReason);
 }
+
+/** The `androidSnapshotHelperFailureReason` values agent-device reports for a capture with too little content to read. */
+const UNREADABLE_CAPTURE_REASONS: ReadonlySet<unknown> = new Set(['empty-helper-output', 'system-window-only', 'content-poor-app-window']);
 
 /**
  * True for a translated read the iOS runner refused because XCTest sees the
@@ -342,9 +346,28 @@ export function isShortLivedClaim(error: unknown): boolean {
   return typeof session === 'string' && session.startsWith(TRANSIENT_HOLDER);
 }
 
-/** True for a translated `open` agent-device refused because no installed app matches the name. */
-export function isAppNotInstalled(error: unknown): boolean {
-  return error instanceof Error && isAgentDeviceError(error.cause) && normalizeAgentDeviceError(error.cause).code === 'APP_NOT_INSTALLED';
+/** Whether agent-device refused a command (an `open`, or the `settings.update` of a permission or clear-state wrap) because no installed app matches: `APP_NOT_INSTALLED`. */
+function notInstalledCause(cause: unknown): boolean {
+  return isAgentDeviceError(cause) && normalizeAgentDeviceError(cause).code === 'APP_NOT_INSTALLED';
+}
+
+/** True for a translated failure agent-device refused as `APP_NOT_INSTALLED`, or the `TEST_SETUP_FAILED` that `appNotInstalled` builds from one (it keeps that error as `cause`). */
+export function isAppNotInstalled(error: unknown): error is Error {
+  return error instanceof Error && notInstalledCause(error.cause);
+}
+
+/**
+ * Reports a missing app as a setup failure with e2e install instructions.
+ * Keeps the original cause and passes other failures through unchanged.
+ */
+export function appNotInstalled(error: unknown, app: string, where: string | undefined, operation = 'open'): unknown {
+  if (!isAppNotInstalled(error)) return error;
+  const location = where === undefined ? '' : ` (${where})`;
+  return new ConfigurationError(
+    'TEST_SETUP_FAILED',
+    `${operation} ${app} failed: ${app} is not installed on the device${location}. Check the bundle id or package name. Install the build with context.installApp(path), or set the target's app.appPath and call context.installApp().`,
+    { cause: error.cause },
+  );
 }
 
 /**

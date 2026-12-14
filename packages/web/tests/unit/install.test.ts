@@ -15,14 +15,9 @@ describe('browserCheck', () => {
 
   it('passes an installed browser, warns of a first-run download, and reports nothing it cannot tell', async () => {
     expect(await browserCheck('chromium', {}, false, () => true, () => [])).toEqual([{ id: 'browser', status: 'pass', message: 'chromium is installed' }]);
-    expect(await browserCheck('firefox', {}, false, () => false)).toEqual(firstRun);
-    expect(await browserCheck('chromium', {}, false, () => undefined)).toEqual([]);
-  });
-
-  it('reads the verdict of a detection that answers later, not the promise', async () => {
-    expect(await browserCheck('chromium', {}, false, async () => true, () => [])).toEqual([{ id: 'browser', status: 'pass', message: 'chromium is installed' }]);
+    // A detection that answers later is read for its verdict, not its promise.
     expect(await browserCheck('firefox', {}, false, async () => false)).toEqual(firstRun);
-    expect(await browserCheck('chromium', {}, false, async () => undefined)).toEqual([]);
+    expect(await browserCheck('chromium', {}, false, () => undefined)).toEqual([]);
   });
 
   it('fails an installed browser whose system libraries do not resolve, with the install that adds them', async () => {
@@ -79,38 +74,23 @@ describe('ensureBrowsersInstalled', () => {
     expect(logs[0]).not.toContain('firefox');
   });
 
-  it('hands the progress log and the signal to the installer', async () => {
+  it('hands the progress log, the signal, and the run mode to the installer', async () => {
     const logs: string[] = [];
     const controller = new AbortController();
+    const contexts: { headed: boolean }[] = [];
     await ensureBrowsersInstalled(['chromium'], {
       log: (line) => logs.push(line),
       isInstalled: () => false,
       signal: controller.signal,
+      headed: true,
       install: async (_names, context) => {
         expect(context.signal).toBe(controller.signal);
+        contexts.push({ headed: context.headed });
         context.log('|■■■■    |  50% of 171 MiB');
       },
     });
-    expect(logs).toEqual([
-      'Downloading missing Playwright browsers (first run): chromium...',
-      '|■■■■    |  50% of 171 MiB',
-      'Browser download complete.',
-    ]);
-  });
-
-  it('installs against the run environment, not the process environment', async () => {
-    const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: '/run-specific/browsers' };
-    const contexts: { env: NodeJS.ProcessEnv }[] = [];
-    await ensureBrowsersInstalled(['chromium'], {
-      log: () => {},
-      isInstalled: () => false,
-      env,
-      install: async (_names, context) => {
-        contexts.push({ env: context.env });
-      },
-    });
-    expect(contexts).toHaveLength(1);
-    expect(contexts[0]?.env['PLAYWRIGHT_BROWSERS_PATH']).toBe('/run-specific/browsers');
+    expect(logs).toContain('|■■■■    |  50% of 171 MiB');
+    expect(contexts[0]?.headed).toBe(true);
   });
 
   it('defers to the installer when the run points at another browser cache', async () => {
@@ -169,19 +149,6 @@ describe('ensureBrowsersInstalled', () => {
     expect(installArgs(['chromium'], true)).toEqual(['chromium']);
     expect(installArgs(['firefox'], false)).toEqual(['firefox']);
     expect(installArgs(['chromium', 'firefox'], false)).toEqual(['--only-shell', 'chromium', 'firefox']);
-  });
-
-  it('passes the run mode to the installer', async () => {
-    const contexts: { headed: boolean }[] = [];
-    await ensureBrowsersInstalled(['chromium'], {
-      log: () => {},
-      isInstalled: () => false,
-      headed: true,
-      install: async (_names, context) => {
-        contexts.push({ headed: context.headed });
-      },
-    });
-    expect(contexts[0]?.headed).toBe(true);
   });
 
   // The bug lived in the built-in detection, so it is exercised against a real

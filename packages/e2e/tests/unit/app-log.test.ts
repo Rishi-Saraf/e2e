@@ -117,6 +117,18 @@ describe('the session app log route', () => {
     ]);
   });
 
+  it('keeps the HTTP reason phrase and redacts its secrets in both the app log and onEvent', async () => {
+    const fake = createFakeEngine();
+    const redact = (text: string) => text.replaceAll('private-token', '[secret]');
+    const events: EngineEvent[] = [];
+    const session = await openEngineSession(fake.engine, { redact, onEvent: (event) => events.push(event) });
+    const steps = new StepRecorder('attempt', { redact });
+    session.appLog.route((event, at) => steps.recordAppEvent(event, at));
+    fake.emit(0, { type: 'network', method: 'GET', url: '/api', status: 503, statusText: 'Upstream maintenance: private-token' });
+    expect(steps.appLog().map((entry) => entry.text)).toEqual(['GET /api 503 Upstream maintenance: [secret]']);
+    expect(events).toMatchObject([{ type: 'network', statusText: 'Upstream maintenance: [secret]' }]);
+  });
+
   it('holds each kind within its own quota before a sink is routed, so chatter never crowds out an error', async () => {
     const fake = createFakeEngine();
     const session = await openEngineSession(fake.engine, { targetName: 'web' });

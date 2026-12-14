@@ -98,6 +98,14 @@ describe('locator.filter options', () => {
     );
   });
 
+  it.each(['has', 'hasNot'] as const)('refuses a %s that is not an e2e locator before any engine call', async (key) => {
+    const { screen, expressions } = await invoiceScreen();
+    expect(() => screen.getByRole('row').filter({ [key]: invalid<Locator>({}) })).toThrow(
+      expect.objectContaining({ code: 'INVALID_LOCATOR', message: `filter({ ${key} }) requires an e2e locator` }),
+    );
+    expect(expressions).toEqual([]);
+  });
+
   it('rejects absent options as an empty filter', async () => {
     const { screen } = await invoiceScreen();
     expect(() => screen.getByRole('row').filter(invalid<FilterOptions>(undefined))).toThrow(

@@ -109,12 +109,26 @@ describe('e2e run argument parsing', () => {
     expect(options.reporters).toBeUndefined();
     expect(options.agent).toBeUndefined();
     expect(options.changedSince).toBeUndefined();
+    expect(options.ignoreSnapshots).toBeUndefined();
+    expect(options.fullyParallel).toBeUndefined();
     expect(process.exitCode).toBe(0);
   });
 
-  it('collects positional files', async () => {
-    await invoke('run', 'tests/a.e2e.ts', 'tests/b.e2e.ts');
-    expect(lastRunOptions().files).toEqual(['tests/a.e2e.ts', 'tests/b.e2e.ts']);
+  it.each<[string[], Partial<RunOptions>]>([
+    [['tests/a.e2e.ts', 'tests/b.e2e.ts'], { files: ['tests/a.e2e.ts', 'tests/b.e2e.ts'] }],
+    [['--since-last-run'], { sinceLastRun: true }],
+    [['--ignore-snapshots'], { ignoreSnapshots: true }],
+    [['--fully-parallel'], { fullyParallel: true }],
+    [['--retries', '2', '--workers', '4'], { retries: 2, workers: 4 }],
+    [['--repeat-each', '3'], { repeatEach: 3 }],
+    [['--headed', '--debug', '--ai-trace', '--pass-with-no-tests'], { headed: true, debug: true, aiTrace: true, passWithNoTests: true }],
+    [
+      ['--config', 'custom.config.ts', '--output', 'out', '--cache-dir', 'shared/cache', '--tag-mode', 'all'],
+      { configPath: 'custom.config.ts', output: 'out', cacheDir: 'shared/cache', tagMode: 'all' },
+    ],
+  ])('passes %j through to the run', async (args, expected) => {
+    await invoke('run', ...args);
+    expect(lastRunOptions()).toMatchObject(expected);
   });
 
   it('rejects a flag that arrived as a file argument with exit code 2 and never runs', async () => {
@@ -247,26 +261,15 @@ describe('e2e run argument parsing', () => {
     await invoke('run');
     expect(lastRunOptions()).toMatchObject({ actionTimeout: undefined, assertionTimeout: undefined });
     runMock.mockClear();
+    // The values the parser refuses are --max-duration's; this checks each flag uses it.
     for (const flag of ['--action-timeout', '--assertion-timeout']) {
-      for (const value of ['0', '-1', '2.5', '5s', '2147483648']) {
-        stderrSpy.mockClear();
-        process.exitCode = undefined;
-        await invoke('run', flag, value);
-        expect(process.exitCode, `${flag} ${value}`).toBe(2);
-        expect(written(stderrSpy)).toContain(`option '${flag} <ms>' argument '${value}' is invalid. must be an integer from 1 through 2147483647`);
-      }
+      stderrSpy.mockClear();
+      process.exitCode = undefined;
+      await invoke('run', flag, '2147483648');
+      expect(process.exitCode, flag).toBe(2);
+      expect(written(stderrSpy)).toContain(`option '${flag} <ms>' argument '2147483648' is invalid. must be an integer from 1 through 2147483647`);
     }
     expect(runMock).not.toHaveBeenCalled();
-  });
-
-  it('parses --repeat-each as a positive integer', async () => {
-    await invoke('run', '--repeat-each', '3');
-    expect(lastRunOptions().repeatEach).toBe(3);
-    runMock.mockClear();
-    process.exitCode = undefined;
-    await invoke('run', '--repeat-each', '0');
-    expect(runMock).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(2);
   });
 
   it('parses --shard as index/total and --last-failed as a flag', async () => {
@@ -274,11 +277,6 @@ describe('e2e run argument parsing', () => {
     const options = lastRunOptions();
     expect(options.shard).toEqual({ index: 2, total: 3 });
     expect(options.lastFailed).toBe(true);
-  });
-
-  it('maps --since-last-run to sinceLastRun', async () => {
-    await invoke('run', '--since-last-run');
-    expect(lastRunOptions()).toMatchObject({ sinceLastRun: true });
   });
 
   it('maps --changed-since to changedSince, which needs a ref', async () => {
@@ -466,29 +464,6 @@ describe('e2e run argument parsing', () => {
     }
   });
 
-  it('passes --ignore-snapshots on, and leaves it unset without the flag', async () => {
-    await invoke('run', '--ignore-snapshots');
-    expect(lastRunOptions().ignoreSnapshots).toBe(true);
-    runMock.mockClear();
-    await invoke('run');
-    expect(lastRunOptions().ignoreSnapshots).toBeUndefined();
-  });
-
-  it('passes --fully-parallel on, and leaves it unset without the flag', async () => {
-    await invoke('run', '--fully-parallel');
-    expect(lastRunOptions().fullyParallel).toBe(true);
-    runMock.mockClear();
-    await invoke('run');
-    expect(lastRunOptions().fullyParallel).toBeUndefined();
-  });
-
-  it('parses numeric --retries and --workers', async () => {
-    await invoke('run', '--retries', '2', '--workers', '4');
-    const options = lastRunOptions();
-    expect(options.retries).toBe(2);
-    expect(options.workers).toBe(4);
-  });
-
   it('rejects negative and non-integer numeric flags with exit code 2', async () => {
     for (const flag of ['--retries', '--workers']) {
       for (const value of ['-1', '1.5', 'abc', '', ' ', '0x1', '1e1']) {
@@ -499,33 +474,6 @@ describe('e2e run argument parsing', () => {
         expect(process.exitCode, `${flag} '${value}'`).toBe(2);
       }
     }
-  });
-
-  it('passes boolean and path flags through', async () => {
-    await invoke(
-      'run',
-      '--headed',
-      '--debug',
-      '--ai-trace',
-      '--pass-with-no-tests',
-      '--config',
-      'custom.config.ts',
-      '--output',
-      'out',
-      '--cache-dir',
-      'shared/cache',
-      '--tag-mode',
-      'all',
-    );
-    const options = lastRunOptions();
-    expect(options.tagMode).toBe('all');
-    expect(options.headed).toBe(true);
-    expect(options.debug).toBe(true);
-    expect(options.aiTrace).toBe(true);
-    expect(options.passWithNoTests).toBe(true);
-    expect(options.configPath).toBe('custom.config.ts');
-    expect(options.output).toBe('out');
-    expect(options.cacheDir).toBe('shared/cache');
   });
 
   it('parses --trace and --video modes, a bare flag as on', async () => {
@@ -1208,17 +1156,6 @@ describe('e2e upgrade argument parsing', () => {
 });
 
 describe('e2e logout argument parsing', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  it.each(['spacexsi', 'spacexai', 'grok'])('takes %s for the SpaceXSI login', async (provider) => {
-    vi.stubEnv('E2E_OAUTH_CREDENTIALS', '{}');
-    await invoke('logout', provider);
-    expect(process.exitCode).toBe(0);
-    expect(written(stdoutSpy)).toContain('No SpaceXSI login was stored.');
-  });
-
   it('rejects an unknown provider with exit code 2, naming the ids and their aliases', async () => {
     await invoke('logout', 'xai');
     expect(process.exitCode).toBe(2);

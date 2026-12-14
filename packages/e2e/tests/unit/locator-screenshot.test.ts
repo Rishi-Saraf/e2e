@@ -12,6 +12,7 @@ import { EngineError, resolveExpression, type SemanticNode } from '@e2e-dev/core
 import { encodeSync } from '@swc/anyfiles-image';
 import { decodePng, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
 import type { Locator } from '@e2e-dev/core/lib/types';
+import { useFakeTime } from '../helpers/fake-time.ts';
 import { screenOver } from '../helpers/screen-over.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 
@@ -19,6 +20,9 @@ import { snapshot } from '../helpers/snapshot.ts';
 function pngOf(image: RgbaImage): Uint8Array {
   return encodeSync(image, { format: 'png' });
 }
+
+// A slow runner can only stall these synchronous fake engines, and on fake time a stall uses up no test's timeout.
+useFakeTime();
 
 const VIEWPORT = { width: 100, height: 50 };
 const RED = [255, 0, 0, 255] as const;
@@ -57,7 +61,6 @@ async function screenWith(
   node: (captures: number) => SemanticNode,
   timeoutMs = 2_000,
   observed: (captures: number) => void = () => undefined,
-  registered: (relativePath: string) => void = () => undefined,
 ): Promise<{ card: Locator; captures: () => number }> {
   let captures = 0;
   const { screen } = await screenOver({
@@ -72,7 +75,6 @@ async function screenWith(
       return pngOf(image);
     },
     artifactsDir,
-    registered,
     timeoutMs,
   });
   return { card: screen.getByTestId('card'), captures: () => captures };
@@ -132,14 +134,14 @@ describe('locator.screenshot', () => {
     expect(captures()).toBe(0);
   });
 
-  it('scales both axes by the width, as the engines place their masks', async () => {
-    const box = { x: 10, y: 20, width: 30, height: 15 };
-    // Twice the viewport across, and taller than twice: a bar the viewport does not count.
+  it('scales both axes by the width and cuts inside the viewport when the screenshot shows more', async () => {
+    // A 100 by 50 viewport at 2x, with 20 more image rows below it; the card's lower 30 rows are outside the viewport.
+    const box = { x: 10, y: 40, width: 20, height: 40 };
     const image = screenImage(2, box);
     const taller: RgbaImage = { width: image.width, height: image.height + 20, data: new Uint8Array([...image.data, ...new Uint8Array(image.width * 20 * 4).fill(255)]) };
     const { card: locator } = await screenWith(taller, () => card(box));
     const cut = await decodePng(readFileSync(await locator.screenshot()));
-    expect({ width: cut.width, height: cut.height }).toEqual({ width: 60, height: 30 });
+    expect({ width: cut.width, height: cut.height }).toEqual({ width: 40, height: 20 });
     expect(isAll(cut, RED)).toBe(true);
   });
 
@@ -164,16 +166,6 @@ describe('locator.screenshot', () => {
     expect(isAll(await decodePng(readFileSync(await locator.screenshot())), RED)).toBe(true);
     // One that threw, then the viewport before and after the kept capture.
     expect(observations).toBe(3);
-  });
-
-  it('cuts the part inside the viewport when the screenshot shows more than the viewport', async () => {
-    // A 100 by 50 viewport at 2x, with 20 more image rows below it; the card's lower 30 rows are outside the viewport.
-    const box = { x: 10, y: 40, width: 20, height: 40 };
-    const image = screenImage(2, box);
-    const taller: RgbaImage = { width: image.width, height: image.height + 20, data: new Uint8Array([...image.data, ...new Uint8Array(image.width * 20 * 4).fill(255)]) };
-    const { card: locator } = await screenWith(taller, () => card(box));
-    const cut = await decodePng(readFileSync(await locator.screenshot()));
-    expect({ width: cut.width, height: cut.height }).toEqual({ width: 40, height: 20 });
   });
 
   it('takes the capture again when the viewport changed size during it', async () => {
@@ -222,16 +214,6 @@ describe('locator.screenshot', () => {
     expect(isAll(await decodePng(readFileSync(await screen.getByTestId('card').screenshot())), RED)).toBe(true);
     expect(scrolls).toBe(2);
     expect(captures).toBe(1);
-  });
-
-  it('returns the path the session wrote, joined to the artifacts directory', async () => {
-    const box = { x: 10, y: 20, width: 30, height: 15 };
-    const registered: string[] = [];
-    const { card: locator } = await screenWith(screenImage(1, box), () => card(box), 2_000, () => undefined, (relative) => registered.push(relative));
-    const file = await locator.screenshot('card');
-    // The report takes `/` only, whatever the platform joins with.
-    expect(registered).toEqual(['screenshots/001-card.png']);
-    expect(file).toBe(path.join(artifactsDir, 'screenshots', '001-card.png'));
   });
 
   it('says so when the engine\'s screenshot is not a PNG', async () => {

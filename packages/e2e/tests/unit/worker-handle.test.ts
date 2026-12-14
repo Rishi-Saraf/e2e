@@ -160,7 +160,7 @@ async function bootedWorker(engine: EngineHandle, host: Omit<TargetWorkerHost, '
     },
   }, async () => ({
     config, target, sessionStore: SessionStore.create('run', tmpdir()),
-    runId: 'run', artifactsRoot: ARTIFACTS_ROOT, rerunDir: undefined, headed: false,
+    runId: 'run', artifactsRoot: ARTIFACTS_ROOT, rerunDir: undefined, headed: false, workerSlot: 0,
     isolated: true, holdSteps: false, services: {},
     resolvePairs: async () => ({ pairs: [pair], missing: [], registration: { tests: [BOOT_TEST], hooks: [] } }),
   }));

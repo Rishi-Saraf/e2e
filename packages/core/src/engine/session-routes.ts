@@ -115,7 +115,8 @@ export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pag
       return { source: 'system', level: event.level, text: event.text };
     case 'network': {
       if (typeof event.method !== 'string' || typeof event.url !== 'string') return undefined;
-      const outcome = typeof event.error === 'string' ? event.error : typeof event.status === 'number' ? String(event.status) : '';
+      const reason = typeof event.statusText === 'string' && event.statusText !== '' ? ` ${event.statusText}` : '';
+      const outcome = typeof event.error === 'string' ? event.error : typeof event.status === 'number' ? `${event.status}${reason}` : '';
       const level = typeof event.error === 'string' || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
       return { source: 'network', level, text: `${event.method} ${event.url}${outcome === '' ? '' : ` ${outcome}`}` };
     }
@@ -167,7 +168,12 @@ export function redactHeardEvent<T extends HeardEvent>(event: T, redact: (text: 
     case 'system':
       return { ...event, text: text(event.text) };
     case 'network':
-      return { ...event, url: text(event.url), ...(event.error === undefined ? {} : { error: text(event.error) }) };
+      return {
+        ...event,
+        url: text(event.url),
+        ...(event.statusText === undefined ? {} : { statusText: text(event.statusText) }),
+        ...(event.error === undefined ? {} : { error: text(event.error) }),
+      };
     case 'navigation':
       return { ...event, line: text(event.line) };
     case 'error':

@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "entry": [
+    ".changeset/changelog.mjs",
     ".github/scripts/prepare-android-emulator.mjs",
     "apps/testbed/e2e.config.ts",
     "apps/testbed/e2e.*.config.ts",
@@ -23,6 +24,10 @@
     "apps/electron-testbed/e2e.*.config.ts",
     "apps/electron-testbed/tests*/**/*.ts",
     "apps/electron-testbed/app/*.{cjs,js}",
+    "apps/bidi-testbed/e2e.config.ts",
+    "apps/bidi-testbed/e2e.*.config.ts",
+    "apps/bidi-testbed/tests*/**/*.ts",
+    "apps/bidi-testbed/app/server.mjs",
     "packages/e2e/tests/types/sdk-types.ts",
     "packages/e2e/tests/types/core-events.ts",
     "packages/core/tests/types/define-engine.ts",

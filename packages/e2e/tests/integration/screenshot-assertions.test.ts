@@ -6,7 +6,7 @@
  * and rewritten under `updateSnapshots`.
  */
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { decodeSync, encodeSync } from '@swc/anyfiles-image';
 import { describe, expect, it } from 'vitest';
@@ -50,14 +50,14 @@ function screenPng(background: Rgb, button: Rgb, scale = 1): ObservationPixels {
       rgba[at + 3] = 255;
     }
   }
-  return { data: new Uint8Array(encodeSync({ width, height, data: rgba }, { format: 'png' })), mediaType: 'image/png', width, height, scale };
+  return { data: new Uint8Array(encodeSync({ width, height, data: rgba }, { format: 'png' })), mediaType: 'image/png', scale };
 }
 
 /** A white page `height` CSS pixels tall and as wide as the viewport, at one image pixel per CSS pixel, scrolled down by `scrollY`. */
 function pagePng(height: number, scrollY: number): ObservationPixels {
   const rgba = new Uint8Array(WIDTH * height * 4).fill(255);
   const data = new Uint8Array(encodeSync({ width: WIDTH, height, data: rgba }, { format: 'png' }));
-  return { data, mediaType: 'image/png', width: WIDTH, height, scale: 1, scroll: { x: 0, y: scrollY } };
+  return { data, mediaType: 'image/png', scale: 1, scroll: { x: 0, y: scrollY } };
 }
 
 /** The RGB of one pixel of an image the runner stored. */
@@ -990,6 +990,75 @@ test('labelled screen', async ({ app, screen }) => {
         const screenError = attemptOf(outcome, 'labelled screen').error;
         expect(screenError?.code).toBe('ASSERTION_FAILED');
         expect(screenError?.message.startsWith('the page changed: expect.not.toHaveScreenshot failed\nno stored screenshot')).toBe(true);
+      } finally {
+        project.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it(
+    'preserves unmodified PNG bytes verbatim on baseline write and matches byte-identical captures',
+    async () => {
+      const raw = screenPng(WHITE, BLUE);
+      const { fake } = screenEngine(() => raw);
+      const suite = `import { test, expect } from 'e2e';
+
+test('home', async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen).toHaveScreenshot('home', { timeout: 1000 });
+});
+`;
+      const { outcome, project } = await runProject(
+        { 'tests/home.e2e.ts': suite },
+        { appUrl: FAKE_APP_URL, config: fakeConfig(fake), runOptions: { updateSnapshots: true } },
+      );
+      try {
+        const stored = path.join(project.dir, 'tests', 'home.e2e.ts-snapshots', `home${SUFFIX}.png`);
+        expect(attemptOf(outcome, 'home').status).toBe('passed');
+        // Unmodified 1:1 PNG bytes are written directly without re-encoding.
+        expect(Buffer.compare(readFileSync(stored), raw.data)).toBe(0);
+        // Byte-identical capture matches via the byte-equality fast path.
+        const second = await runExisting(project, { appUrl: FAKE_APP_URL, config: fakeConfig(fake) });
+        expect(attemptOf(second, 'home').status).toBe('passed');
+      } finally {
+        project.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it(
+    'rejects identical truncated PNG bytes and unreadable stored paths as INVALID_ARGUMENT',
+    async () => {
+      const truncated = screenPng(WHITE, BLUE).data.subarray(0, 33);
+      const { fake } = screenEngine(() => ({ data: truncated, mediaType: 'image/png', scale: 1 }));
+      const suite = `import { test, expect } from 'e2e';
+
+test('corrupt', async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen).toHaveScreenshot('corrupt', { timeout: 1000 });
+});
+`;
+      const { project } = await runProject({ 'tests/corrupt.e2e.ts': suite }, { appUrl: FAKE_APP_URL, config: fakeConfig(fake) });
+      try {
+        // Identical truncated bytes on disk and from the engine must fail as INVALID_ARGUMENT, not short-circuit.
+        const storedFile = path.join(project.dir, 'tests', 'corrupt.e2e.ts-snapshots', `corrupt${SUFFIX}.png`);
+        mkdirSync(path.dirname(storedFile), { recursive: true });
+        writeFileSync(storedFile, truncated);
+        const corruptRun = await runExisting(project, { appUrl: FAKE_APP_URL, config: fakeConfig(fake) });
+        expect(attemptOf(corruptRun, 'corrupt').error).toMatchObject({
+          code: 'INVALID_ARGUMENT',
+          message: expect.stringContaining('could not read the stored screenshot'),
+        });
+        // A directory at the stored path must also map to INVALID_ARGUMENT rather than a raw EISDIR error.
+        rmSync(storedFile, { force: true });
+        mkdirSync(storedFile, { recursive: true });
+        const dirRun = await runExisting(project, { appUrl: FAKE_APP_URL, config: fakeConfig(fake) });
+        expect(attemptOf(dirRun, 'corrupt').error).toMatchObject({
+          code: 'INVALID_ARGUMENT',
+          message: expect.stringContaining('could not read the stored screenshot'),
+        });
       } finally {
         project.cleanup();
       }

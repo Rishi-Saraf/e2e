@@ -13,7 +13,7 @@ import { defineEngine, LOCATOR_ACTION_KINDS } from '@e2e-dev/core/lib/engine/ind
 import type { EngineStorageData } from '@e2e-dev/core/lib/engine/index';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, runExisting } from '../helpers/run-project.ts';
-import { snapshot } from '../helpers/snapshot.ts';
+import { snapshot, TINY_PIXELS } from '../helpers/snapshot.ts';
 
 const SENTINEL = 'synthetic-session-token-3141';
 
@@ -48,7 +48,7 @@ describe('session secrecy across save and restore', () => {
                 snapshot(
                   [{ ref: { id: 'echo', revision: '' }, role: 'status', text: echo }],
                   options?.pixels
-                    ? { pixels: { data: new Uint8Array([1]), mediaType: 'image/png' as const, width: 1, height: 1, scale: 1 }, maskedRegionCount: 0 }
+                    ? { pixels: TINY_PIXELS, maskedRegionCount: 0 }
                     : {},
                 ),
               locate: async () =>

@@ -10,7 +10,7 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Sticky Chrome Target"
                     group
                       group
@@ -32,5 +32,5 @@ screen
                           text "Deterministic agreement paragraph 7 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button."
                           text "Section 8"
                           text "Deterministic agreement paragraph 8 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button."
-                        group "Continue" #continue-button
+                        group "Continue" #continue-button content-desc="Continue"
                           text "Continue"

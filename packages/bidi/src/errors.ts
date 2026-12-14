@@ -1,6 +1,6 @@
 /** The engine errors this surface raises, and the translation of a protocol failure into them. */
 
-import { ConfigurationError, EngineError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
+import { EngineError, isE2EError, translateCallFailure } from '@e2e-dev/core/engine';
 import { BidiClosedError, BidiError } from './protocol/connection.ts';
 
 export function stale(message: string, cause?: unknown): EngineError {
@@ -90,14 +90,7 @@ export function frameGone(cause: unknown): boolean {
  * is `ACTION_MAY_HAVE_COMMITTED`, never something the harness retries.
  */
 export function translate(cause: unknown, label: string, committed: boolean): Error {
-  if (cause instanceof ConfigurationError || cause instanceof TestError || cause instanceof InfrastructureError) return cause;
-  if (cause instanceof EngineError) {
-    if (committed && (cause.code === 'OPERATION_TIMEOUT' || cause.code === 'CANCELLED' || cause.retryable)) {
-      return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${label}: ${cause.message}; its input may have reached the app`, { retryable: false, cause });
-    }
-    return cause;
-  }
-  const message = cause instanceof Error ? cause.message : String(cause);
+  if (cause instanceof EngineError || isE2EError(cause)) return translateCallFailure(cause, label, committed);
   const kind = kindOf(cause);
   if (kind === 'gone') {
     if (committed) return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${label}: the page changed while the input was sent`, { retryable: false, cause });
@@ -105,9 +98,10 @@ export function translate(cause: unknown, label: string, committed: boolean): Er
   }
   if (kind === 'closed') {
     if (committed) return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${label}: the tab closed while the input was sent`, { retryable: false, cause });
+    const message = cause instanceof Error ? cause.message : String(cause);
     return new EngineError('INVALID_STATE', `${label}: the tab closed (${message.split('\n')[0]})`, { retryable: false, cause });
   }
-  return new EngineError(committed ? 'ACTION_MAY_HAVE_COMMITTED' : 'ENGINE_FAILURE', `${label} failed: ${message.split('\n')[0]}`, { retryable: false, cause });
+  return translateCallFailure(cause, label, committed);
 }
 
 /** Navigation failures that mean nothing listens where the app should be, in the words the runner's hint reads. */

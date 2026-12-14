@@ -141,7 +141,7 @@ importers:
         version: 3.1.1(supports-color@8.1.1)
       '@napi-rs/cli':
         specifier: 3.12.0
-        version: 3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@26.6.11)(supports-color@8.1.1)
+        version: 3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@26.6.12)(supports-color@8.1.1)
       '@oxlint/plugins':
         specifier: 1.97.0
         version: 1.97.0
@@ -149,8 +149,8 @@ importers:
         specifier: 4.0.1
         version: 4.0.1
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -170,6 +170,28 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  apps/bidi-testbed:
+    dependencies:
+      '@e2e-dev/bidi':
+        specifier: workspace:*
+        version: link:../../packages/bidi
+      e2e:
+        specifier: workspace:*
+        version: link:../../packages/e2e
+    devDependencies:
+      '@swc/anyfiles-image':
+        specifier: 0.3.1
+        version: 0.3.1
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12
+      ai:
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   apps/desktop-testbed:
     dependencies:
       '@e2e-dev/desktop':
@@ -180,14 +202,14 @@ importers:
         version: link:../../packages/e2e
     devDependencies:
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       playwright-core:
         specifier: 1.65.2
         version: 1.65.2
@@ -204,8 +226,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/dom
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       playwright-core:
         specifier: 1.65.2
         version: 1.65.2
@@ -214,7 +236,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   apps/electron-testbed:
     dependencies:
@@ -226,17 +248,17 @@ importers:
         version: link:../../packages/e2e
     devDependencies:
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       electron:
-        specifier: 45.6.1
-        version: 45.6.1(supports-color@8.1.1)
+        specifier: 45.7.0
+        version: 45.7.0(supports-color@8.1.1)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -308,14 +330,14 @@ importers:
         specifier: 0.10.4
         version: 0.10.4
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       e2e:
         specifier: workspace:*
         version: link:../../packages/e2e
@@ -350,21 +372,21 @@ importers:
         specifier: workspace:*
         version: link:../../packages/e2e
       resend:
-        specifier: 6.42.0
-        version: 6.42.0
+        specifier: 6.43.1
+        version: 6.43.1
     devDependencies:
       '@ai-sdk/devtools':
-        specifier: 1.0.95
-        version: 1.0.95(zod@4.6.7)
+        specifier: 1.0.98
+        version: 1.0.98(zod@4.6.7)
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -382,7 +404,7 @@ importers:
         version: link:../../packages/e2e
       next:
         specifier: 16.5.1
-        version: 16.5.1(@babel/core@7.29.7(supports-color@8.1.1))(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 16.5.1(@babel/core@7.29.7(supports-color@8.1.1))(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.12)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -394,8 +416,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/github
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -403,8 +425,8 @@ importers:
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.3)
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -412,8 +434,8 @@ importers:
   docs:
     devDependencies:
       '@ai-sdk/typesafe-ai':
-        specifier: 3.0.47
-        version: 3.0.47(zod@4.6.7)
+        specifier: 3.0.50
+        version: 3.0.50(zod@4.6.7)
       '@e2e-dev/browser-run':
         specifier: workspace:*
         version: link:../packages/browser-run
@@ -452,19 +474,19 @@ importers:
         version: link:../packages/web
       '@openrouter/ai-sdk-provider':
         specifier: 3.1.0
-        version: 3.1.0(ai@7.1.1(zod@4.6.7))(zod@4.6.7)
+        version: 3.1.0(ai@7.1.4(zod@4.6.7))(zod@4.6.7)
       '@playwright/test':
         specifier: 1.65.2
         version: 1.65.2
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       agentmail:
-        specifier: 0.5.54
-        version: 0.5.54
+        specifier: 0.5.57
+        version: 0.5.57
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       e2b:
         specifier: 2.67.1
         version: 2.67.1
@@ -475,14 +497,14 @@ importers:
         specifier: 0.15.0
         version: 0.15.0
       resend:
-        specifier: 6.42.0
-        version: 6.42.0
+        specifier: 6.43.1
+        version: 6.43.1
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -490,8 +512,8 @@ importers:
   packages/acp:
     dependencies:
       '@agentclientprotocol/sdk':
-        specifier: 2.13.2
-        version: 2.13.2(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)
+        specifier: 2.14.0
+        version: 2.14.0(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
@@ -503,8 +525,8 @@ importers:
         specifier: 2.5.0
         version: 2.5.0
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -513,7 +535,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/bidi:
     dependencies:
@@ -521,21 +543,21 @@ importers:
         specifier: workspace:*
         version: link:../dom
       chromium-bidi:
-        specifier: 159.0.8154-77
-        version: 159.0.8154-77(devtools-protocol@0.0.1765323)
+        specifier: 159.0.8154-102
+        version: 159.0.8154-102(devtools-protocol@0.0.1768055)
       webdriver-bidi-protocol:
         specifier: 1.0.2
         version: 1.0.2
       ws:
-        specifier: 8.23.1
-        version: 8.23.1
+        specifier: 8.23.2
+        version: 8.23.2
     devDependencies:
       '@e2e-dev/core':
         specifier: workspace:*
         version: link:../core
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
@@ -547,7 +569,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/browser-run:
     devDependencies:
@@ -555,8 +577,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -565,16 +587,20 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/browserstack:
+    dependencies:
+      '@agent-device/browserstack':
+        specifier: 0.22.0
+        version: 0.22.0
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
         version: link:../mobile
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -583,54 +609,54 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/core:
     dependencies:
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       zod:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/decision:
     dependencies:
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       zod:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
       '@ai-sdk/openai':
-        specifier: 4.0.130
-        version: 4.0.130(zod@4.6.7)
+        specifier: 4.0.133
+        version: 4.0.133(zod@4.6.7)
       '@ai-sdk/typesafe-ai':
-        specifier: 3.0.47
-        version: 3.0.47(zod@4.6.7)
+        specifier: 3.0.50
+        version: 3.0.50(zod@4.6.7)
       '@e2e-dev/web':
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -645,20 +671,20 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/desktop:
     dependencies:
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
     devDependencies:
       '@e2e-dev/core':
         specifier: workspace:*
         version: link:../core
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -667,7 +693,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
     optionalDependencies:
       '@e2e-dev/desktop-darwin-arm64':
         specifier: workspace:*
@@ -695,13 +721,13 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/e2b:
     dependencies:
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48(ai@7.0.164(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.0.164(zod@4.6.7))
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -710,8 +736,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2b:
         specifier: 2.67.1
         version: 2.67.1
@@ -723,7 +749,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/e2e:
     dependencies:
@@ -783,20 +809,20 @@ importers:
         version: 4.6.7
     devDependencies:
       '@ai-sdk/anthropic':
-        specifier: 4.0.115
-        version: 4.0.115(zod@4.6.7)
+        specifier: 4.0.119
+        version: 4.0.119(zod@4.6.7)
       '@ai-sdk/google':
+        specifier: 4.0.137
+        version: 4.0.137(zod@4.6.7)
+      '@ai-sdk/openai':
         specifier: 4.0.133
         version: 4.0.133(zod@4.6.7)
-      '@ai-sdk/openai':
-        specifier: 4.0.130
-        version: 4.0.130(zod@4.6.7)
       '@ai-sdk/openai-compatible':
-        specifier: 3.0.100
-        version: 3.0.100(zod@4.6.7)
+        specifier: 3.0.103
+        version: 3.0.103(zod@4.6.7)
       '@ai-sdk/xai':
-        specifier: 5.0.57
-        version: 5.0.57(zod@4.6.7)
+        specifier: 5.0.60
+        version: 5.0.60(zod@4.6.7)
       '@e2e-dev/web':
         specifier: workspace:*
         version: link:../web
@@ -805,22 +831,22 @@ importers:
         version: 2.5.0
       '@openrouter/ai-sdk-provider':
         specifier: 3.1.0
-        version: 3.1.0(ai@7.1.1(zod@4.6.7))(zod@4.6.7)
+        version: 3.1.0(ai@7.1.4(zod@4.6.7))(zod@4.6.7)
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/eas:
     devDependencies:
@@ -828,8 +854,8 @@ importers:
         specifier: workspace:*
         version: link:../mobile
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -838,7 +864,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/electron:
     dependencies:
@@ -850,26 +876,26 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       devtools-protocol:
-        specifier: 0.0.1765323
-        version: 0.0.1765323
+        specifier: 0.0.1768055
+        version: 0.0.1768055
       e2e:
         specifier: workspace:*
         version: link:../e2e
       electron:
-        specifier: 45.6.1
-        version: 45.6.1(supports-color@8.1.1)
+        specifier: 45.7.0
+        version: 45.7.0(supports-color@8.1.1)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
     optionalDependencies:
       '@e2e-dev/desktop-darwin-arm64':
         specifier: workspace:*
@@ -881,8 +907,8 @@ importers:
   packages/github:
     devDependencies:
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -891,16 +917,16 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/html-reporter:
     devDependencies:
       '@tailwindcss/vite':
         specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 4.3.5(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -909,7 +935,7 @@ importers:
         version: 19.3.0(@types/react@19.3.3)
       '@vitejs/plugin-react':
         specifier: 6.3.1
-        version: 6.3.1(babel-plugin-react-compiler@1.0.0)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 6.3.1(babel-plugin-react-compiler@1.0.0)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -930,13 +956,13 @@ importers:
         version: 7.0.2
       vite:
         specifier: 8.4.2
-        version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
+        version: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
       vite-plugin-singlefile:
         specifier: 2.3.4
-        version: 2.3.4(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 2.3.4(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/kernel:
     devDependencies:
@@ -947,8 +973,8 @@ importers:
         specifier: 0.160.0
         version: 0.160.0
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -957,7 +983,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/lightpanda:
     devDependencies:
@@ -965,8 +991,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -975,23 +1001,26 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/limrun:
     dependencies:
+      '@agent-device/limrun':
+        specifier: 0.22.0
+        version: 0.22.0(supports-color@8.1.1)
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48(ai@7.0.134(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.0.134(zod@4.6.7))
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
         version: link:../mobile
       '@limrun/api':
-        specifier: 0.90.0
-        version: 0.90.0(bare-buffer@3.7.4)(supports-color@8.1.1)
+        specifier: 0.92.0
+        version: 0.92.0(bare-buffer@3.7.4)(supports-color@8.1.1)
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -1000,29 +1029,32 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/mobile:
     dependencies:
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48(ai@7.1.1(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.1.4(zod@4.6.7))
       zod:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@agent-device/browserstack':
+        specifier: 0.22.0
+        version: 0.22.0
       '@e2e-dev/core':
         specifier: workspace:*
         version: link:../core
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -1031,7 +1063,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/moli:
     devDependencies:
@@ -1039,8 +1071,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -1049,7 +1081,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/notte:
     devDependencies:
@@ -1057,26 +1089,26 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
       notte-sdk:
-        specifier: 1.10.30
-        version: 1.10.30(playwright-core@1.65.2)
+        specifier: 1.10.32
+        version: 1.10.32(playwright-core@1.65.2)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/revyl:
     dependencies:
       '@agent-device/revyl':
-        specifier: 0.21.48
-        version: 0.21.48
+        specifier: 0.22.0
+        version: 0.22.0
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -1085,8 +1117,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -1095,7 +1127,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/smol:
     devDependencies:
@@ -1103,8 +1135,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -1116,13 +1148,13 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/testmu:
     dependencies:
       '@agent-device/testmu':
-        specifier: 0.21.48
-        version: 0.21.48
+        specifier: 0.22.0
+        version: 0.22.0
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -1131,8 +1163,8 @@ importers:
         specifier: workspace:*
         version: link:../web
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -1141,7 +1173,7 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/web:
     dependencies:
@@ -1156,11 +1188,11 @@ importers:
         specifier: workspace:*
         version: link:../core
       '@swc/anyfiles-image':
-        specifier: 0.2.5
-        version: 0.2.5
+        specifier: 0.3.1
+        version: 0.3.1
       '@types/node':
-        specifier: 26.6.11
-        version: 26.6.11
+        specifier: 26.6.12
+        version: 26.6.12
       e2e:
         specifier: workspace:*
         version: link:../e2e
@@ -1169,18 +1201,28 @@ importers:
         version: 7.0.2
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
 packages:
 
-  '@agent-device/revyl@0.21.48':
-    resolution: {integrity: sha512-7hTI6oY6/6Agn3Afi8h+PinVEWJ0qYZ+blITdl7FMYxoXljbfMtkeEjfcKnv0go/Q5ylb/xbRyQw4T1lorROag==}
+  '@agent-device/browserstack@0.22.0':
+    resolution: {integrity: sha512-wtD98bq/ravQf1Fu0GBslrux23MsnVOxJmBUsJOQXSYRWz5VPXhmZNzMNZileI2rQdPGuRYT/mjtKqYh75zsSQ==}
+    engines: {node: '>=22.12'}
 
-  '@agent-device/testmu@0.21.48':
-    resolution: {integrity: sha512-dNTKG08AfTZxqtIBwYO0WYzverpf/Wk5svh0gPeTUNSsJBHIITkyg3/QydpBT65eu93z/baLdcL0GwzObdXTQQ==}
+  '@agent-device/limrun@0.22.0':
+    resolution: {integrity: sha512-2H17QPU0dheWUTnLtoY79fSbxthO7ICMytvxu7qLnf5hbeiw3mNXMSI7xhPr8SC6LHtqXPmToHFknHK8CoxerQ==}
+    engines: {node: '>=22.12'}
 
-  '@agentclientprotocol/sdk@2.13.2':
-    resolution: {integrity: sha512-In+QiV+B2u5O4vC1TVTxRojsy+aFI8wdFJOUC7x9n2MdUzpRv6G2mR1O8kxAYhoIChVyTrrfTbi/cCcumWgqSQ==}
+  '@agent-device/revyl@0.22.0':
+    resolution: {integrity: sha512-iyfcAnJCX9LmJQXHXPFk5O3M06LDQeYbkLCwE4bHMDby7AzWUlIQeK3SSJVNHcYwr39O0DdrK9pPTu9gO9EGyA==}
+    engines: {node: '>=22.12'}
+
+  '@agent-device/testmu@0.22.0':
+    resolution: {integrity: sha512-POFEChiuvXd7eM47Cp8kdbQn5ci/tzuSSNXHwnwPLp3NWoSPx5TugDrJN91v/jUX+uf+jIHZdPbDjvYK+se4Gg==}
+    engines: {node: '>=22.12'}
+
+  '@agentclientprotocol/sdk@2.14.0':
+    resolution: {integrity: sha512-gIfxCVWL2utf8I84YBmQZN69QodUSrgAyaU2rWyd2eNQ+ZXQbue/hPGIAPye4x3zJ4RwAjJpe9qdaRg59xhjyg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       zod: ^3.25.76 || ^4.0.0
@@ -1188,14 +1230,14 @@ packages:
       '@modelcontextprotocol/server':
         optional: true
 
-  '@ai-sdk/anthropic@4.0.115':
-    resolution: {integrity: sha512-nd/XnhfAjEYKOPICV+hZC0eUepfevSaMp9d7n90+Fc1KZomO/7gqafrowbmyTx2i29+8S4OTJNW8nNIxUG3keg==}
+  '@ai-sdk/anthropic@4.0.119':
+    resolution: {integrity: sha512-OsaXgzMyWbIjmzmy0eKi/gtkjyfRx7HWCKkNYTPOGe8SBnSzvQm+xPGW5FrA4Un8zr0jn1sAWikJj57AXT4Itg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/devtools@1.0.95':
-    resolution: {integrity: sha512-8300M62diifQPUbpjTrDaEkXqwLG1M0ZMcDlOSElNZjDDE1Ju9HSYBXcJrDAHW2opJMG3QdTCo1uWvmQsqIqHA==}
+  '@ai-sdk/devtools@1.0.98':
+    resolution: {integrity: sha512-TcuZt5lb30QHceA4/4z3KVTD3fU26LqsQmEanHUQ2Tm+/97ZZCOmEEB2xRBZXUHtv0CxZJiqFEJz2oFOEs1Mfw==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -1211,26 +1253,26 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/gateway@4.0.163':
-    resolution: {integrity: sha512-ueAF0MX1UqYHilDIXWjnNkwJBrMu8xHU7rCFGgm7zt1r1soxYETQ8HQybl+9oVQSXNSvWKZ3RgHKJFeLOPE6Qg==}
+  '@ai-sdk/gateway@4.0.166':
+    resolution: {integrity: sha512-lZ3TjNFGISZNg3EkoV9N3AhL/zFu9nhu0Q+sivjY6HXsFxE6z0tm8nyicr02l20F0WGQDe0w7Dn/UA9Fhl2TrQ==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/google@4.0.133':
-    resolution: {integrity: sha512-CaDwHTJzwNpqmAmw3ioUUonFKXwA9BYGoJTNywSkPQv0X2AaTlnGY+Mxob6XgqtVgYEdM6Mh6Mb4U9e66YW3pg==}
+  '@ai-sdk/google@4.0.137':
+    resolution: {integrity: sha512-zLowIm5C9pn6M4q3GAe2a4Et2rALQ1JG+r15yRgMqH6fUuNR2c3kjLzNQ2A9FPNGynjOUJUkGKGELLeqGY05rw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/openai-compatible@3.0.100':
-    resolution: {integrity: sha512-cPZRe2sRVGM3l6Zhq3D71ye6dpv8EFR86gruEDisVWHPV+Y7BSRZtThXUQURCnqtPvT+qJhjd+cIiZ1Yu2pMlg==}
+  '@ai-sdk/openai-compatible@3.0.103':
+    resolution: {integrity: sha512-/BR79/TFwhvGH3CGVvlWBCuaTpGvXZ54XzTX/Uojvod8OVqUiC00nQTFrA8uTTenDs3zbeJNwDmo9eKofZwZ6A==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/openai@4.0.130':
-    resolution: {integrity: sha512-F4eB6wRZ0df4lJhlvZGXZRWeSRI/2bSyQj7KiklBEzeXD4uYz7Q+HbveYf2nWuwhlmxX8eX5rXfCldvBqNMH9w==}
+  '@ai-sdk/openai@4.0.133':
+    resolution: {integrity: sha512-6WSeyM5spF0W2cIFq6e5Yl0mVWxPBYvIxeLdDqPwiWNHaUEYZ5MGiHacNTNcNXpLxX1OybNfbd5Mo72je/17rw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1247,8 +1289,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/provider-utils@5.0.88':
-    resolution: {integrity: sha512-uo+8dBXdAMFSszHEKz29N3iY8WtK5fQQytcw4DDXPAfxq8vCfmVfq7bOJiAJpRCfBTihQKWVQd2Pc/2UTuctEg==}
+  '@ai-sdk/provider-utils@5.0.91':
+    resolution: {integrity: sha512-gNjTUeXwwvVjZuHLl8jYBmrimK8Z8ah7ZoLkZmvDlHXImUEvMfMKT3S2rQRG1jBPxXXRYFygmC5X1cNoeUnSTg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1265,14 +1307,14 @@ packages:
     resolution: {integrity: sha512-NtOF+ZFG6L1LIADoPAWy3yKMJgUOMlnB26eF/Qo9G5rMT6QkorqjJ03jX+i0t0Qm8fpC6ZkL7cInn92r6cmngA==}
     engines: {node: '>=22'}
 
-  '@ai-sdk/typesafe-ai@3.0.47':
-    resolution: {integrity: sha512-AJP7swsNRlUPOEZwesfBS2f2Kaomi85jXaB91UbkNUWEO9kMW8apod9KELUcVxESoW3yUmWVyc0rF5SleEuDlQ==}
+  '@ai-sdk/typesafe-ai@3.0.50':
+    resolution: {integrity: sha512-S0793QQ3KmxobEJ/0r6ltPmO0F9pcmOTefVc3uvzwx0Kvin0Wv9mlVNKqvAC/7TF+/Xo/z2GXAVDLF53x0vR7A==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/xai@5.0.57':
-    resolution: {integrity: sha512-29uh+clwhezh1kwtGrXVsAMEp8e0S/j27NIbxH6q0435pOzKc4UXpkdVfS3QW9xpNgliYFhnx5UxxJiNuJObAA==}
+  '@ai-sdk/xai@5.0.60':
+    resolution: {integrity: sha512-/caZ6BpFBSRTYGy17tckog0TbBiqcBwutscw9QLJLRR4igIhea5JNLjD5dOTFrSOs/ftyaYQeVxAlQSjxs/GCg==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -2444,8 +2486,8 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@limrun/api@0.90.0':
-    resolution: {integrity: sha512-+mcI54dCaWHKHV3wbZUV5c8nWk9fgdSjDRHIo7nX4EhgdUxCptE9kDSv8ah1YtVZ4MTOZak2tWPLMO87hNH6CA==}
+  '@limrun/api@0.92.0':
+    resolution: {integrity: sha512-4yVS+0aSfJzKO5/ewdqoqQW2FXM9q+/dHpnsPsSPsaVZTTnlRiUdiT+Gr50teAHoooZtDXM11QtjK9V3ho/VMw==}
     engines: {node: '>=20.9.0'}
 
   '@limrun/xdelta3-wasm@0.2.0':
@@ -3671,99 +3713,99 @@ packages:
       react-native-webview:
         optional: true
 
-  '@swc/anyfiles-image-android-arm-eabi@0.2.5':
-    resolution: {integrity: sha512-7pH7AIz0m2eOPdeTt5vnXyoTWjgQkfJNcHqdP4bs+YDmvPxSjvlQxKtXT3v8V+ynQeIbYeXz7eRa8gSoVHjlEQ==}
+  '@swc/anyfiles-image-android-arm-eabi@0.3.1':
+    resolution: {integrity: sha512-oTRCEaihwslEMf0V8P3V9PO47Nr/OzIw2nQdZJStDJEe8tufcgPRZW0h0sblxeeiBMe7SR+9TC6D4vSBVUgwrw==}
     engines: {node: '>= 18'}
     cpu: [arm]
     os: [android]
 
-  '@swc/anyfiles-image-android-arm64@0.2.5':
-    resolution: {integrity: sha512-OmD4PnyGRZ1qO5XTU6upZ06CXuBaYV/Sup8p3FPTVCzJTWE+3JLXbKBsdJSauBlQpAWTBwjcegriJOByxeJWXQ==}
+  '@swc/anyfiles-image-android-arm64@0.3.1':
+    resolution: {integrity: sha512-06EKjZ7mnpe9jL8tIKarsl1EUHgoAdK2koBEmjCbTcbEyx+NaIDav58Rez2q6yJv/KVMlV2wKni2UR8A6MV8Lw==}
     engines: {node: '>= 18'}
     cpu: [arm64]
     os: [android]
 
-  '@swc/anyfiles-image-darwin-arm64@0.2.5':
-    resolution: {integrity: sha512-4T08Z2EVPX0cKVmPvH3I2anuORZ0u2t/se2h3Y/UYMoWlrni5TufbWZx537b8DDK1XYEjujrYl4pblBX6ieETw==}
+  '@swc/anyfiles-image-darwin-arm64@0.3.1':
+    resolution: {integrity: sha512-ku5mlLAANZl9e8EwEHPZTxs1IlCWEQonflfuFYb46x7Y18lppsjQMY5BLdpluTlwMwo/gJZjS5uGc+xKV6dfwA==}
     engines: {node: '>= 18'}
     cpu: [arm64]
     os: [darwin]
 
-  '@swc/anyfiles-image-darwin-x64@0.2.5':
-    resolution: {integrity: sha512-9tWCl3trvWV/drDZj9LvBscFD3nrDpZkToX+gguxs8QkQvt7XiJZ+TwuSpiQn/VScdcVmBsf/xSPT+/qtSBKHA==}
+  '@swc/anyfiles-image-darwin-x64@0.3.1':
+    resolution: {integrity: sha512-V88Mmty4E0v6SsEJ0ngdMEd5hLZ90RckjwcJk5UXCBvLvIzG/+mSCM+k3gZZugXgq5IpF4izUQzq2YyWbVSYjw==}
     engines: {node: '>= 18'}
     cpu: [x64]
     os: [darwin]
 
-  '@swc/anyfiles-image-freebsd-x64@0.2.5':
-    resolution: {integrity: sha512-nQPLk3YQb/UghNoembHOv4wWdqoUpaYF2HsZFCydYwBQo9AXTE4K3owjSNXmRHgzLzJKOr/g9BVUMhYEv+YjEw==}
+  '@swc/anyfiles-image-freebsd-x64@0.3.1':
+    resolution: {integrity: sha512-pNaaffen15VzEC0UTh0nZVvYtnZZMjHt5/4Le5hQnQnjXSjWxf7b/Ibm0LA2xkMEDzn5kiP5vVkkzhw/04cWjA==}
     engines: {node: '>= 18'}
     cpu: [x64]
     os: [freebsd]
 
-  '@swc/anyfiles-image-linux-arm-gnueabihf@0.2.5':
-    resolution: {integrity: sha512-PZZEYwzqVwIH4IBANa/eI10LQ7+sjXi3q2ZAHO185+mHbz0+McXvWjTwu7seCAPCmURwnSDwkheFZCwA9bA6aw==}
+  '@swc/anyfiles-image-linux-arm-gnueabihf@0.3.1':
+    resolution: {integrity: sha512-20tzZ1dD/ryU55rtT5TOS0FGA/ihvfIJT9vyb50dH668M8muzFxydCzq/gqj8WDsJ0t5/K2a6x4GcbVkUzDwyQ==}
     engines: {node: '>= 18'}
     cpu: [arm]
     os: [linux]
 
-  '@swc/anyfiles-image-linux-arm64-gnu@0.2.5':
-    resolution: {integrity: sha512-afZc4hOqnHZZ9yH1vza0Hw56WTlOmnBD/H5ZyJVriBLUzPo+Ve03XVpLh9Tue4Vb7Ze1oEut3BXviu99Zj5GPA==}
+  '@swc/anyfiles-image-linux-arm64-gnu@0.3.1':
+    resolution: {integrity: sha512-RP9gJJniSG/ov6ZhNA/+bwlvsecnuw12RlhLrKBzJsuHIVMZxNdTYJAX4mm8C1zSHPBogWB7CQQ3XJJ13MEuvw==}
     engines: {node: '>= 18'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@swc/anyfiles-image-linux-arm64-musl@0.2.5':
-    resolution: {integrity: sha512-Wf5kp0XXOWz3dtbT+K7FyHU21O2ClC1ltMzBtGwX3rD1u4PvQ6Qdqacw9AFpNongrxxWujBt+IoQ1P01X7gCPg==}
+  '@swc/anyfiles-image-linux-arm64-musl@0.3.1':
+    resolution: {integrity: sha512-jInvzkPua2K4FAsLdk8OeTdU2LXflle1bRBqncyNWYJ08DbJZ646a0ukPwy31xYckhmLTudoSTfcmx07OthrvA==}
     engines: {node: '>= 18'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@swc/anyfiles-image-linux-x64-gnu@0.2.5':
-    resolution: {integrity: sha512-j626Y+x4lyS5WyGDyh8V9dmpJdbH1hg9NGgsxg+YEdt0JeKTR/rZ5dFwxe49eRVUH4TPxyDXo7DnQtM5FaVInw==}
+  '@swc/anyfiles-image-linux-x64-gnu@0.3.1':
+    resolution: {integrity: sha512-ROa5gYtDzq/qyNG5xRcmEgGtTU2wBXyeBbFRxvODJCvWNo50JvVlCpa4y8sLjFyWCvHGLEQI4B6+6DLPJCeH5A==}
     engines: {node: '>= 18'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@swc/anyfiles-image-linux-x64-musl@0.2.5':
-    resolution: {integrity: sha512-RozhpuOGOQLYh95myJ+WUc7v/33Dv5NNBWZCLGElDgB1vOOCTpRZh1nNDrMytflhfjDLl2iCD/wVRC8QMzuQmg==}
+  '@swc/anyfiles-image-linux-x64-musl@0.3.1':
+    resolution: {integrity: sha512-bS+jA9K9H8TiNawZgs1lU+3WKLA0101iTD8K7ODSFCiNN48Ubf+ZF6fffhanSnwXKaDcH2us/bhQjW9HzaCaNg==}
     engines: {node: '>= 18'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@swc/anyfiles-image-wasm32-wasi@0.2.5':
-    resolution: {integrity: sha512-Gfazv1mmqgAHVC5LM13gcjPneUmrlzPUtA6zOWClKzrqGbeXoaOEAXPrGoqCglJSPy1Ah36HVaYdNEq6adYU7w==}
+  '@swc/anyfiles-image-wasm32-wasi@0.3.1':
+    resolution: {integrity: sha512-gmAMVf3RCGChBPI0Li83t4UCWqeX7N4o5GnDtRH3vrn+IDgGsw05LJlvBf01CGNFFrkdHv2sf9duF7HMyQPeuQ==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
     cpu: [wasm32]
 
-  '@swc/anyfiles-image-win32-arm64-msvc@0.2.5':
-    resolution: {integrity: sha512-L4sUgBrvJLCPI429+rt6u3TcoD7BI47C+6Y7Lbqrz7BiaAVDEHjlpkzF13UMJzs67j25laqPabZLOm+pJEk6HQ==}
+  '@swc/anyfiles-image-win32-arm64-msvc@0.3.1':
+    resolution: {integrity: sha512-Jce1BIVsiV8fTWtxo8DzJ3P86+lFHjpHfdIUe5bjq+BPeaV8fB/HzafAXagulYSqi54davmskgGjvTGT37Z6PA==}
     engines: {node: '>= 18'}
     cpu: [arm64]
     os: [win32]
 
-  '@swc/anyfiles-image-win32-ia32-msvc@0.2.5':
-    resolution: {integrity: sha512-ipIgloSlIjxGRfxb35MEHAOf0Y9TSgPrYExtDb2PfF6KK/E+xEa9fVwRobRlUs9ZNKPNXzSzG/xZRYwEW7OuAg==}
+  '@swc/anyfiles-image-win32-ia32-msvc@0.3.1':
+    resolution: {integrity: sha512-HQTsqTxUWyd8t42x4BVsUreoa4TUQEADaMVyU/fTf2IWYB05a95VjPPbmkp885xwxIJMVD7xJdWQ/E2ofx3+7g==}
     engines: {node: '>= 18'}
     cpu: [ia32]
     os: [win32]
 
-  '@swc/anyfiles-image-win32-x64-msvc@0.2.5':
-    resolution: {integrity: sha512-/2H7lajyFV4d9R2YVZwQagJ2XlPv8C9wCOpYG0PXIi5YIDg9n+oxCD6MdzPNckTZaAwdDjh+3R2BHjm4l8Fzug==}
+  '@swc/anyfiles-image-win32-x64-msvc@0.3.1':
+    resolution: {integrity: sha512-Dr2raIt68eAtNUp8Wg2Q5NSVooDpJmpDQD42nKuJ21Lu58at3AVbCFQWqg25SogjImt+Q4yJuarzWJVc0A6JYA==}
     engines: {node: '>= 18'}
     cpu: [x64]
     os: [win32]
 
-  '@swc/anyfiles-image@0.2.5':
-    resolution: {integrity: sha512-Kgtr77t3iZlkx1goLXlhOEE8gTDcxB8d2FNQqAaTnFwszz4hIzegQsdUe4rzP9cUErZ7rv1huRXIKFvR5OfOzA==}
+  '@swc/anyfiles-image@0.3.1':
+    resolution: {integrity: sha512-tK4qZ4Fm+gKDIBPFCyUE55TZCgLEQ4dMnwDr8fAj/WNxzr++X7eCSw4a6NANMi1QfPUrt8bXMv8KkUDnx801NQ==}
     engines: {node: '>= 18'}
 
-  '@swc/anyfiles-utils@0.2.1':
-    resolution: {integrity: sha512-orYaNAmWUXvzwBpPIZsuVLwUQgwiYnD7TxT6vsDbJRtv9LpLjQ6DLsqkt6199KcDqeavSUhglyiN0Rwzc2N2sA==}
+  '@swc/anyfiles-utils@0.3.0':
+    resolution: {integrity: sha512-hJPLOsJOv89siMrh0F2jIyDfeygoXBMKMK+mOA8RN6wZIYI1vAfe0qMNG+12nLo44Vh5eJHQHwRwqpW//CbQsQ==}
     engines: {node: '>= 18'}
 
   '@swc/helpers@0.5.24':
@@ -3934,11 +3976,11 @@ packages:
   '@types/ms@2.1.0':
     resolution: {integrity: sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==}
 
-  '@types/node@24.19.4':
-    resolution: {integrity: sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==}
+  '@types/node@24.19.5':
+    resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
 
-  '@types/node@26.6.11':
-    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
+  '@types/node@26.6.12':
+    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
   '@types/react-dom@19.3.0':
     resolution: {integrity: sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q==}
@@ -4171,8 +4213,8 @@ packages:
     engines: {node: '>=18.18'}
     hasBin: true
 
-  agent-device@0.21.48:
-    resolution: {integrity: sha512-hM0paIJT/IUSowk4NHlH7YuQsMqciwvMJn3oVw6UHxgP+vvyfEKHKh70emOmXmWPXssQvJotmG3/jxhe+LIAEQ==}
+  agent-device@0.22.0:
+    resolution: {integrity: sha512-NFcWfsypSHlH1uZ7AejwtC5RLzmYTHyvPoqNezdgr5ONB/tie5ZeFni8Di5ZXkKSMf0EegM8BnjkcUercghngg==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -4181,8 +4223,8 @@ packages:
       ai:
         optional: true
 
-  agentmail@0.5.54:
-    resolution: {integrity: sha512-4PsUX8tyl6SEk/+r4KsiYPtSL4d5pn3dGhBiwsZDc6FDd9pFQsUDJxwGKKniBR+QI2W5kX+lDglYc2AskJb8tg==}
+  agentmail@0.5.57:
+    resolution: {integrity: sha512-fsWfGYxkUHMSmKZRnMri1nG0CCUx1Bnp/08C/5wQ+Tb2H3M3aSHdhU9o5c7FCH0CTPK4VQXED2WsBIhQldv7bA==}
     engines: {node: '>=18.0.0'}
     peerDependencies:
       '@x402/fetch': ^2
@@ -4202,8 +4244,8 @@ packages:
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  ai@7.1.1:
-    resolution: {integrity: sha512-P9LEBIcPs7X8ZQLoEP2wVdOP+l3tjEVn89B91W2R3XSdSpKOXhT/+Ofe+mDOIcA/D4m8aABbmDuIOqiBtBepOA==}
+  ai@7.1.4:
+    resolution: {integrity: sha512-4mxqX35u/jj9aldNSWFdNw0a4b1GV6MHrsfKwOWSFiZYtgs7em8n4aFJjx9hnKF1TeDB/U1Teo1RF4iqctM5Xw==}
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -4466,8 +4508,8 @@ packages:
     engines: {node: '>=12.13.0'}
     hasBin: true
 
-  chromium-bidi@159.0.8154-77:
-    resolution: {integrity: sha512-SiJiz1a/uA6oFGJAfQcCtd+RMXTO1n7ZQqSGQ7lMqIGP9k8XH5shNr7klZCh3BxIkld44yVTIl0NaRkopHtn3g==}
+  chromium-bidi@159.0.8154-102:
+    resolution: {integrity: sha512-vvGjIGYPOSD/irWcSdTUXl4a40fLOpCKUcxqIGTU7RfzHr74OTzp+WYAubS16wYWQZwlX7f2DOPArTtHl4CQcg==}
     engines: {node: '>=20.19.0 <22.0.0 || >=22.12.0'}
     peerDependencies:
       devtools-protocol: '*'
@@ -4651,8 +4693,8 @@ packages:
   devlop@1.1.0:
     resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
 
-  devtools-protocol@0.0.1765323:
-    resolution: {integrity: sha512-FOCn5GmKrKVt/74AHfQUSfrrtVkhr971sduzl7bDyF2Ecf6TG+7z7/i5Kvl6dBS8n1tyiZOZjiOtBkEWpyfeCQ==}
+  devtools-protocol@0.0.1768055:
+    resolution: {integrity: sha512-Sl9x5NF65z2g7TmqPEWQTRi35Rt80CvfoaX3ZUX3Y4Yee4CD3XIGRwK0dZlOWnfZVnJnuTNew4X0M7k007WLAQ==}
 
   dnssd-advertise@1.1.6:
     resolution: {integrity: sha512-Ndrrf6BMPalkQPd/zubL+4YghH2J9NspapQ09uDXwYbvOPkP0oaqf5CkcwJ0b50kS2O3ul6yVu+jz+RY62Cejg==}
@@ -4667,8 +4709,8 @@ packages:
   electron-to-chromium@1.5.428:
     resolution: {integrity: sha512-1JxbaFJj1bRKurj1uY3l4xxpU9kOUAUjcIgApj0qu1Pao5GhoIWI8iL0BeMYJ2njig1hBx0A7eKD9VGjH9wlHw==}
 
-  electron@45.6.1:
-    resolution: {integrity: sha512-HgOQLBBGC7adDbgrU/d75XczdR/MFledQootE+nLeXieizOCKaY32LmSb5yzz8MD7R4ILv8FF4ygkl8YmXk8Lw==}
+  electron@45.7.0:
+    resolution: {integrity: sha512-NLIUxheb2Q0rw7f046PrNmL/ZcS16PVq3baFNS2qBkfnvB6W2KQc6vYxaUlbmWHHlQI7zagLGajCxzaXRwCxxw==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -5763,8 +5805,8 @@ packages:
     resolution: {integrity: sha512-mIrE/Cw9y+9Au6dS5vDKDhQza9YvG6w+ZrS6X+ZzA7yFW/soAeaups4Qzn1bL6g5FVy8WtP79+0j82oPIbqRjQ==}
     engines: {node: '>=18'}
 
-  notte-sdk@1.10.30:
-    resolution: {integrity: sha512-up4id/hMXNxjGyEVoWWaLzxssQf/KwDe9vUJdPnG7JqQfW51fttnJLmYRHPXkIZcoxLD9nPhK0FQPFYA1IKXSw==}
+  notte-sdk@1.10.32:
+    resolution: {integrity: sha512-94qFLfbJE/b4TZJbp1XCbzOEduDuZODBAbyUQDfvJ6ehjGssbW927rO24V2BodwLASGG6kB8j0Zq4e3vhaGmuQ==}
     engines: {node: '>=20'}
     peerDependencies:
       playwright-core: '>=1.40.0'
@@ -6086,8 +6128,8 @@ packages:
     resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
     engines: {node: '>=0.10.0'}
 
-  resend@6.42.0:
-    resolution: {integrity: sha512-MYvFgBHSIIyRcPzHGGenvSsGlwmhU24bYwgipz/SKeOBLIiTWeTojxtFWxev83rKE6x5Zj+TDbk/cZLJDmRrzQ==}
+  resend@6.43.1:
+    resolution: {integrity: sha512-FQ1x2fTWXM6QBwJmui6ag9w4Fvy7Vfo8kwQGoLVrBZGGInr4t4IcxLdtQf6wTB+HS7VncWnoWpfcGe5waU1pxw==}
     engines: {node: '>=20'}
     peerDependencies:
       '@react-email/render': '*'
@@ -6722,8 +6764,8 @@ packages:
       utf-8-validate:
         optional: true
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.2:
+    resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -6785,27 +6827,44 @@ packages:
 
 snapshots:
 
-  '@agent-device/revyl@0.21.48': {}
+  '@agent-device/browserstack@0.22.0': {}
 
-  '@agent-device/testmu@0.21.48': {}
+  '@agent-device/limrun@0.22.0(supports-color@8.1.1)':
+    dependencies:
+      '@limrun/xdelta3-wasm': 0.2.0
+      eventsource-client: 1.2.0
+      https-proxy-agent: 7.0.6(supports-color@8.1.1)
+      ignore: 7.0.5
+      proxy-from-env: 2.1.0
+      undici: 7.30.1
+      ws: 8.23.2
+      yauzl: 3.4.0
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
 
-  '@agentclientprotocol/sdk@2.13.2(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)':
+  '@agent-device/revyl@0.22.0': {}
+
+  '@agent-device/testmu@0.22.0': {}
+
+  '@agentclientprotocol/sdk@2.14.0(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
     optionalDependencies:
       '@modelcontextprotocol/server': 2.5.0
 
-  '@ai-sdk/anthropic@4.0.115(zod@4.6.7)':
+  '@ai-sdk/anthropic@4.0.119(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
-  '@ai-sdk/devtools@1.0.95(zod@4.6.7)':
+  '@ai-sdk/devtools@1.0.98(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
       '@hono/node-server': 2.1.9(hono@4.13.18)
-      ai: 7.1.1(zod@4.6.7)
+      ai: 7.1.4(zod@4.6.7)
       hono: 4.13.18
     transitivePeerDependencies:
       - zod
@@ -6826,29 +6885,29 @@ snapshots:
       zod: 4.6.7
     optional: true
 
-  '@ai-sdk/gateway@4.0.163(zod@4.6.7)':
+  '@ai-sdk/gateway@4.0.166(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       '@vercel/oidc': 3.2.0
       zod: 4.6.7
 
-  '@ai-sdk/google@4.0.133(zod@4.6.7)':
+  '@ai-sdk/google@4.0.137(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
-  '@ai-sdk/openai-compatible@3.0.100(zod@4.6.7)':
+  '@ai-sdk/openai-compatible@3.0.103(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
-  '@ai-sdk/openai@4.0.130(zod@4.6.7)':
+  '@ai-sdk/openai@4.0.133(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
   '@ai-sdk/provider-utils@5.0.57(zod@4.6.7)':
@@ -6871,7 +6930,7 @@ snapshots:
       zod: 4.6.7
     optional: true
 
-  '@ai-sdk/provider-utils@5.0.88(zod@4.6.7)':
+  '@ai-sdk/provider-utils@5.0.91(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
       '@standard-schema/spec': 1.1.0
@@ -6893,16 +6952,16 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@ai-sdk/typesafe-ai@3.0.47(zod@4.6.7)':
+  '@ai-sdk/typesafe-ai@3.0.50(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
-  '@ai-sdk/xai@5.0.57(zod@4.6.7)':
+  '@ai-sdk/xai@5.0.60(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
   '@babel/code-frame@7.29.7':
@@ -7635,7 +7694,7 @@ snapshots:
       '@expo/router-server': 57.0.16(expo-constants@57.0.25(expo@57.0.34)(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(supports-color@8.1.1))(expo-font@57.0.4(expo@57.0.34)(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))(expo-server@57.0.3)(expo@57.0.34)(react-dom@19.3.0(react@19.2.3))(react@19.2.3)(supports-color@8.1.1)
       '@expo/schema-utils': 57.0.3
       '@expo/spawn-async': 1.8.0
-      '@expo/ws-tunnel': 2.0.0(ws@8.23.1)
+      '@expo/ws-tunnel': 2.0.0(ws@8.23.2)
       '@expo/xcpretty': 4.4.5
       '@react-native/dev-middleware': 0.86.3(supports-color@8.1.1)
       accepts: 1.3.8
@@ -7673,7 +7732,7 @@ snapshots:
       terminal-link: 2.1.1
       toqr: 0.1.1
       wrap-ansi: 7.0.0
-      ws: 8.23.1
+      ws: 8.23.2
     optionalDependencies:
       react-native: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1)
     transitivePeerDependencies:
@@ -7958,9 +8017,9 @@ snapshots:
 
   '@expo/sudo-prompt@9.3.2': {}
 
-  '@expo/ws-tunnel@2.0.0(ws@8.23.1)':
+  '@expo/ws-tunnel@2.0.0(ws@8.23.2)':
     dependencies:
-      ws: 8.23.1
+      ws: 8.23.2
 
   '@expo/xcpretty@4.4.5':
     dependencies:
@@ -8105,123 +8164,123 @@ snapshots:
 
   '@inquirer/ansi@2.1.1': {}
 
-  '@inquirer/checkbox@5.3.1(@types/node@26.6.11)':
+  '@inquirer/checkbox@5.3.1(@types/node@26.6.12)':
     dependencies:
       '@inquirer/ansi': 2.1.1
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
       '@inquirer/figures': 2.1.1
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/confirm@6.4.1(@types/node@26.6.11)':
+  '@inquirer/confirm@6.4.1(@types/node@26.6.12)':
     dependencies:
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/core@12.1.1(@types/node@26.6.11)':
+  '@inquirer/core@12.1.1(@types/node@26.6.12)':
     dependencies:
       '@inquirer/ansi': 2.1.1
       '@inquirer/figures': 2.1.1
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
       cli-width: 4.1.0
       fast-string-width: 3.0.2
       fast-wrap-ansi: 0.2.2
       mute-stream: 3.0.0
       signal-exit: 4.1.0
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/editor@5.5.0(@types/node@26.6.11)':
+  '@inquirer/editor@5.5.0(@types/node@26.6.12)':
     dependencies:
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/external-editor': 3.1.1(@types/node@26.6.11)
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/external-editor': 3.1.1(@types/node@26.6.12)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/expand@5.2.1(@types/node@26.6.11)':
+  '@inquirer/expand@5.2.1(@types/node@26.6.12)':
     dependencies:
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/external-editor@3.1.1(@types/node@26.6.11)':
+  '@inquirer/external-editor@3.1.1(@types/node@26.6.12)':
     dependencies:
       chardet: 2.2.0
       iconv-lite: 0.7.3
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
   '@inquirer/figures@2.1.1': {}
 
-  '@inquirer/input@5.2.1(@types/node@26.6.11)':
+  '@inquirer/input@5.2.1(@types/node@26.6.12)':
     dependencies:
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/number@4.3.1(@types/node@26.6.11)':
+  '@inquirer/number@4.3.1(@types/node@26.6.12)':
     dependencies:
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/password@5.3.1(@types/node@26.6.11)':
-    dependencies:
-      '@inquirer/ansi': 2.1.1
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
-    optionalDependencies:
-      '@types/node': 26.6.11
-
-  '@inquirer/prompts@8.8.1(@types/node@26.6.11)':
-    dependencies:
-      '@inquirer/checkbox': 5.3.1(@types/node@26.6.11)
-      '@inquirer/confirm': 6.4.1(@types/node@26.6.11)
-      '@inquirer/editor': 5.5.0(@types/node@26.6.11)
-      '@inquirer/expand': 5.2.1(@types/node@26.6.11)
-      '@inquirer/input': 5.2.1(@types/node@26.6.11)
-      '@inquirer/number': 4.3.1(@types/node@26.6.11)
-      '@inquirer/password': 5.3.1(@types/node@26.6.11)
-      '@inquirer/rawlist': 5.4.1(@types/node@26.6.11)
-      '@inquirer/search': 4.4.1(@types/node@26.6.11)
-      '@inquirer/select': 5.3.1(@types/node@26.6.11)
-    optionalDependencies:
-      '@types/node': 26.6.11
-
-  '@inquirer/rawlist@5.4.1(@types/node@26.6.11)':
-    dependencies:
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
-    optionalDependencies:
-      '@types/node': 26.6.11
-
-  '@inquirer/search@4.4.1(@types/node@26.6.11)':
-    dependencies:
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/figures': 2.1.1
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
-    optionalDependencies:
-      '@types/node': 26.6.11
-
-  '@inquirer/select@5.3.1(@types/node@26.6.11)':
+  '@inquirer/password@5.3.1(@types/node@26.6.12)':
     dependencies:
       '@inquirer/ansi': 2.1.1
-      '@inquirer/core': 12.1.1(@types/node@26.6.11)
-      '@inquirer/figures': 2.1.1
-      '@inquirer/type': 4.3.1(@types/node@26.6.11)
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
-  '@inquirer/type@4.3.1(@types/node@26.6.11)':
+  '@inquirer/prompts@8.8.1(@types/node@26.6.12)':
+    dependencies:
+      '@inquirer/checkbox': 5.3.1(@types/node@26.6.12)
+      '@inquirer/confirm': 6.4.1(@types/node@26.6.12)
+      '@inquirer/editor': 5.5.0(@types/node@26.6.12)
+      '@inquirer/expand': 5.2.1(@types/node@26.6.12)
+      '@inquirer/input': 5.2.1(@types/node@26.6.12)
+      '@inquirer/number': 4.3.1(@types/node@26.6.12)
+      '@inquirer/password': 5.3.1(@types/node@26.6.12)
+      '@inquirer/rawlist': 5.4.1(@types/node@26.6.12)
+      '@inquirer/search': 4.4.1(@types/node@26.6.12)
+      '@inquirer/select': 5.3.1(@types/node@26.6.12)
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
+
+  '@inquirer/rawlist@5.4.1(@types/node@26.6.12)':
+    dependencies:
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
+    optionalDependencies:
+      '@types/node': 26.6.12
+
+  '@inquirer/search@4.4.1(@types/node@26.6.12)':
+    dependencies:
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/figures': 2.1.1
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
+    optionalDependencies:
+      '@types/node': 26.6.12
+
+  '@inquirer/select@5.3.1(@types/node@26.6.12)':
+    dependencies:
+      '@inquirer/ansi': 2.1.1
+      '@inquirer/core': 12.1.1(@types/node@26.6.12)
+      '@inquirer/figures': 2.1.1
+      '@inquirer/type': 4.3.1(@types/node@26.6.12)
+    optionalDependencies:
+      '@types/node': 26.6.12
+
+  '@inquirer/type@4.3.1(@types/node@26.6.12)':
+    optionalDependencies:
+      '@types/node': 26.6.12
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
@@ -8236,7 +8295,7 @@ snapshots:
       '@jest/schemas': 29.6.3
       '@types/istanbul-lib-coverage': 2.0.6
       '@types/istanbul-reports': 3.0.4
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
       '@types/yargs': 17.0.35
       chalk: 4.1.2
 
@@ -8264,7 +8323,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@limrun/api@0.90.0(bare-buffer@3.7.4)(supports-color@8.1.1)':
+  '@limrun/api@0.92.0(bare-buffer@3.7.4)(supports-color@8.1.1)':
     dependencies:
       '@limrun/xdelta3-wasm': 0.2.0
       '@types/har-format': 1.2.16
@@ -8274,7 +8333,7 @@ snapshots:
       proxy-from-env: 2.1.0
       tar-stream: 3.3.0(bare-buffer@3.7.4)
       undici: 7.30.1
-      ws: 8.23.1
+      ws: 8.23.2
       yauzl: 3.4.0
     transitivePeerDependencies:
       - bare-abort-controller
@@ -8352,9 +8411,9 @@ snapshots:
       '@opentelemetry/api': 1.9.1
       zod: 4.6.7
 
-  '@napi-rs/cli@3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@26.6.11)(supports-color@8.1.1)':
+  '@napi-rs/cli@3.12.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)(@types/node@26.6.12)(supports-color@8.1.1)':
     dependencies:
-      '@inquirer/prompts': 8.8.1(@types/node@26.6.11)
+      '@inquirer/prompts': 8.8.1(@types/node@26.6.12)
       '@napi-rs/cross-toolchain': 1.0.5(supports-color@8.1.1)
       '@napi-rs/wasm-tools': 1.1.2
       '@octokit/rest': 22.0.1
@@ -8754,9 +8813,9 @@ snapshots:
 
   '@onkernel/sdk@0.160.0': {}
 
-  '@openrouter/ai-sdk-provider@3.1.0(ai@7.1.1(zod@4.6.7))(zod@4.6.7)':
+  '@openrouter/ai-sdk-provider@3.1.0(ai@7.1.4(zod@4.6.7))(zod@4.6.7)':
     dependencies:
-      ai: 7.1.1(zod@4.6.7)
+      ai: 7.1.4(zod@4.6.7)
       zod: 4.6.7
 
   '@opentelemetry/api@1.9.1': {}
@@ -9157,72 +9216,72 @@ snapshots:
       expo: 57.0.34(@babel/core@7.29.7(supports-color@8.1.1))(@expo/dom-webview@57.0.1)(react-dom@19.3.0(react@19.2.3))(react-native-webview@13.16.1(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3))(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)(supports-color@8.1.1)(typescript@7.0.2)
       react-native-webview: 13.16.1(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.3.3)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
 
-  '@swc/anyfiles-image-android-arm-eabi@0.2.5':
+  '@swc/anyfiles-image-android-arm-eabi@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-android-arm64@0.2.5':
+  '@swc/anyfiles-image-android-arm64@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-darwin-arm64@0.2.5':
+  '@swc/anyfiles-image-darwin-arm64@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-darwin-x64@0.2.5':
+  '@swc/anyfiles-image-darwin-x64@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-freebsd-x64@0.2.5':
+  '@swc/anyfiles-image-freebsd-x64@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-linux-arm-gnueabihf@0.2.5':
+  '@swc/anyfiles-image-linux-arm-gnueabihf@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-linux-arm64-gnu@0.2.5':
+  '@swc/anyfiles-image-linux-arm64-gnu@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-linux-arm64-musl@0.2.5':
+  '@swc/anyfiles-image-linux-arm64-musl@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-linux-x64-gnu@0.2.5':
+  '@swc/anyfiles-image-linux-x64-gnu@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-linux-x64-musl@0.2.5':
+  '@swc/anyfiles-image-linux-x64-musl@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-wasm32-wasi@0.2.5':
+  '@swc/anyfiles-image-wasm32-wasi@0.3.1':
     dependencies:
       '@emnapi/core': 2.0.0-beta.3
       '@emnapi/runtime': 2.0.0-beta.3
       '@napi-rs/wasm-runtime': 1.3.0(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
     optional: true
 
-  '@swc/anyfiles-image-win32-arm64-msvc@0.2.5':
+  '@swc/anyfiles-image-win32-arm64-msvc@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-win32-ia32-msvc@0.2.5':
+  '@swc/anyfiles-image-win32-ia32-msvc@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image-win32-x64-msvc@0.2.5':
+  '@swc/anyfiles-image-win32-x64-msvc@0.3.1':
     optional: true
 
-  '@swc/anyfiles-image@0.2.5':
+  '@swc/anyfiles-image@0.3.1':
     dependencies:
-      '@swc/anyfiles-utils': 0.2.1
+      '@swc/anyfiles-utils': 0.3.0
     optionalDependencies:
-      '@swc/anyfiles-image-android-arm-eabi': 0.2.5
-      '@swc/anyfiles-image-android-arm64': 0.2.5
-      '@swc/anyfiles-image-darwin-arm64': 0.2.5
-      '@swc/anyfiles-image-darwin-x64': 0.2.5
-      '@swc/anyfiles-image-freebsd-x64': 0.2.5
-      '@swc/anyfiles-image-linux-arm-gnueabihf': 0.2.5
-      '@swc/anyfiles-image-linux-arm64-gnu': 0.2.5
-      '@swc/anyfiles-image-linux-arm64-musl': 0.2.5
-      '@swc/anyfiles-image-linux-x64-gnu': 0.2.5
-      '@swc/anyfiles-image-linux-x64-musl': 0.2.5
-      '@swc/anyfiles-image-wasm32-wasi': 0.2.5
-      '@swc/anyfiles-image-win32-arm64-msvc': 0.2.5
-      '@swc/anyfiles-image-win32-ia32-msvc': 0.2.5
-      '@swc/anyfiles-image-win32-x64-msvc': 0.2.5
+      '@swc/anyfiles-image-android-arm-eabi': 0.3.1
+      '@swc/anyfiles-image-android-arm64': 0.3.1
+      '@swc/anyfiles-image-darwin-arm64': 0.3.1
+      '@swc/anyfiles-image-darwin-x64': 0.3.1
+      '@swc/anyfiles-image-freebsd-x64': 0.3.1
+      '@swc/anyfiles-image-linux-arm-gnueabihf': 0.3.1
+      '@swc/anyfiles-image-linux-arm64-gnu': 0.3.1
+      '@swc/anyfiles-image-linux-arm64-musl': 0.3.1
+      '@swc/anyfiles-image-linux-x64-gnu': 0.3.1
+      '@swc/anyfiles-image-linux-x64-musl': 0.3.1
+      '@swc/anyfiles-image-wasm32-wasi': 0.3.1
+      '@swc/anyfiles-image-win32-arm64-msvc': 0.3.1
+      '@swc/anyfiles-image-win32-ia32-msvc': 0.3.1
+      '@swc/anyfiles-image-win32-x64-msvc': 0.3.1
 
-  '@swc/anyfiles-utils@0.2.1': {}
+  '@swc/anyfiles-utils@0.3.0': {}
 
   '@swc/helpers@0.5.24': {}
 
@@ -9287,12 +9346,12 @@ snapshots:
       '@tailwindcss/oxide-win32-arm64-msvc': 4.3.5
       '@tailwindcss/oxide-win32-x64-msvc': 4.3.5
 
-  '@tailwindcss/vite@4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))':
+  '@tailwindcss/vite@4.3.5(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))':
     dependencies:
       '@tailwindcss/node': 4.3.5
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
-      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
+      vite: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
 
   '@turbo/darwin-64@2.11.14':
     optional: true
@@ -9358,11 +9417,11 @@ snapshots:
 
   '@types/ms@2.1.0': {}
 
-  '@types/node@24.19.4':
+  '@types/node@24.19.5':
     dependencies:
       undici-types: 7.24.6
 
-  '@types/node@26.6.11':
+  '@types/node@26.6.12':
     dependencies:
       undici-types: 8.9.0
 
@@ -9380,7 +9439,7 @@ snapshots:
 
   '@types/ws@8.18.2':
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
 
   '@types/yargs-parser@21.0.3': {}
 
@@ -9452,10 +9511,10 @@ snapshots:
 
   '@vercel/oidc@3.2.0': {}
 
-  '@vitejs/plugin-react@6.3.1(babel-plugin-react-compiler@1.0.0)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))':
+  '@vitejs/plugin-react@6.3.1(babel-plugin-react-compiler@1.0.0)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))':
     dependencies:
       '@rolldown/pluginutils': 1.1.1
-      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
+      vite: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
     optionalDependencies:
       babel-plugin-react-compiler: 1.0.0
 
@@ -9468,14 +9527,14 @@ snapshots:
       chai: 6.3.0
       tinyrainbow: 3.2.0
 
-  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.11))':
+  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
+      vite: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
 
   '@vitest/pretty-format@5.1.2':
     dependencies:
@@ -9519,21 +9578,21 @@ snapshots:
 
   agent-cli-detector@0.1.8: {}
 
-  agent-device@0.21.48(ai@7.0.134(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.0.134(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.134(zod@4.6.7)
 
-  agent-device@0.21.48(ai@7.0.164(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.0.164(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.164(zod@4.6.7)
 
-  agent-device@0.21.48(ai@7.1.1(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.1.4(zod@4.6.7)):
     optionalDependencies:
-      ai: 7.1.1(zod@4.6.7)
+      ai: 7.1.4(zod@4.6.7)
 
-  agentmail@0.5.54:
+  agentmail@0.5.57:
     dependencies:
-      ws: 8.23.1
+      ws: 8.23.2
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -9554,11 +9613,11 @@ snapshots:
       zod: 4.6.7
     optional: true
 
-  ai@7.1.1(zod@4.6.7):
+  ai@7.1.4(zod@4.6.7):
     dependencies:
-      '@ai-sdk/gateway': 4.0.163(zod@4.6.7)
+      '@ai-sdk/gateway': 4.0.166(zod@4.6.7)
       '@ai-sdk/provider': 4.0.40
-      '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
+      '@ai-sdk/provider-utils': 5.0.91(zod@4.6.7)
       zod: 4.6.7
 
   ajv-formats@3.0.1(ajv@8.20.0):
@@ -9819,22 +9878,22 @@ snapshots:
 
   chrome-launcher@0.15.2(supports-color@8.1.1):
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
       escape-string-regexp: 4.0.0
       is-wsl: 2.2.0
       lighthouse-logger: 1.4.2(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
 
-  chromium-bidi@159.0.8154-77(devtools-protocol@0.0.1765323):
+  chromium-bidi@159.0.8154-102(devtools-protocol@0.0.1768055):
     dependencies:
-      devtools-protocol: 0.0.1765323
+      devtools-protocol: 0.0.1768055
       mitt: 3.0.1
       zod: 4.6.7
 
   chromium-edge-launcher@0.3.0(supports-color@8.1.1):
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
       escape-string-regexp: 4.0.0
       is-wsl: 2.2.0
       lighthouse-logger: 1.4.2(supports-color@8.1.1)
@@ -9994,7 +10053,7 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  devtools-protocol@0.0.1765323: {}
+  devtools-protocol@0.0.1768055: {}
 
   dnssd-advertise@1.1.6: {}
 
@@ -10016,11 +10075,11 @@ snapshots:
 
   electron-to-chromium@1.5.428: {}
 
-  electron@45.6.1(supports-color@8.1.1):
+  electron@45.7.0(supports-color@8.1.1):
     dependencies:
       '@electron-internal/extract-zip': 1.0.10
       '@electron/get': 5.1.0(supports-color@8.1.1)
-      '@types/node': 24.19.4
+      '@types/node': 24.19.5
     transitivePeerDependencies:
       - supports-color
 
@@ -10557,7 +10616,7 @@ snapshots:
   jest-util@29.7.0:
     dependencies:
       '@jest/types': 29.6.3
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
       chalk: 4.1.2
       ci-info: 3.9.0
       graceful-fs: 4.2.11
@@ -10574,7 +10633,7 @@ snapshots:
 
   jest-worker@29.7.0:
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
       jest-util: 29.7.0
       merge-stream: 2.0.0
       supports-color: 8.1.1
@@ -11570,7 +11629,7 @@ snapshots:
     dependencies:
       content-type: 2.1.0
 
-  next@16.5.1(@babel/core@7.29.7(supports-color@8.1.1))(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.11)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  next@16.5.1(@babel/core@7.29.7(supports-color@8.1.1))(@opentelemetry/api@1.9.1)(@playwright/test@1.65.2)(@types/node@26.6.12)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       '@next/env': 16.5.1
       '@next/safe-image-optimization': 0.0.5
@@ -11593,7 +11652,7 @@ snapshots:
       '@opentelemetry/api': 1.9.1
       '@playwright/test': 1.65.2
       babel-plugin-react-compiler: 1.0.0
-      sharp: 0.35.6(@types/node@26.6.11)
+      sharp: 0.35.6(@types/node@26.6.12)
     transitivePeerDependencies:
       - '@babel/core'
       - '@next/safe-image-optimization-wasm32'
@@ -11606,7 +11665,7 @@ snapshots:
 
   node-releases@2.0.55: {}
 
-  notte-sdk@1.10.30(playwright-core@1.65.2):
+  notte-sdk@1.10.32(playwright-core@1.65.2):
     dependencies:
       tldts: 7.5.4
       zod: 4.6.7
@@ -12042,7 +12101,7 @@ snapshots:
 
   require-from-string@2.0.2: {}
 
-  resend@6.42.0:
+  resend@6.43.1:
     dependencies:
       postal-mime: 2.7.6
       standardwebhooks: 1.1.1
@@ -12140,7 +12199,7 @@ snapshots:
 
   sf-symbols-typescript@2.2.0: {}
 
-  sharp@0.35.6(@types/node@26.6.11):
+  sharp@0.35.6(@types/node@26.6.12):
     dependencies:
       '@img/colour': 1.1.0
       detect-libc: 2.1.2
@@ -12171,7 +12230,7 @@ snapshots:
       '@img/sharp-win32-arm64': 0.35.6
       '@img/sharp-win32-ia32': 0.35.6
       '@img/sharp-win32-x64': 0.35.6
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
     optional: true
 
   shebang-command@2.0.0:
@@ -12556,12 +12615,12 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.3
 
-  vite-plugin-singlefile@2.3.4(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)):
+  vite-plugin-singlefile@2.3.4(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)):
     dependencies:
       picomatch: 4.0.7
-      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
+      vite: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
 
-  vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1):
+  vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -12569,7 +12628,7 @@ snapshots:
       rolldown: 1.4.0
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
       esbuild: 0.28.2
       fsevents: 2.3.3
       jiti: 1.21.7
@@ -12577,10 +12636,10 @@ snapshots:
       terser: 5.51.4
       yaml: 2.9.1
 
-  vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)):
+  vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.11))
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -12591,11 +12650,11 @@ snapshots:
       tinybench: 6.2.4
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
+      vite: 8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@opentelemetry/api': 1.9.1
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
     transitivePeerDependencies:
       - msw
 
@@ -12631,7 +12690,7 @@ snapshots:
 
   ws@7.5.14: {}
 
-  ws@8.23.1: {}
+  ws@8.23.2: {}
 
   xcode@4.0.0:
     dependencies:

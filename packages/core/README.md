@@ -33,20 +33,26 @@ needs the AI SDK: `npm install ai`.
 import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
-await using shop = await launch(web(), { app: { url: 'https://shop.example.com' } });
-await using session = await shop.newSession();
-await session.app.open('/products/A-1001');
-console.log(await session.screen.getByTestId('sale-price').textContent());
+await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
+await context.app.open('/products/A-1001');
+console.log(await context.screen.getByTestId('sale-price').textContent());
 ```
 
 ```bash
 node prices.ts
 ```
 
-`launch` prepares an engine and returns a host. `newSession()` opens one
-isolated session on it, with `screen`, `app`, and the engine's fixture
-(`browser` or `device`). `await using` closes both at the end of the block.
-On Node.js 22, call `close()` in a `finally` instead.
+`launch` prepares an engine and returns the first context: one isolated
+client of the app, with `screen`, `agent`, `storage`, and the engine's
+members flat on it (`context.cookies()` on a browser). `context.create()`
+opens another beside it, a second user. `await using` closes the
+context, its siblings, and the engine at the end of the block. On Node.js
+22, call `close()` in a `finally` instead.
+
+TypeScript infers the engine from `launch(web())`. For a helper that uses
+browser methods, import `Context` from `@e2e-dev/core` and `WebEngine` from
+`@e2e-dev/web/engine`, then use `Context<WebEngine>`. Use plain `Context` for
+a helper that works with every engine.
 
 Import engines from their `/engine` entry, as above. That entry needs no
 `e2e`.
@@ -57,35 +63,58 @@ Import engines from their `/engine` entry, as above. That entry needs no
 import { launch } from '@e2e-dev/core';
 import { mobile } from '@e2e-dev/mobile/engine';
 
-await using shopApp = await launch(mobile({ platform: 'ios' }), {
+await using context = await launch(mobile({ platform: 'ios' }), {
   app: { bundleId: 'com.example.shop', linkBase: 'https://shop.example.com' },
 });
-await using session = await shopApp.newSession();
-await session.app.open('/products/A-1001');
+await context.app.open('/products/A-1001');
+```
+
+`app.open(path)` opens the app at a path under `linkBase`;
+`app.open()` launches it on its first screen.
+
+## Secrets and saved state
+
+```ts
+import { launch, secrets } from '@e2e-dev/core';
+
+await using context = await launch(web(), {
+  app: { url: 'https://shop.example.com' },
+  secrets: { SHOP_PASSWORD: process.env.SHOP_PASSWORD ?? '' },
+});
+await context.app.open('/login');
+await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
+// A Blob: restore it with launch's `storage` or create({ storage }). The same Blob object, in this
+// process, carries the secrets to redact, the engine and app that read it, and its expiry; bytes
+// reloaded from disk carry none of them.
+const signedIn = await context.storage.get();
 ```
 
 ## Let the agent act
 
 ```ts
-import { createAgent } from '@e2e-dev/core/agent';
 import { gateway } from 'ai';
 
-const agent = createAgent(session, {
-  model: gateway('anthropic/claude-sonnet-5-5'),
+await using root = await launch(web(), {
+  app: { url: 'https://shop.example.com' },
+  agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
   cache: { dir: '.shop-bot/cache' },
 });
-await agent.act('Add the item to the cart', { cacheKey: 'add-to-cart' });
+await using context = await root.create({ name: 'add-to-cart' });
+await context.app.open('/products/A-1001');
+await context.agent.act('Add the item to the cart');
+await context.screen.getByText('View cart').waitFor();
 ```
 
-With `cache`, `act` records each flow and replays it on the next run with no
-model call. Every `act` then names its recording with `cacheKey`.
+Set `agents` and `cache` on `launch`. Select a named agent with
+`{ agent: 'shopper' }` on a call. Give each flow a stable context name to
+keep its recordings separate. Closing the context saves verified steps.
 
 ## API
 
 | Entry | Exports |
 | --- | --- |
-| `@e2e-dev/core` | `launch`, `SessionState`, `isE2EError`, and the types of a host, a session, `screen`, `app`, and locators |
-| `@e2e-dev/core/agent` | `createAgent`, `defineTool`, and the agent and executor types |
+| `@e2e-dev/core` | `launch`, `secrets`, `isE2EError`, and the types of a context, `screen`, and locators |
+| `@e2e-dev/core/agent` | `defineTool`, `defineExecutor`, `builtInAgent`, and agent, executor and cache types |
 | `@e2e-dev/core/engine` | `defineEngine` and the contract an engine implements |
 
 Everything under `@e2e-dev/core/lib/*` is internal to `e2e` and the engines,
@@ -95,26 +124,28 @@ and may change in any release.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()` |
-| `secrets` | - | Values by name, filled with `host.secret(name)` and redacted from errors and the agent |
+| `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()`, and `linkBase` for `app.open(path)` |
+| `secrets` | - | Values by name, read with `secrets.get(name)` and redacted from errors and the agent |
+| `storage` | - | A `Blob` from `context.storage.get()`, restored into the first context. The same `Blob` object carries its secrets, engine and app, and expiry in-process; bytes reloaded from disk carry none |
+| `agents` | - | The agents `context.agent` runs: `{ default: { model } }` |
+| `cache` | `'off'` | The replay cache of `agent.act` |
 | `headed` | `false` | Show the browser window |
-| `timeout` | 30000 ms per action, 120000 ms per app open | One timeout for every operation |
-| `signal` | - | Cancels the launch and everything on the host |
-| `handleSignals` | `true` | Close the host on SIGINT, SIGTERM, and SIGHUP |
+| `timeout` | 30000 ms per action, 120000 ms per navigation or restart | One timeout for every operation |
+| `signal` | - | Cancels the launch and every context and operation |
 | `artifactsDir` | a temp directory | Where screenshots, downloads, and recordings go |
 | `cwd` | `process.cwd()` | What paths resolve from |
-| `env` | `process.env` | The environment the engine reads |
 | `onEvent` | - | What happened outside operations: `notice` progress, such as a browser download, the app's `console`, `pageError`, `network`, `system`, and `navigation` events, and background `error`s |
 
-A host holds one session at a time. For parallel work, launch more hosts.
-Every failure is an error with a `code`: check it with `isE2EError(error)`.
+Closing the context `launch` returned closes every context
+`create()` made, then the engine. Every failure is an error with a `code`:
+check it with `isE2EError(error)`.
 
 ## Docs
 
-- [Guide](https://e2e.com/docs/core): sessions, saved state, secrets, errors,
-  and the agent with its replay cache.
+- [Guide](https://e2e.com/docs/core): contexts, saved state, secrets,
+  errors, and the agent with its replay cache.
 - [Reference](https://e2e.com/docs/reference/core): every option and error.
 - [screen](https://e2e.com/docs/reference/screen) and
-  [app](https://e2e.com/docs/reference/app): what a session holds.
+  [context](https://e2e.com/docs/reference/context): what a context holds.
 - [Write an engine](https://e2e.com/docs/writing-an-engine): build on
   `@e2e-dev/core/engine`.

@@ -943,11 +943,12 @@ await device.keyboard.press('Backspace');
 await device.keyboard.press('Enter');
 ```
 
-ツリーに含まれるフィールドでは `locator.press` も同じキーを受け取ります。`fill` で入力できるフィールド（ピッカーの `combobox` を除く）にフォーカスがない場合、先にフィールドをタップします。`Backspace` は、有効で編集可能な `textbox`、`searchbox`、`combobox` 以外のコントロールでは拒否されます（フォーカスを保持している別のフィールドで削除が起きてしまうためです）。これには未分類の iOS 要素（Compose Multiplatform や Flutter のフィールドが報告するロール `other`）も含まれます。フィールドではなくテキストのコンテナである可能性があるため、そちらには `fill` または `clear` を使ってください。
+ツリーに含まれるフィールドでは `locator.press` も同じキーを受け取ります。`fill` で入力できるフィールド（ピッカーの `combobox` を除く）にフォーカスがない場合、先にフィールドをタップします。こうしたフィールドが無効な場合はタップしてもフォーカスを得ないため、フォーカスのない無効なフィールドに文字・`Space`・`Enter` を渡すと、何も送信せずに `ACTION_FAILED` になります（キーがフォーカスを保持している別のフィールドに届いてしまうためです）。`Backspace` は、有効で編集可能な `textbox`、`searchbox`、`combobox` 以外のコントロールでは拒否されます（フォーカスを保持している別のフィールドで削除が起きてしまうためです）。これには未分類の iOS 要素（Compose Multiplatform や Flutter のフィールドが報告するロール `other`）も含まれます。フィールドではなくテキストのコンテナである可能性があるため、そちらには `fill` または `clear` を使ってください。
 
 | エラー | 発生条件 |
 | --- | --- |
 | `INVALID_ARGUMENT` | `type` に文字列以外を渡した場合、または `press` に[キー文法](/reference/engine#keys)外の文字列を渡した場合。 |
+| `ACTION_FAILED` | `locator.press` が、先にタップするフィールド（ピッカーの `combobox` を除く `fill` で入力できるフィールド）のうち、フォーカスのない無効なフィールドに文字・`Space`・`Enter` を渡した場合。何もタップも送信もしません。そこでの `Backspace` は引き続き `UNSUPPORTED_CAPABILITY` です。 |
 | `UNSUPPORTED_CAPABILITY` | `press` に修飾キー、または `Enter`・`Space`・`Backspace` 以外の名前付きキー（`Tab`、`Escape`、矢印キーなど）を渡した場合。またはクラウドプロバイダー（BrowserStack、TestMu AI、Revyl）が agent-device 経由でリースした Android デバイスで `press` に `Backspace` を渡した場合（agent-device が削除キーを送信しないため）。何も送信されません。Revyl の iOS デバイスでは、座標指定でのみテキストを入力するため、`type` と、文字・`Space`・`Backspace` を渡した `press` も失敗します（`locator.press` の場合、その時点でフィールドへのフォーカス用タップはすでに実行されています）。 |
 
 #### `clipboard`

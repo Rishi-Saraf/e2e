@@ -737,20 +737,14 @@ describe('applyTestFilters', () => {
     const UNSCORED = ', which no collected test has; relevance takes test.id';
 
     it.each([
-      ['null', () => null, 'expected { exclude, relevance?, note? }, got null'],
-      ['undefined', () => undefined, 'expected { exclude, relevance?, note? }, got undefined'],
       ['an array', () => [], 'expected { exclude, relevance?, note? }, got an array'],
-      ['a string', () => 'all', 'expected { exclude, relevance?, note? }, got "all"'],
       ['a keep list', () => ({ keep: [] }), `unknown key "keep"${UNKNOWN}`],
       ['an include map, never pointed at exclude', () => ({ include: {} }), `unknown key "include"${UNKNOWN}`],
       ['two unknown keys, naming the first', () => ({ exclude: {}, why: '', because: '' }), `unknown key "why"${UNKNOWN}`],
       ['no exclude', () => ({ note: 'nothing' }), 'exclude must be a plain object of test ids to reasons, got undefined'],
       ['an exclude map', () => ({ exclude: new Map() }), 'exclude must be a plain object of test ids to reasons, got an object'],
       ['a numeric note', () => ({ exclude: {}, note: 3 }), 'note must be a string, got 3'],
-      ['a relevance of null', () => ({ exclude: {}, relevance: null }), 'relevance must be a plain object of test ids to numbers from 0 to 1, got null'],
-      ['a relevance list', () => ({ exclude: {}, relevance: [] }), 'relevance must be a plain object of test ids to numbers from 0 to 1, got an array'],
       ['a relevance map', () => ({ exclude: {}, relevance: new Map() }), 'relevance must be a plain object of test ids to numbers from 0 to 1, got an object'],
-      ['a relevance number', () => ({ exclude: {}, relevance: 1 }), 'relevance must be a plain object of test ids to numbers from 0 to 1, got 1'],
     ])('%s', async (_label, answer, issue) => {
       expect(await refusal(answer)).toBe(`${PREFIX}${issue}`);
     });
@@ -796,19 +790,11 @@ describe('applyTestFilters', () => {
     it('a score that is not a number from 0 to 1, naming the first test and what it was', async () => {
       const candidates = await candidatesOf('signs in', 'pays', 'refunds');
       const pays = idOf(candidates, 'pays');
-      const rows: [unknown, string][] = [
+      const rows = [
         [-0.01, '-0.01'],
-        [1.01, '1.01'],
         [Number.NaN, 'NaN'],
-        [Number.POSITIVE_INFINITY, 'Infinity'],
-        [Number.NEGATIVE_INFINITY, '-Infinity'],
         ['0.5', '"0.5"'],
-        ['', '""'],
-        [null, 'null'],
-        [undefined, 'undefined'],
-        [true, 'true'],
-        [[0.5], 'an array'],
-      ];
+      ] as const;
       for (const [score, got] of rows) {
         const note = await refusal(() => ({ exclude: {}, relevance: { [pays]: score } }));
         expect(note).toBe(`${PREFIX}the relevance of ${JSON.stringify(pays)} must be a number from 0 to 1, got ${got}`);

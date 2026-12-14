@@ -12,7 +12,7 @@ import { isAlias, isMap, isNode, isScalar, isSeq, parseAllDocuments, parseDocume
 import { TARGET_KEYS } from '@e2e-dev/core/lib/config/app';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { targetName } from '@e2e-dev/core/lib/config/targets';
-import { isEngineHandle } from '@e2e-dev/core/lib/engine/index';
+import { isEngineHandle } from '@e2e-dev/core/lib/engine/manifest';
 import { isLoopbackHost } from '@e2e-dev/core/lib/internal/urls';
 import { runScriptCommand, type PackageManager } from '../../internal/package-manager.ts';
 import type { E2EConfig } from '../../run-types.ts';

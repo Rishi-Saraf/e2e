@@ -51,9 +51,10 @@ export class Tab {
   constructor(
     readonly connection: BidiConnection,
     readonly context: string,
+    onPointerMove?: (atOrigin: boolean) => void,
   ) {
     this.keyboard = new Keyboard(connection, () => this.context);
-    this.mouse = new Mouse(connection, () => this.context);
+    this.mouse = new Mouse(connection, () => this.context, onPointerMove);
   }
 
   /** Runs `work` after every earlier piece of work on this tab: one gesture at a time. */
@@ -74,7 +75,7 @@ export class Tab {
    * an iframe. Null when nothing holds focus, or the frame that held it went
    * away under the call.
    */
-  async focused<K extends keyof NodeOps>(name: K, ...args: Parameters<NodeOps[K]>): Promise<ReturnType<NodeOps[K]> | null> {
+  async focused<K extends keyof NodeOps>(name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>> | null> {
     let context = this.context;
     try {
       for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
@@ -83,7 +84,7 @@ export class Tab {
         if (inner === null || !this.holds(inner)) break;
         context = inner;
       }
-      return (await pageCall(this.connection, context, 'focused', name, args)) as ReturnType<NodeOps[K]> | null;
+      return (await pageCall(this.connection, context, 'focused', name, args)) as Awaited<ReturnType<NodeOps[K]>> | null;
     } catch (cause) {
       // A frame that navigated or was removed answers `no such frame`, which for the tab's own document means the tab closed.
       if (context !== this.context && frameGone(cause)) return null;
@@ -163,8 +164,8 @@ export class Tab {
   }
 
   /** Runs one node operation on a node of this tab. */
-  op<K extends keyof NodeOps>(home: NodeHome, name: K, ...args: Parameters<NodeOps[K]>): Promise<ReturnType<NodeOps[K]>> {
-    return pageCall(this.connection, home.context, 'op', home.pageId, name, args) as Promise<ReturnType<NodeOps[K]>>;
+  op<K extends keyof NodeOps>(home: NodeHome, name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>>> {
+    return pageCall(this.connection, home.context, 'op', home.pageId, name, args) as Promise<Awaited<ReturnType<NodeOps[K]>>>;
   }
 
   /**

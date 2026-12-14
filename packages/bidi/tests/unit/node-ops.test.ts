@@ -297,6 +297,203 @@ describe('scrolling', () => {
     expect(nodeOp(asNode(hidden), 'scrollIntoViewIfNeeded', [])).toBe(false);
     expect(hidden.scrolledIntoView).toBe(false);
   });
+
+  it("scrolls a hidden checkbox's label into view for a pointer action", () => {
+    const checkbox = new FakeCheckbox(doc);
+    const label = new FakeLabel(doc);
+    label.rect = { left: 100, top: 2050, width: 40, height: 20 };
+    checkbox.labels = [label];
+    expect(nodeOp(asNode(checkbox), 'scrollIntoViewIfNeeded', [true])).toBe(true);
+    expect(label.scrolledIntoView).toBe(true);
+  });
+
+  it("leaves a hidden checkbox's label in place when it is fully in view", () => {
+    const checkbox = new FakeCheckbox(doc);
+    const label = new FakeLabel(doc);
+    label.rect = { left: 100, top: 50, width: 40, height: 20 };
+    checkbox.labels = [label];
+    expect(nodeOp(asNode(checkbox), 'scrollIntoViewIfNeeded', [true])).toBe(true);
+    expect(label.scrolledIntoView).toBe(false);
+  });
+
+  it("scrolls a hidden checkbox's label into view when a scrollable container clips it", () => {
+    const panel = new FakeBox(doc);
+    panel.computed = { ...panel.computed, overflowX: 'hidden', overflowY: 'auto' };
+    Object.assign(panel, { rect: { left: 0, top: 0, width: 400, height: 200 }, clientWidth: 400, clientHeight: 200 });
+    const checkbox = new FakeCheckbox(doc);
+    const label = new FakeLabel(doc);
+    label.parentElement = panel;
+    label.rect = { left: 0, top: 300, width: 40, height: 20 };
+    checkbox.labels = [label];
+    expect(nodeOp(asNode(checkbox), 'scrollIntoViewIfNeeded', [true])).toBe(true);
+    expect(label.scrolledIntoView).toBe(true);
+  });
+});
+
+/** A checkbox of no size that its labels draw, as a styled checkbox's hidden input is. */
+class FakeCheckbox extends FakeInput {
+  override type = 'checkbox';
+  labels: FakeBox[] = [];
+  /** No size until a test lays one out. */
+  rect = { left: 0, top: 0, width: 0, height: 0 };
+  getBoundingClientRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+    const { left, top, width, height } = this.rect;
+    return { left, top, right: left + width, bottom: top + height, width, height };
+  }
+  getClientRects(): { left: number; top: number; right: number; bottom: number; width: number; height: number }[] {
+    return this.rect.width > 0 && this.rect.height > 0 ? [this.getBoundingClientRect()] : [];
+  }
+}
+
+/** A label with a box, shown unless a test hides it. */
+class FakeLabel extends FakeBox {
+  visible = true;
+  checkVisibility(): boolean {
+    return this.visible;
+  }
+}
+
+/** A link over two lines: its first line holds still while the second grows, which only the bounding rect shows. */
+class FakeWrappedLink extends FakeBox {
+  line = { x: 0, y: 0, width: 100, height: 20 };
+
+  override getClientRects(): { x: number; y: number; left: number; top: number; right: number; bottom: number; width: number; height: number }[] {
+    const { x, y, width, height } = this.line;
+    return [{ x, y, left: x, top: y, right: x + width, bottom: y + height, width, height }];
+  }
+}
+
+describe('stableBox', () => {
+  /** Renders each frame soon after it is asked for, running `between` first, as the page changes from one frame to the next. */
+  function frames(between: () => void = () => undefined): { requested: () => number } {
+    let requested = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: () => void) => {
+      requested += 1;
+      return setTimeout(() => {
+        between();
+        callback();
+      }, 0);
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
+    return { requested: () => requested };
+  }
+
+  it('answers moving when the box is elsewhere in the next frame', async () => {
+    const box = new FakeBox(doc);
+    box.rect = { left: 0, top: 0, width: 100, height: 20 };
+    frames(() => {
+      box.rect = { ...box.rect, left: box.rect.left + 10 };
+    });
+    await expect(nodeOp(asNode(box), 'stableBox', [])).resolves.toMatchObject({ moving: true });
+  });
+
+  it('answers moving when the box changes only in the second frame', async () => {
+    const box = new FakeBox(doc);
+    box.rect = { left: 0, top: 0, width: 100, height: 20 };
+    let frame = 0;
+    frames(() => {
+      frame += 1;
+      if (frame === 2) box.rect = { ...box.rect, top: box.rect.top + 10 };
+    });
+    await expect(nodeOp(asNode(box), 'stableBox', [])).resolves.toMatchObject({ moving: true });
+  });
+
+  it('answers still when the box is the same in both frames', async () => {
+    const box = new FakeBox(doc);
+    box.rect = { left: 0, top: 0, width: 100, height: 20 };
+    frames();
+    await expect(nodeOp(asNode(box), 'stableBox', [])).resolves.toMatchObject({ moving: false });
+  });
+
+  it('answers moving when only the second line of a wrapped link changes', async () => {
+    const link = new FakeWrappedLink(doc);
+    link.rect = { left: 0, top: 0, width: 100, height: 40 };
+    frames(() => {
+      link.rect = { ...link.rect, width: link.rect.width + 0.5 };
+    });
+    await expect(nodeOp(asNode(link), 'stableBox', [])).resolves.toMatchObject({ moving: true });
+  });
+
+  it('answers moving when the first line of a wrapped link moves inside a bounding rect that holds still', async () => {
+    const link = new FakeWrappedLink(doc);
+    link.rect = { left: 0, top: 0, width: 100, height: 40 };
+    frames(() => {
+      link.line = { ...link.line, x: link.line.x + 10, width: link.line.width - 10 };
+    });
+    await expect(nodeOp(asNode(link), 'stableBox', [])).resolves.toMatchObject({ moving: true });
+  });
+
+  it('reads at once in a hidden document, which renders no frame', async () => {
+    Object.assign(doc, { visibilityState: 'hidden' });
+    const box = new FakeBox(doc);
+    box.rect = { left: 0, top: 0, width: 100, height: 20 };
+    const { requested } = frames();
+    await expect(nodeOp(asNode(box), 'stableBox', [])).resolves.toMatchObject({ moving: false });
+    expect(requested()).toBe(0);
+  });
+
+  it('answers after 100 ms per missing frame', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('requestAnimationFrame', () => 1);
+      vi.stubGlobal('cancelAnimationFrame', () => undefined);
+      const box = new FakeBox(doc);
+      box.rect = { left: 0, top: 0, width: 100, height: 20 };
+      let answered = false;
+      const read = nodeOp(asNode(box), 'stableBox', []).then((answer) => {
+        answered = true;
+        return answer;
+      });
+      await vi.advanceTimersByTimeAsync(199);
+      expect(answered).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(read).resolves.toMatchObject({ moving: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("aims at the center of a zero-size checkbox's label without scrolling", async () => {
+    const checkbox = new FakeCheckbox(doc);
+    const label = new FakeLabel(doc);
+    label.rect = { left: 100, top: 50, width: 40, height: 20 };
+    checkbox.labels = [label];
+    frames();
+    await expect(nodeOp(asNode(checkbox), 'stableBox', [])).resolves.toEqual({ box: { x: 119.5, y: 59.5, width: 1, height: 1 }, moving: false });
+    expect(label.scrolledIntoView).toBe(false);
+  });
+
+  it('answers moving when the label widens around a fixed center', async () => {
+    const checkbox = new FakeCheckbox(doc);
+    const label = new FakeLabel(doc);
+    label.rect = { left: 100, top: 50, width: 40, height: 20 };
+    checkbox.labels = [label];
+    frames(() => {
+      label.rect = { ...label.rect, left: label.rect.left - 5, width: label.rect.width + 10 };
+    });
+    await expect(nodeOp(asNode(checkbox), 'stableBox', [])).resolves.toMatchObject({ moving: true });
+  });
+
+  it("answers no box when the checkbox's label disappears by the second frame", async () => {
+    const checkbox = new FakeCheckbox(doc);
+    const label = new FakeLabel(doc);
+    label.rect = { left: 100, top: 50, width: 40, height: 20 };
+    checkbox.labels = [label];
+    let frame = 0;
+    frames(() => {
+      frame += 1;
+      if (frame === 2) label.visible = false;
+    });
+    await expect(nodeOp(asNode(checkbox), 'stableBox', [])).resolves.toEqual({ box: null, moving: false });
+  });
+
+  it('answers no box without a frame when an element has no box or label', async () => {
+    const hidden = new FakeBox(doc);
+    hidden.rendered = false;
+    const { requested } = frames();
+    await expect(nodeOp(asNode(hidden), 'stableBox', [])).resolves.toEqual({ box: null, moving: false });
+    expect(requested()).toBe(0);
+  });
 });
 
 describe('activeUnder', () => {

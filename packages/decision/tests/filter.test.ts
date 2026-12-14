@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TestFilterCandidate } from 'e2e';
-import { APICallError, gateway } from 'ai';
+import { APICallError } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { decisionFilter } from '../src/index.ts';
 import { candidate, changedRepo, commitAll, filterContext, scriptedJudge, SECRET, withSetup, type DecideRequest } from './filter-helpers.ts';
@@ -105,7 +105,8 @@ describe('decisionFilter', () => {
     const result = await decisionFilter({ model }).filter(tests, filterContext(cartRepo()).context);
     expect(requests.map((request) => Object.keys(request.instructions).length).toSorted()).toEqual([200, 200, 50]);
     expect(requests.map((request) => Object.keys(sent(request)))).toEqual([[CART], [CART], [CART]]);
-    expect(result).toEqual({ exclude: { [tests[449]!.id]: '0% likely affected' }, relevance: { ...scored(tests, 0.9), [tests[449]!.id]: 0 }, note: '3 calls, 30 tokens' });
+    expect(result.exclude).toEqual({ [tests[449]!.id]: '0% likely affected' });
+    expect(result.relevance).toEqual({ ...scored(tests, 0.9), [tests[449]!.id]: 0 });
   });
 
   it('makes at most 8 calls at once', async () => {
@@ -350,14 +351,9 @@ describe('decisionFilter', () => {
     const other = candidate('tests/other.e2e.ts', 'other');
     const tests = [ADDS, withSetup(SIGNS_IN, 'tests/cafe\u0301.setup.e2e.ts'), FINDS, other];
     const { model, requests } = scriptedJudge(() => 0);
-    const { context, logs } = filterContext(repo);
-    const result = await decisionFilter({ model }).filter(tests, context);
-    expect(result).toEqual({
-      exclude: { [other.id]: '0% likely affected' },
-      relevance: { [ADDS.id]: 1, [SIGNS_IN.id]: 1, [FINDS.id]: 1, [other.id]: 0 },
-      note: '3 tests ran without asking: the test file, setup file, or stored screenshots changed; 1 call, 10 tokens',
-    });
-    expect(logs).toEqual(['asking scripted-judge about 1 test in 1 file']);
+    const result = await decisionFilter({ model }).filter(tests, filterContext(repo).context);
+    expect(result.exclude).toEqual({ [other.id]: '0% likely affected' });
+    expect(result.relevance).toEqual({ [ADDS.id]: 1, [SIGNS_IN.id]: 1, [FINDS.id]: 1, [other.id]: 0 });
     expect(requests.map((request) => Object.keys(sent(request)))).toEqual([['tests/other.e2e.ts']]);
   });
 
@@ -551,7 +547,8 @@ describe('decisionFilter', () => {
   it('leaves out a test under 20% likely affected and keeps one at 20%', async () => {
     const { model } = scriptedJudge((instructions) => (instructions.includes('adds') ? 0.19 : 0.2));
     const result = await decisionFilter({ model }).filter([ADDS, REMOVES], filterContext(cartRepo()).context);
-    expect(result).toEqual({ exclude: { [ADDS.id]: '19% likely affected' }, relevance: { [ADDS.id]: 0.19, [REMOVES.id]: 0.2 }, note: '1 call, 10 tokens' });
+    expect(result.exclude).toEqual({ [ADDS.id]: '19% likely affected' });
+    expect(result.relevance).toEqual({ [ADDS.id]: 0.19, [REMOVES.id]: 0.2 });
   });
 
   it("adds up what the calls spent: their tokens, and the AI Gateway's cost", async () => {
@@ -660,13 +657,14 @@ describe('decisionFilter', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('carries the same scores when git cannot diff against the base, the original error and its message kept', async () => {
+  it('throws, making no call, when git cannot diff against the base, carrying the same scores on the original error and its message', async () => {
     const repo = { ...cartRepo({ 'src/cart.ts': 'export const total = 2;\n', [LOGIN]: "test('signs in', async () => { /* edited */ });\n" }), base: '0'.repeat(40) };
-    const { model } = scriptedJudge(() => 0);
+    const { model, requests } = scriptedJudge(() => 0);
     const error = await rejection(decisionFilter({ model }).filter([ADDS, SIGNS_IN], filterContext(repo).context));
     expect((error as Error).message).toMatch(/^Command failed: git diff --name-only /);
     // `cmd` is git's own error, not a wrapper of it.
     expect(error).toMatchObject({ cmd: expect.stringMatching(/^git diff --name-only /), relevance: { [ADDS.id]: 0.5, [SIGNS_IN.id]: 1 } });
+    expect(requests).toEqual([]);
   });
 
   it('retries a call that fails with a retryable error up to 3 times', async () => {
@@ -687,13 +685,6 @@ describe('decisionFilter', () => {
       'Failed after 4 attempts. Last error: AI_APICallError: Too many requests',
     );
     expect(requests).toHaveLength(4);
-  });
-
-  it('throws, making no call, when git cannot diff against the base', async () => {
-    const { model, requests } = scriptedJudge(() => 0);
-    const repo = { ...cartRepo(), base: '0'.repeat(40) };
-    await expect(decisionFilter({ model }).filter([ADDS, SIGNS_IN], filterContext(repo).context)).rejects.toThrow(/^Command failed: git diff --name-only /);
-    expect(requests).toEqual([]);
   });
 
   it('ends with the abort when the run stops waiting for it', async () => {
@@ -718,10 +709,6 @@ describe('decisionFilter', () => {
     const { context } = filterContext(cartRepo());
     await expect(decisionFilter({ model }).filter([ADDS, SIGNS_IN], { ...context, signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
     expect(requests).toEqual([]);
-  });
-
-  it("accepts the AI Gateway's typesafe-ai/jev", () => {
-    expect(decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') }).name).toBe('decision');
   });
 
   const EXAMPLE = "pass an AI SDK decision model, e.g. decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') })";

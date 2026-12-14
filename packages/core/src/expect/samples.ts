@@ -7,7 +7,7 @@
 
 import { bound } from '../internal/text.ts';
 import { timestamp } from '../internal/ids.ts';
-import { MAX_EVENT_DETAIL_CHARS, type StepEvent } from '../run/steps.ts';
+import { MAX_EVENT_DETAIL_CHARS, type StepEvent } from '../run/step-event.ts';
 
 /** Characters of one reading the event keeps. */
 const MAX_VALUE_CHARS = 80;

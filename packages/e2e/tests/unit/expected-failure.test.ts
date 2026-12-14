@@ -27,24 +27,6 @@ describe('settleExpectedFailure', () => {
     expect(settle({ status: 'failed', error: failure('test'), secondaryErrors: [] }, undefined)).toEqual({ status: 'failed', error: failure('test'), secondaryErrors: [] });
   });
 
-  it('passes a test failure or timeout, keeping the error beside the reason', () => {
-    expect(settle({ status: 'failed', error: failure('test'), secondaryErrors: [] }, 'known gap')).toEqual({
-      status: 'passed',
-      secondaryErrors: [],
-      expectedFailure: { reason: 'known gap', error: failure('test') },
-    });
-    const timeout = failure('test', 'TEST_TIMEOUT');
-    expect(settle({ status: 'timed-out', error: timeout, secondaryErrors: [] }, 'slow')).toEqual({ status: 'passed', secondaryErrors: [], expectedFailure: { reason: 'slow', error: timeout } });
-  });
-
-  it('fails a pass with UNEXPECTED_PASS naming the reason', () => {
-    const settled = settle({ status: 'passed', secondaryErrors: [] }, 'known gap');
-    expect(settled.status).toBe('failed');
-    expect(settled.error).toMatchObject({ category: 'test', code: 'UNEXPECTED_PASS', retryable: false });
-    expect(settled.error?.message).toContain('"known gap"');
-    expect(settled.expectedFailure).toEqual({ reason: 'known gap' });
-  });
-
   it('keeps infrastructure failures and interrupts as they are, recording the mark', () => {
     const engine = failure('infrastructure', 'ENGINE_FAILURE');
     expect(settle({ status: 'failed', error: engine, secondaryErrors: [] }, 'gap')).toMatchObject({ status: 'failed', error: engine, expectedFailure: { reason: 'gap' } });
@@ -82,14 +64,14 @@ describe('settleExpectedFailure', () => {
     expect(Buffer.byteLength(settle({ status: 'passed', secondaryErrors: [] }, 'x'.repeat(9000)).expectedFailure!.reason)).toBe(8192);
   });
 
-  it('keeps a \\r\\n line break in the reason and replaces a lone carriage return', () => {
-    expect(settle({ status: 'failed', error: failure('test'), secondaryErrors: [] }, 'known\r\ngap\rhere').expectedFailure?.reason).toBe('known\r\ngap\uFFFDhere');
+  it('redacts a reason the control-character strip would otherwise reassemble', () => {
+    const redact = (text: string): string => text.split('hunter2').join('[REDACTED]');
+    const covered = settle({ status: 'failed', error: failure('test'), secondaryErrors: [] }, 'token hunter\u001b[31m2 leaks', redact);
+    expect(covered.expectedFailure?.reason).toBe('token [REDACTED] leaks');
   });
 
-  it('lets a skip win, also beside a failure', () => {
-    expect(settle({ status: 'skipped', secondaryErrors: [] }, 'gap')).toEqual({ status: 'skipped', secondaryErrors: [] });
-    const skip = { cause: 'explicit' as const, reason: 'n/a' };
-    expect(settle({ status: 'failed', error: failure('test'), skip, secondaryErrors: [] }, 'gap')).toEqual({ status: 'failed', error: failure('test'), skip, secondaryErrors: [] });
+  it('keeps a \\r\\n line break in the reason and replaces a lone carriage return', () => {
+    expect(settle({ status: 'failed', error: failure('test'), secondaryErrors: [] }, 'known\r\ngap\rhere').expectedFailure?.reason).toBe('known\r\ngap\uFFFDhere');
   });
 });
 

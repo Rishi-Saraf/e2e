@@ -3,10 +3,6 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readGuide, readSkillFiles, SHIPPED_SKILL_FILES, skillTopics } from '../../src/cli/skill.ts';
 
-const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
-  files: string[];
-};
-
 describe('the bundled agent skill', () => {
   it('starts with a SKILL.md whose frontmatter names the skill after its directory', () => {
     const [skill, ...rest] = readSkillFiles();
@@ -98,10 +94,6 @@ describe('the bundled agent skill', () => {
       const files = markdownFiles(skill, '').filter((file) => file !== 'SKILL.md');
       for (const file of files) expect(content, `${entry.name}/${file}`).toContain(`](${file})`);
     }
-  });
-
-  it('ships the docs pages in the published package through the build copy', () => {
-    expect(packageJson.files).toContain('docs');
   });
 });
 

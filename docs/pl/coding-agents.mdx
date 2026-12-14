@@ -178,7 +178,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **Osobna sesja dla każdego użytkownika i żadnych sekretów w teście.**
   [Test przygotowujący](/authentication) loguje się przez
   `credentials.user(name)` i zapisuje sesję tego użytkownika. Scenariusz taki
-  jak czat [otwiera drugą sesję](/core#open-a-host-inside-a-test), która
+  jak czat [otwiera drugą sesję](/reference/context#create), która
   dostaje swoje sekrety przez `launch({ secrets })`.
 
 W trakcie iteracji agent uruchamia tylko test, który edytuje, wskazując

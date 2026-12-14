@@ -25,7 +25,7 @@ async function capture() {
   const published = new Published();
   const captured = await captureDocument(
     {
-      testIdAttribute: 'data-testid',
+      testIdAttribute: 'data-testid', base64Transfer: true,
       site: undefined,
       reserveIds: (count) => { const first = nextId; nextId += count; return first; },
       commit: published.commit,
@@ -78,6 +78,35 @@ describe('role mapping', () => {
     expect(nodes.get('nbsp')?.role).toBeUndefined();
     expect(await page.getByRole('button').allTextContents()).toEqual(['Save', 'Submit', 'Continue']);
     expect(await page.getByRole('gridcell').allTextContents()).toEqual(['Cell']);
+  });
+
+  it('reads role, expanded, pressed, and disabled without case sensitivity', async () => {
+    await page.setContent(`
+      <div role="Button" tabindex="0" data-testid="role">Save</div>
+      <button role="unknown MenuItem" data-testid="token">File</button>
+      <button aria-expanded="True" data-testid="expanded">Menu</button>
+      <button aria-expanded="FALSE" data-testid="collapsed">Details</button>
+      <button aria-pressed="TrUe" data-testid="pressed">Bold</button>
+      <button aria-pressed="FALSE" data-testid="unpressed">Italic</button>
+      <div role="button" aria-disabled="TRUE" tabindex="0" data-testid="disabled">Delete</div>
+      <div role="Article"><header data-testid="article-header">Card</header></div>
+      <header data-testid="page-header">Site</header>
+    `);
+    const nodes = await rolesByTestId();
+    expect(nodes.get('role')?.role).toBe('button');
+    expect(nodes.get('token')?.role).toBe('menuitem');
+    expect(nodes.get('expanded')?.states).toMatchObject({ expanded: true });
+    expect(nodes.get('collapsed')?.states).toMatchObject({ expanded: false });
+    expect(nodes.get('pressed')?.states).toMatchObject({ pressed: true });
+    expect(nodes.get('unpressed')?.states).toMatchObject({ pressed: false });
+    expect(nodes.get('disabled')?.states).toMatchObject({ disabled: true });
+    expect(nodes.get('article-header')?.role).toBeUndefined();
+    expect(nodes.get('page-header')?.role).toBe('banner');
+    expect(await page.getByRole('button', { name: 'Save' }).count()).toBe(1);
+    expect(await page.getByRole('menuitem', { name: 'File' }).count()).toBe(1);
+    expect(await page.getByRole('button', { expanded: true }).allTextContents()).toEqual(['Menu']);
+    expect(await page.getByRole('button', { pressed: true }).allTextContents()).toEqual(['Bold']);
+    expect(await page.getByRole('button', { name: 'Delete' }).isDisabled()).toBe(true);
   });
 
   it.each(['open', 'closed'] as const)('scopes nested shadow landmarks to their outer article (%s)', async (mode) => {

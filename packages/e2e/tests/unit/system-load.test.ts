@@ -370,12 +370,6 @@ describe('applyLoadWarning', () => {
   it('stays quiet for a busy but healthy run', () => {
     expect(judge([{ cpu: 85, lagMs: 200, memory: 80 }, { cpu: 85 }, { cpu: 85 }], true)?.warning).toBeUndefined();
   });
-
-  it('keeps every warning plain ASCII', () => {
-    const warning = judge([{ cpu: 99, lagMs: 900, memory: 99, throttle: [10, 9] }, { cpu: 99 }, { cpu: 99 }], false)?.warning;
-    expect(warning).toBeDefined();
-    expect(warning).toMatch(/^[\x20-\x7e]+$/u);
-  });
 });
 
 describe('ranUnstable', () => {

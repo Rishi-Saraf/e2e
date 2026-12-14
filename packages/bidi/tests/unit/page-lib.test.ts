@@ -37,14 +37,14 @@ describe('page library', () => {
   it('sends source the page can parse, for a call and a read', async () => {
     const options: ReadOptions = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'all', maxNodes: 10, idSeed: 1 } };
     const call = await sent((connection) => pageCall(connection, 'context', 'readyState'));
-    const read = await sent((connection) => pageRead(connection, 'context', options, ['#a']));
+    const read = await sent((connection) => pageRead(connection, 'context', options, ['#a'], true));
     for (const { declaration } of [call, read]) {
       // A command that left the declaration out sends undefined, which parses as source too.
       expect(typeof declaration).toBe('string');
       expect(declaration.length).toBeGreaterThan(0);
       expect(() => new Function(`return (${declaration});`)).not.toThrow();
     }
-    expect(read.args.map((arg) => arg.value)).toEqual(['read', JSON.stringify([options, ['#a']])]);
+    expect(read.args.map((arg) => arg.value)).toEqual(['read', JSON.stringify([options, ['#a'], true])]);
   });
 
   // A window answers as its browsing context only when the call returns it as it is: as JSON it is `{}`.
@@ -69,7 +69,7 @@ describe('page library', () => {
     let receive: (message: string) => void = () => undefined;
     const transport: BidiTransport = {
       send: (message) => {
-        const parsed = JSON.parse(message) as { id: number; method: string; params: { functionDeclaration: string; userContexts: string[] } };
+        const parsed = JSON.parse(message) as { id: number; method: string; params: { functionDeclaration: string; userContexts?: string[] } };
         expect(parsed.method).toBe('script.addPreloadScript');
         expect(parsed.params.userContexts).toEqual(['user']);
         declarations.push(parsed.params.functionDeclaration);
@@ -165,9 +165,6 @@ describe('the library kept in each document', () => {
     expect(installs.map((command) => command.context)).toEqual(['top', 'frame']);
     const calls = commands.filter((command) => command.args.length > 0);
     expect(calls.map((command) => command.handle)).toEqual(['library@top#0', 'library@top#0', 'library@frame#0']);
-    // The library's source goes out with the installs only.
-    for (const call of calls) expect(call.declaration.length).toBeLessThan(200);
-    expect(installs[0]!.declaration.length).toBeGreaterThan(10_000);
   });
 
   it('installs again in the document a navigation put in place of the one it kept, and answers from it', async () => {

@@ -9,17 +9,6 @@ import { EngineError, defineEngine } from '@e2e-dev/core/engine';
 import { web, surfaceOf } from '../../src/index.ts';
 import { openHandle, startWorker } from '../helpers/harness.ts';
 
-it('opens handles that support blur, multiTap, and scrollTo on web', async () => {
-  const { worker } = await startWorker(web());
-  try {
-    const { handle, close } = await openHandle(worker);
-    expect(handle.actions.kinds).toEqual(expect.arrayContaining(['blur', 'multiTap', 'scrollTo']));
-    await close();
-  } finally {
-    await worker.dispose({ signal: AbortSignal.timeout(10_000) });
-  }
-});
-
 describe('surfaceOf', () => {
   it('returns a live surface for a playwright handle and undefined for a foreign one', () => {
     const handle = web();

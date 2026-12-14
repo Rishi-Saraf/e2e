@@ -59,9 +59,13 @@ export const test = base.extend<{ build: undefined }>({
  * runner) hides the header the same way; back dismisses it, and the scenario
  * is up once the header shows.
  */
-export async function openScenario(context: MobileContext, name: string): Promise<void> {
-  const { app, screen } = context;
-  await app.open();
+export async function openScenario(
+  context: MobileContext,
+  name: string,
+  launch: () => Promise<void> = () => context.app.open(),
+): Promise<void> {
+  const { screen } = context;
+  await launch();
   const row = screen.getByLabel(`${name}. `, { exact: false });
   await expect(row).toBeVisible();
   const shown = name === 'Bottom Tabs' ? screen.getByTestId('home-tab-content') : screen.getByText(name);

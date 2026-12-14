@@ -1,13 +1,13 @@
 /**
  * A step's `timeout: 0` sets no deadline of its own. In an `@e2e-dev/core`
- * session or a made context, which have no session deadline, the engine
+ * context or a made one, which have no test deadline, the engine
  * still gets a finite budget, no longer than the longest timer Node holds.
  */
 
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launch, type Host } from '@e2e-dev/core';
+import { launch, type Context } from '@e2e-dev/core';
 import { MAX_TIMER_MS } from '@e2e-dev/core/lib/internal/time';
 import { web } from '@e2e-dev/web';
 import { createFakeEngine, FAKE_APP, type RecordedOperation } from '../helpers/fake-engine.ts';
@@ -61,23 +61,17 @@ describe('timeout: 0 on an engine with no session deadline', { timeout: 120_000 
     await app?.close();
   });
 
-  async function inSession(engine: Parameters<typeof launch>[0], appKey: NonNullable<Parameters<typeof launch>[1]>['app'], body: (session: Awaited<ReturnType<Host['newSession']>>) => Promise<void>) {
-    const host = await launch(engine, { app: appKey, cwd: dir, env: {}, handleSignals: false });
-    try {
-      const session = await host.newSession();
-      await body(session);
-      await session.close();
-    } finally {
-      await host.close();
-    }
+  async function inSession<Engine extends Parameters<typeof launch>[0]>(engine: Engine, appKey: NonNullable<Parameters<typeof launch>[1]>['app'], body: (context: Context<Engine>) => Promise<void>) {
+    await using context = await launch(engine, { app: appKey, cwd: dir });
+    await body(context);
   }
 
-  it('sends the fake engine a finite budget from an @e2e-dev/core session', async () => {
+  it('sends the fake engine a finite budget from an @e2e-dev/core context', async () => {
     const fake = createFakeEngine({ scene: counter });
-    await inSession(fake.engine, FAKE_APP, async (session) => {
-      await session.app.open('/');
-      await session.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
-      expect(await session.screen.getByRole('status', 'Count').textContent()).toBe('1');
+    await inSession(fake.engine, FAKE_APP, async (context) => {
+      await context.app.open('/');
+      await context.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
+      expect(await context.screen.getByRole('status', 'Count').textContent()).toBe('1');
     });
     expectFiniteBudgets(fake.operations);
   });
@@ -94,11 +88,11 @@ describe('timeout: 0 on an engine with no session deadline', { timeout: 120_000 
     }
   });
 
-  it('taps in a real browser from an @e2e-dev/core session', async () => {
-    await inSession(web(), { url: app.url }, async (session) => {
-      await session.app.open('/');
-      await session.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
-      expect(await session.screen.getByRole('status', 'Counter').textContent()).toBe('1');
+  it('taps in a real browser from an @e2e-dev/core context', async () => {
+    await inSession(web(), { url: app.url }, async (context) => {
+      await context.app.open('/');
+      await context.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
+      expect(await context.screen.getByRole('status', 'Counter').textContent()).toBe('1');
     });
   });
 

@@ -12,7 +12,7 @@ import type { EngineDisposeOptions } from '@e2e-dev/core/engine';
 import { web } from '../../src/index.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { appAt, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 
 function cleanup(): EngineDisposeOptions {
   return { signal: AbortSignal.timeout(30_000) };
@@ -65,6 +65,28 @@ describe('web engine over CDP', () => {
 
     // Dispose detaches the CDP session; the remote the host owns is still alive.
     expect(chrome.proc.exitCode).toBeNull();
+  }, 60_000);
+
+  it('moves through history on the attached remote, and refuses a forward with no page after the current one', async () => {
+    const { worker } = await startWorker(web({ connect: { cdpEndpoint: () => chrome.endpoint } }), { app: appAt(app.url) });
+    try {
+      const { handle, close } = await openHandle(worker);
+      const browser = browserOf(handle, [], { action: 30_000, test: 30_000 });
+      await browser.goto('/');
+      await browser.evaluate(() => {
+        history.pushState({}, '', '/next');
+        return null;
+      });
+      await handle.back(operation());
+      expect(await browser.url()).toBe(`${app.url}/`);
+      await browser.forward();
+      expect(await browser.url()).toBe(`${app.url}/next`);
+      await expect(browser.forward()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: 'the tab has no page to go forward to' });
+      expect(await browser.url()).toBe(`${app.url}/next`);
+      await close();
+    } finally {
+      await worker.dispose(cleanup());
+    }
   }, 60_000);
 
   it('reacquires a dropped remote at the next context by resolving the endpoint again', async () => {

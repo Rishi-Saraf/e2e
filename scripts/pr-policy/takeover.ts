@@ -1,6 +1,6 @@
 /**
  * Keeps the takeover announcement on a community pull request in line with
- * its `maintainer takeover` label (`.github/workflows/pr-policy.yml`, on
+ * its `maintainer takeover` label (`.github/workflows/pr-triage.yml`, on
  * every event the policy check runs on).
  *
  * Label on: one comment tells the author that the maintainer who added the
@@ -8,9 +8,8 @@
  * off: the comment is removed. Only people with triage access can label, so
  * whoever added it is a maintainer.
  *
- * Finds the PR and its author from the `workflow_run` event
- * (`../workflow-run/pull-request.ts`) and reads the labels, timeline, and
- * comments live.
+ * Uses the matched PR and its author from `../workflow-run/pull-request.ts`
+ * and reads the labels, timeline, and comments live.
  * `--dry-run` prints what it would do and changes nothing.
  */
 

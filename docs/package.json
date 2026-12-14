@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit --project examples/tsconfig.json"
   },
   "devDependencies": {
-    "@ai-sdk/typesafe-ai": "3.0.47",
+    "@ai-sdk/typesafe-ai": "3.0.50",
     "@e2e-dev/browser-run": "workspace:*",
     "@e2e-dev/browserstack": "workspace:*",
     "@e2e-dev/core": "workspace:*",
@@ -23,13 +23,13 @@
     "@e2e-dev/web": "workspace:*",
     "@openrouter/ai-sdk-provider": "3.1.0",
     "@playwright/test": "1.65.2",
-    "@types/node": "26.6.11",
-    "agentmail": "0.5.54",
-    "ai": "7.1.1",
+    "@types/node": "26.6.12",
+    "agentmail": "0.5.57",
+    "ai": "7.1.4",
     "e2b": "2.67.1",
     "e2e": "workspace:*",
     "emulate": "0.15.0",
-    "resend": "6.42.0",
+    "resend": "6.43.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "zod": "4.6.7"

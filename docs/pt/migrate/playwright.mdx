@@ -16,7 +16,7 @@ export const migrationPrompt = `Migre os testes do Playwright deste projeto para
 5. Porte \`playwright.config.ts\` para a configuração do e2e com a tabela de configuração do guia. Mantenha \`@playwright/test\` instalado e os dois padrões de arquivo separados.
 6. Instale as dependências.
 7. Liste as specs do Playwright e me pergunte qual mover primeiro. Sugira um fluxo cujos passos mudam com frequência, como um assistente passo a passo ou uma finalização de compra.
-8. Confira cada API do Playwright dessa spec em “O que o e2e ainda não tem”. Use a entrada de “Use hoje” ou “Use em vez disso”, ou deixe esse teste no Playwright e me diga por quê. Depois, reescreva a spec como um arquivo \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão). Mapeie cada chamada de \`page\` para \`screen\`, \`app\` ou \`browser\` com o guia. Onde uma consulta do Playwright correspondia a um trecho do texto, adicione \`{ exact: false }\` ou uma RegExp.
+8. Confira cada API do Playwright dessa spec em “O que o e2e ainda não tem”. Use a entrada de “Use hoje” ou “Use em vez disso”, ou deixe esse teste no Playwright e me diga por quê. Depois, reescreva a spec como um arquivo \`.e2e.ts\` em \`tests/\` (o e2e roda \`tests/**/*.e2e.ts\` por padrão). Mapeie cada chamada de \`page\` para \`screen\`, \`app\` ou \`context\` com o guia. Onde uma consulta do Playwright correspondia a um trecho do texto, adicione \`{ exact: false }\` ou uma RegExp.
 9. Mantenha a navegação e as asserções finais determinísticas, com \`app.open()\` e asserções de localizador. Onde uma sequência de interações roteirizadas quebra com frequência, proponha um objetivo \`agent.act\` no lugar dela.
 10. Rode o novo arquivo com \`npx e2e run <file>\` e corrija-o até ele passar. Mantenha a spec do Playwright até eu confirmar que ela pode ser removida.
 11. Resuma quais testes foram movidos, quais ficaram no Playwright e por quê.`;
@@ -59,12 +59,12 @@ Uma chave do Playwright como `testDir`, `baseURL`, `use`, `webServer` ou
 | `ignoreSnapshots` | igual, veja [`ignoreSnapshots`](/reference/config#ignoresnapshots), disponível a partir do `e2e` 0.27.0; versões anteriores pulam testes visuais com uma tag e `--exclude-tag` |
 | `reporter`, `outputDir` | `reporters: ['list', 'junit', htmlReporter()]`, com `htmlReporter` de `@e2e-dev/html-reporter`; também `dot`, `line`, `json`, `markdown` e `ctrf`; `output`, padrão `.e2e` |
 | `use.viewport`, `deviceScaleFactor`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `userAgent`, `testIdAttribute` | as mesmas chaves em `web({ ... })` |
-| `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, basicAuth, headers })`; `basicAuth` e `headers` valem só para a origem do app, [`credentialOrigins`](/reference/web#credentialorigins) adiciona outras |
+| `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, headers })` e `app: { url, basicAuth }`; `basicAuth` e `headers` valem só para a origem do app, [`credentialOrigins`](/reference/web#credentialorigins) adiciona outras |
 | `chromium.connectOverCDP(url)` | `web({ connect: { cdpEndpoint: () => url } })`, só chromium |
 | `use.trace`, `use.video` | `trace`, `video`: um modo na configuração, em um alvo ou em um teste. `web({ screencast: { size } })` define o tamanho do vídeo |
 | `use.permissions` | `app.permissions` no alvo, veja [Conceder permissões do navegador](/web#granting-browser-permissions) |
 | `use.storageState` de um projeto `setup` | `test.setup` com `session.save(name)`, depois `{ session }` em um teste, veja [Autenticação](/authentication) |
-| `use.storageState: { cookies }` com valores fixos | `browser.setCookies(cookies)` em uma fixture |
+| `use.storageState: { cookies }` com valores fixos | `context.setCookies(cookies)` em uma fixture |
 
 ## Reescreva uma spec
 
@@ -127,9 +127,9 @@ bunx e2e run --last-failed --action-timeout 5000
 ## Mapeie cada API
 
 Toda linha funciona hoje. Para uma API que não está aqui, confira
-[O que o e2e ainda não tem](#what-e2e-doesnt-have-yet). Chamadas em `browser`
-só rodam em um navegador, então um teste que faz essas chamadas declara
-`platforms: ['web']` e os outros alvos pulam esse teste.
+[O que o e2e ainda não tem](#what-e2e-doesnt-have-yet). As chamadas de
+navegador em `context` só rodam em um navegador, então um teste que faz essas
+chamadas declara `platforms: ['web']` e os outros alvos pulam esse teste.
 
 <AccordionGroup>
 <Accordion title="Localizadores">
@@ -139,9 +139,9 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `page.getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder` | igual em `screen`; uma string corresponde ao [texto inteiro](#what-differs-on-purpose) |
 | `getByAltText(alt)` | `getByRole('image', alt)` |
 | `filter({ hasText, hasNotText, has, hasNot })`, `first()`, `last()`, `nth(i)`, `count()`, `or()`, `all()` | igual |
-| `page.locator(selector)`, `page.frameLocator(selector)` | igual em `browser`; CSS, `xpath=` e cadeias `>>` funcionam |
-| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.18.0; uma consulta `getBy*` é encadeada no próprio localizador, e versões anteriores usam um único seletor, como `'.card >> .close'` |
-| `page.click(selector)`, `page.fill(selector, value)`, `page.waitForSelector(selector)` | `browser.locator(selector).tap()`, `.fill(value)`, `.waitFor()` |
+| `page.locator(selector)`, `page.frameLocator(selector)` | igual em `screen`; CSS, `xpath=` e cadeias `>>` funcionam |
+| `locator.locator(selector)` | `screen.locator(selector, { within: locator })`, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.18.0; uma consulta `getBy*` é encadeada no próprio localizador, e versões anteriores usam um único seletor na fixture `browser`, como `browser.locator('.card >> .close')` |
+| `page.click(selector)`, `page.fill(selector, value)`, `page.waitForSelector(selector)` | `screen.locator(selector).tap()`, `.fill(value)`, `.waitFor()` |
 
 </Accordion>
 <Accordion title="Ações">
@@ -153,10 +153,10 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `click({ position })`, `click({ modifiers })`, `click({ clickCount: 3 })` | `tap({ position })`, `tap({ modifiers })`, `tap({ count: 3 })` |
 | `fill()`, `pressSequentially()`, `clear()`, `focus()`, `blur()`, `hover()`, `check()`, `uncheck()`, `dragTo()`, `setInputFiles(path)`, `selectOption({ label })` ou `{ value }` | igual, sem `force`, `trial` ou `position` |
 | `setInputFiles({ name, mimeType, buffer })` | Só na web. Passe um objeto simples apenas com `name`, `mimeType` e `buffer`. |
-| `press(key)` | igual para um caractere ou uma [tecla nomeada](/reference/engine#keys); `browser.keyboard.press` depois de `focus()` para um código de tecla |
+| `press(key)` | igual para um caractere ou uma [tecla nomeada](/reference/engine#keys); `context.keyboard.press` depois de `focus()` para um código de tecla |
 | `innerText()`, `allInnerTexts()`, `scrollIntoViewIfNeeded()` | `textContent()`, `allTextContents()`, `scrollIntoView()` |
 | `textContent()`, `allTextContents()`, `inputValue()`, `getAttribute()`, `boundingBox()`, `isVisible()`, `isHidden()`, `isEnabled()`, `isDisabled()`, `isChecked()`, `waitFor({ state })` | igual |
-| `page.keyboard.press`, `type`, `down`, `up`; `page.mouse.move`, `wheel`, `down`, `up` | igual em `browser.keyboard` e `browser.mouse` |
+| `page.keyboard.press`, `type`, `down`, `up`; `page.mouse.move`, `wheel`, `down`, `up` | igual em `context.keyboard` e `context.mouse` |
 | `page.mouse.click(x, y)`, `page.mouse.dblclick(x, y)`, `page.dragAndDrop(source, target)` | `screen.tapAt({ x, y })`, `screen.doubleTapAt({ x, y })`, `source.dragTo(target)` |
 
 </Accordion>
@@ -166,9 +166,9 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | --- | --- |
 | `toBeVisible()`, `toBeHidden()`, `toBeEnabled()`, `toBeDisabled()`, `toBeChecked()`, `toBeFocused()`, `toBeAttached()`, `toBeInViewport()`, `toHaveText()`, `toContainText()`, `toHaveValue()`, `toHaveAttribute()`, `toHaveCount()`, `toHaveAccessibleName()`, `toHaveRole()`, `toBeEditable()` | igual, com `{ visible }`, `{ enabled }`, `{ editable }`, `{ checked }`, `{ attached }`, `{ ratio }` e `{ ignoreCase }`; `toBeInViewport` considera fora do viewport um elemento de tamanho zero e [é diferente em um dispositivo](/reference/expect#tobeinviewport) |
 | `toBeEmpty()` | igual, com `{ timeout }` |
-| `.not` em um matcher de localizador ou de `expect(page)` | igual em um matcher de localizador ou de `expect(browser)`: passa na primeira leitura que satisfaz a negação |
+| `.not` em um matcher de localizador ou de `expect(page)` | igual em um matcher de localizador ou de `expect(context)`: passa na primeira leitura que satisfaz a negação |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`, `toHaveAttribute('class', RegExp)` |
-| `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(browser).toHaveURL()`, `toHaveTitle()` |
+| `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(context).toHaveURL()`, `toHaveTitle()` |
 | `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`, que aceita `{ fullPage, clip }`, e a forma com localizador, veja [Comparação visual](/visual-testing). As opções estão disponíveis a partir do `e2e` 0.27.0, e `fullPage` também precisa do `@e2e-dev/web` 0.18.0 ou do `@e2e-dev/electron` 0.2.0 |
 | `expect(value)` com `toBe()`, `toEqual()`, `toStrictEqual()`, `toMatchObject()`, `toContain()`, `toContainEqual()`, `toHaveLength()`, `toHaveProperty()`, `toMatch()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects`, `expect.closeTo()` e os matchers de veracidade e de números | igual, veja [matchers de valor](/reference/expect#value-matchers). `toContain()` em uma coleção compara os itens por igualdade profunda, como `toContainEqual()` faz. `toBeNaN()` é `toBe(NaN)`. `toStrictEqual()`, `toContainEqual()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects` e `expect.closeTo()` estão disponíveis a partir do `e2e` 0.27.0 |
 | `expect(locator, 'message')`, `expect(page, 'message').toHaveScreenshot()`, `expect(value, 'message')` | igual, `expect(screen, 'message')` para a página; a falha começa com a mensagem, veja [matchers de localizador](/reference/expect#locator-matchers) |
@@ -182,9 +182,9 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 
 | Playwright | e2e |
 | --- | --- |
-| `page.goto(path)` | `app.open(path)`; `browser.goto(url, { waitUntil, timeout })` para as opções |
-| `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `browser.back()`, `forward()`, `reload()`, `url()`, `title()`, `setViewport()` |
-| `page.waitForURL(url)` | `browser.waitForURL(url)` com um glob, uma `RegExp` ou uma URL exata |
+| `page.goto(path)` | `app.open(path)`; `context.goto(url, { waitUntil, timeout })` para as opções |
+| `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `context.back()`, `forward()`, `reload()`, `url()`, `title()`, `setViewport()` |
+| `page.waitForURL(url)` | `context.waitForURL(url)` com um glob, uma `RegExp` ou uma URL exata |
 | `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })`, anexada ao relatório; `fullPage` só na web e no Electron. As opções estão disponíveis a partir do `e2e` 0.27.0, e `fullPage` também precisa do `@e2e-dev/web` 0.18.0 ou do `@e2e-dev/electron` 0.2.0 |
 | `locator.screenshot()` | `locator.screenshot(label)`, uma captura da parte do elemento encontrado que está dentro do viewport, anexada ao relatório |
 | Um `context` novo para cada teste | igual para cada tentativa; `app.restart()` o recria, `app.clearState()` também limpa o armazenamento |
@@ -194,22 +194,22 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 
 | Playwright | e2e |
 | --- | --- |
-| `page.route(pattern, handler)`, `unroute()`, `unrouteAll()` | igual em `browser`; um padrão é uma `RegExp`, um glob de URL resolvido em relação à URL do app, ou `{ method, url }` para um método HTTP |
+| `page.route(pattern, handler)`, `unroute()`, `unrouteAll()` | igual em `context`; um padrão é uma `RegExp`, um glob de URL resolvido em relação à URL do app, ou `{ method, url }` para um método HTTP |
 | `route.fulfill()`, `continue()`, `fallback()`, `abort()`, `fetch()` | igual, veja [`route`](/reference/web#route) para as opções de cada um |
-| `page.waitForResponse(urlOrPredicate)`, `page.waitForRequest(urlOrPredicate)` | `browser.waitForResponse` e `browser.waitForRequest` com um glob de URL, uma `RegExp`, `{ method, url }` ou um predicado. Só `body()`, `text()` e `json()` são métodos; `response.status`, `response.request.method` e `request.postData` são propriedades. `timeout` é a única opção |
-| `page.on('dialog')`, `page.waitForEvent('download')` | `browser.onDialog('accept')` ou um handler; `browser.waitForDownload(() => trigger)` |
+| `page.waitForResponse(urlOrPredicate)`, `page.waitForRequest(urlOrPredicate)` | `context.waitForResponse` e `context.waitForRequest` com um glob de URL, uma `RegExp`, `{ method, url }` ou um predicado. Só `body()`, `text()` e `json()` são métodos; `response.status`, `response.request.method` e `request.postData` são propriedades. `timeout` é a única opção |
+| `page.on('dialog')`, `page.waitForEvent('download')` | `context.onDialog('accept')` ou um handler; `context.waitForDownload(() => trigger)` |
 | `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)`, depois `popup.getByRole(...)`. `screen` fica na primeira aba, veja [Abas](/reference/web#tabs) |
-| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`, `context.newScreen()`, `popup.activate()`; sem o evento `context.on('page')`. O `context` do e2e não tem cookies nem rotas; eles ficam em `browser` |
+| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`, `context.newScreen()`, `popup.activate()`; sem o evento `context.on('page')`. Cookies e rotas também ficam em `context` |
 | `browser.newContext()` para um segundo usuário | `await context.create({ name: 'reviewer', session: 'reviewer' })`, veja [Dois usuários em um teste](/authentication#two-users-in-one-test) |
-| `page.evaluate(fn, arg)` | `browser.evaluate(fn, arg)`, JSON na entrada e na saída |
-| `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | igual em `browser.webmcp`, com `web({ webmcp: true })` no lugar do argumento de inicialização ou das preferências; só o frame principal, veja [WebMCP](/reference/web#webmcp) |
-| `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `browser.addInitScript()` ou `web({ initScripts })`; `browser.emulateMedia()` |
-| `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `browser.clock`, com os mesmos métodos e argumentos; ele cobre todas as abas, como `context.clock` |
-| `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `browser.setCookies()`, `browser.cookies(urls)`, `browser.clearCookies()` |
-| A fixture `browserName`, `browser.browserType().name()`, `browser.version()` | [`browser.name`](/reference/web#metadata), `browser.version`; `test.skip(browser.name === 'firefox', reason)` no corpo |
-| `context.setOffline(true)` | [`browser.setNetwork('offline')`](/reference/web#setnetwork), `'online'` para voltar |
+| `page.evaluate(fn, arg)` | `context.evaluate(fn, arg)`, JSON na entrada e na saída |
+| `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | igual em `context.webmcp`, com `web({ webmcp: true })` no lugar do argumento de inicialização ou das preferências; só o frame principal, veja [WebMCP](/reference/web#webmcp) |
+| `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `context.addInitScript()` ou `web({ initScripts })`; `context.emulateMedia()` |
+| `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `context.clock`, com os mesmos métodos e argumentos; ele cobre todas as abas, como o `context.clock` do Playwright |
+| `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `context.setCookies()`, `context.cookies(urls)`, `context.clearCookies()` |
+| A fixture `browserName`, `browser.browserType().name()`, `browser.version()` | [`context.metadata.browser`](/reference/web#metadata), `context.metadata.version`; `test.skip(context.metadata.browser === 'firefox', reason)` no corpo |
+| `context.setOffline(true)` | [`context.setNetwork('offline')`](/reference/web#setnetwork), `'online'` para voltar |
 | A fixture `request`: `get()`, `post()`, `put()`, `patch()`, `delete()`, `head()`, `fetch()` | igual em [`request`](/reference/request): `{ json }` para `data` (essa opção recusa um valor `undefined` ou uma `Date`), os parâmetros de consulta na URL para `params`, `{ redirect: 'manual' }` para `maxRedirects: 0`, `status` e `headers` como propriedades. A fixture não guarda cookies entre chamadas: passe um token ou um cookie de sessão em `headers` |
-| `page.request`, que compartilha os cookies da página | `request` com um cabeçalho `cookie` vindo de `browser.cookies(url)`, veja [Requisições autenticadas](/api-testing#signed-in-requests) |
+| `page.request`, que compartilha os cookies da página | `request` com um cabeçalho `cookie` vindo de `context.cookies(url)`, veja [Requisições autenticadas](/api-testing#signed-in-requests) |
 
 </Accordion>
 <Accordion title="Estrutura de testes">
@@ -221,7 +221,7 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `test()`, `test.describe()`, `test.only`, `test.fail()`, `test.skip(title, fn)`, `test.skip(condition, reason)`, `test.fixme(title, fn)`, `test.fixme(condition, reason)` | igual, mas um grupo serial recebe `skip` no grupo em vez disso; as formas condicionais funcionam dentro do corpo de um teste ou em `beforeEach` |
 | `test.setTimeout()` | igual dentro do corpo de um teste, em `beforeEach` ou em `beforeAll` (o tempo limite do próprio hook); `afterEach` e `afterAll` não podem chamá-lo. Em um callback de `describe`, passe `{ timeout }` para `test.describe` em vez disso. Não existe `0` para desligar o tempo limite: passe um valor grande |
 | `test.slow()`, `test.slow(condition, description)` | igual dentro do corpo de um teste ou em `beforeEach`: triplica o tempo limite em vigor do teste; em `beforeAll`, o tempo limite do próprio hook. Uma vez por tentativa, como no Playwright. No nível do describe (em qualquer forma) é um `COLLECTION_ERROR`: chame-o em um `beforeEach` |
-| `beforeEach`, `afterEach`, `beforeAll`, `afterAll` | igual, sem título; `beforeAll` e `afterAll` recebem fixtures de worker, não `browser`, `app` ou `screen` |
+| `beforeEach`, `afterEach`, `beforeAll`, `afterAll` | igual, sem título; `beforeAll` e `afterAll` recebem fixtures de worker, não `context`, `app` ou `screen` |
 | `test.describe.skip`, `test.describe.serial`, `describe.configure({ mode: 'serial', retries, timeout })` | `test.describe(title, { skip, serial, retries, timeout }, fn)` |
 | `fullyParallel` na configuração ou em um projeto, `--fully-parallel` | igual, na configuração ou em um alvo |
 | `describe.configure({ mode: 'parallel' })`, `test.describe.parallel` | `describe.configure({ parallel: true })` ou `{ parallel: true }` em um `describe`, veja [`parallel`](/reference/test#parallel) |
@@ -233,7 +233,7 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `test.extend({ fixture })` | o mesmo formato, preparado sob demanda: um teste, um hook ou uma fixture recebe as fixtures que nomeia no primeiro parâmetro |
 | Fixtures `[fn, { scope: 'worker' }]` | igual, tipadas com o segundo argumento de tipo de `extend` |
 | Fixtures `[fn, { auto: true }]` | igual, em qualquer um dos escopos |
-| Sobrescrever uma fixture, `page: async ({ page }, use) => {}` | igual para `app`, `screen`, `browser` e suas próprias fixtures, veja [Estender uma fixture](/reference/test#extending-a-fixture) |
+| Sobrescrever uma fixture, `page: async ({ page }, use) => {}` | igual para `app`, `screen`, `context` e suas próprias fixtures, veja [Estender uma fixture](/reference/test#extending-a-fixture) |
 | `page.pause()` | `screen.pause()`, com `--headed` para ver o navegador |
 
 </Accordion>
@@ -251,19 +251,19 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 
 ## Porte os page objects
 
-Um page object recebe `screen` para consultas e ações, e `browser` para
-teclado, mouse, seletores CSS e `evaluate`. Forneça-o como uma fixture:
+Um page object recebe `screen` para consultas, ações e seletores CSS, e
+`context` para teclado, mouse e `evaluate`. Forneça-o como uma fixture:
 
 ```ts title="tests/page-models/account-page.ts"
 import type { Locator, Screen } from 'e2e';
-import type { Browser } from '@e2e-dev/web';
+import type { WebContext } from '@e2e-dev/web';
 
 export class AccountPage {
   readonly accountName: Locator;
 
   constructor(
     readonly screen: Screen,
-    readonly browser: Browser,
+    readonly context: WebContext,
   ) {
     this.accountName = screen.getByTestId('account-name');
   }
@@ -271,7 +271,7 @@ export class AccountPage {
   async filterByNote(note: string) {
     await this.screen.getByRole('button', 'Filter').click();
     await this.screen.getByRole('button', 'Note').click();
-    await this.browser.keyboard.type(note);
+    await this.context.keyboard.type(note);
   }
 }
 ```
@@ -281,14 +281,15 @@ import { test as base } from '@e2e-dev/web';
 import { AccountPage } from './page-models/account-page.ts';
 
 export const test = base.extend<{ accountPage: AccountPage }>({
-  accountPage: async ({ screen, browser }, use) => {
-    await use(new AccountPage(screen, browser));
+  accountPage: async ({ screen, context }, use) => {
+    await use(new AccountPage(screen, context));
   },
 });
 ```
 
-Uma fixture que nomeia `browser` faz todo teste que a usa rodar só na web, veja
-[Mantenha-o portável](/page-object-model#keep-it-portable). Tire `newPage()` e
+Uma fixture que usa os membros de navegador de `context` faz todo teste que a
+usa rodar só na web, veja [Mantenha-o
+portável](/page-object-model#keep-it-portable). Tire `newPage()` e
 `page.close()` dos hooks: toda tentativa começa em um contexto novo.
 
 ## O que o e2e ainda não tem
@@ -304,9 +305,9 @@ Playwright.
 
 | Playwright | Use hoje |
 | --- | --- |
-| `locator.and()`, `filter({ visible })` | Um seletor de `browser.locator`, ou uma consulta de `screen` dentro do escopo |
-| `locator.evaluate()`, `expect(locator).toHaveClass()`, `toHaveCSS()`, `dispatchEvent()` | `browser.evaluate(fn, selector)`; `expect(browser).toHaveClass(locator, cls)` |
-| `selectOption([...])`, `hover({ position })` | `browser.evaluate` para uma seleção múltipla; `browser.mouse` com `boundingBox()` |
+| `locator.and()`, `filter({ visible })` | Um seletor de `screen.locator`, ou uma consulta de `screen` dentro do escopo |
+| `locator.evaluate()`, `expect(locator).toHaveClass()`, `toHaveCSS()`, `dispatchEvent()` | `context.evaluate(fn, selector)`; `expect(context).toHaveClass(locator, cls)` |
+| `selectOption([...])`, `hover({ position })` | `context.evaluate` para uma seleção múltipla; `context.mouse` com `boundingBox()` |
 
 </Accordion>
 <Accordion title="Asserções">
@@ -314,7 +315,7 @@ Playwright.
 | Playwright | Use hoje |
 | --- | --- |
 | `expect.configure()` | `{ timeout }` em cada chamada |
-| `@axe-core/playwright` | axe-core por meio de `browser.addInitScript({ path: 'node_modules/axe-core/axe.min.js' })`, depois `axe.run()` em `browser.evaluate` |
+| `@axe-core/playwright` | axe-core por meio de `context.addInitScript({ path: 'node_modules/axe-core/axe.min.js' })`, depois `axe.run()` em `context.evaluate` |
 | `expect.extend()` | Uma função auxiliar assíncrona que chama `expect` |
 
 </Accordion>
@@ -323,12 +324,12 @@ Playwright.
 | Playwright | Use hoje |
 | --- | --- |
 | `devices['iPhone 15']`, `isMobile`, `hasTouch` | `web({ viewport, userAgent, deviceScaleFactor })`; um alvo mobile para toque real |
-| `waitForFunction()` | `expect.poll` sobre `browser.evaluate` |
-| `page.on('request')`, `response.ok()` | Espere uma requisição com `browser.waitForRequest` ou `browser.waitForResponse`. Para observar todas as requisições, registre `route.request` em um handler de `browser.route` e chame `route.fallback()`. Para `response.ok()`, use `expect(response).toBeOK()` ou verifique `response.status` |
+| `waitForFunction()` | `expect.poll` sobre `context.evaluate` |
+| `page.on('request')`, `response.ok()` | Espere uma requisição com `context.waitForRequest` ou `context.waitForResponse`. Para observar todas as requisições, registre `route.request` em um handler de `context.route` e chame `route.fallback()`. Para `response.ok()`, use `expect(response).toBeOK()` ou verifique `response.status` |
 | `route.fulfill({ response })`, `route.abort(code)`, `route.fetch(options)`, `request.postDataJSON()` | Passe `status`, `headers` e `body` de `route.fetch()` para `route.fulfill()`. Para `postDataJSON()`, leia `postData` no `WebRequest`: `undefined` quando não há corpo, onde o Playwright retorna `null`; aplique `JSON.parse` para JSON e `Object.fromEntries(new URLSearchParams(postData))` para um formulário |
-| `page.addLocatorHandler()` | Feche o overlay em `beforeEach`, ou defina o cookie de consentimento do overlay com `browser.setCookies` |
-| `page.on('console')`, `page.on('pageerror')` | Um `browser.addInitScript` que registra em um array de `window` |
-| `setGeolocation()`, `grantPermissions()` | Um stub com `browser.addInitScript`; `app.permissions` no alvo |
+| `page.addLocatorHandler()` | Feche o overlay em `beforeEach`, ou defina o cookie de consentimento do overlay com `context.setCookies` |
+| `page.on('console')`, `page.on('pageerror')` | Um `context.addInitScript` que registra em um array de `window` |
+| `setGeolocation()`, `grantPermissions()` | Um stub com `context.addInitScript`; `app.permissions` no alvo |
 | `ignoreHTTPSErrors`, `proxy`, `channel`, `launchOptions` | Sirva o app por `http`; inicie o navegador você mesmo e conecte-se com `web({ connect })` |
 
 </Accordion>
@@ -343,10 +344,10 @@ Playwright.
 | `--ui`, `npx playwright show-report`, `--reporter html` | `--watch --headed`; `npx e2e report` (abre o `<output>/report.html` escrito por `htmlReporter()`) |
 | `test.describe.fixme()`, `test.fixme(title, details, body)` | `{ timeout }` ou `{ skip: 'fixme' }` no teste ou grupo, com as eventuais `tags` dos detalhes ao lado, registrado no relatório com a causa do skip `explicit`, não `fixme` |
 | `test.skip(callback, description)`, `test.fixme(callback, description)` | `test.skip(condition, reason)` ou `test.fixme(condition, reason)` dentro do corpo, ou `platforms` no teste |
-| `failOnFlakyTests`, `use.navigationTimeout`, `--timeout`, `--quiet` | `run.summary.flaky` em `report.json`; `browser.goto(url, { timeout })`; `timeout` na configuração |
+| `failOnFlakyTests`, `use.navigationTimeout`, `--timeout`, `--quiet` | `run.summary.flaky` em `report.json`; `context.goto(url, { timeout })`; `timeout` na configuração |
 | O reporter `blob` e `merge-reports` | [`e2e merge-reports`](/reference/cli#e2e-merge-reports) lê o diretório do relatório concluído de cada shard |
 | A imagem Docker do Playwright | A imagem da versão do `playwright-core` que o `@e2e-dev/web` fixa, ou `npx @e2e-dev/web install chromium --with-deps` |
-| `test.use({ ... })` em um arquivo ou describe | Opções do runner no grupo, opções da engine em um alvo, `browser.setViewport` em tempo de execução |
+| `test.use({ ... })` em um arquivo ou describe | Opções do runner no grupo, opções da engine em um alvo, `context.setViewport` em tempo de execução |
 | `projects[].dependencies`, `teardown` | Um `test.setup` de nível superior para o login; um script em volta da execução |
 | O reporter `github` | `github()` publica um comentário no pull request |
 
@@ -360,10 +361,10 @@ Playwright.
 | `projects[].retries`, `projects[].timeout` | Opções em um grupo |
 | `--debug`, a extensão do VS Code | `--step --headed` roda o primeiro passo e depois segura cada passo seguinte até você apertar uma tecla; `screen.debug()` exibe a árvore |
 | Fixtures de opção, sobrescrever `page` ou `context` em `extend` | `process.env` na fixture; uma nova fixture com nome próprio |
-| `const response = await page.goto()` | Inicie `browser.waitForResponse` antes da navegação |
+| `const response = await page.goto()` | Inicie `context.waitForResponse` antes da navegação |
 | Uma classe `Reporter` do Playwright, reporters de terceiros | Um [reporter personalizado](/reference/reporters#custom-reporters) com `onEvent` e `onRunFinished`; `junit.xml` para um dashboard |
-| `page.exposeFunction()`, `addStyleTag()`, `innerHTML()`, `page.viewportSize()` | `browser.evaluate` |
-| `routeFromHAR()`, `routeWebSocket()`, `page.setExtraHTTPHeaders()` | Um `browser.route` para cada endpoint ou cabeçalho; um `browser.addInitScript` que substitui `WebSocket` por um stub |
+| `page.exposeFunction()`, `addStyleTag()`, `innerHTML()`, `page.viewportSize()` | `context.evaluate` |
+| `routeFromHAR()`, `routeWebSocket()`, `page.setExtraHTTPHeaders()` | Um `context.route` para cada endpoint ou cabeçalho; um `context.addInitScript` que substitui `WebSocket` por um stub |
 | `emulateMedia({ media, forcedColors, contrast })` | - |
 | `npx playwright show-trace`, `trace.zip`, `context.tracing` | `trace.md` no diretório do teste em `.e2e/results/`. Um trace é uma página markdown, sem zip e sem visualizador |
 
@@ -373,14 +374,14 @@ Playwright.
 | --- | --- |
 | `selectOption('pro')` por valor | `selectOption({ value: 'pro' })`. Uma string simples corresponde só ao rótulo |
 | `use.storageState: 'file.json'`, `context.storageState({ path })` | `test.setup` e `{ session }`. [Sessões duram uma execução](#what-differs-on-purpose), então não há arquivo |
-| `page.waitForTimeout(ms)`, `page.waitForNavigation()` | Uma asserção de localizador sobre o estado pelo qual você espera; `browser.waitForURL(url)` |
+| `page.waitForTimeout(ms)`, `page.waitForNavigation()` | Uma asserção de localizador sobre o estado pelo qual você espera; `context.waitForURL(url)` |
 | `--only-changed` | `--changed-since <ref>` com um [filtro de testes](/filters) em `filters` |
-| `page.$()`, `$eval()`, `elementHandle()`, valores de `evaluate` que não são JSON, `locator.page()` | Localizadores, e `browser.evaluate` com JSON na entrada e na saída, que o relatório registra e oculta. Passe `browser` para um page object |
-| Um diálogo sem handler, descartado silenciosamente | `browser.onDialog('dismiss')`. Um diálogo não tratado faz o próximo passo falhar |
+| `page.$()`, `$eval()`, `elementHandle()`, valores de `evaluate` que não são JSON, `locator.page()` | Localizadores, e `context.evaluate` com JSON na entrada e na saída, que o relatório registra e oculta. Passe `context` para um page object |
+| Um diálogo sem handler, descartado silenciosamente | `context.onDialog('dismiss')`. Um diálogo não tratado faz o próximo passo falhar |
 | `page.goto('data:...')`, `'file://...'` | `route.fulfill({ body, contentType: 'text/html' })` em uma URL do app. Só `http` e `https` abrem |
-| `getByRole(role, { includeHidden })` | `browser.locator('role=button[include-hidden=true]')`. Uma consulta por papel segue a árvore de acessibilidade |
+| `getByRole(role, { includeHidden })` | `screen.locator('role=button[include-hidden=true]')`. Uma consulta por papel segue a árvore de acessibilidade |
 | `--grep @smoke` para uma tag, uma regex posicional, `file:line:column` | `--tag smoke`; um glob ou um nome simples; `file:line` |
-| `getByTitle()` | `browser.locator('[title="Close"]')`. Um título é um atributo do DOM, então não tem consulta em `screen` |
+| `getByTitle()` | `screen.locator('[title="Close"]')`. Um título é um atributo do DOM, então não tem consulta em `screen` |
 | `page.waitForLoadState()` | Uma asserção sobre o que a próxima página mostra. Uma navegação espera por `load`, e cada ação e asserção espera pelo seu nó |
 | `npx playwright codegen`, o Inspector | [`npx e2e mcp`](/coding-agents#let-the-agent-use-the-app) deixa um agente de código controlar o app enquanto escreve o teste; `screen.debug()` exibe a árvore |
 | `{ force: true }`, `{ trial: true }` | `tap({ position })` pula as verificações de acionabilidade; `toBeVisible()` e `toBeEnabled()` para uma simulação |
@@ -450,20 +451,20 @@ configuração e um teste de exemplo.
 | Playwright | e2e |
 | --- | --- |
 | `_electron.launch({ args })` em uma fixture, `electronApp.firstWindow()` | `await app.open()` em `beforeEach`. Os argumentos que o app lê e as flags do Chromium vão em `app.launchArguments` do alvo, os mesmos para todos os testes |
-| `_electron.launch({ args, env })` com valores de um único teste, um diretório de dados preenchido antes da inicialização | `await electron.launch({ launchArguments, env })` e `electron.userDataDir`, veja [argumentos por teste](/electron#launch-with-per-test-arguments). O app não herda o ambiente do runner: nomeie uma variável que ele lê, como `PLAYWRIGHT_TEST`, em `electron({ env })` |
-| `electronApp.evaluate(fn, arg)` | `electron.evaluate(fn, arg)` |
-| `page.evaluate(fn, arg)` no processo de renderização, `page.reload()`, `page.url()` | `electron.activeWindow().evaluate(fn, arg)`, `reload()`, `url()` |
-| `page.keyboard`, `page.mouse` | `electron.keyboard`, `electron.mouse` |
-| `page.waitForURL(re)` | `electron.waitForURL(re)`. Uma string é uma URL absoluta: reescreva um glob ou um caminho como um `RegExp` |
-| `page.waitForFunction(fn, arg)` | `await expect.poll(() => electron.activeWindow().evaluate(fn, arg)).toBeTruthy()` |
-| `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(electron).toHaveURL(url)`, `toHaveTitle(title)` |
-| `expect(locator).toHaveClass(cls)` | `expect(electron).toHaveClass(locator, cls)` |
-| `expect(locator).toHaveCSS(name, value)` | `expect.poll` sobre `electron.activeWindow().evaluate()` com `getComputedStyle` |
-| `electronApp.waitForEvent('window')` | `const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap())`, depois `settings.getByRole(...)`. `screen` fica na primeira janela. Para uma janela que o app abre por conta própria, `await electron.window({ title: 'Settings' })`, depois `const [settings] = await context.screens({ title: 'Settings' })` |
-| `page.on('dialog')` | `await electron.onDialog('accept')`, `'dismiss'` ou um handler |
+| `_electron.launch({ args, env })` com valores de um único teste, um diretório de dados preenchido antes da inicialização | `await context.launch({ launchArguments, env })` e `context.userDataDir`, veja [argumentos por teste](/electron#launch-with-per-test-arguments). O app não herda o ambiente do runner: nomeie uma variável que ele lê, como `PLAYWRIGHT_TEST`, em `electron({ env })` |
+| `electronApp.evaluate(fn, arg)` | `context.evaluate(fn, arg)` |
+| `page.evaluate(fn, arg)` no processo de renderização, `page.reload()`, `page.url()` | `screen.evaluate(fn, arg)`, `reload()`, `url()` na tela da janela |
+| `page.keyboard`, `page.mouse` | `context.keyboard`, `context.mouse` |
+| `page.waitForURL(re)` | `context.waitForURL(re)`. Uma string é uma URL absoluta: reescreva um glob ou um caminho como um `RegExp` |
+| `page.waitForFunction(fn, arg)` | `await expect.poll(() => screen.evaluate(fn, arg)).toBeTruthy()` |
+| `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(context).toHaveURL(url)`, `toHaveTitle(title)` |
+| `expect(locator).toHaveClass(cls)` | `expect(context).toHaveClass(locator, cls)` |
+| `expect(locator).toHaveCSS(name, value)` | `expect.poll` sobre `screen.evaluate()` com `getComputedStyle` |
+| `electronApp.waitForEvent('window')` | `const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap())`, depois `settings.getByRole(...)`. `screen` fica na primeira janela. Para uma janela que o app abre por conta própria, `const settings = await context.waitForScreen({ title: 'Settings' })` |
+| `page.on('dialog')` | `await context.onDialog('accept')`, `'dismiss'` ou um handler |
 | `page.waitForEvent('close')` | `await expect.poll(() => window.isClosed()).toBe(true)` |
-| `page.getByRole`, `getByLabel`, `getByTestId`, `locator(css)` | `screen.getByRole`, `getByLabel`, `getByTestId` e `electron.locator(css)`, que aceita só CSS: sem `text=`, `:has-text()`, `:visible` ou `>>`. Use `.filter({ hasText })` e `.filter({ has })` |
-| Uma consulta por um elemento atrás de um modal aberto | `getByText`, `getByTestId` ou `electron.locator(css)`: a página atrás de um modal é `inert`, e `getByRole` e `getByLabel` deixam de fora uma subárvore inerte. O elemento pode ser lido, e `tap()` ou `fill()` nele falha |
+| `page.getByRole`, `getByLabel`, `getByTestId`, `locator(css)` | `screen.getByRole`, `getByLabel`, `getByTestId` e `screen.locator(css)`, que aceita só CSS: sem `text=`, `:has-text()`, `:visible` ou `>>`. Use `.filter({ hasText })` e `.filter({ has })` |
+| Uma consulta por um elemento atrás de um modal aberto | `getByText`, `getByTestId` ou `screen.locator(css)`: a página atrás de um modal é `inert`, e `getByRole` e `getByLabel` deixam de fora uma subárvore inerte. O elemento pode ser lido, e `tap()` ou `fill()` nele falha |
 | `page.on('console')`, `electronApp.on('console')` | As mensagens ficam registradas no trace do teste, na seção App log, com as linhas do processo principal prefixadas por `[main]`. Um teste não consegue ler essas mensagens |
 | `electronApp.close()` | Nada: todo teste termina com o app encerrado |
 
@@ -474,6 +475,6 @@ configuração e um teste de exemplo.
     Objetivos, asserções e localizadores em vez de seletores roteirizados.
   </Card>
   <Card title="Referência da engine web" icon="masks-theater" href="/reference/web">
-    Todas as opções e todos os métodos de `browser`.
+    Todas as opções e todos os métodos de navegador em `context`.
   </Card>
 </CardGroup>

@@ -14,7 +14,7 @@ import type { MobileExtension } from './engine.ts';
 import { deviceHolder } from './errors.ts';
 import { sessionHandle, type MobileHandle } from './handle.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
-import type { DevicePool } from './pool.ts';
+import { isLocal, type DevicePool } from './pool.ts';
 import { AgentDeviceSurface, type SurfaceSettings } from './surface.ts';
 
 /** What every worker of one `mobile()` engine shares: its options, client factory, pool, and the surfaces with a handle open. */
@@ -25,6 +25,8 @@ export interface MobileRuntime<Platform extends MobilePlatform = MobilePlatform>
   readonly settings: SurfaceSettings;
   /** The surfaces with a handle open in this process, which `@e2e-dev/mobile/tools` acts on. */
   readonly open: Set<AgentDeviceSurface>;
+  /** Starts this machine's agent-device daemon unless one is running: an agent-device client only attaches to a daemon. */
+  readonly ensureDaemon: (signal: AbortSignal) => Promise<void>;
 }
 
 /** How long giving back what a start or an open took may take once it failed or its worker went. */
@@ -84,6 +86,8 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
   const app = mobileApp(options.app.declared);
   const { signal, projectRoot, worker } = options;
   const notice = (message: string): void => options.onEvent({ type: 'notice', message });
+  // A worker without `prepare`'s data drives a local device when the pool does; a provider's lease brings its own daemon.
+  if (worker === undefined ? runtime.pool.drivesLocalDevices : isLocal(worker.binding)) await runtime.ensureDaemon(signal);
   if (worker === undefined) return startUnprepared(runtime, app, projectRoot, signal, notice);
   const primary = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings);
   try {

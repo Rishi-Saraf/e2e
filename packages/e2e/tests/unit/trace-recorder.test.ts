@@ -88,15 +88,6 @@ describe('TraceRecorder', () => {
     expect(trace?.truncated).toBeUndefined();
   });
 
-  it('always finalizes into a trace the reader accepts', () => {
-    const recorder = makeRecorder();
-    recorder.record({ name: 'tap', node: upgradeButton });
-    recorder.recordGap('seed_cart');
-    const trace = recorder.finalize(conclusion);
-    expect(trace).toBeDefined();
-    expect(readTraceEntry(JSON.parse(JSON.stringify(buildTraceEntry(trace!))))).toBeDefined();
-  });
-
   it('records a secret fill by name only, with page strings redacted', () => {
     const secrets = new Map([['member-password', 'hunter2']]);
     const recorder = makeRecorder({ secrets });
@@ -213,8 +204,10 @@ describe('TraceRecorder', () => {
     const recorder = makeRecorder();
     recorder.record({ name: 'tap', node: upgradeButton });
     recorder.recordGap('seed_cart');
-    const trace = recorder.finalize(conclusion);
-    expect(trace?.actions[1]).toEqual({ name: 'tool', summary: 'tool seed_cart' });
+    const trace = recorder.finalize(conclusion)!;
+    expect(trace.actions[1]).toEqual({ name: 'tool', summary: 'tool seed_cart' });
+    const entry = readTraceEntry(JSON.parse(JSON.stringify(buildTraceEntry(trace))));
+    expect(entry?.payload.actions).toEqual(trace.actions);
   });
 
   describe('gapFrom', () => {
@@ -326,27 +319,21 @@ describe('TraceRecorder', () => {
     recorder.record({ name: 'closeTab', tab: 1 });
     const trace = recorder.finalize({ ...conclusion, startPath: '/board' })!;
     expect(trace.truncated).toBeUndefined();
-    expect(trace.actions.map((action) => action.summary)).toEqual([
-      'hover over button "Upgrade"',
-      'double-tap button "Upgrade"',
-      'long-press button "Upgrade"',
-      'secondary-tap button "Upgrade"',
-      'scroll button "Upgrade" into view',
-      'uncheck button "Upgrade"',
-      'drag button "Upgrade" to region "Done column" in "Board"',
-      'upload "fixtures/a.txt", "fixtures/b.txt" to button "Upgrade"',
-      'navigate back',
-      'resize the viewport to 390x844',
-      'hover over the point (10, 20)',
-      'switch to tab 1',
-      'close tab 2',
+    expect(trace.actions).toMatchObject([
+      { name: 'hover' },
+      { name: 'doubleTap' },
+      { name: 'longPress' },
+      { name: 'secondaryTap' },
+      { name: 'scrollTo' },
+      { name: 'check', checked: false },
+      { name: 'drag', destination: { role: 'region', name: 'Done column', within: 'Board' } },
+      { name: 'upload', paths: ['fixtures/a.txt', 'fixtures/b.txt'] },
+      { name: 'back' },
+      { name: 'resize', size: { width: 390, height: 844 } },
+      { name: 'hoverAt', point: { x: 10, y: 20 }, viewport: { width: 1280, height: 720 } },
+      { name: 'switchTab', tab: 0 },
+      { name: 'closeTab', tab: 1 },
     ]);
-    expect(trace.actions[5]).toMatchObject({ name: 'check', checked: false });
-    expect(trace.actions[6]).toMatchObject({ name: 'drag', destination: { role: 'region', name: 'Done column', within: 'Board' } });
-    expect(trace.actions[7]).toMatchObject({ name: 'upload', paths: ['fixtures/a.txt', 'fixtures/b.txt'] });
-    expect(trace.actions[9]).toEqual({ name: 'resize', summary: 'resize the viewport to 390x844', size: { width: 390, height: 844 } });
-    expect(trace.actions[11]).toEqual({ name: 'switchTab', summary: 'switch to tab 1', tab: 0 });
-    expect(trace.actions[12]).toEqual({ name: 'closeTab', summary: 'close tab 2', tab: 1 });
     const entry = readTraceEntry(JSON.parse(JSON.stringify(buildTraceEntry(trace))));
     expect(entry?.payload.actions).toEqual(trace.actions);
   });

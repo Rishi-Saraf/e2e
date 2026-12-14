@@ -9,7 +9,8 @@
  */
 
 import type { LocatorAction, LocatorExpression, SemanticNode } from '@e2e-dev/core/lib/engine/index';
-import { engineFailure, obj, parseKey, resolveExpression } from './engine-runtime.ts';
+import { obj } from '@e2e-dev/core/lib/internal/objects';
+import { engineFailure, parseKey, resolveExpression } from './engine-runtime.ts';
 
 /** The stable id of the observation root; `perform(root, swipe)` is the viewport swipe. */
 const SCENE_ROOT_ID = 'root';

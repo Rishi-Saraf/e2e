@@ -1,0 +1,172 @@
+---
+title: Expo Workflows
+description: "Zbuduj aplikację Expo w Expo Build i uruchom na niej testy end-to-end iOS i Androida w workflowie Expo (EAS Workflows)."
+"og:image": "https://e2e.com/docs/images/og/ci/eas-workflows.png?v=cd6a51d2ed"
+"twitter:image": "https://e2e.com/docs/images/og/ci/eas-workflows.png?v=cd6a51d2ed"
+---
+
+import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
+
+export const setupPrompt = `Dodaj workflow Expo, który zbuduje tę aplikację Expo i uruchomi jej testy e2e na iOS i Androidzie. Dokumentacja: \`https://e2e.com/docs/ci/eas-workflows.md\` i \`https://e2e.com/docs/ci.md\`
+
+1. Przeczytaj obie strony.
+2. Dodaj profil buildu \`e2e\` do \`eas.json\`.
+3. Dodaj \`.eas/workflows/e2e.yml\` i dostosuj go do targetów i wersji Node w tym projekcie.
+4. Poproś mnie o dodanie klucza do modelu jako sekretnej zmiennej środowiskowej Expo i ustaw w każdym jobie testowym \`environment:\` na środowisko tej zmiennej.
+5. Gdy uruchomię workflow, przeczytaj logi jobów i poprawiaj błędy, aż oba joby przejdą.`;
+
+W workflowie Expo job `build` tworzy `.app` na symulator albo `.apk`.
+Następnie własny job pobiera build, uruchamia urządzenie i wykonuje zestaw testów.
+Joby stosują zasady z sekcji [Joby mobilne](/ci#mobile-jobs).
+
+<Note>
+Ta strona dotyczy Expo Workflows, czyli usługi CI. Aby uruchamiać testy na
+symulatorach i emulatorach Expo w chmurze, zobacz [Expo Simulators](/integrations/eas).
+</Note>
+
+<SetupPrompt>
+
+<Prompt description={setupPrompt} children={setupPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+## Profil buildu
+
+Dodaj profil buildu, który nie wymaga danych uwierzytelniających:
+
+```json title="eas.json"
+{
+  "build": {
+    "e2e": {
+      "withoutCredentials": true,
+      "ios": { "simulator": true },
+      "android": { "buildType": "apk" }
+    }
+  }
+}
+```
+
+## Workflow
+
+Job Androida potrzebuje linuksowego runnera `nested-virtualization`, jedynej
+maszyny Expo, na której da się uruchomić emulator. Używaj własnych jobów, jak
+poniżej. Wbudowany typ joba `maestro` uruchamia scenariusze Maestro, a nie
+testy e2e.
+
+```yaml title=".eas/workflows/e2e.yml" expandable
+name: e2e
+
+on:
+  pull_request:
+    branches: ['*']
+  push:
+    branches: [main]
+
+defaults:
+  tools:
+    node: '24'
+
+jobs:
+  build_ios:
+    type: build
+    params:
+      platform: ios
+      profile: e2e
+
+  build_android:
+    type: build
+    params:
+      platform: android
+      profile: e2e
+
+  e2e_ios:
+    needs: [build_ios]
+    runs_on: macos-medium
+    environment: preview
+    env:
+      CI: '1'
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - uses: eas/download_build
+        id: download_build
+        with:
+          build_id: ${{ needs.build_ios.outputs.build_id }}
+          extensions: [app]
+      - name: Boot a simulator and install the app
+        run: |
+          UDID=$(xcrun simctl create e2e "iPhone 17" com.apple.CoreSimulator.SimRuntime.iOS-26-5)
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "${{ steps.download_build.outputs.artifact_path }}"
+      - name: Run e2e
+        run: npx e2e run --target ios --reporter list,junit
+      - uses: eas/upload_artifact
+        if: ${{ always() }}
+        with:
+          type: other
+          name: e2e-ios
+          path: .e2e
+
+  e2e_android:
+    needs: [build_android]
+    runs_on: linux-medium-nested-virtualization
+    environment: preview
+    env:
+      CI: '1'
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - uses: eas/download_build
+        id: download_build
+        with:
+          build_id: ${{ needs.build_android.outputs.build_id }}
+          extensions: [apk]
+      - uses: eas/start_android_emulator
+        with:
+          system_image_package: system-images;android-35;google_apis;x86_64
+      - name: Install the app
+        run: adb install -r "${{ steps.download_build.outputs.artifact_path }}"
+      - name: Run e2e
+        run: npx e2e run --target android --reporter list,junit
+      - uses: eas/upload_artifact
+        if: ${{ always() }}
+        with:
+          type: other
+          name: e2e-android
+          path: .e2e
+```
+
+`CI: '1'` włącza [domyślne ustawienia CI](/ci#what-ci-changes) na runnerze,
+który nie ustawia `CI`. `eas/start_android_emulator` to funkcja Expo Build
+opisana w dokumentacji [własnych buildów](https://docs.expo.dev/custom-builds/schema/),
+a nie na stronie ze składnią Workflows. Pobiera ona wskazany obraz systemu
+za pomocą `sdkmanager`.
+
+## Klucz do modelu
+
+Trzymaj klucz do modelu, np. `AI_GATEWAY_API_KEY`, w
+[zmiennej środowiskowej Expo](https://docs.expo.dev/eas/environment-variables/)
+o widoczności Secret. Ustaw `environment:` w każdym jobie, bo własny job
+domyślnie odczytuje środowisko `production`.
+
+Każdy job, który korzysta z tego środowiska, może odczytać klucz, także job
+uruchamiający niezaufany pull request. Zobacz
+[Dane uwierzytelniające modelu](/ci#model-credentials).
+
+## Buduj rzadziej
+
+Job `fingerprint` z `get-build` i `repack` korzysta z ostatniego natywnego
+buildu i bundluje tylko JavaScript.
+[Szablon agent-device dla Expo Workflows](https://github.com/callstackincubator/eas-agent-device/blob/main/.eas/workflows/agent-qa-mobile.yml)
+robi to na obu platformach.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Ciągła integracja" icon="rotate" href="/ci">
+    Domyślne ustawienia CI, sharding, ponowne uruchomienia i kody wyjścia.
+  </Card>
+  <Card title="Expo Simulators" icon="/images/integrations/expo.svg" href="/integrations/eas">
+    Uruchamiaj zestaw testów na urządzeniach Expo w chmurze, bez Maca i Android SDK.
+  </Card>
+</CardGroup>

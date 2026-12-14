@@ -7,13 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { resolveNavigationUrl } from '@e2e-dev/core/engine';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { normalizeBaseUrl } from '@e2e-dev/core/lib/internal/urls';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
-import { openEngineSession } from '../helpers/engine-session.ts';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -56,31 +50,9 @@ async function runNavigate(options: RunNavigateOptions) {
     }
     return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
   });
-  const config = resolveConfig(
-    {
-      targets: [{ name: 'fake', engine, ...(options.app === undefined ? {} : { app: options.app }) }],
-      cache: 'off',
-      agents: { default: { model } },
-    },
-    { projectRoot: process.cwd(), env: {} },
-  );
-  const signal = new AbortController().signal;
-  const steps = new StepRecorder('attempt');
-  const { fixtures } = createFixtures({
-    config,
-    target: config.targets[0]!,
-    session: await openEngineSession(engine),
-    steps,
-    budget: new AttemptBudget(signal, new Deadline(10_000)),
-    runId: 'run',
-    attemptId: 'attempt',
-    attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
-    priorSteps: () => steps.completed(),
-    agentContext: undefined,
-    saveSession: undefined,
-    models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
+  const { fixtures, steps } = await attemptFixtures(engine, {
+    config: { agents: { default: { model } } },
+    ...(options.app === undefined ? {} : { app: options.app }),
   });
   await fixtures.agent.act('open the screen');
   const action = steps.completed()[0]?.events?.find((event) => event.kind === 'engine');

@@ -153,9 +153,24 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     'tablist', 'tabpanel', 'term', 'textbox', 'time', 'timer', 'toolbar', 'tooltip',
     'tree', 'treegrid', 'treeitem',
   ];
+  /**
+   * An ARIA boolean state, whose value browsers read without case sensitivity.
+   * Null when the attribute is absent; any value other than `true` reads as
+   * false, as it did before.
+   */
+  const ariaBoolean = (el: Element, attribute: string): boolean | null => {
+    const value = el.getAttribute(attribute);
+    return value === null ? null : value.toLowerCase() === 'true';
+  };
+
   /** ARIA uses the first recognized token, then native semantics if none is recognized. */
-  const explicitRole = memoized((el: Element): string | null =>
-    (el.getAttribute('role') ?? '').split(/[ \t\n\f\r]+/).find((role) => ARIA_ROLES.indexOf(role) !== -1) ?? null);
+  const explicitRole = memoized((el: Element): string | null => {
+    for (const token of (el.getAttribute('role') ?? '').split(/[ \t\n\f\r]+/)) {
+      const role = token.toLowerCase();
+      if (ARIA_ROLES.indexOf(role) !== -1) return role;
+    }
+    return null;
+  });
 
   /**
    * True when an element carries a name of its own (HTML-AAM: `aria-label`,
@@ -167,7 +182,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const SECTIONING_SCOPE = [
     'article', 'aside', 'main', 'nav', 'section',
-    ...['article', 'complementary', 'main', 'navigation', 'region'].map((role) => `[role~="${role}"]`),
+    ...['article', 'complementary', 'main', 'navigation', 'region'].map((role) => `[role~="${role}" i]`),
   ].join(', ');
 
   /**
@@ -728,7 +743,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const listbox = role === 'combobox' ? ariaOwnedOf(el).find((owned) => implicitRole(owned) === 'listbox') : el;
         selected = listbox === undefined
           ? []
-          : ariaOwnedOf(listbox).filter((owned) => owned.getAttribute('aria-selected') === 'true' && implicitRole(owned) === 'option');
+          : ariaOwnedOf(listbox).filter((owned) => ariaBoolean(owned, 'aria-selected') === true && implicitRole(owned) === 'option');
       }
       if (selected.length === 0 && el instanceof HTMLInputElement) return el.value;
       return selected.map((option) => contentNameOf(option, styleOf(option), walk)).join(' ');
@@ -1733,7 +1748,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    */
   const isDisabled = (el: Element): boolean => {
     if (el.matches(':disabled')) return true;
-    if (el.getAttribute('aria-disabled') === 'true') return true;
+    if (ariaBoolean(el, 'aria-disabled') === true) return true;
     const role = implicitRole(el);
     return role !== null && ARIA_DISABLED_ROLES.indexOf(role) !== -1 && ariaDisabledInChain(el);
   };
@@ -1826,19 +1841,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // stale aria-checked on a checkbox or aria-selected on an option says
     // nothing about what the browser will submit. ARIA fills in only where the
     // element has no native state.
-    if (checked === null) {
-      const ariaChecked = el.getAttribute('aria-checked');
-      if (ariaChecked !== null) checked = ariaChecked === 'true';
-    }
-    if (selectedState === null) {
-      const ariaSelected = el.getAttribute('aria-selected');
-      if (ariaSelected !== null) selectedState = ariaSelected.toLowerCase() === 'true';
-    }
+    if (checked === null) checked = ariaBoolean(el, 'aria-checked');
+    if (selectedState === null) selectedState = ariaBoolean(el, 'aria-selected');
 
     const disabled = isDisabled(el);
 
-    const ariaExpanded = el.getAttribute('aria-expanded');
-    const ariaPressed = el.getAttribute('aria-pressed');
+    const expanded = ariaBoolean(el, 'aria-expanded');
+    const pressed = ariaBoolean(el, 'aria-pressed');
     // Matched against the shared selector rather than re-derived from tag and
     // type, so this node's `secure` flag and the screenshot mask agree by
     // construction.
@@ -1916,8 +1925,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         checked,
         disabled,
         selected: selectedState,
-        expanded: ariaExpanded === null ? null : ariaExpanded === 'true',
-        pressed: ariaPressed === null ? null : ariaPressed === 'true',
+        expanded,
+        pressed,
         focused: focusedElement === el,
         hidden: isHidden(el, style),
         secure,

@@ -153,7 +153,6 @@ export default {
 | --- | --- |
 | `ctx.step` | `kind`, instrukcja, parametry i `index` na osi czasu próby. Wartość skonfigurowanego sekretu w instrukcji albo parametrze ma postać `<secret:name>`. Referencja z `secrets.get()` przychodzi jako placeholder z samą nazwą, wypełniany przez `typeSecret` |
 | `ctx.observe({ tree, pixels })` | Zamaskowany tekst ekranu z opcjonalnym drzewem węzłów i zamaskowanym zrzutem ekranu |
-| `ctx.read({ id }, { style })` | Obliczony styl (computed style) węzła wymienionego w bieżącej obserwacji, z zamaskowanymi sekretami. Zobacz [Narzędzia projektu](/tools#read-a-nodes-computed-style) |
 | `ctx.actions` | Sprawdzane i nagrywane akcje: `tap`, `doubleTap`, `longPress`, `secondaryTap`, `hover`, `type`, `typeSecret`, `press`, `select`, `check`, `drag`, `scrollTo`, `scrollUntil`, `upload`, `scroll`, `navigate`, `back`, `resize`, `switchTab`, `closeTab` oraz opisane niżej akcje na współrzędnych i akcje klawiatury |
 | `ctx.target` | `name`, `platform` i `verbs` targetu, czyli akcje obsługiwane przez jego silnik. Udostępniaj modelowi tylko te akcje. `tapModifiers` ma wartość true, gdy `tap`, `doubleTap` i `secondaryTap` przyjmują `{ modifiers }` |
 | `ctx.signal` | Zostaje przerwany przy anulowaniu, po przekroczeniu limitu czasu kroku albo przy każdym innym twardym zatrzymaniu. Limit czasu nie zatrzyma pracy, która ignoruje ten sygnał |

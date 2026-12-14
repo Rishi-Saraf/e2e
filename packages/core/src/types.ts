@@ -1,9 +1,11 @@
 /**
  * Public SDK types. The emitted `dist/index.d.ts` is the contract;
  * `tests/types/sdk-types.ts` pins the parts that are easy to loosen by accident.
+ * The test runner's own types (`test`, `expect`, `test.extend()` fixtures,
+ * and services) live in the `e2e` package under `src/types/`.
  */
 
-import type { expectationBrand, targetAnnotation, testCaseBrand } from './internal/brands.ts';
+import type { expectationBrand, targetAnnotation } from './internal/brands.ts';
 import type { CredentialConfig, Secret, SecretConfig } from './config/secrets.ts';
 import type { Unique } from './params.ts';
 import type { RecordedAction } from './cache/trace.ts';
@@ -12,25 +14,14 @@ import type { StepCacheInfo } from './run/steps.ts';
 import type { EngineBasicAuth, EngineHandle } from './engine/index.ts';
 import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
-import type { AgentConfigEntry } from './types/agent-config.ts';
-import type { ConfigBase, ConfigFixtures, FixtureDefinitions, FixtureOverrides, InferredConfig, OmitEach, PickEach, SelectedFixtures, TestOverrides, WorkerFixtures } from './types/fixtures.ts';
+import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
+import type { ContextBase, ContextOptions, WindowScreens } from './types/context.ts';
 
 export type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
 export type { CacheReadResult, CacheStore } from './cache/store.ts';
 export type { DerivedReason } from './cache/trace.ts';
 export type { StepCacheInfo } from './run/steps.ts';
-export type {
-  FixtureDefinitions,
-  FixtureFn,
-  FixtureOverride,
-  FixtureOverrides,
-  FixtureScope,
-  SuiteFixtures,
-  TestFixtureDefinition,
-  WorkerFixtureDefinition,
-  WorkerFixtures,
-} from './types/fixtures.ts';
-export type { CopyableServiceValue, Service, ServiceMap, ServiceStartContext, ServiceValue, ServiceValues } from './types/services.ts';
+export type { FixtureScope } from './types/fixtures.ts';
 export type {
   Credential,
   CredentialConfig,
@@ -649,34 +640,14 @@ export interface ScreenMatcher {
 }
 
 /**
- * One isolated client of the app: a browser context, an app process, a
- * device. Its `app`, `screen`, and `agent` are the built-in ones, which a
- * test's `app`, `screen`, and `agent` fixtures are too unless `test.extend`
- * overrides them: an override replaces the fixture, never the context's.
- * What only its engine does (cookies on a browser, a locale on a device) is
- * a member of the context itself, `context.<fn>()`; on a config with
- * targets of several engines, checking `platform` narrows to one engine's.
+ * The runner's context fixture. Each test has its own context and can
+ * create named siblings on the same target, optionally from saved sessions.
  */
-export interface Context<Platform extends string = string, Metadata = object> {
+export interface TestContext<Platform extends string = string, Metadata = object> extends ContextBase<Platform, Metadata> {
   /** `default` for the test's own context. */
   readonly name: string;
   /** The name of the config target the context runs on. */
   readonly target: string;
-  /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
-  readonly platform: Platform;
-  /**
-   * Facts about what the context runs on, as its engine reports them: a
-   * browser's name and version, a device's id. Read when accessed, so a
-   * value the engine learns late is current. Empty on an engine that
-   * reports none.
-   */
-  readonly metadata: Metadata;
-  /** App lifecycle of this context. */
-  readonly app: App;
-  /** Agent steps on this context. */
-  readonly agent: Agent;
-  /** The first screen of this context, for the whole test. */
-  readonly screen: Screen;
   /**
    * Makes another context of the test on the same target: a second user,
    * with cookies, storage, and app data of its own, and its own `app`,
@@ -685,47 +656,32 @@ export interface Context<Platform extends string = string, Metadata = object> {
    * through its `close()`. Rejects with `UNSUPPORTED_CAPABILITY` on an engine
    * that cannot host a second one, and outside a test.
    */
-  create(options: ContextOptions): Promise<this>;
+  create(options: TestContextOptions): Promise<this>;
   /** Closes a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context closes with the test, and throws here. */
   close(): Promise<void>;
+  /** `close()` on a context `create()` made; nothing on the test's own context, which closes with the test. */
+  [Symbol.asyncDispose](): Promise<void>;
 }
 
 /** What `context.create()` takes. */
-export interface ContextOptions {
+export interface TestContextOptions extends ContextOptions {
   /**
    * What the context is called: its steps in the report, its video, and its
    * agent's recordings carry it. 1 through 64 ASCII letters, numbers, "_", "-", or ".", unique among the test's open contexts by more than case.
-   * Never `default`, `video`, or `launch-<n>`, in any letter case.
+   * The names `default` and `video` are reserved, ignoring case.
    */
   name: string;
   /**
    * A session a setup test saved, which the context starts from. The test
-   * lists it in its `sessions` option, so that setup runs first. Without
-   * it the context starts signed out.
+   * lists it in its `sessions` option, so that setup runs first. Use either
+   * `session` or `storage` to restore a context.
    */
   session?: string;
 }
 
 /** The context of an engine with more than one screen: the web, Electron, and the desktop. `S` is the engine's screen. */
-export interface WindowContext<S extends WindowScreen = WindowScreen, Platform extends string = string, Metadata = object> extends Context<Platform, Metadata> {
+export interface TestWindowContext<S extends WindowScreen = WindowScreen, Platform extends string = string, Metadata = object> extends TestContext<Platform, Metadata>, WindowScreens<S> {
   readonly screen: S;
-  /** The open screens: `screen` first while it is open, then the others in the order they opened; with `match`, only the ones it picks. */
-  screens(match?: ScreenMatcher): Promise<readonly S[]>;
-  /**
-   * Runs `trigger` and resolves with the screen it opened: a popup, a new
-   * window. The new screen does not become the active one, and `screen`
-   * stays the first. Rejects with `ACTION_FAILED` when none opens in time.
-   * `timeout` runs from the call and never cuts `trigger` short, whose
-   * calls keep their own timeouts: once `trigger` resolves, the screen is
-   * looked for at least once, and waited for only for what is left.
-   */
-  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
-  /**
-   * Resolves with the first open screen `match` picks, waiting for one to
-   * open: for a screen the app opens on its own. It does not become the
-   * active one. Rejects with `ACTION_FAILED` when none is open in time.
-   */
-  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
 }
 
 export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyboard'> {
@@ -1011,7 +967,7 @@ export interface TestFixtures {
   /** Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. */
   readonly screen: Screen;
   /** The test's own context: its `app`, `screen`, and `agent`, and on an engine with tabs or windows, its other screens. */
-  readonly context: Context;
+  readonly context: TestContext;
   /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
   readonly platform: string;
   /** HTTP calls, each one a step; a path resolves against the app URL. */
@@ -1025,494 +981,20 @@ export interface TestFixtures {
   readonly services: Readonly<Record<string, unknown>>;
 }
 
-export interface SetupFixtures extends TestFixtures {
-  /** Saves the sessions the setup test declared. */
-  readonly session: SetupSession;
-}
-
-export interface TestOptions {
-  /** Attempt deadline in milliseconds; defaults to `config.timeout`. Innermost wins. */
+export type PassOptions = {
+  /**
+   * Timeout in milliseconds. In `config.expect.toPass` it defaults to 0: only the test or hook deadline applies.
+   * On a call it defaults to the configured value when an e2e test or suite hook
+   * supplies it, else 0. With neither active, 0 is `INVALID_CONFIG`.
+   */
   timeout?: number;
-  /** Retries, 0 through 10; defaults to `config.retries`. Inside a serial group the group's value applies. */
-  retries?: number;
-  /** Tags for `--tag`: distinct names, none blank, with no comma and no leading or trailing whitespace; every layer's tags are unioned. */
-  tags?: readonly string[];
-  /** Skips the test; a string is the reason. Any truthy layer skips. */
-  skip?: boolean | string;
   /**
-   * Expects the test to fail; a string is the reason. A test failure then
-   * passes it, and a pass fails it with `UNEXPECTED_PASS`. A layer with `true`
-   * or any string marks; the innermost reason wins. Not allowed on, inside, or
-   * around a serial group.
+   * Pauses between tries in milliseconds. The last pause is repeated. In `config.expect.toPass` they default to
+   * [100, 250, 500, 1000]. On a call they default to the configured value when an e2e test or suite hook
+   * supplies it, else [100, 250, 500, 1000].
    */
-  fail?: boolean | string;
-  /**
-   * Focuses the test locally; on a group, focuses every test in it, skipped
-   * ones included, unless a test or group inside it is focused too, which
-   * narrows the focus to that one. CI rejects it with `ONLY_IN_CI`. Not
-   * allowed inside a serial group; a serial group itself can be focused.
-   */
-  only?: boolean;
-  /** Platforms the test runs on; other targets skip it. Innermost wins. */
-  platforms?: readonly string[];
-  /** Names of the config's targets the test runs on; other targets skip it. A name the config does not declare is a `COLLECTION_ERROR`. Innermost wins. */
-  targets?: readonly string[];
-  /** Session a setup test saved, restored before the body runs. */
-  session?: string;
-  /**
-   * Sessions setup tests saved that the test starts more contexts from, with
-   * `context.create({ name, session })`. Their setup tests run first, as the
-   * one of `session` does. Innermost wins.
-   */
-  sessions?: readonly string[];
-  /** Extra context for agent steps; layers are concatenated outermost first. */
-  agentContext?: string;
-  /**
-   * The configured agent (`agents.<name>`) this test or group runs with, in
-   * place of the run's agents. A list runs the test once per agent named, as
-   * one result each. Innermost wins; a call's own `agent` option wins over
-   * it. `--agent` narrows a list to the names both name and never overrides
-   * a pin the flag does not name.
-   */
-  agent?: string | readonly string[];
-  /**
-   * Which of the test's attempts keep a trace, in place of the run's: the
-   * same modes as the config's `trace`. Innermost wins, over `--trace` too;
-   * inside a serial group the group's value applies, since the group runs as
-   * one unit.
-   */
-  trace?: RecordingMode;
-  /**
-   * Which of the test's attempts record a video, in place of the run's:
-   * the same modes as the config's `video`. Innermost wins, over `--video`
-   * too; inside a serial group the group's value applies, since the group
-   * records as one unit. A mode set here is required of the target's engine.
-   */
-  video?: RecordingMode;
-}
-
-export interface DescribeOptions extends TestOptions {
-  /** Runs the group as one ordered retry unit with shared app state. Nesting one serial group in another is a `COLLECTION_ERROR`. */
-  serial?: boolean;
-  /**
-   * `true` lets the group's tests run at the same time on separate workers
-   * instead of in order on one. `false` keeps a group inside a parallel
-   * scope in order on one worker. Unset, the group runs as the scope around
-   * it does. A `COLLECTION_ERROR` on a serial group, and for `true` inside
-   * a serial group or inside a group or file with `parallel: false`.
-   */
-  parallel?: boolean;
-}
-
-/** What `test.describe.configure()` sets on the scope it is called in. */
-export interface DescribeConfigureOptions {
-  /** The scope's `parallel`, as the `describe` option of that name; at the top of a file it applies to the whole file. */
-  parallel?: boolean;
-}
-
-export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' | 'only' | 'skip' | 'fail' | 'agent'> {
-  /** Session names this setup test MUST save. */
-  sessions: readonly string[];
-  /** A setup test runs once per target, so it pins at most one agent. */
-  agent?: string;
-}
-
-/**
- * A test body. It names the fixtures it uses by destructuring its first
- * parameter (`async ({ app, screen }) => {}`), and the runner sets up only
- * those; a body that takes the whole object (`async (fixtures) => {}`) or a
- * rest property is a `COLLECTION_ERROR`. The same holds for a hook and for
- * the first parameter of a `test.extend()` fixture.
- */
-export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
-/** A setup test body; `session.save` is the extra fixture. */
-export type SetupFn<Fixtures = TestFixtures> = (
-  fixtures: Fixtures & SetupFixtures,
-) => void | Promise<void>;
-/** A hook body: `beforeEach` and `afterEach` get the test's fixtures, `beforeAll` and `afterAll` its worker fixtures. */
-export type TestHookFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
-/** @deprecated use `TestHookFn<WorkerFixtures>`. */
-export type SuiteHookFn = TestHookFn<WorkerFixtures>;
-/** A `describe` body. An async body is a type error. */
-export type SynchronousBody<Result> = Extract<Result, PromiseLike<unknown>> extends never
-  ? () => Result
-  : never;
-
-/** A `test.skipIf` or `test.runIf` condition. A Promise is a type error. */
-export type SynchronousCondition<Condition> = Extract<Condition, PromiseLike<unknown>> extends never
-  ? Condition
-  : never;
-
-/** Opaque handle of a registered test. */
-export interface TestCase {
-  readonly [testCaseBrand]: true;
-}
-
-/** The two call forms of `describe`. */
-export interface DescribeRegistrar<Options = DescribeOptions> {
-  /** Declares a group synchronously. */
-  <Result>(title: string, body: SynchronousBody<Result>): void;
-  /** Declares a configured group synchronously. */
-  <Result>(title: string, options: Options, body: SynchronousBody<Result>): void;
-}
-
-export interface DescribeAPI extends DescribeRegistrar {
-  /** Declares a group whose tests are expected to fail, as if it had `fail: true`; a reason goes in the `fail` option of `describe`. */
-  fail: DescribeRegistrar<Omit<DescribeOptions, 'fail'>>;
-  /**
-   * Configures the scope it is called in: the enclosing `describe`, or the
-   * whole file at the top level. `{ parallel: true }` lets the scope's tests
-   * run at the same time on separate workers.
-   */
-  configure(options: DescribeConfigureOptions): void;
-  /** Declares a focused group, as if it had `only: true`: its tests are focused the way `test.only` focuses one. CI rejects it with `ONLY_IN_CI`. */
-  only: DescribeRegistrar<Omit<DescribeOptions, 'only'>>;
-}
-
-/** The two call forms of `test`, shared with what `test.skipIf` and `test.runIf` return. */
-export interface TestRegistrar<Fixtures = TestFixtures & WorkerFixtures> {
-  /** Registers one test synchronously during module evaluation. */
-  (title: string, fn: TestFn<Fixtures>): TestCase;
-  /**
-   * Registers one configured test synchronously during module evaluation.
-   * Its fixtures are typed for the targets its `platforms` option keeps.
-   */
-  <const Platform extends string = string>(
-    title: string,
-    options: TestOptions & { readonly platforms?: readonly Platform[] },
-    fn: TestFn<SelectedFixtures<Fixtures, Platform>>,
-  ): TestCase;
-}
-
-/**
- * The `test.each` body arguments for the rows' type: array rows spread, then
- * the fixtures. Rows that are not all arrays are passed whole. Not
- * distributive, so a mixed table is decided once, as at run time. An
- * `unknown` row may be either at run time, so only the fixtures, last, are known.
- */
-export type EachArgs<Row, Fixtures> = [Row] extends [readonly unknown[]]
-  ? [...Row, Fixtures]
-  : unknown extends Row
-    ? [...unknown[], Fixtures]
-    : [Row, Fixtures];
-
-/** A `test.each` or `test.for` body: the row's arguments, then the fixtures. */
-export type EachFn<Args extends readonly unknown[]> = (...args: Args) => void | Promise<void>;
-
-/**
- * The two call forms of `test` for `test.each` and `test.for`: one test per
- * row, each titled from the row. `Args` are the body's arguments.
- */
-export interface EachRegistrar<Args extends readonly unknown[]> {
-  /** Registers one test per row synchronously during module evaluation. */
-  (title: string, fn: EachFn<Args>): readonly TestCase[];
-  /** Registers one configured test per row synchronously during module evaluation. */
-  (title: string, options: TestOptions, fn: EachFn<Args>): readonly TestCase[];
-}
-
-/**
- * The `test` function and its members. `Fixtures` are what a test attempt
- * sets up for itself; `Worker` the fixtures that outlive a test, which the
- * test, its hooks, and the suite hooks all see.
- */
-export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> extends TestRegistrar<Fixtures & Worker> {
-  /** Registers one skipped test. */
-  skip(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
-  /**
-   * Inside a running test: skips it when `condition` is true (or always,
-   * with no condition) by throwing, so nothing after the call runs. The
-   * attempt is reported `skipped` with `reason`; steps that already ran stay
-   * in the report without deciding the status, and teardown still runs. A
-   * setup test cannot skip: its sessions are owed.
-   * Outside a test body this form is `COLLECTION_ERROR`; use the `skip`
-   * option to skip at collection.
-   */
-  skip(condition: boolean, reason?: string): void;
-  skip(reason?: string): void;
-  /** Registers an unfinished test, reported as skipped with cause and reason `todo`. */
-  todo(title: string): TestCase;
-  /** Registers one skipped test marked fixme, reported with the skip cause and reason `fixme`. */
-  fixme(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
-  /**
-   * Inside a running test: skips it as fixme when `condition` is true (or
-   * always, with no condition), as `test.skip` does. The skip cause is
-   * `fixme`, and the reason `fixme`, or `fixme: <reason>` when `reason` is not
-   * blank. A setup test cannot skip. Outside a test body this form is
-   * `COLLECTION_ERROR`; use `test.fixme(title, fn)` to mark a test fixme at
-   * collection.
-   */
-  fixme(condition: boolean, reason?: string): void;
-  fixme(reason?: string): void;
-  /**
-   * Returns a function that registers one test, like `test(title, fn)`:
-   * skipped when `condition` is truthy, as if it had the `skip` option. The
-   * condition is read once, at this call, so it can only depend on what is
-   * known while the file is collected (`process.platform`, `process.env.CI`):
-   *
-   *   test.skipIf(process.platform === 'win32')('file watcher', async () => {});
-   *
-   * A `skip` option skips the test whatever the condition. A serial group
-   * rejects the call: set `skip` on the serial `describe` instead. A Promise
-   * condition also fails the call: await it first.
-   */
-  skipIf<Condition>(condition: SynchronousCondition<Condition>): TestRegistrar<Fixtures & Worker>;
-  /**
-   * Returns a function that registers one test, like `test(title, fn)`:
-   * skipped when `condition` is falsy, `test.skipIf(!condition)`.
-   */
-  runIf<Condition>(condition: SynchronousCondition<Condition>): TestRegistrar<Fixtures & Worker>;
-  /**
-   * Returns a function that registers one test per row, like `test(title,
-   * fn)`, in row order. The title is formatted from the row: `$name` and
-   * `$name.path` read an object row, and `%s`, `%d`, `%i`, `%f`, `%j`, `%o`
-   * take an array row's items in order (any other row is the one item). `%#`
-   * is the row index, `%$` the row number, `%%` a percent sign. When every
-   * row is an array, each row is spread into the body's arguments; otherwise
-   * every row is the first one. The fixtures come last:
-   *
-   *   test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ user }, { app }) => {});
-   *   test.each([[1, 2, 3]])('%i + %i = %i', async (a, b, sum, { app }) => {});
-   *
-   * Rows must be a non-empty array. Two rows that format to the same title
-   * fail as duplicate titles. As in a test body, destructure the fixtures
-   * (`{ app }`): e2e sets up only the ones named there.
-   */
-  each<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[...Row, Fixtures & Worker]>;
-  each<Row>(rows: readonly Row[]): EachRegistrar<EachArgs<Row, Fixtures & Worker>>;
-  /**
-   * `test.each` that never spreads: the body takes `(row, fixtures)` for
-   * every row, an array row included. Titles format as in `test.each`.
-   */
-  for<Row extends readonly unknown[] | [unknown]>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker]>;
-  for<Row>(rows: readonly Row[]): EachRegistrar<[Row, Fixtures & Worker]>;
-  /** Registers one test that is expected to fail. */
-  fail(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
-  /**
-   * Inside a running test: marks it expected to fail when `condition` is
-   * true (or always, with no condition). The body keeps running. A test
-   * failure then passes the test, keeping the error and `reason` in the
-   * report; a pass fails it with `UNEXPECTED_PASS`. Infrastructure failures
-   * and interrupts are not covered. A setup test or a serial group member
-   * cannot be marked. Outside a test body this form is `COLLECTION_ERROR`;
-   * use `test.fail(title, fn)` or the `fail` option to mark at collection.
-   */
-  fail(condition: boolean, reason?: string): void;
-  fail(reason?: string): void;
-  /**
-   * Triples the running test's timeout in force when `condition` is true (or
-   * always), as Playwright's `test.slow()` does: once per attempt, so a
-   * second call does nothing. In a `beforeAll` hook it triples that hook's
-   * timeout. Otherwise it follows `setTimeout`'s rules; `reason` is not
-   * reported.
-   */
-  slow(condition: boolean, reason?: string): void;
-  slow(reason?: string): void;
-  /**
-   * Inside a running test or a `beforeEach` hook: gives the test a timeout
-   * of `timeout` ms, counted from the start of the attempt like the
-   * `timeout` option, which it replaces for this attempt. A timeout shorter
-   * than the time already spent times the test out at once. Inside a
-   * `beforeAll` hook: gives that hook a timeout of `timeout` ms, counted from
-   * its start. `afterEach` and `afterAll` hooks run on `cleanupTimeout` and
-   * cannot change it. A timeout that is not a positive integer is
-   * `INVALID_ARGUMENT`; outside a running test or hook the call is
-   * `COLLECTION_ERROR`, so use the `timeout` option there.
-   */
-  setTimeout(timeout: number): void;
-  /**
-   * Inside a running test, hook, or fixture: runs `body` as one step named
-   * `title` and returns what it returns. Reports show the title, with the
-   * calls `body` makes nested under it; steps nest. The step fails when
-   * `body` throws, and the error goes on to the test:
-   *
-   *   await test.step('Log in as test user', async () => {
-   *     await screen.getByTestId('login_button').tap();
-   *   });
-   *
-   * In a `beforeAll` or `afterAll` hook or a worker fixture, `body` just
-   * runs, and no report gets a step for `title`. A call from work its phase
-   * left running, such as a body or hook past its timeout, is `CANCELLED`.
-   * Any other call outside a running test, hook, or fixture, such as one at
-   * collection, is `COLLECTION_ERROR`.
-   */
-  step<T>(title: string, body: () => T | Promise<T>): Promise<T>;
-  /** Registers one focused local test. CI rejects focused tests. */
-  only(title: string, fn: TestFn<Fixtures & Worker>): TestCase;
-  /** Registers one setup test with statically declared session outputs. */
-  setup(title: string, options: SetupOptions, fn: SetupFn<Fixtures & Worker>): TestCase;
-  /**
-   * Returns the same runtime `test`, typed with an engine's contributed
-   * fixtures. A pure type refinement, the fixtures still resolve from the
-   * target's engine at runtime, so a project types its device/desktop/web
-   * surface without a global `declare module` augmentation:
-   *
-   *   export const test = base.extend<{ device: Device }>();
-   */
-  extend<Extra = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
-    ConfigBase<Fixtures, Config> & Extra & ConfigFixtures<Config, 'test'>,
-    ConfigBase<Worker, Config> & ExtraWorker & ConfigFixtures<Config, 'worker'>
-  >;
-  /**
-   * Returns a new `test` whose registrations extend fixtures it already
-   * has, built-in ones included. Inside the function the fixture's own name
-   * is the fixture it extends; the value it hands to `use` is what tests,
-   * hooks, and other fixtures receive under that name. It keeps the type of
-   * the fixture it extends. Its scope is the one it declares, else `test`:
-   *
-   *   export const test = base.extend({
-   *     app: async ({ app }, use) => {
-   *       await app.open('/dashboard');
-   *       await use(app);
-   *     },
-   *   });
-   */
-  extend<const Overrides extends FixtureOverrides<Fixtures & Worker, Worker>>(
-    overrides: Overrides,
-  ): TestAPI<Fixtures & PickEach<Worker, TestOverrides<Overrides>>, OmitEach<Worker, TestOverrides<Overrides>>>;
-  /**
-   * Returns a new `test` whose registrations carry these fixture
-   * definitions on top of the ones it already had. Each attempt sets up the
-   * ones its body and its `beforeEach` and `afterEach` hooks name, and the
-   * ones those fixtures name, in declaration order with each after the
-   * fixtures it names; it runs the hooks and the body with them, and tears
-   * them down in reverse order after `afterEach`. A fixture nothing names is
-   * not set up:
-   *
-   *   export const test = base.extend<{ workspace: Workspace }>({
-   *     workspace: async ({ browser }, use) => {
-   *       const workspace = await createWorkspace();
-   *       await use(workspace);
-   *       await workspace.cleanup();
-   *     },
-   *   });
-   *
-   * A worker fixture (the second type argument, `[fn, { scope: 'worker' }]`)
-   * is set up once per worker and target, the first time a test or suite
-   * hook of the chain names it, and torn down when the worker ends:
-   *
-   *   export const test = base.extend<{}, { database: Database }>({
-   *     database: [async ({}, use) => {
-   *       const database = await startDatabase();
-   *       await use(database);
-   *       await database.stop();
-   *     }, { scope: 'worker' }],
-   *   });
-   *
-   * `auto: true` sets a fixture up whether or not anything names it: for
-   * every test (`[fn, { auto: true }]`), or once per worker
-   * (`[fn, { scope: 'worker', auto: true }]`). A suite hook sets up the auto
-   * worker fixtures of its chain, never a test fixture.
-   */
-  extend<Extra = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(
-    fixtures: FixtureDefinitions<
-      ConfigBase<Fixtures, Config> & ConfigBase<Worker, Config> & ConfigFixtures<Config, 'test'> & ConfigFixtures<Config, 'worker'>,
-      Extra,
-      ConfigBase<Worker, Config> & ConfigFixtures<Config, 'worker'>,
-      ExtraWorker
-    >,
-  ): TestAPI<
-    ConfigBase<Fixtures, Config> & Extra & ConfigFixtures<Config, 'test'>,
-    ConfigBase<Worker, Config> & ExtraWorker & ConfigFixtures<Config, 'worker'>
-  >;
-  /** Declares a group synchronously; `describe.fail` declares one whose tests are expected to fail, `describe.only` a focused one. */
-  describe: DescribeAPI;
-  /** Registers a test-attempt setup hook: it runs after the test's fixtures are set up. */
-  beforeEach(fn: TestHookFn<Fixtures & Worker>): void;
-  /** Registers a test-attempt teardown hook: it runs before the test's fixtures are torn down. */
-  afterEach(fn: TestHookFn<Fixtures & Worker>): void;
-  /** Registers a suite setup hook, run once per describe between attempts, with the worker fixtures. */
-  beforeAll(fn: TestHookFn<Worker>): void;
-  /** Registers a suite teardown hook, run once per describe between attempts, with the worker fixtures. */
-  afterAll(fn: TestHookFn<Worker>): void;
-}
-
-/**
- * The locator matchers. An option a matcher does not take, or a flag that is
- * not a boolean, is `INVALID_ARGUMENT` before the first read.
- */
-export interface AsyncExpectation {
-  /** Inverts the matcher. A negated matcher passes on the first read that satisfies the negation. */
-  readonly not: AsyncExpectation;
-  /** Waits for visibility; `visible: false` waits for hidden or absent state, as `toBeHidden`. */
-  toBeVisible(options?: { visible?: boolean; timeout?: number }): Promise<void>;
-  /** Waits for hidden or absent state. */
-  toBeHidden(options?: { timeout?: number }): Promise<void>;
-  /**
-   * Waits for part of the match to be inside the viewport, after clipping by
-   * scrolling and overflow ancestors; `ratio` (0 to 1) sets the share of its
-   * box that must be. No match is outside the viewport. It never scrolls.
-   */
-  toBeInViewport(options?: { ratio?: number; timeout?: number }): Promise<void>;
-  /** Waits for one match to exist, visible or not; `attached: false` waits for none. */
-  toBeAttached(options?: { attached?: boolean; timeout?: number }): Promise<void>;
-  /** Waits for enabled state; `enabled: false` waits for disabled state. */
-  toBeEnabled(options?: { enabled?: boolean; timeout?: number }): Promise<void>;
-  /** Waits for disabled state. */
-  toBeDisabled(options?: { timeout?: number }): Promise<void>;
-  /**
-   * Waits for an enabled control that is not read-only; `editable: false`
-   * waits for a disabled or read-only one. Only a node the engine reports a
-   * read-only state for is read (on the web, an input, textarea, select,
-   * editing host, or a role that takes `aria-readonly`); any other node fails
-   * either way.
-   */
-  toBeEditable(options?: { editable?: boolean; timeout?: number }): Promise<void>;
-  /** Waits for checked state; `checked: false` waits for unchecked state. */
-  toBeChecked(options?: { checked?: boolean; timeout?: number }): Promise<void>;
-  /** Waits for selected state. */
-  toBeSelected(options?: { timeout?: number }): Promise<void>;
-  /** Waits for expanded state. */
-  toBeExpanded(options?: { timeout?: number }): Promise<void>;
-  /** Waits for focused state. */
-  toBeFocused(options?: { timeout?: number }): Promise<void>;
-  /**
-   * Waits for a node the engine reports empty: on the web an input or
-   * textarea with no value, or any other element whose text content trims to
-   * nothing; on a device a text field with no value, or a node with no text
-   * or value in its subtree. Denied on a secure field.
-   */
-  toBeEmpty(options?: { timeout?: number }): Promise<void>;
-  /** Waits for exact normalized text; a list waits for exactly that many matches, each with its entry's text, in order. */
-  toHaveText(expected: TextMatch, options?: TextMatcherOptions): Promise<void>;
-  toHaveText(expected: readonly TextMatch[], options?: TextMatcherOptions): Promise<void>;
-  /** Waits for contained normalized text; a list waits for each entry to be contained by a distinct match, in order, extra matches allowed. */
-  toContainText(expected: TextMatch, options?: TextMatcherOptions): Promise<void>;
-  toContainText(expected: readonly TextMatch[], options?: TextMatcherOptions): Promise<void>;
-  /** Waits for a control's value, compared as it is. */
-  toHaveValue(expected: TextMatch, options?: { timeout?: number }): Promise<void>;
-  /** Waits for the attribute to be present; with `value`, for it to match. */
-  toHaveAttribute(name: string, options?: { timeout?: number }): Promise<void>;
-  toHaveAttribute(name: string, value: TextMatch, options?: TextMatcherOptions): Promise<void>;
-  /** Waits for an exact match count. */
-  toHaveCount(expected: number, options?: { timeout?: number }): Promise<void>;
-  /** Waits for an accessible name. */
-  toHaveAccessibleName(expected: TextMatch, options?: TextMatcherOptions): Promise<void>;
-  /** Waits for the role; `img` is read as `image`, as `getByRole` reads it. */
-  toHaveRole(role: Role | RoleAlias, options?: { timeout?: number }): Promise<void>;
-  /**
-   * Waits for the one match to look like its stored screenshot, `name` or
-   * one named after the test. A missing one is written and the matcher fails;
-   * `--update-snapshots` rewrites one that differs.
-   */
-  toHaveScreenshot(name: string, options?: ScreenshotOptions): Promise<void>;
-  toHaveScreenshot(options?: ScreenshotOptions): Promise<void>;
-}
-
-/** The `expect(screen)` matchers. */
-export interface ScreenExpectation {
-  /** Inverts the matcher: waits for the screen to differ from its stored screenshot. */
-  readonly not: ScreenExpectation;
-  /**
-   * Waits for the screen to look like its stored screenshot, `name` or one
-   * named after the test. A missing one is written and the matcher fails;
-   * `--update-snapshots` rewrites one that differs.
-   */
-  toHaveScreenshot(name: string, options?: ScreenScreenshotOptions): Promise<void>;
-  toHaveScreenshot(options?: ScreenScreenshotOptions): Promise<void>;
-}
-
-/** Options of `expect(screen).toHaveScreenshot`: those of a locator's, and the part of the screen `app.screenshot` takes. */
-export interface ScreenScreenshotOptions extends ScreenshotOptions, AppScreenshotOptions {}
+  intervals?: readonly number[];
+};
 
 /** The `expect` config key: defaults of the matchers. */
 export interface ExpectConfig {
@@ -1544,14 +1026,6 @@ export interface ScreenshotOptions {
   timeout?: number;
 }
 
-/** Options of a locator matcher that compares text. */
-export interface TextMatcherOptions {
-  /** Compares a string case-insensitively; on a RegExp, `true` adds the `i` flag and `false` removes it. */
-  ignoreCase?: boolean;
-  /** Assertion budget in milliseconds. */
-  timeout?: number;
-}
-
 /**
  * An object that carries its own expectation surface, so `expect(object)`
  * returns `E`. Engine-contributed fixtures attach one through
@@ -1560,265 +1034,6 @@ export interface TextMatcherOptions {
  */
 export interface Expectable<E> {
   readonly [expectationBrand]: E;
-}
-
-/** A class, abstract or not: what `expect.any` takes. */
-export type Class = abstract new (...args: never[]) => unknown;
-
-/** A property path for `toHaveProperty`: dotted (`'user.address.city'`) or one key per element (`['user', 'address', 'city']`). */
-export type PropertyPath = string | readonly (string | number)[];
-
-/** What `toThrow` checks the thrown value against: a message substring, a message pattern, a class, or an error with the same message and `cause` chain. */
-export type ThrowExpectation = string | RegExp | Class | Error | AsymmetricMatcher;
-
-/**
- * A stand-in for a value inside `toEqual`, `toStrictEqual`, `toMatchObject`,
- * `toContain`, `toContainEqual`, and `toHaveProperty`: `expect.any(Number)` in place of a number,
- * `expect.objectContaining({ id: 1 })` in place of a record. The structural
- * matchers ask it whether a value matches instead of comparing.
- */
-export interface AsymmetricMatcher {
-  /** Whether `other` satisfies the matcher. */
-  asymmetricMatch(other: unknown): boolean;
-  /** The matcher's name, `ObjectContaining`; a failure message adds the sample. */
-  toString(): string;
-}
-
-export interface ValueExpectation<T> {
-  /** Inverts the matcher. */
-  readonly not: NegatedValueExpectation<T>;
-  /** Waits for the promise and runs the matcher on its value; a rejection fails the assertion. */
-  readonly resolves: PromisedValueExpectation<Awaited<T>>;
-  /** Waits for the promise and runs the matcher on its rejection; a promise that resolves fails the assertion. */
-  readonly rejects: PromisedValueExpectation<unknown>;
-  /** Compares with Object.is. */
-  toBe(expected: T): void;
-  /** Performs recursive structural equality; `undefined` properties are ignored and class types are not compared. */
-  toEqual(expected: unknown): void;
-  /** Performs `toEqual`'s comparison, and also tells apart class types, an `undefined` property from a missing one, and an array hole from `undefined`. Inside a `Map` or a `Set`, an `undefined` property still equals a missing one. */
-  toStrictEqual(expected: unknown): void;
-  /** Requires every property of `expected` to match recursively; extra properties on the value are fine, arrays must match element-wise with equal length. */
-  toMatchObject(expected: object): void;
-  /** Requires a truthy value. */
-  toBeTruthy(): void;
-  /** Requires a falsy value. */
-  toBeFalsy(): void;
-  /** Requires null. */
-  toBeNull(): void;
-  /** Requires undefined. */
-  toBeUndefined(): void;
-  /** Requires any value but undefined; null passes. */
-  toBeDefined(): void;
-  /** Requires a `length` property equal to `expected`: a string, an array, or anything array-like. */
-  toHaveLength(expected: number): void;
-  /** Requires the property at `path` to exist; with `expected`, to equal it by `toEqual` rules. */
-  toHaveProperty(path: PropertyPath, ...expected: [] | [expected: unknown]): void;
-  /** Requires string or collection containment. */
-  toContain(expected: unknown): void;
-  /** Requires a collection with an item equal to `expected` by `toEqual` rules. */
-  toContainEqual(expected: unknown): void;
-  /** Requires a string or regexp match. */
-  toMatch(expected: string | RegExp): void;
-  /** Requires a numeric lower bound. */
-  toBeGreaterThan(expected: number): void;
-  /** Requires a numeric lower bound, inclusive. */
-  toBeGreaterThanOrEqual(expected: number): void;
-  /** Requires a numeric upper bound. */
-  toBeLessThan(expected: number): void;
-  /** Requires a numeric upper bound, inclusive. */
-  toBeLessThanOrEqual(expected: number): void;
-  /** Requires a number within `10 ** -digits / 2` of `expected`; `digits` defaults to 2. */
-  toBeCloseTo(expected: number, digits?: number): void;
-  /** Requires an instance of the class, by `instanceof`. */
-  toBeInstanceOf(expected: Class): void;
-  /**
-   * Calls the function and requires it to throw. `expected` narrows the
-   * error: a string its message contains, a RegExp its message matches, a
-   * class it is an instance of, or an error with the same message. After
-   * `.rejects`, checks the rejection instead of calling.
-   */
-  toThrow(expected?: ThrowExpectation): void;
-  /**
-   * Requires the value to pass a synchronous Standard Schema (Zod, Valibot,
-   * ArkType, ...) and returns the schema's output, typed:
-   * `const users = expect(await response.json()).toMatchSchema(Users)`.
-   * A schema that validates asynchronously is `INVALID_ARGUMENT`.
-   */
-  toMatchSchema<Schema extends StandardSchemaV1>(schema: Schema): StandardSchemaV1.InferOutput<Schema>;
-  /**
-   * Requires a `WebResponse` whose status is 2xx (200 to 299), as `request`,
-   * `waitForResponse`, and `route.fetch()` return it. The failure names the
-   * status and the URL's origin and path; the body is never read. A value
-   * typed `unknown`, a rejection among them, is checked when the test runs.
-   */
-  toBeOK(...valueIsNotAResponse: [unknown] extends [T] ? [] : [T] extends [WebResponse] ? [] : [never]): void;
-}
-
-/** The names of the value matchers, every key of `ValueExpectation` but `not`, `resolves`, and `rejects`. */
-export type ValueMatcherName = Exclude<keyof ValueExpectation<unknown>, 'not' | 'resolves' | 'rejects'>;
-
-/**
- * `expect(value).not`: every value matcher inverted, none returning a value;
- * `Back` is what `.not` returns to, and `Kept` is `undefined` under
- * `expect.soft`.
- */
-export type NegatedValueExpectation<T, Back = ValueExpectation<T>, Kept = never> = {
-  /** Inverts the matcher back. */
-  readonly not: Back;
-  /** Waits for the promise and runs the inverted matcher on its value. */
-  readonly resolves: NegatedPromisedValueExpectation<Awaited<T>, Kept>;
-  /** Waits for the promise and runs the inverted matcher on its rejection. */
-  readonly rejects: NegatedPromisedValueExpectation<unknown, Kept>;
-} & {
-  readonly [K in ValueMatcherName]: (...args: Parameters<ValueExpectation<T>[K]>) => void;
-};
-
-/**
- * `expect.soft(value)`: the value matchers, with `toMatchSchema` returning
- * `undefined` when the value failed and the failure was kept for the end of
- * the body.
- */
-export type SoftValueExpectation<T> = Omit<ValueExpectation<T>, 'toMatchSchema' | 'not' | 'resolves' | 'rejects'> & {
-  /** Inverts the matcher; still soft, so a double negation's `toMatchSchema` may return `undefined` too. */
-  readonly not: NegatedValueExpectation<T, SoftValueExpectation<T>, undefined>;
-  /** Waits for the promise and runs the matcher on its value; still soft. */
-  readonly resolves: PromisedValueExpectation<Awaited<T>, undefined>;
-  /** Waits for the promise and runs the matcher on its rejection; still soft. */
-  readonly rejects: PromisedValueExpectation<unknown, undefined>;
-  /** Requires the value to pass the schema; returns its output, or `undefined` after a kept failure. */
-  toMatchSchema<Schema extends StandardSchemaV1>(schema: Schema): StandardSchemaV1.InferOutput<Schema> | undefined;
-};
-
-export interface PollOptions {
-  /** Deadline in milliseconds. Default `config.expect.timeout` in an e2e test or suite hook, else 5000. */
-  timeout?: number;
-  /**
-   * Pause between reads in milliseconds.
-   * @deprecated Pass `intervals: [<ms>]`.
-   */
-  interval?: number;
-  /** Pauses between reads in milliseconds. Default [100, 250, 500, 1000]. The last pause is repeated. */
-  intervals?: readonly number[];
-  /** Extra line in the timeout error, after the matcher line. */
-  message?: string;
-}
-
-export type PassOptions = {
-  /**
-   * Timeout in milliseconds. In `config.expect.toPass` it defaults to 0: only the test or hook deadline applies.
-   * On a call it defaults to the configured value when an e2e test or suite hook
-   * supplies it, else 0. With neither active, 0 is `INVALID_CONFIG`.
-   */
-  timeout?: number;
-  /**
-   * Pauses between tries in milliseconds. The last pause is repeated. In `config.expect.toPass` they default to
-   * [100, 250, 500, 1000]. On a call they default to the configured value when an e2e test or suite hook
-   * supplies it, else [100, 250, 500, 1000].
-   */
-  intervals?: readonly number[];
-};
-
-type PassMatcher = {
-  /** Retries the block until the assertion passes or the deadline is reached. */
-  toPass(options?: PassOptions): Promise<void>;
-};
-
-/** Value matchers for a function, with retries for positive and negated assertions. */
-export type PassExpectation<T, Value = ValueExpectation<T>, Kept = never> = Omit<Value, 'not'> & PassMatcher & {
-  readonly not: NegatedValueExpectation<T, PassExpectation<T, Value, Kept>, Kept> & PassMatcher;
-};
-
-/**
- * The asynchronous form of every `ValueExpectation<T>` matcher: the same
- * names and parameters, each resolving once the matcher passes. Derived from
- * `ValueExpectation<T>` so the two cannot drift; the one matcher that returns
- * a value, `toMatchSchema`, is spelled out to resolve to the schema's output.
- * `Kept` is `undefined` under `expect.soft`, where a kept failure resolves
- * to nothing.
- */
-export type PromisedValueExpectation<T, Kept = never> = {
-  readonly not: NegatedPromisedValueExpectation<T, Kept>;
-} & {
-  readonly [K in Exclude<ValueMatcherName, 'toMatchSchema'>]: (
-    ...args: Parameters<ValueExpectation<T>[K]>
-  ) => Promise<void>;
-} & {
-  /** Resolves to the schema's output once the value passes it. */
-  toMatchSchema<Schema extends StandardSchemaV1>(schema: Schema): Promise<StandardSchemaV1.InferOutput<Schema> | Kept>;
-};
-
-/** `.not` of a promised expectation: every matcher inverted, none resolving to a value. */
-export type NegatedPromisedValueExpectation<T, Kept = never> = {
-  /** Inverts the matcher back. */
-  readonly not: PromisedValueExpectation<T, Kept>;
-} & {
-  readonly [K in ValueMatcherName]: (...args: Parameters<ValueExpectation<T>[K]>) => Promise<void>;
-};
-
-/** `expect.poll(read)`: every value matcher, each resolving once a re-read value passes. */
-export type PollExpectation<T> = PromisedValueExpectation<T>;
-
-/** `expect.poll(read).not`: every poll matcher inverted, none resolving to a value. */
-export type NegatedPollExpectation<T> = NegatedPromisedValueExpectation<T>;
-
-/** `T`, or `never` when `T` is `any`, so an `any` argument skips an overload. */
-type NotAny<T> = 0 extends 1 & T ? never : T;
-
-/**
- * The `expect(actual)` call: a locator, `screen`, an engine fixture, or a
- * value, told apart by the argument. The locator and screen overloads are
- * generic so a return-only generic such as `response.json<T>()` infers
- * nothing from them, and refuse `any` (a DOM `Response.json()`), so both
- * land on the value overload.
- */
-export interface ExpectCall {
-  /** `message` opens each assertion failure and an ambiguous locator's error, before the matcher and the locator it names. */
-  <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
-  /** `message` opens each assertion failure, before the matcher. */
-  <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
-  <E extends object>(actual: Expectable<E>): E;
-  <F extends () => unknown>(actual: NotAny<F>, message?: string): PassExpectation<F>;
-  /** `message` opens the failure text, so a bare `expected false to be true` says which check it was. */
-  <T>(actual: T, message?: string): ValueExpectation<T>;
-}
-
-/** The `expect.soft(actual)` call: `expect(actual)` whose failures are kept instead of thrown. */
-export interface SoftExpectCall {
-  /** `message` opens each assertion failure and an ambiguous locator's error, before the matcher and the locator it names. */
-  <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
-  /** `message` opens each assertion failure, before the matcher. */
-  <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
-  <E extends object>(actual: Expectable<E>): E;
-  <F extends () => unknown>(actual: NotAny<F>, message?: string): PassExpectation<F, SoftValueExpectation<F>, undefined>;
-  /** `message` opens the failure text, so a bare `expected false to be true` says which check it was. */
-  <T>(actual: T, message?: string): SoftValueExpectation<T>;
-}
-
-/** The `expect` entry: the call, `expect.poll`, `expect.soft`, and the asymmetric matchers. */
-export interface Expect extends ExpectCall {
-  /** Re-reads a value until the chosen matcher holds or `timeout` passes. */
-  poll<T>(read: () => T | Promise<T>, options?: PollOptions): PollExpectation<T>;
-  /**
-   * The same matchers, but a failure is kept on the running attempt instead
-   * of thrown, and the body runs on. Once the body has settled the attempt
-   * fails with `ASSERTION_FAILED` listing every kept failure. Outside a test
-   * body (a standalone script, an `afterEach` hook) a failure throws at once.
-   */
-  readonly soft: SoftExpectCall;
-  /** Matches an instance of the class; for `String`, `Number`, `Boolean`, `BigInt`, `Symbol`, and `Function`, the primitive too; for `Object`, anything `typeof` calls an object, `null` included. */
-  any(sample: Class | typeof BigInt | typeof Symbol): AsymmetricMatcher;
-  /** Matches anything but `null` and `undefined`. */
-  anything(): AsymmetricMatcher;
-  /** Matches an object whose properties include every property of `sample`, each compared with `toEqual` rules. */
-  objectContaining(sample: object): AsymmetricMatcher;
-  /** Matches an array holding every element of `sample`, each compared with `toEqual` rules, in any order. */
-  arrayContaining(sample: readonly unknown[]): AsymmetricMatcher;
-  /** Matches a string with `sample` as a substring. */
-  stringContaining(sample: string): AsymmetricMatcher;
-  /** Matches a string the RegExp tests true on; a string sample is compiled to a RegExp. */
-  stringMatching(sample: string | RegExp): AsymmetricMatcher;
-  /** Matches a number within `10 ** -digits / 2` of `expected`, as `toBeCloseTo` does; `digits` defaults to 2. */
-  closeTo(expected: number, digits?: number): AsymmetricMatcher;
 }
 
 /**
@@ -1900,33 +1115,15 @@ export type LaunchArgumentValue = string | number | boolean | readonly string[];
  */
 export type LaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumentValue | undefined>>;
 
-/** The object form of launch arguments after the shape check: argument name to value, the `undefined` entries gone. */
-export type LaunchArgumentValues = Readonly<Record<string, LaunchArgumentValue>>;
-
-/** Launch arguments after the shape check: a list of strings, or the object form. */
-export type ResolvedLaunchArguments = readonly string[] | LaunchArgumentValues;
-
-/**
- * The app one target tests, declared on the target and nowhere else: engines
- * only drive it. Every field also accepts `undefined`, so values read straight
- * from `process.env` need no conditional spread. A browser target names the
- * `url` it opens; a device target names the installed app (`bundleId`) or
- * the build (`appPath`) it launches. Each engine checks the fields its
- * platform needs at config load. `command` and `readyUrl` start the app for
- * this target alone. `Services` is the type of `services` passed to a
- * `command.env` function.
- */
-export interface TargetApp<Services = Readonly<Record<string, unknown>>> {
+/** The app an engine drives. Each engine validates the fields it supports. */
+export interface AppConfig {
   /**
    * Base URL of an addressable app: `app.open()` opens it and relative
    * navigation resolves against it. WHATWG-normalized; no userinfo, query, or
    * fragment; a missing scheme becomes `https://`, or `http://` for a
    * loopback host. Plain HTTP is accepted for loopback hosts only. A `file:`
    * URL names one file on this machine, with no host, that a locally
-   * launched browser opens; navigation then stays in its directory. A URL on
-   * `127.0.0.1` or `[::1]` with port 0 asks the run for a free port for
-   * `command`, handed to it as `{port}`; without a command nothing would
-   * serve it, so that is `INVALID_CONFIG`.
+   * launched browser opens; navigation then stays in its directory. A loopback URL with port 0 requires a runner-managed server.
    */
   url?: string | undefined;
   /**
@@ -1967,12 +1164,6 @@ export interface TargetApp<Services = Readonly<Record<string, unknown>>> {
    */
   identity?: string | undefined;
   /**
-   * Labels the target in the report and joins the cache and session identity
-   * digest; never gates a run. Defaults to `test` for loopback, `.localhost`,
-   * and `.test` hosts and for an app without a URL, `production` otherwise.
-   */
-  environment?: 'test' | 'staging' | 'production' | undefined;
-  /**
    * Arguments a device app is launched with on every fresh launch
    * (`app.open()`, `app.restart()`, `app.clearState()`). Arguments that
    * select a build mode change what the app is: give each mode its own
@@ -1989,6 +1180,18 @@ export interface TargetApp<Services = Readonly<Record<string, unknown>>> {
    * the permission left out.
    */
   permissions?: Readonly<Record<string, AppPermissionState | undefined>> | 'all' | undefined;
+  /** Request headers for engines that accept them on the app. */
+  headers?: Readonly<Record<string, string>> | undefined;
+}
+
+/** A test target can label the app and start its server with the project's services. */
+export interface TargetApp<Services = Readonly<Record<string, unknown>>> extends AppConfig {
+  /**
+   * Labels the target in the report and joins the cache and session identity
+   * digest; never gates a run. Defaults to `test` for loopback, `.localhost`,
+   * and `.test` hosts and for an app without a URL, `production` otherwise.
+   */
+  environment?: 'test' | 'staging' | 'production' | undefined;
   /**
    * Process the runner starts before the first test and stops at the end of
    * the run (a dev server, Metro for a debug build). Structured, never
@@ -2281,7 +1484,13 @@ export interface AgentOptions {
  * `defineTool` value or a factory that returns one; `Services` is the type
  * of `services` passed to a factory.
  */
-export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentConfigEntry<AgentToolEntry<Services>>;
+export type AgentConfig<Services = Readonly<Record<string, unknown>>> = CoreAgentConfig<AgentToolEntry<Services>>;
+
+/** The runner can build an agent's tools from service values. */
+export type AgentsConfig<Services = Readonly<Record<string, unknown>>> = CoreAgentsConfig<AgentToolEntry<Services>>;
+
+/** Secrets by name. An undefined entry takes its value from the environment. */
+export type SecretsConfig = Readonly<Record<string, SecretConfig | undefined>>;
 
 /**
  * The project half of `E2EConfig`: targets, agents, the replay cache,
@@ -2380,7 +1589,7 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    * construct their own, exactly like model instances. An `undefined` entry
    * is the agent left out.
    */
-  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
+  agents?: AgentsConfig<Services>;
   /**
    * The adaptive replay cache. Opt-out: unset means
    * `read-write`, and `'off'` disables it, as does the `--no-cache` flag,
@@ -2410,5 +1619,5 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
    * redacted from logs and the report. An `undefined` entry takes its value
    * from `E2E_SECRET_<NAME>`.
    */
-  secrets?: Readonly<Record<string, SecretConfig | undefined>>;
+  secrets?: SecretsConfig;
 }

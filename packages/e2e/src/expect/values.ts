@@ -11,7 +11,8 @@ import { describeIssue, requireStandardSchema } from '@e2e-dev/core/lib/internal
 import { runningSuiteHook } from '@e2e-dev/core/lib/internal/test-timeout';
 import { toTextPattern } from '@e2e-dev/core/lib/internal/text';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
-import type { Class, NegatedPromisedValueExpectation, NegatedValueExpectation, PassOptions, PromisedValueExpectation, PropertyPath, StandardSchemaV1, ThrowExpectation, ValueExpectation, ValueMatcherName, WebResponse } from '@e2e-dev/core/lib/types';
+import type { PassOptions, StandardSchemaV1, WebResponse } from '@e2e-dev/core/lib/types';
+import type { Class, NegatedPromisedValueExpectation, NegatedValueExpectation, PromisedValueExpectation, PropertyPath, ThrowExpectation, ValueExpectation, ValueMatcherName } from '../types/expect.ts';
 import { isRuntimeSkip } from '../internal/skip.ts';
 import { format, formatStrict, isError } from './format.ts';
 import { isCloseTo, validDigits } from './close-to.ts';
@@ -21,6 +22,11 @@ import { describeExpected, isInstance, matchesThrown } from './thrown.ts';
 
 function fail(message: string): never {
   throw new TestError('ASSERTION_FAILED', message);
+}
+
+/** A RegExp has no enumerable keys by default, so a subset check alone would accept any value. */
+function regexpEquality(actual: unknown, expected: unknown): boolean | undefined {
+  return types.isRegExp(expected) ? equals(actual, expected) : undefined;
 }
 
 /** A promised expectation of either polarity: one object serves both, as the class below does. */
@@ -122,7 +128,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
       fail(`toMatchObject takes an object to match against, got ${format(expected)}`);
     }
     this.check(
-      equals(actual, expected, [iterableEquality, subsetEquality]),
+      equals(actual, expected, [iterableEquality, regexpEquality, subsetEquality]),
       () => `expected ${format(actual)} to match object ${format(expected)}`,
       () => `expected ${format(actual)} not to match object ${format(expected)}`,
     );

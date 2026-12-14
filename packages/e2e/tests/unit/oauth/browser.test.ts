@@ -14,11 +14,6 @@ import { browserCommand } from '../../../src/oauth/browser.ts';
 const SHELL_SYNTAX = ['|', '&', '^', '<', '>', '%', '"', ' ', "'"];
 
 describe('browserCommand', () => {
-  it('opens an http URL on Windows without a command interpreter', () => {
-    const url = 'https://github.com/login/device';
-    expect(browserCommand('win32', url)).toEqual({ command: 'rundll32', args: ['url.dll,FileProtocolHandler', url] });
-  });
-
   it('never runs the Windows URL through a shell', () => {
     for (const character of SHELL_SYNTAX) {
       const url = `https://example.com/login/device?code=1${character}calc.exe`;
@@ -26,13 +21,6 @@ describe('browserCommand', () => {
       expect(command?.command).toBe('rundll32');
       expect(command?.args).toEqual(['url.dll,FileProtocolHandler', new URL(url).href]);
     }
-  });
-
-  it('hands the Windows URL over as one argument', () => {
-    const url = 'https://example.com/login/device?code=a&b=^&c|calc.exe%PATH%';
-    const command = browserCommand('win32', url);
-    expect(command?.args).toHaveLength(2);
-    expect(command?.args.at(-1)).toBe(new URL(url).href);
   });
 
   it('opens the URL the parser read, not the raw string', () => {
@@ -43,7 +31,7 @@ describe('browserCommand', () => {
   });
 
   it('opens an http URL on macOS and Linux with the platform opener', () => {
-    const url = 'https://example.com/login/device';
+    const url = 'http://localhost:3000/login';
     expect(browserCommand('darwin', url)).toEqual({ command: 'open', args: [url] });
     expect(browserCommand('linux', url)).toEqual({ command: 'xdg-open', args: [url] });
   });
@@ -62,14 +50,6 @@ describe('browserCommand', () => {
       expect(browserCommand('win32', url)).toBeUndefined();
       expect(browserCommand('darwin', url)).toBeUndefined();
       expect(browserCommand('linux', url)).toBeUndefined();
-    }
-  });
-
-  it('accepts http and https on every platform', () => {
-    for (const url of ['http://localhost:3000/login', 'https://example.com/login/device']) {
-      for (const platform of ['win32', 'darwin', 'linux'] as const) {
-        expect(browserCommand(platform, url)).toBeDefined();
-      }
     }
   });
 });

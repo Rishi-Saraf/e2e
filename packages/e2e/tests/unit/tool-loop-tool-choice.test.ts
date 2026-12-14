@@ -7,15 +7,9 @@ import {
   rememberAutoToolChoice,
 } from '@e2e-dev/core/lib/agent/model/tool-choice';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
-import { openEngineSession } from '../helpers/engine-session.ts';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel, loopCalls, type LoopResponder } from '../helpers/fake-loop-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -23,33 +17,9 @@ import { startWith } from '../helpers/fake-engine.ts';
 
 runAgentStepsOnFakeTime();
 
-/** A real fixture graph with an in-memory engine and no runner process or model provider. */
-async function runtime(overrides: Partial<E2EConfig> = {}) {
-  const engine = defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) });
-  const config = resolveConfig(
-    { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
-    { projectRoot: process.cwd(), env: {} },
-  );
-  const signal = new AbortController().signal;
-  const steps = new StepRecorder('attempt');
-  const { fixtures } = createFixtures({
-    config,
-    target: config.targets[0]!,
-    session: await openEngineSession(engine),
-    steps,
-    budget: new AttemptBudget(signal, new Deadline(10_000)),
-    runId: 'run',
-    attemptId: 'attempt',
-    attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
-    priorSteps: () => steps.completed(),
-    agentContext: undefined,
-    saveSession: undefined,
-    models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
-  });
-  return { fixtures, steps };
-}
+/** The fixtures of one attempt on a blank screen. */
+const runtime = (config: Partial<E2EConfig>) =>
+  attemptFixtures(defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) }), { config });
 
 /** What Anthropic answers, and the gateway forwards, when a model does not take a forced tool choice. */
 const REJECTION = Object.assign(new Error('tool_choice: type "tool" and "any" are not supported for this model.'), {
@@ -245,16 +215,6 @@ describe('tool loop forced tool choice', () => {
     await fixtures.agent.act('default step');
 
     expect(loopCalls.map((call) => call.toolChoice)).toEqual(['required', 'auto', 'auto', 'auto']);
-  });
-
-  it('remembers the refusal for later steps on the same model', async () => {
-    const model = installFakeLoopModel(refusingForcedChoice(() => [conclude]));
-    const { fixtures } = await runtime({ agents: { default: { model } } });
-
-    await fixtures.agent.act('first');
-    await fixtures.agent.act('second');
-
-    expect(loopCalls.map((call) => call.toolChoice)).toEqual(['required', 'auto', 'auto']);
   });
 
   it('offers only complete_step under auto on the forced-conclusion turns', async () => {

@@ -461,8 +461,8 @@ await context.keyboard.type('hello');
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `press`: the key is not in the press grammar, has no key on this OS (`Insert` on macOS, `+`, or a character such as `!` or `é`), needs the real keyboard on Windows while the app is in the background, or is a shortcut the engine refuses. |
-| `APP_NOT_OPEN` | `press` or `type`: the app is not running. Open it with `app.open()`. |
-| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS, from `@e2e-dev/desktop` 0.2.0) the shortcut's menu item is disabled while the app is in the background, or (on Windows) a dialog keeps the window disabled past the timeout. Nothing was sent. |
+| `APP_NOT_OPEN` | `press` or `type`: the app is not running. Open it with `app.open()`. From `@e2e-dev/desktop` 0.2.0, also a `press` whose context closed before the key went to the driver; nothing was sent. |
+| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS, from `@e2e-dev/desktop` 0.2.0) the shortcut's menu item is disabled while the app is in the background, or (on Windows) a dialog keeps the window disabled past the timeout. On macOS from `@e2e-dev/desktop` 0.2.0, also a [Copy, Cut, or Paste in the background](#keys) with no text selected, nothing copied, or a password field, or a background edit whose focused field moved to another window of the app. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
 | `ACTION_FAILED` | `type`: no field has keyboard focus, the focused control takes no text, or the text holds a NUL character. Nothing was sent. |
 
@@ -633,9 +633,23 @@ is not the key window gets none.
   succeeds with no effect. Run `--headed`, which
   brings the app to the front and leaves your pointer free, or use
   `physicalInput: true`. A shortcut that the focused control or the key
-  window handles (Copy, Paste, Select All, a SwiftUI button's
-  `.keyboardShortcut`) does nothing, and `press` still succeeds. Use
-  `physicalInput: true` for those.
+  window handles, such as a SwiftUI button's `.keyboardShortcut`, does
+  nothing, and `press` still succeeds. Use `physicalInput: true` for those.
+- On macOS without `physicalInput`, Select All, Copy, Cut, and Paste
+  (`ControlOrMeta+a`, `+c`, `+x`, and `+v`) work in the focused text field
+  of an app in the background, and the app stays in the background. They
+  never use the system clipboard: Copy and Cut keep the selected text for
+  the test (or the `e2e mcp` session), and Paste inserts the text it last
+  copied or cut this way. The text is plain, without formatting. Each fails
+  with `ACTION_FAILED` and sends nothing when there is nothing to do: Copy
+  and Cut with no text selected, Paste with nothing copied, and all three in
+  a password field. When the focused control's text cannot be read or
+  changed this way, and in an app in front, the key goes to the app's menus
+  as above, and Copy, Cut, and Paste there use the system clipboard; e2e
+  puts back what a Copy or Cut replaced when the session ends (see
+  [Clipboard](#clipboard)). This is available from
+  `@e2e-dev/desktop` 0.2.0: earlier releases send the key, and in the
+  background it does nothing.
 - On Windows without `physicalInput`, keys and text go into the focused
   control's message queue, so the app stays in the background. A shortcut
   with a modifier needs the real keyboard, so it fails with
@@ -651,8 +665,10 @@ On macOS, a session's Copy or Cut shortcut leaves your clipboard as it was
 once the session ends. Before `press` sends `ControlOrMeta+c` or
 `ControlOrMeta+x`, e2e saves everything on the clipboard. What the shortcut
 copies can be pasted inside the test or `e2e mcp` session, and when the
-session ends, e2e puts back what you had. Whether the shortcut copies in a
-background app is up to the app: see [Keys](#keys). Available from
+session ends, e2e puts back what you had. In an app in the background,
+Copy and Cut in a text field send no key and leave the clipboard alone;
+for other controls, whether the shortcut copies is up to the app: see
+[Keys](#keys). Available from
 `@e2e-dev/desktop` 0.2.0: earlier releases leave the session's copy on the
 clipboard.
 

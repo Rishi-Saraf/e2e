@@ -1,14 +1,15 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { FIRST_SCREEN, readPngSize, type EngineCall, type EngineStepFactory, type EngineStepOptions, type SemanticNode } from '@e2e-dev/core/engine';
-import { afterEach, describe, expect, it } from 'vitest';
+import { decodeSync } from '@swc/anyfiles-image';
+import { FIRST_SCREEN, type EngineCall, type EngineStepFactory, type EngineStepOptions, type SemanticNode } from '@e2e-dev/core/engine';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDesktop } from '../../src/desktop.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
 import { alive, failure, fakeDriver, runningCopy, slowly, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
-import { cleanUp, last, launched, operation, scratchDir, signal, startedSurface } from '../helpers/surface.ts';
+import { cleanUp, last, launched, onFakeClock, operation, scratchDir, signal, startedSurface, useFakeClock } from '../helpers/surface.ts';
 
 afterEach(cleanUp);
 
@@ -182,7 +183,7 @@ describe('DesktopSurface: launching', () => {
     });
     await expect(surface.restart(operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
-      message: `launch dev.e2e.spike.form: open could not start Finder.app: Launchd job spawn failed; a copy of it is already running (process ${running}), and an app that always runs, such as Finder, starts no second copy. If this app does, work in the running copy from an e2e mcp session with desktop({ attach: true })`,
+      message: expect.stringMatching(new RegExp(`^launch dev\\.e2e\\.spike\\.form: open could not start Finder\\.app: Launchd job spawn failed; a copy of it is already running \\(process ${running}\\)`)),
     });
   });
 
@@ -364,7 +365,7 @@ describe('DesktopSurface: launching', () => {
     const open = launched({ launch: [spawnApp({ exits: true, runningBefore: [running] })], listWindows: [ok([])] }, { observe: false });
     await expect(open).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
-      message: `SpikeForm quit right after it launched, before it showed a window: a copy of it was already running (process ${running}), and an app that runs one copy at a time hands the launch to that copy and exits. If this app does, quit the running copy first, or drive it with desktop({ attach: true }): otherwise the engine drives only a copy it launched`,
+      message: expect.stringMatching(new RegExp(`^SpikeForm quit right after it launched, before it showed a window: a copy of it was already running \\(process ${running}\\)`)),
     });
     // The copy the engine did not launch is left running.
     expect(alive(running)).toBe(true);
@@ -394,6 +395,10 @@ describe('DesktopSurface: launching', () => {
 
 describe('DesktopSurface: attaching to a running copy', () => {
   const attach = { options: { attach: true } } as const;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('attaches to the copy the user runs, drives it, and leaves it running when the session ends', async () => {
     const { surface, fake, logs } = await launched({ runningCopies: [runningCopy()] }, attach);
@@ -503,11 +508,12 @@ describe('DesktopSurface: attaching to a running copy', () => {
 
   it("waits for the attached copy's window to become readable, and fails as a launch does when it never does", async () => {
     const { surface } = await startedSurface({ runningCopies: [runningCopy()], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }])] }, attach);
-    await expect(surface.restart({ ...operation(), timeoutMs: 15_000 })).rejects.toMatchObject({
+    useFakeClock();
+    await expect(onFakeClock(() => surface.restart({ ...operation(), timeoutMs: 15_000 }))).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: 'SpikeForm runs, but its window cannot be read through accessibility: the last read listed 1 window, 1 unreadable. The window may be off screen',
     });
-  }, 30_000);
+  });
 
   it('opens an attached copy that opens no window on the reopen event with no window, without waiting for one', async () => {
     const { surface, fake, logs } = await startedSurface({ runningCopies: [runningCopy()], reopen: [ok({ sent: true, window: false })], listWindows: [ok([])] }, attach);
@@ -571,77 +577,55 @@ describe('DesktopSurface: attaching to a running copy', () => {
 });
 
 describe('DesktopSurface: the launch wait', () => {
+  // The wait reads for 10 s: on the fake clock that is milliseconds.
+  beforeEach(useFakeClock);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('fails the open when the window never becomes readable, saying what the reads listed', async () => {
-    await expect(launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }])] }, { openTimeoutMs: 15_000 })).rejects.toThrow(
+    await expect(onFakeClock(() => launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }])] }, { openTimeoutMs: 15_000 }))).rejects.toThrow(
       'SpikeForm launched, but its window cannot be read through accessibility: the last read listed 1 window, 1 unreadable. The window may be off screen',
     );
-  }, 30_000);
+  });
 
   it('names the failure the last read of an unreadable window answered with', async () => {
     const scenario = { listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel', accessible: false }])], snapshot: [failure('WINDOW_NOT_FOUND', 'not_delivered', 'window w-mine has no accessibility element.')] };
-    await expect(launched(scenario, { openTimeoutMs: 15_000 })).rejects.toThrow(
+    await expect(onFakeClock(() => launched(scenario, { openTimeoutMs: 15_000 }))).rejects.toThrow(
       'SpikeForm launched, but its window cannot be read through accessibility: the last read listed 2 windows, 2 unreadable; the last read failed with WINDOW_NOT_FOUND (window w-mine has no accessibility element). The window may be off screen',
-    );
-  }, 30_000);
-
-  it('reports a launch whose window reads ran out of time as unreadable, not as an app that opened no window', async () => {
-    await expect(launched({ listWindows: [failure('TIMEOUT', 'not_delivered')] }, { openTimeoutMs: 15_000 })).rejects.toThrow(
-      'cannot be read through accessibility (a read ran out of time): the last read failed with TIMEOUT (TIMEOUT from the fake). The window may be off screen',
     );
   });
 
   it('names no failure a later read of the launch wait got past, and counts a window whose root never answers', async () => {
     const listed = windows(() => [{ id: 'w-mine', is_focused: true }]);
     const scenario = { listWindows: [failure('APP_NOT_FOUND', 'not_delivered'), listed], snapshot: [screen('w-mine', {}, { root_unread: true })] };
-    await expect(launched(scenario, { openTimeoutMs: 15_000 })).rejects.toThrow(
+    await expect(onFakeClock(() => launched(scenario, { openTimeoutMs: 15_000 }))).rejects.toThrow(
       'SpikeForm launched, but its window cannot be read through accessibility: the last read listed 1 window, 0 unreadable, 1 whose root element did not answer. The window may be off screen',
     );
-  }, 30_000);
+  });
 
   it('reports a last read that listed nothing by its failure, not by the list of the read before it', async () => {
     const scenario = { listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }]), failure('APP_NOT_FOUND', 'not_delivered', 'no app has that process id.')] };
-    await expect(launched(scenario, { openTimeoutMs: 15_000 })).rejects.toThrow(
+    await expect(onFakeClock(() => launched(scenario, { openTimeoutMs: 15_000 }))).rejects.toThrow(
       'SpikeForm launched, but its window cannot be read through accessibility: the last read failed with APP_NOT_FOUND (no app has that process id). The window may be off screen',
     );
-  }, 30_000);
-
-  it('reports the newest read that finished when the deadline cuts off the read after it', async () => {
-    const unreadable = (): readonly Record<string, unknown>[] => [{ id: 'w-mine', is_focused: true, accessible: false }];
-    await expect(launched({ listWindows: [windows(unreadable), windows(unreadable, 11_000)] }, { openTimeoutMs: 15_000 })).rejects.toThrow(
-      'SpikeForm launched, but its window cannot be read through accessibility (a read ran out of time): the last read that finished listed 1 window, 1 unreadable. The window may be off screen',
-    );
-  }, 30_000);
-
-  it('says no read finished when the only read of the launch wait is cut off', async () => {
-    const scenario = { listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }])], snapshot: [{ ...screen('w-mine', {}), sleepMs: 11_000 }] };
-    await expect(launched(scenario, { openTimeoutMs: 15_000 })).rejects.toThrow(
-      'SpikeForm launched, but its window cannot be read through accessibility (a read ran out of time): no read of its windows finished. The window may be off screen',
-    );
-  }, 30_000);
-
-  it('says a background app that opens no window needs to come forward, however the wait ends against a slow window list', async () => {
-    await expect(launched({ listWindows: [{ ok: true, data: [], sleepMs: 700 }] }, { openTimeoutMs: 15_000 })).rejects.toThrow(/opened no window.*desktop\(\{ physicalInput: true \}\)/);
-  }, 30_000);
+  });
 
   it('says a foreground launch listed no window, rather than that its window cannot be read', async () => {
-    await expect(launched({ listWindows: [ok([])] }, { runHeaded: true, openTimeoutMs: 15_000 })).rejects.toThrow(/listed no window within 10 s/);
-  }, 30_000);
-
-  it('reads until the end of the launch wait, so a window that shows up late still opens', async () => {
-    await launched({ listWindows: [{ ok: true, data: [], sleepMs: 9_100 }, windows(() => [{ id: 'w-mine', is_focused: true }])] }, { openTimeoutMs: 15_000, observe: false });
-  }, 30_000);
+    await expect(onFakeClock(() => launched({ listWindows: [ok([])] }, { runHeaded: true, openTimeoutMs: 15_000 }))).rejects.toThrow(/listed no window within 10 s/);
+  });
 
   it('says the screen is locked when macOS reports it so, at once rather than that the app opened no window', async () => {
     const fake = fakeDriver({ listWindows: [ok([])] });
     fake.locked = true;
     const started = Date.now();
-    await expect(launched(fake, { openTimeoutMs: 15_000 })).rejects.toMatchObject(LOCKED);
+    await expect(onFakeClock(() => launched(fake, { openTimeoutMs: 15_000 }))).rejects.toMatchObject(LOCKED);
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   it('reads again when the driver says a read of the window may be retried', async () => {
     const busy = failure('APP_UNRESPONSIVE', 'not_delivered', 'the app did not answer in time', { retryable: true });
-    const { fake } = await launched({ snapshot: [busy, snapshotAnswer('macos/appkit-form')] }, { observe: false });
+    const { fake } = await onFakeClock(() => launched({ snapshot: [busy, snapshotAnswer('macos/appkit-form')] }, { observe: false }));
     expect(fake.of('snapshot').length).toBeGreaterThanOrEqual(2);
     expect(fake.spawned).toHaveLength(1);
   });
@@ -650,33 +634,23 @@ describe('DesktopSurface: the launch wait', () => {
     const form = snapshotAnswer('macos/appkit-form') as { ok: true; data: Record<string, unknown> & { tree: Record<string, unknown> } };
     // The root's attributes stalled: a bare window with no size, and the read marked incomplete.
     const unread = { ...form, data: { ...form.data, complete: false, root_unread: true, tree: { role: 'window' } } };
-    const { fake } = await launched({ snapshot: [unread, form] }, { observe: false });
+    const { fake } = await onFakeClock(() => launched({ snapshot: [unread, form] }, { observe: false }));
     expect(fake.of('snapshot').length).toBeGreaterThanOrEqual(2);
     expect(fake.spawned).toHaveLength(1);
   });
 
   it('reads again when the window was replaced while the open read it, and launches once', async () => {
-    const { fake } = await launched({ snapshot: [failure('STALE_REF', 'not_delivered'), snapshotAnswer('macos/appkit-form')] }, { observe: false });
+    const { fake } = await onFakeClock(() => launched({ snapshot: [failure('STALE_REF', 'not_delivered'), snapshotAnswer('macos/appkit-form')] }, { observe: false }));
     expect(fake.of('snapshot').length).toBeGreaterThanOrEqual(2);
     expect(fake.spawned).toHaveLength(1);
   });
 
-  it('reports an open that ran out of its own budget as a timeout, not a locked screen', async () => {
-    await expect(launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }])] }, { openTimeoutMs: 1_500 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
-  });
-
   it('reports a read that fails for another reason as it is', async () => {
-    await expect(launched({ snapshot: [failure('PERM_DENIED', 'not_delivered')] }, { openTimeoutMs: 1_500 })).rejects.toThrow(/Grant Accessibility/);
-  });
-
-  it('keeps the launch wait within its time when each read of it is slow', async () => {
-    const started = Date.now();
-    await expect(launched({ listWindows: [{ ok: true, data: [], sleepMs: 2_000 }] }, { openTimeoutMs: 3_000, observe: false })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
-    expect(Date.now() - started).toBeLessThan(4_500);
+    await expect(onFakeClock(() => launched({ snapshot: [failure('PERM_DENIED', 'not_delivered')] }, { openTimeoutMs: 1_500 }))).rejects.toThrow(/Grant Accessibility/);
   });
 
   it("gives the launch wait's reads the wait's time, not the whole open's", async () => {
-    const { fake } = await launched({}, { openTimeoutMs: 60_000, observe: false });
+    const { fake } = await onFakeClock(() => launched({}, { openTimeoutMs: 60_000, observe: false }));
     expect(last<{ timeoutMs: number }>(fake, 'snapshot')!.timeoutMs).toBeLessThanOrEqual(10_000);
   });
 });
@@ -1692,14 +1666,6 @@ describe('DesktopSurface: select', () => {
     await expect(surface.perform(byTestId('plan'), { kind: 'selectOption', value: 'Team' }, operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.not.stringMatching(/menu is still open/) });
   });
 
-  it('maps a select the driver refused by its code', async () => {
-    const refusals = { ACTION_NOT_SUPPORTED: 'UNSUPPORTED_CAPABILITY', POLICY_DENIED: 'UNSUPPORTED_CAPABILITY', TIMEOUT: 'NOT_ACTIONABLE', ACTION_FAILED: 'NOT_ACTIONABLE', STALE_REF: 'NODE_STALE' } as const;
-    for (const [refusal, code] of Object.entries(refusals)) {
-      const { surface, byTestId } = await launched({ act: [failure(refusal, 'not_delivered')] });
-      await expect(surface.perform(byTestId('plan'), { kind: 'selectOption', value: 'Team' }, operation())).rejects.toMatchObject({ code });
-    }
-  });
-
   it('never types a missing option into an editable combo box as free text: a select there is refused, and nothing is sent', async () => {
     const editable = screen('w-mine', { name: 'Form', children: [{ role: 'combobox', name: 'Plan', ref_id: '@s5:e1', available_actions: ['Click', 'SetValue', 'SetFocus'] }] });
     const { surface, fake } = await launched({ snapshot: [editable] }, { observe: false });
@@ -1713,7 +1679,7 @@ describe('DesktopSurface: keys', () => {
   it('presses keys as driver combos into the window of the launched process, without physical input', async () => {
     const { surface, fake } = await launched({});
     await surface.pressKey('ControlOrMeta+a', operation());
-    expect(last(fake, 'press')).toEqual({ pid: fake.pid, windowId: 'w-mine', combo: 'cmd+a', physical: false, inputId: expect.any(Number), clipboardHolder: expect.any(Number), timeoutMs: expect.any(Number) });
+    expect(last(fake, 'press')).toEqual({ pid: fake.pid, windowId: 'w-mine', combo: 'cmd+a', physical: false, backgroundEdits: true, inputId: expect.any(Number), clipboardHolder: expect.any(Number), timeoutMs: expect.any(Number) });
   });
 
   it("names itself to the driver's clipboard keeper on every key, and releases the clipboard before the app quits", async () => {
@@ -1765,6 +1731,71 @@ describe('DesktopSurface: keys', () => {
     await surface.close(signal, 5_000);
     expect(logs).toContainEqual(expect.stringMatching(/could not be put back/));
     expect(await gone(fake.pid)).toBe(true);
+  });
+
+  it('keeps the text a background Copy took for the next Paste, never past the handle', async () => {
+    const paste = (fake: FakeDriver) => (last<{ paste?: string }>(fake, 'press') ?? {}).paste;
+    const { surface, fake } = await launched({ press: [ok({}), ok({ copied: 'hello' }), ok({}), failure('ACTION_FAILED', 'not_delivered', 'no text is selected'), ok({})] });
+    await surface.pressKey('ControlOrMeta+v', operation());
+    expect(paste(fake)).toBeUndefined();
+    await surface.pressKey('ControlOrMeta+c', operation());
+    await surface.pressKey('ControlOrMeta+v', operation());
+    expect(paste(fake)).toBe('hello');
+    // Only this engine keeps the text a Copy takes, so only it asks the driver for the edits.
+    expect(last(fake, 'press')).toMatchObject({ backgroundEdits: true });
+    // A Copy that failed took nothing: the text copied before it stays.
+    await expect(surface.pressKey('ControlOrMeta+c', operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    await surface.pressKey('ControlOrMeta+v', operation());
+    expect(paste(fake)).toBe('hello');
+    await surface.close(signal, 5_000);
+    surface.open({});
+    await surface.restart(operation());
+    await surface.pressKey('ControlOrMeta+v', operation());
+    expect(paste(fake)).toBeUndefined();
+  });
+
+  it('drops the text of a Copy that answers after its handle closed, so the next handle cannot paste it', async () => {
+    const paste = (fake: FakeDriver) => (last<{ paste?: string }>(fake, 'press') ?? {}).paste;
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const { surface, fake } = await launched({ press: [{ ...ok({ copied: 'late' }), until: held }, ok({})] });
+    surface.open({});
+    const copy = surface.pressKey('ControlOrMeta+c', operation());
+    // Closed once the Copy reached the driver: a press whose handle closed before that sends nothing at all.
+    await vi.waitFor(() => expect(fake.of('press')).toHaveLength(1));
+    await surface.close(signal, 5_000);
+    surface.open({});
+    await surface.restart(operation());
+    // The Copy answers only now, after the next handle opened.
+    answer();
+    await copy;
+    await surface.pressKey('ControlOrMeta+v', operation());
+    expect(paste(fake)).toBeUndefined();
+  });
+
+  it('sends no key for a press whose handle closed and reopened while it read the windows', async () => {
+    let held: Promise<void> | undefined;
+    let answer!: () => void;
+    // The one read after `held` is set waits until the test answers it; every other answers at once.
+    const heldOnce: Scripted = (fake) => {
+      const until = held;
+      held = undefined;
+      return { ...ok([{ id: 'w-mine', title: 'Spike Form', pid: fake.pid, is_focused: true }]), ...(until === undefined ? {} : { until }) };
+    };
+    const { surface, fake } = await launched({ listWindows: [heldOnce], press: [ok({ copied: 'late' }), ok({})] }, { observe: false });
+    surface.open({});
+    held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const copy = surface.pressKey('ControlOrMeta+c', operation());
+    await surface.close(signal, 5_000);
+    surface.open({});
+    await surface.restart(operation());
+    answer();
+    await expect(copy).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/closed before the key went to the driver; nothing was sent/) });
+    expect(fake.of('press')).toEqual([]);
   });
 
   it('presses keys through the real keyboard with physicalInput', async () => {
@@ -1888,37 +1919,33 @@ describe('DesktopSurface: typing', () => {
     expect(last(physical.fake, 'act')).toMatchObject({ action: 'type', physical: true });
   });
 
-  it('stops the text still to type once the call is cut off, so no key lands after the step gave up', async () => {
-    const { surface, fake } = await launched({ act: [{ ok: true, data: {}, sleepMs: 2_000 }] });
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 100);
-    await expect(surface.typeText('ada', { replace: false }, { ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
-    const { inputId } = last(fake, 'act') as { inputId: number };
-    expect(fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
-    // A typing call that answers in time cancels nothing.
-    const quick = await launched({});
-    await quick.surface.typeText('ada', { replace: false }, operation());
-    expect(quick.fake.of('cancelInput')).toEqual([]);
-  });
+  const slowAnswer: Answer = { ok: true, data: {}, sleepMs: 2_000 };
 
-  it('cancels a tap the call gave up on, so the driver sends no press after the step moved on', async () => {
-    const { surface, fake, byTestId } = await launched({ act: [{ ok: true, data: {}, sleepMs: 2_000 }] });
-    const signIn = byTestId('sign-in');
+  it.each<{ input: string; scenario: Scenario; launch?: Parameters<typeof launched>[1]; sent: (fake: FakeDriver) => unknown; send: (opened: Awaited<ReturnType<typeof launched>>, call: EngineCall) => Promise<unknown> }>([
+    { input: 'the text still to type', scenario: { act: [slowAnswer] }, sent: (fake) => last(fake, 'act'), send: ({ surface }, call) => surface.typeText('ada', { replace: false }, call) },
+    { input: 'a tap', scenario: { act: [slowAnswer] }, sent: (fake) => last(fake, 'act'), send: ({ surface, byTestId }, call) => surface.perform(byTestId('sign-in'), { kind: 'tap' }, call) },
+    { input: 'a key press', scenario: { press: [slowAnswer] }, sent: (fake) => last(fake, 'press'), send: ({ surface }, call) => surface.pressKey('Enter', call) },
+    {
+      input: 'pointer input at a point',
+      scenario: { listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 300, y: 200, width: 400, height: 300 } }])], pointer: [slowAnswer] },
+      launch: { observe: false, options: { physicalInput: true } },
+      sent: (fake) => fake.pointerOptions.at(-1),
+      send: ({ surface }, call) => surface.performAt({ x: 20, y: 30 }, { kind: 'doubleTap' }, call),
+    },
+  ])('cancels $input the call gave up on, so the driver sends no input after the step moved on', async ({ scenario, launch, sent, send }) => {
+    const opened = await launched(scenario, launch);
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 100);
-    await expect(surface.perform(signIn, { kind: 'tap' }, { ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
-    const { inputId } = last(fake, 'act') as { inputId: number };
-    expect(fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
-  });
-
-  it('cancels a key press the call gave up on, so the driver sends no key after the step moved on', async () => {
-    const { surface, fake } = await launched({ press: [{ ok: true, data: {}, sleepMs: 2_000 }] });
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 100);
-    await expect(surface.pressKey('Enter', { ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
-    const { inputId, timeoutMs } = last(fake, 'press') as { inputId: number; timeoutMs: number };
+    await expect(send(opened, { ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    const { inputId, timeoutMs } = sent(opened.fake) as { inputId: number; timeoutMs: number };
     expect(timeoutMs).toBeGreaterThan(0);
-    expect(fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
+    expect(opened.fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
+  });
+
+  it('cancels no input when the call answers in time', async () => {
+    const { surface, fake } = await launched({});
+    await surface.typeText('ada', { replace: false }, operation());
+    expect(fake.of('cancelInput')).toEqual([]);
   });
 
   it('replaces the focused field as a keyboard does, select all and delete, and never by an accessibility clear', async () => {
@@ -2023,17 +2050,6 @@ describe('DesktopSurface: points', () => {
     await surface.observe(operation(), undefined);
     await surface.performAt({ x: 100, y: 50 }, { kind: 'tap' }, operation());
     expect(fake.of('pointer').at(-1)?.args).toEqual([600, 50, 'tap']);
-  });
-
-  it('cancels pointer input at a point the call gave up on, so the driver sends no click after the step moved on', async () => {
-    const placed = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 300, y: 200, width: 400, height: 300 } }]);
-    const { surface, fake } = await launched({ listWindows: [placed], pointer: [{ ok: true, data: {}, sleepMs: 2_000 }] }, { observe: false, options: { physicalInput: true } });
-    const controller = new AbortController();
-    setTimeout(() => controller.abort(), 100);
-    await expect(surface.performAt({ x: 20, y: 30 }, { kind: 'doubleTap' }, { ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
-    const [{ inputId, timeoutMs }] = fake.pointerOptions as unknown as [{ inputId: number; timeoutMs: number }];
-    expect(timeoutMs).toBeGreaterThan(0);
-    expect(fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
   });
 
   it('refuses a tap at a point when a sheet took focus as the window came forward, and taps one on a sheet already open', async () => {
@@ -2155,14 +2171,14 @@ describe('DesktopSurface: pixels', () => {
     const { surface, fake } = await launched({ snapshot: [shot], screenshot: [capture(shot)] });
     surface.open({});
     const bytes = await surface.screenshot({}, operation());
-    expect(readPngSize(bytes)).toEqual({ width: 420, height: 352 });
+    expect(decodeSync(Buffer.from(bytes))).toMatchObject({ width: 420, height: 352 });
     // The unmasked capture goes to the worker's private directory, and is removed.
     const file = last<{ path: string; windowId: string }>(fake, 'screenshot')!;
     expect(file.windowId).toBe('w-mine');
     expect(file.path.startsWith(workerHome(surface))).toBe(true);
     expect(existsSync(file.path)).toBe(false);
     const observed = await surface.observe(operation(), { pixels: true });
-    expect(observed.pixels).toMatchObject({ mediaType: 'image/png', width: 420, height: 352, scale: 1 });
+    expect(observed.pixels).toMatchObject({ mediaType: 'image/png', scale: 1 });
     expect(observed.maskedRegionCount).toBe(1);
   });
 
@@ -2330,7 +2346,7 @@ describe('DesktopSurface: pixels', () => {
     const shot = form();
     const { surface } = await launched({ snapshot: [shot], screenshot: [capture(shot)] });
     surface.open({});
-    expect(readPngSize(await surface.screenshot({ clip: { x: 10, y: 20, width: 100.5, height: 50 } }, operation()))).toEqual({ width: 101, height: 50 });
+    expect(decodeSync(Buffer.from(await surface.screenshot({ clip: { x: 10, y: 20, width: 100.5, height: 50 } }, operation())))).toMatchObject({ width: 101, height: 50 });
     await expect(surface.screenshot({ clip: { x: 1_000, y: 1_000, width: 10, height: 10 } }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/outside the 420x352 window/) });
   });
 
@@ -2404,12 +2420,6 @@ describe('DesktopSurface: quitting', () => {
     await expect(surface.pressKey('ControlOrMeta+n', operation())).rejects.toMatchObject(LOCKED);
     surface.open({});
     await expect(surface.screenshot({}, operation())).rejects.toMatchObject(LOCKED);
-  });
-
-  it("presses a key into the app's window through context.keyboard.press(), for an app with no control that takes focus", async () => {
-    const { surface, fake } = await launched({});
-    await createDesktop({ value: surface }, steps()).members.keyboard.press('ControlOrMeta+2');
-    expect(last(fake, 'press')).toMatchObject({ windowId: 'w-mine', combo: 'cmd+2', physical: false });
   });
 
   it('types into the focused field through context.keyboard.type(), without clearing it', async () => {

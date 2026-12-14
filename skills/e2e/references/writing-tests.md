@@ -305,10 +305,11 @@ test.each([{ user: 'Ada' }, { user: 'Grace' }])('signs in as $user', async ({ us
 test.setup('sign in', { sessions: ['admin'] }, async ({ app, screen, session }) => {}); // see Sign-in sessions
 ```
 
-- Import `test`, `describe`, and the hooks from `e2e`, or from
-  `@e2e-dev/web`, `@e2e-dev/mobile`, or `@e2e-dev/desktop` to type their
-  fixture. A `test.extend()` chain registers hooks that see its fixtures
-  through `test.beforeEach`.
+- Import `test`, `describe`, and the hooks from the project's
+  `tests/e2e-fixtures.ts` (`createTest(config)`) when one exists, otherwise from
+  `e2e` or from `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/electron`, or
+  `@e2e-dev/desktop` to type their fixture. A `test.extend()` chain registers
+  hooks that see its fixtures through `test.beforeEach`.
 - Everything registers at import, so a `describe` body is synchronous
   (`async` is a `COLLECTION_ERROR`).
 - `test.only` and `describe.only` are for local runs: CI fails with
@@ -436,6 +437,9 @@ is synchronous. `toHaveText` compares the whole normalized text,
 `toContainText(['Alpha', 'Beta'])` needs each entry in a distinct match, in
 order, extra matches allowed.
 
+In `toMatchObject`, use `expect.stringMatching(/^paid$/)` to test a string.
+A bare `/^paid$/` expects a RegExp with the same source and flags.
+
 ```ts
 await expect(screen.getByRole('dialog')).not.toBeVisible({ timeout: 10_000 });
 await expect(context).toHaveURL('/dashboard');   // relative to the base URL, or a RegExp
@@ -449,6 +453,8 @@ await expect(loadOrder(-1)).rejects.toThrow(NotFoundError); // resolves/rejects:
 - `expect.poll(read)` re-reads a computed value until a value matcher
   passes. `expect(fn).toPass()` retries a block of assertions that must
   pass together. `expect.soft(x)` keeps a failure and lets the body run on.
+- You can reuse `expect.stringMatching` across fields and poll reads.
+  Even with `g` or `y`, each comparison starts at index 0.
 - Screenshots: `await expect(screen).toHaveScreenshot('home.png')`. The
   first run writes the file and fails: look at it, commit it, rerun.
   Files are per target and OS, so write CI's from a CI job with `-u`
@@ -632,18 +638,26 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 ```
 
 - `session` names a saved session, and the test must list it in `sessions`
-  (or `session`), else `INVALID_CONFIG`. Without it the context starts
-  signed out. Electron saves no sessions.
+  (or `session`), else `INVALID_CONFIG`. Without it, browser and Electron
+  contexts start signed out; mobile takes another free device from the
+  pool with its existing app data (mobile and Electron save no sessions).
+- `storage` restores a Blob from a launched context on the same app and engine.
+  Choose either `storage` or `session`. Omit both for a fresh context.
+- `signal` cancels opening and operations on the new context.
 - `name` labels the context's steps and video in the report: 1 to 64
   letters, numbers, `_`, `-`, or `.`, unique in the test whatever the case,
-  never `default`, `video`, or `launch-<n>`.
+  never `default` or `video`.
 - It closes with the test, or earlier with `reviewer.close()`.
 - `UNSUPPORTED_CAPABILITY` on desktop, on mobile with no other free device
   or a leased pool, and on a web target on `connect.reconnectEndpoint`. An
-  attempt-scoped provider leases a fresh browser for each context. Where it
-  fails, open a host with
-  `launch` from `@e2e-dev/core`: see the
-  [chat example](https://e2e.com/docs/core#open-a-host-inside-a-test).
+  attempt-scoped provider leases a fresh browser for each context.
+- `launch()` runs independently even inside a test. Close the context with
+  `await using` or `await context.close()`. Use the test's `context.create()`
+  to include steps and video in the report.
+- Import `Context` from `e2e` for the test fixture and from `@e2e-dev/core`
+  for `launch()`. Only launched contexts expose `storage`.
+  On `web()`, if `context.storage.set(blob)` fails with `SESSION_INVALID`,
+  the open tabs and their storage stay intact.
 
 Full reference: docs/reference/context.mdx.
 
@@ -672,7 +686,8 @@ user".
   `emulateMedia({ colorScheme, reducedMotion })`.
 - **Dialogs and downloads:** register `onDialog('accept' | 'dismiss' |
   handler)` before the tap that opens the dialog (an unanswered dialog
-  fails the next step with `INVALID_STATE`); `waitForDownload(() =>
+  fails the next step with `INVALID_STATE`, and an assertion or
+  `waitForURL` already waiting fails at once); `waitForDownload(() =>
   trigger)` returns `{ path, absolutePath, suggestedFilename }`: read the
   saved file through `absolutePath`.
 - **Identity:** `context.metadata.browser` (`'chromium'`, `'firefox'`, or

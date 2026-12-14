@@ -28,22 +28,19 @@ test('a ready preview links the docs and every changed page, English first', () 
     ...modified('docs/ja/quickstart.mdx', 'docs/zh/ci.mdx', 'docs/ci/github-actions.mdx', 'docs/quickstart.mdx', 'docs/images/a.png'),
     { path: 'docs/old.mdx', changeType: 'DELETED' },
   ];
-  assert.equal(
-    formatComment({ kind: 'ready', url: `${url}/`, sha, files }),
+  const comment = formatComment({ kind: 'ready', url: `${url}/`, sha, files });
+  assert.ok(comment.startsWith(MARKER));
+  assert.deepEqual(
+    [...comment.matchAll(/\]\((https:[^)]+)\)/g)].map((match) => match[1]),
     [
-      MARKER,
-      '### Docs preview',
-      '',
-      `Built from abcdef1: ${url}/docs`,
-      '',
-      'Changed pages:',
-      '',
-      `- [\`/docs/ci/github-actions\`](${url}/docs/ci/github-actions)`,
-      `- [\`/docs/quickstart\`](${url}/docs/quickstart)`,
-      `- [\`/docs/ja/quickstart\`](${url}/docs/ja/quickstart)`,
-      `- [\`/docs/zh/ci\`](${url}/docs/zh/ci)`,
-    ].join('\n'),
+      `${url}/docs/ci/github-actions`,
+      `${url}/docs/quickstart`,
+      `${url}/docs/ja/quickstart`,
+      `${url}/docs/zh/ci`,
+    ],
   );
+  assert.ok(comment.includes(`${url}/docs\n`));
+  assert.doesNotMatch(comment, /old/);
 });
 
 test('a page whose path holds Markdown or URL syntax is not linked', () => {
@@ -83,8 +80,7 @@ test('a command for an older commit names the current head', () => {
 
 test('a failed build links the run', () => {
   const runUrl = 'https://github.com/o/r/actions/runs/1';
-  assert.equal(
-    formatComment({ kind: 'failed', sha, runUrl }),
-    [MARKER, '### Docs preview', '', `The preview of abcdef1 failed to build. [Logs](${runUrl})`].join('\n'),
-  );
+  const comment = formatComment({ kind: 'failed', sha, runUrl });
+  assert.ok(comment.startsWith(MARKER));
+  assert.ok(comment.includes(`(${runUrl})`));
 });

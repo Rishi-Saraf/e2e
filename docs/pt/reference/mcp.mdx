@@ -66,6 +66,9 @@ O alvo em que uma sessão abre quando `open_session` não indica nenhum.
 Mostra o navegador ou o simulador, quando a engine suporta isso, em toda
 sessão cujo `open_session` não define `headed`.
 
+`--headless` está obsoleto: não faz nada, já que as sessões são headless por
+padrão, e imprime um aviso. Ele será removido não antes de 1º de abril de 2027.
+
 #### `--max-sessions`
 
 Quantas sessões podem ficar abertas ao mesmo tempo, de 1 a 16. No
@@ -337,7 +340,7 @@ Test lines: 2, 1 failed.
 - Cada ação ou matcher em `screen` espera `timeout` por padrão. Um `timeout`
   nas opções da própria linha o substitui. Sem `timeout`, cada um espera
   5000 ms, ou o [`actionTimeout`](/reference/config#actiontimeout) ou o
-  [`assertionTimeout`](/reference/config#assertiontimeout) da configuração
+  [`expect.timeout`](/reference/config#expect-timeout) da configuração
   quando esse valor é menor. `app` e a fixture da engine esperam como em um
   teste.
 - `await import()` aceita um módulo nativo do Node ou o caminho absoluto de um
@@ -612,7 +615,13 @@ padrão, então a sessão não tem credenciais, segredos nem ferramentas do proj
 ```txt
 open_session {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}
 open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "com.example.app"}}
+open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
+
+A partir do `e2e` 0.27.0, as instruções do servidor dizem ao agente que ele
+pode abrir um app desktop dessa forma, então um pedido como “abra a
+calculadora” chega ao `e2e mcp` mesmo sem a
+[skill `desktop-computer-use`](/coding-agents#use-a-desktop-app).
 
 Para passar opções, ou para indicar um export, escreva `engine` como um
 objeto:
@@ -794,7 +803,7 @@ On screen, closest to what the locator asked for:
 - **O que roda.** Os hooks `beforeAll` do teste, as fixtures de
   `test.extend()` dele, os hooks `beforeEach` e o corpo do teste, com as mesmas
   fixtures, localizadores, `expect`, `timeout`, `actionTimeout` e
-  `assertionTimeout` de uma execução. A sessão não abre a URL do app nem
+  `expect.timeout` de uma execução. A sessão não abre a URL do app nem
   inicia o app fixado antes; o próprio teste abre o app.
 - **Onde ele fica parado.** Na primeira falha ou no fim do corpo. Nada é
   desmontado. O texto de abertura começa com o resultado, como acima, com os
@@ -868,7 +877,7 @@ assim: cada um abre uma sessão e passa o id dela em todo `tools`, `call` e
 | `NO_SESSION` | Um id de `session` que não está aberto. Para uma sessão que está fechando ou já terminou, a mensagem diz o motivo. |
 | `SESSION_OPEN` | Um `open_session` além do limite, ou enquanto o servidor está sendo encerrado. |
 | `CONFIG_IN_USE` | Um `open_session` com outra configuração enquanto há sessões abertas, ou com uma configuração ao lado de sessões abertas com `engine`. |
-| `ENGINE_IN_USE` | Uma segunda sessão em uma engine criada dentro de um pacote. |
+| `ENGINE_IN_USE` | Uma segunda sessão em uma engine criada dentro de um pacote, ou uma sessão em uma engine que outro dono no mesmo processo controla, como um host de `launch()`. |
 | `CANCELLED` | Um `open_session` que o cliente cancelou ou do qual se desconectou, ou durante o qual o servidor foi encerrado, assim que o que a abertura iniciou tiver parado. |
 
 - Uma sessão ocupa o slot dela de `open_session` até a tentativa dela fechar,

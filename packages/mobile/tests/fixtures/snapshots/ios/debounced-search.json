@@ -1,232 +1,270 @@
 {
   "nodes": [
     {
+      "index": 0,
+      "type": "Application",
+      "role": "UIApplication",
+      "label": "e2e Benchmark",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 402,
+        "height": 874
+      },
       "enabled": true,
       "depth": 0,
-      "label": "e2e Benchmark",
+      "pid": 14645,
       "hittable": false,
-      "type": "Application",
-      "rect": {
-        "height": 874,
-        "y": 0,
-        "x": 0,
-        "width": 402
-      },
-      "index": 0,
       "ref": "e1",
       "kind": "application"
     },
     {
+      "index": 1,
+      "parentIndex": 0,
+      "type": "NavigationBar",
+      "role": "UINavigationBar",
+      "identifier": "Debounced Search",
+      "rect": {
+        "x": 0,
+        "y": 62,
+        "width": 402,
+        "height": 54
+      },
       "enabled": true,
       "depth": 1,
-      "label": "Benchmark Examples",
-      "parentIndex": 0,
+      "pid": 14645,
       "hittable": true,
-      "rect": {
-        "y": 0,
-        "x": 0,
-        "height": 874,
-        "width": 402
-      },
-      "type": "Other",
-      "index": 1,
       "ref": "e2",
-      "kind": "other"
-    },
-    {
-      "enabled": true,
-      "depth": 2,
-      "label": "Benchmark Examples",
-      "identifier": "Debounced Search",
-      "parentIndex": 1,
-      "hittable": true,
-      "rect": {
-        "y": 62,
-        "x": 0,
-        "height": 54,
-        "width": 402
-      },
-      "type": "NavigationBar",
-      "index": 2,
-      "ref": "e3",
       "kind": "navigation-bar"
     },
     {
-      "enabled": true,
-      "depth": 3,
+      "index": 2,
+      "parentIndex": 1,
+      "type": "Button",
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
       "identifier": "BackButton",
-      "parentIndex": 2,
-      "hittable": true,
       "rect": {
-        "y": 62,
         "x": 16,
-        "height": 44,
-        "width": 44
+        "y": 62,
+        "width": 44,
+        "height": 44
       },
-      "type": "Button",
-      "index": 3,
-      "ref": "e4",
+      "enabled": true,
+      "depth": 2,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
-      "rect": {
-        "width": 151.33333333333331,
-        "height": 20.66666666666667,
-        "y": 73.66666666666666,
-        "x": 125.33333333333331
-      },
-      "parentIndex": 2,
-      "hittable": true,
-      "label": "Debounced Search",
-      "index": 4,
-      "enabled": true,
+      "index": 3,
+      "parentIndex": 1,
       "type": "StaticText",
-      "depth": 3,
+      "role": "UILabel",
+      "label": "Debounced Search",
+      "rect": {
+        "x": 125.33333333333331,
+        "y": 73.66666666666666,
+        "width": 151.33333333333331,
+        "height": 20.66666666666667
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e4",
+      "kind": "text"
+    },
+    {
+      "index": 4,
+      "parentIndex": 0,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Search for and select \"Benchmark Target\"",
+      "rect": {
+        "x": 16,
+        "y": 132,
+        "width": 370,
+        "height": 15.666666030883789
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 14645,
+      "hittable": true,
       "ref": "e5",
       "kind": "text"
     },
     {
-      "rect": {
-        "width": 402,
-        "height": 874,
-        "y": 0,
-        "x": 0
-      },
-      "parentIndex": 1,
-      "hittable": true,
-      "label": "Search for and select \"Benchmark Target\"",
       "index": 5,
-      "enabled": true,
-      "type": "Other",
-      "depth": 2,
-      "ref": "e6",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "width": 402,
-        "height": 758,
-        "y": 116,
-        "x": 0
-      },
-      "parentIndex": 5,
-      "hittable": true,
-      "index": 6,
-      "enabled": true,
-      "type": "Other",
-      "depth": 3,
-      "ref": "e7",
-      "kind": "other",
-      "inheritsLabel": true
-    },
-    {
-      "rect": {
-        "width": 370,
-        "height": 15.666666030883789,
-        "y": 132,
-        "x": 16
-      },
-      "parentIndex": 6,
-      "hittable": true,
-      "index": 7,
-      "enabled": true,
+      "parentIndex": 4,
       "type": "StaticText",
-      "depth": 4,
-      "ref": "e8",
-      "kind": "text",
-      "inheritsLabel": true
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Search for and select \"Benchmark Target\"",
+      "rect": {
+        "x": 16,
+        "y": 132,
+        "width": 370,
+        "height": 15.666666030883789
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e6",
+      "kind": "text"
     },
     {
-      "rect": {
-        "width": 368,
-        "height": 39.33333206176758,
-        "y": 160.66666793823242,
-        "x": 17
-      },
-      "parentIndex": 6,
-      "hittable": true,
-      "enabled": true,
-      "index": 8,
-      "identifier": "search-input",
-      "placeholder": "Search…",
+      "index": 6,
+      "parentIndex": 0,
       "type": "TextField",
-      "depth": 4,
-      "ref": "e9",
+      "role": "RCTUITextField",
+      "subrole": "UITextField",
+      "value": "Search…",
+      "placeholder": "Search…",
+      "identifier": "search-input",
+      "rect": {
+        "x": 17,
+        "y": 160.66666793823242,
+        "width": 368,
+        "height": 39.33333206176758
+      },
+      "enabled": true,
+      "depth": 1,
+      "password": false,
+      "editable": true,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e7",
       "kind": "text-field"
     },
     {
-      "rect": {
-        "width": 370,
-        "height": 645,
-        "y": 213,
-        "x": 16
-      },
-      "parentIndex": 6,
-      "hittable": true,
-      "label": "Vertical scroll bar, 1 page",
-      "enabled": true,
-      "index": 9,
-      "identifier": "search-results",
+      "index": 7,
+      "parentIndex": 0,
       "type": "Other",
-      "depth": 4,
+      "role": "RCTScrollViewComponentView",
+      "subrole": "UIView",
+      "identifier": "search-results",
+      "rect": {
+        "x": 16,
+        "y": 213,
+        "width": 370,
+        "height": 645
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e8",
+      "kind": "other"
+    },
+    {
+      "index": 8,
+      "parentIndex": 7,
+      "type": "ScrollView",
+      "role": "RCTEnhancedScrollView",
+      "subrole": "UIScrollView",
+      "rect": {
+        "x": 16,
+        "y": 213,
+        "width": 370,
+        "height": 645
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e9",
+      "kind": "scroll-area"
+    },
+    {
+      "index": 9,
+      "parentIndex": 8,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Vertical scroll bar, 1 page",
+      "value": "0%",
+      "rect": {
+        "x": 353,
+        "y": 213,
+        "width": 30,
+        "height": 599
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 14645,
+      "hittable": true,
       "ref": "e10",
       "kind": "other"
     },
     {
-      "rect": {
-        "width": 370,
-        "height": 645,
-        "y": 213,
-        "x": 16
-      },
-      "parentIndex": 9,
-      "hittable": true,
       "index": 10,
-      "enabled": true,
-      "type": "ScrollView",
-      "depth": 5,
-      "ref": "e11",
-      "kind": "scroll-area",
-      "inheritsLabel": true
-    },
-    {
-      "rect": {
-        "width": 30,
-        "height": 599,
-        "y": 213,
-        "x": 353
-      },
-      "parentIndex": 10,
-      "hittable": true,
-      "index": 11,
-      "enabled": true,
-      "value": "0%",
+      "parentIndex": 8,
       "type": "Other",
-      "depth": 6,
-      "ref": "e12",
-      "kind": "other",
-      "inheritsLabel": true
-    },
-    {
-      "rect": {
-        "width": 278,
-        "height": 30,
-        "y": 825,
-        "x": 62
-      },
-      "parentIndex": 10,
-      "hittable": true,
+      "role": "_UIScrollViewScrollIndicator",
       "label": "Horizontal scroll bar, 1 page",
-      "index": 12,
-      "enabled": true,
       "value": "0%",
+      "rect": {
+        "x": 62,
+        "y": 825,
+        "width": 278,
+        "height": 30
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e11",
+      "kind": "other"
+    },
+    {
+      "index": 11,
+      "parentIndex": 8,
       "type": "Other",
-      "depth": 6,
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Vertical scroll bar, 1 page",
+      "value": "0%",
+      "rect": {
+        "x": 353,
+        "y": 213,
+        "width": 30,
+        "height": 599
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 14645,
+      "hittable": true,
+      "ref": "e12",
+      "kind": "other"
+    },
+    {
+      "index": 12,
+      "parentIndex": 8,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Horizontal scroll bar, 1 page",
+      "value": "0%",
+      "rect": {
+        "x": 62,
+        "y": 825,
+        "width": 278,
+        "height": 30
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 14645,
+      "hittable": true,
       "ref": "e13",
       "kind": "other"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

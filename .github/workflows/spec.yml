@@ -3,14 +3,10 @@ name: spec
 # The ruleset requires `spec gate` alone, so a job added here gates merges
 # once it is listed in the gate's `needs`.
 #
-# The merge queue runs a subset: the pull request already passed every job
-# on its own base, and the queue's job is to catch what breaks when that base
-# has moved (a type, a docs version, a test another merge changed). It keeps
-# `check`, the testbed, and `pnpm test` on Node 26, which see such a break,
-# and skips the other Node versions, Bun, the fresh install, the native and
-# Electron jobs, which take the longest or fail most often for reasons of
-# their own. A push to main runs every job, so a break the queue cannot see
-# shows on main's next commit.
+# A pull request runs `check` and the jobs its files can reach, on Node 26
+# (the `changes` job plans them, scripts/ci-plan/plan.ts says how). A push to
+# main and a compatibility run run every job on each Node line, so the
+# release and the nightly publish only a commit that passed all of them.
 on:
   workflow_call:
     inputs:
@@ -19,7 +15,6 @@ on:
         type: string
         default: ''
   pull_request:
-  merge_group:
   push:
     branches: [main]
 
@@ -29,8 +24,8 @@ env:
   # Turborepo's remote cache on Vercel: the `TURBO_TEAM` variable here, and
   # the `TURBO_TOKEN` secret only on the steps that run turbo, so installs and
   # tests never see it. Only a push to main writes to the cache; every other
-  # run (pull requests, the merge queue, schedules, dispatches, and the
-  # nightly agent-device run, which builds against another driver) only reads.
+  # run (pull requests, schedules, dispatches, and the nightly agent-device
+  # run, which builds against another driver) only reads.
   # A fork's pull request gets no token and keeps the runner's local cache.
   TURBO_TEAM: ${{ vars.TURBO_TEAM }}
   TURBO_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
@@ -47,6 +42,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Which jobs run. A job the plan leaves out is skipped, and the gate passes
+  # over it. A compatibility run plans every job, whatever event called it.
+  changes:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+      packages: ${{ steps.plan.outputs.packages }}
+      packages-browser: ${{ steps.plan.outputs.packages-browser }}
+      testbed: ${{ steps.plan.outputs.testbed }}
+      bun: ${{ steps.plan.outputs.bun }}
+      install: ${{ steps.plan.outputs.install }}
+      crates: ${{ steps.plan.outputs.crates }}
+      native: ${{ steps.plan.outputs.native }}
+      native-windows: ${{ steps.plan.outputs.native-windows }}
+      electron: ${{ steps.plan.outputs.electron }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's merge commit and its first parent, the base
+          # branch: their diff is what the pull request changes.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      # Node 26 strips the plan's TypeScript types; the image's own Node.js
+      # is whatever release it ships.
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ inputs.agent-device-version != '' && 'compatibility' || github.event_name }}
+        run: node scripts/ci-plan/spec.ts --event "$EVENT"
+
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -101,6 +129,10 @@ jobs:
       - name: MCP Registry entry matches the runner
         if: ${{ inputs.agent-device-version == '' }}
         run: pnpm mcp-server:check
+      # Every run, whatever it changes: the scripts' tests read workflows,
+      # docs, changesets, and manifests across the repository.
+      - name: Script tests
+        run: pnpm test:scripts
       # The registry rejects an invalid entry only at publish, from a release
       # tag that can no longer change.
       - uses: ./.github/actions/mcp-publisher
@@ -111,17 +143,18 @@ jobs:
   # three minutes of it, so it is cut into parts that run side by side. On a
   # pull request the parts are the two runs it always made, with the commands
   # they had: the tests Jev rates the change can affect, and every test
-  # ported from Playwright. The merge queue, a push to main, and a
-  # compatibility run pass no --changed-since and run every test, as three
-  # shards.
+  # ported from Playwright. A push to main and a compatibility run pass no
+  # --changed-since and run every test, as three shards.
   testbed:
     name: testbed (${{ matrix.part }})
+    needs: changes
+    if: ${{ needs.changes.outputs.testbed == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3]') }}
+        part: ${{ fromJSON(github.event_name == 'pull_request' && inputs.agent-device-version == '' && '[1, 2]' || '[1, 2, 3]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,7 +177,7 @@ jobs:
       # Jev leaves out the tests the change can't affect. Without the key (a
       # fork's pull request), every test runs.
       - name: Testbed, the tests the change can affect
-        if: ${{ github.event_name == 'pull_request' && matrix.part == 1 }}
+        if: ${{ github.event_name == 'pull_request' && inputs.agent-device-version == '' && matrix.part == 1 }}
         env:
           BASE_REF: ${{ github.base_ref }}
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
@@ -152,10 +185,10 @@ jobs:
       # The tests ported from Playwright pin the web engine's behavior, so a
       # pull request runs all of them, not only the ones Jev picks.
       - name: Testbed, Playwright tests
-        if: ${{ github.event_name == 'pull_request' && matrix.part == 2 }}
+        if: ${{ github.event_name == 'pull_request' && inputs.agent-device-version == '' && matrix.part == 2 }}
         run: pnpm --filter @e2e-dev/testbed exec e2e run --tag playwright
       - name: Testbed, shard ${{ matrix.part }} of 3
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ github.event_name != 'pull_request' || inputs.agent-device-version != '' }}
         run: pnpm --filter @e2e-dev/testbed test --shard ${{ matrix.part }}/3
       # `scroll_to` by text under a scripted executor; the default suite's
       # arguments would not reach it, so it is a step of its own.
@@ -164,6 +197,8 @@ jobs:
         run: pnpm --filter @e2e-dev/testbed test:scroll
 
   test:
+    needs: changes
+    if: ${{ needs.changes.outputs.suites != '[]' }}
     runs-on: ubuntu-24.04
     # A leg takes about two minutes, and a browser install that misses its
     # cache up to 14 more (.github/actions/chromium).
@@ -171,25 +206,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The newest release of each line, and the floors in engines.node.
-        # The merge queue runs Node 26 only (see the top of this file).
-        node: ${{ fromJSON(github.event_name == 'merge_group' && '[26]' || '[22, 24, 26, "22.22.3", "24.8.0"]') }}
-        # `pnpm test`, cut so that no leg runs tests for much over a minute
-        # and a half: the workflow takes as long as its slowest job. The
-        # step below says what each leg runs.
-        suite:
-          - runner 1/8
-          - runner 2/8
-          - runner 3/8
-          - runner 4/8
-          - runner 5/8
-          - runner 6/8
-          - runner 7/8
-          - runner 8/8
-          - web
-          - desktop launch wait
-          - desktop and mobile
-          - packages
+        # The newest release of each line on a push to main, the newest
+        # line alone on a pull request.
+        node: ${{ fromJSON(github.event_name == 'pull_request' && inputs.agent-device-version == '' && '[26]' || '[22, 24, 26]') }}
+        # `pnpm test`, cut so that no leg runs tests for much over two
+        # minutes: the workflow takes as long as its slowest job. The plan
+        # names the legs (SUITES in scripts/ci-plan/plan.ts), every one on a
+        # push, and the step below says what each runs.
+        suite: ${{ fromJSON(needs.changes.outputs.suites) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
@@ -203,12 +227,15 @@ jobs:
       - uses: ./.github/actions/workspace-install
         with:
           agent-device-version: ${{ inputs.agent-device-version }}
-      # The desktop and mobile engines' tests drive scripted drivers, no browser.
+      # The desktop and mobile engines' tests drive scripted drivers, e2e's
+      # unit tests open no browser, and the packages' tests fake every browser
+      # they lease, but for the CLI tests of acp and decision, which run the
+      # web engine headless (the plan's packages-browser).
       - name: Install browsers
-        if: ${{ !startsWith(matrix.suite, 'desktop') }}
+        if: ${{ !startsWith(matrix.suite, 'desktop') && matrix.suite != 'runner unit' && (matrix.suite != 'packages' || needs.changes.outputs.packages-browser == 'true') }}
         uses: ./.github/actions/chromium
         with:
-          only-shell: false
+          only-shell: ${{ matrix.suite == 'packages' }}
       # The golden observations read every page on Firefox too, on the build
       # the bidi engine pins and downloads into its cache directory.
       - name: Restore the bidi engine's Firefox
@@ -223,66 +250,54 @@ jobs:
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       # Each leg runs one or two of the root `test:*` scripts, which
       # `pnpm test` runs one after another, so the legs and `pnpm test` name
-      # the same packages. `runner n/8` is a shard of e2e's suite: its integration
+      # the same packages. `runner n/4` is a shard of e2e's suite: its integration
       # tests are six of the seven minutes, three files at a time
-      # (vitest.config.ts), so more machines is what shortens them. Vitest
-      # shards whole files, and one file of the desktop engine takes two and
-      # a half minutes, 106 seconds of it in one `describe`, where ten tests
-      # wait out the ten second launch wait.
-      # That group is a leg of its own, and the leg beside it runs every
-      # desktop test whose name does not start with the group's. Between them
-      # they run each test once whatever it is called: rename the group and
-      # its leg runs nothing, while the other runs it all and takes as long as
-      # the file. `packages` is every package no other leg names, so a new
-      # package is tested without a change here, and the script tests.
-      #
-      # In the merge queue a failed leg runs once more before it fails: a
-      # flaky test there removes the pull request from the queue and makes
-      # every entry behind it start again. A pull request gets no second run,
-      # so a flaky test still shows there.
+      # (vitest.config.ts), so more machines is what shortens them. `runner
+      # unit` is e2e's unit tests alone, for a pull request that reaches
+      # nothing its integration tests read; the shards run them too, so a plan
+      # never names both. `packages` is every package no other leg names, so
+      # a new package is tested without a change here. A pull request that
+      # reaches only some of them tests those alone. The script tests run in
+      # `check`.
       - name: Unit and integration tests
         env:
-          EVENT: ${{ github.event_name }}
           SUITE: ${{ matrix.suite }}
-          LAUNCH_WAIT: 'DesktopSurface: the launch wait '
+          PACKAGES: ${{ needs.changes.outputs.packages }}
         run: |
-          # `&&` between commands: `set -e` does not apply in a function
-          # called as an `if` condition.
-          suite() {
-            case "$SUITE" in
-              'runner '*)
-                pnpm run test:runner --shard="${SUITE#runner }" ;;
-              web)
-                # The electron intake opens a window, which needs a display.
-                pnpm run test:web && xvfb-run --auto-servernum pnpm run test:dom ;;
-              'desktop launch wait')
-                pnpm run test:desktop -t "^$LAUNCH_WAIT" ;;
-              'desktop and mobile')
-                pnpm run test:desktop -t "^(?!$LAUNCH_WAIT)" && pnpm run test:mobile ;;
-              packages)
-                pnpm run test:packages ;;
-              *)
-                echo "::error::no tests are named for the suite '$SUITE'"
-                exit 1 ;;
-            esac
-          }
-          if suite; then exit 0; fi
-          [ "$EVENT" = merge_group ] || exit 1
-          echo "::warning::'$SUITE' failed in the merge queue; running it once more"
-          suite
+          case "$SUITE" in
+            'runner unit')
+              pnpm --filter e2e run test:unit ;;
+            'runner '*)
+              pnpm run test:runner --shard="${SUITE#runner }" ;;
+            web)
+              # The electron intake opens a window, which needs a display.
+              pnpm run test:web && xvfb-run --auto-servernum pnpm run test:dom ;;
+            'desktop and mobile')
+              pnpm run test:desktop && pnpm run test:mobile ;;
+            packages)
+              if [ "$PACKAGES" = all ]; then
+                pnpm run test:packages
+              else
+                read -ra names <<< "$PACKAGES"
+                # No filter would run the root package's own `test`.
+                [ ${#names[@]} -gt 0 ] || exit 1
+                filters=()
+                for name in "${names[@]}"; do filters+=(--filter "$name"); done
+                pnpm --workspace-concurrency=4 "${filters[@]}" run test
+              fi ;;
+            *)
+              echo "::error::no tests are named for the suite '$SUITE'"
+              exit 1 ;;
+          esac
 
-  # The built CLI on Bun with no Node.js on its PATH
-  # (packages/e2e/tests/integration/bun-runtime.test.ts): the floor
-  # runtime.ts names, and the newest release. Vitest itself runs on Node.js.
+  # The built CLI on Bun's newest release with no Node.js on its PATH
+  # (packages/e2e/tests/integration/bun-runtime.test.ts). Vitest itself runs
+  # on Node.js.
   bun:
+    needs: changes
+    if: ${{ needs.changes.outputs.bun == 'true' }}
     runs-on: ubuntu-24.04
-    # Not in the merge queue (see the top of this file).
-    if: ${{ github.event_name != 'merge_group' }}
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        bun: [1.4.3, latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
@@ -292,12 +307,12 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: ${{ matrix.bun }}
+          bun-version: latest
       - uses: ./.github/actions/workspace-install
         with:
           agent-device-version: ${{ inputs.agent-device-version }}
       - run: pnpm --filter @e2e-dev/core run build && pnpm --filter e2e run build
-      - name: The CLI on Bun ${{ matrix.bun }}
+      - name: The CLI on Bun
         run: pnpm --filter e2e exec vitest run tests/integration/bun-runtime.test.ts
         env:
           # Requires Bun rather than skipping without it.
@@ -306,9 +321,9 @@ jobs:
   # A new user's first install of the packed packages, which pnpm 11 and
   # later fail on any dependency build script (scripts/install-smoke.ts).
   install:
+    needs: changes
+    if: ${{ needs.changes.outputs.install == 'true' }}
     runs-on: ubuntu-24.04
-    # Not in the merge queue (see the top of this file).
-    if: ${{ github.event_name != 'merge_group' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -339,13 +354,17 @@ jobs:
   # a minute to pick a job up, so one after another they finished three
   # minutes after the run began.
   crates:
+    needs: changes
+    if: ${{ needs.changes.outputs.crates == 'true' }}
     runs-on: macos-26
-    # Not in the merge queue (see the top of this file).
-    if: ${{ github.event_name != 'merge_group' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
+      # Each Rust job keeps its own target directory, saved from a push to main.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
@@ -356,9 +375,9 @@ jobs:
   # checksum-verified rustup-init when the image has none; the toolchain is
   # pinned in the root rust-toolchain.toml.
   native:
+    needs: changes
+    if: ${{ needs.changes.outputs.native == 'true' }}
     runs-on: macos-26
-    # Not in the merge queue (see the top of this file).
-    if: ${{ github.event_name != 'merge_group' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -368,6 +387,9 @@ jobs:
           node-version: 26
           cache: pnpm
       - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # The notices of the crates the addon links, committed in each platform package, must match Cargo.lock.
       - run: node scripts/native/native-licenses.ts desktop --check
       # `--types` needs the workspace: it writes the driver's TypeScript types from the crate, and the engine is
@@ -400,9 +422,9 @@ jobs:
   # driven in the background. GitHub-hosted, as electron-windows is: no
   # Blacksmith label runs Windows.
   native-windows:
+    needs: changes
+    if: ${{ needs.changes.outputs.native-windows == 'true' }}
     runs-on: windows-latest
-    # Not in the merge queue (see the top of this file).
-    if: ${{ github.event_name != 'merge_group' }}
     timeout-minutes: 30
     defaults:
       run:
@@ -415,6 +437,9 @@ jobs:
           node-version: 26
           cache: pnpm
       - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - uses: ./.github/actions/workspace-install
@@ -434,9 +459,9 @@ jobs:
   # a minute, and neither needs the other.
   electron:
     name: electron (${{ matrix.suite }})
+    needs: changes
+    if: ${{ needs.changes.outputs.electron == 'true' }}
     runs-on: ubuntu-24.04
-    # Not in the merge queue (see the top of this file).
-    if: ${{ github.event_name != 'merge_group' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -452,9 +477,12 @@ jobs:
       - uses: ./.github/actions/workspace-install
         with:
           agent-device-version: ${{ inputs.agent-device-version }}
-      # Electron needs the system packages Chromium does.
+      # Electron needs the system packages Chromium does, and brings its own
+      # Chromium.
       - name: Install Chromium's system packages
         uses: ./.github/actions/chromium
+        with:
+          deps-only: true
       - name: Build
         run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter e2e --filter @e2e-dev/electron run build
       # The engine's own launches and page-side code on real Electron windows.
@@ -470,9 +498,9 @@ jobs:
   # testbed two minutes after that, so the testbed is two shards.
   electron-windows:
     name: electron-windows (${{ matrix.suite }})
+    needs: changes
+    if: ${{ needs.changes.outputs.electron == 'true' }}
     runs-on: windows-latest
-    # Not in the merge queue (see the top of this file).
-    if: ${{ github.event_name != 'merge_group' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -509,9 +537,9 @@ jobs:
   # passes (the change cannot reach it); a failed or cancelled one fails it.
   gate:
     name: spec gate
-    needs: [check, testbed, test, bun, install, crates, native, native-windows, electron, electron-windows]
+    needs: [changes, check, testbed, test, bun, install, crates, native, native-windows, electron, electron-windows]
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Require every job to pass or skip

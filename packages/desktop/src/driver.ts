@@ -109,6 +109,15 @@ export interface Launched {
   readonly running_before: readonly number[];
 }
 
+/** What a press answers. */
+export interface Pressed {
+  /**
+   * The text a Copy or Cut into an app in the background took through accessibility. It is never put on the system
+   * clipboard: the session keeps it for its next Paste.
+   */
+  readonly copied?: string;
+}
+
 /** A copy of an app that runs now, as `runningCopies` answers: one a session may attach to. */
 export interface RunningCopy {
   readonly pid: number;

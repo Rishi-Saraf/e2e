@@ -12,7 +12,7 @@ import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { createGrammarTools, grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, NodeRef, SemanticNode } from '@e2e-dev/core/lib/engine/surface';
+import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import { locateQuery } from '../../src/session-tools/catalog.ts';
@@ -77,8 +77,6 @@ async function harness(options: {
   readonly matches: Readonly<Record<string, readonly Fake[]>>;
   readonly actions?: Partial<ExecutorActions>;
   readonly tree?: boolean;
-  readonly testRan?: string;
-  readonly attached?: boolean;
   readonly hasAgent?: boolean;
   /** The open tabs each observation reports, read anew for each. */
   readonly tabs?: () => ExecutorObservation['tabs'];
@@ -109,23 +107,14 @@ async function harness(options: {
     ...(asked.pixels === true ? { pixels: { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' as const, width: 1600, height: 1200, scale: 2, maskedRegionCount: 0 } } : {}),
   });
   const context: StepExecutorContext = { ...base, actions, observe };
-  const nodes = new Map<string, Fake>();
-  const index = (node: Fake): void => {
-    nodes.set(`located-${node.id}`, node);
-    for (const child of node.children ?? []) index(child);
-  };
-  index(root);
-  // A match may be a node observe never listed: one the live screen has since grown.
-  for (const node of Object.values(options.matches).flat()) index(node);
   let resolves = 0;
   const presenter = new ScreenPresenter();
   const lines = new SessionTestLines({
     query: locateQuery,
-    resolve: async (expression: LocatorExpression): Promise<readonly NodeRef[]> => {
+    resolve: async (expression: LocatorExpression): Promise<readonly SemanticNode[]> => {
       resolves += 1;
-      return (options.matches[describeExpression(expression)] ?? []).map((node) => ({ id: `located-${node.id}`, revision: 'l1' }));
+      return (options.matches[describeExpression(expression)] ?? []).map(read);
     },
-    read: async (ref) => read(nodes.get(ref.id)!),
     redact: (text) => text.replaceAll('sk-live-0000', '<secret:apiKey>'),
     pointOf: (x, y) => {
       const shot = presenter.latestScreenshot;
@@ -133,8 +122,6 @@ async function harness(options: {
     },
     appBase: { href: 'http://127.0.0.1:4100/', origin: 'http://127.0.0.1:4100' },
     fills: { credentials: [{ name: 'admin', username: 'ada@example.test', password: 'admin.password' }], secrets: ['apiKey'] },
-    testRan: options.testRan,
-    attached: options.attached,
     hasAgent: options.hasAgent,
   });
   const watched = lines.watch(context);
@@ -151,7 +138,6 @@ async function harness(options: {
     },
     show: (screen) => {
       root = { ...root, children: screen };
-      for (const node of screen) index(node);
     },
   };
 }
@@ -193,7 +179,7 @@ describe('SessionTestLines', () => {
     const observe = async () => ({ revision: 'r', text: '', truncated: false, viewport: { width: 1, height: 1 } });
     const tools = Object.assign({}, ...wholeVocabularyContexts().map((context) => createGrammarTools({ ...context, observe }))) as ToolSet;
     expect(new Set(Object.keys(tools))).toEqual(GRAMMAR_TOOL_NAMES);
-    const wrapped = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text }).wrap(tools);
+    const wrapped = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text }).wrap(tools);
     expect(Object.keys(tools).filter((name) => wrapped[name] === tools[name]).toSorted()).toEqual(['observe', 'screenshot']);
   });
 
@@ -579,37 +565,15 @@ describe('SessionTestLines', () => {
     session.lines.opened();
     await session.run('tap', { target: 'n2' });
     await session.run('scroll', { direction: 'down' });
-    expect(session.lines.draft()).toBe(
-      [
-        "Draft test body from this session's actions, in order (2 lines):",
-        '',
-        'await app.open();',
-        'await screen.getByRole("button", "Save").tap();',
-        '// scroll: no test line: a test action brings its node into view itself, and a row deep in a windowed list takes screen.scrollUntilVisible(locator)',
-        '',
-        'Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ app, screen }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice. Prefer agent.act for user flows, with agent among the test fixtures (keep screen lines for low-level mechanics under test or a sign-in setup). Give the agent the steps for one test goal, and split into calls when a later step needs a known screen state, risks maxSteps or maxModelCalls budgets, or needs a middle step boundary. Wait for the intermediate screen state before continuing. See topic writing-tests, Structure.',
-      ].join('\n'),
-    );
+    const lines = session.lines.draft().split('\n');
+    expect(lines.slice(2, 4)).toEqual([
+      'await app.open();',
+      'await screen.getByRole("button", "Save").tap();',
+    ]);
+    expect(lines[4]).toMatch(/^\/\/ scroll: no test line:/);
     expect(session.tools.test_lines?.description).toContain('Split the draft into tests, one behavior each');
     expect(session.tools.test_lines?.description).not.toContain('continue the existing test');
     expect(session.tools.test_lines?.description).not.toContain('pause point');
-  });
-
-  it('drafts the lines while attached to a held test for its pause point', async () => {
-    const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, attached: true });
-    await session.run('tap', { target: 'n2' });
-    expect(session.lines.draft()).toBe(
-      [
-        "Test lines from this session's actions while the test was held, in order (1 lines):",
-        '',
-        'await screen.getByRole("button", "Save").tap();',
-        '',
-        "Put them in the held test at the pause point. Keep the test's checks together at its end, with one that checks its outcome. See topic writing-tests, Structure.",
-      ].join('\n'),
-    );
-    expect(session.tools.test_lines?.description).toContain('Use these lines at the pause point of the held test');
-    expect(session.tools.test_lines?.description).not.toMatch(/split the draft into tests/i);
-    expect(session.tools.test_lines?.description).not.toContain('continue the existing test');
   });
 
   it('omits agent.act advice from the draft when no model or executor is configured', async () => {
@@ -625,22 +589,6 @@ describe('SessionTestLines', () => {
     const session = await harness({ screen: [save], matches: {} });
     await session.run('resize_viewport', { width: 390, height: 844 });
     expect(session.lines.draft()).toContain("// resize_viewport: no test line: set 390x844 with the engine fixture's viewport call");
-  });
-
-  it('drafts the lines after a test the session ran as the ones that continue it', async () => {
-    const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, testRan: 'tests/profile.e2e.ts:4' });
-    await session.run('tap', { target: 'n2' });
-    expect(session.lines.draft()).toBe(
-      [
-        "Test lines from this session's actions after test tests/profile.e2e.ts:4 stopped, in order (1 lines):",
-        '',
-        'await screen.getByRole("button", "Save").tap();',
-        '',
-        "Put them in that test where it stopped, in place of the line that failed or after its last step. Keep the test's checks together at its end, with one that checks its outcome. See topic writing-tests, Structure.",
-      ].join('\n'),
-    );
-    expect(session.tools.test_lines?.description).toContain('Use these lines to continue the existing test');
-    expect(session.tools.test_lines?.description).not.toMatch(/split the draft into tests/i);
   });
 
   it('drafts the lines run_code passed among the action lines', async () => {
@@ -662,7 +610,7 @@ describe('SessionTestLines', () => {
 
   it("asks the draft's test body for an engine fixture a line only passes along", () => {
     const drafted = (line: string): string => {
-      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text, engineNames: ['context'] });
+      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text, engineNames: ['context'] });
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
@@ -675,7 +623,7 @@ describe('SessionTestLines', () => {
 
   it("asks the draft's test body for services, whether a line starts from them or only passes them along", () => {
     const drafted = (line: string): string => {
-      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text, engineNames: ['context'] });
+      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text, engineNames: ['context'] });
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
@@ -691,7 +639,7 @@ describe('SessionTestLines', () => {
       'model',
       { get: () => { resolutions += 1; return undefined; } },
     ) as StepExecutorContext;
-    const watched = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text }).watch(context);
+    const watched = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text }).watch(context);
     expect(await watched.observe()).not.toHaveProperty('tree');
     expect(await watched.observe({ tree: true })).toHaveProperty('tree', { id: 'root' });
     expect(resolutions).toBe(0);

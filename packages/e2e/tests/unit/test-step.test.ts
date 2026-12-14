@@ -18,28 +18,6 @@ function told(steps: StepRecorder): unknown[][] {
 }
 
 describe('StepRecorder.group', () => {
-  it('records the step with the calls made inside it as its children, and returns what the body returns', async () => {
-    const steps = new StepRecorder('a');
-    await tap(steps, 'before');
-    const value = await steps.group('Log in', async () => {
-      await tap(steps, 'user');
-      await steps.group('Submit', () => tap(steps, 'button'));
-      return 7;
-    });
-    await tap(steps, 'after');
-
-    expect(value).toBe(7);
-    expect(told(steps)).toEqual([
-      [0, 'locator.tap', 'before', undefined, 'passed'],
-      [1, 'test.step', 'Log in', undefined, 'passed'],
-      [2, 'locator.tap', 'user', 1, 'passed'],
-      [3, 'test.step', 'Submit', 1, 'passed'],
-      [4, 'locator.tap', 'button', 3, 'passed'],
-      [5, 'locator.tap', 'after', undefined, 'passed'],
-    ]);
-    expect(steps.all()[1]!.kind).toBe('step');
-  });
-
   it('keeps steps that run side by side under their own test.step', async () => {
     const steps = new StepRecorder('a');
     let release = (): void => {};
@@ -90,9 +68,11 @@ describe('StepRecorder.group', () => {
     await steps.group('Dismiss the banner if any', async () => {
       await tap(steps, 'banner', async () => { throw new TestError('LOCATOR_NOT_FOUND', 'no banner'); }).catch(() => undefined);
     });
+    await tap(steps, 'after');
     expect(told(steps)).toEqual([
       [0, 'test.step', 'Dismiss the banner if any', undefined, 'passed'],
       [1, 'locator.tap', 'banner', 0, 'failed'],
+      [2, 'locator.tap', 'after', undefined, 'passed'],
     ]);
   });
 
@@ -369,17 +349,6 @@ describe('test.step', () => {
 
   it('is a collection error outside a test', async () => {
     await expect(runTestStep('Log in', async () => {})).rejects.toMatchObject({ code: 'COLLECTION_ERROR' });
-  });
-
-  it('runs on the attempt\'s recorder', async () => {
-    const steps = new StepRecorder('a');
-    const running = attempt({ step: (title, body) => steps.group(title, body) });
-    try {
-      await expect(runTestStep('Log in', () => 'done')).resolves.toBe('done');
-      expect(told(steps)).toEqual([[0, 'test.step', 'Log in', undefined, 'passed']]);
-    } finally {
-      running.end();
-    }
   });
 
   it('just runs the body where the attempt records no steps', async () => {

@@ -1,7 +1,7 @@
 /** TestMu AI's hosted Chrome and Edge as a `BrowserProvider` for the web engine. */
 
 import type { BrowserLease, BrowserProvider, BrowserRequest } from '@e2e-dev/web';
-import { ConfigurationError, obj, rejectUnknownKeys, validateJsonValue } from 'e2e/engine';
+import { ConfigurationError, rejectUnknownKeys, validateJsonValue } from 'e2e/engine';
 import { testmuCredentials } from './credentials.ts';
 import { DEFAULT_PROJECT, defaultSessionName } from './dashboard.ts';
 
@@ -59,7 +59,7 @@ export function testmuBrowsers(options: TestmuBrowsersOptions = {}): BrowserProv
     throw new ConfigurationError('INVALID_CONFIG', 'testmuBrowsers: `capabilities` must be an object of `LT:Options` fields');
   }
   // An undefined value would replace a default and then vanish from the JSON.
-  const defined = obj(capabilities);
+  const defined = Object.fromEntries(Object.entries(capabilities).filter(([, value]) => value !== undefined));
   for (const [key, value] of Object.entries(defined)) {
     try {
       validateJsonValue(value, `testmuBrowsers: \`capabilities.${key}\``);

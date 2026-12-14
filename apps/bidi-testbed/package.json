@@ -1,0 +1,27 @@
+{
+  "name": "@e2e-dev/bidi-testbed",
+  "version": "0.0.0",
+  "private": true,
+  "description": "BiDi testbed: standalone web app and comprehensive e2e suite for testing @e2e-dev/bidi on Chromium and Firefox",
+  "type": "module",
+  "scripts": {
+    "app": "node app/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --target chromium",
+    "test:chromium": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --target chromium",
+    "test:firefox": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --target firefox",
+    "test:all": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run",
+    "test:headed": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --target chromium --headed",
+    "test:agent": "node node_modules/e2e/dist/cli/bin.js run --config e2e.agent.config.ts"
+  },
+  "dependencies": {
+    "@e2e-dev/bidi": "workspace:*",
+    "e2e": "workspace:*"
+  },
+  "devDependencies": {
+    "@swc/anyfiles-image": "0.3.1",
+    "@types/node": "26.6.12",
+    "ai": "7.1.4",
+    "typescript": "7.0.2"
+  }
+}

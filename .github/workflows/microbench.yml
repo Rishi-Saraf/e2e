@@ -1,8 +1,7 @@
 name: microbench
 
 # Instruction counts of the runner's small pure-JS functions under Valgrind
-# (scripts/microbench.ts). Not a gate: no ruleset requires it, so the
-# workflow-level `paths:` filter is safe here, unlike in the gated workflows.
+# (scripts/microbench.ts). Not a gate: no ruleset requires it.
 #
 # `repeatability` measures two builds of the same commit against each other
 # in jitless mode and fails when any case's trial ranges separate: it
@@ -10,30 +9,12 @@ name: microbench
 # measures the pull request's base against its head (or a dispatched base ref
 # against the branch). `comment` posts both to the pull request.
 #
-# A pull request runs it when it changes the harness (with the statistics
-# it shares with bench-ab and the comment helper it shares with
-# review-label), the code the cases measure
-# (`scripts/microbench/cases.mjs` loads it from packages/core and
-# packages/mobile), what those packages build with, or the captured
-# snapshots the cases read as input.
+# Opt-in on pull requests: add the `run:microbench` label when a change
+# touches a measured function (`scripts/microbench/cases.mjs`) or the
+# harness itself, or trigger manually via `workflow_dispatch`.
 on:
   pull_request:
-    paths:
-      - scripts/microbench.ts
-      - scripts/microbench/**
-      - scripts/bench-ab/stats.ts
-      - scripts/review-label/github.ts
-      - scripts/review-label/stale.ts
-      - .github/workflows/microbench.yml
-      - packages/core/src/**
-      - packages/core/package.json
-      - packages/core/tsconfig*.json
-      - packages/mobile/src/**
-      - packages/mobile/package.json
-      - packages/mobile/tsconfig*.json
-      - packages/mobile/tests/fixtures/snapshots/**
-      - tsconfig.base.json
-      - pnpm-lock.yaml
+    types: [labeled]
   workflow_dispatch:
     inputs:
       base:
@@ -53,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event.label.name || 'dispatch' }}
   cancel-in-progress: true
 
 env:
@@ -68,6 +49,7 @@ env:
 # fixed offset between the workspace and a worktree of the same code.
 jobs:
   repeatability:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.label.name == 'run:microbench') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -103,7 +85,7 @@ jobs:
           if-no-files-found: ignore
 
   compare:
-    if: ${{ github.event_name == 'pull_request' || inputs.base != '' }}
+    if: ${{ (github.event_name == 'pull_request' && github.event.label.name == 'run:microbench') || (github.event_name == 'workflow_dispatch' && inputs.base != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -148,11 +130,11 @@ jobs:
   # on every run (scripts/microbench/post-comment.ts). A fork's pull request
   # and a run Dependabot triggers get a read-only token, so they get no
   # comment. A Dependabot pull request gets none either, even when a
-  # maintainer's push triggers the run; the job summaries still hold the
+  # maintainer adding the label triggers the run; the job summaries still hold the
   # tables.
   comment:
     needs: [repeatability, compare]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.label.name == 'run:microbench' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

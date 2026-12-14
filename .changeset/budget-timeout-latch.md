@@ -3,4 +3,4 @@
 '@e2e-dev/electron': patch
 ---
 
-A step that timed out no longer sends one more input to the app. The timeout and the check before each input read different clocks, so the next input could get through.
+Fix timed-out steps on `bidi()` and `electron()` targets occasionally dispatching one more input after the deadline.

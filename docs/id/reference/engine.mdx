@@ -130,9 +130,9 @@ satu aturan ini:
 | `spiVersion` | Selain `1`. |
 | `platform` | Hilang atau kosong. |
 | `workers` | Bukan bilangan bulat aman yang positif. |
-| `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | Bukan fungsi. |
+| `observe`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | Bukan fungsi. |
 | kunci tingkat atas lainnya | Pada object literal, termasuk `app`: deklarasikan aplikasi pada target dan periksa di `validateApp`. Field milik instance kelas tidak diperiksa. |
-| `readStyle`, `perform`, `locate`, `performAt`, `keyboard` | Dideklarasikan tanpa `observe`. |
+| `perform`, `locate`, `performAt`, `keyboard` | Dideklarasikan tanpa `observe`. |
 | `viewportIntersection` | Dideklarasikan tanpa `locate`. |
 | `perform`, `actions` | Salah satu tanpa yang lain. Daftar `actions` yang kosong, mengulang satu jenis, atau menyebut jenis di luar `KNOWN_LOCATOR_ACTION_KINDS`. |
 | `performAt`, `pointerActions` | Salah satu tanpa yang lain. Daftar `pointerActions` yang kosong, mengulang satu jenis, atau menyebut jenis di luar `POINTER_ACTION_KINDS`. |
@@ -167,7 +167,6 @@ Isi dari satu target. Setiap anggota selain `name`, `version`, `spiVersion`, dan
 | `platform` | `string` |
 | `workers` | `number` |
 | [`observe`](#observation) | metode |
-| [`readStyle`](#rendered-node-properties) | metode |
 | [`viewportIntersection`](#viewport-intersection) | metode |
 | [`perform`, `actions`](#actions) | metode, jenis |
 | [`locate`](#capabilities) | metode |
@@ -199,7 +198,6 @@ export interface Engine {
   readonly platform: string;
   readonly workers?: number;
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
   viewportIntersection?(ref: NodeRef, context: OperationContext): Promise<ViewportIntersection>;
   perform?(ref: NodeRef, action: LocatorAction, context: OperationContext): Promise<void>;
   readonly actions?: readonly LocatorActionKind[];
@@ -289,7 +287,6 @@ yang memerlukan anggota yang mana. Dua celah berakhir berbeda:
 | Anggota | Capability | Memerlukan | Membuka |
 | --- | --- | --- | --- |
 | `observe` | `observation` | - | Tingkat penilaian, snapshot prompt, pemutaran ulang trace, root untuk swipe viewport. |
-| `readStyle` | `computed-style` | `observe` | Properti render yang masuk daftar izin untuk tool proyek hanya-baca. |
 | `perform` + `actions` | `actions` | `observe` | Aksi node dari jenis yang dideklarasikan, dengan pemeriksaan kelayakan aksi platform. |
 | `locate` | `location` | `observe` | `screen`, `Locator`, `expect(locator)`. |
 | `viewportIntersection` | `viewport-intersection` | `locate` | `expect(locator).toBeInViewport()`. |
@@ -307,29 +304,6 @@ yang memerlukan anggota yang mana. Dua celah berakhir berbeda:
 | `artifacts` | `artifacts` | - | Screenshot dan video. |
 | `validateApp` | - | - | Pemeriksaan `app` milik target saat konfigurasi dimuat. |
 | `session` | - | - | Metode pengarah `app` serta verb agent `navigate`, `back`, `resize_viewport`, `switch_tab`, dan `close_tab`. |
-
-#### Properti node yang dirender
-
-`readStyle(ref, properties, context)` mengembalikan string CSS terhitung untuk
-properti yang diminta tanpa mengubah state aplikasi. `ref` berasal dari
-observasi terbaru. Kembalikan string untuk setiap properti yang diminta. Lempar
-`NODE_STALE` yang dapat dicoba ulang jika node sudah tidak terikat. Harness
-menyamarkan nilai sebelum mengembalikannya ke tool.
-
-```ts
-export type ComputedStyleProperty =
-  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
-  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
-
-export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
-```
-
-`COMPUTED_STYLE_PROPERTIES` mengekspor daftar izin sebagai array beku.
-`validateComputedStyleProperties(properties)` mengembalikan salinan tanpa
-duplikat dan melempar `INVALID_ARGUMENT` untuk daftar kosong atau properti di
-luar daftar izin. Panggil sebelum mengakses halaman.
-Lihat [Tool proyek](/tools#read-a-nodes-computed-style) untuk
-`ToolContext.read`.
 
 #### Irisan viewport
 
@@ -446,7 +420,6 @@ engine.capabilities.has('location'); // true: the engine implements locate
 ```ts
 export type EngineCapability =
   | 'observation'
-  | 'computed-style'
   | 'viewport-intersection'
   | 'actions'
   | 'location'
@@ -1311,7 +1284,7 @@ tidak pernah keduanya. Objek pada engine tanpa `launchArgumentValues: true`
 gagal saat konfigurasi dimuat dengan `INVALID_CONFIG`. Engine yang menerima
 kedua bentuk membaca mana pun yang ada dan menuliskan objek untuk perintah
 peluncuran platformnya. Engine iOS atau macOS menuliskannya dengan
-[`appleUserDefaults`](#appleuserdefaults):
+`appleUserDefaults`:
 
 ```ts
 const launchArguments = info.app.launchArgumentValues ?? info.app.launchArguments;
@@ -1611,21 +1584,20 @@ daripada membawa salinan sendiri.
 | --- | --- |
 | [`matchesText`, `toTextPattern`, `describePattern`](#text-patterns) | `boolean`, `TextPattern`, `string` |
 | [`resolveExpression`, `expressionSelectors`](#resolveexpression) | `SemanticNode[]`, `readonly string[]` |
-| [`shownText`](#showntext) | `string \| undefined` |
+| `shownText` | `string \| undefined` |
 | [`urlMatches`](#urlmatches) | `boolean` |
 | [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
-| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| `isRefusedLinkScheme` | `boolean` |
 | [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
-| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
-| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
+| `checkLaunchArguments` | `ResolvedLaunchArguments \| undefined` |
+| `appleUserDefaults` | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
-| [`obj`](#obj) | `WithoutUndefined<T>` |
+| `obj` | `WithoutUndefined<T>` |
 | [`raceAbort`, `withTimeout`, `sleep`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>`, `Promise<void>` |
-| [`readPngSize`](#readpngsize) | `{ width, height } \| undefined` |
 | [`isSecret`](#issecret) | `boolean` |
-| [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
+| `isProviderRecording`, `stopProviderRecording` | `boolean`, `Promise<VideoSegment>` |
 
 #### Pola teks
 
@@ -1670,7 +1642,7 @@ async locate(expression) {
 ```
 
 - `text` mencocokkan `text` milik node, atau `name`-nya ketika `text`
-  dihilangkan atau kosong ([`shownText`](#showntext)); `label` mencocokkan
+  dihilangkan atau kosong (`shownText`); `label` mencocokkan
   `name`.
 - `hasText` milik `filter` membaca `name`, `text`, dan `value`, sehingga
   mempertahankan node yang dilewati query `text`.
@@ -1959,16 +1931,6 @@ const operation = context.operation(stepTimeout(options?.timeout, 'kiosk.print')
 - `withinCleanupBudget` tidak pernah ditolak. Ia selesai ketika promise
   selesai, termasuk yang gagal, ketika `signal` dibatalkan, atau ketika
   `timeoutMs` berlalu.
-
-#### `readPngSize`
-
-```ts
-export function readPngSize(data: Uint8Array): { readonly width: number; readonly height: number } | undefined;
-```
-
-Membaca ukuran piksel PNG dari header-nya, untuk `ObservationPixels.width` dan
-`height`: ukuran harus sesuai byte-nya, karena koordinat model relatif
-terhadapnya. Mengembalikan `undefined` untuk byte yang bukan PNG.
 
 #### `isSecret`
 

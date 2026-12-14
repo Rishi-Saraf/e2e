@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { isRefusedLinkScheme } from '@e2e-dev/core/engine';
 import { assertAppId, appLabel, joinLink, linkLabel, linkTarget, navigationLink } from '../../src/links.ts';
 
 describe('links', () => {
@@ -155,10 +154,5 @@ describe('navigationLink', () => {
 
   it('refuses a malformed link without echoing it', () => {
     expect(() => navigationLink('https://', undefined)).toThrowError(expect.objectContaining({ code: 'POLICY_DENIED', message: 'navigate needs a well-formed link' }));
-  });
-
-  it('shares the refused list with core, by scheme in any case', () => {
-    expect(isRefusedLinkScheme('JavaScript:')).toBe(true);
-    expect(isRefusedLinkScheme('shopapp:')).toBe(false);
   });
 });

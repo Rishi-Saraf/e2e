@@ -129,7 +129,7 @@ await app.back();
 | Throws | When |
 | --- | --- |
 | `APP_NOT_OPEN` | `app.open()` has not run, or the engine reported invalid state. |
-| `ACTION_FAILED` | The operation failed or timed out. |
+| `ACTION_FAILED` | The operation failed or timed out, or the tab or window has no page to go back to. On `web()`, that check is available from `@e2e-dev/web` 0.18.0; earlier releases resolve without moving. |
 | `UNSUPPORTED_CAPABILITY` | No `session.back`. |
 
 ### `screenshot`

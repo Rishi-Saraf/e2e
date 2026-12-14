@@ -128,9 +128,9 @@ export interface EngineHandle<
 | `spiVersion` | `1` के अलावा कुछ भी। |
 | `platform` | खाली हो। |
 | `workers` | धनात्मक सुरक्षित इंटीजर न हो। |
-| `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | फ़ंक्शन न हो। |
+| `observe`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | फ़ंक्शन न हो। |
 | कोई और टॉप-लेवल की | ऑब्जेक्ट लिटरल पर, `app` समेत: ऐप को टारगेट पर डिक्लेयर करें और `validateApp` में चेक करें। क्लास इंस्टेंस के अपने फ़ील्ड चेक नहीं होते। |
-| `readStyle`, `perform`, `locate`, `performAt`, `keyboard` | `observe` के बिना डिक्लेयर किए गए हों। |
+| `perform`, `locate`, `performAt`, `keyboard` | `observe` के बिना डिक्लेयर किए गए हों। |
 | `viewportIntersection` | `locate` के बिना डिक्लेयर किया गया हो। |
 | `perform`, `actions` | एक बिना दूसरे के हो। ऐसी `actions` लिस्ट जो खाली हो, किसी काइंड को दोहराए, या `KNOWN_LOCATOR_ACTION_KINDS` से बाहर का नाम दे। |
 | `performAt`, `pointerActions` | एक बिना दूसरे के हो। ऐसी `pointerActions` लिस्ट जो खाली हो, किसी काइंड को दोहराए, या `POINTER_ACTION_KINDS` से बाहर का नाम दे। |
@@ -163,7 +163,6 @@ export interface EngineHandle<
 | `platform` | `string` |
 | `workers` | `number` |
 | [`observe`](#observation) | मेथड |
-| [`readStyle`](#rendered-node-properties) | मेथड |
 | [`viewportIntersection`](#viewport-intersection) | मेथड |
 | [`perform`, `actions`](#actions) | मेथड, काइंड्स |
 | [`locate`](#capabilities) | मेथड |
@@ -214,8 +213,6 @@ export interface Engine {
   readonly workers?: number;
   /** capability: observation. */
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
-  /** capability: computed-style, requires observation. Read-only rendered properties of an observation ref. */
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
   /** capability: viewport-intersection, requires location. How much of a located node is inside the viewport. */
   viewportIntersection?(ref: NodeRef, context: OperationContext): Promise<ViewportIntersection>;
   /**
@@ -446,7 +443,6 @@ export interface OperationContext {
 | मेंबर | कैपेबिलिटी | ज़रूरत | क्या अनलॉक करता है |
 | --- | --- | --- | --- |
 | `observe` | `observation` | - | परख टियर, प्रॉम्प्ट स्नैपशॉट, ट्रेस रीप्ले, व्यूपोर्ट स्वाइप का रूट। |
-| `readStyle` | `computed-style` | `observe` | रीड-ओनली प्रोजेक्ट टूल्स के लिए अलाउ-लिस्टेड रेंडर्ड प्रॉपर्टीज़। |
 | `perform` + `actions` | `actions` | `observe` | डिक्लेयर किए गए काइंड्स के नोड एक्शन, प्लेटफ़ॉर्म एक्शनेबिलिटी चेक के साथ। |
 | `locate` | `location` | `observe` | `screen`, `Locator`, `expect(locator)`। |
 | `viewportIntersection` | `viewport-intersection` | `locate` | `expect(locator).toBeInViewport()`। |
@@ -462,28 +458,6 @@ export interface OperationContext {
 | `artifacts` | `artifacts` | - | स्क्रीनशॉट और वीडियो। |
 | `validateApp` | - | - | कॉन्फ़िग लोड पर टारगेट के `app` की जाँच। |
 | `session` | - | - | `app` के स्टियरिंग मेथड और एजेंट के `navigate`, `back`, `resize_viewport`, `switch_tab`, और `close_tab` वर्ब्स। |
-
-#### रेंडर्ड नोड प्रॉपर्टीज़
-
-`readStyle(ref, properties, context)` ऐप का स्टेट बदले बिना माँगी गई प्रॉपर्टीज़ की
-कंप्यूटेड CSS स्ट्रिंग्स लौटाता है। इसकी `computed-style` कैपेबिलिटी को `observe` चाहिए,
-और `ref` सबसे ताज़ा ऑब्ज़र्वेशन से आता है। हर माँगी गई प्रॉपर्टी के लिए एक स्ट्रिंग
-लौटाएँ। अगर नोड अब बाइंड न हो, तो रीट्राई करने लायक `NODE_STALE` थ्रो करें। टूल्स को
-लौटाने से पहले हार्नेस वैल्यूज़ छिपाता है।
-
-```ts
-export type ComputedStyleProperty =
-  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
-  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
-
-export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
-```
-
-`COMPUTED_STYLE_PROPERTIES` अलाउ-लिस्ट को फ़्रोज़न ऐरे के रूप में एक्सपोर्ट करता है।
-`validateComputedStyleProperties(properties)` डुप्लिकेट हटाकर कॉपी लौटाता है और खाली
-लिस्ट या अलाउ-लिस्ट से बाहर की प्रॉपर्टी पर `INVALID_ARGUMENT` थ्रो करता है। पेज एक्सेस
-से पहले इसे कॉल करें। `ToolContext.read` के लिए
-[प्रोजेक्ट टूल्स](/tools#read-a-nodes-computed-style) देखें।
 
 #### व्यूपोर्ट इंटरसेक्शन
 
@@ -596,7 +570,6 @@ engine.capabilities.has('location'); // true: the engine implements locate
  */
 export type EngineCapability =
   | 'observation'
-  | 'computed-style'
   | 'viewport-intersection'
   | 'actions'
   | 'location'
@@ -1807,17 +1780,17 @@ export class InfrastructureError extends E2EError {
 | [`resolveExpression`](#resolveexpression) | `SemanticNode[]` |
 | [`urlMatches`](#urlmatches) | `boolean` |
 | [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
-| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| `isRefusedLinkScheme` | `boolean` |
 | [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
-| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
-| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
+| `checkLaunchArguments` | `ResolvedLaunchArguments \| undefined` |
+| `appleUserDefaults` | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
-| [`obj`](#obj) | `WithoutUndefined<T>` |
+| `obj` | `WithoutUndefined<T>` |
 | [`raceAbort`, `withTimeout`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>` |
 | [`isSecret`](#issecret) | `boolean` |
-| [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
+| `isProviderRecording`, `stopProviderRecording` | `boolean`, `Promise<VideoSegment>` |
 
 #### टेक्स्ट पैटर्न
 

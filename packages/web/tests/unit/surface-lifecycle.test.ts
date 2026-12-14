@@ -80,7 +80,6 @@ it('says the context closed when a handle is read after it was disposed', async 
 it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle that registered it', async (kind) => {
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
-  const oldLatch = surface.latch;
   let pending: Promise<void>;
   if (kind === 'dialog') {
     surface.dialogs.add(async () => { await waiting; throw new Error('old handler failed'); });
@@ -97,7 +96,8 @@ it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle tha
   const next = await openHandle(worker);
   release();
   await pending;
-  expect(() => oldLatch.throwPending()).toThrow(/old handler failed/);
+  expect(opened.errors).toEqual([expect.objectContaining({ message: expect.stringMatching(/old handler failed/) })]);
+  expect(next.errors).toEqual([]);
   await expect(next.handle.guard(operation(), 'next handle', async () => 'clean')).resolves.toBe('clean');
 });
 
@@ -188,13 +188,6 @@ it.each([
   await rejected;
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(send).not.toHaveBeenCalled();
-});
-
-it('sends a character press as CDP key events once its session opens on the live context', async () => {
-  await surface.navigate({ url: 'https://example.test/' }, operation());
-  await surface.keyboard.press({ key: 'é' }, operation());
-  expect(send.mock.calls.map(([method, params]) => `${method} ${params.type} ${params.key}`)).toEqual(['Input.dispatchKeyEvent keyDown é', 'Input.dispatchKeyEvent keyUp é']);
-  expect(press).not.toHaveBeenCalled();
 });
 
 it('scopes the basic-auth credentials the handle opens with to the app origin', async () => {

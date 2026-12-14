@@ -9,7 +9,7 @@
  * masked: a box filter over black stays black.
  */
 
-import type { ObservationPixels } from '../engine/surface.ts';
+import type { ScreenPixels } from '../engine/surface.ts';
 import { resizePng } from '../internal/image.ts';
 
 /**
@@ -24,7 +24,7 @@ import { resizePng } from '../internal/image.ts';
 const MAX_SCREENSHOT_LONG_SIDE = 768;
 
 /** Sizes a captured screenshot for the model; the input is returned as is when it already fits. */
-export async function sizeForModel<P extends ObservationPixels>(pixels: P): Promise<P> {
+export async function sizeForModel<P extends ScreenPixels>(pixels: P): Promise<P> {
   return downscalePixels(pixels, MAX_SCREENSHOT_LONG_SIDE);
 }
 
@@ -35,7 +35,7 @@ export async function sizeForModel<P extends ObservationPixels>(pixels: P): Prom
  * the caller's pixels carry (a masked-region count) rides along unchanged. A
  * codec that cannot load throws: that is the install's fault, not the image's.
  */
-export async function downscalePixels<P extends ObservationPixels>(pixels: P, maxLongSide: number): Promise<P> {
+export async function downscalePixels<P extends ScreenPixels>(pixels: P, maxLongSide: number): Promise<P> {
   const longSide = Math.max(pixels.width, pixels.height);
   if (longSide <= maxLongSide || maxLongSide <= 0) return pixels;
   const factor = maxLongSide / longSide;

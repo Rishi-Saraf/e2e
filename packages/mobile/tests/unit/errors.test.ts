@@ -300,32 +300,32 @@ describe('automation runner failures through the engine', () => {
     await h.open();
   }
 
-  it('fails prepare when the runner is busy at warm-up, with the session and device in the message; any other open failure is still logged', async () => {
+  it('fails prepare when the runner is busy at warm-up, with the session and device in the message; any other runner failure is still logged', async () => {
     const h = harness({ device: 'iPhone 17 Pro' });
-    h.fake.respond('apps.open', () => {
+    h.fake.respond('command.prepare', () => {
       throw runnerBusy();
     });
     const lines: string[] = [];
     await expect(h.prepare(prepareInfo(lines))).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining(
-        `open Settings failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0 on iPhone 17 Pro)`,
+        `prepare ios-runner failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0 on iPhone 17 Pro)`,
       ),
     });
     await expect(h.prepare(prepareInfo(lines))).rejects.toMatchObject({
       message: expect.stringContaining('npx agent-device daemon stop'),
     });
-    // A failed open is timed too: the step times are logged as the error propagates.
-    const stepTimes = expect.stringMatching(/^iPhone 17 Pro: boot \d+\.\ds, iOS runner \d+\.\ds, open Settings \d+\.\ds$/);
+    // A failed runner start is timed too: the step times are logged as the error propagates.
+    const stepTimes = expect.stringMatching(/^iPhone 17 Pro: boot \d+\.\ds, iOS runner \d+\.\ds$/);
     // The name is not in the inventory, so each prepare boots it once to learn its id.
     const learning = 'booting iPhone 17 Pro to learn its id';
     expect(lines).toEqual([learning, 'booting iPhone 17 Pro (1 of 1)', stepTimes, learning, 'booting iPhone 17 Pro (1 of 1)', stepTimes]);
 
-    h.fake.respond('apps.open', () => {
+    h.fake.respond('command.prepare', () => {
       throw new Error('runner still installing');
     });
     await h.prepare(prepareInfo(lines));
-    expect(lines[8]).toMatch(/Settings did not open.*runner still installing/);
+    expect(lines[8]).toMatch(/automation runner not prepared.*runner still installing/);
   });
 
   it('closes every session a failed warm-up opened, and still releases the leases when a close fails', async () => {
@@ -342,7 +342,7 @@ describe('automation runner failures through the engine', () => {
       },
     };
     const h = harness({ device: cloud });
-    h.fake.respond('apps.open', (args) => {
+    h.fake.respond('command.prepare', (args) => {
       if ((args as { device?: string }).device === 'sim-1') throw runnerBusy();
       return {};
     });
@@ -369,17 +369,6 @@ describe('automation runner failures through the engine', () => {
     // Each name is booted once to learn its id, then under its session; the failed boot is the second device's first.
     expect(h.sessions.filter((session) => session !== 'e2e-inventory' && !session.startsWith(`e2e-${OWNER}-boot-`))).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`]);
     expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(3);
-  });
-
-  it('fails prepare when the runner is wedged at warm-up', async () => {
-    const h = harness({ device: 'iPhone 17 Pro' });
-    h.fake.respond('apps.open', () => {
-      throw new AppError('RUNNER_WEDGED', 'The iOS runner main thread has been stuck in abandoned work for 120 seconds and cannot recover on its own.');
-    });
-    await expect(h.prepare(prepareInfo([]))).rejects.toMatchObject({
-      code: 'ENGINE_FAILURE',
-      message: expect.stringContaining('the iOS automation runner is wedged'),
-    });
   });
 
   it('takes a snapshot the runner could not present once more, and fails the observation on the second failure', async () => {
