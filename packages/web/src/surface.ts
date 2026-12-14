@@ -196,7 +196,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   /** What the handle tells its trace beside the app log; absent when it is not traced. */
   private readonly trace: TraceFeed | undefined;
   /** Drains in-flight trace response body reads across every context configured for this handle. */
-  private readonly networkTraces = new Set<ReturnType<typeof installAppLog>>();
+  private readonly networkTraces = new Map<BrowserContext, ReturnType<typeof installAppLog>>();
   /**
    * The handle's network routes. Registered on the context, not a page, so
    * they cover every page the handle opens (the first navigation included)
@@ -283,11 +283,6 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         }
         target.setDefaultTimeout(CONTEXT_DEFAULT_TIMEOUT_MS);
         target.on('dialog', (dialog) => { void dialogs.dispatch(dialog); });
-        if (this.networkTraces.size > 0) {
-          const prior = [...this.networkTraces];
-          this.networkTraces.clear();
-          await Promise.all(prior.map((trace) => trace.flush(AbortSignal.timeout(300))));
-        }
         const network = installAppLog(
           target,
           this.emit,
@@ -300,7 +295,10 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           this.browserName,
           { traced: this.trace !== undefined },
         );
-        this.networkTraces.add(network);
+        this.networkTraces.set(target, network);
+        target.on('close', () => {
+          this.networkTraces.delete(target);
+        });
         await installConfiguredHeaders(target, worker.credentialScope, settings.headers);
         if (granted.length > 0) await grantPermissions(target, granted, permissions === 'all');
         for (const stored of routes) await target.route(stored.predicate, stored.handler);
@@ -348,7 +346,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   /** Waits for the route and dialog handlers still running and drains in-flight trace response body reads; never throws. */
   async flush(call: EngineCall): Promise<void> {
     await this.handlers.flush(call);
-    await Promise.all([...this.networkTraces].map((trace) => trace.flush(call.signal)));
+    await Promise.all([...this.networkTraces.values()].map((trace) => trace.flush(call.signal)));
   }
 
   /** The browser the handle runs on and the user agent its page reports, for the trace header. */

@@ -346,4 +346,77 @@ describe('the session app log route', () => {
     expect(heard.filter((event) => event.kind === 'navigation')).toHaveLength(50);
     expect(heard.at(-1)).toEqual({ kind: 'log', entry: { source: 'error', level: 'error', text: 'boom' } });
   });
+
+  it('redacts malformed startedAt on network events forwarded to onEvent', async () => {
+    const fake = createFakeEngine();
+    const redact = (text: string) => text.replaceAll('top-secret', '[secret]');
+    const events: EngineEvent[] = [];
+    await openEngineSession(fake.engine, { redact, onEvent: (event) => events.push(event) });
+    fake.emit(0, { type: 'network', method: 'GET', url: '/api', status: 500, startedAt: 'bad-top-secret-ts' });
+    expect(events).toMatchObject([{ type: 'network', startedAt: 'bad-[secret]-ts' }]);
+  });
+
+  it('attributes delayed network events to the step active when the request started', async () => {
+    const steps = new StepRecorder('attempt');
+    let requestStartedAt = '';
+    await steps.run('locator', 'locator.tap', 'Login', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      requestStartedAt = new Date().toISOString();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await steps.run('assertion', 'expect.toBeVisible', 'Dashboard', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      // Late completion arrives during step 2, but `startedAt` belongs to step 1.
+      steps.recordAppEvent({
+        kind: 'network',
+        network: { method: 'POST', url: 'https://app.test/api/login', status: 503, statusText: 'Service Unavailable', startedAt: requestStartedAt, durationMs: 25 },
+      });
+    });
+
+    const [tapStep, expectStep] = steps.all();
+    expect(tapStep!.events.filter((event) => event.kind === 'network')).toHaveLength(1);
+    expect(expectStep!.events.filter((event) => event.kind === 'network')).toHaveLength(0);
+    expect(steps.appLog()).toMatchObject([
+      { source: 'network', step: tapStep!.index, text: 'POST https://app.test/api/login 503 Service Unavailable' },
+    ]);
+  });
+
+  it('refunds info count and body budget when an error evicts an info event on a full step', async () => {
+    const steps = new StepRecorder('attempt');
+    const body = 'x'.repeat(256);
+    await steps.run('app', 'app.open', '/fill', async () => {
+      // Fill step 1 to its 30-request per-step cap with 2xx requests carrying bodies (7,680 chars).
+      for (let i = 0; i < 30; i += 1) {
+        steps.recordAppEvent({
+          kind: 'network',
+          network: { method: 'GET', url: `https://app.test/api/fill/${i}`, status: 200, responseBody: body },
+        });
+      }
+      // 30 errors evict all 30 info events from step 1 and refund their count + body budget.
+      for (let i = 0; i < 30; i += 1) {
+        steps.recordAppEvent({
+          kind: 'network',
+          network: { method: 'GET', url: `https://app.test/api/err/${i}`, status: 500 },
+        });
+      }
+    });
+    // Now record 150 info events across 5 steps: all 150 must fit (NETWORK_LOG_LIMITS.info = 150)
+    // and 128 must keep their 256-char body (128 * 256 = 32,768 = NETWORK_LOG_LIMITS.bodyChars.info).
+    for (let stepIdx = 0; stepIdx < 5; stepIdx += 1) {
+      await steps.run('app', 'app.open', `/more/${stepIdx}`, async () => {
+        for (let i = 0; i < 30; i += 1) {
+          steps.recordAppEvent({
+            kind: 'network',
+            network: { method: 'GET', url: `https://app.test/api/after/${stepIdx}/${i}`, status: 200, responseBody: body },
+          });
+        }
+      });
+    }
+    const keptInfo = steps
+      .all()
+      .flatMap((step) => step.events)
+      .filter((event) => event.kind === 'network' && event.network?.status === 200);
+    expect(keptInfo).toHaveLength(150);
+    expect(keptInfo.filter((event) => event.network?.responseBody === body)).toHaveLength(128);
+  });
 });

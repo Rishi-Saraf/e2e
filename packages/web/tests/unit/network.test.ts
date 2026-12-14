@@ -102,10 +102,10 @@ describe('installNetworkTrace', () => {
       type: 'network',
       method: 'GET',
       url: 'https://app.test/api/late-reset',
+      status: 200,
       error: 'net::ERR_CONNECTION_RESET',
       durationMs: 310,
     });
-    expect(events[0]!.status).toBeUndefined();
   });
 
   it('emits the status event without fabricating an error when body reading rejects on target close and request.failure() is null', async () => {
@@ -285,5 +285,86 @@ describe('installNetworkTrace', () => {
       expect.objectContaining({ url: 'https://app.test/api/live', error: 'net::ERR_INCOMPLETE_CHUNKED_ENCODING', durationMs: 40 }),
     ]);
     expect(events.some((event) => event.error === 'net::ERR_ABORTED')).toBe(false);
+  });
+
+  it('preserves HTTP status and statusText alongside a post-headers connection reset', async () => {
+    const emitter = new EventEmitter();
+    const events: Extract<EngineEvent, { type: 'network' }>[] = [];
+    installNetworkTrace(emitter as unknown as BrowserContext, (event) => {
+      if (event.type === 'network') events.push(event);
+    }, { traced: true });
+
+    const req = fakeRequest({ url: 'https://app.test/api/503-reset', responseStart: 10 });
+    const res = fakeResponse(req, {
+      status: 503,
+      statusText: 'Service Unavailable',
+      headers: { 'content-type': 'application/json', 'content-length': '42' },
+    });
+    emitter.emit('request', req);
+    emitter.emit('response', res);
+    req.setFailure('net::ERR_CONNECTION_RESET');
+    req.setResponseEnd(55);
+    emitter.emit('requestfailed', req);
+
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      url: 'https://app.test/api/503-reset',
+      status: 503,
+      statusText: 'Service Unavailable',
+      error: 'net::ERR_CONNECTION_RESET',
+      contentType: 'application/json',
+      responseBytes: 42,
+      durationMs: 55,
+    });
+  });
+
+  it('skips compressed response bodies and caps concurrent body reads at 8', async () => {
+    const emitter = new EventEmitter();
+    const events: Extract<EngineEvent, { type: 'network' }>[] = [];
+    const handle = installNetworkTrace(emitter as unknown as BrowserContext, (event) => {
+      if (event.type === 'network') events.push(event);
+    }, { traced: true });
+
+    // Compressed response must never invoke `response.body()`.
+    let gzipBodyReads = 0;
+    const gzipReq = fakeRequest({ url: 'https://app.test/api/gzip', responseEnd: 12 });
+    const gzipRes = fakeResponse(gzipReq, {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': '29' },
+      body: () => {
+        gzipBodyReads += 1;
+        return Promise.resolve(Buffer.from('{"huge":true}'));
+      },
+    });
+    emitter.emit('response', gzipRes);
+    emitter.emit('requestfinished', gzipReq);
+    expect(gzipBodyReads).toBe(0);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ url: 'https://app.test/api/gzip', status: 200, responseBytes: 29 });
+    expect(events[0]!.responseBody).toBeUndefined();
+
+    // 9 concurrent body-eligible responses: only the first 8 start body reads; the 9th emits metadata only.
+    const resolvers: ((buf: Buffer) => void)[] = [];
+    let bodyReadsStarted = 0;
+    for (let index = 0; index < 9; index += 1) {
+      const req = fakeRequest({ url: `https://app.test/api/concurrent/${index}`, responseEnd: 5 });
+      const res = fakeResponse(req, {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'content-length': '11' },
+        body: () => new Promise<Buffer>((resolve) => {
+          bodyReadsStarted += 1;
+          resolvers.push(resolve);
+        }),
+      });
+      emitter.emit('response', res);
+      emitter.emit('requestfinished', req);
+    }
+    expect(bodyReadsStarted).toBe(8);
+    for (const resolve of resolvers) resolve(Buffer.from('{"ok":true}'));
+    await handle.flush(new AbortController().signal);
+    const concurrent = events.filter((event) => event.url.includes('/api/concurrent/'));
+    expect(concurrent).toHaveLength(9);
+    expect(concurrent.slice(0, 8).every((event) => event.responseBody === '{"ok":true}')).toBe(true);
+    expect(concurrent[8]!.responseBody).toBeUndefined();
   });
 });

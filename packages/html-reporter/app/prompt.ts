@@ -68,7 +68,7 @@ function networkLines(step: Step, errorsOnly: boolean): string[] {
     }
     const isErrorOrWarning = net.error !== undefined || (net.status ?? 0) >= 400 || event.status !== 'passed';
     if (errorsOnly && !isErrorOrWarning) return [];
-    const outcome = net.error ?? (net.status === undefined ? '' : String(net.status));
+    const outcome = [net.status === undefined ? undefined : String(net.status), net.error].filter((part) => part !== undefined).join(' ');
     const count = (event.count ?? 1) > 1 ? ` x${event.count}` : '';
     const line = `network: ${net.method} ${net.url}${outcome === '' ? '' : ` ${outcome}`}${count} (${formatDuration(event.durationMs)})`;
     return net.responseBody === undefined ? [line] : [`${line} body=${JSON.stringify(net.responseBody)}`];

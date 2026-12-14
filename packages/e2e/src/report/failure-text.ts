@@ -392,7 +392,12 @@ function networkItem(event: StepEvent): PageItem {
   const isWarning = !isError && (net.status ?? 0) >= 400;
   const glyph = isError ? '✗' : isWarning ? '⚠' : '⇄';
   const target = code(`${net.method} ${shortenLoopback(net.url)}`, MAX_DETAIL_CHARS);
-  const outcome = net.error !== undefined ? cell(net.error, MAX_DETAIL_CHARS) : net.status === undefined ? '' : String(net.status);
+  const outcome = [
+    net.status === undefined ? undefined : String(net.status),
+    net.error === undefined ? undefined : cell(net.error, MAX_DETAIL_CHARS),
+  ]
+    .filter((part) => part !== undefined)
+    .join(' ');
   const count = (event.count ?? 1) > 1 ? ` ×${event.count}` : '';
   const body = net.responseBody;
   const inlineBody = !isError && !isWarning && body !== undefined ? ` ${code(body, MAX_TRACE_INFO_BODY_CHARS)}` : '';

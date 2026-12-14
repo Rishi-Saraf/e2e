@@ -106,7 +106,14 @@ export function NetworkPanel({ entries }: { entries: readonly NetworkEntry[] }) 
 function NetworkRow({ entry, maxDuration }: { entry: NetworkEntry; maxDuration: number }) {
   const [open, setOpen] = useState(entry.severity !== 'ok' && entry.responseBody !== undefined);
   const statusTone = entry.severity === 'error' ? 'failed' : entry.severity === 'warning' ? 'flaky' : 'passed';
-  const statusLabel = entry.error !== undefined ? 'ERR' : entry.status === undefined ? '—' : String(entry.status);
+  const statusLabel =
+    entry.status !== undefined && entry.error !== undefined
+      ? `${entry.status} ERR`
+      : entry.error !== undefined
+        ? 'ERR'
+        : entry.status === undefined
+          ? '—'
+          : String(entry.status);
   const barPercent = Math.max(4, Math.min(100, Math.round((entry.durationMs / maxDuration) * 100)));
   const barColor = entry.severity === 'error' ? 'bg-status-failed/60' : entry.severity === 'warning' ? 'bg-status-flaky/60' : 'bg-mint/50';
   const formattedBody = useMemo(() => (entry.responseBody === undefined ? undefined : prettyBody(entry.responseBody)), [entry.responseBody]);

@@ -24,8 +24,8 @@ const FLUSH_TIMEOUT_MS = 500;
 const MAX_ERROR_RAW_BODY_BYTES = 64 * 1024;
 /** Raw byte read cap for small 2xx/3xx JSON response bodies before core redacts and clips. */
 const MAX_INFO_RAW_BODY_BYTES = 32 * 1024;
-/** Conservative compression factor applied to wire size before inflating compressed responses. */
-const COMPRESSED_WIRE_DIVISOR = 8;
+/** Max concurrent async `response.body()` IPC reads allowed at once; excess responses emit metadata only. */
+const MAX_CONCURRENT_BODY_READS = 8;
 
 /**
  * Whether a failed request is one the browser cancelled because the page
@@ -86,20 +86,22 @@ function declaredContentLength(header: string | undefined): number | undefined {
   return Number.isSafeInteger(value) ? value : undefined;
 }
 
-/** Computes request start timestamp and elapsed duration from Playwright's timing record. */
-function timingOf(request: Request): { readonly startedAt: string; readonly durationMs: number } {
+/** Computes request start timestamp (preferring runner clock `observedStartMs` for step attribution) and elapsed duration. */
+function timingOf(request: Request, observedStartMs?: number): { readonly startedAt: string; readonly durationMs: number } {
   const timing = request.timing();
-  if (Number.isFinite(timing.startTime) && timing.startTime > 0) {
+  const hasTimingStart = Number.isFinite(timing.startTime) && timing.startTime > 0;
+  const startMs = observedStartMs ?? (hasTimingStart ? timing.startTime : undefined);
+  if (startMs !== undefined) {
     // Prefer browser-relative offsets (`responseEnd`, then `responseStart`) so remote browser
     // clock skew never distorts durations; fall back to wall-clock diff only when neither is set.
     const elapsed =
-      timing.responseEnd >= 0
+      hasTimingStart && timing.responseEnd >= 0
         ? timing.responseEnd
-        : timing.responseStart >= 0
+        : hasTimingStart && timing.responseStart >= 0
           ? timing.responseStart
-          : Date.now() - timing.startTime;
+          : Date.now() - startMs;
     return {
-      startedAt: new Date(timing.startTime).toISOString(),
+      startedAt: new Date(startMs).toISOString(),
       durationMs: Math.max(0, Math.round(elapsed)),
     };
   }
@@ -135,7 +137,6 @@ async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): Promise<
 async function readBoundedBody(
   response: Response,
   maxBytes: number,
-  maxWireBytes: number,
   declaredBytes: number | undefined,
 ): Promise<{ readonly bytes: Buffer | undefined; readonly wireBytes: number | undefined }> {
   const deadlineMs = Date.now() + BODY_READ_TIMEOUT_MS;
@@ -144,7 +145,7 @@ async function readBoundedBody(
     const sizes = await raceTimeout(response.request().sizes(), deadlineMs);
     if (sizes === undefined || sizes.responseBodySize < 0) return { bytes: undefined, wireBytes: undefined };
     wireBytes = sizes.responseBodySize > 0 ? sizes.responseBodySize : undefined;
-    if (sizes.responseBodySize === 0 || sizes.responseBodySize > maxWireBytes) {
+    if (sizes.responseBodySize === 0 || sizes.responseBodySize > maxBytes) {
       return { bytes: undefined, wireBytes };
     }
   }
@@ -167,7 +168,6 @@ interface PendingResponse {
   readonly contentType: string | undefined;
   readonly declaredBytes: number | undefined;
   readonly maxBytes: number;
-  readonly maxWireBytes: number;
   readonly bodyEligible: boolean;
   readonly timing: { readonly startedAt: string; readonly durationMs: number };
 }
@@ -196,12 +196,20 @@ export function installNetworkTrace(
    * - `'terminal'`: completed `requestfinished` response or `requestfailed` outcome.
    */
   const reported = new WeakMap<Request, 'headers' | 'terminal'>();
+  /** Runner-clock start timestamp per Playwright `Request` so delayed body reads stay on their originating step. */
+  const requestStartMs = new WeakMap<Request, number>();
   /** Traced responses waiting on `requestfinished` or `requestfailed`; drained on `flush()` if still open. */
   const pendingResponses = new Map<Request, PendingResponse>();
   /** True while `flush()` is draining so overlapping background requests cannot extend teardown. */
   let flushing = false;
+  /** Number of concurrent `readBoundedBody` IPC calls currently active. */
+  let activeBodyReads = 0;
   // Preserves completion order when concurrent bounded body reads finish out of order.
   let order: Promise<void> = Promise.resolve();
+
+  context.on('request', (request) => {
+    requestStartMs.set(request, Date.now());
+  });
 
   const emitOnce = (request: Request, event: EngineEvent, kind: 'headers' | 'terminal'): void => {
     const prior = reported.get(request);
@@ -261,7 +269,7 @@ export function installNetworkTrace(
     if (isCancelled(failure)) {
       // Resource loaders (e.g. <script>) cancel body reads on 4xx/5xx; keep the HTTP error status.
       if (entry?.isError === true) {
-        const settled = timingOf(request);
+        const settled = timingOf(request, requestStartMs.get(request));
         const durationMs = Math.max(entry.timing.durationMs, settled.durationMs);
         runInOrder(() => emitResponse(request, entry, entry.declaredBytes, undefined, durationMs, 'terminal'));
       } else {
@@ -274,15 +282,19 @@ export function installNetworkTrace(
     }
     const url = entry?.url ?? request.url();
     if (url.startsWith('data:') || url.startsWith('blob:')) return;
-    const settled = timingOf(request);
+    const settled = timingOf(request, requestStartMs.get(request));
     const event: EngineEvent = {
       type: 'network',
       method: entry?.method ?? request.method(),
       url,
+      ...(entry === undefined ? {} : { status: entry.status }),
+      ...(entry?.statusText === undefined ? {} : { statusText: entry.statusText }),
       error: failure,
       resourceType: entry?.resourceType ?? request.resourceType(),
       startedAt: entry?.timing.startedAt ?? settled.startedAt,
       durationMs: Math.max(entry?.timing.durationMs ?? 0, settled.durationMs),
+      ...(entry?.contentType === undefined ? {} : { contentType: entry.contentType }),
+      ...(entry?.declaredBytes === undefined ? {} : { responseBytes: entry.declaredBytes }),
     };
     runInOrder(() => emitOnce(request, event, 'terminal'));
   });
@@ -291,16 +303,19 @@ export function installNetworkTrace(
     const entry = pendingResponses.get(request);
     if (entry === undefined) return;
     pendingResponses.delete(request);
-    const settled = timingOf(request);
+    const settled = timingOf(request, requestStartMs.get(request));
     const durationMs = Math.max(entry.timing.durationMs, settled.durationMs);
 
-    if (!entry.bodyEligible || flushing) {
+    if (!entry.bodyEligible || flushing || activeBodyReads >= MAX_CONCURRENT_BODY_READS) {
       runInOrder(() => emitResponse(request, entry, entry.declaredBytes, undefined, durationMs, 'terminal'));
       return;
     }
 
     // Transfer is already complete: read the bounded body over IPC in parallel while preserving order.
-    const reading = readBoundedBody(entry.response, entry.maxBytes, entry.maxWireBytes, entry.declaredBytes);
+    activeBodyReads += 1;
+    const reading = readBoundedBody(entry.response, entry.maxBytes, entry.declaredBytes).finally(() => {
+      activeBodyReads -= 1;
+    });
     enqueue(async () => {
       const { bytes, wireBytes } = await reading;
       let body: string | undefined;
@@ -335,19 +350,19 @@ export function installNetworkTrace(
     const isAttachment = disposition.includes('attachment');
     const isStream = contentType === 'text/event-stream' || resourceType === 'eventsource';
     const method = request.method();
-    const timing = timingOf(request);
+    const timing = timingOf(request, requestStartMs.get(request));
 
     const maxBytes = isError ? MAX_ERROR_RAW_BODY_BYTES : MAX_INFO_RAW_BODY_BYTES;
-    const maxWireBytes = isCompressed ? Math.floor(maxBytes / COMPRESSED_WIRE_DIVISOR) : maxBytes;
     const bodyEligible =
       options.traced &&
       !flushing &&
+      !isCompressed &&
       isHttpUrl(url) &&
       method !== 'HEAD' &&
       !NO_BODY_STATUSES.has(status) &&
       !isAttachment &&
       !isStream &&
-      (declaredBytes === undefined || declaredBytes <= maxWireBytes) &&
+      (declaredBytes === undefined || declaredBytes <= maxBytes) &&
       (isError ? contentType === undefined || isTextLikeMediaType(contentType) : isJsonMediaType(contentType));
 
     const statusText = response.statusText();
@@ -362,7 +377,6 @@ export function installNetworkTrace(
       contentType,
       declaredBytes,
       maxBytes,
-      maxWireBytes,
       bodyEligible,
       timing,
     };
@@ -402,7 +416,7 @@ export function installNetworkTrace(
         // so stalled 5xx responses or open streaming fetches never vanish from trace/appLog.
         for (const [request, entry] of pendingResponses) {
           pendingResponses.delete(request);
-          const settled = timingOf(request);
+          const settled = timingOf(request, requestStartMs.get(request));
           const durationMs = Math.max(entry.timing.durationMs, settled.durationMs);
           emitResponse(request, entry, entry.declaredBytes, undefined, durationMs, 'headers');
         }
