@@ -31,9 +31,10 @@ session again once they have.
 ## Work in the user's own copy
 
 By default the session launches a fresh copy of the app, with no window the
-app saved at its last quit. To work in the copy the user already has open,
-with their documents and signed-in accounts, attach to it (`@e2e-dev/desktop`
-0.2.0 or later):
+app saved at its last quit. An Electron app or a Chromium browser is the
+exception: it can restore its own windows. To work in the copy the user
+already has open, with their documents and signed-in accounts, attach to it
+(`@e2e-dev/desktop` 0.2.0 or later):
 
 ```text
 open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, app: {bundleId: "com.apple.Notes"}}
