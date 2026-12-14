@@ -338,7 +338,10 @@ export default {
   Plain `app.open()` returns to the pinned app.
   Portable suites declare `platforms: ['ios', 'android']`; a check for one
   platform takes `{ platforms: ['ios'] }`.
-- Raising `mobile()`'s `transition` gives moving controls longer to settle.
+- Raising `mobile()`'s `transition` gives a changing screen longer to settle
+  before a test's tap. A control that stayed put still waits when the rest of
+  the screen changed (a push, a sheet, a dismissed alert); text changing in
+  place does not count.
   Within one `screen.scrollUntilVisible()` call, repeat swipes cap that wait
   at 500 ms. The first swipe and later taps keep the configured budget.
 - `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`, and

@@ -236,11 +236,23 @@ readonly transition?: number | undefined;
 mobile({ platform: 'ios', transition: 800 }); // default: 500
 ```
 
-The wait, in milliseconds, before acting on a control that just appeared or
-moved. Raise it for slower transitions.
+The wait, in milliseconds, before a test acts on a control after the screen
+changed. Raise it for slower transitions.
 
-- An unmoved control is acted on at once only when keyboard visibility is
-  unchanged. Opening or closing the keyboard also uses the remaining budget.
+- A control is acted on at once only when it's where it was before the last
+  action, the rest of the screen kept its layout, and keyboard visibility is
+  unchanged. Text that changes in place, like a counter or a status label,
+  doesn't count. A screen that gained or lost controls (a pushed screen, a
+  sheet, a dismissed alert) uses the remaining budget, even for a tab bar that
+  didn't move. Opening or closing the keyboard also uses the remaining budget.
+  Available from `@e2e-dev/mobile` 0.14.0. Earlier versions acted at once on
+  any control that hadn't moved.
+- After `app.open()` or `screen.navigate()`, the budget counts from the first
+  screen the app shows, so a splash screen doesn't use it up. On Android, a
+  test's first action on a control after a launch also waits until two reads
+  of the screen agree, up to 2 seconds, so a list still sliding in doesn't
+  take the tap. Past 2 seconds the action goes ahead. Available from
+  `@e2e-dev/mobile` 0.14.0.
 - A screen swipe in a test waits out the remaining budget. Within one
   `screen.scrollUntilVisible()` call, the first swipe uses that budget and
   repeat swipes cap it at 500 ms. Checking for the target counts toward

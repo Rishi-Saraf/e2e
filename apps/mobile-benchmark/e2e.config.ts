@@ -34,11 +34,12 @@ export const ios = mobile({
   platform: 'ios',
   device: iosDevices === undefined || iosDevices.length !== 1 ? iosDevices : iosDevices[0],
   session: 'e2e-mobile-benchmark-ios',
-  // A control that just moved waits this long to come to rest before a tap;
-  // an unmoved one is tapped at once, so the budget costs only after a
-  // scroll. iOS reports a row's final frame from the first frame of a fling,
-  // and the default half second let a tap after scrollUntilVisible land on
-  // the row still passing underneath on a loaded simulator.
+  // A control waits this long to come to rest before a tap unless it and the
+  // rest of the screen kept their layout, so the budget costs only after a
+  // scroll or a screen change. iOS reports a row's final frame from the
+  // first frame of a fling, and the default half second let a tap after
+  // scrollUntilVisible land on the row still passing underneath on a loaded
+  // simulator.
   transition: 1_500,
 });
 

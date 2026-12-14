@@ -121,8 +121,14 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * 500, the length of a modal or screen transition. Accessibility frames
    * report a control's final position from the first frame of a transition,
    * so this budget is the only thing that keeps a test from tapping a point
-   * the control has not reached. Unmoved controls are acted on immediately
-   * only when keyboard visibility is unchanged. Opening or closing the
+   * the control has not reached. A control is acted on immediately only when
+   * it did not move, the rest of the screen kept its layout (text changing in
+   * place does not count), and keyboard visibility is unchanged: a screen
+   * that gained or lost controls uses the remaining budget, even for a
+   * control that stayed put. After `app.open()` or `screen.navigate()` the
+   * budget counts from the first screen the app shows, and on Android a
+   * test's first action on a control also waits, up to 2 seconds, until two
+   * reads of the screen agree. Opening or closing the
    * keyboard and swiping the screen also use the remaining budget. Within
    * one `screen.scrollUntilVisible()` call, only the first swipe uses the
    * full budget. Repeat swipes cap it at 500 ms. Actions at a point chosen
