@@ -23,6 +23,7 @@ import { consoleLevel, consoleText, exceptionText } from './console-text.ts';
 import { invalidState, unsupported } from './errors.ts';
 import type { BidiExtension } from './fixtures.ts';
 import { sessionHandle } from './handle.ts';
+import { ConfiguredInitScripts } from './init-scripts.ts';
 import { ensureBrowser, installedExecutable, pinnedVersion, type BrowserName } from './install/index.ts';
 import { launchBrowser, type LaunchedBrowser } from './launch/launch.ts';
 import type { ResolvedBidiOptions } from './options.ts';
@@ -97,6 +98,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     readonly options: ResolvedBidiOptions,
     readonly app: EngineApp,
     readonly projectRoot: string,
+    readonly initScripts: ConfiguredInitScripts,
     headed: boolean,
     private readonly launch: (signal: AbortSignal) => Promise<LaunchedBrowser>,
   ) {
@@ -105,13 +107,24 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
 
   /** Launches the worker's browser: the pinned build, installed first when `prepare` did not run here, or `executablePath`. */
   static async start(options: ResolvedBidiOptions, start: EngineStartOptions<undefined>): Promise<BidiWorker> {
+    const initScripts = new ConfiguredInitScripts(options.initScripts);
+    await initScripts.load(start.projectRoot);
     const executable =
       options.executablePath !== undefined
         ? path.resolve(start.projectRoot, options.executablePath)
         : (installedExecutable(options.browser, start.headed, process.env) ?? (await ensureBrowser(options.browser, start.headed, { env: process.env, log: (message) => start.onEvent({ type: 'notice', message }), signal: start.signal })));
     const launch = (signal: AbortSignal): Promise<LaunchedBrowser> =>
-      launchBrowser({ browser: options.browser, executable, headed: start.headed, args: options.args, env: process.env, timeoutMs: LAUNCH_TIMEOUT_MS, signal });
-    const worker = new BidiWorker(options, start.app, start.projectRoot, start.headed, launch);
+      launchBrowser({
+        browser: options.browser,
+        executable,
+        headed: start.headed,
+        args: options.args,
+        chromiumSandbox: options.chromiumSandbox,
+        env: process.env,
+        timeoutMs: LAUNCH_TIMEOUT_MS,
+        signal,
+      });
+    const worker = new BidiWorker(options, start.app, start.projectRoot, initScripts, start.headed, launch);
     const browser = await worker.run(launch, start.signal);
     if (options.executablePath === undefined && !browser.version.startsWith(pinnedVersion(options.browser).split('.')[0]!)) {
       start.onEvent({ type: 'notice', message: `${options.browser} reports version ${browser.version}` });
@@ -328,7 +341,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     const { connection } = browser;
     // Start Firefox client window growth alongside session setup without blocking the worker launch budget;
     // the first handle's open() awaits this queued resize within its own budget via `this.windowResize`.
-    void this.ensureWindowFits(this.options.viewport).catch(() => undefined);
+    if (this.options.viewport !== null) void this.ensureWindowFits(this.options.viewport).catch(() => undefined);
     await Promise.all([
       connection.send('session.subscribe', { events: [...EVENTS, ...LOG_EVENTS[this.options.browser]] }),
       ...OPTIONAL_EVENTS.map((events) => connection.send('session.subscribe', { events: [...events] }).catch(() => undefined)),

@@ -10,6 +10,7 @@ import type { ActionOptions, App, Keyboard, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension, ScreenScope, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
+import type { BidiMedia } from './media.ts';
 
 /** What a session on a `bidi()` target holds, typed for it. */
 export interface BidiFixtures {
@@ -92,6 +93,14 @@ export interface BidiScreen extends WindowScreen, BidiScreenMembers {
  */
 export interface BidiContextMembers {
   /**
+   * Adds a script every document runs before the page's own, from the next
+   * navigation on: JavaScript source, a `{ path }` relative to the project
+   * root, or a function.
+   */
+  addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
+  /** Adds an init script function called with one JSON argument. */
+  addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
+  /**
    * Returns every cookie of the context, or only those a request to `urls`
    * (one URL or several) would carry. A relative URL resolves against the
    * base URL.
@@ -103,6 +112,8 @@ export interface BidiContextMembers {
   clearCookies(options?: CookieFilter): Promise<void>;
   /** Sets the viewport size of every tab of the context. */
   setViewport(size: { width: number; height: number }): Promise<void>;
+  /** Emulates CSS media features on every open tab and every tab opened after them for the rest of the context. */
+  emulateMedia(media: BidiMedia): Promise<void>;
   /** Registers a context-scoped dialog handler and returns an unsubscribe function. */
   onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
 }

@@ -4,6 +4,7 @@
  * bounded by the action timeout, or by the test's for a wait.
  */
 
+import path from 'node:path';
 import {
   timeoutOption,
   describePattern,
@@ -28,6 +29,8 @@ import { cookieMatchesUrl, cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls,
 import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
 import type { BidiExpectation, BidiContextMembers, BidiScreenMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
+import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
+import { MEDIA_KEYS, mediaLabel, mediaProblem, type BidiMedia } from './media.ts';
 import { isSize } from './options.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
@@ -170,14 +173,42 @@ export function browserExpectation(surface: BidiSurface, step: EngineStepFactory
 /** Builds what a bidi handle adds over a context. */
 export function contextMembers(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiContextParts {
   const resize = step<[size: ViewportSize], void>(
-    { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: 1 }) },
+    { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: surface.deviceScaleFactor() }) },
     async (call, size) => {
       if (!isSize(size)) throw new TestError('INVALID_ARGUMENT', 'context.setViewport takes { width, height }, whole CSS pixels above 0');
       await surface.resize(size, call);
     },
   );
 
-  const members = {
+  const addInitScript = step<[script: unknown, ...rest: unknown[]], void>(
+    { name: 'context.addInitScript', label: initScriptLabel },
+    async (call, script, ...rest) => {
+      const source = await testInitScriptSource(
+        script,
+        rest.length > 0 ? { arg: rest[0] } : undefined,
+        (file) => path.resolve(surface.projectRoot, file),
+      );
+      await surface.addInitScript(source, call);
+    },
+  ) as BidiContextMembers['addInitScript'];
+
+  const emulateMedia = step<[media: BidiMedia], void>(
+    { name: 'context.emulateMedia', label: mediaLabel },
+    async (call, media) => {
+      if (typeof media !== 'object' || media === null || Array.isArray(media)) {
+        throw new TestError('INVALID_ARGUMENT', 'context.emulateMedia takes an object of media features: { colorScheme?, reducedMotion? }');
+      }
+      rejectUnknownOptions('context.emulateMedia', media, MEDIA_KEYS);
+      for (const key of MEDIA_KEYS) {
+        const problem = mediaProblem((name) => `context.emulateMedia({ ${name} })`, key, media[key]);
+        if (problem !== undefined) throw new TestError('INVALID_ARGUMENT', problem);
+      }
+      await surface.emulateMedia(media, call);
+    },
+  );
+
+  const members: BidiContextMembers = {
+    addInitScript,
     cookies: step({ name: 'context.cookies', label: cookieUrlsLabel }, async (call, urls?: string | readonly string[]) => {
       const targets = resolveCookieUrls(urls, resolveUrl);
       const all = await surface.cookies(call);
@@ -228,6 +259,7 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
       await surface.clearCookies(all.filter((cookie) => cookieFilterMatches(options, cookie)), call);
     }),
     setViewport: (size: ViewportSize) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
+    emulateMedia,
     // A step, so the registration is recorded as `context.onDialog`.
     onDialog: step({ name: 'context.onDialog' }, async (_call, handler: DialogHandler) => {
       if (handler !== 'accept' && handler !== 'dismiss' && typeof handler !== 'function') {

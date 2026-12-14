@@ -23,9 +23,11 @@ import {
   type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
 import type { BidiExtension } from './fixtures.ts';
+import { ConfiguredInitScripts } from './init-scripts.ts';
 import { describeBrowser, ensureBrowser } from './install/index.ts';
 import { isExecutableFile } from './launch/executable.ts';
 import { resolveOptions, type BidiOptions, type ResolvedBidiOptions } from './options.ts';
+import { validatePermissions } from './permissions.ts';
 import { BidiWorker } from './worker.ts';
 
 /**
@@ -39,16 +41,13 @@ export interface BidiEngine extends Engine<undefined, 'web', BidiExtension> {}
 const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments'] as const;
 
 /** Every field a bidi target's app takes; `command` and `readyUrl` are core's and never reach `validate`. */
-const APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'command', 'readyUrl'];
+const APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'permissions', 'command', 'readyUrl'];
 
 /**
  * Creates one WebDriver BiDi engine: one browser per worker, launched from a
  * pinned build the engine downloads (or `executablePath`), and one user
  * context per handle, so every context starts with no cookies, storage, or
  * tabs of another and runs beside the others on the same browser.
- * Experimental: its `context` members cover navigation, reads, `evaluate`, the
- * keyboard and mouse, cookies, the viewport, dialogs, and tabs; routes, the
- * clock, downloads, and video are not implemented yet.
  */
 export function bidi(options: BidiOptions = {}): BidiEngine {
   const resolved = resolveOptions(options);
@@ -56,7 +55,7 @@ export function bidi(options: BidiOptions = {}): BidiEngine {
     name: 'bidi',
     version: ownVersion(),
     platform: 'web',
-    validate: (app, validateOptions) => validate(app, validateOptions),
+    validate: (app, validateOptions) => validate(app, validateOptions, resolved),
     doctor: (doctorOptions) => doctor(resolved, doctorOptions),
     async prepare({ headed, signal, onEvent }) {
       // The pinned build the run takes (Chromium's headless shell unless it is headed), unless `executablePath` names one.
@@ -67,28 +66,29 @@ export function bidi(options: BidiOptions = {}): BidiEngine {
   });
 }
 
-/** A bidi target opens its app at `app.url`, over http(s): it has no installed app, sets no permissions, and reads no local file yet. */
-function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions): void {
+/** A bidi target opens its app at `app.url`, over http(s): it has no installed app and reads no local file yet. */
+function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions, options: ResolvedBidiOptions): void {
   for (const key of NATIVE_APP_KEYS) {
     if (app[key] !== undefined) throw new ConfigurationError('INVALID_CONFIG', `declares app.${key}, which describes an installed device app; a bidi() target opens app.url`);
   }
-  if (app['permissions'] !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.permissions, which a bidi() target cannot set yet');
   if (app['linkBase'] !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.linkBase, which opens links on a device; a bidi() target opens paths against app.url');
   rejectUnknownKeys('app', app, APP_KEYS);
   if (app.url === undefined) throw new ConfigurationError('INVALID_CONFIG', "needs app.url: bidi() opens the app at a URL, such as app: { url: 'http://localhost:3000' }");
   if (fileApp === true) throw new ConfigurationError('INVALID_CONFIG', 'names a file for app.url, which a bidi() target cannot open yet: serve it over http(s)');
   if (app.basicAuth !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.basicAuth, which a bidi() target cannot send yet');
+  validatePermissions(options.browser, app['permissions']);
 }
 
-/** For `e2e doctor`: whether a run has a browser to start. */
+/** For `e2e doctor`: whether a run has a browser to start and readable init scripts. */
 async function doctor(options: ResolvedBidiOptions, { projectRoot, headed }: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]> {
+  const initChecks = await new ConfiguredInitScripts(options.initScripts).doctor(projectRoot);
   if (options.executablePath !== undefined) {
     const executable = path.resolve(projectRoot, options.executablePath);
-    if (!isExecutableFile(executable)) return [{ id: 'browser', status: 'fail', message: `bidi({ executablePath }) names ${executable}, which is not an executable file` }];
-    return [{ id: 'browser', status: 'pass', message: `${options.browser} at ${executable}` }];
+    if (!isExecutableFile(executable)) return [{ id: 'browser', status: 'fail', message: `bidi({ executablePath }) names ${executable}, which is not an executable file` }, ...initChecks];
+    return [{ id: 'browser', status: 'pass', message: `${options.browser} at ${executable}` }, ...initChecks];
   }
   const found = describeBrowser(options.browser, headed, process.env);
-  return [{ id: 'browser', status: found.status, message: found.message }];
+  return [{ id: 'browser', status: found.status, message: found.message }, ...initChecks];
 }
 
 /** This package's published version, read through require resolution. */

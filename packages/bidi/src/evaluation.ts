@@ -9,7 +9,7 @@ import { TestError, type JsonValue } from '@e2e-dev/core/engine';
 import type { Script } from 'webdriver-bidi-protocol';
 
 /** The `__name` helper tsx's `keepNames` output calls, declared beside test code serialized into the page; it takes `defineProperty` before that code runs. */
-const KEEP_NAMES_HELPER = "const __name = ((define) => (target, value) => define(target, 'name', { value, configurable: true }))(({}).constructor.defineProperty);";
+export const KEEP_NAMES_HELPER = "const __name = ((define) => (target, value) => define(target, 'name', { value, configurable: true }))(({}).constructor.defineProperty);";
 
 /** A function expression for page code, including ordinary and async method shorthand. Never runs it here. */
 export function pageFunctionSource(fn: (...args: never[]) => unknown): string {

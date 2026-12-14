@@ -39,6 +39,8 @@ export interface LaunchOptions {
   readonly headed: boolean;
   /** Extra command-line arguments. */
   readonly args: readonly string[];
+  /** Whether Chromium runs with its OS sandbox on. Defaults to `process.platform !== 'linux'`. */
+  readonly chromiumSandbox?: boolean;
   /** The browser process's environment. */
   readonly env: Readonly<Record<string, string | undefined>>;
   /** How long the launch, start to an open session, may take. */
@@ -88,7 +90,7 @@ function launchFailed(message: string, cause?: unknown): InfrastructureError {
 
 /** Spawns the browser, with its watchdog added to `watchdogs`, and resolves with the endpoint URL it prints. */
 async function spawnBrowser(options: LaunchOptions, profile: string, watchdogs: Watchdog[]): Promise<{ child: ChildProcess; endpoint: string; output: () => string }> {
-  const args = options.browser === 'chromium' ? chromiumArgs(profile, options.headed, options.args) : firefoxArgs(profile, options.headed, options.args);
+  const args = options.browser === 'chromium' ? chromiumArgs(profile, options.headed, options.args, options.chromiumSandbox) : firefoxArgs(profile, options.headed, options.args);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value;
   if (options.browser === 'firefox') {

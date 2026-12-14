@@ -211,7 +211,7 @@ describe('BidiSurface handles', () => {
     const surface = await started(fakeBrowser());
     const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
     const { members, metadata } = contextMembers(surface, steps, (url: string) => url);
-    expect(Object.keys(members).toSorted()).toEqual(['clearCookies', 'cookies', 'onDialog', 'setCookies', 'setViewport']);
+    expect(Object.keys(members).toSorted()).toEqual(['addInitScript', 'clearCookies', 'cookies', 'emulateMedia', 'onDialog', 'setCookies', 'setViewport']);
     expect({ ...metadata }).toEqual({ browser: surface.identity().name, version: surface.identity().version });
     const brand = Symbol.for('e2e.expectation.v1');
     expect(Reflect.has(members, brand)).toBe(false);

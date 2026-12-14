@@ -49,6 +49,9 @@ import { DialogRouter, type DialogHandler, type OpenedDialog } from './dialogs.t
 import type { LocalValue } from './evaluation.ts';
 import { closedTab, invalidState, isGone, notActionable, stale, superseded, unreachable } from './errors.ts';
 import { traverseHistory } from './history.ts';
+import { preloadDeclaration } from './init-scripts.ts';
+import { toBidiMediaFeatures, type BidiMedia } from './media.ts';
+import { applyPermissions, grantedPermissions } from './permissions.ts';
 import type { BidiConnection } from './protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from './read.ts';
 import { captureState, readState, restoreState } from './state.ts';
@@ -86,7 +89,9 @@ export class BidiSurface implements EngineDisposable {
   private readonly ownContexts = new Set<string>();
   private readonly dialogs: DialogRouter;
   private nextId = 1;
-  private viewport: ViewportSize;
+  private viewport: ViewportSize | null;
+  private readonly initScripts: string[];
+  private media: BidiMedia;
   /**
    * Bumped whenever the handle's user context changes hands: its close and
    * every replacement. Work that outlived its budget sees a newer count and
@@ -102,12 +107,27 @@ export class BidiSurface implements EngineDisposable {
     private readonly listeners: Pick<EngineOpenOptions, 'onEvent' | 'traced'>,
   ) {
     this.viewport = worker.options.viewport;
+    this.initScripts = worker.initScripts.forContext();
+    this.media = {
+      ...(worker.options.colorScheme === undefined ? {} : { colorScheme: worker.options.colorScheme }),
+      ...(worker.options.reducedMotion === undefined ? {} : { reducedMotion: worker.options.reducedMotion }),
+    };
     this.dialogs = new DialogRouter((error) => this.emit({ type: 'error', error }));
   }
 
   /** The app the worker was started for. */
   get app(): EngineApp {
     return this.worker.app;
+  }
+
+  /** The project root relative file paths resolve against. */
+  get projectRoot(): string {
+    return this.worker.projectRoot;
+  }
+
+  /** The context's device scale factor, defaulting to 1. */
+  deviceScaleFactor(): number {
+    return this.worker.options.deviceScaleFactor ?? 1;
   }
 
   // --- the handle's lifecycle ---
@@ -267,10 +287,10 @@ export class BidiSurface implements EngineDisposable {
       await this.worker.removeUserContext(userContext).catch(() => undefined);
       throw superseded();
     }
-    // Tracked for teardown while sizing is in flight, without exposing an unsized context to `requireUserContext()`.
+    // Tracked for teardown while setup is in flight, without exposing an unready context to `requireUserContext()`.
     this.pendingUserContext = userContext;
     try {
-      await this.sizeUserContext(userContext, this.viewport);
+      await this.configureUserContext(userContext);
       if (generation !== this.generation || this.closed) throw superseded();
     } catch (cause) {
       if (this.pendingUserContext === userContext) {
@@ -280,8 +300,30 @@ export class BidiSurface implements EngineDisposable {
       throw cause;
     }
     this.pendingUserContext = undefined;
-    // From here the context is sized and owned by the surface: whoever takes over removes it.
+    // From here the context is ready and owned by the surface: whoever takes over removes it.
     this.userContext = userContext;
+  }
+
+  /** Applies viewport, emulation overrides, permissions, and init scripts to a newly created user context. */
+  private async configureUserContext(userContext: string): Promise<void> {
+    const connection = this.connection();
+    const { userAgent, locale, timezoneId, browser } = this.worker.options;
+    const tasks: Promise<unknown>[] = [];
+    if (this.viewport !== null) tasks.push(this.sizeUserContext(userContext, this.viewport));
+    if (userAgent !== undefined) tasks.push(connection.send('emulation.setUserAgentOverride', { userAgent, userContexts: [userContext] }));
+    if (locale !== undefined) tasks.push(connection.send('emulation.setLocaleOverride', { locale, userContexts: [userContext] }));
+    if (timezoneId !== undefined) tasks.push(connection.send('emulation.setTimezoneOverride', { timezone: timezoneId, userContexts: [userContext] }));
+    const mediaFeatures = toBidiMediaFeatures(this.media);
+    if (mediaFeatures !== undefined) tasks.push(connection.send('emulation.setMediaFeaturesOverride', { features: mediaFeatures, userContexts: [userContext] }));
+    const declaredPermissions = this.worker.app.declared['permissions'];
+    const permissions = grantedPermissions(browser, declaredPermissions);
+    if (permissions.length > 0 && this.worker.app.origin !== undefined) {
+      tasks.push(applyPermissions(connection, userContext, this.worker.app.origin, permissions, declaredPermissions === 'all'));
+    }
+    for (const source of this.initScripts) {
+      tasks.push(connection.send('script.addPreloadScript', { functionDeclaration: preloadDeclaration(source), userContexts: [userContext] }));
+    }
+    await Promise.all(tasks);
   }
 
   /**
@@ -339,7 +381,13 @@ export class BidiSurface implements EngineDisposable {
 
   private async sizeUserContext(userContext: string, viewport: ViewportSize, budget?: Budget): Promise<void> {
     await this.worker.ensureWindowFits(viewport, budget);
-    const send = () => this.connection().send('browsingContext.setViewport', { userContexts: [userContext], viewport: { width: viewport.width, height: viewport.height } });
+    const { deviceScaleFactor } = this.worker.options;
+    const send = () =>
+      this.connection().send('browsingContext.setViewport', {
+        userContexts: [userContext],
+        viewport: { width: viewport.width, height: viewport.height },
+        ...(deviceScaleFactor === undefined ? {} : { devicePixelRatio: deviceScaleFactor }),
+      });
     await (budget !== undefined ? budget.send(send) : send());
   }
 
@@ -563,7 +611,7 @@ export class BidiSurface implements EngineDisposable {
   async observe(options: EngineObserveOptions, call: EngineCall): Promise<EngineSnapshot> {
     return await withBudget(call, 'observe', async (budget) => {
       const tab = this.readTab(call);
-      if (tab === undefined) return { root: { ref: { id: ROOT_ID, revision: '' }, role: 'document' }, viewport: this.viewport };
+      if (tab === undefined) return { root: { ref: { id: ROOT_ID, revision: '' }, role: 'document' }, viewport: this.viewport ?? { width: 1280, height: 720 } };
       const snapshot = this.withScreens(await observeTab(tab, this.readContext(), Date.now() + budget.deadline.remaining()), tab);
       return options.pixels === true ? await withPixels(tab, snapshot, options.fullPage === true) : snapshot;
     });
@@ -847,6 +895,42 @@ export class BidiSurface implements EngineDisposable {
   async clearCookies(only: readonly BrowserCookie[] | undefined, call: EngineCall): Promise<void> {
     const userContext = this.requireUserContext();
     await withBudget(call, 'context.clearCookies', (budget) => deleteCookies(this.connection(), userContext, only, budget));
+  }
+
+  /** `context.addInitScript`: installs a preload script on the current user context and keeps it across context replacements. */
+  async addInitScript(source: string, call: EngineCall): Promise<void> {
+    if (this.closed) throw invalidState('the browser context has closed');
+    await withBudget(call, 'context.addInitScript', async (budget) => {
+      while (this.replacing !== undefined) {
+        await this.replacing.catch(() => undefined);
+        budget.check();
+      }
+      const userContext = this.requireUserContext();
+      await budget.send(() => this.connection().send('script.addPreloadScript', { functionDeclaration: preloadDeclaration(source), userContexts: [userContext] }));
+      this.initScripts.push(source);
+    });
+  }
+
+  /** `context.emulateMedia`: merges CSS media features and applies them to the current user context. */
+  async emulateMedia(media: BidiMedia, call: EngineCall): Promise<void> {
+    if (this.closed) throw invalidState('the browser context has closed');
+    await withBudget(call, 'context.emulateMedia', async (budget) => {
+      while (this.replacing !== undefined) {
+        await this.replacing.catch(() => undefined);
+        budget.check();
+      }
+      const userContext = this.requireUserContext();
+      const next: BidiMedia = {
+        ...this.media,
+        ...(media.colorScheme === undefined ? {} : { colorScheme: media.colorScheme }),
+        ...(media.reducedMotion === undefined ? {} : { reducedMotion: media.reducedMotion }),
+      };
+      const features = toBidiMediaFeatures(next);
+      if (features !== undefined) {
+        await budget.send(() => this.connection().send('emulation.setMediaFeaturesOverride', { features, userContexts: [userContext] }));
+      }
+      this.media = next;
+    });
   }
 
   /** `context.onDialog()`: answers the page's dialogs from now on, until what it returns is called. */

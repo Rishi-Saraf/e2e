@@ -1,17 +1,23 @@
 /**
  * What the BiDi engine is given: its options, checked once at config load.
- * The app under test is the target's `app` (`url`); these options only say
- * which browser the engine launches and how it reads pages.
+ * The app under test is the target's `app` (`url`, `permissions`); these
+ * options say which browser the engine launches and how it emulates and reads pages.
  */
 
 import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
+import { validateInitScripts, type BidiInitScript } from './init-scripts.ts';
 import type { BrowserName } from './install/index.ts';
+import { MEDIA_KEYS, mediaProblem, type BidiMedia } from './media.ts';
 
 /** A viewport size in CSS pixels. */
 export interface ViewportSize {
   readonly width: number;
   readonly height: number;
 }
+
+/** Control characters forbidden in HTTP header field values (RFC 9110) and User-Agent strings. */
+// oxlint-disable-next-line no-control-regex -- RFC 9110 field-value control characters
+const FIELD_VALUE_CONTROL = /[\x00-\x08\x0a-\x1f\x7f]/;
 
 /**
  * Options of the BiDi engine. Every optional value also accepts `undefined`,
@@ -27,10 +33,38 @@ export interface BidiOptions {
   readonly executablePath?: string | undefined;
   /** Extra command-line arguments for the browser. */
   readonly args?: readonly string[] | undefined;
-  /** The viewport of every attempt's tabs, in CSS pixels. Default 1280 by 720. */
-  readonly viewport?: ViewportSize | undefined;
+  /**
+   * Whether a locally launched Chromium runs with its OS sandbox on; default
+   * `true` on macOS and Windows, `false` on Linux.
+   */
+  readonly chromiumSandbox?: boolean | undefined;
+  /**
+   * The viewport of every context's tabs, in CSS pixels. Default 1280 by 720.
+   * `null` emulates no size: the page fills the browser window until `context.setViewport` sets one.
+   */
+  readonly viewport?: ViewportSize | null | undefined;
+  /**
+   * Device pixels per CSS pixel on every context's tabs (`window.devicePixelRatio`).
+   * Requires a viewport size (`viewport: null` refuses it).
+   */
+  readonly deviceScaleFactor?: number | undefined;
   /** The attribute `getByTestId` reads. Default `data-testid`. */
   readonly testIdAttribute?: string | undefined;
+  /** The `User-Agent` every context sends and `navigator.userAgent` reports. */
+  readonly userAgent?: string | undefined;
+  /** The BCP 47 locale tag every context runs in, such as `'de-DE'`. */
+  readonly locale?: string | undefined;
+  /** The IANA time zone every context runs in, such as `'Europe/Berlin'`. */
+  readonly timezoneId?: string | undefined;
+  /** The `prefers-color-scheme` emulated from first paint: `'light'`, `'dark'`, or `'no-preference'`. */
+  readonly colorScheme?: BidiMedia['colorScheme'] | undefined;
+  /** The `prefers-reduced-motion` emulated from first paint: `'reduce'` or `'no-preference'`. */
+  readonly reducedMotion?: BidiMedia['reducedMotion'] | undefined;
+  /**
+   * Scripts every document runs before the page's own, in every tab and frame:
+   * JavaScript source, a `{ path }` relative to the project root, or a function.
+   */
+  readonly initScripts?: readonly BidiInitScript[] | undefined;
   /**
    * How long the engine waits after an action the agent took before the
    * agent observes again, in milliseconds; `false` skips the wait. A test's
@@ -43,8 +77,16 @@ const OPTION_KEYS = Object.keys({
   browser: true,
   executablePath: true,
   args: true,
+  chromiumSandbox: true,
   viewport: true,
+  deviceScaleFactor: true,
   testIdAttribute: true,
+  userAgent: true,
+  locale: true,
+  timezoneId: true,
+  colorScheme: true,
+  reducedMotion: true,
+  initScripts: true,
   settle: true,
 } satisfies Record<keyof BidiOptions, true>);
 
@@ -53,8 +95,16 @@ export interface ResolvedBidiOptions {
   readonly browser: BrowserName;
   readonly executablePath?: string;
   readonly args: readonly string[];
-  readonly viewport: ViewportSize;
+  readonly chromiumSandbox: boolean;
+  readonly viewport: ViewportSize | null;
+  readonly deviceScaleFactor?: number;
   readonly testIdAttribute: string;
+  readonly userAgent?: string;
+  readonly locale?: string;
+  readonly timezoneId?: string;
+  readonly colorScheme?: BidiMedia['colorScheme'];
+  readonly reducedMotion?: BidiMedia['reducedMotion'];
+  readonly initScripts: readonly BidiInitScript[];
   readonly settleMs: number;
 }
 
@@ -86,6 +136,25 @@ function windowsTrim(argument: string): string {
   return argument.slice(start, end);
 }
 
+function isLanguageTag(tag: string): boolean {
+  try {
+    const { language } = new Intl.Locale(tag);
+    return language !== undefined && language !== 'und';
+  } catch {
+    return false;
+  }
+}
+
+function isTimeZone(timeZone: string): boolean {
+  if (/^[+-]/.test(timeZone)) return false;
+  try {
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
+    return resolved === timeZone || resolved.toLowerCase() !== timeZone.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 /** Checks the options and applies the defaults. */
 export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
   if (typeof options !== 'object' || options === null) throw new ConfigurationError('INVALID_CONFIG', 'bidi() takes an options object');
@@ -100,18 +169,57 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
   if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ args }) takes an array of strings');
   const owned = args.map(ownedArgument).find((reason) => reason !== undefined);
   if (owned !== undefined) throw new ConfigurationError('INVALID_CONFIG', `bidi({ args }) ${owned}`);
+  if (options.chromiumSandbox !== undefined && typeof options.chromiumSandbox !== 'boolean') {
+    throw new ConfigurationError('INVALID_CONFIG', `bidi({ chromiumSandbox }) must be a boolean, got ${JSON.stringify(options.chromiumSandbox)}`);
+  }
+  const chromiumSandbox = options.chromiumSandbox ?? process.platform !== 'linux';
   const viewport = options.viewport === undefined ? DEFAULT_VIEWPORT : options.viewport;
-  if (!isSize(viewport)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ viewport }) takes { width, height }, whole CSS pixels above 0');
+  if (viewport !== null && !isSize(viewport)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ viewport }) takes { width, height }, whole CSS pixels above 0, or null');
+  if (options.deviceScaleFactor !== undefined) {
+    if (typeof options.deviceScaleFactor !== 'number' || !Number.isFinite(options.deviceScaleFactor) || options.deviceScaleFactor <= 0) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ deviceScaleFactor }) must be a number above 0');
+    }
+    if (viewport === null) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ deviceScaleFactor }) needs a viewport size; viewport: null leaves the window at its own scale');
+    }
+  }
   const testIdAttribute = options.testIdAttribute === undefined ? 'data-testid' : options.testIdAttribute;
   if (typeof testIdAttribute !== 'string' || !/^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(testIdAttribute)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ testIdAttribute }) takes an attribute name, such as "data-testid"');
+  if (options.userAgent !== undefined) {
+    if (typeof options.userAgent !== 'string' || options.userAgent === '') {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ userAgent }) must be a non-empty string');
+    }
+    if (FIELD_VALUE_CONTROL.test(options.userAgent)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ userAgent }) must not contain a control character');
+    }
+  }
+  if (options.locale !== undefined && (typeof options.locale !== 'string' || options.locale === '' || !isLanguageTag(options.locale))) {
+    throw new ConfigurationError('INVALID_CONFIG', `bidi({ locale }) must be a BCP 47 language tag such as "de-DE", got ${JSON.stringify(options.locale)}`);
+  }
+  if (options.timezoneId !== undefined && (typeof options.timezoneId !== 'string' || options.timezoneId === '' || !isTimeZone(options.timezoneId))) {
+    throw new ConfigurationError('INVALID_CONFIG', `bidi({ timezoneId }) must be an IANA time zone such as "Europe/Berlin", got ${JSON.stringify(options.timezoneId)}`);
+  }
+  for (const key of MEDIA_KEYS) {
+    const problem = mediaProblem((name) => `bidi({ ${name} })`, key, options[key]);
+    if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', problem);
+  }
+  if (options.initScripts !== undefined) validateInitScripts(options.initScripts);
   const settle = options.settle === undefined ? DEFAULT_SETTLE_MS : options.settle;
   if (settle !== false && (typeof settle !== 'number' || !Number.isFinite(settle) || settle < 0)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ settle }) takes milliseconds, or false');
   return {
     browser,
     ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
     args: [...args],
-    viewport: { width: viewport.width, height: viewport.height },
+    chromiumSandbox,
+    viewport: viewport === null ? null : { width: viewport.width, height: viewport.height },
+    ...(options.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: options.deviceScaleFactor }),
     testIdAttribute,
+    ...(options.userAgent === undefined ? {} : { userAgent: options.userAgent }),
+    ...(options.locale === undefined ? {} : { locale: options.locale }),
+    ...(options.timezoneId === undefined ? {} : { timezoneId: options.timezoneId }),
+    ...(options.colorScheme === undefined ? {} : { colorScheme: options.colorScheme }),
+    ...(options.reducedMotion === undefined ? {} : { reducedMotion: options.reducedMotion }),
+    initScripts: options.initScripts === undefined ? [] : [...options.initScripts],
     settleMs: settle === false ? 0 : settle,
   };
 }

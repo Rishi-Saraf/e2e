@@ -4,25 +4,63 @@ import { resolveOptions, type BidiOptions } from '../../src/options.ts';
 
 describe('resolveOptions', () => {
   it('applies the defaults', () => {
-    expect(resolveOptions({})).toEqual({ browser: 'chromium', args: [], viewport: { width: 1280, height: 720 }, testIdAttribute: 'data-testid', settleMs: 100 });
+    expect(resolveOptions({})).toEqual({
+      browser: 'chromium',
+      args: [],
+      chromiumSandbox: process.platform !== 'linux',
+      viewport: { width: 1280, height: 720 },
+      testIdAttribute: 'data-testid',
+      initScripts: [],
+      settleMs: 100,
+    });
   });
 
   it('keeps given values, and reads settle: false as no wait', () => {
-    expect(resolveOptions({ browser: 'firefox', executablePath: '/opt/firefox', args: ['--lang=pl'], viewport: { width: 800, height: 600 }, settle: false, testIdAttribute: 'data-test' })).toEqual({
+    expect(
+      resolveOptions({
+        browser: 'firefox',
+        executablePath: '/opt/firefox',
+        args: ['--lang=pl'],
+        chromiumSandbox: false,
+        viewport: { width: 800, height: 600 },
+        deviceScaleFactor: 2,
+        userAgent: 'TestAgent/1.0',
+        locale: 'de-DE',
+        timezoneId: 'Europe/Berlin',
+        colorScheme: 'dark',
+        reducedMotion: 'reduce',
+        initScripts: ['window.__init = 1;'],
+        settle: false,
+        testIdAttribute: 'data-test',
+      }),
+    ).toEqual({
       browser: 'firefox',
       executablePath: '/opt/firefox',
       args: ['--lang=pl'],
+      chromiumSandbox: false,
       viewport: { width: 800, height: 600 },
+      deviceScaleFactor: 2,
+      userAgent: 'TestAgent/1.0',
+      locale: 'de-DE',
+      timezoneId: 'Europe/Berlin',
+      colorScheme: 'dark',
+      reducedMotion: 'reduce',
+      initScripts: ['window.__init = 1;'],
       testIdAttribute: 'data-test',
       settleMs: 0,
     });
+  });
+
+  it('accepts viewport: null and refuses deviceScaleFactor beside it', () => {
+    expect(resolveOptions({ viewport: null }).viewport).toBeNull();
+    expect(() => resolveOptions({ viewport: null, deviceScaleFactor: 2 })).toThrow(/deviceScaleFactor.*viewport/);
   });
 
   it('accepts undefined for every option, as read from the environment', () => {
     expect(resolveOptions({ browser: undefined, executablePath: undefined, args: undefined, viewport: undefined, testIdAttribute: undefined, settle: undefined })).toEqual(resolveOptions({}));
   });
 
-  it.each(['browser', 'executablePath', 'args', 'viewport', 'testIdAttribute', 'settle'])('refuses %s: null rather than taking the default', (key) => {
+  it.each(['browser', 'executablePath', 'args', 'testIdAttribute', 'settle', 'chromiumSandbox', 'userAgent', 'locale', 'timezoneId', 'colorScheme', 'reducedMotion', 'initScripts'])('refuses %s: null rather than taking the default', (key) => {
     expect(() => resolveOptions({ [key]: null } as unknown as BidiOptions)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
@@ -52,6 +90,14 @@ describe('resolveOptions', () => {
     [{ browser: 'webkit' }, /'chromium' or 'firefox'/],
     [{ executablePath: ' ' }, /executablePath/],
     [{ viewport: { width: 0, height: 10 } }, /viewport/],
+    [{ deviceScaleFactor: 0 }, /deviceScaleFactor/],
+    [{ userAgent: '' }, /userAgent/],
+    [{ userAgent: 'Bad\nUA' }, /control character/],
+    [{ locale: 'not a locale' }, /BCP 47/],
+    [{ timezoneId: '+01:00' }, /IANA time zone/],
+    [{ colorScheme: 'sepia' }, /colorScheme/],
+    [{ reducedMotion: 'fast' }, /reducedMotion/],
+    [{ initScripts: ['ok', 42] }, /initScripts/],
     [{ testIdAttribute: 'data test' }, /attribute name/],
     [{ settle: -1 }, /settle/],
     [{ unknownOption: true }, /unknownOption/],
@@ -69,7 +115,10 @@ describe('bidi().validate', () => {
     expect(() => validate!({ url }, {})).not.toThrow();
     expect(() => validate!({}, {})).toThrow(refused(/needs app\.url/));
     expect(() => validate!({ url, bundleId: 'com.example' }, {})).toThrow(refused(/declares app\.bundleId/));
-    expect(() => validate!({ url, permissions: { geolocation: 'grant' } }, {})).toThrow(refused(/app\.permissions/));
+    expect(() => validate!({ url, permissions: 'all' }, {})).not.toThrow();
+    expect(() => validate!({ url, permissions: { geolocation: 'grant' } }, {})).not.toThrow();
+    expect(() => validate!({ url, permissions: { geolocation: 'deny' } }, {})).toThrow(refused(/only grants/));
+    expect(() => validate!({ url, permissions: { bogus: 'grant' } }, {})).toThrow(refused(/app\.permissions/));
     expect(() => validate!({ url, linkBase: 'myapp://' }, {})).toThrow(refused(/app\.linkBase/));
     expect(() => validate!({ url, identity: 'shop', environment: 'staging' }, {})).not.toThrow();
     expect(() => validate!({ url, ulr: 'http://localhost:3001' }, {})).toThrow(refused(/app has unknown key "ulr"/));
