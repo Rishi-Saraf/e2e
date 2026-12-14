@@ -1057,8 +1057,8 @@ A static array of unique names. Each name matches
 
 ### Fixtures
 
-Built-in fixtures are the eight fixtures a `test` has without `test.extend`,
-on every engine. What an engine adds goes on `context`, `screen`, and
+Every engine provides these built-in fixtures without `test.extend`.
+What an engine adds goes on `context`, `screen`, and
 `app`, flat: `context.cookies()` on web and bidi, `context.setLocale()` on
 mobile, `screen.evaluate()` on web, and `app.evaluate()` on Electron.
 
@@ -1068,6 +1068,7 @@ mobile, `screen.evaluate()` on web, and `app.evaluate()` on Electron.
 | [`screen`](/reference/screen) | `Screen` | test |
 | [`app`](/reference/app) | `App` | test |
 | [`context`](/reference/context) | `Context` | test |
+| [`launch`](/reference/context#launch) | `LaunchFixture` | test |
 | `platform` | `string` | worker |
 | [`request`](/reference/request) | `APIRequest` | test |
 | [`services`](#services) | `Record<string, unknown>` | worker |
