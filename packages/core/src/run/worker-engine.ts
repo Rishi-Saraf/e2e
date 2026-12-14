@@ -191,7 +191,9 @@ export class WorkerEngine {
         'LAUNCH_TIMEOUT',
         this.interruptSignal,
         async (signal) => {
+          const reservedResources = this.reservedResources(engine.name);
           const worker = await engine.start({
+            ...(reservedResources.length === 0 ? {} : { reservedResources }),
             app: engineApp(this.target.app),
             projectRoot: this.config.projectRoot,
             ...(this.options.worker === undefined ? {} : { worker: this.options.worker }),

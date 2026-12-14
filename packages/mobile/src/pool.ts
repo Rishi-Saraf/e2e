@@ -27,6 +27,7 @@ import {
   deviceLabel,
   deviceSelection,
   readsAsDeviceId,
+  reservationId,
   type MobileWorkerData,
   type PoolPrepareInfo,
   type SlotBinding,
@@ -417,10 +418,13 @@ export class DevicePool {
     const sessions = new WarmedSessions(info.log);
     const report = { heldDevices: this.options.session === undefined, log: info.log };
     try {
-      const workers = await this.placeAll(sessions, source, { ...info, slots });
-      const reservedResources = workers.map((worker) => deviceKey(worker.binding)).filter((id): id is string => id !== undefined);
+      const normalize = (id: string): string => reservationId(this.options.platform, id);
+      const inherited = info.reservedDevices?.map(normalize) ?? [];
+      const workers = await this.placeAll(sessions, source, { ...info, slots, reservedDevices: inherited });
+      const reservedResources = workers.map((worker) => deviceKey(worker.binding)).filter((id): id is string => id !== undefined).map(normalize);
+      const reservedDevices = [...inherited, ...reservedResources];
       return {
-        workers: reservedResources.length === 0 ? workers : workers.map((worker) => ({ ...worker, reservedDevices: reservedResources })),
+        workers: reservedDevices.length === 0 ? workers : workers.map((worker) => ({ ...worker, reservedDevices })),
         reservedResources,
         dispose: (options) => closeWarmed(sessions, options, { ...report, rollback: false }),
       };
@@ -488,7 +492,7 @@ export class DevicePool {
       bindings[slot] = binding;
     }
     const key = deviceKey(binding);
-    if (key !== undefined && info.reservedDevices?.includes(key)) {
+    if (key !== undefined && info.reservedDevices?.includes(reservationId(this.options.platform, key))) {
       const refusal = new EngineError('UNSUPPORTED_CAPABILITY', `device ${key} is reserved for a worker in this run`, { retryable: false });
       throw new TakenDevice(key, 'a worker in this run', refusal, false);
     }
@@ -573,7 +577,8 @@ export class DevicePool {
       const binding = candidate.deviceId === undefined ? await this.identify(candidate, signal, log) : candidate;
       // A name resolves to its id only here, and may be a device the worker drives already or another session holds.
       const id = deviceKey(binding);
-      if (skip.has(id ?? '') || isHeld(binding, held)) continue;
+      if (id !== undefined && (skip.has(id) || skip.has(reservationId(this.options.platform, id)))) continue;
+      if (isHeld(binding, held)) continue;
       if (id !== named && !reserved(id)) continue;
       return obj({ ...binding, session });
     }

@@ -107,11 +107,21 @@ describe('prepare', () => {
     expect(boots(h)).toHaveLength(2);
   });
 
+  it('matches simulator reservations regardless of UDID case before booting', async () => {
+    const id = '2BBF3F07-AF66-4F95-82AB-BF442506FC89';
+    const h = harness({ device: id.toLowerCase() });
+    await expect(h.prepare({ reservedResources: [id] })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(boots(h)).toHaveLength(0);
+    expect((await h.prepare()).reservedResources).toEqual([id]);
+  });
+
   it('skips reserved devices when a cross-target launch can use another device', async () => {
     const h = harness({ device: ['iPhone 17', 'iPhone Air'] });
     h.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17'), booted('U-AIR', 'iPhone Air')]);
     const prepared = await h.prepare({ reservedResources: ['U-17'] });
     expect(driven(prepared.workers)).toEqual(['U-AIR']);
+    expect(prepared.workers?.[0]?.reservedDevices).toEqual(['U-17', 'U-AIR']);
+    expect(prepared.reservedResources).toEqual(['U-AIR']);
     expect(boots(h)).toHaveLength(1);
   });
 

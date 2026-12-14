@@ -513,8 +513,8 @@ async prepare({ maxWorkers, signal, onEvent }) {
 - Return `reservedResources` to keep worker assignments exclusive while a
   worker restarts. Use non-secret IDs, such as device IDs. When a test
   launches another worker, its `prepare` receives the IDs reserved by
-  targets with the same engine name. Skip those resources even if they
-  appear idle. Available from `@e2e-dev/core` 0.27.0.
+  targets with the same engine name. Each worker also receives those IDs
+  in `start`. Skip them when opening extra handles, even if they appear idle. Available from `@e2e-dev/core` 0.27.0.
 - A `prepare` that throws part-way releases its own partial leases before it
   rethrows.
 - A run with nothing to run (the test filters left nothing, or
@@ -655,6 +655,7 @@ export interface EngineStartOptions<WorkerData> {
   readonly app: EngineApp;
   readonly projectRoot: string;
   readonly worker?: WorkerData;
+  readonly reservedResources?: readonly string[];
   readonly headed: boolean;
   readonly signal: AbortSignal;
   readonly onEvent: (event: EngineNoticeEvent) => void;

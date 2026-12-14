@@ -100,6 +100,11 @@ export function deviceLabel(binding: Pick<SlotBinding, 'device' | 'deviceId'> | 
 
 /** An Apple simulator UDID. */
 const UDID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+/** Simulator UDIDs compare case-insensitively. Android serials keep their original case. */
+export function reservationId(platform: MobilePlatform, id: string): string {
+  return platform === 'ios' && UDID.test(id) ? id.toUpperCase() : id;
+}
+
 /** An Android emulator's adb serial. */
 const EMULATOR_SERIAL = /^emulator-\d+$/;
 

@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { EngineError, raceAbort, revocableHandle, type EngineDisposeOptions, type EngineOpenOptions, type EngineStartOptions, type EngineWorker } from '@e2e-dev/core/engine';
 import { mobileApp, type MobileAppDeclaration } from './app.ts';
-import { deviceKey, type MobileWorkerData } from './bindings.ts';
+import { deviceKey, reservationId, type MobileWorkerData } from './bindings.ts';
 import type { MobileExtension } from './engine.ts';
 import { deviceHolder } from './errors.ts';
 import { sessionHandle, type MobileHandle } from './handle.ts';
@@ -96,7 +96,10 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
     await primary.dispose({ signal: AbortSignal.timeout(CLEANUP_MS) }).catch(() => undefined);
     throw cause;
   }
-  return new MobileWorkerScope(runtime, primary, worker, app, projectRoot, notice);
+  // Other targets may have prepared their devices after this worker's slot was assigned.
+  const reservedDevices = new Set(worker.reservedDevices);
+  for (const id of options.reservedResources ?? []) reservedDevices.add(reservationId(runtime.options.platform, id));
+  return new MobileWorkerScope(runtime, primary, { ...worker, reservedDevices: [...reservedDevices] }, app, projectRoot, notice);
 }
 
 /**

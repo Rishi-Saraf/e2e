@@ -438,10 +438,10 @@ describe('lifecycle', () => {
     h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
     const { workers } = await h.prepare({ maxWorkers: 2 });
     const worker0 = harness({ device: undefined });
-    worker0.fake.respond('devices.list', () => [booted('A'), booted('B')]);
-    await worker0.start({ worker: workers![0]! });
+    worker0.fake.respond('devices.list', () => [booted('A'), booted('B'), booted('C')]);
+    await worker0.start({ worker: workers![0]!, reservedResources: ['C'] });
     await worker0.open();
-    // Even if slot 1's device B appears unclaimed while slot 1 recycles, slot 0's launch({ name }) skips it.
+    // B belongs to another slot and C to a later target, even while their workers restart.
     await expect(worker0.worker.open({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 

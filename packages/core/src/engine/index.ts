@@ -472,6 +472,8 @@ export interface EngineStartOptions<WorkerData> {
    * worker gets the same one. Absent when `prepare` returned none.
    */
   readonly worker?: WorkerData;
+  /** Assignments across this engine's targets. Additional handles must leave them free. */
+  readonly reservedResources?: readonly string[];
   /** The run asked for a visible surface (`--headed`). */
   readonly headed: boolean;
   /** Aborts on interrupt and when the start exceeds the launch timeout. */

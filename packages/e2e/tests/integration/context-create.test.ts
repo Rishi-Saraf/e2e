@@ -803,6 +803,10 @@ test('invalid launches', { sessions: ['author'] }, async ({ launch }) => {
 
 it('passes reservations into a launch with overrides in an in-process run', async () => {
   const seen: (readonly string[])[] = [];
+  const starts: (readonly string[])[] = [];
+  const site = createFakeEngine({
+    onStart: ({ reservedResources }) => { starts.push(reservedResources ?? []); },
+  });
   const fake = createFakeEngine();
   const destination = defineEngine({
     ...fake.engine,
@@ -819,12 +823,13 @@ test('web', { targets: ['site'] }, async ({ launch }) => {
 });
 test('mobile', { targets: ['phone'] }, async ({ app }) => { await app.open(); });`,
   }, { config: { targets: [
-    { name: 'site', engine: createFakeEngine().engine, app: FAKE_APP },
+    { name: 'site', engine: site.engine, app: FAKE_APP },
     { name: 'phone', engine: phone, app: FAKE_APP },
   ] } });
   try {
     expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
     expect(seen).toEqual([['slot-1']]);
+    expect(starts).toEqual([['slot-1']]);
   } finally {
     project.cleanup();
   }
