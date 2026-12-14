@@ -8,6 +8,8 @@ import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
 import { validateInitScripts, type BidiInitScript } from './init-scripts.ts';
 import type { BrowserName } from './install/index.ts';
 import { MEDIA_KEYS, mediaProblem, type BidiMedia } from './media.ts';
+import { normalizeConfiguredHeaders, originProblem } from './protected-app.ts';
+import { headerProblem } from './route-options.ts';
 
 /** A viewport size in CSS pixels. */
 export interface ViewportSize {
@@ -50,6 +52,10 @@ export interface BidiOptions {
   readonly deviceScaleFactor?: number | undefined;
   /** The attribute `getByTestId` reads. Default `data-testid`. */
   readonly testIdAttribute?: string | undefined;
+  /** HTTP headers added to every request bound for `app.url`'s origin or one listed in `credentialOrigins`. */
+  readonly headers?: Readonly<Record<string, string>> | undefined;
+  /** Additional exact `http:`/`https:` origins that receive configured `headers` and `app.basicAuth`. */
+  readonly credentialOrigins?: readonly string[] | undefined;
   /** The `User-Agent` every context sends and `navigator.userAgent` reports. */
   readonly userAgent?: string | undefined;
   /** The BCP 47 locale tag every context runs in, such as `'de-DE'`. */
@@ -86,6 +92,8 @@ const OPTION_KEYS = Object.keys({
   viewport: true,
   deviceScaleFactor: true,
   testIdAttribute: true,
+  headers: true,
+  credentialOrigins: true,
   userAgent: true,
   locale: true,
   timezoneId: true,
@@ -105,6 +113,8 @@ export interface ResolvedBidiOptions {
   readonly viewport: ViewportSize | null;
   readonly deviceScaleFactor?: number;
   readonly testIdAttribute: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly credentialOrigins?: readonly string[];
   readonly userAgent?: string;
   readonly locale?: string;
   readonly timezoneId?: string;
@@ -192,6 +202,28 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
   }
   const testIdAttribute = options.testIdAttribute === undefined ? 'data-testid' : options.testIdAttribute;
   if (typeof testIdAttribute !== 'string' || !/^[A-Za-z_:][-A-Za-z0-9_:.]*$/.test(testIdAttribute)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ testIdAttribute }) takes an attribute name, such as "data-testid"');
+  let headers: Readonly<Record<string, string>> | undefined;
+  if (options.headers !== undefined) {
+    if (typeof options.headers !== 'object' || options.headers === null || Array.isArray(options.headers)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ headers }) must be an object of header name to value');
+    }
+    for (const [name, value] of Object.entries(options.headers)) {
+      const problem = headerProblem(name, value);
+      if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', `bidi({ headers }) ${problem}`);
+    }
+    headers = normalizeConfiguredHeaders(options.headers);
+  }
+  let credentialOriginsList: readonly string[] | undefined;
+  if (options.credentialOrigins !== undefined) {
+    if (!Array.isArray(options.credentialOrigins)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ credentialOrigins }) must be an array of origins such as "https://preview.example.com"');
+    }
+    for (const [index, origin] of options.credentialOrigins.entries()) {
+      const problem = originProblem(origin);
+      if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', `bidi({ credentialOrigins })[${index}] ${problem}`);
+    }
+    credentialOriginsList = [...options.credentialOrigins];
+  }
   if (options.userAgent !== undefined) {
     if (typeof options.userAgent !== 'string' || options.userAgent === '') {
       throw new ConfigurationError('INVALID_CONFIG', 'bidi({ userAgent }) must be a non-empty string');
@@ -199,9 +231,17 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
     if (FIELD_VALUE_CONTROL.test(options.userAgent)) {
       throw new ConfigurationError('INVALID_CONFIG', 'bidi({ userAgent }) must not contain a control character');
     }
+    if (headers !== undefined && 'user-agent' in headers) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ userAgent }) and a user-agent header in bidi({ headers }) conflict; set userAgent only');
+    }
   }
-  if (options.locale !== undefined && (typeof options.locale !== 'string' || options.locale === '' || !isLanguageTag(options.locale))) {
-    throw new ConfigurationError('INVALID_CONFIG', `bidi({ locale }) must be a BCP 47 language tag such as "de-DE", got ${JSON.stringify(options.locale)}`);
+  if (options.locale !== undefined) {
+    if (typeof options.locale !== 'string' || options.locale === '' || !isLanguageTag(options.locale)) {
+      throw new ConfigurationError('INVALID_CONFIG', `bidi({ locale }) must be a BCP 47 language tag such as "de-DE", got ${JSON.stringify(options.locale)}`);
+    }
+    if (headers !== undefined && 'accept-language' in headers) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ locale }) and an accept-language header in bidi({ headers }) conflict; set locale only');
+    }
   }
   if (options.timezoneId !== undefined && (typeof options.timezoneId !== 'string' || options.timezoneId === '' || !isTimeZone(options.timezoneId))) {
     throw new ConfigurationError('INVALID_CONFIG', `bidi({ timezoneId }) must be an IANA time zone such as "Europe/Berlin", got ${JSON.stringify(options.timezoneId)}`);
@@ -224,6 +264,8 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
     viewport: viewport === null ? null : { width: viewport.width, height: viewport.height },
     ...(options.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: options.deviceScaleFactor }),
     testIdAttribute,
+    ...(headers === undefined ? {} : { headers }),
+    ...(credentialOriginsList === undefined ? {} : { credentialOrigins: credentialOriginsList }),
     ...(options.userAgent === undefined ? {} : { userAgent: options.userAgent }),
     ...(options.locale === undefined ? {} : { locale: options.locale }),
     ...(options.timezoneId === undefined ? {} : { timezoneId: options.timezoneId }),

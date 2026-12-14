@@ -20,7 +20,7 @@ import {
 } from '@e2e-dev/core/engine';
 import type { Budget } from './budget.ts';
 import { consoleLevel, consoleText, exceptionText } from './console-text.ts';
-import { invalidState, unsupported } from './errors.ts';
+import { invalidState } from './errors.ts';
 import type { BidiExtension } from './fixtures.ts';
 import { sessionHandle } from './handle.ts';
 import { ConfiguredInitScripts } from './init-scripts.ts';
@@ -69,8 +69,8 @@ const LOG_EVENTS: Readonly<Record<BrowserName, readonly string[]>> = {
 const OPTIONAL_EVENTS: readonly (readonly [string, ...string[]])[] = [
   // A file chooser a control opens, which `setInputFiles` waits for.
   ['input.fileDialogOpened'],
-  // Network traffic for routes, request/response waits, networkidle, and the handle's app log.
-  ['network.beforeRequestSent', 'network.responseStarted', 'network.fetchError', 'network.responseCompleted'],
+  // Network traffic for routes, request/response waits, networkidle, basic auth, and the handle's app log.
+  ['network.beforeRequestSent', 'network.responseStarted', 'network.fetchError', 'network.responseCompleted', 'network.authRequired'],
 ];
 
 function isCancelledRequest(errorText: string): boolean {
@@ -133,6 +133,10 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
   private interceptRefs = 0;
   private interceptId: string | undefined;
   private interceptOp: Promise<void> = Promise.resolve();
+  /** Ref-counted global `authRequired` intercept for `app.basicAuth` (and Firefox 401 cancellation). */
+  private authInterceptRefs = 0;
+  private authInterceptId: string | undefined;
+  private authInterceptOp: Promise<void> = Promise.resolve();
 
   private constructor(
     readonly options: ResolvedBidiOptions,
@@ -198,7 +202,6 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
    */
   async openSurface(options: EngineOpenOptions): Promise<BidiSurface> {
     if (this.disposed) throw invalidState('the worker has closed');
-    if (options.basicAuth !== undefined) throw unsupported('a bidi() target sends no HTTP Basic credentials yet: remove app.basicAuth');
     await raceAbort(() => this.ensureRunning(), options.signal, 'relaunching the browser');
     if (this.disposed) throw invalidState('the worker has closed');
     const surface = new BidiSurface(this, options);
@@ -334,6 +337,36 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     await run;
   }
 
+  /** Acquires the shared `authRequired` intercept for HTTP Basic auth challenge handling. */
+  async acquireAuthIntercept(): Promise<void> {
+    const run = this.authInterceptOp.then(async () => {
+      this.authInterceptRefs += 1;
+      if (this.authInterceptId !== undefined || this.browser?.running !== true) return;
+      try {
+        const { intercept } = await this.browser.connection.send('network.addIntercept', { phases: ['authRequired'] });
+        this.authInterceptId = intercept;
+      } catch (cause) {
+        this.authInterceptRefs = Math.max(0, this.authInterceptRefs - 1);
+        throw cause;
+      }
+    });
+    this.authInterceptOp = run.catch(() => undefined);
+    await run;
+  }
+
+  /** Releases one reference to the shared `authRequired` intercept. */
+  async releaseAuthIntercept(): Promise<void> {
+    const run = this.authInterceptOp.then(async () => {
+      this.authInterceptRefs = Math.max(0, this.authInterceptRefs - 1);
+      if (this.authInterceptRefs > 0 || this.authInterceptId === undefined || this.browser?.running !== true) return;
+      const id = this.authInterceptId;
+      this.authInterceptId = undefined;
+      await this.browser.connection.send('network.removeIntercept', { intercept: id }).catch(() => undefined);
+    });
+    this.authInterceptOp = run.catch(() => undefined);
+    await run;
+  }
+
   /** Makes a user context. */
   async createUserContext(): Promise<string> {
     const { userContext } = await this.connection().send('browser.createUserContext', {});
@@ -375,6 +408,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     this.foreground.resetPointer();
     this.windowSize = undefined;
     this.interceptId = undefined;
+    this.authInterceptId = undefined;
     try {
       await raceAbort(() => this.follow(browser), signal, 'initializing the browser session');
       if (this.disposed) throw invalidState('the worker has closed');
@@ -500,6 +534,16 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
           status: event.response.status,
           ...(statusText === '' ? {} : { statusText }),
         });
+      }),
+      connection.on('network.authRequired', (event) => {
+        const handle = this.owner(event.context);
+        if (handle === undefined) {
+          if (event.isBlocked) {
+            void connection.send('network.continueWithAuth', { request: event.request.request, action: 'cancel' }).catch(() => undefined);
+          }
+          return;
+        }
+        handle.onAuthRequired(event);
       }),
       connection.onClose((reason) => {
         for (const handle of this.handles) handle.browserLost(reason);

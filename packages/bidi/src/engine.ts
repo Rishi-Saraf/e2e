@@ -77,8 +77,18 @@ function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions,
   if (app['linkBase'] !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.linkBase, which opens links on a device; a bidi() target opens paths against app.url');
   rejectUnknownKeys('app', app, APP_KEYS);
   if (app.url === undefined) throw new ConfigurationError('INVALID_CONFIG', "needs app.url: bidi() opens the app at a URL, such as app: { url: 'http://localhost:3000' }");
-  if (fileApp === true) throw new ConfigurationError('INVALID_CONFIG', 'names a file for app.url, which a bidi() target cannot open yet: serve it over http(s)');
-  if (app.basicAuth !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.basicAuth, which a bidi() target cannot send yet');
+  if (fileApp === true) {
+    if (options.headers !== undefined) {
+      throw new ConfigurationError('INVALID_CONFIG', "opens a file app.url, and bidi({ headers }) always goes to the app's origin, which a file does not have");
+    }
+    if (app.basicAuth !== undefined) {
+      throw new ConfigurationError('INVALID_CONFIG', "opens a file app.url, and app.basicAuth requires an http(s) origin");
+    }
+    throw new ConfigurationError('INVALID_CONFIG', 'names a file for app.url, which a bidi() target cannot open yet: serve it over http(s)');
+  }
+  if (options.credentialOrigins !== undefined && options.headers === undefined && app.basicAuth === undefined) {
+    throw new ConfigurationError('INVALID_CONFIG', "bidi({ credentialOrigins }) requires bidi({ headers }) or the app's basicAuth: it lists more origins that receive them");
+  }
   validatePermissions(options.browser, app['permissions']);
 }
 

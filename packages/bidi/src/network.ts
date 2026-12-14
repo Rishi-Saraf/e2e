@@ -188,12 +188,12 @@ export interface NetworkHost {
 }
 
 /** Decodes a BiDi `BytesValue` into a `Buffer`. */
-export function bytesToBuffer(bytes: Network.BytesValue): Buffer {
+function bytesToBuffer(bytes: Network.BytesValue): Buffer {
   return bytes.type === 'base64' ? Buffer.from(bytes.value, 'base64') : Buffer.from(bytes.value, 'utf8');
 }
 
 /** Decodes BiDi `Network.Header[]` into a prototype-free lower-cased header map. */
-export function decodeHeaders(headers: readonly Network.Header[] | undefined): Record<string, string> {
+function decodeHeaders(headers: readonly Network.Header[] | undefined): Record<string, string> {
   const out = Object.create(null) as Record<string, string>;
   if (headers === undefined) return out;
   for (const header of headers) {
@@ -209,7 +209,7 @@ export function decodeHeaders(headers: readonly Network.Header[] | undefined): R
 }
 
 /** Encodes a header map into BiDi `Network.Header[]`, splitting `\n`-joined `set-cookie` entries for responses. */
-export function encodeHeaders(headers: Readonly<Record<string, string>>, splitSetCookie = false): Network.Header[] {
+function encodeHeaders(headers: Readonly<Record<string, string>>, splitSetCookie = false): Network.Header[] {
   const out: Network.Header[] = [];
   for (const [name, value] of Object.entries(headers)) {
     if (splitSetCookie && name.toLowerCase() === 'set-cookie') {

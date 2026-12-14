@@ -54,6 +54,7 @@ import { preloadDeclaration } from './init-scripts.ts';
 import { toBidiMediaFeatures, type BidiMedia } from './media.ts';
 import { NetworkController, type NavigationEvent } from './network.ts';
 import { applyPermissions, grantedPermissions } from './permissions.ts';
+import { basicAuthHeaderFor, BLOCK_SERVICE_WORKERS_SCRIPT, configuredHeadersFor, credentialOrigins } from './protected-app.ts';
 import type { BidiConnection, BidiEventParams } from './protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from './read.ts';
 import { captureState, readState, restoreState } from './state.ts';
@@ -96,6 +97,12 @@ export class BidiSurface implements EngineDisposable {
   private media: BidiMedia;
   private readonly clockState = new ContextClock();
   readonly network: NetworkController;
+  private readonly allowedOrigins: ReadonlySet<string>;
+  private readonly basicAuth: { readonly username: string; readonly password: string } | undefined;
+  private holdingHeadersIntercept = false;
+  private holdingAuthIntercept = false;
+  /** Tracks `(requestId, redirectCount)` already answered with credentials so a rejected credential does not loop. */
+  private readonly authAttempted = new Set<string>();
   /** Event subscriptions registered via `surfaceOf(engine).on()`, stopped when this handle closes. */
   private readonly liveListeners = new Set<() => void>();
   /**
@@ -110,7 +117,7 @@ export class BidiSurface implements EngineDisposable {
 
   constructor(
     private readonly worker: BidiWorker,
-    private readonly listeners: Pick<EngineOpenOptions, 'onEvent' | 'traced'>,
+    private readonly listeners: Pick<EngineOpenOptions, 'onEvent' | 'traced' | 'basicAuth'>,
   ) {
     this.viewport = worker.options.viewport;
     this.initScripts = worker.initScripts.forContext();
@@ -118,6 +125,8 @@ export class BidiSurface implements EngineDisposable {
       ...(worker.options.colorScheme === undefined ? {} : { colorScheme: worker.options.colorScheme }),
       ...(worker.options.reducedMotion === undefined ? {} : { reducedMotion: worker.options.reducedMotion }),
     };
+    this.allowedOrigins = credentialOrigins(worker.app.origin, worker.options.credentialOrigins);
+    this.basicAuth = listeners.basicAuth;
     this.dialogs = new DialogRouter((error) => this.emit({ type: 'error', error }));
     this.network = new NetworkController({
       projectRoot: worker.projectRoot,
@@ -125,6 +134,8 @@ export class BidiSurface implements EngineDisposable {
       userContext: () => this.userContext,
       acquireIntercept: () => this.worker.acquireBeforeRequestIntercept(),
       releaseIntercept: () => this.worker.releaseBeforeRequestIntercept(),
+      configuredHeaders: (url) => configuredHeadersFor(url, this.allowedOrigins, this.worker.options.headers),
+      basicAuthHeader: (url) => basicAuthHeaderFor(url, this.allowedOrigins, this.basicAuth),
       emitError: (error) => this.emit({ type: 'error', error }),
       isClosed: () => this.closed,
     });
@@ -147,8 +158,18 @@ export class BidiSurface implements EngineDisposable {
 
   // --- the handle's lifecycle ---
 
-  /** Opens the handle's user context. */
+  /** Opens the handle's user context and activates configured header/auth intercepts. */
   async open(): Promise<void> {
+    if (this.worker.options.headers !== undefined && this.allowedOrigins.size > 0) {
+      this.holdingHeadersIntercept = true;
+      await this.worker.acquireBeforeRequestIntercept();
+    }
+    if (this.basicAuth !== undefined || this.worker.options.browser === 'firefox') {
+      this.holdingAuthIntercept = true;
+      await this.worker.acquireAuthIntercept().catch(() => {
+        this.holdingAuthIntercept = false;
+      });
+    }
     await this.openUserContext(this.generation);
   }
 
@@ -202,7 +223,16 @@ export class BidiSurface implements EngineDisposable {
     this.tabs.endAttempt();
     this.ownContexts.clear();
     this.dialogs.close();
+    this.authAttempted.clear();
     await this.network.dispose().catch(() => undefined);
+    if (this.holdingHeadersIntercept) {
+      this.holdingHeadersIntercept = false;
+      await this.worker.releaseBeforeRequestIntercept().catch(() => undefined);
+    }
+    if (this.holdingAuthIntercept) {
+      this.holdingAuthIntercept = false;
+      await this.worker.releaseAuthIntercept().catch(() => undefined);
+    }
     this.worker.release(this);
     await this.worker.removeUserContexts(userContext, options.signal);
   }
@@ -282,6 +312,28 @@ export class BidiSurface implements EngineDisposable {
 
   onFetchError(event: BidiEventParams<'network.fetchError'>): void {
     this.network.onFetchError(event);
+  }
+
+  onAuthRequired(event: BidiEventParams<'network.authRequired'>): void {
+    if (!event.isBlocked) return;
+    const requestId = event.request.request;
+    const key = `${requestId}#${String(event.redirectCount)}`;
+    const auth = this.basicAuth;
+    const allowed = auth !== undefined && basicAuthHeaderFor(event.request.url, this.allowedOrigins, auth) !== undefined;
+    if (allowed && !this.authAttempted.has(key)) {
+      this.authAttempted.add(key);
+      void this.connection()
+        .send('network.continueWithAuth', {
+          request: requestId,
+          action: 'provideCredentials',
+          credentials: { type: 'password', username: auth.username, password: auth.password },
+        })
+        .catch(() => undefined);
+      return;
+    }
+    void this.connection()
+      .send('network.continueWithAuth', { request: requestId, action: 'cancel' })
+      .catch(() => undefined);
   }
 
   promptOpened(dialog: OpenedDialog): void {
@@ -391,6 +443,9 @@ export class BidiSurface implements EngineDisposable {
     const permissions = grantedPermissions(browser, declaredPermissions);
     if (permissions.length > 0 && this.worker.app.origin !== undefined) {
       tasks.push(applyPermissions(connection, userContext, this.worker.app.origin, permissions, declaredPermissions === 'all'));
+    }
+    if (this.worker.options.headers !== undefined && this.allowedOrigins.size > 0) {
+      tasks.push(connection.send('script.addPreloadScript', { functionDeclaration: preloadDeclaration(BLOCK_SERVICE_WORKERS_SCRIPT), userContexts: [userContext] }));
     }
     for (const source of this.initScripts) {
       tasks.push(connection.send('script.addPreloadScript', { functionDeclaration: preloadDeclaration(source), userContexts: [userContext] }));
