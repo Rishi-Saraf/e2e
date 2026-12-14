@@ -648,28 +648,17 @@ async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () =>
   // An app that cancels `dragstart` follows the pointer itself (a sortable list), so the drag is the pointer's. The pointer's own
   // drag fires `dragstart` once more, which the app cancels again.
   await budget.send(() => mouse.down());
-  let released = false;
   try {
     // Measured again: an app may rearrange on the press (a list lifting the item).
     const to = await target();
-    if (durationMs === undefined) {
-      await budget.send(() => {
-        released = true;
-        return mouse.dragFinish([{ x: from.x + (to.x - from.x) / 2, y: from.y + (to.y - from.y) / 2 }, to]);
-      });
-      return;
-    }
-    const steps = Math.max(2, Math.round(durationMs / FRAME_MS));
+    const steps = durationMs === undefined ? 2 : Math.max(2, Math.round(durationMs / FRAME_MS));
     for (let index = 1; index <= steps; index += 1) {
       await budget.send(() => mouse.move(from.x + ((to.x - from.x) * index) / steps, from.y + ((to.y - from.y) * index) / steps));
-      await sleep(durationMs / steps, budget.call.signal);
+      if (durationMs !== undefined) await sleep(durationMs / steps, budget.call.signal);
     }
-    await budget.send(() => {
-      released = true;
-      return mouse.dragFinish([to]);
-    });
+    await budget.send(() => mouse.move(to.x, to.y));
   } finally {
-    if (!released) await mouse.up();
+    await mouse.up();
   }
 }
 

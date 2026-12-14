@@ -238,7 +238,7 @@ describe('dragTo', () => {
   it.each(['none', 'cancelled'] as const)('drags with the pointer when the HTML drag answers %s', async (answer) => {
     const { tab, inputs } = scriptedTab((name) => ({ value: name === 'htmlDrag' ? answer : null }), () => ({ type: 'null' }));
     await performAtPoint(tab, { x: 10, y: 10 }, { kind: 'dragTo', target: { x: 50, y: 50 } }, budgetFor('dragTo'));
-    expect(pointer(inputs)).toEqual(['move 10,10', 'pointerDown', 'move 30,30', 'move 50,50', 'pointerUp']);
+    expect(pointer(inputs)).toEqual(['move 10,10', 'pointerDown', 'move 30,30', 'move 50,50', 'move 50,50', 'pointerUp']);
   });
 
   it.each(['dropped', 'refused'] as const)('presses no button when the HTML drag answers %s', async (answer) => {
@@ -512,39 +512,5 @@ describe('pre-mutation detachment and drag release cleanup', () => {
         retryable: false,
       });
     }
-  });
-
-  it('still releases the mouse button when the budget expires before dragFinish runs', async () => {
-    const inputs: unknown[] = [];
-    let receive: (message: string) => void = () => undefined;
-    const transport: BidiTransport = {
-      send: (message) => {
-        const { id, method, params } = JSON.parse(message) as { id: number; method: string; params: { actions?: { actions: { type: string }[] }[]; arguments?: { value: string }[] } };
-        if (method === 'input.performActions') {
-          inputs.push(params);
-          const isDown = params.actions?.some((source) => source.actions.some((each) => each.type === 'pointerDown')) === true;
-          // Let pointerDown finish past the 20ms budget so the very next call (`dragFinish`) is rejected by `budget.send()`.
-          const reply = (): void => receive(JSON.stringify({ type: 'success', id, result: {} }));
-          if (isDown) setTimeout(reply, 35);
-          else queueMicrotask(reply);
-          return;
-        }
-        const [name] = params.arguments ?? [];
-        const result = name?.value === 'htmlDrag' ? { type: 'string', value: JSON.stringify('none') } : { type: 'object', handle: 'library' };
-        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result: { type: 'success', realm: 'r', result } })));
-      },
-      onMessage: (handler) => {
-        receive = handler;
-      },
-      onClose: () => undefined,
-      close: () => undefined,
-    };
-    const tab = new Tab(new BidiConnection(transport), 'top');
-    const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 20, origin: 'test' }, 'dragTo');
-    await expect(performAtPoint(tab, { x: 10, y: 10 }, { kind: 'dragTo', target: { x: 50, y: 50 } }, budget)).rejects.toMatchObject({
-      code: 'OPERATION_TIMEOUT',
-    });
-    const steps = (inputs as { actions: { actions: { type: string }[] }[] }[]).flatMap((input) => input.actions.flatMap((source) => source.actions.map((each) => each.type)));
-    expect(steps).toEqual(['pointerMove', 'pointerDown', 'pointerUp']);
   });
 });

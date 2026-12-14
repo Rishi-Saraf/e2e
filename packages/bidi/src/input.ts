@@ -304,37 +304,6 @@ export class Mouse {
     await this.pointer([{ type: 'pointerUp', button: code }]);
   }
 
-  /** Moves through `points` while holding `button` and releases it in one protocol call. */
-  async dragFinish(points: readonly { readonly x: number; readonly y: number }[], button: MouseButton = 'left'): Promise<void> {
-    const code = BUTTONS[button];
-    const steps: PointerStep[] = [];
-    let last = { x: this.x, y: this.y };
-    for (const point of points) {
-      last = { x: Math.round(point.x), y: Math.round(point.y) };
-      if (last.x !== 0 || last.y !== 0) this.onPointerMove?.(false);
-      steps.push({ type: 'pointerMove', ...last, origin: 'viewport', pressure: PRESSED });
-    }
-    steps.push({ type: 'pointerUp', button: code });
-    this.pressed.delete(code);
-    try {
-      await this.pointer(steps);
-    } catch (cause) {
-      // Release the held button and restore the pointer to the last tracked coordinates so subsequent wheel or move calls do not drift.
-      const restored = await this.pointer([
-        { type: 'pointerUp', button: code },
-        { type: 'pointerMove', x: this.x, y: this.y, origin: 'viewport' },
-      ]).then(
-        () => true,
-        () => false,
-      );
-      if (restored && this.x === 0 && this.y === 0) this.onPointerMove?.(true);
-      throw cause;
-    }
-    this.x = last.x;
-    this.y = last.y;
-    if (last.x === 0 && last.y === 0) this.onPointerMove?.(true);
-  }
-
   /** Moves to the point and clicks `count` times in a row, in one call, so the browser counts them as one multi-click. */
   async click(x: number, y: number, button: MouseButton = 'left', count = 1, modifierValues: readonly string[] = []): Promise<void> {
     const code = BUTTONS[button];
