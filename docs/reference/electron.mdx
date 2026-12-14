@@ -177,7 +177,8 @@ electron({ hidden: true }); // default: false
 Keeps the app's windows hidden and the app out of the macOS Dock, so a run
 never brings the app to the front. A run with `--headed` turns hiding off: the
 windows show as the app shows them. Reads and input work the same on a hidden
-window. Needs Electron 30 or newer.
+window. Needs Electron 30 or newer. CI tests it on Electron 45, and it was
+checked by hand on Electron 30.5.1 and 44.12.2.
 
 - Every `BrowserWindow` and `BaseWindow` stays hidden, whatever its options
   say or the app calls, the windows `window.open()` creates included.
@@ -209,6 +210,9 @@ What a hidden run doesn't hide, or reports differently:
   returns `null`, and a window's `show` and `focus` events don't fire.
 - On macOS, a window's `setEnabled(false)` does nothing, since macOS disables
   a window by showing a sheet over it, and `isEnabled()` returns `true`.
+- A process the app starts with `app.relaunch()` waits for an inspector that
+  never connects: it never runs the app's code, and the engine doesn't close
+  it. In tests, use [`app.restart()`](/reference/app#restart) instead.
 - A dialog a page opens before the engine has attached to the page, such as
   one a script writes into a new `about:blank` window, is not answered and
   blocks the page. A run without `hidden` blocks the same way.
