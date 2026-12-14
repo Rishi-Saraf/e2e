@@ -105,10 +105,9 @@ describe('processArguments', () => {
     expect(processArguments(['--force-color-profile=display-p3-d65', '--disable-features=Other'], 'win32')).toEqual(['--inspect=0', '--remote-debugging-pipe', ...drawing, '--force-color-profile=display-p3-d65', '--disable-features=Other']);
   });
 
-  it('treats switches after -- as positional arguments', () => {
-    const args = processArguments(['/app', '--', '--no-sandbox'], 'linux');
-    expect(args.slice(0, args.indexOf('--'))).toContain('--no-sandbox');
-    expect(args.slice(-3)).toEqual(['/app', '--', '--no-sandbox']);
+  it('holds the app\'s code until the engine connects to the inspector, for hidden windows', () => {
+    expect(processArguments(['/app'], 'win32', true).slice(0, 2)).toEqual(['--inspect-brk=0', '--remote-debugging-pipe']);
+    expect(processArguments(['/app'], 'win32', true)).not.toContain('--inspect=0');
   });
 
   it('turns Chromium\'s sandbox off on Linux, once', () => {

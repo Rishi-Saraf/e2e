@@ -68,7 +68,7 @@ interface Launched {
 const dataUrl = (html: string): string => `"data:text/html,${encodeURIComponent(html)}"`;
 
 /** An app whose main script runs `body` once Electron is ready, with `electron`'s exports in scope. */
-function appWith(body: string, launchArguments: readonly string[] = []): Launched {
+function appWith(body: string, launchArguments: readonly string[] = [], hidden = false, executable = electronBinary()): Launched {
   const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-launch-'));
   directories.push(directory);
   writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow, WebContentsView } = require('electron');\n${body}\n`);
@@ -79,8 +79,8 @@ function appWith(body: string, launchArguments: readonly string[] = []): Launche
   const app = new AppProcess(resolveOptions({}), windows, dialogs);
   apps.push(app);
   const logs: string[] = [];
-  const events = appEvents(logs);
-  const setup: LaunchSetup = { executable: electronBinary(), projectRoot: directory, app: { appPath: '.', launchArguments }, env: process.env, userDataDir: path.join(directory, 'data'), events };
+  const attempt = { appLog: (entry: { readonly text: string }) => void logs.push(entry.text), navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
+  const setup: LaunchSetup = { executable, projectRoot: directory, app: { appPath: '.', launchArguments }, env: process.env, userDataDir: path.join(directory, 'data'), attempt, hidden };
   return {
     app,
     windows,
@@ -435,7 +435,58 @@ describe('dialogs', () => {
   });
 });
 
-describe('screen.activate', () => {
+describe('hidden', () => {
+  it('keeps every window hidden, the ones the app shows and the ones a page opens, and the app out of the Dock', async () => {
+    const { app, windows, launch } = appWith(`app.whenReady().then(() => { const window = new BrowserWindow(); window.loadURL('data:text/html,<title>Shown</title>'); window.show(); window.focus(); window.maximize(); });`, [], true);
+    await launch();
+    await windows.require().page.session.send('Runtime.evaluate', { expression: 'void window.open("data:text/html,<title>Popup</title>")', userGesture: true });
+    await expect.poll(() => windows.open().length).toBe(2);
+    for (const window of windows.open()) await window.page.bringToFront();
+    const seen = await app.evaluate(({ app: main, BrowserWindow }) => {
+      const all = BrowserWindow.getAllWindows();
+      return { shown: all.filter((window) => window.isVisible()).length, maximized: all.filter((window) => window.isMaximized()).length, dock: main.dock?.isVisible() ?? false };
+    }, undefined);
+    expect(seen).toEqual({ shown: 0, maximized: 1, dock: false });
+  });
+
+  it('answers a page\'s dialog without showing its window', async () => {
+    const { app, windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow().loadURL('data:text/html,<title>Asking</title><script>setTimeout(() => { document.title = String(confirm("Sure?")); }, 50)</script>'));`, [], true);
+    await launch();
+    await expect.poll(() => windows.require().page.title()).toBe('false');
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isVisible()), undefined)).toBe(false);
+  });
+
+  // A packaged app built with the EnableNodeCliInspectArguments fuse off ignores the switch, as this wrapper does.
+  it.skipIf(process.platform === 'win32')('fails the launch, and leaves no process, for an app that opens no inspector', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-no-inspector-'));
+    directories.push(directory);
+    const wrapper = path.join(directory, 'electron-without-inspector');
+    writeFileSync(wrapper, `#!/bin/sh\nfor argument; do shift; [ "$argument" = --inspect-brk=0 ] || set -- "$@" "$argument"; done\nexec ${JSON.stringify(electronBinary())} "$@"\n`, { mode: 0o755 });
+    const { directory: appDirectory, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`, [], true, wrapper);
+    const failure = await launch().then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/electron\(\{ hidden \}\) needs the app's main process to open an inspector, and it opened none/) });
+    expect(await gone(appDirectory)).toBe(true);
+  });
+});
+
+describe('electron.waitForWindow', () => {
+  it('shows no window for a wait cancelled while its trigger ran', async () => {
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    await launch();
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const first = windows.require();
+    const cancel = new AbortController();
+    const operation = { signal: cancel.signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const failure = await surface.waitForWindow(async () => {
+      await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
+      await expect.poll(() => windows.open().length).toBe(2);
+      cancel.abort();
+    }, operation).then(() => undefined, (error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'CANCELLED' });
+    expect(windows.current()).toBe(first);
+  });
+
   it('shows no window for a wait cancelled while the window is brought to the front', async () => {
     const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();

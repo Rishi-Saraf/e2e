@@ -28,6 +28,8 @@ export interface LaunchCommand {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
+  /** Whether the app's code waits until the engine connects to the inspector and lets it run. */
+  readonly breakOnStart?: boolean;
 }
 
 /** How the app's process ended. */
@@ -37,10 +39,9 @@ export interface ProcessExit {
 }
 
 /** The command line an app starts with: the engine's switches, the caller's own (the app path first), then the engine's for the OS. */
-export function processArguments(args: readonly string[], platform: NodeJS.Platform = process.platform): string[] {
-  const separator = args.indexOf('--');
+export function processArguments(args: readonly string[], platform: NodeJS.Platform = process.platform, breakOnStart = false): string[] {
   return [
-    ...engineArguments(separator === -1 ? args : args.slice(0, separator), platform),
+    ...engineArguments(args, platform, breakOnStart),
     ...args,
     // macOS asks, in a modal alert before the app is ready, whether to reopen the windows of an app that quit uncleanly,
     // as the engine's kills leave it: the launch would wait out its timeout. After the app's own arguments, since Electron
@@ -51,10 +52,11 @@ export function processArguments(args: readonly string[], platform: NodeJS.Platf
 }
 
 /** The switches the engine starts every app with, before the caller's own. */
-function engineArguments(args: readonly string[], platform: NodeJS.Platform): string[] {
+function engineArguments(args: readonly string[], platform: NodeJS.Platform, breakOnStart: boolean): string[] {
   return [
-    // The main process's inspector, on a port of its own choosing, for app.evaluate.
-    '--inspect=0',
+    // The main process's inspector, on a port of its own choosing, for electron.evaluate. `--inspect-brk` holds the
+    // app's code until the engine connects, so `electron({ hidden })` can hide its windows before the app creates one.
+    breakOnStart ? '--inspect-brk=0' : '--inspect=0',
     // The windows' DevTools protocol on a pipe: no port, so no other process can connect.
     '--remote-debugging-pipe',
     // Captures in sRGB whatever the display: a wide-gamut screen would otherwise give other pixels for the same page.
@@ -105,7 +107,7 @@ export class ElectronProcess {
 
   constructor(command: LaunchCommand) {
     killAtExit();
-    this.child = spawn(command.executable, processArguments(command.args), {
+    this.child = spawn(command.executable, processArguments(command.args, process.platform, command.breakOnStart), {
       cwd: command.cwd,
       env: command.env,
       // fd 3 carries the engine's commands and fd 4 the browser's answers. stdout is not read: an unread pipe would stall the app.

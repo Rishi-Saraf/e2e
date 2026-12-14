@@ -63,6 +63,7 @@ electron({ executablePath: 'dist/mac/MyApp.app/Contents/MacOS/MyApp', env: { APP
 | [`cwd`](#cwd) | `string` | the project root |
 | [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
 | [`settle`](#settle) | `number \| false` | `100` |
+| [`hidden`](#hidden) | `boolean` | `false` |
 
 Every optional value also accepts `undefined`, so an unset `process.env`
 value needs no conditional spread. Parse a set one for `settle` first: a
@@ -76,6 +77,7 @@ string there is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `cwd` is not a non-empty string, or, when the worker starts, names a path that is not a directory. |
 | `INVALID_CONFIG` | `testIdAttribute` is not an attribute name such as `data-testid`. |
 | `INVALID_CONFIG` | `settle` is not a non-negative whole number of milliseconds or `false`. |
+| `INVALID_CONFIG` | `hidden` is not `true` or `false`. |
 
 #### `executablePath`
 
@@ -162,6 +164,41 @@ How long the engine waits, in milliseconds, after an action the agent took
 before the agent observes again. `false` skips the wait. A test's own steps
 never wait: `expect` polls their outcome.
 
+#### `hidden`
+
+```ts
+readonly hidden?: boolean | undefined;
+```
+
+```ts
+electron({ hidden: true }); // default: false
+```
+
+Keeps the app's windows hidden and the app out of the macOS Dock, so a run
+never brings the app to the front. A run with `--headed` shows the windows.
+Reads and input work the same on a hidden window, and so do screenshots and
+video on macOS and Linux. Windows can capture nothing of a window that was
+never shown.
+
+- The engine starts the app with `--inspect-brk=0` in place of `--inspect=0`,
+  so the app's code waits until the engine has connected to the main
+  process's inspector.
+- Every `BrowserWindow` and `BaseWindow` starts hidden, whatever its `show`
+  option says, the windows `window.open()` creates included.
+- On a window, `show()`, `showInactive()`, `focus()`, `moveTop()`,
+  `setFullScreen()`, and `setKiosk()` do nothing. `maximize()` resizes the
+  window and keeps it hidden.
+- `app.focus()`, `app.show()`, and `app.dock.show()` do nothing.
+- A page's `alert()` or `confirm()` opens no native message box. The engine
+  answers it as it does any dialog, see [`onDialog`](#ondialog).
+- On macOS, the app is in the Dock for about the first 100 ms of each launch,
+  before its code runs.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does. Its windows were shown, and the launch fails. |
+| `ENGINE_FAILURE` | The engine could not connect to the inspector, or hide the windows, before the app's code ran. The launch fails and the app is killed. |
+
 #### The app under test
 
 The app is the target's `app`, documented under
@@ -215,7 +252,7 @@ them.
 
 | Switch | Why |
 | --- | --- |
-| `--inspect=0` | The main process's inspector, on a port it chooses, for [`evaluate`](#evaluate). |
+| `--inspect=0` | The main process's inspector, on a port it chooses, for [`evaluate`](#evaluate). `--inspect-brk=0` with [`hidden`](#hidden). |
 | `--remote-debugging-pipe` | Window automation, on a private pipe with no port. |
 | `--force-color-profile=srgb` | The same pixels on every display. Left out when your arguments set `--force-color-profile`. |
 | `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`, `--disable-background-timer-throttling` | A covered or hidden window keeps drawing and running its timers. |
@@ -844,10 +881,10 @@ These hold on an Electron target and differ from a web target.
 | Clipboard | The app uses your OS clipboard, so a test's copy overwrites yours. Set `workers: 1` for clipboard tests. |
 | Theme and locale | `prefers-color-scheme` follows `nativeTheme` and the OS. Chromium UI strings follow the OS locale; add `--lang=en-US` to `app.launchArguments` to pin English. |
 | Long press | Holds for 800 ms by default, compared to 500 ms on the web. |
-| Upload | `setInputFiles` attaches files by path, resolved from the project root, or from memory, where a file keeps the `name` and `mimeType` you give it. A file from memory has no path on disk, so `webUtils.getPathForFile()` returns an empty string for it: use a file path when the Electron app needs a disk-backed file. It works on a file `<input>` and on a button that opens a file chooser, and `[]` clears an input. An input with `webkitdirectory` takes one directory, alone, and gets the files under it. A path that names no file, a directory for any other input or beside other paths, files for an input with `webkitdirectory`, or a path that the file system cannot look up (a name too long, a link loop) is `INVALID_ARGUMENT`, and so are several files for a chooser that takes one. |
-| Crashed renderers | A crashed window fails reads with `APP_NOT_OPEN` until you reload it with `screen.reload()` or restart the app. |
-| Video | The recording follows the active window, through `app.open({ restart: true })` too, and is saved as one `.webm`. Encoding needs ffmpeg with VP9: the one `E2E_FFMPEG_PATH` names, else the one the engine downloaded before and keeps in the e2e cache, else the one on your `PATH`, else one the engine downloads on the first recording. A failed download fails the recording with `ELECTRON_INSTALL_FAILED`. On a platform with no build to download, recording fails with `UNSUPPORTED_CAPABILITY` until you set `E2E_FFMPEG_PATH`. |
-| Headless mode | Electron always opens windows unless your app hides them, and `--headed` has no effect. On Linux CI, run under `xvfb-run`. |
+| Upload | `setInputFiles` attaches files by path, resolved from the project root, or from memory. It works on a file `<input>` and on a button that opens a file chooser, and `[]` clears an input. A path that names no file is `INVALID_ARGUMENT`, and so are several files for a chooser that takes one. |
+| Crashed renderers | A crashed window fails reads with `APP_NOT_OPEN` until you reload it with `electron.evaluate()` or restart the app. |
+| Video | The recording follows the active window, through `app.restart()` too, and is saved as one `.webm`. Encoding needs ffmpeg with VP9: the one `E2E_FFMPEG_PATH` names, else the one the engine downloaded before and keeps in the e2e cache, else the one on your `PATH`, else one the engine downloads on the first recording. A failed download fails the recording with `ELECTRON_INSTALL_FAILED`. On a platform with no build to download, recording fails with `UNSUPPORTED_CAPABILITY` until you set `E2E_FFMPEG_PATH`. |
+| Headless mode | Electron has no headless mode. [`hidden`](#hidden) keeps the windows hidden, and `--headed` shows them. On Linux CI, run under `xvfb-run`, hidden or not. |
 
 ### Not supported yet
 

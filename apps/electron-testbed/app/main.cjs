@@ -19,7 +19,6 @@ function createWindow(page, options) {
   const window = new BrowserWindow({
     width: 640,
     height: 720,
-    show: process.env.E2E_ELECTRON_HIDDEN !== '1',
     ...options,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

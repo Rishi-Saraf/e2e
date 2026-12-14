@@ -136,7 +136,8 @@ describe('electron()', () => {
 
 describe('resolveOptions', () => {
   it('applies the defaults', () => {
-    expect(resolveOptions(undefined)).toEqual({ env: {}, testIdAttribute: 'data-testid', settleMs: 100 });
+    expect(resolveOptions(undefined)).toEqual({ env: {}, testIdAttribute: 'data-testid', settleMs: 100, hidden: false });
+    expect(resolveOptions({ hidden: true }).hidden).toBe(true);
     expect(resolveOptions({ settle: false }).settleMs).toBe(0);
   });
 
@@ -154,6 +155,7 @@ describe('resolveOptions', () => {
     expect(() => resolveOptions({ testIdAttribute: 'data test' })).toThrow(/testIdAttribute/);
     expect(() => resolveOptions(null as never)).toThrow(/must be an object/);
     expect(() => resolveOptions({ cwd: '' })).toThrow(/electron\(\{ cwd \}\) must be a path/);
+    expect(() => resolveOptions({ hidden: 'yes' } as never)).toThrow(/electron\(\{ hidden \}\) must be true or false/);
     expect(resolveOptions({ cwd: 'app' }).cwd).toBe('app');
   });
 
