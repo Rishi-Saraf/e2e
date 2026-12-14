@@ -142,14 +142,20 @@ type NamedTargets<Config> = Config extends { readonly targets: readonly (infer E
     : never
   : never;
 type MatchingEngine<Entry, Name> = Entry extends { name: infer Target; engine: infer Engine } ? Name extends Target ? Engine : never : never;
-type LaunchEngine<Config, Engine, Name> = Name extends string ? MatchingEngine<NamedTargets<Config>, Name> : Engine;
+type TargetEngineFor<Config, Engine, Name> = Name extends string ? MatchingEngine<NamedTargets<Config>, Name> : Engine;
 
-/** A single signature stays callable even before narrowing a multi-target test by platform. */
-export interface ConfigLaunch<Config, Engine> {
+type LaunchRequest<Config, Engine, Self, Name> = Name extends string
+  ? { target: Name } & TestLaunchOptions<OverridesOf<TargetEngineFor<Config, Engine, Name>>> & (Name extends Self ? {} : { session?: never })
+  : AllowsSibling<Engine> extends false ? never : { target?: never } & TestLaunchOptions<OverridesOf<Engine>>;
+
+/** Distribute the request by target so a union name cannot take one engine's options. */
+export interface ConfigLaunch<Config, Engine, Self extends string = NamedTargets<Config>['name']> {
   <Name extends NamedTargets<Config>['name'] | undefined = undefined>(
-    options: { target?: Name } & TestLaunchOptions<OverridesOf<LaunchEngine<Config, Engine, NoInfer<Name>>>>
-      & (Name extends string ? { target: Name } : AllowsSibling<Engine> extends false ? never : { target?: never }),
-  ): Promise<EngineTestContextOf<LaunchEngine<Config, Engine, Name>>>;
+    options: { target?: Name } & (AllowsSibling<Engine> extends false ? { target: Exclude<Name, Self> } : {}) & (
+      | LaunchRequest<Config, Engine, Self, Name>
+      | ({ target: Name & string; session?: never } & TestLaunchOptions<never>)
+    ),
+  ): Promise<EngineTestContextOf<TargetEngineFor<Config, Engine, Name>>>;
 }
 
 /**
@@ -165,14 +171,14 @@ export interface ConfigLaunch<Config, Engine> {
  * different platforms reduces to `never`. The `services` fixture lives in the
  * worker half and gets its type from the config's `services`.
  */
-export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEngines<Config>> = {} extends Config
+export type ConfigFixtures<Config, Half extends FixtureScope, Entry = NamedTargets<Config>> = {} extends Config
   ? {}
-  : Engine extends unknown
+  : Entry extends { name: infer Self extends string; engine: infer Engine }
     ? { readonly platform: EnginePlatformOf<Engine> }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends 'test'
         ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine> }
-          & { readonly context: EngineTestContextOf<Engine>; readonly launch: ConfigLaunch<Config, Engine> }
+          & { readonly context: EngineTestContextOf<Engine>; readonly launch: ConfigLaunch<Config, Engine, Self> }
           & EngineAliasesOf<Engine>
           // Another target's aliases, as undefined here, so a test can destructure every alias of the config.
           & { readonly [Name in Exclude<ConfigMemberNames<ConfigEngines<Config>>, keyof EngineAliasesOf<Engine>>]?: undefined }
@@ -236,11 +242,7 @@ export type SelectedFixtures<Fixtures, Platform> = Fixtures extends unknown
   : never;
 
 /** The engine handle of each target in `Config`. */
-type ConfigEngines<Config> = Config extends { readonly targets: readonly (infer Each)[] }
-  ? Each extends { readonly engine: infer Engine }
-    ? Engine
-    : never
-  : never;
+type ConfigEngines<Config> = NamedTargets<Config>['engine'];
 
 /** The names of the deprecated top-level fixtures any of `Engine` keeps. */
 type ConfigMemberNames<Engine> = Engine extends unknown ? keyof EngineAliasesOf<Engine> : never;

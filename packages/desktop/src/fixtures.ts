@@ -1,7 +1,7 @@
 /** What a `desktop()` target adds to a test, as types only. */
 
 import type { App, WindowScreen } from '@e2e-dev/core';
-import type { TestLaunchOptions, TestContext, EngineExtension, TestWindowContext } from '@e2e-dev/core/engine';
+import type { LaunchFixture, EngineExtension, TestWindowContext } from '@e2e-dev/core/engine';
 import type { DesktopPlatform } from './options.ts';
 
 /** What `context.metadata` reads on a desktop target. */
@@ -24,7 +24,7 @@ export interface DesktopContext<Platform extends DesktopPlatform = DesktopPlatfo
 
 /** What a session on a `desktop()` target holds: `context` and `screen` typed with the window members. */
 export interface DesktopFixtures {
-  launch(options: TestLaunchOptions & { target: string }): Promise<TestContext>;
+  readonly launch: LaunchFixture<never>;
   readonly app: App;
   readonly context: DesktopContext;
   /** The app's first window, for the whole test. */

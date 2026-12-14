@@ -1640,6 +1640,10 @@ multiTarget('infers launches by configured name', async ({ launch: launchClient 
   await browser.newScreen();
   // @ts-expect-error engine options come from the selected target
   await launchClient({ name: 'guest', target: 'phone', options: { dedicatedProcess: true } });
+  const target = Math.random() < 0.5 ? 'phone' : 'shop';
+  await launchClient({ name: 'peer', target });
+  // @ts-expect-error narrow the target before passing mobile-only options
+  await launchClient({ name: 'guest', target, options: { device: 'iPhone' } });
   // @ts-expect-error a platform is not a configured target name
   await launchClient({ name: 'guest', target: 'ios' });
 });
@@ -1655,6 +1659,10 @@ mixedContextTest('keeps screens and rejects a same-target launch on single-conte
   await context.waitForScreen({ title: 'Settings' });
   // @ts-expect-error a single-context engine cannot launch another client on this target
   await launchClient({ name: 'second' });
+  // @ts-expect-error naming the current desktop target still requires a second context
+  await launchClient({ name: 'peer', target: 'macos' });
+  // @ts-expect-error a saved session belongs to the test's target
+  await launchClient({ name: 'phone', target: 'ios', session: 'local' });
   // @ts-expect-error this engine has no per-launch options
   await launchClient({ name: 'peer', target: 'macos', options: { dedicatedProcess: true } });
 });

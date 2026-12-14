@@ -672,8 +672,6 @@ export interface TestContext<Platform extends string = string, Metadata = object
   readonly name: string;
   /** The name of the config target the context runs on. */
   readonly target: string;
-  /** A named launch can close early. The runner closes the default context. */
-  close(): Promise<void>;
 }
 
 /** Options for the runner's launch fixture. A context starts from at most one source of saved state. */
@@ -688,7 +686,7 @@ export type TestLaunchOptions<Options = object> = {
 
 /** The test's own engine is known even when an imported test has no config to type other targets. */
 export interface LaunchFixture<Own = TestContext, Options = object> {
-  (options: TestLaunchOptions<Options> & { target?: never }): Promise<Own>;
+  (options: [Own] extends [never] ? never : TestLaunchOptions<Options> & { target?: never }): Promise<Own>;
   (options: TestLaunchOptions & { target: string }): Promise<TestContext>;
 }
 
