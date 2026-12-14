@@ -179,9 +179,9 @@ export async function performAtPoint(tab: Tab, point: ViewportPoint, action: Poi
     case 'longPress':
       return longPress(budget, tab, at, action.durationMs);
     case 'dragTo':
-      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)), undefined, true);
+      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)));
     case 'swipeTo':
-      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)), action.durationMs ?? SWIPE_TO_MS, true);
+      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)), action.durationMs ?? SWIPE_TO_MS);
     case 'swipe': {
       const metrics = await tab.call('metrics');
       return swipe(budget, tab, at, metrics, action);
@@ -582,8 +582,6 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
         }
         throw cause;
       }),
-    undefined,
-    true,
   );
 }
 
@@ -631,28 +629,23 @@ async function longPress(budget: Budget, tab: Tab, at: ViewportPoint, durationMs
 /**
  * Presses at `from` and drags to the point `target` answers once the pointer
  * is down, through a move in between so drag handlers see motion before the
- * drop. With `html`, a drag that starts on a `draggable` element is an HTML
- * drag instead: the page fires its drag events, since the protocol's pointer
- * input starts no HTML drag in Chromium, nor in Firefox for a paced swipe.
- * Those events are not trusted, so an app that checks `isTrusted` on them
- * ignores the drop.
+ * drop. A drag that starts on a `draggable` element runs an HTML drag instead:
+ * the page fires its drag events, since the protocol's pointer input starts no
+ * HTML drag in Chromium, nor in Firefox for a paced swipe. Those events are
+ * not trusted, so an app that checks `isTrusted` on them ignores the drop.
  */
-async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () => Promise<ViewportPoint>, durationMs?: number, html = false): Promise<void> {
+async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () => Promise<ViewportPoint>, durationMs?: number): Promise<void> {
   const { mouse } = tab;
-  if (html) {
-    await budget.send(() => mouse.move(from.x, from.y));
-    const to = await target();
-    const dragged = await budget.send(() => tab.call('htmlDrag', from.x, from.y, to.x, to.y));
-    if (dragged === 'dropped' || dragged === 'refused') {
-      await budget.send(() => mouse.move(to.x, to.y));
-      return;
-    }
-    // An app that cancels `dragstart` follows the pointer itself (a sortable list), so the drag is the pointer's. The pointer's own
-    // drag fires `dragstart` once more, which the app cancels again.
-    await budget.send(() => mouse.down());
-  } else {
-    await budget.send(() => mouse.moveAndDown(from.x, from.y));
+  await budget.send(() => mouse.move(from.x, from.y));
+  const initial = await target();
+  const dragged = await budget.send(() => tab.call('htmlDrag', from.x, from.y, initial.x, initial.y));
+  if (dragged === 'dropped' || dragged === 'refused') {
+    await budget.send(() => mouse.move(initial.x, initial.y));
+    return;
   }
+  // An app that cancels `dragstart` follows the pointer itself (a sortable list), so the drag is the pointer's. The pointer's own
+  // drag fires `dragstart` once more, which the app cancels again.
+  await budget.send(() => mouse.down());
   let released = false;
   try {
     // Measured again: an app may rearrange on the press (a list lifting the item).
