@@ -269,6 +269,23 @@
                     "name": "expect",
                     "count": 4,
                     "detail": "text \"0 items\" (1 match) x3 -> at 300ms text \"1 item\" (1 match)"
+                  },
+                  {
+                    "kind": "network",
+                    "startedAt": "2026-07-24T12:00:03.250Z",
+                    "durationMs": 42,
+                    "status": "passed",
+                    "count": 1,
+                    "detail": "POST https://example.test/api/orders 200",
+                    "network": {
+                      "method": "POST",
+                      "url": "https://example.test/api/orders",
+                      "status": 200,
+                      "resourceType": "fetch",
+                      "contentType": "application/json",
+                      "responseBytes": 17,
+                      "responseBody": "{\"orderId\":\"o-1\"}"
+                    }
                   }
                 ],
                 "metrics": {

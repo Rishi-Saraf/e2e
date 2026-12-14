@@ -9,8 +9,14 @@
  * navigation left, and `info` says which browser it runs on.
  */
 
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineEvent, EngineSnapshot } from '@e2e-dev/core/engine';
 import { appAt, driverOf, call, openHandle, startWorker } from '../helpers/harness.ts';
@@ -23,6 +29,34 @@ const PAGE = `<!doctype html><html><body><h1>Todos</h1><script>
   fetch('/api/missing');
   fetch('/api/reset').catch(() => undefined);
   setTimeout(() => { throw new RangeError('render loop exceeded'); }, 0);
+</script></body></html>`;
+
+const TRACED_PAGE = `<!doctype html><html><body><h1>Traced</h1>
+<script src="/static.js"></script>
+<script src="/missing.js"></script>
+<script>
+  window.tracedDone = Promise.all([
+    fetch('/api/ok'),
+    fetch('/api/big'),
+    fetch('/api/gzip-big'),
+    fetch('/api/abort-mid').then((r) => r.text()).catch(() => undefined),
+    fetch('/api/abort-late').then((r) => r.text()).catch(() => undefined),
+    fetch('/api/sse-reset').then((r) => r.text()).catch(() => undefined),
+    fetch('/api/todos'),
+  ]).then(() => true);
+</script></body></html>`;
+
+const POLLING_PAGE = `<!doctype html><html><body><h1>Polling</h1><script>
+  window.slowHeaders = 0;
+  window.stalledHeaders = 0;
+  fetch('/api/stalled-503').then(() => { window.stalledHeaders += 1; }).catch(() => undefined);
+  const poll = () => {
+    fetch('/api/slow-json')
+      .then((response) => { window.slowHeaders += 1; return response.text(); })
+      .catch(() => undefined);
+  };
+  poll();
+  setInterval(poll, 30);
 </script></body></html>`;
 
 const MOVING = `<!doctype html><html><body><h1>Moving</h1><button onclick="this.textContent = 'Counted'">Count</button><script>
@@ -57,6 +91,52 @@ describe('app log', () => {
       if (request.url === '/') {
         response.writeHead(200, { 'content-type': 'text/html' });
         response.end(PAGE);
+      } else if (request.url === '/traced') {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(TRACED_PAGE);
+      } else if (request.url === '/static.js') {
+        response.writeHead(200, { 'content-type': 'application/javascript' });
+        response.end('window.__loaded = true;');
+      } else if (request.url === '/api/ok') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{"ok":true}');
+      } else if (request.url === '/api/big') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ pad: 'x'.repeat(40_000) }));
+      } else if (request.url === '/api/gzip-big') {
+        // High-entropy JSON so gzip wire size exceeds the 4 KiB compressed cap while staying under 32 KiB raw.
+        const payload = gzipSync(JSON.stringify({ blob: randomBytes(6_000).toString('base64') }));
+        response.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': String(payload.byteLength) });
+        response.end(payload);
+      } else if (request.url === '/api/abort-mid') {
+        response.writeHead(200, { 'content-type': 'text/plain', 'content-length': '10000' });
+        response.flushHeaders();
+        response.write('partial');
+        setTimeout(() => request.socket.destroy(), 15);
+      } else if (request.url === '/api/abort-late') {
+        response.writeHead(200, { 'content-type': 'text/plain', 'content-length': '10000' });
+        response.flushHeaders();
+        response.write('partial');
+        // Reset after BODY_READ_TIMEOUT_MS (250 ms) so the late requestfailed still records a failure.
+        setTimeout(() => request.socket.destroy(), 350);
+      } else if (request.url === '/api/sse-reset') {
+        response.writeHead(200, { 'content-type': 'text/event-stream', 'transfer-encoding': 'chunked' });
+        response.flushHeaders();
+        response.write('data: hello\n\n');
+        setTimeout(() => request.socket.destroy(), 25);
+      } else if (request.url === '/api/stalled-503') {
+        response.writeHead(503, { 'content-type': 'application/json', 'content-length': '50' });
+        response.flushHeaders();
+        response.write('{"err":');
+      } else if (request.url === '/polling') {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(POLLING_PAGE);
+      } else if (request.url === '/api/slow-json') {
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': '15' });
+        response.flushHeaders();
+        setTimeout(() => {
+          if (!response.destroyed) response.end('{"poll":"ok!!"}');
+        }, 200);
       } else if (request.url === '/moving') {
         response.writeHead(200, { 'content-type': 'text/html' });
         response.end(MOVING);
@@ -95,18 +175,135 @@ describe('app log', () => {
           { type: 'console', level: 'info', text: 'ready', ...page, location: { url: `${url}/`, line: 2, column: 11 } },
           { type: 'console', level: 'warning', text: 'deprecated prop', ...page, location: { url: `${url}/`, line: 3, column: 11 } },
           { type: 'console', level: 'error', text: 'failed to load todos', ...page, location: { url: `${url}/`, line: 4, column: 11 } },
-          { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500, statusText: 'Internal Server Error' },
-          { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404, statusText: 'Not Found' },
+          { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500, statusText: 'Internal Server Error', resourceType: 'fetch', contentType: 'application/json', durationMs: expect.any(Number), startedAt: expect.any(String) },
+          { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404, statusText: 'Not Found', resourceType: 'fetch', durationMs: expect.any(Number), startedAt: expect.any(String) },
           { type: 'pageError', error: { name: 'RangeError', message: 'render loop exceeded', stack: expect.stringContaining('RangeError: render loop exceeded') }, ...page },
-          { type: 'network', method: 'GET', url: `${url}/api/reset`, error: expect.stringMatching(/^net::ERR_/) },
+          { type: 'network', method: 'GET', url: `${url}/api/reset`, error: expect.stringMatching(/^net::ERR_/), resourceType: 'fetch', durationMs: expect.any(Number), startedAt: expect.any(String) },
         ]));
         expect(entries).toHaveLength(7);
+        // Untraced handles never read response bodies or emit 2xx requests.
+        for (const entry of entries) {
+          if (entry.type === 'network') expect(entry.responseBody).toBeUndefined();
+        }
         expect(entries.some((entry) => 'text' in entry && entry.text?.startsWith('Failed to load resource') === true)).toBe(false);
       } finally {
         await opened.close();
       }
     } finally {
       await worker.dispose({ signal: AbortSignal.timeout(30_000) });
+    }
+  });
+
+  it('captures 2xx API/document requests, timing, and bounded bodies when traced while skipping 2xx static assets', async () => {
+    const { worker } = await startWorker({}, { app: appAt(`${url}/`) });
+    try {
+      const opened = await openHandle(worker, { traced: true });
+      try {
+        const browser = browserOf(opened.handle, [], { action: 30_000, test: 30_000 });
+        await browser.goto('/traced');
+        await browser.evaluate(() => (window as unknown as { tracedDone: Promise<boolean> }).tracedDone);
+        await opened.handle.flush(operation());
+        const network = opened.events.filter((event): event is Extract<EngineEvent, { type: 'network' }> => event.type === 'network');
+        // 2xx static subresource is skipped; 404 script is kept.
+        expect(network.some((entry) => entry.url.endsWith('/static.js'))).toBe(false);
+        expect(network).toEqual(expect.arrayContaining([
+          expect.objectContaining({ method: 'GET', url: `${url}/traced`, status: 200, resourceType: 'document', contentType: 'text/html', startedAt: expect.any(String), durationMs: expect.any(Number) }),
+          expect.objectContaining({ method: 'GET', url: `${url}/missing.js`, status: 404, resourceType: 'script', startedAt: expect.any(String), durationMs: expect.any(Number) }),
+          expect.objectContaining({ method: 'GET', url: `${url}/api/ok`, status: 200, resourceType: 'fetch', contentType: 'application/json', responseBody: '{"ok":true}', responseBytes: 11, startedAt: expect.any(String), durationMs: expect.any(Number) }),
+          expect.objectContaining({ method: 'GET', url: `${url}/api/todos`, status: 500, resourceType: 'fetch', contentType: 'application/json', responseBody: '{}', responseBytes: 2, startedAt: expect.any(String), durationMs: expect.any(Number) }),
+        ]));
+        // Oversized chunked 2xx JSON omits responseBody while reporting wire responseBytes.
+        const big = network.find((entry) => entry.url.endsWith('/api/big'));
+        expect(big).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
+        expect(big?.responseBytes).toBeGreaterThan(40_000);
+        expect(big?.responseBody).toBeUndefined();
+        // Compressed JSON above the compressed wire cap skips inflation and omits responseBody.
+        const gzipBig = network.find((entry) => entry.url.endsWith('/api/gzip-big'));
+        expect(gzipBig).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
+        expect(gzipBig?.responseBody).toBeUndefined();
+        // A transfer that aborts within BODY_READ_TIMEOUT_MS emits one terminal error event.
+        const aborted = network.filter((entry) => entry.url.endsWith('/api/abort-mid'));
+        expect(aborted).toHaveLength(1);
+        expect(aborted[0]!.error).toMatch(/^net::ERR_/);
+        // A transfer that resets after BODY_READ_TIMEOUT_MS emits exactly one failed event (no duplicate 200).
+        const lateAborted = network.filter((entry) => entry.url.endsWith('/api/abort-late'));
+        expect(lateAborted).toHaveLength(1);
+        expect(lateAborted[0]!.error).toMatch(/^net::ERR_/);
+        expect(lateAborted[0]!.status).toBeUndefined();
+        // A text/event-stream that resets after 200 headers still emits its transport failure.
+        const sseReset = network.filter((entry) => entry.url.endsWith('/api/sse-reset'));
+        expect(sseReset.some((entry) => entry.status === 200)).toBe(true);
+        expect(sseReset.some((entry) => typeof entry.error === 'string' && entry.error.startsWith('net::ERR_'))).toBe(true);
+      } finally {
+        await opened.close();
+      }
+    } finally {
+      await worker.dispose({ signal: AbortSignal.timeout(30_000) });
+    }
+  });
+
+  it('never reads response bodies from file: URLs and bounds flush under continuous polling', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'e2e-web-net-file-'));
+    try {
+      const appDir = path.join(dir, 'app');
+      await mkdir(appDir);
+      const secretFile = path.join(dir, 'secret.json');
+      await writeFile(secretFile, '{"secret":"do-not-read"}', 'utf8');
+      const indexFile = path.join(appDir, 'index.html');
+      const secretUrl = pathToFileURL(secretFile).href;
+      await writeFile(indexFile, `<!doctype html><iframe src="${secretUrl}"></iframe>`, 'utf8');
+      const fileApp = await startWorker({}, { app: appAt(pathToFileURL(indexFile).href) });
+      try {
+        const opened = await openHandle(fileApp.worker, { traced: true });
+        try {
+          await opened.handle.navigate({ url: pathToFileURL(indexFile).href }, operation());
+          await opened.handle.flush(operation());
+          const fileEvents = opened.events.filter((event) => event.type === 'network' && event.url === secretUrl);
+          for (const event of fileEvents) {
+            if (event.type === 'network') expect(event.responseBody).toBeUndefined();
+          }
+          expect(JSON.stringify(opened.events)).not.toContain('do-not-read');
+        } finally {
+          await opened.close();
+        }
+      } finally {
+        await fileApp.worker.dispose({ signal: AbortSignal.timeout(30_000) });
+      }
+
+      // Continuous overlapping JSON polling with flushed headers must not hold flush past its short deadline.
+      const httpApp = await startWorker({}, { app: appAt(`${url}/`) });
+      try {
+        const opened = await openHandle(httpApp.worker, { traced: true });
+        try {
+          const browser = browserOf(opened.handle, [], { action: 30_000, test: 30_000 });
+          await browser.goto('/polling');
+          // Continuous overlapping JSON polling with flushed headers must not hold flush past its short deadline,
+          // and a stalled 503 with open body must still be emitted by flush().
+          await expect.poll(
+            () => browser.evaluate(() => ({
+              slow: (window as unknown as { slowHeaders?: number }).slowHeaders ?? 0,
+              stalled: (window as unknown as { stalledHeaders?: number }).stalledHeaders ?? 0,
+            })),
+            { timeout: 5_000 },
+          ).toEqual({ slow: expect.any(Number), stalled: 1 });
+          await expect.poll(
+            () => browser.evaluate(() => (window as unknown as { slowHeaders?: number }).slowHeaders ?? 0),
+            { timeout: 5_000 },
+          ).toBeGreaterThanOrEqual(2);
+          const started = Date.now();
+          await opened.handle.flush(operation());
+          expect(Date.now() - started).toBeLessThan(1_500);
+          const stalled = opened.events.filter((event): event is Extract<EngineEvent, { type: 'network' }> => event.type === 'network' && event.url.endsWith('/api/stalled-503'));
+          expect(stalled).toHaveLength(1);
+          expect(stalled[0]).toMatchObject({ status: 503, contentType: 'application/json', responseBytes: 50 });
+        } finally {
+          await opened.close();
+        }
+      } finally {
+        await httpApp.worker.dispose({ signal: AbortSignal.timeout(30_000) });
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

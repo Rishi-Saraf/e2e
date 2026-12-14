@@ -465,7 +465,7 @@ project-relative path you configure.
 
 | Path | Contents | Redaction |
 | --- | --- | --- |
-| `report.json` | The run record. Errors, reasoning excerpts, and action summaries pass the redactor. | complete |
+| `report.json` | The run record. Errors, reasoning excerpts, action summaries, and traced app response body excerpts (available from `e2e` 0.27.0) pass the redactor. | complete |
 | `results/<test>/trace.md` | Trace pages, written from the redacted report. | complete |
 | `results/.../*.png` | Screenshots, with secure fields masked. | complete |
 | `results/.../*.webm`, `*.mp4` | Video, opt-in through `video` or `--video`. | incomplete |

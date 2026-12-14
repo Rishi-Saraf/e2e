@@ -195,6 +195,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   private readonly navigations = new Set<NavigationWatch>();
   /** What the handle tells its trace beside the app log; absent when it is not traced. */
   private readonly trace: TraceFeed | undefined;
+  /** Drains in-flight trace response body reads across every context configured for this handle. */
+  private readonly networkTraces = new Set<ReturnType<typeof installAppLog>>();
   /**
    * The handle's network routes. Registered on the context, not a page, so
    * they cover every page the handle opens (the first navigation included)
@@ -281,12 +283,24 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         }
         target.setDefaultTimeout(CONTEXT_DEFAULT_TIMEOUT_MS);
         target.on('dialog', (dialog) => { void dialogs.dispatch(dialog); });
-        installAppLog(target, this.emit, {
-          ownNavigation: (page) => this.navigates(page),
-          testPage: () => this.openPage(),
-          leftOut: (page) => session.isLeftOut(page),
-          withScreen: (page, kind, chars, deliver) => { session.withScreen(page, kind, chars, deliver); },
-        }, this.browserName);
+        if (this.networkTraces.size > 0) {
+          const prior = [...this.networkTraces];
+          this.networkTraces.clear();
+          await Promise.all(prior.map((trace) => trace.flush(AbortSignal.timeout(300))));
+        }
+        const network = installAppLog(
+          target,
+          this.emit,
+          {
+            ownNavigation: (page) => this.navigates(page),
+            testPage: () => this.openPage(),
+            leftOut: (page) => session.isLeftOut(page),
+            withScreen: (page, kind, chars, deliver) => { session.withScreen(page, kind, chars, deliver); },
+          },
+          this.browserName,
+          { traced: this.trace !== undefined },
+        );
+        this.networkTraces.add(network);
         await installConfiguredHeaders(target, worker.credentialScope, settings.headers);
         if (granted.length > 0) await grantPermissions(target, granted, permissions === 'all');
         for (const stored of routes) await target.route(stored.predicate, stored.handler);
@@ -320,6 +334,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     try {
       if (session !== undefined) await session.close(options.signal);
     } finally {
+      this.networkTraces.clear();
       try {
         if (this.dedicated) await raceAbort(this.dedicated.dispose(), options.signal, 'closing the dedicated browser');
         if (lease !== undefined) await this.worker.leases?.releaseLease(lease, options.signal, this.leaseLog);
@@ -330,9 +345,10 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     }
   }
 
-  /** Waits for the route and dialog handlers still running, whose failures go out as `error` events; never throws. */
-  flush(call: EngineCall): Promise<void> {
-    return this.handlers.flush(call);
+  /** Waits for the route and dialog handlers still running and drains in-flight trace response body reads; never throws. */
+  async flush(call: EngineCall): Promise<void> {
+    await this.handlers.flush(call);
+    await Promise.all([...this.networkTraces].map((trace) => trace.flush(call.signal)));
   }
 
   /** The browser the handle runs on and the user agent its page reports, for the trace header. */

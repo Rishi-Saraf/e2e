@@ -420,6 +420,21 @@ declare const openOptions: EngineLaunchOptions;
 openOptions.basicAuth?.password satisfies string | undefined;
 // An engine reports what the app did as events on the handle open made: a closed set of types and levels.
 openOptions.onEvent?.({ type: 'network', method: 'GET', url: '/api/todos', status: 500, statusText: 'Internal Server Error' });
+openOptions.onEvent?.({
+  type: 'network',
+  method: 'POST',
+  url: '/api/orders',
+  status: 422,
+  statusText: 'Unprocessable Entity',
+  resourceType: 'fetch',
+  startedAt: '2026-12-10T12:00:00.000Z',
+  durationMs: 47,
+  contentType: 'application/json',
+  responseBytes: 82,
+  responseBody: '{"error":"coupon expired"}',
+});
+// @ts-expect-error network responseBytes is a number, not a string.
+openOptions.onEvent?.({ type: 'network', method: 'GET', url: '/api/todos', status: 200, responseBytes: '82' });
 openOptions.onEvent?.({ type: 'console', level: 'error', text: 'boom' });
 openOptions.onEvent?.({ type: 'console', level: 'debug', text: 'boom', screenId: 'tab-1', firstScreen: true });
 // @ts-expect-error a console level is a closed union.

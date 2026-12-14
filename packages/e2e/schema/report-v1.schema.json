@@ -180,13 +180,28 @@
         "estimatedCostUsd": { "type": "number", "minimum": 0 }
       }
     },
+    "eventNetwork": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "url"],
+      "properties": {
+        "method": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "status": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "resourceType": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contentType": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "responseBytes": { "type": "integer", "minimum": 0 },
+        "responseBody": { "type": "string", "maxLength": 2048 }
+      }
+    },
     "event": {
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "startedAt", "durationMs", "status"],
       "properties": {
         "kind": {
-          "enum": ["poll", "observation", "model", "tool-proposal", "policy", "engine", "schema", "navigation"]
+          "enum": ["poll", "observation", "model", "tool-proposal", "policy", "engine", "schema", "navigation", "network"]
         },
         "startedAt": { "$ref": "#/$defs/timestamp" },
         "durationMs": { "type": "integer", "minimum": 0 },
@@ -200,6 +215,7 @@
         "code": { "type": "string", "maxLength": 128 },
         "detail": { "type": "string", "maxLength": 300 },
         "reasoning": { "type": "string", "maxLength": 600 },
+        "network": { "$ref": "#/$defs/eventNetwork" },
         "extensions": { "$ref": "#/$defs/extensions" }
       }
     },

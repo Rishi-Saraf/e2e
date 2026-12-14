@@ -4,10 +4,27 @@ export const STEP_KINDS = ['agent', 'locator', 'assertion', 'screen', 'app', 'se
 /** Characters of an event's detail the report admits. */
 export const MAX_EVENT_DETAIL_CHARS = 300;
 
-/** A poll, model call, policy decision or other event recorded during a public step. */
+/** Structured network request recorded on a `kind: 'network'` step event. */
+export interface StepEventNetwork {
+  readonly method: string;
+  readonly url: string;
+  readonly status?: number;
+  readonly error?: string;
+  readonly resourceType?: string;
+  readonly contentType?: string;
+  readonly responseBytes?: number;
+  /** Redacted, clipped response body (failed responses or small JSON). */
+  readonly responseBody?: string;
+}
+
+/** A poll, model call, policy decision, navigation, network request, or other event recorded during a public step. */
 export interface StepEvent {
-  /** `navigation` is where the app went on its own (a navigation the engine did not start, a tab, a frame), in `detail`. */
-  kind: 'poll' | 'observation' | 'model' | 'policy' | 'engine' | 'schema' | 'navigation';
+  /**
+   * `navigation` is where the app went on its own (a navigation the engine did
+   * not start, a tab, a frame), in `detail`. `network` is an HTTP request
+   * observed on the handle, with structured details in `network`.
+   */
+  kind: 'poll' | 'observation' | 'model' | 'policy' | 'engine' | 'schema' | 'navigation' | 'network';
   /**
    * When the event began, not when it was recorded. A `model` event carries
    * the moment the request went out even when the executor reports the turn
@@ -43,4 +60,6 @@ export interface StepEvent {
    * trace, never here.
    */
   reasoning?: string;
+  /** Structured HTTP details for a `kind: 'network'` step event. */
+  network?: StepEventNetwork;
 }

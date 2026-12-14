@@ -1260,7 +1260,7 @@ After the browser or device the test ran on, a trace page has four parts.
 
 | Part | Holds |
 | --- | --- |
-| Steps | The node an action landed on, the values an assertion read while it waited, the replay cache's decision, what the app logged, where the page went, and how the screen changed since the step before |
+| Steps | The node an action landed on, the values an assertion read while it waited, the replay cache's decision, what the app logged, where the page went, network requests with timing and redacted response bodies (failed responses and small JSON; consecutive identical polls fold together; available from `e2e` 0.27.0), and how the screen changed since the step before |
 | App log | Console output, uncaught exceptions, failed requests, and 4xx and 5xx responses, each with its step: up to 50 lines, errors and warnings first. An attempt keeps at most 200 errors and warnings and 100 other lines |
 | The agent's last turns | The agent's most recent model turns |
 | Screen at failure | The screenshot and the semantic tree, captured in at most 5 s. An app that doesn't answer in time gets no screen section |

@@ -56,7 +56,15 @@ describe('traces', () => {
         expect(open).toMatchObject({ api: 'screen.navigate', phase: 'beforeEach' });
         expect(open!.events).toEqual([]);
         expect(tap!.phase).toBeUndefined();
-        expect(tap!.events).toEqual([expect.objectContaining({ kind: 'engine', name: 'tap', status: 'passed', detail: 'tap button "Submit"' })]);
+        expect(tap!.events).toEqual([
+          expect.objectContaining({
+            kind: 'network',
+            status: 'failed',
+            count: 1,
+            network: { method: 'POST', url: `${FAKE_APP_URL}/api/save`, status: 500 },
+          }),
+          expect.objectContaining({ kind: 'engine', name: 'tap', status: 'passed', detail: 'tap button "Submit"' }),
+        ]);
         // Launched before any step, the warning belongs to none; the failed request to the tap that sent it.
         expect(attempt.appLog).toEqual([
           { source: 'console', level: 'warning', text: 'booting', at: expect.any(String) },
@@ -71,10 +79,80 @@ describe('traces', () => {
         const page = readFileSync(path.join(project.dir, pages[0]!), 'utf8');
         expect(page).toContain('1. ✓ `screen.navigate` `/` (');
         expect(page).toContain('in beforeEach)');
-        expect(page).toContain('   - ✗ network error: `POST /api/save 500`');
+        expect(page).toContain('   - ✗ `POST /api/save` 500 (0ms)');
+        expect(page).toContain('- step 2 · ✗ network error: `POST /api/save 500`');
         expect(page).toContain('- before step 1 · ⚠ console warning: `booting`');
         expect(page).toContain('   - tap button "Submit" (');
         expect(page).toMatch(/ {3}- expect gave up after \d+ reads in [\d.]+m?s: count 1 \(1 match\) x\d+/);
+      } finally {
+        project.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it(
+    'renders per-step network logs with 2xx bodies, folded polls, failure bodies, and secret redaction',
+    async () => {
+      const fake = createFakeEngine({
+        platform: 'web',
+        perform: (_ref, _action, _call, index) => {
+          fake.emit(index, {
+            type: 'network',
+            method: 'GET',
+            url: `${FAKE_APP_URL}/api/cart?key=super-secret-value`,
+            status: 200,
+            durationMs: 14,
+            resourceType: 'fetch',
+            contentType: 'application/json',
+            responseBody: '{"items":[],"secret":"super-secret-value"}',
+          });
+          for (let i = 0; i < 3; i += 1) {
+            fake.emit(index, {
+              type: 'network',
+              method: 'GET',
+              url: `${FAKE_APP_URL}/api/poll`,
+              status: 200,
+              durationMs: 9,
+              resourceType: 'fetch',
+            });
+          }
+          fake.emit(index, {
+            type: 'network',
+            method: 'POST',
+            url: `${FAKE_APP_URL}/api/orders`,
+            status: 422,
+            statusText: 'Unprocessable Entity',
+            durationMs: 63,
+            resourceType: 'fetch',
+            contentType: 'application/json',
+            responseBody: '{"error":"coupon expired"}',
+          });
+        },
+      });
+      const { outcome, project } = await runProject(
+        { 'tests/save.e2e.ts': SUITE },
+        {
+          appUrl: FAKE_APP_URL,
+          config: {
+            targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
+            actionTimeout: 300,
+            secrets: { apiKey: 'super-secret-value' },
+          } as E2EConfig,
+        },
+      );
+      try {
+        assertValidReport(outcome.report);
+        const page = readTrace(project.dir, outcome.report.run.results[0]!.id)!;
+        expect(page).not.toContain('super-secret-value');
+        expect(page).toContain('   - ⇄ `GET /api/cart?key=<secret:apiKey>` 200 (14ms) `{"items":[],"secret":"<secret:apiKey>"}`');
+        expect(page).toContain('   - ⇄ `GET /api/poll` 200 ×3 (9ms)');
+        expect(page).toContain('   - ⚠ `POST /api/orders` 422 (63ms)');
+        expect(page).toContain('     - body: `{"error":"coupon expired"}`');
+        // No duplicated flat network line under the step itself, even when statusText is present.
+        expect(page).not.toContain('   - ⚠ network warning:');
+        const attempt = outcome.report.run.results[0]!.attempts[0]!;
+        expect(attempt.appLog?.some((line) => line.source === 'network' && line.text === `POST ${FAKE_APP_URL}/api/orders 422 Unprocessable Entity`)).toBe(true);
       } finally {
         project.cleanup();
       }
@@ -122,20 +200,28 @@ describe('traces', () => {
       } finally {
         project.cleanup();
       }
-      // An attempt that keeps no trace asks the engine for no screens, and takes none from what the test observes.
+      // An attempt that keeps no trace asks the engine for no screens, and keeps failed network requests in appLog only (no structured step events).
       let asked: boolean | undefined;
-      const untraced = createFakeEngine({ onOpen: (options) => {
-        asked = options.traced === true;
-      } });
+      const untraced = createFakeEngine({
+        onOpen: (options) => {
+          asked = options.traced === true;
+        },
+        perform: () => {
+          untraced.emit(0, { type: 'network', method: 'POST', url: 'https://app.test/api/save', status: 500 });
+        },
+      });
       const off = await runProject(
         { 'tests/save.e2e.ts': suite },
         { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: untraced.engine, app: FAKE_APP }], actionTimeout: 300, trace: 'off' } as E2EConfig },
       );
       off.project.cleanup();
       expect(asked).toBe(false);
-      const offSteps = off.outcome.report.run.results.flatMap((result) => result.attempts.flatMap((attempt) => attempt.steps));
+      const offAttempt = off.outcome.report.run.results[0]!.attempts[0]!;
+      const offSteps = offAttempt.steps;
       expect(offSteps.length).toBeGreaterThan(0);
       expect(offSteps.filter((step) => step.screen !== undefined)).toEqual([]);
+      expect(offSteps.flatMap((step) => step.events).filter((event) => event.kind === 'network')).toEqual([]);
+      expect(offAttempt.appLog?.some((line) => line.source === 'network' && line.text === 'POST https://app.test/api/save 500')).toBe(true);
     },
     30_000,
   );
