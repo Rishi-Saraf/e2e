@@ -214,11 +214,11 @@ What `hidden` doesn't hide, and what behaves differently:
 - On macOS, `setEnabled(false)` on a window does nothing and `isEnabled()`
   returns `true`, because macOS disables a window by showing a sheet over it.
 - A [native press](#keyboard) fails with `ACTION_FAILED`, because it needs the
-  window on screen.
+  window on screen. Pass `--headed` to turn hiding off for it.
 - A process that the app starts with `app.relaunch()` waits for an inspector
   that never connects. It never runs the app's code, and the engine doesn't
-  close it. Use [`app.open({ restart: true })`](/reference/app#restart) in
-  tests instead.
+  close it. Use [`app.open({ restart: true })`](#open) in tests
+  instead.
 - If a page opens a dialog before the engine attaches to it, such as a dialog
   that a script writes into a new `about:blank` window, the engine doesn't
   answer it and the dialog blocks the page. Runs without `hidden` block the
