@@ -186,7 +186,7 @@ export const examples: Example[] = [
     component: StackTransitions,
     name: "Stack Transitions",
     description:
-      "Push a step inside a tab and act at once: tap a Continue button that sits where the previous step had one, or switch tabs while the push runs.",
+      "Push a step inside a tab and act at once: tap a Continue button that sits where the previous step had one, with or without a header, or switch tabs while the push runs.",
   },
   {
     component: ControlInventory,
