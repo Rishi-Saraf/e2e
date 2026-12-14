@@ -12,10 +12,12 @@
 
 import {
   EngineError,
+  matchesText,
   OBSERVED_NAME_LIMIT,
   OBSERVED_TEXT_LIMIT,
   resolveExpression,
   sameSite,
+  TestError,
   type CustomLocatorExpression,
   type EngineSnapshot,
   type LocatorExpression,
@@ -23,14 +25,16 @@ import {
 } from '@e2e-dev/core/engine';
 import { frameGone, stale, unsupported } from './errors.ts';
 import { assembleTree, SECURE_FIELD_SELECTOR, type AllCandidateFilter, type FrameChild } from '@e2e-dev/dom';
-import { pageRead, type ReadAnswer, type ReadOptions } from './page-lib.ts';
+import { pageCall, pageRead, type ReadAnswer, type ReadOptions } from './page-lib.ts';
 import { MAX_FRAME_DEPTH, ROOT_ID, type Tab } from './tab.ts';
 import { BidiClosedError, BidiError } from './protocol/connection.ts';
 
 /** The most nodes one observation lists, across its documents, as the web engine caps it. */
 const MAX_OBSERVED_NODES = 3_000;
-/** The most elements one locate reads, across its documents. */
-const MAX_LOCATE_NODES = 50_000;
+/** Unlimited locate node cap so large pages (>50,000 elements) never truncate or falsely stall on no-match. */
+const MAX_LOCATE_NODES = Number.MAX_SAFE_INTEGER;
+/** Default id block reserved before reading one document in `all` mode; extended when a document exceeds it. */
+const LOCATE_ID_BATCH = 10_000;
 
 /** What a read needs beside the tab. */
 export interface ReadContext {
@@ -60,6 +64,12 @@ interface Captured {
   readonly documentOf: Map<string, string>;
   /** The browsing context of the document each entered iframe node shows. */
   readonly frameContexts: Map<string, string>;
+  /** Element ids that are 0x0 yet visible to ARIA role queries. */
+  readonly roleVisible: Set<string>;
+  /** Element ids with indeterminate / `aria-checked="mixed"` state. */
+  readonly mixedChecked: Set<string>;
+  /** Element ids with `aria-pressed="mixed"` state. */
+  readonly mixedPressed: Set<string>;
 }
 
 interface WalkStep {
@@ -92,18 +102,21 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
   const filter = step === undefined ? walk.filter : step.filter;
   const enterFrames = step === undefined ? walk.enterFrames : step.enterFrames;
   const frameSelectors = step === undefined ? walk.frameSelectors : step.frameSelectors;
+  const reservedCount = walk.mode === 'tree' ? budget : LOCATE_ID_BATCH;
+  const idSeed = walk.context.reserveIds(reservedCount);
   const options: ReadOptions = {
     testIdAttribute: walk.context.testIdAttribute,
     secureFieldSelector: SECURE_FIELD_SELECTOR,
     mode:
       walk.mode === 'tree'
-        ? { kind: 'tree', maxNodes: budget, idSeed: walk.context.reserveIds(budget), nameLimit: OBSERVED_NAME_LIMIT, textLimit: OBSERVED_TEXT_LIMIT }
-        : { kind: 'all', maxNodes: budget, idSeed: walk.context.reserveIds(budget), ...(filter === undefined ? {} : { filter }) },
+        ? { kind: 'tree', maxNodes: budget, idSeed, nameLimit: OBSERVED_NAME_LIMIT, textLimit: OBSERVED_TEXT_LIMIT }
+        : { kind: 'all', maxNodes: budget, idSeed, ...(filter === undefined ? {} : { filter }) },
   };
   const answer = await pageRead(walk.tab.connection, browsingContext, options, selectors, walk.context.base64Transfer);
   const invalid = Object.entries(answer.invalid)[0];
-  if (invalid !== undefined) throw new EngineError('INVALID_STATE', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`, { retryable: false });
+  if (invalid !== undefined) throw new TestError('INVALID_LOCATOR', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`);
   const { nodes } = answer;
+  if (nodes.length > reservedCount) walk.context.reserveIds(nodes.length - reservedCount);
   const ids = [...answer.ids];
   if (!Array.isArray(ids) || ids.length !== nodes.length || nodes.length === 0) throw stale('the page had no document to read');
   walk.tab.remember(browsingContext, ids);
@@ -121,6 +134,10 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
   }
   const documentOf = new Map<string, string>(ids.map((id) => [id, browsingContext]));
   const frameContexts = new Map<string, string>();
+  const mapRootId = (id: string): string => (framePath.length === 0 && id === walk.tab.rootPageId ? ROOT_ID : id);
+  const roleVisible = new Set((answer.roleVisible ?? []).map(mapRootId));
+  const mixedChecked = new Set((answer.mixedChecked ?? []).map(mapRootId));
+  const mixedPressed = new Set((answer.mixedPressed ?? []).map(mapRootId));
   let nodeCount = nodes.length;
   let truncated = answer.truncated;
   const children = new Map<number, FrameChild>();
@@ -171,13 +188,16 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
     // A frame under aria-hidden is out of the accessibility tree with everything in it.
     for (const id of frameAriaHidden ? read.documentOf.keys() : read.ariaHidden) ariaHidden.add(id);
     for (const [id, found] of read.labels) labels.set(id, found);
+    for (const id of read.roleVisible) roleVisible.add(id);
+    for (const id of read.mixedChecked) mixedChecked.add(id);
+    for (const id of read.mixedPressed) mixedPressed.add(id);
     for (const [matchedSelector, matched] of read.selected) {
       const into = selected.get(matchedSelector) ?? new Set();
       for (const id of matched) into.add(id);
       selected.set(matchedSelector, into);
     }
   }
-  return { tree: assembleTree(nodes, ids, framePath, children), nodeCount, truncated, answer, selected, ariaHidden, labels, documentOf, frameContexts };
+  return { tree: assembleTree(nodes, ids, framePath, children), nodeCount, truncated, answer, selected, ariaHidden, labels, documentOf, frameContexts, roleVisible, mixedChecked, mixedPressed };
 }
 
 /** The URL a frame's browsing context shows, as the browser reports it. */
@@ -327,7 +347,23 @@ function framesAlong(expression: LocatorExpression): readonly string[] {
     }
     case 'query':
       return expression.scope === undefined ? [] : framesAlong(expression.scope);
-    case 'filter':
+    case 'filter': {
+      const sourceFrames = framesAlong(expression.source);
+      const sameFrames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((s, i) => s === b[i]);
+      if (expression.has !== undefined && hasFrame(expression.has)) {
+        const inner = framesAlong(expression.has);
+        if (!sameFrames(sourceFrames, inner)) {
+          throw new TestError('INVALID_LOCATOR', 'locator.filter({ has }) requires the inner locator to be in the same frame');
+        }
+      }
+      if (expression.hasNot !== undefined && hasFrame(expression.hasNot)) {
+        const inner = framesAlong(expression.hasNot);
+        if (!sameFrames(sourceFrames, inner)) {
+          throw new TestError('INVALID_LOCATOR', 'locator.filter({ hasNot }) requires the inner locator to be in the same frame');
+        }
+      }
+      return sourceFrames;
+    }
     case 'index':
       return framesAlong(expression.source);
     case 'custom': {
@@ -356,8 +392,6 @@ function directFilter(expression: LocatorExpression): AllCandidateFilter | undef
   const core = unwrapIndex(expression);
   if (core.kind === 'query' && core.scope === undefined) {
     switch (core.query.kind) {
-      case 'role':
-        return core.query.value.kind === 'string' ? { kind: 'role', role: core.query.value.value } : undefined;
       case 'label':
         return { kind: 'label' };
       case 'testId':
@@ -521,19 +555,77 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
   const oneDocument = (part: LocatorExpression, scope: string): void => {
     if (spansDocuments(part, scope)) throw unsupported('a locator chained from or() of locators in different frames cannot be resolved: build it in each frame');
   };
+  /** Adjusts node states for ARIA `role` queries: 0x0 elements visible to ARIA (`<option>`, empty ARIA buttons) are not hidden. */
+  const adjustForRole = (roots: readonly SemanticNode[]): readonly SemanticNode[] => {
+    if (read.roleVisible.size === 0) return roots;
+    const adjust = (node: SemanticNode): SemanticNode => {
+      const unhide = read.roleVisible.has(node.ref.id);
+      const children = node.children?.map(adjust);
+      if (!unhide && children === undefined) return node;
+      const states = node.states === undefined ? undefined : unhide ? { ...node.states, hidden: false } : node.states;
+      return {
+        ...node,
+        ...(states === undefined ? {} : { states }),
+        ...(children === undefined ? {} : { children }),
+      };
+    };
+    return roots.map(adjust);
+  };
+
+  const needsRewrite = (part: LocatorExpression): boolean => {
+    switch (part.kind) {
+      case 'custom': {
+        const node = bidiNode(part);
+        return node.kind === 'frame' || node.scope !== undefined;
+      }
+      case 'query':
+        return (
+          (part.query.kind === 'role' && (read.roleVisible.size > 0 || read.mixedChecked.size > 0 || read.mixedPressed.size > 0)) ||
+          (part.scope !== undefined && needsRewrite(part.scope))
+        );
+      case 'filter':
+        return (
+          part.hasText !== undefined ||
+          part.hasNotText !== undefined ||
+          needsRewrite(part.source) ||
+          (part.has !== undefined && needsRewrite(part.has)) ||
+          (part.hasNot !== undefined && needsRewrite(part.hasNot))
+        );
+      case 'index':
+        return needsRewrite(part.source);
+      case 'union':
+        return needsRewrite(part.left) || needsRewrite(part.right);
+    }
+  };
+
   const scopeRoots = new Map<string, readonly SemanticNode[]>([[tab.context, [read.tree]]]);
-  /** Rewrites each `frame` part into a marked selector whose matches are its source's, resolved in the iframe's document. */
-  const rewrite = (part: LocatorExpression, scope: string): LocatorExpression => {
+  /** Rewrites `frame`, scoped `selector` (`within`), `role` parity, and whole-text `filter` parts into marked selectors. */
+  const rewrite = async (part: LocatorExpression, scope: string): Promise<LocatorExpression> => {
     switch (part.kind) {
       case 'custom': {
         const node = bidiNode(part);
         if (node.kind === 'selector') {
           if (node.scope === undefined) return part;
-          // Scoped, a selector answers as a query does: in the document its scope's matches are in.
-          const within = rewrite(node.scope, scope);
+          // Scoped (`within`): evaluate the selector inside the page from each scope match (supporting XPath `..`, `>>`, and `nth=`).
+          const within = await rewrite(node.scope, scope);
           oneDocument(within, scope);
           const document = documentIn(within) ?? scope;
-          return markOf(resolveExpression({ ...part, scope: within }, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) }), document);
+          const scopeMatches = resolveExpression(within, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) });
+          const scopePageIds = scopeMatches.map((m) => (m.ref.id === ROOT_ID ? (tab.rootPageId ?? m.ref.id) : m.ref.id));
+          const scopedRes = await pageCall(tab.connection, document, 'queryScoped', scopePageIds, node.selector).catch(() => null);
+          if (scopedRes === null || scopedRes === undefined) {
+            return markOf(
+              resolveExpression({ ...part, scope: within }, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) }),
+              document,
+            );
+          }
+          if (scopedRes.invalid !== undefined) {
+            throw new TestError('INVALID_LOCATOR', `the selector ${JSON.stringify(node.selector)} is not one the page can read: ${scopedRes.invalid}`);
+          }
+          const matchedNodes = scopedRes.ids
+            .map((id) => byId.get(document === tab.context && id === tab.rootPageId ? ROOT_ID : id))
+            .filter((n): n is SemanticNode => n !== undefined);
+          return markOf(matchedNodes, document);
         }
         const iframes = [...(answers.get(node.selector) ?? [])].filter((id) => read.documentOf.get(id) === scope && byId.get(id)?.role !== 'document');
         if (iframes.length === 0) throw new EngineError('FRAME_NOT_FOUND', `no frame matches ${JSON.stringify(node.selector)}`, { retryable: true });
@@ -543,45 +635,76 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
         const documents = (iframe?.children ?? []).filter((child) => read.documentOf.get(child.ref.id) === inner && inner !== undefined);
         if (inner === undefined || documents.length === 0) throw new EngineError('FRAME_NOT_FOUND', `the frame ${JSON.stringify(node.selector)} has no document to read yet`, { retryable: true });
         scopeRoots.set(inner, documents);
-        const source = rewrite(node.source, inner);
+        const source = await rewrite(node.source, inner);
         const within = documentIn(source) ?? inner;
-        // Its selectors and queries already answer within this document; a mark of a frame inside it points into that frame's nodes.
         return markOf(resolveExpression(source, documents, { textQuery: 'text', offTree, labels, custom: answerIn(within) }), within);
       }
       case 'query': {
-        // A role, text, or label query reads one document, as a selector does: never into a frame inside it. Scoped to a frame's matches, it reads that frame's.
-        const within = part.scope === undefined ? undefined : rewrite(part.scope, scope);
+        const within = part.scope === undefined ? undefined : await rewrite(part.scope, scope);
         if (within !== undefined) oneDocument(within, scope);
         const document = (within === undefined ? undefined : documentIn(within)) ?? scope;
         const query = within === undefined ? part : { ...part, scope: within };
-        return markOf(resolveExpression(query, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) }), document);
+        const roots = documentRoots(document, scopeRoots.get(document) ?? []);
+        const effectiveRoots = part.query.kind === 'role' ? adjustForRole(roots) : roots;
+        let matched = resolveExpression(query, effectiveRoots, { textQuery: 'text', offTree, labels, custom: answerIn(document) });
+        if (part.query.kind === 'role') {
+          if (part.query.states?.checked !== undefined && read.mixedChecked.size > 0) {
+            matched = matched.filter((n) => !read.mixedChecked.has(n.ref.id));
+          }
+          if (part.query.states?.pressed !== undefined && read.mixedPressed.size > 0) {
+            matched = matched.filter((n) => !read.mixedPressed.has(n.ref.id));
+          }
+        }
+        // Return original nodes so `states.hidden` reflects layout visibility for subsequent `expect().toBeVisible()` checks.
+        return markOf(matched.map((n) => byId.get(n.ref.id) ?? n), document);
       }
       case 'filter': {
-        const source = rewrite(part.source, scope);
+        const source = await rewrite(part.source, scope);
         if (part.has !== undefined || part.hasNot !== undefined) oneDocument(source, scope);
-        // `has` and `hasNot` look inside each match, so in the document the matches are in.
         const inside = documentIn(source) ?? scope;
-        return {
-          ...part,
-          source,
-          ...(part.has === undefined ? {} : { has: rewrite(part.has, inside) }),
-          ...(part.hasNot === undefined ? {} : { hasNot: rewrite(part.hasNot, inside) }),
-        };
+        const has = part.has === undefined ? undefined : await rewrite(part.has, inside);
+        const hasNot = part.hasNot === undefined ? undefined : await rewrite(part.hasNot, inside);
+        if (part.hasText === undefined && part.hasNotText === undefined) {
+          return {
+            ...part,
+            source,
+            ...(has === undefined ? {} : { has }),
+            ...(hasNot === undefined ? {} : { hasNot }),
+          };
+        }
+        // Match `hasText` / `hasNotText` against each candidate's raw DOM `textContent` (fallback to semantic text in unit tests).
+        const baseFilter: LocatorExpression =
+          has === undefined && hasNot === undefined
+            ? source
+            : { kind: 'filter', source, ...(has === undefined ? {} : { has }), ...(hasNot === undefined ? {} : { hasNot }) };
+        const candidates = resolveExpression(baseFilter, documentRoots(inside, scopeRoots.get(inside) ?? []), {
+          textQuery: 'text',
+          offTree,
+          labels,
+          custom: answerIn(inside),
+        });
+        const pageIds = candidates.map((n) => (n.ref.id === ROOT_ID ? (tab.rootPageId ?? n.ref.id) : n.ref.id));
+        const rawTexts = pageIds.length === 0 ? {} : await pageCall(tab.connection, inside, 'readWholeTexts', pageIds).catch(() => ({} as Record<string, string>));
+        const kept = candidates.filter((node, idx) => {
+          const raw = rawTexts[pageIds[idx]!];
+          const text = raw !== undefined ? raw : (node.text ?? node.name ?? node.value ?? '');
+          if (part.hasText !== undefined && !matchesText(text, part.hasText)) return false;
+          if (part.hasNotText !== undefined && matchesText(text, part.hasNotText)) return false;
+          return true;
+        });
+        return markOf(kept, inside);
       }
       case 'index':
-        return { ...part, source: rewrite(part.source, scope) };
+        return { ...part, source: await rewrite(part.source, scope) };
       case 'union':
-        return { ...part, left: rewrite(part.left, scope), right: rewrite(part.right, scope) };
+        return { ...part, left: await rewrite(part.left, scope), right: await rewrite(part.right, scope) };
     }
   };
   let resolved: LocatorExpression;
   try {
-    resolved = framed ? rewrite(expression, tab.context) : expression;
+    resolved = framed || needsRewrite(expression) ? await rewrite(expression, tab.context) : expression;
   } catch (cause) {
     if (steps !== undefined && cause instanceof EngineError && (cause.code === 'FRAME_NOT_FOUND' || cause.code === 'FRAME_AMBIGUOUS')) {
-      // Frame-chain reads send only each depth's selector, so an invalid inner selector would be skipped when an
-      // outer frame is absent (`FRAME_NOT_FOUND` maps to 0 matches in core). Validate deeper selectors on the tab
-      // document before propagating the frame error so broken locators still fail with `INVALID_STATE`.
       const unvalidated = [...new Set(steps.slice(1).flatMap((step) => step.selectors))];
       if (unvalidated.length > 0) {
         const check = await pageRead(
@@ -596,7 +719,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
           context.base64Transfer,
         );
         const invalid = Object.entries(check.invalid)[0];
-        if (invalid !== undefined) throw new EngineError('INVALID_STATE', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`, { retryable: false });
+        if (invalid !== undefined) throw new TestError('INVALID_LOCATOR', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`);
       }
     }
     throw cause;

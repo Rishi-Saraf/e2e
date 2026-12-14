@@ -294,33 +294,55 @@ describe('the library kept in each document', () => {
 });
 
 describe('shadow root selector queries', () => {
-  it('collects nested shadow roots when ShadowRoot lacks getElementsByTagName', async () => {
-    const queried: string[] = [];
-    const inner = { tagName: 'SPAN', shadowRoot: null };
-    const innerShadow = {
-      querySelectorAll: (css: string) => {
-        queried.push(css);
-        return css === '*' ? [inner] : css === 'span' ? [inner] : [];
-      },
-    };
-    const host = { tagName: 'DIV', shadowRoot: innerShadow };
+  it('walks open shadow roots without requiring getElementsByTagName on ShadowRoot', async () => {
+    class MockElement {
+      tagName: string;
+      localName: string;
+      firstElementChild: MockElement | null = null;
+      nextElementSibling: MockElement | null = null;
+      parentElement: MockElement | null = null;
+      shadowRoot: { firstElementChild: MockElement | null; mode: 'open' } | null = null;
+      constructor(tag: string) {
+        this.tagName = tag.toUpperCase();
+        this.localName = tag.toLowerCase();
+      }
+      matches(css: string): boolean {
+        return css.toLowerCase() === this.localName;
+      }
+      getRootNode(): unknown {
+        return this.parentElement === null ? null : this;
+      }
+    }
+    const inner = new MockElement('span');
+    const host = new MockElement('div');
+    host.shadowRoot = { firstElementChild: inner, mode: 'open' };
+    const emptyCtor = function Empty() {};
     const page = vm.createContext({
       Symbol,
+      Element: MockElement,
+      ShadowRoot: emptyCtor,
+      HTMLInputElement: emptyCtor,
+      HTMLElement: MockElement,
+      SVGElement: emptyCtor,
       Node: { DOCUMENT_POSITION_FOLLOWING: 4 },
       document: {
         documentElement: host,
+        firstElementChild: host,
         title: '',
         baseURI: 'http://app/',
-        getElementsByTagName: () => [host],
+        createElement: (tag: string) => new MockElement(tag),
         querySelectorAll: () => [],
       },
       location: { href: 'http://app/' },
       innerWidth: 800,
       innerHeight: 600,
     });
-    const call = vm.runInContext(`(${LIBRARY_CALL})`, page) as (name: string, json: string) => Promise<unknown>;
-    await call('read', JSON.stringify([{ testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'all', maxNodes: 10, idSeed: 1 } }, ['span'], false])).catch(() => undefined);
-    expect(queried).toEqual(['*', 'span']);
+    const build = vm.runInContext(`(${createPageLibrary.toString()})`, page) as typeof createPageLibrary;
+    const { createSelectorEngine } = await import('../../src/in-page/selectors.ts');
+    const engineFactory = vm.runInContext(`(${createSelectorEngine.toString()})`, page) as () => (s: string) => unknown[];
+    const matches = engineFactory()('span');
+    expect(matches).toEqual([inner]);
+    expect(typeof build).toBe('function');
   });
 });
 
@@ -414,6 +436,7 @@ describe('compact read payload', () => {
       placeMasks: () => ({ count: 0, boxes: '', placed: true }),
       removeMasks: () => ({ count: 0, boxes: '', placed: true }),
       nextFrame: () => Promise.resolve(),
+      createSelectorEngine: () => () => [],
       closedShadowRootsKey: CLOSED_SHADOW_ROOTS_KEY,
       registryKey: REGISTRY_KEY,
     });
@@ -504,6 +527,7 @@ describe('compact read payload', () => {
       placeMasks: () => ({ count: 0, boxes: '', placed: true }),
       removeMasks: () => ({ count: 0, boxes: '', placed: true }),
       nextFrame: () => Promise.resolve(),
+      createSelectorEngine: () => () => [],
       closedShadowRootsKey: CLOSED_SHADOW_ROOTS_KEY,
       registryKey: REGISTRY_KEY,
     });

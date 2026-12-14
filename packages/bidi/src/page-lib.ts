@@ -17,6 +17,7 @@ import { BidiError, type BidiConnection, type BidiEventParams } from './protocol
 import { checkInputWindow, holdInput } from './input-window.ts';
 import { createPageLibrary } from './in-page/library.ts';
 import { activeUnder, nextFrame, nodeOp, type NodeOps } from './in-page/node-ops.ts';
+import { createSelectorEngine } from './in-page/selectors.ts';
 import {
   CLOSED_SHADOW_ROOTS_KEY,
   decodeJsonTransfer,
@@ -49,6 +50,10 @@ export async function installPreloadScripts(connection: BidiConnection, userCont
 export interface PageLibrary {
   /** Reads the document; with `selectors`, also the ids of the elements each one matches; `base64` as `encodeJsonTransfer` takes it. */
   read(options: ReadOptions, selectors: readonly string[], base64: boolean): ReadAnswer;
+  /** Runs a selector relative to previously stamped scope element ids (`locator(selector, { within })`). */
+  queryScoped(scopeIds: readonly string[], selector: string): { readonly ids: string[]; readonly invalid?: string };
+  /** Reads raw `textContent` of stamped element ids for `filter({ hasText, hasNotText })` parity. */
+  readWholeTexts(ids: readonly string[]): Record<string, string>;
   /** Runs one node operation on the element a read stamped with `id`. */
   op<K extends keyof NodeOps>(id: string, name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]>;
   /** Runs one node operation on the focused element, through open and recorded shadow roots; null when nothing holds focus. */
@@ -110,10 +115,16 @@ export interface ReadAnswer {
   readonly invalid: Record<string, string>;
   /** Each listed iframe's browsing context, by `RawObservedNode.frame`; null for a frame with no window. */
   readonly frames: (string | null)[];
+  /** Element ids whose layout box is 0x0 (`states.hidden: true`) yet are visible to ARIA role queries (`<option>`, empty ARIA buttons). */
+  readonly roleVisible?: readonly string[];
+  /** Element ids in a mixed/indeterminate checked state (`indeterminate` checkbox or `aria-checked="mixed"`). */
+  readonly mixedChecked?: readonly string[];
+  /** Element ids with `aria-pressed="mixed"`. */
+  readonly mixedPressed?: readonly string[];
 }
 
 /** The library as one expression, built from the self-contained functions under `in-page/`. */
-const LIBRARY = `(${createPageLibrary.toString()})({readSemantics:${readSemanticsFunction.toString()},encodeJsonTransfer:${encodeJsonTransfer.toString()},nodeOp:${nodeOp.toString()},activeUnder:${activeUnder.toString()},placeMasks:${placeMasks.toString()},removeMasks:${removeMasks.toString()},nextFrame:${nextFrame.toString()},closedShadowRootsKey:${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)},registryKey:${JSON.stringify(REGISTRY_KEY)}})`;
+const LIBRARY = `(${createPageLibrary.toString()})({readSemantics:${readSemanticsFunction.toString()},encodeJsonTransfer:${encodeJsonTransfer.toString()},nodeOp:${nodeOp.toString()},activeUnder:${activeUnder.toString()},placeMasks:${placeMasks.toString()},removeMasks:${removeMasks.toString()},nextFrame:${nextFrame.toString()},createSelectorEngine:${createSelectorEngine.toString()},closedShadowRootsKey:${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)},registryKey:${JSON.stringify(REGISTRY_KEY)}})`;
 
 /**
  * Builds the library in the realm it is called in and answers its
@@ -324,6 +335,9 @@ export async function pageRead(connection: BidiConnection, context: string, opti
     selected: meta.selected,
     invalid: meta.invalid,
     frames,
+    ...(meta.roleVisible === undefined ? {} : { roleVisible: meta.roleVisible }),
+    ...(meta.mixedChecked === undefined ? {} : { mixedChecked: meta.mixedChecked }),
+    ...(meta.mixedPressed === undefined ? {} : { mixedPressed: meta.mixedPressed }),
   };
 }
 

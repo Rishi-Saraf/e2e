@@ -46,8 +46,8 @@ export interface BidiScreenMembers extends Expectable<BidiExpectation> {
   readonly keyboard: BidiKeyboard;
   /** Pointer input on this tab, in viewport CSS pixels. */
   readonly mouse: BidiMouse;
-  /** Creates a CSS or XPath locator on this screen. */
-  locator(selector: string): Locator;
+  /** Creates a selector locator on this screen; with `within`, runs from each match of that locator. */
+  locator(selector: string, options?: { within?: Locator }): Locator;
   /** Creates a screen query scope inside one iframe of this screen. */
   frameLocator(selector: string): FrameScreen;
 }

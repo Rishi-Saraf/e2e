@@ -430,7 +430,7 @@ describe('locateInTab', () => {
     expect(screen).toBeUndefined();
     expect(seen).toEqual([
       { context: 'top', filter: { kind: 'keep' }, selectors: ['#wanted'] },
-      { context: 'frame-wanted', filter: { kind: 'role', role: 'button' }, selectors: [] },
+      { context: 'frame-wanted', filter: undefined, selectors: [] },
     ]);
   });
 
@@ -504,8 +504,7 @@ describe('locateInTab', () => {
     };
     const invalidInner: LocatorExpression = { kind: 'custom', type: 'frame', value: '#missing', source: { kind: 'custom', type: 'selector', value: '[' } };
     await expect(locateInTab(new Tab(new BidiConnection(transport), 'top'), readContext(), invalidInner, Date.now() + 5_000)).rejects.toMatchObject({
-      code: 'INVALID_STATE',
-      retryable: false,
+      code: 'INVALID_LOCATOR',
     });
     expect(seenSelectors).toEqual([['#missing'], ['[']]);
 
