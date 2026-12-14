@@ -46,7 +46,7 @@ const inProcess: { readonly stop: () => void; readonly done: Promise<unknown> }[
 
 const TIMEOUT_MS = 1_500;
 /** A delay long enough to pass `StepGate`'s 150 ms key guard on a busy machine. */
-const KEY_GUARD_MS = 400;
+const KEY_GUARD_MS = 250;
 
 const PAUSE_SUITE = `import { test } from 'e2e';
 
@@ -238,7 +238,9 @@ afterEach(async () => {
   // Stop runs before killing them. A kill while listening leaves a socket file.
   try {
     for (const { dir } of created) {
-      e2e(dir, ['run', '--step', 'stop']);
+      if (process.platform === 'win32' || existsSync(stepAddress(dir).socket)) {
+        e2e(dir, ['run', '--step', 'stop']);
+      }
     }
 
     for (const { dir } of created) {

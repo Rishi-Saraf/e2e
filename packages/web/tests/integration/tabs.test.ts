@@ -14,7 +14,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineSnapshot, LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { createHandleSession } from '@e2e-dev/core/lib/engine/session';
-import type { Browser } from '../../src/browser.ts';
+import type { Browser, BrowserTab } from '../../src/browser.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import type { WebEngine } from '../../src/engine.ts';
 import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
@@ -63,6 +63,7 @@ describe('tabs', () => {
   let worker: WebWorker;
   /** Requests for `/hang`, answered only when a test lets them go. */
   const hanging = new Set<ServerResponse>();
+  const loading = new Set<ServerResponse>();
 
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -82,10 +83,8 @@ describe('tabs', () => {
       }
       const page = PAGES[request.url ?? ''];
       if (request.url === '/slow') {
-        setTimeout(() => {
-          response.writeHead(200, { 'content-type': 'text/html' });
-          response.end(page);
-        }, 1_500);
+        loading.add(response);
+        response.once('close', () => loading.delete(response));
         return;
       }
       response.writeHead(page === undefined ? 404 : 200, { 'content-type': 'text/html' });
@@ -98,7 +97,7 @@ describe('tabs', () => {
   });
 
   afterAll(async () => {
-    for (const response of hanging) response.destroy();
+    for (const response of [...hanging, ...loading]) response.destroy();
     await worker.dispose({ signal: AbortSignal.timeout(10_000) });
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(projectRoot, { recursive: true, force: true });
@@ -112,6 +111,29 @@ describe('tabs', () => {
       await body(opened.handle, browserOf(opened.handle, [], { action: 30_000, test: 30_000 }));
     } finally {
       await opened.close();
+    }
+  }
+
+  async function finishLoadingTab(whileLoading: () => Promise<void>): Promise<void> {
+    await expect.poll(() => loading.size, { timeout: 10_000 }).toBe(1);
+    for (const response of loading) {
+      try {
+        await whileLoading();
+      } finally {
+        loading.delete(response);
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(PAGES['/slow']);
+      }
+    }
+  }
+
+  async function finishLoadingPopup(popup: Promise<BrowserTab>, whileLoading: () => Promise<void>): Promise<BrowserTab> {
+    const loadingTab = finishLoadingTab(whileLoading);
+    try {
+      const [tab] = await Promise.all([popup, loadingTab]);
+      return tab;
+    } finally {
+      await Promise.allSettled([popup, loadingTab]);
     }
   }
 
@@ -173,13 +195,18 @@ describe('tabs', () => {
   it('a call after a tap that opens a slow tab runs on the opener at once; waitForPopup waits for the page', async () => {
     await withAttempt(async (handle, browser) => {
       await tap(handle, 'Open slow');
-      const started = Date.now();
-      expect((await observe(handle)).location).toBe(`${url}/opener`);
-      expect(Date.now() - started).toBeLessThan(1_000);
+      await finishLoadingTab(async () => {
+        const started = Date.now();
+        expect((await observe(handle)).location).toBe(`${url}/opener`);
+        expect(Date.now() - started).toBeLessThan(1_000);
+      });
       // It joins in the background once its page loads.
       await withTabs(handle, 2);
       expect(await tabsOf(handle)).toEqual({ count: 2, focused: 0 });
-      const slow = await browser.waitForPopup(() => tap(handle, 'Open slow'));
+      const popup = browser.waitForPopup(() => tap(handle, 'Open slow'));
+      const slow = await finishLoadingPopup(popup, async () => {
+        expect(await Promise.race([popup, 'pending'])).toBe('pending');
+      });
       expect(await slow.url()).toBe(`${url}/slow`);
       expect(await tabsOf(handle)).toEqual({ count: 3, focused: 2 });
     });
@@ -200,8 +227,10 @@ describe('tabs', () => {
 
   it('a tab whose opener closed itself before the tab loaded joins the tabs', async () => {
     await withAttempt(async (handle, browser) => {
-      await browser.waitForPopup(() => tap(handle, 'Open window'));
-      const orphan = await browser.waitForPopup(() => tap(handle, 'Hand off'));
+      const opener = await browser.waitForPopup(() => tap(handle, 'Open window'));
+      const orphan = await finishLoadingPopup(browser.waitForPopup(() => tap(handle, 'Hand off')), async () => {
+        await expect.poll(() => opener.isClosed(), { timeout: 10_000 }).toBe(true);
+      });
       expect(await orphan.url()).toBe(`${url}/slow`);
       expect(orphan.isActive()).toBe(true);
       expect(browser.tabs()).toHaveLength(2);
@@ -239,9 +268,9 @@ describe('tabs', () => {
           return undefined;
         }
       };
-      const until = Date.now() + 1_500;
+      const until = Date.now() + 5_000;
       const locations = new Set<string>();
-      while (Date.now() < until) {
+      while (!locations.has(`${url}/opener`) && Date.now() < until) {
         const [snapshot] = await Promise.all([
           repeated(() => observe(handle)),
           repeated(() => handle.locate(HEADING, shown())),

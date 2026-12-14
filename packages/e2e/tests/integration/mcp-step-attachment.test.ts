@@ -5,16 +5,25 @@ import { once } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Report1Document } from '../../src/report/build.ts';
 import { AttachHello, AttachRequest, type AttachReply } from '../../src/run/step-attachment-wire.ts';
 import { parseLine, readSocketLines, stepAddress } from '../../src/run/step-socket.ts';
 import { printedPauseId } from '../helpers/pause-id.ts';
 import { contentsUnder, createProject, type FixtureProject } from '../helpers/run-project.ts';
+
+const builtStepControl = '../../dist/cli/step-control.js';
+const { sendStep } = (await import(builtStepControl)) as typeof import('../../src/cli/step-control.ts');
+
+const builtMcp = '../../dist/mcp/server.js';
+const { serveMcp } = (await import(builtMcp)) as typeof import('../../src/mcp/server.ts');
 
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const ENV = { ...process.env, CI: '', NO_COLOR: '1' };
@@ -89,8 +98,9 @@ export default {
 `;
 
 const projects: FixtureProject[] = [];
-const runs: ReturnType<typeof spawn>[] = [];
-const clients: Client[] = [];
+const runs = new Map<string, ReturnType<typeof spawn>>();
+const detached = new Set<string>();
+const closeClients: (() => Promise<void>)[] = [];
 
 /** Writes a test that opens its app before the given statements run; `fixtures` are the ones it takes. */
 function project(body: string, config = CONFIG, fixtures = 'screen'): string {
@@ -110,6 +120,7 @@ test('completes checkout', async ({ ${fixtures} }) => {
 
 /** Runs one step command from the project directory. */
 function e2e(dir: string, ...args: string[]) {
+  if (args[0] === 'run' && args[1] === '--step' && args.length === 2) detached.add(dir);
   const result = spawnSync(process.execPath, [CLI, ...args], {
     cwd: dir,
     env: ENV,
@@ -127,7 +138,7 @@ async function pause(dir: string, ...flags: string[]) {
     env: ENV,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  runs.push(child);
+  runs.set(dir, child);
   const exited = new Promise<number | null>((resolve) => child.once('close', resolve));
   let output = '';
   for (const stream of [child.stdout, child.stderr]) {
@@ -139,8 +150,8 @@ async function pause(dir: string, ...flags: string[]) {
   return { id: printedPauseId(output), exited, output: () => output };
 }
 
-/** Opens an MCP client in the run directory with the same temp directory settings. */
-async function mcp(dir: string) {
+/** Opens an MCP client in the run directory against a separate CLI process. */
+async function mcpProcess(dir: string) {
   const temp = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].flatMap((name) => {
     const value = process.env[name];
     return value === undefined ? [] : [[name, value]];
@@ -157,9 +168,33 @@ async function mcp(dir: string) {
   transport.stderr?.on('data', (chunk: Buffer) => {
     log.push(chunk.toString());
   });
-  clients.push(client);
+  closeClients.push(() => client.close());
   await client.connect(transport);
   return { client, transport, log };
+}
+
+/** Opens an MCP client over the built server's stdio protocol and the real attachment socket. */
+async function mcp(dir: string) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const log: string[] = [];
+  const served = serveMcp({
+    cwd: dir,
+    version: packageVersion(import.meta.url, '../../package.json', '0.0.0'),
+    headed: false,
+    env: ENV,
+    stdin,
+    stdout,
+    log: (line) => { log.push(line); },
+  });
+  const client = new Client({ name: 'step-attachment-test', version: '1.0.0' });
+  closeClients.push(async () => {
+    await client.close();
+    stdin.end();
+    await served;
+  });
+  await client.connect(new StdioServerTransport(stdout, stdin));
+  return { client, log };
 }
 
 /** Invokes a tool and collects its text, including any error reason. */
@@ -194,11 +229,16 @@ async function toolNames(client: Client, session: string): Promise<string[]> {
 }
 
 afterEach(async () => {
-  await Promise.allSettled(clients.splice(0).map((client) => client.close()));
+  await Promise.allSettled(closeClients.splice(0).map((close) => close()));
   try {
-    for (const created of projects) e2e(created.dir, 'run', '--step', 'stop');
+    for (const [dir, run] of runs) {
+      if (run.exitCode === null && run.signalCode === null) e2e(dir, 'run', '--step', 'stop');
+    }
+    for (const dir of detached) e2e(dir, 'run', '--step', 'stop');
   } finally {
-    for (const run of runs.splice(0)) run.kill();
+    for (const run of runs.values()) run.kill();
+    runs.clear();
+    detached.clear();
     for (const created of projects.splice(0)) created.cleanup();
   }
 });
@@ -207,7 +247,7 @@ describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
   it("reads and drives the paused test's app", async () => {
     const dir = project(`await screen.pause(); ${STEP}`);
     const held = await pause(dir);
-    const { client } = await mcp(dir);
+    const { client } = await mcpProcess(dir);
     const opened = await openSession(client, { attach: held.id });
     expect(opened.text).toMatch(/\nScreen: revision \S+, path \/checkout, \d+ nodes, not listed\..*$/);
     expect(opened.text).not.toContain('button "Submit"');
@@ -235,7 +275,7 @@ describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
     expect(drafted.text).toContain('.tap()');
     expect(drafted.text).toContain('Put them in the held test at the pause point');
     expect(drafted.text).not.toMatch(/split these lines into tests/i);
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
   });
 
@@ -267,7 +307,7 @@ describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
     expect(first.status).toBe(0);
     const id = printedPauseId(first.stdout);
     expect(first.stdout).toContain(`Paused (${id}) before step 2`);
-    const { client } = await mcp(dir);
+    const { client } = await mcpProcess(dir);
     const opened = await openSession(client, { attach: id });
 
     const next = e2e(dir, 'run', '--step', 'next');
@@ -436,7 +476,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
   it('logs the saved recording and leaves the test attachable after the MCP server is killed', async () => {
     const dir = project(`await screen.pause(); ${STEP}`);
     const held = await pause(dir);
-    const first = await mcp(dir);
+    const first = await mcpProcess(dir);
     const { session } = await openSession(first.client, { attach: held.id });
     const started = await invoke(first.client, 'call', { session, tool: 'start_recording', args: { name: 'disconnected' } });
     expect(started.isError, started.text).toBe(false);
@@ -465,7 +505,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(navigated.isError, navigated.text).toBe(false);
     expect(navigated.text).toContain('/attached-only');
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
     const report: Report1Document = JSON.parse(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8'));
     expect(report.run.results[0]?.attempts[0]?.steps.map(({ api, label }) => ({ api, label }))).toEqual([
@@ -501,7 +541,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(captured.text).toBe(`${attached.session}:artifact:0`);
     expect(readFileSync(evidence).subarray(1, 4).toString()).toBe('PNG');
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
     expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain(captured.text);
     expect(contentsUnder(path.join(dir, '.e2e/results')).map(([file]) => file)).toEqual(
@@ -557,7 +597,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     const stopped = await invoke(client, 'call', { session, tool: 'stop_recording' });
     expect(stopped.isError, stopped.text).toBe(false);
     expect(stopped.text).toContain('Nothing is recording');
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
 
     const videos = contentsUnder(path.join(dir, '.e2e/results')).filter(([file]) => file.endsWith('.webm'));
@@ -648,7 +688,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(missed.text).toContain('Test lines: 1, 1 failed.');
     expect(missed.text).toContain('LOCATOR_NOT_FOUND');
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
     const report = readFileSync(path.join(dir, '.e2e/report.json'), 'utf8');
     expect(report).toContain('/after');
@@ -680,7 +720,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(ran.isError, ran.text).toBe(false);
     expect(ran.text).toContain('Returned: true');
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
   });
 
@@ -695,7 +735,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(ran.text).toContain('Returned: "poked attached"');
     expect((await invoke(client, 'call', { tool: 'test_lines' })).text).toContain("await context.gadget.poke('attached');");
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
     // The code's calls are the session's: the held test's report has none of them.
     expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain('gadget.poke');
@@ -714,7 +754,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(next.isError, next.text).toBe(false);
     expect(next.text).toContain('Returned: "set in the first call"');
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
   });
 
@@ -736,7 +776,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect((await run("setTimeout(() => { throw new Error('late'); }, 150);\nreturn 'returned';")).text).toContain('Returned: "returned"');
     await sleep(400);
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
   });
 
@@ -773,7 +813,7 @@ export default {
     expect(ran.text).toContain('{"url":"http://inbox.test","length":8}');
     expect(readFileSync(path.join(dir, 'events.log'), 'utf8')).toBe('record attached\n');
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
   });
 
@@ -809,7 +849,7 @@ export default {
     expect(await invoke(client, 'call', { tool: 'inbox_record', args: { what: 'tool' } })).toEqual({ text: 'http://inbox.test 4', isError: false });
     expect(readFileSync(path.join(dir, 'events.log'), 'utf8')).toBe('record tool\n');
 
-    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
   });
 
@@ -856,7 +896,7 @@ export default {
   it('fills a password through attached run_code and keeps its value out of the output', async () => {
     const dir = project('await screen.pause();');
     const held = await pause(dir, '--trace', 'on');
-    const { client, log } = await mcp(dir);
+    const { client, log } = await mcpProcess(dir);
     const opened = await openSession(client, { attach: held.id });
     const allowed = await invoke(client, 'call', {
       tool: 'run_code',

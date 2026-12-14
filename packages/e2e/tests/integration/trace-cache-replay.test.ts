@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { TraceEntry } from '@e2e-dev/core/lib/cache/trace';
 import { main } from '../../src/cli/index.ts';
 import type { E2EConfig } from '../../src/index.ts';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { loopCalls } from '../helpers/fake-loop-model.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -202,9 +203,9 @@ describe('trace cache: a changed screen hands the step to the agent, which re-re
     writeFileSync(path.join(project.dir, FLOWS_FILE), flowsSuite(DIVERGENCE, 'replay'), 'utf8');
     app.setVariant('renamed');
     // A strict run first: it keeps the stale entries it failed on, so the lenient run after it meets the same recordings.
-    strict = await runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()), runOptions: { strictCache: true } });
+    strict = await withAcceleratedClock(() => runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()), runOptions: { strictCache: true } }));
     strictModelCalls = loopCalls.length;
-    replayed = await runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()) });
+    replayed = await withAcceleratedClock(() => runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()) }));
   }, 240_000);
 
   afterAll(async () => {

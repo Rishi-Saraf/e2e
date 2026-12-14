@@ -388,7 +388,7 @@ describe('context.webmcp', () => {
 
     it.skipIf(!installed)('reports a tool the deadline cut off as possibly committed', async () => {
       await open(engine, `${origin}/acting`);
-      await expect(fixtureOf(engine, 2_000).webmcp.callTool('stall')).rejects.toMatchObject({
+      await expect(fixtureOf(engine, 800).webmcp.callTool('stall')).rejects.toMatchObject({
         code: 'ACTION_MAY_HAVE_COMMITTED',
         message: expect.stringMatching(/^context\.webmcp\.callTool: the tool "stall" did not answer in time; it may have run/),
       });
@@ -397,12 +397,21 @@ describe('context.webmcp', () => {
 
     it.skipIf(!installed)('reports a deadline that ran out before the tool was called as a plain timeout', async () => {
       await open(engine, `${origin}/`);
-      // The page is busy for longer than the call's budget, so the call never reaches the tool.
-      const busy = browser.evaluate('(() => { const end = Date.now() + 3000; while (Date.now() < end); return 0; })()');
-      await expect(fixtureOf(engine, 1_000).webmcp.callTool('rename', { title: 'never' })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
-      await busy;
-      // The abandoned call must not reach the tool once the page is free again; give a late dispatch time to land.
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await browser.evaluate(`(() => {
+        const context = document.modelContext ?? navigator.modelContext;
+        const getTools = context.getTools.bind(context);
+        const gate = new Promise(resolve => { window.resumeListing = resolve; });
+        context.getTools = async () => {
+          window.listingStarted = true;
+          await gate;
+          return getTools();
+        };
+      })()`);
+      await expect(fixtureOf(engine, 800).webmcp.callTool('rename', { title: 'never' })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      expect(await browser.evaluate('window.listingStarted')).toBe(true);
+      await browser.evaluate('window.resumeListing()');
+      // Give a late dispatch time to land once the listing is free again.
+      await new Promise((resolve) => setTimeout(resolve, 500));
       expect(await browser.title()).toBe('tools');
     });
   });

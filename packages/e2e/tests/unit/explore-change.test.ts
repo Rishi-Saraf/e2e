@@ -4,16 +4,27 @@
  * what it never reads, and how it stays within its budget.
  */
 
-import { chmodSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS } from '@e2e-dev/core/lib/config/agent';
 import { changeContext, readExploreChange } from '../../src/explore/change.ts';
 import type { PullRequest } from '../../src/explore/pull-request.ts';
 import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
-import { commitFiles, initRepo, runGit, useTempDirs } from '../helpers/git-repo.ts';
+import { commitFiles, initRepo as initSeedRepo, runGit, useTempDirs } from '../helpers/git-repo.ts';
 
 const tempDir = useTempDirs();
+const seedDir = mkdtempSync(path.join(realpathSync(os.tmpdir()), 'e2e-git-seed-'));
+let seedCommit: string | undefined;
+
+afterAll(() => rmSync(seedDir, { recursive: true, force: true }));
+
+function initRepo(dir: string): string {
+  seedCommit ??= initSeedRepo(seedDir);
+  cpSync(seedDir, dir, { recursive: true });
+  return seedCommit;
+}
 
 /** No configured secrets: the brief as git gives it. */
 const unredacted = (text: string): string => text;

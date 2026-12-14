@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { missingHostLibraries, missingLibrariesMessage } from '../../src/host-libraries.ts';
 
 const LISTING = [
@@ -92,10 +92,13 @@ describe('missingHostLibraries', () => {
     });
 
     it.skipIf(process.platform === 'win32')('kills an ldd that outlives its time or the signal, with the loader it started, and reports nothing', async () => {
-      const loader = path.join(bin, 'loader.pid');
+      const standalone = path.join(directory, 'standalone');
+      mkdirSync(standalone);
+      const binary = path.join(standalone, 'chrome-headless-shell');
+      writeFileSync(binary, '');
+      const loader = path.join(standalone, 'loader.pid');
       // As the real ldd does, the script waits on a child of its own.
-      const env = withLdd(`printf "\\tlibnss3.so => not found\\n"\n/bin/sleep 30 &\necho $! > ${loader}\nwait`);
-      // A kill between the redirect and the echo leaves the file empty, and `Number('')` is pid 0: our own process group.
+      const env = withLdd(`printf "\\tlibnss3.so => not found\\n"\n/bin/sleep 30 >/dev/null &\necho $! > "${loader}"\nwait`);
       const alive = (): boolean => {
         try {
           const pid = Number(readFileSync(loader, 'utf8'));
@@ -106,19 +109,36 @@ describe('missingHostLibraries', () => {
           return false;
         }
       };
-      const stopped = async (probe: { timeoutMs?: number; signal?: AbortSignal }): Promise<void> => {
-        rmSync(loader, { force: true });
-        expect(await missingHostLibraries(executable, env, { platform: 'linux', ...probe })).toEqual([]);
-        if (probe.signal?.aborted !== true) expect(existsSync(loader)).toBe(true);
+      const probe = (controller: AbortController, timeoutMs: number) =>
+        missingHostLibraries(binary, env, { platform: 'linux', signal: controller.signal, timeoutMs });
+
+      const deadline = new AbortController();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const timed = probe(deadline, 300);
+        await expect.poll(alive, { timeout: 5_000 }).toBe(true);
+        vi.advanceTimersByTime(299);
+        expect(alive()).toBe(true);
+        vi.advanceTimersByTime(1);
+        expect(await timed).toEqual([]);
         await expect.poll(alive).toBe(false);
-      };
-      const started = Date.now();
-      await stopped({ timeoutMs: 300 });
+      } finally {
+        deadline.abort();
+        vi.useRealTimers();
+      }
+
+      rmSync(loader, { force: true });
       const controller = new AbortController();
-      setTimeout(() => controller.abort(), 300);
-      await stopped({ signal: controller.signal });
-      await stopped({ signal: controller.signal });
-      expect(Date.now() - started).toBeLessThan(4_000);
+      const cancelled = probe(controller, 30_000);
+      try {
+        await expect.poll(alive, { timeout: 5_000 }).toBe(true);
+      } finally {
+        controller.abort();
+      }
+      expect(await cancelled).toEqual([]);
+      await expect.poll(alive).toBe(false);
+      expect(await probe(controller, 30_000)).toEqual([]);
+      expect(alive()).toBe(false);
     });
   });
 

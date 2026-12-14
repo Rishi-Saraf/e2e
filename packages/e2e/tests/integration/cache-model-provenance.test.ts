@@ -1,13 +1,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelInstance } from '@e2e-dev/core/lib/types';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
-import { startFixtureApp } from '../helpers/fixture-app.ts';
+import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
-import { contentsUnder, createProject, runExisting } from '../helpers/run-project.ts';
-import { onlyActStep, readEntries } from '../helpers/trace-cache.ts';
+import { contentsUnder, createProject, runExisting, type FixtureProject } from '../helpers/run-project.ts';
+import { onlyActStep, readEntries, readOnlyEntry } from '../helpers/trace-cache.ts';
 import { ListReporter } from '../../src/report/list.ts';
 
 const TITLE = 'model provenance';
@@ -34,25 +34,40 @@ function counterModel(modelId: string): ModelInstance {
   return { ...model, modelId };
 }
 
-it.each(['same', 'different', 'legacy', 'null', 'invalid-model', 'missing-provider', 'blank-model', 'oversized-provider', 'oversized-model'])('reports recording attribution without changing replay, %s', async (mode) => {
-  const app = await startFixtureApp();
-  const project = createProject({ 'tests/provenance.e2e.ts': SUITE });
+describe('model attribution on replay', () => {
+  let app: FixtureApp;
+  let project: FixtureProject;
+  let recording: ReturnType<typeof readOnlyEntry>;
+  let original: string;
   const source = { provider: 'fake-loop', model: 'model-A' };
-  try {
+
+  beforeAll(async () => {
+    app = await startFixtureApp();
+    project = createProject({ 'tests/provenance.e2e.ts': SUITE });
     const recorded = await runExisting(project, { appUrl: app.url, config: { agents: { default: { model: counterModel('model-A') } } } });
     expect(recorded.exitCode).toBe(0);
-    const [entry] = readEntries(project);
-    expect(entry!.entry.payload.recordedBy).toEqual(source);
+    recording = readOnlyEntry(project);
+    expect(recording.entry.payload.recordedBy).toEqual(source);
+    original = readFileSync(recording.file, 'utf8');
+  }, 120_000);
+
+  afterAll(async () => {
+    project?.cleanup();
+    await app?.close();
+  });
+
+  it.each(['same', 'different', 'legacy', 'null', 'invalid-model', 'missing-provider', 'blank-model', 'oversized-provider', 'oversized-model'])('reports recording attribution without changing replay, %s', async (mode) => {
+    const { file, entry } = recording;
     const known = mode === 'same' || mode === 'different';
-    if (!known) {
-      const { recordedBy: _recordedBy, ...payload } = entry!.entry.payload;
-      const invalid: Record<string, unknown> = {
-        null: null, 'invalid-model': { provider: 'test', model: 1 }, 'missing-provider': { model: 'test' },
-        'blank-model': { provider: 'test', model: ' ' }, 'oversized-provider': { provider: 'x'.repeat(301), model: 'A' }, 'oversized-model': { provider: 'test', model: 'x'.repeat(301) },
-      };
-      writeFileSync(entry!.file, JSON.stringify({ ...entry!.entry, payload: { ...payload, ...(mode === 'legacy' ? {} : { recordedBy: invalid[mode] }) } }));
-    }
-    const before = readFileSync(entry!.file, 'utf8');
+    const { recordedBy: _recordedBy, ...payload } = entry.payload;
+    const invalid: Record<string, unknown> = {
+      null: null, 'invalid-model': { provider: 'test', model: 1 }, 'missing-provider': { model: 'test' },
+      'blank-model': { provider: 'test', model: ' ' }, 'oversized-provider': { provider: 'x'.repeat(301), model: 'A' }, 'oversized-model': { provider: 'test', model: 'x'.repeat(301) },
+    };
+    const before = known
+      ? original
+      : JSON.stringify({ ...entry, payload: { ...payload, ...(mode === 'legacy' ? {} : { recordedBy: invalid[mode] }) } });
+    writeFileSync(file, before);
     const lines: string[] = [];
     const list = new ListReporter({ write: (line) => lines.push(line) }, { live: false, colors: false });
     const replayed = await runExisting(project, {
@@ -69,14 +84,11 @@ it.each(['same', 'different', 'legacy', 'null', 'invalid-model', 'missing-provid
     expect(step.cache?.recordedBy).toEqual(known ? source : undefined);
     expect(step.model).toBeUndefined();
     expect(lines.filter((line) => line.includes('recorded with'))).toEqual(mode === 'different' ? [expect.stringContaining('replayed · recorded with fake-loop/model-A')] : []);
-    expect(readFileSync(entry!.file, 'utf8')).toBe(before);
+    expect(readFileSync(file, 'utf8')).toBe(before);
     const traces = contentsUnder(path.join(project.dir, '.e2e/results')).filter(([name]) => name.endsWith('trace.md'));
     expect(traces.some(([, text]) => text.includes('recorded with `fake-loop/model-A`'))).toBe(known);
     assertValidReport(replayed.report);
-  } finally {
-    project.cleanup();
-    await app.close();
-  }
+  });
 });
 
 it.each([true, false])('attributes an executor to its configured model only, configured=%s', async (configured) => {

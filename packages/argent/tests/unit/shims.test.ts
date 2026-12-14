@@ -4,21 +4,25 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, expect, it, onTestFinished } from 'vitest';
+import { expect, it, type TestContext } from 'vitest';
 import { agentDevice } from '../../src/daemon.ts';
 import { fakeDaemon, running } from './fake-daemon.ts';
 
 const shims = fileURLToPath(new URL('../../shims/', import.meta.url));
 const watchdogEntry = fileURLToPath(new URL('../../src/lease-watchdog.ts', import.meta.url));
-const roots: string[] = [];
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+const test = it.extend<{ root: string }>({
+  root: async ({}, use) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'argent-shim-'));
+    try {
+      await use(root);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
 });
 
 // On a Mac the platform is darwin already.
-it.runIf(process.platform === 'linux')('tells agent-device and the lease driver they run on a Mac, and no other node script', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-preload-'));
-  roots.push(root);
+test.runIf(process.platform === 'linux')('tells agent-device and the lease driver they run on a Mac, and no other node script', async ({ root }) => {
   const printer = path.join(root, 'print-platform.cjs');
   await writeFile(printer, 'console.log(process.platform); process.exit(0);\n');
   // The printer exits before the entry runs, so the entry is only named.
@@ -29,9 +33,7 @@ it.runIf(process.platform === 'linux')('tells agent-device and the lease driver 
 });
 
 // Only Linux has /proc to read a process group from without `ps`.
-it.runIf(process.platform === 'linux')('stops the lease\'s agent-device daemon after the owner died, without `ps`', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-watchdog-'));
-  roots.push(root);
+test.runIf(process.platform === 'linux')('stops the lease\'s agent-device daemon after the owner died, without `ps`', async ({ root }) => {
   const lease = path.join(root, 'lease');
   await mkdir(path.join(lease, 'state'), { recursive: true });
   const client = path.join(lease, 'argent-cloud');
@@ -49,7 +51,7 @@ it.runIf(process.platform === 'linux')('stops the lease\'s agent-device daemon a
       env: { PATH: root, HOME: root, ARGENT_LEASE_DIR: lease, ARGENT_LEASE_OWNER: String(owner), ARGENT_CLOUD_SESSION: 'test' },
     });
     await new Promise((resolve) => watchdog.once('exit', resolve));
-    expect(await Promise.race([daemonExit.then(() => 'stopped'), new Promise((resolve) => setTimeout(resolve, 1000, 'running'))])).toBe('stopped');
+    expect(await Promise.race([daemonExit.then(() => 'stopped'), new Promise((resolve) => setTimeout(resolve, 1000, 'running').unref())])).toBe('stopped');
     expect(existsSync(lease)).toBe(false);
   } finally {
     daemon.kill('SIGKILL');
@@ -86,9 +88,7 @@ async function runWatchdog(root: string, pid?: number, env: Record<string, strin
   return lease;
 }
 
-it('releases the lease once its owner\'s pid is another process\'s', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-watchdog-'));
-  roots.push(root);
+test.concurrent('releases the lease once its owner\'s pid is another process\'s', async ({ root }) => {
   // Runs under the owner's pid, but started at another time than the owner did.
   const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
   try {
@@ -99,17 +99,13 @@ it('releases the lease once its owner\'s pid is another process\'s', async () =>
   }
 });
 
-it('keeps the lease directory when logout fails', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-watchdog-'));
-  roots.push(root);
+test.concurrent('keeps the lease directory when logout fails', async ({ root }) => {
   const lease = await runWatchdog(root, undefined, { ARGENT_SHIM_LOG: path.join(root, 'watchdog.log') }, 'exit 1');
   expect(existsSync(lease)).toBe(true);
   expect(readFileSync(path.join(root, 'watchdog.log'), 'utf8')).toContain('logout failed 3 times');
 });
 
-it('logs out at once, while its owner still runs, a lease whose release could not log out', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-watchdog-'));
-  roots.push(root);
+test.concurrent('logs out at once, while its owner still runs, a lease whose release could not log out', async ({ root }) => {
   const lease = await runWatchdog(root, undefined, { ARGENT_LEASE_OWNER: String(process.pid) }, `echo out >>${JSON.stringify(path.join(root, 'calls'))}; exit 0`, async (dir) => {
     await writeFile(path.join(dir, 'unreleased'), '');
   });
@@ -117,9 +113,7 @@ it('logs out at once, while its owner still runs, a lease whose release could no
   expect(existsSync(lease)).toBe(false);
 });
 
-it('stops a process left in the daemon\'s group once its owner died', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-watchdog-'));
-  roots.push(root);
+test.concurrent('stops a process left in the daemon\'s group once its owner died', async ({ root }) => {
   const { daemon, child } = await fakeDaemon(root, 'now', path.join(root, 'lease', 'state'));
   const recorder = await child();
   try {
@@ -131,9 +125,7 @@ it('stops a process left in the daemon\'s group once its owner died', async () =
   }
 });
 
-it('signals no leaderless group that has none of the processes it had while the daemon ran, after its owner died', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-watchdog-'));
-  roots.push(root);
+test.concurrent('signals no leaderless group that has none of the processes it had while the daemon ran, after its owner died', async ({ root }) => {
   // The process the daemon starts as it exits stands for one of another group that took over its id.
   const { daemon, child } = await fakeDaemon(root, 'on-sigterm', path.join(root, 'lease', 'state'));
   try {
@@ -205,9 +197,7 @@ if (args[0] === 'spawn') {
  * port 41234, against FAKE_RUNNER_HOST, and waits until it forwards that port. Plists are JSON,
  * which a stand-in plutil prints as they are.
  */
-async function startRunner(env: Record<string, string>, forwards = true) {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-xcodebuild-'));
-  roots.push(root);
+async function startRunner(root: string, onTestFinished: TestContext['onTestFinished'], env: Record<string, string>, forwards = true) {
   const bin = path.join(root, 'bin');
   const lease = path.join(root, 'lease');
   const products = path.join(root, 'products');
@@ -244,9 +234,9 @@ async function startRunner(env: Record<string, string>, forwards = true) {
   return { shim, exited, lease, calls, launched, work };
 }
 
-it('launches the runner once its log stream has started, on another port after a failed listener, and forwards agent-device\'s port to it', async () => {
+test.concurrent('launches the runner once its log stream has started, on another port after a failed listener, and forwards agent-device\'s port to it', async ({ root, onTestFinished }) => {
   // Later than the shim's former fixed wait.
-  const { shim, exited, calls, launched } = await startRunner({ FAKE_BANNER_MS: '3500', FAKE_FIRST_LISTEN_FAILS: '1' });
+  const { shim, exited, calls, launched } = await startRunner(root, onTestFinished, { FAKE_BANNER_MS: '3500', FAKE_FIRST_LISTEN_FAILS: '1' });
   try {
     const made = calls();
     expect(made.indexOf('stream started')).toBeGreaterThan(-1);
@@ -260,9 +250,9 @@ it('launches the runner once its log stream has started, on another port after a
   }
 });
 
-it('fails at once when the runner\'s log stream exits after its banner, not after the runner\'s startup time, and logs its output without the key', async () => {
-  const { exited, calls, lease } = await startRunner({ FAKE_STREAM_EXITS: '1', ARGENT_CLOUD_API_KEY: 'sk-sentinel-key' }, false);
-  const code = await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000, 'still waiting'))]);
+test.concurrent('fails at once when the runner\'s log stream exits after its banner, not after the runner\'s startup time, and logs its output without the key', async ({ root, onTestFinished }) => {
+  const { exited, calls, lease } = await startRunner(root, onTestFinished, { FAKE_STREAM_EXITS: '1', ARGENT_CLOUD_API_KEY: 'sk-sentinel-key' }, false);
+  const code = await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000, 'still waiting').unref())]);
   expect(code).toBe(1);
   expect(calls().some((call) => call.startsWith('forward start'))).toBe(false);
   const logged = readFileSync(path.join(lease, '..', 'shims.log'), 'utf8');
@@ -270,9 +260,7 @@ it('fails at once when the runner\'s log stream exits after its banner, not afte
   expect(logged).not.toContain('sk-sentinel-key');
 });
 
-it('logs a plist it cannot read without the key, before the runner starts', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-xcodebuild-'));
-  roots.push(root);
+test.concurrent('logs a plist it cannot read without the key, before the runner starts', async ({ root }) => {
   await writeFile(path.join(root, 'plutil'), '#!/bin/sh\necho "denied for $ARGENT_CLOUD_API_KEY" >&2\nexit 1\n');
   await chmod(path.join(root, 'plutil'), 0o755);
   const shim = spawnSync(process.execPath, [path.join(shims, 'xcodebuild'), 'test-without-building', '-xctestrun', path.join(root, 'Runner.xctestrun')], {
@@ -284,16 +272,16 @@ it('logs a plist it cannot read without the key, before the runner starts', asyn
   expect(shim.stdout + shim.stderr).not.toContain('sk-sentinel-key');
 });
 
-it('tears the tunnel, the runner and the log stream down after the runner shim is SIGKILLed', async () => {
-  const { shim, exited, calls, work } = await startRunner({});
+test.concurrent('tears the tunnel, the runner and the log stream down after the runner shim is SIGKILLed', async ({ root, onTestFinished }) => {
+  const { shim, exited, calls, work } = await startRunner(root, onTestFinished, {});
   shim.kill('SIGKILL');
   await exited;
   await until('the janitor\'s teardown', () => work().length === 0);
   expect(calls()).toEqual(expect.arrayContaining(['forward stop 41234', 'simctl terminate U1 dev.runner', 'stream stopped']));
 });
 
-it('stops the tunnel after the runner shim\'s group is SIGKILLed while the forward starts', async () => {
-  const { shim, exited, calls, work } = await startRunner({ FAKE_FORWARD_HANGS: '1' });
+test.concurrent('stops the tunnel after the runner shim\'s group is SIGKILLed while the forward starts', async ({ root, onTestFinished }) => {
+  const { shim, exited, calls, work } = await startRunner(root, onTestFinished, { FAKE_FORWARD_HANGS: '1' });
   // As agent-device stops the runner: the hung `forward start` dies with the shim.
   stopGroup(shim.pid!);
   await exited;
@@ -301,8 +289,8 @@ it('stops the tunnel after the runner shim\'s group is SIGKILLed while the forwa
   expect(calls()).toContain('forward stop 41234');
 });
 
-it('makes no argent-cloud call in the teardown of a released lease, whose session is logging out', async () => {
-  const { shim, exited, lease, calls, work } = await startRunner({});
+test.concurrent('makes no argent-cloud call in the teardown of a released lease, whose session is logging out', async ({ root, onTestFinished }) => {
+  const { shim, exited, lease, calls, work } = await startRunner(root, onTestFinished, {});
   await writeFile(path.join(lease, 'released'), '');
   shim.kill('SIGKILL');
   await exited;
@@ -312,9 +300,7 @@ it('makes no argent-cloud call in the teardown of a released lease, whose sessio
   expect(made.filter((call) => call.startsWith('forward stop') || call.startsWith('simctl terminate'))).toEqual([]);
 });
 
-it('lays the release runner out where agent-device looks for its build-for-testing products', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-xcodebuild-'));
-  roots.push(root);
+test.concurrent('lays the release runner out where agent-device looks for its build-for-testing products', async ({ root }) => {
   const release = path.join(root, 'Runner.app');
   await mkdir(release);
   await writeFile(path.join(release, 'Info.plist'), 'runner info');
@@ -353,9 +339,7 @@ setTimeout(() => {
 setInterval(() => {}, 1000);
 `;
 
-async function startRecording(startMs: number, announceMs = 0) {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-xcrun-'));
-  roots.push(root);
+async function startRecording(root: string, onTestFinished: TestContext['onTestFinished'], startMs: number, announceMs = 0) {
   const recorder = path.join(root, 'argent-cloud');
   await writeFile(recorder, FAKE_RECORDER);
   await chmod(recorder, 0o755);
@@ -371,8 +355,8 @@ async function startRecording(startMs: number, announceMs = 0) {
   return { shim, exited, movie, calls: () => readFileSync(path.join(root, 'calls'), 'utf8').split('\n').filter(Boolean) };
 }
 
-it('creates the recording file once argent-cloud records, and on SIGINT stops argent-cloud and waits for it to write the movie', async () => {
-  const { shim, exited, movie, calls } = await startRecording(200);
+test.concurrent('creates the recording file once argent-cloud records, and on SIGINT stops argent-cloud and waits for it to write the movie', async ({ root, onTestFinished }) => {
+  const { shim, exited, movie, calls } = await startRecording(root, onTestFinished, 200);
   // agent-device waits for the file to appear before it takes the recording as started.
   await until('the recording file', () => existsSync(movie));
   shim.kill('SIGINT');
@@ -381,8 +365,8 @@ it('creates the recording file once argent-cloud records, and on SIGINT stops ar
   expect(calls()).toEqual(['running', 'SIGINT']);
 });
 
-it('stops a recording that was stopped before argent-cloud reported it started', async () => {
-  const { shim, exited, movie, calls } = await startRecording(1000);
+test.concurrent('stops a recording that was stopped before argent-cloud reported it started', async ({ root, onTestFinished }) => {
+  const { shim, exited, movie, calls } = await startRecording(root, onTestFinished, 1000);
   // The shell has set its trap and started argent-cloud, which has not started recording yet.
   await until('argent-cloud', () => calls().length > 0);
   shim.kill('SIGINT');
@@ -391,8 +375,8 @@ it('stops a recording that was stopped before argent-cloud reported it started',
   expect(calls()).toEqual(['running', 'SIGINT']);
 });
 
-it('sends one SIGINT to a recording stopped after argent-cloud began handling it but before it reported that', async () => {
-  const { shim, exited, movie, calls } = await startRecording(200, 150);
+test.concurrent('sends one SIGINT to a recording stopped after argent-cloud began handling it but before it reported that', async ({ root, onTestFinished }) => {
+  const { shim, exited, movie, calls } = await startRecording(root, onTestFinished, 200, 150);
   await until('argent-cloud to handle SIGINT', () => existsSync(path.join(path.dirname(movie), 'calls.armed')));
   shim.kill('SIGINT');
   expect(await exited).toBe(0);
@@ -401,9 +385,7 @@ it('sends one SIGINT to a recording stopped after argent-cloud began handling it
   expect(calls()).toEqual(['running', 'SIGINT']);
 });
 
-it('extracts a value with the plutil shim off macOS, and writes it to -o', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'argent-plutil-'));
-  roots.push(root);
+test.concurrent('extracts a value with the plutil shim off macOS, and writes it to -o', async ({ root }) => {
   const clientShims = path.join(root, 'client-shims');
   await mkdir(clientShims);
   // argent-cloud's plutil, converting a plist that is JSON already.

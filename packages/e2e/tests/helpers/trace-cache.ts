@@ -296,6 +296,13 @@ export function readEntries(project: FixtureProject): { readonly file: string; r
     });
 }
 
+/** The single entry the suite wrote, as (path, parsed entry). */
+export function readOnlyEntry(project: FixtureProject): { file: string; entry: TraceEntry } {
+  const entries = readEntries(project);
+  expect(entries).toHaveLength(1);
+  return entries[0]!;
+}
+
 /** The entries recorded for one test, by the title its id carries, in file order. */
 export function entriesFor(project: FixtureProject, title: string): TraceEntry[] {
   return readEntries(project)

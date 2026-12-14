@@ -19,8 +19,8 @@ import { runExisting, runProject, type RunOutcome } from '../helpers/run-project
 
 type Rgb = readonly [number, number, number];
 
-const WIDTH = 1280;
-const HEIGHT = 720;
+const WIDTH = 400;
+const HEIGHT = 300;
 const BUTTON = { x: 100, y: 50, width: 40, height: 20 };
 const SUFFIX = `-fake-${process.platform}`;
 
@@ -234,7 +234,7 @@ test('crops and masks', async ({ screen }) => {
 test('tolerant', async ({ screen }) => {
   await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 800, timeout: 0 });
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0.001, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0.01, timeout: 1000 });
   await expect(screen).not.toHaveScreenshot('home', { timeout: 1000 });
 });
 `;
@@ -260,22 +260,22 @@ test('tolerant', async ({ screen }) => {
 
 test('from the config', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { timeout: 250 });
 });
 
 test('stricter pixels', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 0, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 0, timeout: 250 });
 });
 
 test('stricter ratio', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0, timeout: 250 });
 });
 
 test('looser pixels', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: ${BUTTON.width * BUTTON.height}, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: ${BUTTON.width * BUTTON.height}, timeout: 250 });
 });
 `;
       const pixels = BUTTON.width * BUTTON.height;

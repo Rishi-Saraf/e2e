@@ -2,6 +2,7 @@
 
 import { expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { startFixtureApp } from '../helpers/fixture-app.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, runExisting } from '../helpers/run-project.ts';
@@ -48,7 +49,8 @@ it.each([
     expect(entry!.payload.goneAnchors).toContainEqual({ text: 'Draft notes', testId: 'draft' });
     calls = 0;
     app.setVariant(replayVariant);
-    const replayed = await runExisting(project, { appUrl: app.url, config, runOptions: { strictCache: true } });
+    const replay = () => runExisting(project, { appUrl: app.url, config, runOptions: { strictCache: true } });
+    const replayed = await (passes ? replay() : withAcceleratedClock(replay));
     expect(calls).toBe(0);
     const step = onlyActStep(replayed, TITLE);
     if (passes) {

@@ -27,7 +27,7 @@ const browsers: readonly { name: BrowserName; installed: boolean }[] = [
   { name: 'webkit', installed: existsSync(webkit.executablePath()) },
 ];
 
-describe.each(browsers)('history moves in $name', ({ name, installed }) => {
+describe.concurrent.each(browsers)('history moves in $name', ({ name, installed }) => {
   let app: FixtureApp;
   let worker: WebWorker;
 
@@ -74,14 +74,18 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
 
   /**
    * Has the page call `replaceState` on its current entry, at the same URL,
-   * on a 1 ms interval from now on. Browsers run the interval about every
-   * 4 ms, and WebKit ignores the calls past 100 in 10 seconds.
+   * until its document closes. Browsers clamp intervals, and WebKit ignores
+   * calls past 100 in 10 seconds.
    */
-  async function keepReplacingState(browser: Browser): Promise<void> {
-    await inPage(browser, "setInterval(() => history.replaceState(history.state, ''), 1)");
+  async function keepReplacingState(browser: Browser, intervalMs = 1): Promise<void> {
+    await inPage(browser, `
+      const replace = () => history.replaceState(history.state, '');
+      replace();
+      setInterval(replace, ${intervalMs});
+    `);
   }
 
-  describe('with no page to go to', () => {
+  describe('with no page to go to', { concurrent: false }, () => {
     it.skipIf(!installed)('back on the first entry of a fresh tab fails and leaves the URL', async () => {
       await attempt(async (browser) => {
         const first = await atFirstEntry(browser);
@@ -148,7 +152,12 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
     it.skipIf(name !== 'chromium')('on Chromium, forward fails every time while the page keeps calling pushState', async () => {
       await attempt(async (browser) => {
         await browser.goto('/');
-        await inPage(browser, "let count = 0; setInterval(() => history.pushState({}, '', `/pushed-${count += 1}`), 1)");
+        await inPage(browser, `
+          let count = 0;
+          const push = () => history.pushState({}, '', \`/pushed-\${count += 1}\`);
+          push();
+          setInterval(push, 1);
+        `);
         for (let round = 0; round < 50; round += 1) {
           await expect(browser.forward()).rejects.toMatchObject(NO_PAGE_AFTER);
         }
@@ -156,7 +165,7 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
     });
   });
 
-  describe('to a page the tab has', () => {
+  describe('to a page the tab has', { concurrent: false }, () => {
     it.skipIf(name === 'firefox' || !installed)('back from the first page a fresh tab loads goes to the about:blank it started on', async () => {
       await attempt(async (browser) => {
         await browser.goto('/');
@@ -224,34 +233,44 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
       });
     });
 
-    it.skipIf(!installed)('back to an entry whose popstate handler redirects passes and ends on the redirect', async () => {
+    it.skipIf(!installed)('back to an entry whose popstate handler redirects passes and ends on the redirect', async ({ expect: assert }) => {
       await attempt(async (browser) => {
         await browser.goto('/');
         await inPage(browser, "history.pushState({}, '', '/next'); addEventListener('popstate', () => location.replace('/form'))");
         await browser.back();
-        await expect.poll(() => browser.url()).toBe(`${app.url}/form`);
+        await assert.poll(() => browser.url()).toBe(`${app.url}/form`);
       });
     });
 
-    it.skipIf(!installed)('back and forward between entries of one document pass every time while the page keeps calling replaceState', async () => {
+    it.skipIf(!installed)('back and forward between entries of one document pass every time while the page keeps calling replaceState', async ({ expect: assert }) => {
       await attempt(async (browser) => {
         await browser.goto('/');
         await inPage(browser, "history.pushState({}, '', '/next')");
-        await keepReplacingState(browser);
-        // FIXME: Firefox's Playwright can answer a move between entries of one
-        // document before the entry commits while the page replaces its own,
-        // as raw `page.goBack()` does, so the URL is polled. The move still
-        // happens: this test is about the call not failing.
-        for (let round = 0; round < 10; round += 1) {
-          await browser.back();
-          await expect.poll(() => browser.url()).toBe(`${app.url}/`);
-          await browser.forward();
-          await expect.poll(() => browser.url()).toBe(`${app.url}/next`);
+        // Give Firefox's history traversal time between replacements, while
+        // the page keeps rewriting its entry through each move and URL check.
+        await keepReplacingState(browser, 16);
+        await inPage(browser, `
+          window.historyReplacementsDuringMoves = 0;
+          addEventListener('popstate', () => {
+            history.replaceState(history.state, '');
+            window.historyReplacementsDuringMoves += 1;
+          });
+        `);
+        const replacements = () => browser.evaluate<number>('window.historyReplacementsDuringMoves');
+        for (let round = 0; round < 3; round += 1) {
+          for (const [move, destination] of [['back', '/'], ['forward', '/next']] as const) {
+            const before = await replacements();
+            await browser[move]();
+            await assert.poll(async () => ({
+              url: await browser.url(),
+              keptReplacing: await replacements() > before,
+            }), { timeout: 5_000 }).toEqual({ url: `${app.url}${destination}`, keptReplacing: true });
+          }
         }
       });
     });
 
-    it.skipIf(!installed)('back to another document that answers slowly passes while the page keeps calling replaceState', async () => {
+    it.skipIf(!installed)('back to another document that answers slowly passes while the page keeps calling replaceState', async ({ expect: assert }) => {
       await attempt(async (browser) => {
         await browser.route('**/form', async (route) => {
           await setTimeout(80);
@@ -265,19 +284,19 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
         // document commits, on main too, so the title is polled. This test
         // is about the call not failing.
         await browser.back();
-        await expect.poll(() => browser.title()).toBe('Slow form');
-        expect(await browser.url()).toBe(`${app.url}/form`);
+        await assert.poll(() => browser.title()).toBe('Slow form');
+        assert(await browser.url()).toBe(`${app.url}/form`);
       });
     });
 
-    it.skipIf(!installed)('forward is not held behind a pending slow navigation: it reports the aborted navigation and the tab goes forward', async () => {
+    it.skipIf(!installed)('forward is not held behind a pending slow navigation: it reports the aborted navigation and the tab goes forward', async ({ expect: assert }) => {
       await attempt(async (browser) => {
         await browser.goto('/');
         await browser.goto('/form');
         await browser.back();
         await inPage(browser, "location.href = '/slow'");
-        await expect(browser.forward()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
-        await expect.poll(() => browser.url()).toBe(`${app.url}/form`);
+        await assert(browser.forward()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+        await assert.poll(() => browser.url()).toBe(`${app.url}/form`);
       });
     });
 

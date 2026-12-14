@@ -18,18 +18,18 @@ const TESTS = `import { afterAll, afterEach, beforeAll, beforeEach, describe, te
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('raises the timeout', { timeout: 300 }, async () => {
+test('raises the timeout', { timeout: 100 }, async () => {
   test.setTimeout(10_000);
-  await sleep(900);
+  await sleep(300);
 });
 
 test('lowers the timeout', { timeout: 30_000 }, async () => {
-  test.setTimeout(300);
+  test.setTimeout(100);
   await sleep(10_000);
 });
 
 test('below the time spent times out at once', { timeout: 30_000 }, async () => {
-  await sleep(400);
+  await sleep(200);
   test.setTimeout(100);
   await sleep(10_000);
 });
@@ -39,8 +39,8 @@ describe('raised from beforeEach', () => {
     test.setTimeout(10_000);
   });
 
-  test('outlasts its own timeout', { timeout: 300 }, async () => {
-    await sleep(900);
+  test('outlasts its own timeout', { timeout: 100 }, async () => {
+    await sleep(300);
   });
 });
 
@@ -63,7 +63,7 @@ describe('from afterEach', () => {
 describe('raised from beforeAll', () => {
   beforeAll(async () => {
     test.setTimeout(10_000);
-    await sleep(900);
+    await sleep(350);
   });
 
   test('runs after a beforeAll that outlasted the config timeout', async () => {});
@@ -72,8 +72,8 @@ describe('raised from beforeAll', () => {
 describe('lowered from beforeAll', () => {
   beforeAll(async () => {
     test.setTimeout(100);
-    // Inside the config's 500 ms, so only the lowered 100 ms times it out.
-    await sleep(300);
+    // Inside the config's 250 ms, so only the lowered 100 ms times it out.
+    await sleep(175);
   });
 
   test('never runs', async () => {});
@@ -92,8 +92,8 @@ describe('test.setTimeout', () => {
   it(
     'replaces the running attempt\'s timeout from a body or beforeEach hook, a beforeAll hook\'s own, and refuses afterEach, afterAll and bad values',
     async () => {
-      // Every hook and test without its own timeout gets the config's 500 ms.
-      const { outcome, project } = await runProject({ 'tests/timeouts.e2e.ts': TESTS }, { config: { timeout: 500 } });
+      // Every hook and test without its own timeout gets the config's 250 ms.
+      const { outcome, project } = await runProject({ 'tests/timeouts.e2e.ts': TESTS }, { config: { timeout: 250 } });
       try {
         assertValidReport(outcome.report);
         const result = (title: string) => outcome.report.run.results.find((candidate) => candidate.titlePath.at(-1) === title)!;
@@ -104,7 +104,7 @@ describe('test.setTimeout', () => {
 
         const lowered = result('lowers the timeout');
         expect(lowered.status).toBe('timed-out');
-        expect(error('lowers the timeout')).toMatchObject({ code: 'TEST_TIMEOUT', message: expect.stringContaining('test timed out after 300 ms in phase body') });
+        expect(error('lowers the timeout')).toMatchObject({ code: 'TEST_TIMEOUT', message: expect.stringContaining('test timed out after 100 ms in phase body') });
         // Cut at the new timeout, well before the 10 s the body waits.
         expect(lowered.attempts[0]!.durationMs).toBeLessThan(5_000);
 
@@ -179,9 +179,9 @@ test('runs with the worker fixture', async ({ kept }) => {});
     'tells a worker\'s watchdog the new timeout, so a body that blocks its event loop is killed past that one',
     async () => {
       // The watchdog pings once the timeout is spent and kills a worker that
-      // has not answered after at least 5 s; told only the test's own 500 ms,
-      // it would kill this one about 3.5 s sooner and name 500 ms.
-      const raised = 4_000;
+      // has not answered after at least 5 s. The error must name the new
+      // timeout rather than the test's original 500 ms.
+      const raised = 1_750;
       const file = `import { test } from 'e2e';\ntest('blocks after raising', { timeout: 500 }, async () => { test.setTimeout(${raised}); const end = Date.now() + 60_000; while (Date.now() < end) {} });\n`;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/block.e2e.ts': file },
@@ -206,9 +206,9 @@ test('runs with the worker fixture', async ({ kept }) => {});
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('fixme past the first timeout', { timeout: 300 }, async () => {
+test('fixme past the first timeout', { timeout: 100 }, async () => {
   test.setTimeout(10_000);
-  await sleep(900);
+  await sleep(300);
   test.fixme('not ready');
 });
 `;
@@ -219,8 +219,8 @@ test('fixme past the first timeout', { timeout: 300 }, async () => {
         const skip = { cause: 'fixme', reason: 'fixme: not ready' };
         expect(result).toMatchObject({ status: 'skipped', skip });
         expect(result.attempts[0]).toMatchObject({ status: 'skipped', skip });
-        // The skip came after the 300 ms the test started with.
-        expect(result.attempts[0]!.durationMs).toBeGreaterThanOrEqual(900);
+        // The skip came after the 100 ms the test started with.
+        expect(result.attempts[0]!.durationMs).toBeGreaterThanOrEqual(300);
         expect(outcome.exitCode).toBe(0);
       } finally {
         project.cleanup();

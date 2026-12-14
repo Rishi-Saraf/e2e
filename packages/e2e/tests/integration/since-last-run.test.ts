@@ -9,10 +9,10 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Report1Document } from '../../src/report/build.ts';
 import type { RunOptions } from '../../src/run/runner.ts';
 import type { E2EConfig, TestFilter, TestFilterCandidate } from '../../src/run-types.ts';
@@ -25,6 +25,14 @@ const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const runnerModule = new URL('../../dist/runner.js', import.meta.url).href;
 const publicRunner = (await import(runnerModule)) as typeof import('../../src/runner.ts');
 const projects: FixtureProject[] = [];
+let seed!: FixtureProject;
+
+beforeAll(() => {
+  seed = createProject({ 'file.txt': 'one\n' });
+  initRepo(seed.dir);
+});
+
+afterAll(() => seed?.cleanup());
 
 afterEach(() => {
   for (const project of projects.splice(0)) project.cleanup();
@@ -47,7 +55,7 @@ const THREE_TESTS = {
 function fixture(files: Readonly<Record<string, string>> = THREE_TESTS): FixtureProject {
   const created = createProject(files);
   projects.push(created);
-  initRepo(created.dir);
+  cpSync(seed.dir, created.dir, { recursive: true });
   commitFiles(created.dir, { 'src/app.ts': 'export const version = 1;\n' }, 'base');
   return created;
 }

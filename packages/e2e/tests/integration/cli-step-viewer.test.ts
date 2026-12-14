@@ -24,7 +24,7 @@ import { createProject, workerFakeConfigSource } from '../helpers/run-project.ts
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const ENV = { ...process.env, CI: '', NO_COLOR: '1' };
 const POLL = { timeout: 10_000, interval: 20 };
-const KEY_GUARD_MS = 400;
+const KEY_GUARD_MS = 250;
 const ACTIVE_WORK_MS = 150;
 const ENTER_SCREEN = '\u001b[?1049h';
 const HIDE_CURSOR = '\u001b[?25l';
@@ -391,7 +391,7 @@ test('checks out', async ({ agent, screen }) => {
     expect(trace).toContain(`- step ${number} · ℹ console: \`/receipt\``);
   });
 
-  it('shows the newest app log lines first. You can switch between the log and screen', async (context) => {
+  it('shows the newest logs first and lets you navigate and resize the screen', async (context) => {
     const run = await heldRun(context);
     const opened = run.press('l');
     const newest = await run.frame('6-11 of 11', opened);
@@ -411,11 +411,8 @@ test('checks out', async ({ agent, screen }) => {
     expect(await run.frame('6-11 of 11', run.press('l'))).toContain('App log · checks out [fake]');
     expect(run.output(opened).split(ENTER_SCREEN)).toHaveLength(2);
     expect(run.output(opened)).not.toContain(RESTORE_SCREEN);
-  });
 
-  it('scrolls one line or page at a time and stops at the top and bottom', async (context) => {
-    const run = await heldRun(context);
-    await run.frame('1-6 of 22', run.press('s'));
+    let scrolled = await run.frame('1-6 of 22', run.press('s'));
 
     const scroll: readonly [keys: string, range: string][] = [
       ['\u001b[A', '1-6 of 22'],
@@ -432,8 +429,20 @@ test('checks out', async ({ agent, screen }) => {
     ];
 
     for (const [keys, range] of scroll) {
-      await run.frame(range, run.press(keys));
+      scrolled = await run.frame(range, run.press(keys));
     }
+
+    const longLine = /^ {2}button "Item 01 x+…$/;
+    expect(scrolled.split('\r\n').find((line) => line.includes('Item 01'))).toMatch(longLine);
+
+    const columns = 32;
+    const resized = await run.frame('1-4 of 22', run.resize(8, columns));
+    const lines = resized.split('\r\n');
+    expect(lines).toHaveLength(8);
+    expect(lines.every((line) => line.length <= columns)).toBe(true);
+    expect(lines.find((line) => line.includes('Item 01'))).toMatch(longLine);
+    expect(lines).toContain('  button "Item 02"');
+    expect(lines.at(-1)).toContain('press q to go back');
   });
 
   it('prints a permanent copy of the screen above the live prompt with p', async (context) => {
@@ -683,22 +692,6 @@ export default { targets: [{ name: 'fake', engine, app: FAKE_APP }] };
     await sleep(KEY_GUARD_MS);
     run.press('\r');
     await run.finishes(0);
-  });
-
-  it('clips long lines and keeps the exit key visible when the terminal narrows', async (context) => {
-    const run = await heldRun(context);
-    const first = await run.frame('1-6 of 22', run.press('s'));
-    const longLine = /^ {2}button "Item 01 x+…$/;
-    expect(first.split('\r\n').find((line) => line.includes('Item 01'))).toMatch(longLine);
-
-    const columns = 32;
-    const resized = await run.frame('1-4 of 22', run.resize(8, columns));
-    const lines = resized.split('\r\n');
-    expect(lines).toHaveLength(8);
-    expect(lines.every((line) => line.length <= columns)).toBe(true);
-    expect(lines.find((line) => line.includes('Item 01'))).toMatch(longLine);
-    expect(lines).toContain('  button "Item 02"');
-    expect(lines.at(-1)).toContain('press q to go back');
   });
 
   it('can view the screen and see that the app log is empty at a pause without --step', async (context) => {

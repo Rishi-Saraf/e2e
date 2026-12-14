@@ -7,6 +7,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
@@ -100,7 +101,7 @@ describe('trace cache: the recorded control is gone and its twin is left', () =>
 
     app.setVariant('b');
     // Under --strict-cache the step fails as stale, with nothing pressed and no executor call.
-    const strict = await runExisting(project, { ...options(), runOptions: { strictCache: true } });
+    const strict = await withAcceleratedClock(() => runExisting(project, { ...options(), runOptions: { strictCache: true } }));
     expect(strict.exitCode).toBe(2);
     for (const title of ['sets up without test ids', 'sets up by test id']) {
       const step = resultByTitle(strict, title).attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!;
@@ -109,7 +110,7 @@ describe('trace cache: the recorded control is gone and its twin is left', () =>
     }
     expect(runs.at(-1)!.statuses).toEqual([]);
 
-    const second = await runExisting(project, options());
+    const second = await withAcceleratedClock(() => runExisting(project, options()));
     expect(second.exitCode).toBe(0);
     for (const title of ['sets up without test ids', 'sets up by test id']) {
       const step = resultByTitle(second, title).attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!;
