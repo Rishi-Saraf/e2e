@@ -1588,6 +1588,10 @@ export type PickEach<Worker, Names extends PropertyKey> = Worker extends unknown
 
 ### Function types
 
+From `e2e` 0.27.0, `SetupFn` adds only `session` to the test's fixture types,
+so `launch` keeps the configured target names and engine options. Earlier
+versions added all of `SetupFixtures`.
+
 ```ts
 export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
 
