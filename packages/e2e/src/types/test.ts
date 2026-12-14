@@ -4,8 +4,16 @@
  */
 
 import type { testCaseBrand } from '@e2e-dev/core/lib/internal/brands';
-import type { RecordingMode, SetupSession, TestFixtures } from '@e2e-dev/core/lib/types';
+import type { RecordingMode, SetupSession, TestContext, TestFixtures, TestLaunchOptions } from '@e2e-dev/core/lib/types';
 import type { ConfigBase, ConfigFixtures, FixtureDefinitions, FixtureOverrides, InferredConfig, OmitEach, PickEach, SelectedFixtures, TestOverrides, WorkerFixtures } from './fixtures.ts';
+
+// Engine-specific launch overloads replace the generic call signatures. Other
+// fixtures still have to provide every member the base test promises.
+type Refinements<Base, Extra> = {
+  [K in keyof Extra]: K extends 'launch'
+    ? (options: TestLaunchOptions & { target: string }) => Promise<TestContext>
+    : K extends keyof Base ? Base[K] : unknown;
+};
 
 export interface SetupFixtures extends TestFixtures {
   /** Saves the sessions the setup test declared. */
@@ -330,8 +338,8 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    *
    *   export const test = base.extend<{ device: Device }>();
    */
-  extend<Extra = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
-    ConfigBase<OmitEach<Fixtures, keyof Extra>, Config> & Extra & ConfigFixtures<Config, 'test'>,
+  extend<Extra extends Refinements<Fixtures, Extra> = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
+    ConfigBase<OmitEach<Fixtures, Extract<keyof Extra, 'launch'>>, Config> & Extra & ConfigFixtures<Config, 'test'>,
     ConfigBase<Worker, Config> & ExtraWorker & ConfigFixtures<Config, 'worker'>
   >;
   /**

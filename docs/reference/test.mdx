@@ -477,7 +477,9 @@ export const test = base.extend<MobileFixtures>(); // types only
 - With no argument, `extend` refines only the types: it returns the same
   runtime `test`, typed with the built-in fixtures an engine contributes. They still
   resolve from the target's engine at runtime. This types a device, desktop,
-  or web surface without a global `declare module` augmentation.
+  or web surface without a global `declare module` augmentation. From `e2e`
+  0.27.0, engine types can specialize the [`launch`](/reference/context#launch)
+  overloads. Other refinements must stay compatible with the original fixture.
 - With definitions, it adds fixtures of your own. See
   [Your own fixtures](#your-own-fixtures).
 - The type arguments, in order:

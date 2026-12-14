@@ -1224,6 +1224,10 @@ test.extend<{ owner: string; member: string }>({
     await use(String(nobody));
   },
 });
+// @ts-expect-error type-only extensions cannot replace the runtime agent with a string
+test.extend<{ agent: string }>();
+// @ts-expect-error engine launch overloads must still be callable
+test.extend<{ launch: string }>();
 // @ts-expect-error a built-in fixture is not a new fixture: it cannot be declared with another type
 test.extend<{ agent: string }>({ agent: async ({}, use) => { await use('x'); } });
 // @ts-expect-error the value handed to use() has the declared fixture type
