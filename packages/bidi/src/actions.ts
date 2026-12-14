@@ -225,7 +225,8 @@ export async function typeText(tab: Tab, text: string, replace: boolean, budget:
     if (state === 'lostFocus') throw lostFocus();
     throw notActionable('nothing that takes text has keyboard focus; tap the field first');
   }
-  await budget.send(() => tab.keyboard.type(text, { clear: true }));
+  await budget.send(() => tab.keyboard.press('Delete'));
+  await typeKeys(tab, text, 0, budget);
 }
 
 /** Types text into whatever holds focus, key by key, `delayMs` apart. */
@@ -615,7 +616,8 @@ async function hover(budget: Budget, tab: Tab, at: ViewportPoint): Promise<void>
 
 /** Presses at a point and holds for `durationMs`, never past the operation's end, and releases whatever happens. */
 async function longPress(budget: Budget, tab: Tab, at: ViewportPoint, durationMs = LONG_PRESS_MS): Promise<void> {
-  await budget.send(() => tab.mouse.moveAndDown(at.x, at.y));
+  await budget.send(() => tab.mouse.move(at.x, at.y));
+  await budget.send(() => tab.mouse.down());
   const held = Math.min(durationMs, Math.max(0, budget.deadline.remaining() - RELEASE_MARGIN_MS));
   try {
     await sleep(held, budget.call.signal);

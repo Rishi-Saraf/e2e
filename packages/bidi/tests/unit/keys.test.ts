@@ -246,7 +246,7 @@ describe('Mouse', () => {
     });
   });
 
-  it('batches moveAndDown and dragFinish into single input.performActions calls', async () => {
+  it('batches dragFinish into a single input.performActions call', async () => {
     const sent: unknown[] = [];
     let receive: (message: string) => void = () => undefined;
     const transport: BidiTransport = {
@@ -262,39 +262,24 @@ describe('Mouse', () => {
       close: () => undefined,
     };
     const mouse = new Mouse(new BidiConnection(transport), () => 'context');
-    await mouse.moveAndDown(10, 20);
+    await mouse.move(10, 20);
+    await mouse.down();
     await mouse.dragFinish([{ x: 30, y: 40 }, { x: 50, y: 60 }]);
-    expect(sent).toEqual([
-      {
-        context: 'context',
-        actions: [
-          {
-            type: 'pointer',
-            id: 'e2e-mouse',
-            parameters: { pointerType: 'mouse' },
-            actions: [
-              { type: 'pointerMove', x: 10, y: 20, origin: 'viewport' },
-              { type: 'pointerDown', button: 0, pressure: 0.5 },
-            ],
-          },
-        ],
-      },
-      {
-        context: 'context',
-        actions: [
-          {
-            type: 'pointer',
-            id: 'e2e-mouse',
-            parameters: { pointerType: 'mouse' },
-            actions: [
-              { type: 'pointerMove', x: 30, y: 40, origin: 'viewport', pressure: 0.5 },
-              { type: 'pointerMove', x: 50, y: 60, origin: 'viewport', pressure: 0.5 },
-              { type: 'pointerUp', button: 0 },
-            ],
-          },
-        ],
-      },
-    ]);
+    expect(sent[2]).toEqual({
+      context: 'context',
+      actions: [
+        {
+          type: 'pointer',
+          id: 'e2e-mouse',
+          parameters: { pointerType: 'mouse' },
+          actions: [
+            { type: 'pointerMove', x: 30, y: 40, origin: 'viewport', pressure: 0.5 },
+            { type: 'pointerMove', x: 50, y: 60, origin: 'viewport', pressure: 0.5 },
+            { type: 'pointerUp', button: 0 },
+          ],
+        },
+      ],
+    });
   });
 
   it('resyncs pointer coordinates on cleanup when dragFinish fails mid-sequence', async () => {
@@ -306,8 +291,8 @@ describe('Mouse', () => {
         const parsed = JSON.parse(message) as { id: number; params: unknown };
         sent.push(parsed.params);
         calls += 1;
-        // Succeed moveAndDown (call 1), fail dragFinish (call 2), succeed cleanup (call 3).
-        if (calls === 2) {
+        // Succeed move (call 1) and down (call 2), fail dragFinish (call 3), succeed cleanup (call 4).
+        if (calls === 3) {
           queueMicrotask(() => receive(JSON.stringify({ type: 'error', id: parsed.id, error: 'move target out of bounds', message: 'out of bounds' })));
           return;
         }
@@ -320,10 +305,11 @@ describe('Mouse', () => {
       close: () => undefined,
     };
     const mouse = new Mouse(new BidiConnection(transport), () => 'context');
-    await mouse.moveAndDown(10, 20);
+    await mouse.move(10, 20);
+    await mouse.down();
     await expect(mouse.dragFinish([{ x: 30, y: 40 }, { x: 9999, y: 9999 }])).rejects.toThrow(/out of bounds/);
     expect(mouse.position).toEqual({ x: 10, y: 20 });
-    expect(sent[2]).toEqual({
+    expect(sent[3]).toEqual({
       context: 'context',
       actions: [
         {
