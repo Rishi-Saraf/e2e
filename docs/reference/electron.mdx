@@ -174,54 +174,56 @@ readonly hidden?: boolean | undefined;
 electron({ hidden: true }); // default: false
 ```
 
-Keeps the app's windows hidden and the app out of the macOS Dock, so a run
-never brings the app to the front. A run with `--headed` turns hiding off: the
-windows show as the app shows them. Reads and input work the same on a hidden
-window. Needs Electron 30 or newer. CI tests it on Electron 45, and it was
-checked by hand on Electron 30.5.1 and 44.12.2.
+Keeps the app's windows hidden and hides the app from the macOS Dock, so runs
+never bring it to the front. Passing `--headed` turns hiding off, so windows
+appear whenever the app shows them. Reads and input work the same on hidden
+windows. Needs Electron 30 or newer. CI tests Electron 45, and Electron 30.5.1
+and 44.12.2 were checked by hand.
 
-- Every `BrowserWindow` and `BaseWindow` stays hidden, whatever its options
-  say or the app calls, the windows `window.open()` creates included.
-- Maximizing, minimizing, restoring, and full screen do nothing. A page's
-  HTML full screen fills its window and leaves the window as it is.
+- Every `BrowserWindow` and `BaseWindow` stays hidden, including windows that
+  `window.open()` creates, regardless of their options or what the app calls on
+  them.
+- Maximizing, minimizing, restoring, and entering full screen do nothing. A
+  page's HTML full screen fills its window without changing the window itself.
 - The app can't bring itself to the front or back into the Dock.
-- A page's `alert()` or `confirm()` opens no native message box. The engine
-  answers it as it does any dialog, see [`onDialog`](#ondialog).
-- An error the main process doesn't catch opens no error box. Unless the app
-  handles it with a `process.on('uncaughtException')` handler of its own, the
-  error goes to stderr, a launch that fails quotes it, and the app keeps
-  running, as Electron's own handler leaves it.
-- On macOS, the app's Dock icon can appear for a moment as it starts, before
-  its code runs.
+- A page's `alert()` or `confirm()` doesn't open a native message box. The
+  engine answers it like any other dialog. See [`onDialog`](#ondialog).
+- An uncaught error in the main process doesn't open an error box. Unless the
+  app handles it with its own `process.on('uncaughtException')` handler, the
+  error goes to stderr, a failed launch quotes it, and the app keeps running
+  just as Electron's own handler leaves it.
+- On macOS, the app's Dock icon can appear briefly at startup, before the app's
+  code runs.
 
-What a hidden run doesn't hide, or reports differently:
+What `hidden` doesn't hide, and what behaves differently:
 
-- Native UI the app opens itself still shows, such as
+- Native UI that the app opens itself still shows. That includes
   `dialog.showMessageBox()` and `dialog.showMessageBoxSync()`, file choosers,
   `dialog.showErrorBox()`, context menus from `Menu.popup()`, Quick Look
   previews from `win.previewFile()`, print dialogs, the About panel, tray
-  icons, notifications, a detached DevTools window, and a dialog from a
+  icons, notifications, detached DevTools windows, and dialogs from a
   `<webview>`.
-- A syntax error in the main script of a packaged app that is an ES module
-  still opens Electron's error box, until the launch's time runs out and the
-  app is killed: the script fails before the engine's code runs.
-- In the app, a window's `isVisible()`, `isFocused()`, and
-  `isFullScreenable()` return `false`, `BrowserWindow.getFocusedWindow()`
-  returns `null`, and a window's `show` and `focus` events don't fire.
-- On macOS, a window's `setEnabled(false)` does nothing, since macOS disables
-  a window by showing a sheet over it, and `isEnabled()` returns `true`.
-- A process the app starts with `app.relaunch()` waits for an inspector that
-  never connects: it never runs the app's code, and the engine doesn't close
-  it. In tests, use [`app.restart()`](/reference/app#restart) instead.
-- A dialog a page opens before the engine has attached to the page, such as
-  one a script writes into a new `about:blank` window, is not answered and
-  blocks the page. A run without `hidden` blocks the same way.
+- In a packaged app whose main script is an ES module, a syntax error in that
+  script fails before the engine's code runs. Electron still opens its error
+  box until the launch times out and the engine kills the app.
+- Inside the app, a window's `isVisible()`, `isFocused()`, and
+  `isFullScreenable()` return `false`, and its `show` and `focus` events
+  don't fire. `BrowserWindow.getFocusedWindow()` returns `null`.
+- On macOS, `setEnabled(false)` on a window does nothing and `isEnabled()`
+  returns `true`, because macOS disables a window by showing a sheet over it.
+- A process that the app starts with `app.relaunch()` waits for an inspector
+  that never connects. It never runs the app's code, and the engine doesn't
+  close it. Use [`app.restart()`](/reference/app#restart) in tests instead.
+- If a page opens a dialog before the engine attaches to it, such as a dialog
+  that a script writes into a new `about:blank` window, the engine doesn't
+  answer it and the dialog blocks the page. Runs without `hidden` block the
+  same way.
 
 | Throws | When |
 | --- | --- |
-| `UNSUPPORTED_CAPABILITY` | The main process opened no inspector, as a packaged app built with the `EnableNodeCliInspectArguments` fuse off does. Nothing kept its windows hidden, and the launch fails. |
-| `ENGINE_FAILURE` | The engine could not keep the windows hidden before the app's code ran, such as on Electron older than 30 or with an inspector it cannot connect to. The launch fails and the app is killed. |
-| `APP_NOT_OPEN` | The launch's time ran out before the engine could hide the app's windows, such as when the app starts slowly or its main script fails to load. The app is killed. |
+| `UNSUPPORTED_CAPABILITY` | The main process didn't open an inspector, such as in a packaged app built with the `EnableNodeCliInspectArguments` fuse off. Nothing kept its windows hidden, and the launch fails. |
+| `ENGINE_FAILURE` | The engine couldn't hide the windows before the app's code ran, such as on Electron older than 30 or when it can't connect to the inspector. The launch fails and the engine kills the app. |
+| `APP_NOT_OPEN` | The launch timed out before the engine could hide the app's windows, such as when the app starts slowly or its main script fails to load. The engine kills the app. |
 
 #### The app under test
 
@@ -276,7 +278,7 @@ them.
 
 | Switch | Why |
 | --- | --- |
-| `--inspect=0` | The main process's inspector, on a port it chooses, for [`evaluate`](#evaluate). `--inspect-brk=0` with [`hidden`](#hidden). |
+| `--inspect=0` | The main process's inspector, on a port it chooses, for [`evaluate`](#evaluate). Uses `--inspect-brk=0` instead with [`hidden`](#hidden). |
 | `--remote-debugging-pipe` | Window automation, on a private pipe with no port. |
 | `--force-color-profile=srgb` | The same pixels on every display. Left out when your arguments set `--force-color-profile`. |
 | `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`, `--disable-background-timer-throttling` | A covered or hidden window keeps drawing and running its timers. |
@@ -285,10 +287,11 @@ them.
 | `--user-data-dir=<directory>` | The test's own [user-data directory](#userdatadir). |
 | `-ApplePersistenceIgnoreState YES` | On macOS only, after your arguments: an app the engine killed is not asked, in a modal alert, whether to reopen its windows. macOS reads the setting only as two arguments, so the app's `process.argv` ends with both, `-ApplePersistenceIgnoreState` and then `YES`, which is no switch. An app that opens its leftover arguments as files or URLs must skip both. |
 
-`app.launchArguments` and `launch({ launchArguments })` must not set `--user-data-dir`,
-`--inspect`, `--inspect-brk`, `--inspect-brk-node`, `--inspect-port`,
-`--inspect-publish-uid`, `--debug-port`, `--remote-debugging-port`, or
-`--remote-debugging-pipe`: the engine owns them.
+`app.launchArguments` and `launch({ launchArguments })` can't set
+`--user-data-dir`, `--inspect`, `--inspect-brk`, `--inspect-brk-node`,
+`--inspect-port`, `--inspect-publish-uid`, `--debug-port`,
+`--remote-debugging-port`, or `--remote-debugging-pipe`. The engine owns those
+switches.
 
 #### Environment
 
@@ -907,7 +910,7 @@ These hold on an Electron target and differ from a web target.
 | Upload | `setInputFiles` attaches files by path, resolved from the project root, or from memory. It works on a file `<input>` and on a button that opens a file chooser, and `[]` clears an input. A path that names no file is `INVALID_ARGUMENT`, and so are several files for a chooser that takes one. |
 | Crashed renderers | A crashed window fails reads with `APP_NOT_OPEN` until you reload it with `electron.evaluate()` or restart the app. |
 | Video | The recording follows the active window, through `app.restart()` too, and is saved as one `.webm`. Encoding needs ffmpeg with VP9: the one `E2E_FFMPEG_PATH` names, else the one the engine downloaded before and keeps in the e2e cache, else the one on your `PATH`, else one the engine downloads on the first recording. A failed download fails the recording with `ELECTRON_INSTALL_FAILED`. On a platform with no build to download, recording fails with `UNSUPPORTED_CAPABILITY` until you set `E2E_FFMPEG_PATH`. |
-| Headless mode | Electron has no headless mode. [`hidden`](#hidden) keeps the windows hidden, and `--headed` shows them. On Linux CI, run under `xvfb-run`, hidden or not. |
+| Headless mode | Electron has no headless mode. [`hidden`](#hidden) keeps windows hidden, and `--headed` turns hiding off so windows appear whenever the app shows them. On Linux CI, run under `xvfb-run` whether `hidden` is set or not. |
 
 ### Not supported yet
 

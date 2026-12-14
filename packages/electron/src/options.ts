@@ -42,9 +42,9 @@ export interface ElectronOptions {
    */
   readonly settle?: number | false | undefined;
   /**
-   * Keeps the app's windows hidden and the app out of the macOS Dock, so a
-   * run never brings the app to the front. A run with `--headed` turns it off.
-   * Needs the main process's inspector and Electron 30 or newer: CI tests
+   * Keeps the app's windows hidden and hides the app from the macOS Dock, so
+   * runs never bring it to the front. Passing `--headed` turns hiding off.
+   * Needs the main process inspector and Electron 30 or newer. CI tests
    * Electron 45, and 30.5.1 and 44.12.2 were checked by hand. Default false.
    */
   readonly hidden?: boolean | undefined;
