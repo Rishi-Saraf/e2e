@@ -303,6 +303,12 @@ function turnOutcomeLines(outcome: string): string[] {
 
 /** Events a page lists under one step before saying how many more there were. */
 const MAX_STEP_EVENTS = 20;
+/** Network requests a page lists under one step before saying how many more there were. */
+const MAX_STEP_NETWORK_LINES = 15;
+/** Inline body characters shown for a 2xx/3xx JSON request on a trace page. */
+const MAX_TRACE_INFO_BODY_CHARS = 160;
+/** Body characters shown under a failed or 4xx/5xx request on a trace page. */
+const MAX_TRACE_ERROR_BODY_CHARS = 600;
 
 /** Why a step's replay missed or handed off, in words. */
 const CACHE_REASON_TEXT: Readonly<Record<NonNullable<StepCacheInfo['reason']>, string>> = {
@@ -343,6 +349,7 @@ interface PageItem {
   readonly at: string;
   readonly important: boolean;
   readonly line: string;
+  readonly children?: readonly string[];
 }
 
 /**
@@ -372,24 +379,75 @@ function appLogLine(entry: AppLogRecord, format: 'markdown' | 'text' = 'markdown
   return entry.level === 'info' ? `${glyph} ${source}: ${text}` : `${glyph} ${source} ${entry.level}: ${text}`;
 }
 
+/** Formats one `kind: 'network'` step event for a trace page: method, URL, status/error, repeat count, duration, and response body. */
+function networkItem(event: StepEvent): PageItem {
+  const net = event.network;
+  if (net === undefined) {
+    const detail = shortenLoopback(event.detail ?? 'network');
+    const important = event.status !== 'passed';
+    const glyph = important ? '✗' : '⇄';
+    return { at: event.startedAt, important, line: `${glyph} ${code(detail, MAX_DETAIL_CHARS)} (${formatDuration(event.durationMs)})` };
+  }
+  const isError = net.error !== undefined || (net.status ?? 0) >= 500;
+  const isWarning = !isError && (net.status ?? 0) >= 400;
+  const glyph = isError ? '✗' : isWarning ? '⚠' : '⇄';
+  const target = code(`${net.method} ${shortenLoopback(net.url)}`, MAX_DETAIL_CHARS);
+  const outcome = net.error !== undefined ? cell(net.error, MAX_DETAIL_CHARS) : net.status === undefined ? '' : String(net.status);
+  const count = (event.count ?? 1) > 1 ? ` ×${event.count}` : '';
+  const body = net.responseBody;
+  const inlineBody = !isError && !isWarning && body !== undefined ? ` ${code(body, MAX_TRACE_INFO_BODY_CHARS)}` : '';
+  const children = (isError || isWarning) && body !== undefined ? [`body: ${code(body, MAX_TRACE_ERROR_BODY_CHARS)}`] : undefined;
+  const line = `${glyph} ${target}${outcome === '' ? '' : ` ${outcome}`}${count} (${formatDuration(event.durationMs)})${inlineBody}`;
+  return {
+    at: event.startedAt,
+    important: isError || isWarning,
+    line,
+    ...(children === undefined ? {} : { children }),
+  };
+}
+
 /**
  * The lines under one step on the page, oldest first: the cache's decision
  * for an agent step, then each action it took (the node it landed on), each
  * poll that waited or failed (the values it read in order), where the app
- * went, and every line the app logged while it ran (`appLog`, the attempt's).
+ * went, each network request (with timing and bodies), and every line the
+ * app logged while it ran (`appLog`, the attempt's).
  */
 function stepDetailLines(step: ReportStep, appLog: readonly AppLogRecord[], options: Pick<TracePageOptions, 'cacheDir'> = {}): string[] {
   const lines: string[] = [];
-  if (step.cache !== undefined) lines.push(cacheLine(step.cache, options.cacheDir));
-  const items: PageItem[] = [
+  if (step.cache !== undefined) lines.push(`   - ${cacheLine(step.cache, options.cacheDir)}`);
+  const networkEvents = step.events.filter((event) => event.kind === 'network');
+  const representedNetwork = new Map<string, number>();
+  for (const event of networkEvents) {
+    if (event.detail !== undefined) representedNetwork.set(event.detail, (representedNetwork.get(event.detail) ?? 0) + (event.count ?? 1));
+  }
+  const otherItems: PageItem[] = [
     ...step.events
       .filter((event) => event.kind === 'engine' || event.kind === 'navigation' || (event.kind === 'poll' && ((event.count ?? 0) > 1 || event.status !== 'passed')))
       .map((event) => ({ at: event.startedAt, important: event.status !== 'passed', line: eventLine(event) })),
-    ...appLog.filter((entry) => entry.step === step.index).map((entry) => ({ at: entry.at, important: entry.level !== 'info', line: appLogLine(entry) })),
+    ...appLog
+      .filter((entry) => {
+        if (entry.step !== step.index) return false;
+        if (entry.source !== 'network') return true;
+        const remaining = representedNetwork.get(entry.text) ?? 0;
+        if (remaining === 0) return true;
+        representedNetwork.set(entry.text, remaining - 1);
+        return false;
+      })
+      .map((entry) => ({ at: entry.at, important: entry.level !== 'info', line: appLogLine(entry) })),
   ];
-  const { shown, left } = importantThenLatest(items, MAX_STEP_EVENTS);
-  if (left > 0) lines.push(`${left} ${left === 1 ? 'event' : 'events'} left out`);
-  for (const item of shown) lines.push(item.line);
+  const networkItems: PageItem[] = networkEvents.map(networkItem);
+  const { shown: shownOther, left: leftOther } = importantThenLatest(otherItems, MAX_STEP_EVENTS);
+  const { shown: shownNetwork, left: leftNetwork } = importantThenLatest(networkItems, MAX_STEP_NETWORK_LINES);
+  if (leftOther > 0) lines.push(`   - ${leftOther} ${leftOther === 1 ? 'event' : 'events'} left out`);
+  if (leftNetwork > 0) lines.push(`   - ${leftNetwork} ${leftNetwork === 1 ? 'request' : 'requests'} left out`);
+  const merged = [...shownOther, ...shownNetwork].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  for (const item of merged) {
+    lines.push(`   - ${item.line}`);
+    if (item.children !== undefined) {
+      for (const child of item.children) lines.push(`     - ${child}`);
+    }
+  }
   return lines;
 }
 
@@ -610,7 +668,7 @@ export function renderTracePage(report: Report1Document, result: ReportResult, f
       if (step.status !== 'passed' && step.explanation !== undefined && step.explanation.trim() !== '') {
         lines.push(`   > ${cell(step.explanation, MAX_DETAIL_CHARS)}`);
       }
-      for (const line of stepDetailLines(step, told.appLog, options)) lines.push(`   - ${line}`);
+      lines.push(...stepDetailLines(step, told.appLog, options));
       for (const artifact of told.artifacts) {
         if (artifact.kind === 'screenshot' && step.artifacts.includes(artifact.id)) lines.push(`   - ${artifactPath(artifact, options)}`);
       }

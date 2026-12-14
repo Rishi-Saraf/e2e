@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   artifactUrl,
+  attemptNetwork,
   formatClock,
   formatCost,
   formatDuration,
   formatTokens,
+  shortenLoopbackUrl,
   stepDepths,
   testTitle,
   timedVideos,
@@ -17,13 +19,24 @@ import {
   type TimedVideo,
 } from './data.ts';
 import { CodeFrame, ErrorBlock, hasFrame } from './failure.tsx';
+import { NetworkPanel } from './network.tsx';
 import { failurePrompt } from './prompt.ts';
-import { routeHref } from './route.ts';
+import { replaceRoute, routeHref } from './route.ts';
 import { isPortrait, VideoPlayer, type VideoShape } from './player.tsx';
 import { Icon, StatusTag, StepStatusIcon, Tag } from './ui.tsx';
 
 /** One test: its attempts as tabs, the error, the steps, and the video that plays along with them. */
-export function TestView({ model, result, attemptParam }: { model: ReportModel; result: Result; attemptParam: string | null }) {
+export function TestView({
+  model,
+  result,
+  attemptParam,
+  tabParam = null,
+}: {
+  model: ReportModel;
+  result: Result;
+  attemptParam: string | null;
+  tabParam?: string | null;
+}) {
   const attempts = model.attempts(result);
   const chosen = attemptParam === null ? attempts.length - 1 : Number(attemptParam) - 1;
   const attempt = attempts[chosen] ?? attempts.at(-1);
@@ -69,6 +82,14 @@ export function TestView({ model, result, attemptParam }: { model: ReportModel; 
           key={`${result.id}:${attempt.index}`}
           attempt={attempt}
           model={model}
+          tabParam={tabParam}
+          onTabChange={(next) =>
+            replaceRoute({
+              test: result.id,
+              ...(attemptParam === null ? {} : { attempt: attemptParam }),
+              ...(next === 'network' ? { tab: 'network' } : {}),
+            })
+          }
           prompt={() => failurePrompt(model, result, attempt, { number: attempts.indexOf(attempt) + 1, count: attempts.length })}
         />
       )}
@@ -80,8 +101,26 @@ export function TestView({ model, result, attemptParam }: { model: ReportModel; 
 const WEB_SHAPE: VideoShape = { width: 1280, height: 720 };
 const PHONE_SHAPE: VideoShape = { width: 402, height: 874 };
 
-function AttemptPanel({ attempt, model, prompt, platform }: { attempt: AttemptView; model: ReportModel; prompt: () => string; platform: string }) {
+function AttemptPanel({
+  attempt,
+  model,
+  prompt,
+  platform,
+  tabParam,
+  onTabChange,
+}: {
+  attempt: AttemptView;
+  model: ReportModel;
+  prompt: () => string;
+  platform: string;
+  tabParam: string | null;
+  onTabChange: (tab: 'steps' | 'network') => void;
+}) {
   const videos = useMemo(() => timedVideos(attempt.artifacts, model.media), [attempt, model.media]);
+  const networkEntries = useMemo(() => attemptNetwork(attempt), [attempt]);
+  const networkErrors = useMemo(() => networkEntries.filter((entry) => entry.severity === 'error').length, [networkEntries]);
+  const networkWarnings = useMemo(() => networkEntries.filter((entry) => entry.severity === 'warning').length, [networkEntries]);
+  const tab: 'steps' | 'network' = tabParam === 'network' && networkEntries.length > 0 ? 'network' : 'steps';
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoIndex, setVideoIndex] = useState(0);
   const [playhead, setPlayhead] = useState<number | undefined>(undefined);
@@ -151,12 +190,43 @@ function AttemptPanel({ attempt, model, prompt, platform }: { attempt: AttemptVi
             onShape={setShape}
           />
         )}
-        <section aria-label="Steps" className="flex min-w-0 flex-col gap-e2e-1">
-          <h2 className="type-caption text-shade-500">steps · {formatDuration(attempt.durationMs)}</h2>
-          {attempt.steps.length === 0 ? (
+        <section aria-label={tab === 'network' ? 'Network' : 'Steps'} className="flex min-w-0 flex-col gap-e2e-2">
+          {networkEntries.length === 0 ? (
+            <h2 className="type-caption text-shade-500">steps · {formatDuration(attempt.durationMs)}</h2>
+          ) : (
+            <div role="tablist" aria-label="Attempt timeline" className="flex items-center gap-x-e2e-4 border-b border-shade-700">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'steps'}
+                aria-pressed={tab === 'steps'}
+                className="e2e-action group -mb-px flex items-baseline gap-e2e-1 border-b-2 border-transparent pb-e2e-1 aria-selected:border-shade-100 aria-selected:text-shade-100"
+                onClick={() => onTabChange('steps')}
+              >
+                <span>steps</span>
+                <span className="text-shade-500 group-aria-selected:text-shade-300">{formatDuration(attempt.durationMs)}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'network'}
+                aria-pressed={tab === 'network'}
+                className="e2e-action group -mb-px flex items-baseline gap-e2e-1 border-b-2 border-transparent pb-e2e-1 aria-selected:border-shade-100 aria-selected:text-shade-100"
+                onClick={() => onTabChange('network')}
+              >
+                <span>network</span>
+                <span className="text-shade-500 group-aria-selected:text-shade-300">{networkEntries.length}</span>
+                {networkErrors > 0 ? <span className="text-status-failed">· {networkErrors} err</span> : null}
+                {networkWarnings > 0 ? <span className="text-status-flaky">· {networkWarnings} warn</span> : null}
+              </button>
+            </div>
+          )}
+          {tab === 'network' ? (
+            <NetworkPanel entries={networkEntries} />
+          ) : attempt.steps.length === 0 ? (
             <p className="type-caption text-shade-500">no steps were recorded.</p>
           ) : (
-            <ol className="flex flex-col border-t border-shade-800">
+            <ol className={`flex flex-col ${networkEntries.length === 0 ? 'border-t border-shade-800' : ''}`}>
               {attempt.steps.map((step) => (
                 <StepRow
                   key={step.id}
@@ -264,7 +334,19 @@ function StepRow({
   const [open, setOpen] = useState(step.status !== 'passed' && step.status !== 'cancelled');
   const position = videoPosition(step, videos);
   const screenshots = attempt.artifacts.filter((artifact) => artifact.kind === 'screenshot' && step.artifacts.includes(artifact.id));
-  const appLog = attempt.appLog.filter((line) => line.step === step.index);
+  const network = step.events.filter((event) => event.kind === 'network');
+  const representedNetwork = new Map<string, number>();
+  for (const event of network) {
+    if (event.detail !== undefined) representedNetwork.set(event.detail, (representedNetwork.get(event.detail) ?? 0) + (event.count ?? 1));
+  }
+  const appLog = attempt.appLog.filter((line) => {
+    if (line.step !== step.index) return false;
+    if (line.source !== 'network') return true;
+    const remaining = representedNetwork.get(line.text) ?? 0;
+    if (remaining === 0) return true;
+    representedNetwork.set(line.text, remaining - 1);
+    return false;
+  });
   const actions = step.events.filter((event) => event.kind === 'engine' && event.detail !== undefined);
   // The step that failed the attempt carries the attempt's error, already shown above the steps.
   const error = step.error?.message === attempt.error?.message ? undefined : step.error;
@@ -278,6 +360,7 @@ function StepRow({
     (step.turns?.length ?? 0) > 0 ||
     (step.screen?.changes.length ?? 0) > 0 ||
     actions.length > 0 ||
+    network.length > 0 ||
     screenshots.length > 0 ||
     appLog.length > 0;
 
@@ -380,6 +463,38 @@ function StepRow({
                 ))}
                 {step.screen.more === undefined ? null : <span className="block text-shade-500">… {step.screen.more} more</span>}
               </pre>
+            </Detail>
+          )}
+          {network.length === 0 ? null : (
+            <Detail label="network">
+              <ul className="flex flex-col gap-e2e-half">
+                {network.map((event, index) => {
+                  const net = event.network;
+                  const isError = net?.error !== undefined || (net?.status ?? 0) >= 500 || event.status !== 'passed';
+                  const isWarning = !isError && (net?.status ?? 0) >= 400;
+                  const tone = isError ? 'text-status-failed' : isWarning ? 'text-status-flaky' : 'text-shade-300';
+                  const url = net === undefined ? (event.detail ?? 'network') : shortenLoopbackUrl(net.url);
+                  const outcome = net?.error ?? (net?.status === undefined ? '' : String(net.status));
+                  const count = (event.count ?? 1) > 1 ? ` ×${event.count}` : '';
+                  return (
+                    <li key={`${event.startedAt}:${index}`} className="type-code-s flex flex-col gap-e2e-half">
+                      <div className="flex items-baseline justify-between gap-e2e-1">
+                        <span className={`min-w-0 truncate ${tone}`}>
+                          {net === undefined ? url : `${net.method} ${url}`}
+                          {outcome === '' ? '' : ` ${outcome}`}
+                          {count}
+                        </span>
+                        <span className="type-caption shrink-0 text-shade-500">{formatDuration(event.durationMs)}</span>
+                      </div>
+                      {net?.responseBody === undefined ? null : (
+                        <pre className="e2e-panel max-h-32 overflow-auto p-e2e-1 whitespace-pre-wrap text-shade-400">
+                          {net.responseBody}
+                        </pre>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             </Detail>
           )}
           {appLog.length === 0 ? null : (

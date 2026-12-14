@@ -72,7 +72,8 @@ Look at: `tests/todos.e2e.ts:15`
    - cache: no replay: nothing recorded for this step yet; recording saved (`.e2e/cache/1227d5a6….json`)
    - type "Milk" into textbox "New todo" (17ms)
    - press "Enter" on the focused field (5ms)
-   - ✗ network error: `POST /api/todos 500 Internal Server Error`
+   - ✗ `POST /api/todos` 500 (42ms)
+     - body: `{"error":"database unavailable"}`
    - screen: 6 changes since step 1 at `/todos`, 38 nodes
      - `added listitem "Milk Delete Milk" testid="todo"`
      - `added checkbox "Milk"`

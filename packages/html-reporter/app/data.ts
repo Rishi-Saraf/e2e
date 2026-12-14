@@ -317,3 +317,137 @@ export function formatTokens(tokens: number): string {
   if (hundreds < 10_000) return `${(hundreds / 10).toFixed(1)}k`;
   return `${(tokens / 1_000_000).toFixed(1)}M`;
 }
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Strips a loopback origin from a URL for compact display; leaves external origins intact. */
+export function shortenLoopbackUrl(url: string): string {
+  return url.replace(/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?=\/)/, '');
+}
+
+/** Pretty-prints valid JSON response bodies without altering numeric tokens; leaves clipped or non-JSON bodies untouched. */
+export function prettyBody(body: string): string {
+  const trimmed = body.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return body;
+  try {
+    JSON.parse(trimmed);
+  } catch {
+    return body;
+  }
+  let out = '';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const ch = trimmed[index]!;
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue;
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      const closing = ch === '{' ? '}' : ']';
+      let next = index + 1;
+      while (next < trimmed.length && (trimmed[next] === ' ' || trimmed[next] === '\t' || trimmed[next] === '\n' || trimmed[next] === '\r')) next += 1;
+      if (trimmed[next] === closing) {
+        out += ch + closing;
+        index = next;
+      } else {
+        depth += 1;
+        out += `${ch}\n${'  '.repeat(depth)}`;
+      }
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      depth -= 1;
+      out += `\n${'  '.repeat(depth)}${ch}`;
+      continue;
+    }
+    if (ch === ',') {
+      out += `,\n${'  '.repeat(depth)}`;
+      continue;
+    }
+    if (ch === ':') {
+      out += ': ';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** One network request flattened across an attempt's steps for the Network tab. */
+export interface NetworkEntry {
+  readonly id: string;
+  readonly stepNumber: number;
+  readonly stepApi: string;
+  readonly actor: string | undefined;
+  readonly startedAt: string;
+  readonly offsetMs: number;
+  readonly durationMs: number;
+  readonly count: number;
+  readonly method: string;
+  readonly url: string;
+  readonly shortUrl: string;
+  readonly status: number | undefined;
+  readonly error: string | undefined;
+  readonly resourceType: string | undefined;
+  readonly contentType: string | undefined;
+  readonly responseBytes: number | undefined;
+  readonly responseBody: string | undefined;
+  readonly severity: 'error' | 'warning' | 'ok';
+}
+
+/** Every `kind: 'network'` step event across `attempt`, in chronological order. */
+export function attemptNetwork(attempt: AttemptView): readonly NetworkEntry[] {
+  const attemptStart = Date.parse(attempt.startedAt);
+  const entries: NetworkEntry[] = [];
+  attempt.steps.forEach((step, stepIndex) => {
+    const stepNumber = stepIndex + 1;
+    const api = stepCall(step);
+    step.events.forEach((event, eventIndex) => {
+      if (event.kind !== 'network') return;
+      const net = event.network;
+      const method = net?.method ?? '';
+      const url = net?.url ?? event.detail ?? 'network';
+      const status = net?.status;
+      const error = net?.error;
+      const isError = error !== undefined || (status ?? 0) >= 500 || event.status !== 'passed';
+      const isWarning = !isError && (status ?? 0) >= 400;
+      const at = Date.parse(event.startedAt);
+      entries.push({
+        id: `${step.id}:${eventIndex}`,
+        stepNumber,
+        stepApi: api,
+        actor: step.actor,
+        startedAt: event.startedAt,
+        offsetMs: Number.isFinite(at) && Number.isFinite(attemptStart) ? Math.max(0, at - attemptStart) : 0,
+        durationMs: event.durationMs,
+        count: event.count ?? 1,
+        method,
+        url,
+        shortUrl: shortenLoopbackUrl(url),
+        status,
+        error,
+        resourceType: net?.resourceType,
+        contentType: net?.contentType,
+        responseBytes: net?.responseBytes,
+        responseBody: net?.responseBody,
+        severity: isError ? 'error' : isWarning ? 'warning' : 'ok',
+      });
+    });
+  });
+  return entries.toSorted((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+}

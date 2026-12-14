@@ -58,13 +58,34 @@ function errorLines(error: ReportError): string[] {
   return [`${error.code}${where}`, fence, error.message, fence];
 }
 
+function networkLines(step: Step, errorsOnly: boolean): string[] {
+  return step.events.flatMap((event) => {
+    if (event.kind !== 'network') return [];
+    const net = event.network;
+    if (net === undefined) {
+      if (errorsOnly && event.status === 'passed') return [];
+      return event.detail === undefined ? [] : [`network: ${event.detail} (${formatDuration(event.durationMs)})`];
+    }
+    const isErrorOrWarning = net.error !== undefined || (net.status ?? 0) >= 400 || event.status !== 'passed';
+    if (errorsOnly && !isErrorOrWarning) return [];
+    const outcome = net.error ?? (net.status === undefined ? '' : String(net.status));
+    const count = (event.count ?? 1) > 1 ? ` x${event.count}` : '';
+    const line = `network: ${net.method} ${net.url}${outcome === '' ? '' : ` ${outcome}`}${count} (${formatDuration(event.durationMs)})`;
+    return net.responseBody === undefined ? [line] : [`${line} body=${JSON.stringify(net.responseBody)}`];
+  });
+}
+
 /** One line per step; a step that did not pass also gets what it did and why it stopped. */
 function stepLines(step: Step, index: number, attempt: AttemptView, depth: number): string[] {
   const label = step.label === '' ? '' : `: ${step.label.replaceAll('\n', ' ')}`;
   const notes = [formatDuration(step.durationMs), step.phase, step.cache === undefined ? undefined : `cache ${step.cache.mode}`].filter((note) => note !== undefined);
   const head = `${index + 1}. ${'↳ '.repeat(depth)}${step.status} ${stepCall(step)}${label} (${notes.join(', ')})`;
-  if (step.status === 'passed') return [head];
+  if (step.status === 'passed') {
+    const failedRequests = networkLines(step, true);
+    return failedRequests.length === 0 ? [head] : [head, ...failedRequests.map((line) => `   ${line.replaceAll('\n', '\n   ')}`)];
+  }
   const actions = step.events.flatMap((event) => (event.kind === 'engine' && event.detail !== undefined ? [`${event.detail}${event.status === 'passed' ? '' : ` (${event.status})`}`] : []));
+  const requests = networkLines(step, false);
   const turns = (step.turns ?? []).slice(-MAX_TURNS).map((turn) => `turn ${turn.index}: ${turn.calls.join(', ')} -> ${turn.outcome}`);
   // The attempt's own error is quoted above; a step's differing error is new.
   const error = step.error === undefined || step.error.message === attempt.error?.message ? undefined : `${step.error.code}: ${step.error.message}`;
@@ -74,6 +95,7 @@ function stepLines(step: Step, index: number, attempt: AttemptView, depth: numbe
       step.explanation === undefined ? undefined : `explanation: ${step.explanation}`,
       error === undefined ? undefined : `error: ${error}`,
       ...actions.map((action) => `action: ${action}`),
+      ...requests,
       ...turns,
     ]
       .filter((line) => line !== undefined)

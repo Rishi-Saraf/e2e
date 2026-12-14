@@ -572,13 +572,29 @@ export type EngineEvent =
       readonly error?: { readonly name: string; readonly message: string; readonly stack: string };
     } & EngineLogOrigin)
   | {
-      /** A request: failed, or answered with an error status. */
+      /** A network request observed on the handle: a failure, an error status, or (when `traced`) a completed API/document request. */
       readonly type: 'network';
       readonly method: string;
       readonly url: string;
       readonly status?: number;
       readonly statusText?: string;
       readonly error?: string;
+      /** Browser resource classification (`'fetch'`, `'xhr'`, `'document'`, ...), when the engine knows it. */
+      readonly resourceType?: string;
+      /** Elapsed milliseconds from request start to response or failure, when known. */
+      readonly durationMs?: number;
+      /** ISO timestamp when the request started, for ordering and step attribution. */
+      readonly startedAt?: string;
+      /** Response MIME type without parameters (e.g. `application/json`), when known. */
+      readonly contentType?: string;
+      /** Response payload size in bytes, when known. */
+      readonly responseBytes?: number;
+      /**
+       * Raw response body text, only emitted when `traced` is true for failed
+       * responses or small JSON payloads. Core redacts through the secret
+       * ledger before clipping.
+       */
+      readonly responseBody?: string;
     }
   | {
       /** The system the app runs on: a crash, an OS log. */

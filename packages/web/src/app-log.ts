@@ -6,9 +6,10 @@
  * read when a step fails because the app broke rather than the test.
  */
 
-import type { BrowserContext, CDPSession, ConsoleMessage, Frame, Page, Response } from 'playwright-core';
+import type { BrowserContext, CDPSession, ConsoleMessage, Frame, Page } from 'playwright-core';
 import type { EngineEvent, LogLevel, LogLocation } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
+import { installNetworkTrace, type NetworkTraceHandle } from './network.ts';
 
 /** The level of each console message type that is not `info`, which the rest (`log`, `dir`, `table`, ...) are. */
 const CONSOLE_LEVELS: Readonly<Record<string, LogLevel>> = {
@@ -232,15 +233,6 @@ export class PageLogTracker {
  */
 const LOAD_ECHO = 'Failed to load resource:';
 
-/**
- * Whether a failed request is one the browser cancelled because the page
- * moved on, not the app failing: Chromium's and Firefox's abort codes, and
- * WebKit's text, read the way Playwright reads each browser's cancellation.
- */
-function isCancelled(errorText: string): boolean {
-  return errorText === 'net::ERR_ABORTED' || errorText === 'NS_BINDING_ABORTED' || errorText.includes('cancelled');
-}
-
 /** How long Chromium's error with no stack, as for a thrown value that is no `Error`, waits for the value's own text before it is reported as it came. */
 const THROWN_VALUE_WAIT_MS = 1_000;
 
@@ -297,8 +289,14 @@ export async function setContextOffline(context: BrowserContext, offline: boolea
   await Promise.all(Array.from(record.sessions, ([session, page]) => emulateNetwork(session, page, offline)));
 }
 
-/** Reports the context's console output, uncaught exceptions, failed requests, and navigations to `emit`, from now on. */
-export function installAppLog(context: BrowserContext, emit: (event: EngineEvent) => void, navigation: NavigationLog, browserName: BrowserName): void {
+/** Reports the context's console output, uncaught exceptions, network requests, and navigations to `emit`, from now on. */
+export function installAppLog(
+  context: BrowserContext,
+  emit: (event: EngineEvent) => void,
+  navigation: NavigationLog,
+  browserName: BrowserName,
+  options: { readonly traced?: boolean } = {},
+): NetworkTraceHandle {
   const report = (event: EngineEvent): void => {
     try {
       emit(event);
@@ -431,17 +429,7 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
       // A page that closed reported what it held as it closed.
     });
   });
-  context.on('requestfailed', (request) => {
-    const failure = request.failure()?.errorText ?? 'failed';
-    if (isCancelled(failure)) return;
-    report({ type: 'network', method: request.method(), url: request.url(), error: failure });
-  });
-  context.on('response', (response) => {
-    const status = response.status();
-    if (status < 400 || isMissingFavicon(response)) return;
-    const statusText = response.statusText();
-    report({ type: 'network', method: response.request().method(), url: response.url(), status, ...(statusText === '' ? {} : { statusText }) });
-  });
+  const network = installNetworkTrace(context, report, { traced: options.traced === true });
   /** The URL each tab the app opened was told at, which its first navigation commits and need not tell again. */
   const announced = new WeakMap<Page, string>();
   /** Tabs the app opened with no document yet, told once one commits; a download leaves its tab so for good. */
@@ -485,6 +473,7 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
   };
   for (const page of context.pages()) watch(page);
   context.on('page', watch);
+  return network;
 }
 
 /**
@@ -508,9 +497,4 @@ function consoleLocation(message: ConsoleMessage): LogLocation | undefined {
   const { url, line, column } = message.location();
   if (url === '') return undefined;
   return { url, ...(line >= 0 ? { line: line + 1 } : {}), ...(column >= 0 ? { column: column + 1 } : {}) };
-}
-
-/** A browser's own request for a site icon the app never served: noise on every page of most apps. */
-function isMissingFavicon(response: Response): boolean {
-  return response.status() === 404 && new URL(response.url()).pathname === '/favicon.ico';
 }
