@@ -8,7 +8,8 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
-import { Deadline, EngineError, pollCondition, raceAbort, TestError, type EngineAppInfo, type EngineAttemptContext, type OperationContext } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, OperationQueue, raceAbort, TestError, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
+import { holdNewWindows, startWithReaderScripts } from './devtools.ts';
 import { answerWithin, Budget } from './budget.ts';
 import type { Connection, Session } from './cdp/connection.ts';
 import { HeldInput } from './cdp/input.ts';
@@ -20,7 +21,7 @@ import { appDirectory } from './file-bound.ts';
 import { ElectronProcess, type ProcessExit } from './launcher.ts';
 import { EvaluateError } from './evaluate.ts';
 import { MainProcess, type HideHooks } from './main-process.ts';
-import { REFUSED_ENV, type ResolvedElectronOptions } from './options.ts';
+import { REFUSED_ENV, type ElectronAppDeclaration, type ResolvedElectronOptions } from './options.ts';
 import { PageTarget } from './page.ts';
 import type { Windows } from './windows.ts';
 
@@ -248,7 +249,7 @@ export class AppProcess {
       const open = (): PageTarget[] => this.windows.open().map((window) => window.page);
       // A wait that lost to the app's quit stops polling, rather than keep the runner's process alive until the deadline.
       const polling = AbortSignal.any([operation.signal, quit.signal]);
-      const window = (): Promise<PageTarget> => raceAbort(() => Promise.race([loaded(open, deadline, polling), quitEarly]), operation.signal, 'waiting for the first window to load');
+      const window = (): Promise<PageTarget> => raceAbort(() => Promise.race([loaded(app, open, deadline, polling), quitEarly]), operation.signal, 'waiting for the first window to load');
       let first = await window();
       opened = true;
       // Still inside the launch: an app that quits here, or a caller that stopped waiting, fails it. A window that loaded
@@ -394,7 +395,7 @@ export class AppProcess {
       () => settle(),
       () => undefined,
     );
-    return { process, main, withoutMain, ...(hiding === undefined ? {} : { hiding }), pages: new Map() };
+    return { process, main, withoutMain, ...(hiding === undefined ? {} : { hiding }), pages: new Map(), held: new HeldInput() };
   }
 
   /**

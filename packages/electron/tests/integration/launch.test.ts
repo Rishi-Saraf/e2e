@@ -8,8 +8,8 @@ import { decodeSync } from '@swc/anyfiles-image';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { EngineAttemptContext, EngineCleanupContext, EngineInitInfo, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EngineCall, Screen, SemanticNode } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
 import { pressKey, sendWheel } from '../../src/actions.ts';
 import { AppProcess, type AppEvents, type LaunchSetup } from '../../src/app-process.ts';
@@ -17,6 +17,7 @@ import { Budget, withBudget } from '../../src/budget.ts';
 import type { Connection } from '../../src/cdp/connection.ts';
 import { screenshotBytes, withPixels } from '../../src/capture.ts';
 import { DevTools } from '../../src/devtools.ts';
+import { electron } from '../../src/engine.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
 import { locateIn, readWindow, selectorExpression } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
@@ -24,6 +25,7 @@ import { ElectronSurface } from '../../src/surface.ts';
 import { Recorder } from '../../src/video.ts';
 import { DialogRouter } from '../../src/dialogs.ts';
 import { Windows, type AppWindow } from '../../src/windows.ts';
+import { testSteps } from '../unit/helpers/steps.ts';
 import { electronBinary } from './electron-binary.ts';
 
 const LOADED = `new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Loaded</title><h1>Loaded</h1>')`;
@@ -79,8 +81,8 @@ function appWith(body: string, launchArguments: readonly string[] = [], hidden =
   const app = new AppProcess(resolveOptions({}), windows, dialogs);
   apps.push(app);
   const logs: string[] = [];
-  const attempt = { appLog: (entry: { readonly text: string }) => void logs.push(entry.text), navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
-  const setup: LaunchSetup = { executable, projectRoot: directory, app: { appPath: '.', launchArguments }, env: process.env, userDataDir: path.join(directory, 'data'), attempt, hidden };
+  const events = appEvents(logs);
+  const setup: LaunchSetup = { executable, projectRoot: directory, app: { appPath: '.', launchArguments }, env: process.env, userDataDir: path.join(directory, 'data'), events, hidden };
   return {
     app,
     windows,
@@ -564,13 +566,13 @@ app.whenReady().then(() => {
   });
 
   it('answers a page\'s dialogs without showing its window', async () => {
-    const { app, windows, dialogs, launch } = appWith(`${WATCHED}
+    const { app, windows, dialogs, dialogErrors, launch } = appWith(`${WATCHED}
 app.whenReady().then(() => { const window = new BrowserWindow(); watch('window', window); window.loadURL('data:text/html,<title>Asking</title>'); });`, [], true);
     dialogs.add('accept');
     await launch();
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("First?")); setTimeout(() => { document.title += " " + String(confirm("Sure?")); }, 50)' });
     await expect.poll(() => windows.require().page.title()).toBe('true true');
-    expect(dialogs.take()).toBeUndefined();
+    expect(dialogErrors).toEqual([]);
     expect(await app.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined)).toEqual([]);
   });
 
@@ -601,23 +603,18 @@ app.whenReady().then(() => {
   }
 });\n`);
     writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'switch-test', main: 'main.js' }));
-    const surface = new ElectronSurface(resolveOptions({ hidden, executablePath: electronBinary() }));
-    await surface.init({ projectRoot: directory, app: { appPath: '.' }, env: process.env, headed: false } as EngineInitInfo);
-    await surface.startAttempt({ appLog: () => undefined, navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext);
-    const operation = { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
-    try {
-      await surface.restart(operation);
-      const titles = async (): Promise<string[]> => (await Promise.all(surface.openWindows().map((window) => window.page.title()))).toSorted();
-      await expect.poll(titles).toEqual(['First', 'Second']);
-      const [first, second] = surface.openWindows();
-      await surface.switchTab(1, operation);
-      expect(surface.isActiveWindow(second!)).toBe(true);
-      await surface.activateWindow(first!, operation);
-      expect(surface.isActiveWindow(first!)).toBe(true);
-      if (hidden) expect(await surface.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined, operation)).toEqual([]);
-    } finally {
-      await surface.endAttempt({ timeoutMs: 5000 } as EngineCleanupContext);
-    }
+    const surface = new ElectronSurface(resolveOptions({ hidden, executablePath: electronBinary() }), { projectRoot: directory, app: { appPath: '.' }, executable: electronBinary(), env: process.env, hidden });
+    surfaces.push(surface);
+    const operation = { signal: new AbortController().signal, timeoutMs: 20_000, origin: 'test' } satisfies EngineCall;
+    await surface.openApp({}, operation);
+    const titles = async (): Promise<string[]> => (await surface.screens(operation)).map(({ title }) => title).toSorted();
+    await expect.poll(titles).toEqual(['First', 'Second']);
+    const [first, second] = await surface.screens(operation);
+    await surface.activateWindow(surface.screenWindow(second!.id), operation);
+    expect((await surface.screens(operation)).map(({ focused }) => focused)).toEqual([false, true]);
+    await surface.activateWindow(surface.screenWindow(first!.id), operation);
+    expect((await surface.screens(operation)).map(({ focused }) => focused)).toEqual([true, false]);
+    if (hidden) expect(await surface.evaluate(() => (globalThis as unknown as { seen: string[] }).seen, undefined, operation)).toEqual([]);
   });
 
   it('turns hiding off in a --headed run', async () => {
@@ -625,16 +622,17 @@ app.whenReady().then(() => {
     directories.push(directory);
     writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow } = require('electron'); app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Headed</title>'));\n`);
     writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'headed-test', main: 'main.js' }));
-    const surface = new ElectronSurface(resolveOptions({ hidden: true, executablePath: electronBinary() }));
-    await surface.init({ projectRoot: directory, app: { appPath: '.' }, env: process.env, headed: true } as EngineInitInfo);
-    await surface.startAttempt({ appLog: () => undefined, navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext);
-    const operation = { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const signal = new AbortController().signal;
+    const operation = { signal, timeoutMs: 20_000, origin: 'test' } satisfies EngineCall;
+    const worker = await electron({ hidden: true, executablePath: electronBinary() }).start!({ app: { declared: { appPath: '.' } }, projectRoot: directory, headed: true, signal, onEvent: () => undefined });
     try {
-      await surface.restart(operation);
+      const handle = await worker.open({ signal });
+      await handle.openApp!({}, operation);
+      const { app } = handle.extend!(testSteps(20_000), {} as Screen);
       // The window keeps the options the app gave it: nothing made it unable to go full screen.
-      expect(await surface.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isFullScreenable()), undefined, operation)).toEqual([true]);
+      expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isFullScreenable()))).toEqual([true]);
     } finally {
-      await surface.endAttempt({ timeoutMs: 5000 } as EngineCleanupContext);
+      await worker.dispose({ signal });
     }
   });
 
@@ -748,24 +746,7 @@ app.whenReady().then(() => ${LOADED});`, [], true);
   });
 });
 
-describe('electron.waitForWindow', () => {
-  it('shows no window for a wait cancelled while its trigger ran', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
-    await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const first = windows.require();
-    const cancel = new AbortController();
-    const operation = { signal: cancel.signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
-    const failure = await surface.waitForWindow(async () => {
-      await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
-      await expect.poll(() => windows.open().length).toBe(2);
-      cancel.abort();
-    }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
-    expect(windows.current()).toBe(first);
-  });
-
+describe('screen.activate', () => {
   it('shows no window for a wait cancelled while the window is brought to the front', async () => {
     const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();

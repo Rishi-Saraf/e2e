@@ -64,7 +64,7 @@ export function electron(options: ElectronOptions = {}): ElectronEngine {
       await ensureElectronBinary(projectRoot, resolved.executablePath, process.env, (message) => onEvent({ type: 'notice', message }), signal);
       return {};
     },
-    start: ({ app, projectRoot }) => Promise.resolve(startWorker(resolved, electronApp(app.declared), projectRoot)),
+    start: ({ app, projectRoot, headed }) => Promise.resolve(startWorker(resolved, electronApp(app.declared), projectRoot, resolved.hidden && !headed)),
   });
 }
 
@@ -73,7 +73,7 @@ export function electron(options: ElectronOptions = {}): ElectronEngine {
  * is one error rather than every test's launch failing. Every handle it opens
  * launches an app process of its own, on a user-data directory of its own.
  */
-function startWorker(options: ResolvedElectronOptions, app: ReturnType<typeof electronApp>, projectRoot: string): EngineWorker<ElectronExtension> {
+function startWorker(options: ResolvedElectronOptions, app: ReturnType<typeof electronApp>, projectRoot: string, hidden: boolean): EngineWorker<ElectronExtension> {
   const executable = resolveExecutable(projectRoot, options.executablePath, process.env);
   const problem = app.appPath === undefined ? undefined : appPathProblem(projectRoot, app.appPath);
   if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', problem);
@@ -92,6 +92,7 @@ function startWorker(options: ResolvedElectronOptions, app: ReturnType<typeof el
         app,
         executable,
         env: process.env,
+        hidden,
         ...(installed === undefined ? {} : { installed }),
         ...(traced === true ? { traced } : {}),
         ...(onEvent === undefined ? {} : { onEvent }),

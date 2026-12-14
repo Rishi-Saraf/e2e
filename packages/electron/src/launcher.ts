@@ -45,8 +45,9 @@ export interface ProcessExit {
 /** The command line an app starts with: the engine's switches, the caller's own (the app path first), then the engine's for the OS. */
 export function processArguments(args: readonly string[], options: { readonly platform?: NodeJS.Platform; readonly breakOnStart?: boolean | undefined } = {}): string[] {
   const { platform = process.platform, breakOnStart = false } = options;
+  const separator = args.indexOf('--');
   return [
-    ...engineArguments(args, platform, breakOnStart),
+    ...engineArguments(separator === -1 ? args : args.slice(0, separator), platform, breakOnStart),
     ...args,
     // macOS asks, in a modal alert before the app is ready, whether to reopen the windows of an app that quit uncleanly,
     // as the engine's kills leave it: the launch would wait out its timeout. After the app's own arguments, since Electron
@@ -59,7 +60,7 @@ export function processArguments(args: readonly string[], options: { readonly pl
 /** The switches the engine starts every app with, before the caller's own. */
 function engineArguments(args: readonly string[], platform: NodeJS.Platform, breakOnStart: boolean): string[] {
   return [
-    // The main process's inspector, on a port of its own choosing, for electron.evaluate. `--inspect-brk` holds the
+    // The main process's inspector, on a port of its own choosing, for app.evaluate. `--inspect-brk` holds the
     // app's code until the engine connects, so `electron({ hidden })` can hide its windows before the app creates one.
     breakOnStart ? '--inspect-brk=0' : '--inspect=0',
     // The windows' DevTools protocol on a pipe: no port, so no other process can connect.

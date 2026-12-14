@@ -110,6 +110,12 @@ describe('processArguments', () => {
     expect(processArguments(['/app'], { platform: 'win32', breakOnStart: true })).not.toContain('--inspect=0');
   });
 
+  it('treats switches after -- as positional arguments', () => {
+    const args = processArguments(['/app', '--', '--no-sandbox'], { platform: 'linux' });
+    expect(args.slice(0, args.indexOf('--'))).toContain('--no-sandbox');
+    expect(args.slice(-3)).toEqual(['/app', '--', '--no-sandbox']);
+  });
+
   it('turns Chromium\'s sandbox off on Linux, once', () => {
     expect(processArguments([], { platform: 'linux' })).toContain('--no-sandbox');
     expect(processArguments(['--no-sandbox'], { platform: 'linux' }).filter((argument) => argument === '--no-sandbox')).toHaveLength(1);

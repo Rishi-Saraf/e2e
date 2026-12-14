@@ -93,6 +93,8 @@ export interface SurfaceSetup {
   /** The handle keeps a trace: the screens a locate matched against and an action left go to `onEvent`. */
   readonly traced?: boolean;
   readonly onEvent?: (event: EngineEvent) => void;
+  /** Whether the app's windows stay hidden: `electron({ hidden })`, unless the run is `--headed`. */
+  readonly hidden?: boolean;
   /** The installed Electron's version, for `info` before the app first launched. */
   readonly installed?: string;
   /** Told once the handle is disposed, so the worker lets go of it. */
@@ -107,18 +109,11 @@ export interface FinishedDownload {
 }
 
 export class ElectronSurface {
-  private projectRoot = process.cwd();
-  private appInfo: EngineAppInfo = {};
-  private runEnv: Readonly<Record<string, string | undefined>> = {};
-  private executable: string | undefined;
-  /** Whether the app's windows stay hidden: `electron({ hidden })`, unless the run is `--headed`. */
-  private hidden = false;
-  private attempt: EngineAttemptContext | undefined;
-  private userDataDir: string | undefined;
-  /** What `electron.launch()` added to this attempt's launches. */
-  private launchExtra: LaunchExtra = NO_EXTRA;
-  private uploadsDir: string | undefined;
-  private artifactCounter = 0;
+  private readonly userDataDir: string;
+  /** Where the handle's recordings and download copies are written, kept until the handle is disposed. */
+  private scratchDir: string | undefined;
+  /** Downloads copied into the scratch directory, which names each copy. */
+  private downloads = 0;
   private recorder: Recorder | undefined;
   /** Recordings started on this handle, for their file names. */
   private recordings = 0;
@@ -138,42 +133,14 @@ export class ElectronSurface {
     this.dialogs = new DialogRouter((error) => this.emit({ type: 'error', error }));
     this.app = new AppProcess(options, this.windowList, this.dialogs);
     this.windowList.onShown = (window) => this.recorder?.follow(window?.page);
-  }
-
-  // --- run and worker lifecycle ---
-
-  async prepare(info: EnginePrepareInfo): Promise<void> {
-    await ensureElectronBinary(info.projectRoot, this.options.executablePath, info.env, info.log, info.signal);
-  }
-
-  doctor(info: EngineDoctorInfo): Promise<readonly EngineDoctorCheck[]> {
-    const executable = describeExecutable(info.projectRoot, this.options.executablePath, info.env);
-    const checks: EngineDoctorCheck[] = [{ id: 'electron', status: executable.status, message: executable.message }];
-    const problem = info.app.appPath === undefined ? undefined : appPathProblem(info.projectRoot, info.app.appPath);
-    if (problem !== undefined) checks.push({ id: 'electron-app', status: 'fail', message: problem });
-    return Promise.resolve(checks);
-  }
-
-  async init(info: EngineInitInfo): Promise<void> {
-    this.projectRoot = info.projectRoot;
-    this.appInfo = info.app;
-    this.runEnv = info.env;
-    this.hidden = this.options.hidden && !info.headed;
-    this.executable = resolveExecutable(info.projectRoot, this.options.executablePath, info.env);
-    // Checked once here, so a wrong path is one error rather than every test's launch failing.
-    const problem = info.app.appPath === undefined ? undefined : appPathProblem(info.projectRoot, info.app.appPath);
-    if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', problem);
-    checkLaunchArguments(info.app.launchArguments);
-    checkCwd('electron({ cwd })', info.projectRoot, this.options.cwd, 'INVALID_CONFIG');
-  }
-
-  startAttempt(context: EngineAttemptContext): Promise<void> {
-    this.attempt = context;
-    this.artifactCounter = 0;
-    this.recordings = 0;
-    this.dialogs.reset();
-    this.launchExtra = NO_EXTRA;
-    // The app's data lives here for the whole attempt: `app.restart()` keeps it, `app.clearState()` empties it.
+    this.events = {
+      log: (event) => this.emit(event),
+      navigated: (url) => this.emit({ type: 'navigation', line: url }),
+      versions: (facts) => {
+        this.versions = facts;
+      },
+    };
+    // The app's data lives here for the whole handle: `app.open({ restart: true })` keeps it, `context.storage.clear()` empties it.
     this.userDataDir = mkdtempSync(path.join(tmpdir(), 'e2e-electron-'));
   }
 
@@ -278,11 +245,14 @@ export class ElectronSurface {
     return this.setup.projectRoot;
   }
 
-  private async launch(operation: OperationContext, budget: Budget): Promise<void> {
-    const { attempt, userDataDir, executable } = this;
-    if (attempt === undefined || userDataDir === undefined) throw invalidState('app.open() runs inside a test: no attempt is running');
-    if (executable === undefined) throw invalidState('the electron engine was not initialized');
-    await this.app.launch({ executable, projectRoot: this.projectRoot, app: this.appInfo, env: this.runEnv, userDataDir, attempt, extra: this.launchExtra, hidden: this.hidden }, operation, budget);
+  private checkOpen(): void {
+    if (this.disposed !== undefined) throw invalidState('the context has closed');
+  }
+
+  private async launch(operation: EngineCall, budget: Budget, extra: LaunchExtra): Promise<void> {
+    this.checkOpen();
+    const { executable, projectRoot, app, env } = this.setup;
+    await this.app.launch({ executable, projectRoot, app, env, userDataDir: this.userDataDir, events: this.events, extra, hidden: this.setup.hidden === true }, operation, budget);
     await this.recorder?.snap();
   }
 
@@ -557,10 +527,12 @@ export class ElectronSurface {
 
   // --- windows as screens ---
 
-  async switchTab(index: number, operation: OperationContext): Promise<void> {
-    const window = this.windowList.show(index);
-    // A hidden window is not raised: input reaches it over its own session, and every window acts focused.
-    if (!this.hidden) await withBudget(operation, 'switch window', () => window.page.bringToFront());
+  /** `screens.list`: the open windows in the order they opened, each with the id that names it in an operation. */
+  async screens(operation: EngineCall): Promise<readonly EngineScreen[]> {
+    // No title of a window that left the app's directory: nothing of it is read, and a listed title reaches errors and reports.
+    const screens = await this.windowList.screens(async (window) => (this.leftApp(window) === undefined ? this.windowTitle(window, operation) : ''));
+    if (operation.screenId !== undefined && !this.app.running) throw this.app.notRunning();
+    return screens;
   }
 
   /**
@@ -592,7 +564,8 @@ export class ElectronSurface {
     await withBudget(operation, 'activate window', async (budget) => {
       // Commit the active window only if the step still has time after raising it.
       budget.check();
-      if (!this.hidden) await window.page.bringToFront().catch(() => undefined);
+      // A hidden window is not raised: input reaches it over its own session, and every window acts focused.
+      if (this.setup.hidden !== true) await window.page.bringToFront().catch(() => undefined);
       budget.check();
       this.windowList.activate(window);
     });
