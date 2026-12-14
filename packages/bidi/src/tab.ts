@@ -104,7 +104,20 @@ export class Tab {
    * an iframe. Null when nothing holds focus, or the frame that held it went
    * away under the call.
    */
-  async focused<K extends keyof NodeOps>(name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>> | null> {
+  focused<K extends keyof NodeOps>(name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>> | null> {
+    return this.focusedWith((call) => call(), name, ...args);
+  }
+
+  /**
+   * Like `focused`, but runs read-only frame discovery before invoking
+   * `dispatch` around the final operation call so a lookup timeout does not
+   * mark input as committed.
+   */
+  async focusedWith<K extends keyof NodeOps>(
+    dispatch: <T>(call: () => Promise<T>) => Promise<T>,
+    name: K,
+    ...args: Parameters<NodeOps[K]>
+  ): Promise<Awaited<ReturnType<NodeOps[K]>> | null> {
     let context = this.context;
     try {
       for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
@@ -113,7 +126,7 @@ export class Tab {
         if (inner === null || !this.holds(inner)) break;
         context = inner;
       }
-      return (await pageCall(this.connection, context, 'focused', name, args)) as Awaited<ReturnType<NodeOps[K]>> | null;
+      return (await dispatch(() => pageCall(this.connection, context, 'focused', name, args))) as Awaited<ReturnType<NodeOps[K]>> | null;
     } catch (cause) {
       // A frame that navigated or was removed answers `no such frame`, which for the tab's own document means the tab closed.
       if (context !== this.context && frameGone(cause)) return null;

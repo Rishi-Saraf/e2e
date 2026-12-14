@@ -350,6 +350,20 @@ describe('type with replace', () => {
     // U+E017 is the protocol's Delete key.
     expect(keys).toEqual([['keyDown \uE017', 'keyUp \uE017', 'keyDown n', 'keyUp n', 'keyDown e', 'keyUp e', 'keyDown w', 'keyUp w']]);
   });
+
+  it('reports OPERATION_TIMEOUT rather than ACTION_MAY_HAVE_COMMITTED if focusedFrame lookup hangs', async () => {
+    const transport: BidiTransport = {
+      send: () => undefined,
+      onMessage: () => undefined,
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const tab = new Tab(new BidiConnection(transport), 'top');
+    const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 30, origin: 'test' }, 'keyboard.type');
+    await expect(budget.run(() => typeText(tab, 'new', true, budget))).rejects.toMatchObject({
+      code: 'OPERATION_TIMEOUT',
+    });
+  });
 });
 
 /** A tab whose page library install is answered only once `release` runs; each library call after it is recorded by its op. */

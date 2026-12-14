@@ -218,8 +218,8 @@ export async function typeText(tab: Tab, text: string, replace: boolean, budget:
   }
   const earlier = budget.sent;
   // Selected in the page rather than with a shortcut, which a browser driven this way does not run on every platform.
-  // Checking focus and selecting in one call avoids a second focused-frame lookup; a `noText` refusal mutates nothing.
-  const state = await budget.send(() => tab.focused('prepareType', true));
+  // Resolve the focused frame before `budget.send` so a read-only lookup timeout stays OPERATION_TIMEOUT; a `noText` refusal mutates nothing.
+  const state = await tab.focusedWith((call) => budget.send(call), 'prepareType', true);
   if (state !== 'ok') {
     if (!earlier && state === 'noText') budget.withdraw();
     if (state === 'lostFocus') throw lostFocus();
