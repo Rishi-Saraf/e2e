@@ -876,11 +876,12 @@ export function cloudDevices(options: { provider: string; plugin: string; device
   the control at least 48dp, Android's minimum touch target.
 - An element hidden with `display: none` isn't in the tree, so
   `toBeAttached` fails. Assert `toHaveCount(0)` or `toBeHidden`.
-- A node whose centre the soft keyboard covers is hidden, like one scrolled
-  off screen. The keyboard's keys, suggestion bar, and dock stay visible, and
-  so does the focused field. A container stays visible while one of its
-  children shows above the keyboard. `toBeVisible()` fails on other covered
-  nodes, and a tap on one fails with `ACTION_FAILED`. Call
+- When the soft keyboard covers a node's centre, e2e treats it as hidden,
+  like one scrolled off screen. The focused field, keyboard keys, suggestion
+  bar, and dock stay visible, plus any container with a child showing above
+  the keyboard. On other covered nodes, `toBeVisible()` fails, and a test tap
+  retries until it times out, then fails with `ACTION_FAILED` (from
+  `@e2e-dev/mobile` 0.14.0; earlier releases fail at once). Call
   `screen.keyboard.dismiss()` or scroll the node clear first. See
   [Visibility](/reference/mobile#visibility).
 - `doubleTap()` and `screen.doubleTapAt()` on iOS are two taps about 285 to

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createAgentDeviceClient } from 'agent-device';
+import { AppError, createAgentDeviceClient } from 'agent-device';
 import { describe, expect, it, vi } from 'vitest';
 import { InputBudget, sanitizeFilename, screenLocation, swipeWithin } from '../../src/support.ts';
 
@@ -39,12 +39,26 @@ describe('support helpers', () => {
       await vi.advanceTimersByTimeAsync(100);
       await expect(refused.send(async () => undefined)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
 
+      // Nor does one agent-device refused with nothing dispatched, while one that may have gone out does.
+      const covered = (sent: 'no' | 'unknown') => () => Promise.reject(new AppError('COMMAND_FAILED', 'covered', { reason: 'target_covered', dispatched: sent }));
+      const unsent = new InputBudget('press', 100, (pending) => pending, new AbortController().signal);
+      await expect(unsent.send(covered('no'))).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      const unknown = new InputBudget('press', 100, (pending) => pending, new AbortController().signal);
+      await expect(unknown.send(covered('unknown'))).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(unsent.send(async () => undefined)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      await expect(unknown.send(async () => undefined)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+
       // A hold the budget cannot cover is refused unsent, with the reason.
       let held = false;
       await expect(new InputBudget('longPress', 2_000, (pending) => pending, new AbortController().signal).send(async () => (held = true), 3_000)).rejects.toMatchObject({
         code: 'NOT_ACTIONABLE',
         message: expect.stringMatching(/^longPress holds for 3000 ms, but only 2000 ms of its timeout are left/),
       });
+      expect(held).toBe(false);
+      // A caller can name the failure itself, decided on the same reading of the budget.
+      const cover = new Error('covered');
+      await expect(new InputBudget('longPress', 2_000, (pending) => pending, new AbortController().signal).send(async () => (held = true), 3_000, 'input', () => cover)).rejects.toBe(cover);
       expect(held).toBe(false);
 
     } finally {

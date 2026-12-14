@@ -12,6 +12,7 @@
  * | a stale-ref refusal by `details.reason` (action paths only)  | NODE_STALE (retryable)        |
  * | target_still_moving with `details.dispatched: no`            | NODE_STALE (retryable)        |
  * | a covered or keyboard-occluded target, `dispatched: no`      | NOT_ACTIONABLE, with the hint |
+ * |   (a test's locator action retries it: `isCoveredRefusal`)   |                              |
  * | a target with no screen origin to aim at, `dispatched: no`   | NOT_ACTIONABLE, with the hint |
  * | screen.swipe({ from, to }) off agent-device's viewport       | NOT_ACTIONABLE, with the hint |
  * | APP_NOT_INSTALLED on an open, clear-state, or app-targeted permission | TEST_SETUP_FAILED, naming the app |
@@ -118,6 +119,9 @@ export const ORIGIN_WARNING =
 export const ORIGIN_UNKNOWN_BOUNDS =
   "app's window has no known position on the screen, so node bounds, boundingBox() included, may be offset from screen coordinates.";
 
+/** The `NOT_ACTIONABLE_REASONS` for a cover over the target, which a screen in motion clears by itself: the cover is gone once it finishes sliding. */
+const COVER_REASONS: ReadonlySet<string> = new Set(['target_covered', 'tap_keyboard_occludes_target']);
+
 /**
  * The `details.reason` values agent-device refuses an action with, nothing
  * sent, on a healthy device, each with the hint the failure carries:
@@ -125,8 +129,10 @@ export const ORIGIN_UNKNOWN_BOUNDS =
  *
  * - `target_covered`, `tap_keyboard_occludes_target`: an overlay its
  *   occlusion scan found over the target (`coveredBy` names it), or the soft
- *   keyboard over the target's touch point. The test has to move the cover
- *   or the target first, and agent-device's hint says how.
+ *   keyboard over the target's touch point. A test's action on a node its
+ *   locator found tries again until its budget runs out, since the cover
+ *   may be a screen still sliding in or out; a cover that stays needs the
+ *   test to move it or the target first, and agent-device's hint says how.
  * - `window-origin-unknown` (0.21.37): the capture the ref came from could not
  *   place its window on the screen, so its bounds may be offset from screen
  *   coordinates by the window's position (a placed iPad window). agent-device's
@@ -135,13 +141,23 @@ export const ORIGIN_UNKNOWN_BOUNDS =
  *   `boundingBox()` carries the same offset.
  */
 const NOT_ACTIONABLE_REASONS: ReadonlyMap<string, string | undefined> = new Map([
-  ['target_covered', undefined],
-  ['tap_keyboard_occludes_target', undefined],
+  ...[...COVER_REASONS].map((reason): [string, string | undefined] => [reason, undefined]),
   [
     'window-origin-unknown',
     `Nothing was sent. The ${ORIGIN_UNKNOWN_BOUNDS} For a tap, tap a screen point with screen.tapAt(), not one taken from those bounds.`,
   ],
 ]);
+
+/**
+ * True for an action agent-device refused, with nothing sent, because an
+ * overlay or the soft keyboard is over the target. On Android a pushed
+ * screen, a drawer, or a closing keyboard covers a control for a few hundred
+ * milliseconds, so the same action on a fresh capture can pass.
+ */
+export function isCoveredRefusal(cause: unknown): boolean {
+  const { reason, dispatched } = details(cause);
+  return typeof reason === 'string' && COVER_REASONS.has(reason) && dispatched === 'no';
+}
 
 /**
  * What the iOS automation runner reported about itself, by the code

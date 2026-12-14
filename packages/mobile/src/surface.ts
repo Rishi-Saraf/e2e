@@ -46,7 +46,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { appNotInstalled, isAppNotRunning, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
+import { appNotInstalled, isAppNotRunning, isCoveredRefusal, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
 import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
@@ -248,6 +248,8 @@ interface NodeBinding {
   readonly captureViewport: ViewportSize | undefined;
   /** Whether `fill` and `clear` may type into the node, judged with the children `node` leaves out. */
   readonly takesText: boolean;
+  /** The expression a `locate` matched the node with; undefined for a node from an observation or a fresh capture. */
+  readonly locatedBy: LocatorExpression | undefined;
 }
 
 /**
@@ -273,6 +275,9 @@ const GESTURE_STEADY_MS = 2_000;
 
 /** Pause between the reads that confirm a control stopped moving after a gesture. */
 const GESTURE_STEADY_POLL_MS = 100;
+
+/** Pause before a test's action tries again on a control agent-device refused as covered. */
+const COVER_POLL_MS = 100;
 
 /** How one screenshot is taken. */
 interface ScreenshotCapture {
@@ -390,6 +395,11 @@ function depthBelow(entry: ProjectedNode, ancestor: ProjectedNode): number {
     if (current === ancestor) return hops;
   }
   return hops;
+}
+
+/** The NODE_STALE of a retry whose locator no longer finds the covered node, or finds more than it. */
+function coverMoved(entry: NodeBinding): EngineError {
+  return new EngineError('NODE_STALE', `node ${entry.id} changed while the action waited for its cover to go; re-resolve`, { retryable: true });
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -1625,7 +1635,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const projected = this.project(raw);
     this.traceScreen(raw, projected);
     const matches = resolveExpression(expression, projected.index, this.options.platform);
-    for (const entry of matches) this.located.set(entry.id, this.bind(entry, projected));
+    for (const entry of matches) this.located.set(entry.id, { ...this.bind(entry, projected), locatedBy: expression });
     for (const oldest of this.located.keys()) {
       if (this.located.size <= MAX_LOCATED_REFS) break;
       this.located.delete(oldest);
@@ -1737,6 +1747,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       captureViewport: snapshot.viewport,
       takesText: mayTakeText(entry.node),
       refsGeneration: snapshot.refsGeneration,
+      locatedBy: undefined,
     };
   }
 
@@ -1783,6 +1794,28 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
     }
     return best;
+  }
+
+  /**
+   * The one node a locator matches in a snapshot, for a retry that must not
+   * land on a look-alike: running the locator again keeps its scope, and the
+   * role must still be the node's (a field that became a button with the
+   * same test id takes no Enter). No match, more than one, or another role
+   * is a retryable NODE_STALE, so the harness resolves the locator again and
+   * reports it missing or ambiguous.
+   */
+  private onlyMatch(locatedBy: LocatorExpression, original: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode {
+    const matches = resolveExpression(locatedBy, index, this.options.platform);
+    const [found] = matches;
+    if (matches.length !== 1 || found === undefined || found.node.role !== original.node.role) throw coverMoved(original);
+    return found;
+  }
+
+  /** A located control in the newest capture, as its locator's one match there; else a retryable NODE_STALE. */
+  private locatedAgain(entry: NodeBinding): NodeBinding {
+    const latest = this.latestScreen;
+    if (latest === undefined || entry.locatedBy === undefined) throw coverMoved(entry);
+    return this.bind(this.onlyMatch(entry.locatedBy, entry, latest.index), latest);
   }
 
   /** Waits for the transition without exceeding the action's remaining budget. */
@@ -1855,19 +1888,32 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * The same control in a fresh snapshot. A snapshot that no longer lists it
-   * is a retryable NODE_STALE, so the locator resolves again; input mutations
-   * also refuse a truncated snapshot or changed security facts.
+   * The same control in a fresh snapshot, as `pick` finds it there. A
+   * snapshot that no longer lists it is a retryable NODE_STALE, so the
+   * locator resolves again; input mutations also refuse a truncated snapshot
+   * or changed security facts.
    */
-  private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false): Promise<NodeBinding> {
-    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input));
+  private relocated(
+    entry: NodeBinding,
+    operation: EngineCall,
+    budget: InputBudget,
+    input = false,
+    pick: (index: readonly ProjectedNode[]) => ProjectedNode | undefined = (index) => this.refind(entry, index),
+  ): Promise<NodeBinding> {
+    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input, pick));
   }
 
   /** Resolves the binding against a fresh device snapshot, including the checks before mutation. */
-  private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean): Promise<NodeBinding> {
+  private async refreshBinding(
+    entry: NodeBinding,
+    operation: EngineCall,
+    budget: InputBudget,
+    input: boolean,
+    pick: (index: readonly ProjectedNode[]) => ProjectedNode | undefined,
+  ): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
-    const found = this.refind(entry, projected.index);
+    const found = pick(projected.index);
     if (input && (isTruncated(raw) || found === undefined ||
       entry.node.inputPurpose !== found.node.inputPurpose ||
       entry.node.states?.disabled !== found.node.states?.disabled ||
@@ -1952,10 +1998,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if ((action.kind === 'check' || action.kind === 'uncheck') && entry.node.states?.checked === (action.kind === 'check')) {
       return;
     }
-    const before = this.latestScreen;
+    const hold = action.kind === 'longPress' ? (action.durationMs ?? DEFAULT_LONG_PRESS_MS) : 0;
+    let before = this.latestScreen;
+    // The cover a test's action is retrying, and the locator that finds its node again.
+    let covered: { readonly cause: unknown; readonly locatedBy: LocatorExpression } | undefined;
     const run = async (): Promise<unknown> => {
       let target = entry;
-      if (filling) {
+      if (covered !== undefined) {
+        const { locatedBy } = covered;
+        target = await this.relocated(entry, operation, input, filling, (index) => this.onlyMatch(locatedBy, entry, index));
+        before = this.latestScreen;
+      } else if (filling) {
         if (deterministic) await this.waitForTransition(entry, operation, input);
         target = await this.relocated(entry, operation, input, true);
         if (!target.takesText) throw refuseFill(target);
@@ -1980,11 +2033,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           return input.press(client, { ...this.actionTarget(target), count: 2, ...settle });
         case 'multiTap':
           return input.press(client, { ...this.actionTarget(target), count: action.count, ...settle });
-        case 'longPress':
+        case 'longPress': {
+          // A retry left with no time for the hold fails with the cover it retried, not the budget's refusal.
+          const cover = covered;
           return input.send(
-            () => client.interactions.longPress({ ...this.actionTarget(target), ...settle, durationMs: action.durationMs ?? DEFAULT_LONG_PRESS_MS }),
-            action.durationMs ?? DEFAULT_LONG_PRESS_MS,
+            () => client.interactions.longPress({ ...this.actionTarget(target), ...settle, durationMs: hold }),
+            hold,
+            'input',
+            cover === undefined ? undefined : () => staleOr(cover.cause, label, this.where),
           );
+        }
         case 'hover':
           return input.send(() => client.interactions.hover(this.actionTarget(target)));
         case 'fill':
@@ -2038,8 +2096,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         case 'dragTo': {
           // A test locates the drop target in a capture of its own, after the
           // source's; agent-device takes both refs from the newest one only.
+          // A retry finds the drop target again by its own locator, like the source.
           const source = this.current(target);
-          const destination = this.current(this.resolveRef(action.target));
+          const destination = covered === undefined ? this.current(this.resolveRef(action.target)) : this.locatedAgain(this.resolveRef(action.target));
           return input.send(() =>
             client.interactions.drag({
               source: this.actionTarget(source).ref,
@@ -2056,12 +2115,37 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           throw unsupported(`agent-device cannot perform "${action.kind}" on a device surface`);
       }
     };
-    try {
-      await raceAbort(() => this.track(run()), operation.signal, label);
-    } catch (cause) {
-      throw staleOr(cause, label, this.where);
+    // A test's action on a covered control tries again on a fresh capture
+    // until its budget runs out: on Android the screen a push or a drawer
+    // slides away stays in the tree, so the target reads as unmoved, and no
+    // transition wait runs while the old screen still covers it. Only a node
+    // a locator found is tried again, since only the locator says which node
+    // the fresh capture's look-alikes stand for; a drag needs both ends found so.
+    for (;;) {
+      const startedAt = Date.now();
+      try {
+        await raceAbort(() => this.track(run()), operation.signal, label);
+        break;
+      } catch (cause) {
+        // A retry the budget cut off sent nothing, and the cover is what failed the action.
+        if (covered !== undefined && !input.sentInput && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
+          throw staleOr(covered.cause, label, this.where);
+        }
+        // Another try must fit the pause, the hold, and a try as long as this
+        // one, or the timeout could cut off input already sent and hide the cover.
+        const tryMs = Date.now() - startedAt;
+        const { locatedBy } = entry;
+        if (!deterministic || locatedBy === undefined || !isCoveredRefusal(cause) || input.sentInput || input.remainingMs() <= COVER_POLL_MS + hold + tryMs ||
+          (action.kind === 'dragTo' && this.resolveRef(action.target).locatedBy === undefined)) {
+          throw staleOr(cause, label, this.where);
+        }
+        covered = { cause, locatedBy };
+      }
+      await sleep(COVER_POLL_MS, operation.signal);
     }
-    this.markAction(before);
+    // A retry that found the toggle already set sent nothing, so it is no
+    // action the next control must wait on.
+    if (covered === undefined || input.sentInput) this.markAction(before);
   }
 
   /**

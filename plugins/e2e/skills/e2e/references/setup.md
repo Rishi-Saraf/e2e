@@ -354,9 +354,10 @@ export default {
   field, on an Android device from BrowserStack, TestMu AI, or Revyl, and on
   Revyl iOS, where typing into the focused field fails at all: use `fill()`
   with the shorter text there.
-- A node the soft keyboard covers is hidden, so `toBeVisible()` fails and a
-  tap fails `ACTION_FAILED` naming the cover: dismiss the keyboard or scroll
-  the target clear.
+- A node is hidden when the soft keyboard covers it, so `toBeVisible()`
+  fails. Tapping a covered node in a test retries until the action times out,
+  then fails with `ACTION_FAILED` and names what's covering it. Dismiss the
+  keyboard or scroll the target clear.
 
 Full reference (Expo dev builds, iOS languages, timing, providers, the raw
 driver): docs/mobile.mdx, docs/reference/mobile.mdx,

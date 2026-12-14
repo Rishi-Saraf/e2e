@@ -1,6 +1,6 @@
 /** Shared helpers for the agent-device engine: error constructors, filenames, PNG headers, gestures, the screen location and size. */
 
-import type { CaptureScreenshotResult, PressOptions } from 'agent-device';
+import { isAgentDeviceError, type CaptureScreenshotResult, type PressOptions } from 'agent-device';
 import { EngineError, isTimeoutReason, withTimeout, type Momentum, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
 import type { AgentDeviceClient } from './options.ts';
 
@@ -72,11 +72,14 @@ export class InputBudget {
    * at least as long as the budget left could only be cut off mid-gesture, so
    * it is refused unsent. An input that does not answer in time may have
    * landed, so it is `ACTION_MAY_HAVE_COMMITTED` and the runner never repeats it.
+   * An input agent-device refused with `dispatched: 'no'` does not count as
+   * sent. `tooLong` replaces the refusal of a hold the budget cannot fit.
    */
-  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, holdMs = 0, kind: 'input' | 'swipe' = 'input'): Promise<T> {
+  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, holdMs = 0, kind: 'input' | 'swipe' = 'input', tooLong?: () => Error): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
     if (holdMs >= remaining) {
+      if (tooLong !== undefined) return Promise.reject(tooLong());
       return Promise.reject(
         new EngineError(
           'NOT_ACTIONABLE',
@@ -88,7 +91,14 @@ export class InputBudget {
     const answerMs = Math.max(remaining, MIN_ANSWER_MS);
     const deadline = new AbortController();
     const requestSignal = AbortSignal.any([this.signal, deadline.signal]);
-    const pending = this.track(dispatch(requestSignal), kind);
+    const sentBefore = this.sent;
+    const pending = this.track(
+      dispatch(requestSignal).catch((cause: unknown) => {
+        if (isAgentDeviceError(cause) && cause.details?.dispatched === 'no') this.sent = sentBefore;
+        throw cause;
+      }),
+      kind,
+    );
     this.sent = true;
     return withTimeout(pending, answerMs, () => {
       deadline.abort();
@@ -125,6 +135,11 @@ export class InputBudget {
     return this.sent || mutated
       ? this.maybeCommitted()
       : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before it was sent`, { retryable: false, cause });
+  }
+
+  /** Whether an input of this operation went out, or may have. */
+  get sentInput(): boolean {
+    return this.sent;
   }
 
   /** Milliseconds left of the budget; zero or less once it is spent. */
