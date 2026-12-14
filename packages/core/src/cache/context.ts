@@ -210,7 +210,7 @@ export interface SurvivedFailure {
  *
  * `place` says where a staged step stands in the record `settlement` counts
  * by, for a cache that staged by the indexes of another record (the one of
- * a context `context.create()` made, whose steps are told in the test's):
+ * a context `launch()` made, whose steps are told in the test's):
  * the outcomes are keyed by that place. A step with none there was
  * confirmed by nothing, and has no outcome to tell.
  */
@@ -279,7 +279,7 @@ export function createAgentCacheContext(options: {
   readonly recordings?: StoredRecordings | undefined;
   /**
    * The name of the context whose agent steps these are, for one
-   * `context.create()` made beside the test's own (`StepRecord.actor`). It
+   * `launch()` made beside the test's own (`StepRecord.actor`). It
    * joins each key and each entry's step, so two contexts given the same
    * instruction record and replay apart, each counting its own occurrences.
    */

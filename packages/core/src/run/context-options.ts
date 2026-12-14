@@ -16,13 +16,13 @@ const TAKEN_NAMES: readonly (readonly [RegExp, string])[] = [
   [/^video$/i, "the test's own video is called that"],
 ];
 
-/** Refuses a name `context.create()` cannot give a context: one outside the filename alphabet, or one the report already uses. */
-export function checkContextName(name: unknown): asserts name is string {
+/** Rejects invalid file names and names reserved by the report. */
+export function checkContextName(name: unknown, api = 'context.create()'): asserts name is string {
   if (typeof name !== 'string' || !CONTEXT_NAME_PATTERN.test(name)) {
-    throw new TestError('INVALID_ARGUMENT', `context.create() needs a name of 1 through 64 ASCII letters, numbers, "_", "-", or ".", got ${JSON.stringify(name)}: it names the context's steps, video, and recordings`);
+    throw new TestError('INVALID_ARGUMENT', `${api} needs a name of 1 through 64 ASCII letters, numbers, "_", "-", or ".", got ${JSON.stringify(name)}: it names the context's steps, video, and recordings`);
   }
   const taken = TAKEN_NAMES.find(([pattern]) => pattern.test(name));
-  if (taken !== undefined) throw new TestError('INVALID_ARGUMENT', `context.create() cannot name a context "${name}": ${taken[1]}`);
+  if (taken !== undefined) throw new TestError('INVALID_ARGUMENT', `${api} cannot name a context "${name}": ${taken[1]}`);
 }
 
 /** Validates cancellation before reserving a context or starting an engine. */

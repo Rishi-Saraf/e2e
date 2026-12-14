@@ -20,6 +20,7 @@ import {
   OperationQueue,
   matchesText,
   rejectUnknownOptions,
+  raceAbort,
   LOCATOR_ACTION_KINDS,
   POINTER_ACTION_KINDS,
   TestError,
@@ -52,7 +53,7 @@ import {
 } from '@e2e-dev/core/engine';
 import type { AppOpenOptions } from '@e2e-dev/core';
 import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatchPointerAction } from './actions.ts';
-import { isBrowserName, type BrowserName } from './browser-connection.ts';
+import { BrowserConnection, isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
 import { pressCharacter, pressCharacterOn, requireCharacterPress } from './press-character.ts';
 import { AttemptSession, type AttemptTab, type StorageState } from './attempt-session.ts';
@@ -193,9 +194,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   /** Reports one event to the harness; a listener that throws is ignored. */
   readonly emit: (event: EngineEvent) => void;
 
+  private readonly dedicated: BrowserConnection | undefined;
+
   /** `dir` is the handle's own directory for its video segments and downloads, removed when it closes. */
   private constructor(readonly worker: WebWorker, options: EngineOpenOptions, readonly dir: string) {
     const { settings } = worker;
+    this.dedicated = settings.dedicatedProcess ? new BrowserConnection() : undefined;
     this.browserName = settings.browserName;
     this.testIdAttribute = settings.testIdAttribute;
     this.attemptId = options.attemptId ?? randomUUID();
@@ -245,7 +249,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       viewport: settings.viewport,
       screencast: settings.screencast,
       media: settings.media,
-      acquire: (signal) => worker.acquireBrowser(signal),
+      acquire: (signal) => worker.acquireBrowser(signal, this.dedicated),
       contextOptions: {
         viewport: settings.viewport,
         ...(settings.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: settings.deviceScaleFactor }),
@@ -305,6 +309,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       if (session !== undefined) await session.close(options.signal);
     } finally {
       try {
+        if (this.dedicated !== undefined) await raceAbort(this.dedicated.dispose(), options.signal, 'closing the dedicated browser');
         if (lease !== undefined) await this.worker.leases?.releaseLease(lease, options.signal);
       } finally {
         this.worker.forget(this);

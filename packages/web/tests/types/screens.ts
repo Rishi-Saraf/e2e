@@ -73,16 +73,16 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
   await blank.activate();
 });
 
-test('a context a web test makes is a web context', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
-  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+test('a context a web test makes is a web context', { session: 'author', sessions: ['reviewer'] }, async ({ launch }) => {
+  const reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
   void (reviewer satisfies WebContext);
   void (reviewer.screen satisfies WebScreen);
   void ((await reviewer.newScreen()) satisfies WebScreen);
-  void ((await reviewer.create({ name: 'third' })) satisfies WebContext);
+  void ((await launch({ name: 'third' })) satisfies WebContext);
   await reviewer.close();
   // @ts-expect-error close() replaced dispose()
   await reviewer.dispose();
-  void ((await context.create({ session: 'reviewer' })) satisfies WebContext);
+  void ((await launch({ name: 'another', options: { dedicatedProcess: true } })) satisfies WebContext);
   // @ts-expect-error sessions lists session names.
   test('lists sessions', { sessions: 'reviewer' }, async () => undefined);
 });

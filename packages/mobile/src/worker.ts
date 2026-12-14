@@ -2,7 +2,7 @@
  * One worker's scope on a mobile target (`start`): the device `prepare`
  * handed it, driven by one surface that stays warm across the worker's
  * handles, so `open()` costs no more than a launch-free handle switch. A
- * second handle open at once (`context.create()`) takes another free device
+ * second handle open at once (`launch()`) takes another free device
  * from the pool under a session of its own, and closes it when it closes.
  */
 

@@ -53,7 +53,7 @@ The runner no longer closes the context or includes its steps, screenshots,
 or videos in the test report. Use `await using` or call `await context.close()`
 for each context.
 For automatic cleanup and reporting, call
-[`context.create()`](/reference/context#create) on the test's `context` fixture.
+[the `launch` fixture](/reference/context#launch).
 
 ```ts
 await using context = await launch(web(), {
@@ -215,7 +215,7 @@ from `@e2e-dev/core` for a helper that works with every engine, or use
 `Context<WebEngine>` for one that needs browser methods.
 
 The [test fixture](/reference/context#types) uses `Context` from `e2e`.
-It has `name` and `target`, and its `create()` also accepts a saved session.
+It has `name` and `target`, and the runner's `launch` fixture also accepts a saved session.
 
 | Member | Returns |
 | --- | --- |

@@ -9,7 +9,7 @@ const SURFACES = [
   {
     path: '/login',
     title: 'Authentication & Sessions',
-    detail: 'HttpOnly session cookies, localStorage preferences, session.save/restore, and context.create() multi-user isolation.',
+    detail: 'HttpOnly session cookies, localStorage preferences, session.save/restore, and multi-user isolation with launch({ name }).',
   },
   {
     path: '/cookies',

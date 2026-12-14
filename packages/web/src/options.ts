@@ -54,6 +54,8 @@ export interface WebScreencastOptions {
 
 /** Options of the browser engine. */
 export interface WebOptions {
+  /** Give each handle its own local browser process. By default isolated contexts share the worker's browser. */
+  readonly dedicatedProcess?: boolean;
   /**
    * Browser to launch, `chromium` by default. A `BrowserProvider` leases
    * hosted browsers instead: one per worker slot at `prepare`, or one per

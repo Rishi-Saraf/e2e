@@ -15,7 +15,7 @@
  *
  * The lifecycle has three stages: `prepare` once per run in the orchestrator,
  * `start` once per worker or host, and `open` once per isolated handle (a
- * test's context, and each `context.create()`). Every operation is a member
+ * test's context, and each `launch({ name })`). Every operation is a member
  * of the handle `open` returns and takes its `EngineCall` last; what the
  * handle declares is what the target can do while it is open.
  *
@@ -36,7 +36,7 @@ export { rejectUnknownKeys, rejectUnknownOptions, timeoutOption } from '../inter
 export { validateJsonValue, type JsonValueRules } from '../internal/json-value.ts';
 export { describePattern, matchesText, toTextPattern } from '../internal/text.ts';
 export { resolveExpression, type ResolveExpressionOptions } from './resolve.ts';
-export type { TestContext, TestWindowContext, TextMatch } from '../types.ts';
+export type { LaunchFixture, TestLaunchOptions, TestContext, TestWindowContext, TextMatch } from '../types.ts';
 export { callAborted, CallBudget, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from './timing.ts';
 export { Deadline, pollCondition, sleep, withTimeout, withinCleanupBudget, type PollConditionOptions } from '../internal/time.ts';
 export { navigationLabel, resolveNavigationUrl, sameSite, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
@@ -111,7 +111,7 @@ export { guardKeyboard, keyLabel } from '../internal/keys.ts';
  * target can do is graded from the handle `worker.open()` returns, so one
  * engine may open handles that differ (a second device without a camera).
  */
-export interface Engine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> {
+export interface Engine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>, Options extends object = object> {
   // ---- static: read at config load ----
 
   /** Engine name, for diagnostics. */
@@ -147,6 +147,12 @@ export interface Engine<WorkerData = undefined, Platform extends string = string
    * as one failed check of the target.
    */
   doctor?(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]>;
+
+  /** Validate overrides and identify replay-relevant settings without secrets. Only the same target receives its prepared worker data. */
+  forLaunch?(options: Options, worker?: WorkerData): {
+    readonly engine: EngineHandle<WorkerData, Platform, Extension, Options>;
+    readonly replayKey: string;
+  };
 
   // ---- run setup: once per run, in the orchestrator process ----
 
@@ -476,7 +482,7 @@ export interface EngineWorker<Extension extends AnyEngineExtension = AnyEngineEx
    * Opens one isolated client handle (a browser context, an app instance)
    * with cookies, storage, and app data of its own, running beside any other
    * this worker has open. Core opens one per attempt and one per
-   * `context.create()`, and disposes each when its context ends. Throw
+   * `launch({ name })`, and disposes each when its context ends. Throw
    * `UNSUPPORTED_CAPABILITY` when there is no room for another. What the
    * handle declares is what the target can do while it is open.
    */
@@ -492,7 +498,7 @@ export interface EngineOpenOptions {
   /**
    * The id of the attempt the handle serves. Name what the handle leases or
    * records outside the machine by it. A test's or serial group's handle gets
-   * the attempt's `id` in `report.json`; a handle from `context.create()` or
+   * the attempt's `id` in `report.json`; a handle from `launch({ name })` or
    * `launch()` gets a fresh id of its own (a made context's steps record
    * under its parent attempt). Core passes it on every open; an engine opened
    * another way generates its own when it is absent.
@@ -861,8 +867,7 @@ type AppExtension<Members extends object> = {} extends Members ? { readonly app?
  * types only, for `launch` and `test.extend`: `ScreenMembers` is what
  * each screen has beyond `Screen`, as `screen` adds it, `Windowed` the screens the handle holds
  * (`EngineWindowing`), `AppType` the app's members and open options, and `MultiContext`
- * whether `context.create()` is supported (`false` omits `create()` from the
- * context type, as `desktop()` does).
+ * whether a test can launch another handle on its own worker.
  */
 export type EngineExtension<
   Context extends object = Record<string, unknown>,
@@ -971,7 +976,7 @@ export interface EngineStepOptions<Args extends unknown[]> {
  * `context` without a hand-written argument; it is a type only, and no
  * engine carries a value under `engineExtension`.
  */
-export interface EngineHandle<WorkerData = unknown, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> extends Engine<WorkerData, Platform, Extension> {
+export interface EngineHandle<WorkerData = unknown, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>, Options extends object = object> extends Engine<WorkerData, Platform, Extension, Options> {
   /** The engine's `start`, or one whose worker opens handles that declare nothing when the engine left it out. */
   start(options: EngineStartOptions<WorkerData>): Promise<EngineWorker<Extension>>;
   readonly [engineBrand]: true;

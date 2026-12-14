@@ -24,7 +24,7 @@ test runner: there is no config file, no report, and no `expect`.
 | Give a coding agent a live session on your app | The [MCP server](/coding-agents#let-the-agent-use-the-app) |
 | Drive an app from your own program: a script, a scraper, a bot, test data setup | `@e2e-dev/core` |
 | Drive e2e's engines and agent inside Playwright Test, Vitest, or another test runner | `@e2e-dev/core`. See [Use in another test runner](#use-in-another-test-runner). |
-| Include a second user's steps and video in an `e2e` test report | [`context.create()`](/reference/context#create). The test closes the context automatically. |
+| Include a second user's steps and video in an `e2e` test report | [the `launch` fixture](/reference/context#launch). The test closes the context automatically. |
 
 From `@e2e-dev/core` 0.27.0, `launch()` runs independently even inside an
 `e2e` test. Its steps and videos stay out of the test report. Close each

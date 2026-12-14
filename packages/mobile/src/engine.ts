@@ -9,7 +9,7 @@
 
 import { createRequire } from 'node:module';
 import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
-import { ConfigurationError, defineEngine, raceAbort, type EngineExtension, type EngineHandle } from '@e2e-dev/core/engine';
+import { ConfigurationError, defineEngine, raceAbort, rejectUnknownKeys, type EngineExtension, type EngineHandle } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import { mobileApp, validateApp } from './app.ts';
 import type { MobileWorkerData } from './bindings.ts';
@@ -48,7 +48,11 @@ export type MobileExtension = EngineExtension<
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface MobileEngine<Platform extends string = string> extends EngineHandle<MobileWorkerData, Platform, MobileExtension> {}
+export interface MobileEngine<Platform extends string = string> extends EngineHandle<MobileWorkerData, Platform, MobileExtension, MobileLaunchOptions> {}
+
+export interface MobileLaunchOptions {
+  readonly device: string;
+}
 
 /** The runtime behind each engine this package created, for `@e2e-dev/mobile/tools`. */
 const runtimes = new WeakMap<EngineHandle, MobileRuntime>();
@@ -56,10 +60,19 @@ const runtimes = new WeakMap<EngineHandle, MobileRuntime>();
 /** Assembles the engine for one runtime. Exported for tests that script the client. */
 export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>): MobileEngine<Platform> {
   const { platform } = runtime.options;
-  const engine = defineEngine<MobileWorkerData, Platform, MobileExtension>({
+  const engine = defineEngine<MobileWorkerData, Platform, MobileExtension, MobileLaunchOptions>({
     name: 'mobile',
     version: ownVersion(),
     platform,
+    forLaunch(overrides, worker) {
+      rejectUnknownKeys('launch() options', overrides, ['device']);
+      const { device } = overrides;
+      if (typeof device !== 'string' || device.trim() === '') throw new ConfigurationError('INVALID_CONFIG', 'launch() needs a non-empty device name or id');
+      if (!runtime.pool.drivesLocalDevices) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'launch() cannot select a local device on a leased target');
+      const options = { ...runtime.options, device };
+      const pool = new DevicePool(options, runtime.createClient, { reserved: worker?.reservedDevices ?? [] });
+      return { engine: buildEngine({ ...runtime, options, pool }), replayKey: device };
+    },
     validate: (app, options) => validateApp(app, options.fileApp === true, platform),
     // Under the `session` option or a session of its own: the checks bind no worker's device.
     doctor: async (options) => {

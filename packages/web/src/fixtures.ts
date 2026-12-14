@@ -1,7 +1,8 @@
 /** What a `web()` target adds to a test's `context` and each `screen`, as types only. */
 
+import type { WebLaunchOptions } from './engine.ts';
 import type { ActionOptions, App, JsonValue, Keyboard, Locator, WindowScreen } from '@e2e-dev/core';
-import type { EngineExtension, ScreenScope, Expectable, TestWindowContext } from '@e2e-dev/core/engine';
+import type { LaunchFixture, EngineExtension, ScreenScope, Expectable, TestWindowContext } from '@e2e-dev/core/engine';
 import type { Browser, BrowserExpectation, BrowserMembers, WebMetadata } from './browser.ts';
 
 /**
@@ -148,6 +149,7 @@ export interface WebContext extends TestWindowContext<WebScreen, 'web', WebMetad
  * `screen` with what a tab adds.
  */
 export interface WebFixtures {
+  readonly launch: LaunchFixture<WebContext, WebLaunchOptions>;
   readonly app: WebApp;
   readonly context: WebContext;
   readonly screen: WebScreen;

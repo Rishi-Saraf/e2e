@@ -41,7 +41,7 @@ To override targets with `--target` or `E2E_BIDI_BROWSER` (`chromium`, `firefox`
 | --- | --- |
 | `/` | Navigation hub linking every test page |
 | `/navigation` | `navigate` (`load` / `domcontentloaded`), `reload`, `back`, `forward`, `url`, `title`, `waitForURL`, `toHaveURL`, `toHaveTitle`, `toHaveClass`, `evaluate` |
-| `/login`, `/dashboard`, `/cookies` | `cookies`, `setCookies`, `clearCookies`, `HttpOnly` + `localStorage` session save/restore, `context.create()` multi-user isolation |
+| `/login`, `/dashboard`, `/cookies` | `cookies`, `setCookies`, `clearCookies`, `HttpOnly` + `localStorage` session save/restore, multi-user isolation with `launch({ name })` |
 | `/controls` | Inputs, secrets, checkboxes, switches, radios, `<select>`, delayed enabled, disclosure, tabs, locators, `focus`/`blur`, `setInputFiles` (direct & file chooser) |
 | `/interactions` | `tap`, `doubleTap`, `secondaryTap`, multi-tap, modifiers, `hover`, `longPress`, pointer & HTML5 drag-and-drop, viewport point actions, `scrollIntoView`, `scrollTo`, `swipe`, `mouse.wheel`, `toBeInViewport` |
 | `/keyboard` | `locator.press`, `screen.keyboard` (`press`/`down`/`up`/`type`), `contenteditable` |

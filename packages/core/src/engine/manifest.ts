@@ -11,9 +11,9 @@ import type { JsonPrimitive, JsonValue } from '../types.ts';
 import type { AnyEngineExtension, Engine, EngineExtension, EngineHandle, EngineSessionHandle, EngineWorker } from './index.ts';
 
 /** Every key an engine may declare; anything else is rejected at config load. */
-const KNOWN_KEYS = ['name', 'version', 'platform', 'validate', 'doctor', 'prepare', 'start'] as const satisfies readonly (keyof Engine)[];
+const KNOWN_KEYS = ['name', 'version', 'platform', 'validate', 'doctor', 'forLaunch', 'prepare', 'start'] as const satisfies readonly (keyof Engine)[];
 
-const FUNCTION_MEMBERS = ['validate', 'doctor', 'prepare', 'start'] as const;
+const FUNCTION_MEMBERS = ['validate', 'doctor', 'forLaunch', 'prepare', 'start'] as const;
 
 /** Members of the handle `worker.open()` returns, refused on the engine with a message that says where they go. */
 const HANDLE_MEMBERS: readonly string[] = [
@@ -89,9 +89,9 @@ export type JsonWorkerCheck<WorkerData> = unknown extends WorkerData
  * through the prototype chain and binding every function to the spec, so a
  * class instance (own state fields included) is as valid a body as a literal.
  */
-export function defineEngine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>>(
-  declared: Engine<WorkerData, Platform, Extension> & JsonWorkerCheck<NoInfer<WorkerData>>,
-): EngineHandle<WorkerData, Platform, Extension> {
+export function defineEngine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>, Options extends object = object>(
+  declared: Engine<WorkerData, Platform, Extension, Options> & JsonWorkerCheck<NoInfer<WorkerData>>,
+): EngineHandle<WorkerData, Platform, Extension, Options> {
   const spec = declared as Engine<unknown, string, AnyEngineExtension>;
   if (typeof spec !== 'object' || spec === null) {
     throw new ConfigurationError('INVALID_CONFIG', 'defineEngine requires an engine object');
@@ -133,7 +133,7 @@ export function defineEngine<WorkerData = undefined, Platform extends string = s
   }
   engine['start'] ??= startEmpty;
   // oxlint-disable-next-line e2e/no-chained-type-assertions -- assembled key by key above, so the record is an Engine by construction
-  return Object.freeze({ ...engine, [engineBrand]: true as const }) as unknown as EngineHandle<WorkerData, Platform, Extension>;
+  return Object.freeze({ ...engine, [engineBrand]: true as const }) as unknown as EngineHandle<WorkerData, Platform, Extension, Options>;
 }
 
 /** True for a defineEngine-branded handle, across realms. */

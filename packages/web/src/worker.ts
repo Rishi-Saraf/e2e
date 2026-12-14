@@ -54,6 +54,7 @@ const DEFAULT_TEST_ID_ATTRIBUTE = 'data-testid';
 
 /** `web()`'s options as every worker and handle reads them, resolved once at config load. */
 export interface WebSettings {
+  readonly dedicatedProcess: boolean;
   readonly browserName: BrowserName;
   readonly provider: BrowserProvider | undefined;
   readonly connect: WebConnectOptions | undefined;
@@ -80,6 +81,7 @@ export function webSettings(options: WebOptions, provider: BrowserProvider | und
   const browserName = typeof options.browser === 'string' ? options.browser : 'chromium';
   return {
     browserName,
+    dedicatedProcess: options.dedicatedProcess ?? false,
     provider,
     connect: options.connect,
     chromiumSandbox: options.chromiumSandbox ?? defaultChromiumSandbox(),
@@ -179,7 +181,7 @@ export class WebWorker implements EngineWorker<WebExtension> {
     const worker = new WebWorker(settings, options);
     const settled = await Promise.allSettled([
       worker.initScripts.load(options.projectRoot),
-      isPersistent(settings) ? undefined : worker.acquireBrowser(options.signal),
+      isPersistent(settings) || settings.dedicatedProcess ? undefined : worker.acquireBrowser(options.signal),
     ]);
     const failed = settled.find((outcome) => outcome.status === 'rejected');
     if (failed !== undefined) {
@@ -268,13 +270,13 @@ export class WebWorker implements EngineWorker<WebExtension> {
    * the endpoint is resolved: a cancelled caller must never provision a
    * remote session it will not use.
    */
-  async acquireBrowser(signal: AbortSignal): Promise<Browser> {
+  async acquireBrowser(signal: AbortSignal, connection = this.connection): Promise<Browser> {
     const { settings } = this;
     const verb = settings.connect === undefined && this.leases === undefined ? 'launch' : 'connect';
     if (signal.aborted) throw cancelled(`browser ${verb} cancelled`);
     try {
       return await raceAbort(
-        this.connection.acquire({
+        connection.acquire({
           name: settings.browserName,
           headed: this.headed,
           timeoutMs: BROWSER_LAUNCH_TIMEOUT_MS,

@@ -39,7 +39,7 @@ export interface FailureEvidenceOptions {
   readonly error: E2EError;
   /**
    * Whether the step that failed ran on `session`. False for a step of a
-   * context the test made beside it (`context.create()`): the screen is still the
+   * context the test made beside it (`launch()`): the screen is still the
    * test's own to show, but the failed locator was never asked of it.
    */
   readonly ownStep: boolean;

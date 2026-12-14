@@ -3,7 +3,7 @@
  * an empty user-data directory of the handle's own, its windows read by the
  * in-page reader the web engines use, carried over the DevTools protocol, and
  * driven with trusted input events. Each handle owns its own app process and
- * user-data directory, so a second one (`context.create()`) shares nothing
+ * user-data directory, so a second one (`launch()`) shares nothing
  * with the first. Everything here goes through the engine contract of
  * `@e2e-dev/core/engine` and the DevTools protocol itself: the engine starts
  * the binary and speaks the protocol with no library between.

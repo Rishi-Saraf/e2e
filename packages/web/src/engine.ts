@@ -73,7 +73,10 @@ export function surfaceOf(engine: unknown): PlaywrightLiveSurface | undefined {
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface WebEngine extends EngineHandle<WebWorkerData, 'web', WebExtension> {}
+export interface WebEngine extends EngineHandle<WebWorkerData, 'web', WebExtension, WebLaunchOptions> {}
+
+/** The options a runner launch can override without changing the target's credentials or browser source. */
+export type WebLaunchOptions = Pick<WebOptions, 'dedicatedProcess' | 'viewport'>;
 
 /** Creates one Playwright engine: one browser per worker, one browser context per open handle. */
 export function web(options: WebOptions = {}): WebEngine {
@@ -97,6 +100,12 @@ export function web(options: WebOptions = {}): WebEngine {
   }
   rejectUnknownKeys('web()', options, WEB_OPTION_KEYS);
   const provider = resolveBrowser(options.browser);
+  if (options.dedicatedProcess !== undefined && typeof options.dedicatedProcess !== 'boolean') {
+    throw new ConfigurationError('INVALID_CONFIG', 'web() dedicatedProcess must be a boolean');
+  }
+  if (options.dedicatedProcess && (provider !== undefined || options.connect !== undefined)) {
+    throw new ConfigurationError('INVALID_CONFIG', 'web() dedicatedProcess requires a local browser');
+  }
   if (provider !== undefined && options.connect !== undefined) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -133,10 +142,22 @@ export function web(options: WebOptions = {}): WebEngine {
       `${mode} uses a persistent context; ${creationOptions.join(', ')} ${creationOptions.length === 1 ? 'requires' : 'require'} a newly created context`,
     );
   }
-  const handle = defineEngine<WebWorkerData, 'web', WebExtension>({
+  const handle: WebEngine = defineEngine<WebWorkerData, 'web', WebExtension, WebLaunchOptions>({
     name: 'web',
     version: ownVersion(),
     platform: 'web',
+    forLaunch(overrides) {
+      rejectUnknownKeys('launch() options', overrides, ['viewport', 'dedicatedProcess']);
+      const { viewport = options.viewport, dedicatedProcess = settings.dedicatedProcess } = overrides;
+      const size = viewport === undefined ? settings.viewport : viewport;
+      const replayKey = JSON.stringify([size?.width, size?.height, dedicatedProcess]);
+      if (viewport === options.viewport && dedicatedProcess === settings.dedicatedProcess) return { engine: handle, replayKey };
+      if (settings.connect?.reconnectEndpoint !== undefined) {
+        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'launch() cannot override a persistent browser with one reconnectEndpoint');
+      }
+      const engine = web({ ...options, ...(viewport === undefined ? {} : { viewport }), dedicatedProcess });
+      return { engine, replayKey };
+    },
     validate: (app, validateOptions) => validateApp(app, validateOptions, options, mode),
     prepare: (prepareOptions) => prepareWeb(settings, prepareOptions),
     doctor: (doctorOptions) => doctorWeb(settings, doctorOptions),
@@ -149,6 +170,7 @@ export function web(options: WebOptions = {}): WebEngine {
 /** Every option `web()` takes, kept equal to `WebOptions` by the compiler. */
 const WEB_OPTION_KEYS: readonly string[] = Object.keys({
   browser: true,
+  dedicatedProcess: true,
   chromiumSandbox: true,
   viewport: true,
   deviceScaleFactor: true,

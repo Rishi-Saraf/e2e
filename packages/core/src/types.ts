@@ -15,7 +15,7 @@ import type { EngineBasicAuth, EngineHandle } from './engine/index.ts';
 import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
 import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
-import type { ContextBase, ContextOptions, WindowScreens } from './types/context.ts';
+import type { ContextBase, WindowScreens } from './types/context.ts';
 
 export type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
 export type { CacheReadResult, CacheStore } from './cache/store.ts';
@@ -666,38 +666,30 @@ export interface ScreenMatcher {
   url?: string | RegExp;
 }
 
-/**
- * The runner's context fixture. Each test has its own context and can
- * create siblings on the same target, optionally from saved sessions.
- */
+/** One client of the app, either the test's default or a named launch. */
 export interface TestContext<Platform extends string = string, Metadata = object> extends ContextBase<Platform, Metadata> {
   /** `default` for the test's own context. */
   readonly name: string;
   /** The name of the config target the context runs on. */
   readonly target: string;
-  /**
-   * Makes another context of the test on the same target: a second user,
-   * with cookies, storage, and app data of its own, and its own `app`,
-   * `screen`, and `agent`. It gets the target's app as configured, and does
-   * not run the target's `app.command`. It is closed with the test, or
-   * earlier through its `close()`. Rejects with `UNSUPPORTED_CAPABILITY` on
-   * an engine that cannot host a second one, and outside a test.
-   */
-  create(options?: TestContextOptions): Promise<this>;
-  /** Closes a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context closes with the test, and throws here. */
+  /** A named launch can close early. The runner closes the default context. */
   close(): Promise<void>;
-  /** `close()` on a context `create()` made; nothing on the test's own context, which closes with the test. */
-  [Symbol.asyncDispose](): Promise<void>;
 }
 
-/** What `context.create()` takes. */
-export interface TestContextOptions extends ContextOptions {
-  /**
-   * A session a setup test saved, which the context starts from. The test
-   * lists it in its `sessions` option, so that setup runs first. Use either
-   * `session` or `storage` to restore a context.
-   */
-  session?: string;
+/** Options for the runner's launch fixture. A context starts from at most one source of saved state. */
+export type TestLaunchOptions<Options = object> = {
+  /** Unique across this attempt, including after close. Used for steps, artifacts and replay. */
+  readonly name: string;
+  /** The configured target name. Defaults to the test's target. */
+  readonly target?: string;
+  /** Overrides the engine accepts for this launch. */
+  readonly options?: Options;
+} & ({ session?: string; storage?: never } | { storage?: Blob; session?: never });
+
+/** The test's own engine is known even when an imported test has no config to type other targets. */
+export interface LaunchFixture<Own = TestContext, Options = object> {
+  (options: TestLaunchOptions<Options> & { target?: never }): Promise<Own>;
+  (options: TestLaunchOptions & { target: string }): Promise<TestContext>;
 }
 
 /** The context of an engine with more than one screen: the web, Electron, and the desktop. `S` is the engine's screen. */
@@ -967,6 +959,8 @@ export interface SetupSession {
 }
 
 export interface TestFixtures {
+  /** Opens an isolated client. Its steps and artifacts belong to this test, which also closes it. */
+  readonly launch: LaunchFixture;
   /** Agent steps. Acquiring the built-in agent without a configured model is `MODEL_UNAVAILABLE`. */
   readonly agent: Agent;
   /** The app under test: `app.open()` and `app.close()`; `context.app` is the same object. */

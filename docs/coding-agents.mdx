@@ -172,7 +172,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ag
 - **A separate session for each user, and no secrets in the test.** A
   [setup test](/authentication) signs in with `credentials.user(name)` and
   saves that user's session. A flow like chat adds the second user with
-  [`context.create()`](/reference/context#create), starting from that
+  [`launch({ name })`](/reference/context#launch), starting from that
   user's saved session.
 
 While iterating, the agent runs only the test it's editing, by line number,

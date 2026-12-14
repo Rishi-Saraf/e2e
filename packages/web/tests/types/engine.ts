@@ -23,11 +23,13 @@ webConfigTest('reads the web context', async ({ context }) => { await context.ne
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 webConfigTest.beforeAll(({ context }) => void context);
 
-// createTest preserves the web context type on context.create().
+// createTest preserves the web context type on launch().
 const createdWebTest = createTest(defineConfig({ targets: [{ engine: web() }] }));
-createdWebTest('preserves web context on create()', async ({ context }) => {
-  const second = await context.create({ name: 'second' });
+createdWebTest('preserves web context on launch()', async ({ launch }) => {
+  const second = await launch({ name: 'second' });
   await second.cookies();
+  const other = await launch({ name: 'other', target: 'web', options: { dedicatedProcess: true } });
+  await other.cookies();
   await second.newScreen();
   await second.close();
 });

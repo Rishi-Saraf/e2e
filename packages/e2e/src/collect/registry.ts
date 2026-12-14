@@ -548,7 +548,7 @@ function validateTargetsOption(targets: unknown, label: string): void {
 
 /**
  * `sessions` lists the saved sessions the test starts more contexts from
- * (`context.create({ session })`), by the names setup tests declare.
+ * (`launch({ name, session })`), by the names setup tests declare.
  */
 function validateSessionsOption(sessions: unknown, label: string): void {
   if (!Array.isArray(sessions)) {

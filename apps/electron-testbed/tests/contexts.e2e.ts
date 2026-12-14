@@ -6,9 +6,9 @@ interface Bridge {
 }
 
 test.describe('contexts', () => {
-  test('a second app process keeps data of its own', async ({ app, screen, context }) => {
+  test('a second app process keeps data of its own', async ({ app, screen, launch }) => {
     await app.open();
-    const second = await context.create({ name: 'second' });
+    const second = await launch({ name: 'second' });
     expect(second.name).toBe('second');
     await second.app.open();
 

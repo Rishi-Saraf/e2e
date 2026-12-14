@@ -30,7 +30,6 @@ Reports use the new method names. Electron and desktop reject `screen.navigate()
   });
 ```
 
-- **Contexts**: `context.create()` takes an optional `name`; an unnamed one is reported as `context-1`, `context-2`, and so on, skipping names already used in the test.
 - **Storage**: a test's `context` has `storage` too. `context.storage.set()` and `clear()` close the app and leave it closed: call `app.open()` after them.
 - **Keyboard**: `screen.keyboard.type()` and `press()` refuse a `Secret` with `POLICY_DENIED` on every engine.
 - **Downloads**: a download from `context.waitForDownload()` has no `absolutePath`; `path` is absolute.

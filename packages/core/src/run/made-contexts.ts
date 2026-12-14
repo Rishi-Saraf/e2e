@@ -1,29 +1,24 @@
-/**
- * The contexts a test makes beside its own with `context.create()`: each a
- * second host of the test's target, with one session on a handle the test's
- * own engine worker opens beside the test's (`EngineWorker.open`). It joins
- * the attempt (`guest-steps.ts`): its steps are in the test's record under
- * its name, its video and screenshots among the test's artifacts, and it
- * closes with the test. It is built from the attempt's own environment, so
- * its `agent` is the test's, with a replay cache keyed by the context's key
- * (`ContextNames.take`).
- */
+/** Named clients of one test. The attempt owns their lifetime, report and replay settlement. */
 
 import type { AgentCacheContext } from '../cache/context.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { ConfigurationError, E2EError, InfrastructureError, TestError, withHint } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
-import type { TestContext, TestContextOptions } from '../types.ts';
-import { checkContextName, contextState } from './context-options.ts';
+import type { TestContext } from '../types.ts';
+import { checkContextName, checkStorage } from './context-options.ts';
 import { restoredStorage } from './storage-blob.ts';
-import { isLaunchedContext, type ContextMaker } from './context.ts';
-import { WorkerEngine, type RestoredState } from './worker-engine.ts';
+import { isLaunchedContext } from './context.ts';
+import type { WorkerEngine, RestoredState } from './worker-engine.ts';
 import type { AttemptEnvironment } from './fixtures.ts';
-import type { AttemptGuests, GuestSession, GuestSteps, MadeGuest } from './guest-steps.ts';
+import type { AttemptGuests, GuestSession, GuestSteps } from './guest-steps.ts';
 import { closeGuestSession, closeHost, openWithOutput, throwClosingErrors, type ClosingHandoff, type HostOutput } from './host-lifecycle.ts';
 import type { SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot } from './records.ts';
 import type { StepProgress, StepRecord } from './steps.ts';
-import { openSingleAttempt, type SingleAttempt, type StandaloneHostOptions } from './standalone.ts';
+import { targetIdentity, type SessionIdentity } from './sessions.ts';
+import { isEngineHandle } from '../engine/manifest.ts';
+import { canonicalDigest } from '../internal/ids.ts';
+import { isRecord } from '../internal/objects.ts';
+import { openContextAttempt, type ContextAttempt, type StandaloneHostOptions } from './standalone.ts';
 
 /** What the attempt a test runs in gives the contexts the test makes. */
 export interface ContextHosting {
@@ -38,9 +33,9 @@ export interface ContextHosting {
    * undefined when the attempt's steps neither replay nor record. `placed`
    * says where a step of the context's own record stands in the test's.
    */
-  cache(key: string, placed: (stepIndex: number) => number | undefined): AgentCacheContext | undefined;
+  cache(target: SessionIdentity, key: string, placed: (stepIndex: number) => number | undefined): AgentCacheContext | undefined;
   readonly headed: boolean;
-  /** The test's engine worker: each context opens its handle there, beside the test's. */
+  /** The runner owns this worker for the duration of the test. */
   readonly worker: WorkerEngine;
   /** Progress of a context's engine outside operations, such as a provider's session notice. */
   notice?(message: string): void;
@@ -48,63 +43,51 @@ export interface ContextHosting {
 
 const OFF = { mode: 'off', source: 'default' } as const;
 
-/** A name a test's context took for as long as it is open, with the key its files are named after. */
-export interface NamedContext extends MadeGuest {
-  /** Frees the name once the context closed: the next context of that name opens under a key of its own. */
-  release(): void;
-  /** Frees the name and its key, for a context that never opened: the next of its name takes that key, so a retry keeps its recordings' keys from run to run. */
-  giveBack(): void;
+interface LaunchDestination {
+  readonly target: ResolvedTarget;
+  readonly replayKey?: string;
 }
 
-/** The names of the contexts one test made: their files sit beside each other, on a disk that may not tell case apart. */
-export class ContextNames {
-  /** The names of the contexts open or opening, in lower case. */
-  private readonly open = new Set<string>();
-  /** How many contexts the test made under each name, in lower case. */
-  private readonly made = new Map<string, number>();
+interface LaunchRequest extends LaunchDestination {
+  readonly name: string;
+  readonly storage: Blob | undefined;
+  readonly session: string | undefined;
+}
 
-  /** Skips explicit names and contexts previously opened in this test. */
-  private nextName(): string {
-    let count = 1;
-    while ((this.made.get(`context-${count}`) ?? 0) > 0) count += 1;
-    return `context-${count}`;
+/** Resolve once, so storage, replay, fixtures and worker acquisition all use the same destination. */
+function launchTarget(environment: Pick<AttemptEnvironment, 'config' | 'target'>, worker: WorkerEngine, name: unknown, options: unknown): LaunchDestination {
+  const target = name === undefined || name === environment.target.name ? environment.target : environment.config.targets.find((item) => item.name === name);
+  if (target === undefined) throw new ConfigurationError('UNKNOWN_TARGET', `launch() needs a configured target name, got ${JSON.stringify(name)}`);
+  if (target.name !== environment.target.name && target.app.command !== undefined) {
+    throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `launch() cannot start app.command on another target "${target.name}": start the app separately`);
   }
+  if (options === undefined) return { target };
+  if (!isRecord(options)) throw new TestError('INVALID_ARGUMENT', 'launch() options must be an object');
+  if (target.engine.forLaunch === undefined) {
+    throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `target "${target.name}" does not accept launch() options`);
+  }
+  const result = target.engine.forLaunch(options, target === environment.target ? worker.workerData : undefined);
+  if (typeof result?.replayKey !== 'string') throw new ConfigurationError('INVALID_CONFIG', 'forLaunch() must return a replayKey string');
+  const { engine, replayKey } = result;
+  if (!isEngineHandle(engine) || engine.name !== target.engine.name || engine.platform !== target.platform || engine.version !== target.engine.version) {
+    throw new ConfigurationError('INVALID_CONFIG', 'forLaunch() must return a configured engine with the same name, version and platform');
+  }
+  return { target: { ...target, engine }, replayKey };
+}
 
-  /**
-   * Takes `name` for a context opening now, with its key: the name, and from
-   * the second context of that name on, its count too. The agent's
-   * recordings, the unnamed screenshots, and the video are all named after
-   * the key, so a name taken again after its context closed starts apart
-   * from the first in each. `~` is in no name, so no key is another's.
-   */
-  take(name = this.nextName()): NamedContext {
-    const lower = name.toLowerCase();
-    if (this.open.has(lower)) {
-      throw new TestError('INVALID_ARGUMENT', `context.create() already made a context named "${name}" in this test, and it is still open (case does not tell two names apart): give this one another name, or close that one first`);
-    }
-    this.open.add(lower);
-    const count = (this.made.get(lower) ?? 0) + 1;
-    this.made.set(lower, count);
-    let held = true;
-    let counted = true;
-    const release = (): void => {
-      if (!held) return;
-      held = false;
-      this.open.delete(lower);
-    };
-    return {
-      name,
-      key: count === 1 ? name : `${name}~${count}`,
-      release,
-      giveBack: () => {
-        release();
-        if (!counted) return;
-        counted = false;
-        // A failed opening frees the name before it gives the count back, so a retry may have counted past it meanwhile; its key stays its own.
-        if (this.made.get(lower) === count) this.made.set(lower, count - 1);
-      },
-    };
-  }
+/** Keep the destination visible in traces while separating parent targets and engine overrides. */
+function replayIdentity(parent: ResolvedTarget, launch: LaunchDestination): SessionIdentity {
+  const target = targetIdentity(launch.target);
+  if (target.targetId === parent.name && launch.replayKey === undefined) return target;
+  const { targetId, platform, engineName, appIdentity } = targetIdentity(parent);
+  return {
+    ...target,
+    appIdentity: canonicalDigest({
+      parent: { targetId, platform, engineName, appIdentity },
+      destination: target.appIdentity,
+      options: launch.replayKey ?? null,
+    }),
+  };
 }
 
 /** A context's part in the test that made it: the seat it holds in the attempt, and where its steps and files go once the test takes it. */
@@ -138,8 +121,8 @@ interface OwnedGuest extends ClosingHandoff {
 }
 
 /** Seats the context `made` in the attempt `guests` offers, before anything of it is awaited. */
-function ownedGuest(guests: AttemptGuests, made: MadeGuest): OwnedGuest {
-  const seat = guests.session(made);
+function ownedGuest(guests: AttemptGuests, name: string): OwnedGuest {
+  const seat = guests.session(name);
   let steps: GuestSteps | undefined;
   /** The screenshots, recordings, and downloads the context's steps are still handing on, which its close waits out. */
   const pending = new Set<Promise<void>>();
@@ -184,68 +167,66 @@ function ownedGuest(guests: AttemptGuests, made: MadeGuest): OwnedGuest {
 }
 
 /** The contexts of one attempt: none for most tests. */
-export class MadeContexts implements ContextMaker {
-  private readonly names = new ContextNames();
+export class MadeContexts {
+  private readonly names = new Set<string>();
 
   /** `environment` is the one the test's own fixtures are built from, without its owner, which holds this. */
   constructor(private readonly environment: Omit<AttemptEnvironment, 'contextOwner'>, private readonly hosting: ContextHosting) {}
 
-  create(options: unknown = {}): Promise<TestContext> {
-    let checked: TestContextOptions;
-    let made: NamedContext;
+  /** Reserve both the name and the attempt's cleanup slot before yielding to another launch. */
+  readonly launch = (options: unknown): Promise<TestContext> => {
+    let made: LaunchRequest;
     try {
-      checked = this.checkOptions(options);
-      // Taken before anything is awaited, so a second create() of the same name is refused however long this one takes.
-      made = this.names.take(checked.name);
+      made = this.checkOptions(options);
     } catch (cause) {
       return Promise.reject(cause);
     }
-    // The seat is reserved before anything is awaited too, so what opens is this test's however long it takes.
-    // One seat for the host and its session: the context is both, and its close ends both.
-    const guest = ownedGuest(this.hosting.guests, made);
-    return guest.opening(this.open(made, guest, checked).catch((cause: unknown) => {
-      // Nothing was recorded under the key of a context never seated.
-      if (guest.attached) made.release();
-      else made.giveBack();
+    const key = made.name.toLowerCase();
+    if (this.names.has(key)) {
+      return Promise.reject(new TestError('INVALID_ARGUMENT', `launch() already used the name "${made.name}" in this test: use a unique name even after close()`));
+    }
+    this.names.add(key);
+    const guest = ownedGuest(this.hosting.guests, made.name);
+    return guest.opening(this.open(made, guest).catch((cause: unknown) => {
+      // An opening that never produced a client can be retried with the same name.
+      if (!guest.attached) this.names.delete(key);
       guest.failed(cause);
       throw cause;
     }));
-  }
+  };
 
-  private checkOptions(options: unknown): TestContextOptions {
-    if (typeof options !== 'object' || options === null) {
-      throw new TestError('INVALID_ARGUMENT', 'context.create() takes an options object');
-    }
-    rejectUnknownOptions('context.create', options, ['name', 'session', 'storage', 'signal']);
-    const name: unknown = Reflect.get(options, 'name');
-    const session: unknown = Reflect.get(options, 'session');
-    if (name !== undefined) checkContextName(name);
-    const { storage, signal } = contextState(options);
-    if (session === undefined) return { name, storage, signal };
-    if (storage !== undefined) throw new TestError('INVALID_ARGUMENT', 'context.create() takes either storage or session, never both');
-    if (typeof session !== 'string' || session === '') throw new TestError('INVALID_ARGUMENT', 'context.create() session must be the name of a session a setup test saves');
-    if (!this.hosting.sessions.includes(session)) {
-      throw new ConfigurationError(
-        'INVALID_CONFIG',
-        withHint(
-          `context.create({ ${name === undefined ? '' : `name: "${name}", `}session: "${session}" }) starts from a session the test does not list, so the setup test that saves it may not have run`,
+  private checkOptions(input: unknown): LaunchRequest {
+    if (!isRecord(input)) throw new TestError('INVALID_ARGUMENT', 'launch() takes an options object with a name');
+    rejectUnknownOptions('launch', input, ['name', 'session', 'storage', 'target', 'options']);
+    const { name, session } = input;
+    checkContextName(name, 'launch()');
+    const storage = checkStorage('launch()', input['storage']);
+    const destination = launchTarget(this.environment, this.hosting.worker, input['target'], input['options']);
+    const { target } = destination;
+    if (session !== undefined) {
+      if (storage !== undefined) throw new TestError('INVALID_ARGUMENT', 'launch() takes either storage or session, never both');
+      if (typeof session !== 'string' || session === '') throw new TestError('INVALID_ARGUMENT', 'launch() session must be the name of a session a setup test saves');
+      if (target.name !== this.environment.target.name) {
+        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `launch() cannot restore session "${session}" on "${target.name}": setup sessions run on the test's own target`);
+      }
+      if (!this.hosting.sessions.includes(session)) {
+        throw new ConfigurationError('INVALID_CONFIG', withHint(
+          `launch({ name: "${name}", session: "${session}" }) starts from a session the test does not list, so the setup test that saves it may not have run`,
           `add sessions: ["${session}"] to the test's options`,
-        ),
-      );
+        ));
+      }
     }
-    return { name, session, signal };
+    return { name, session, storage, ...destination };
   }
 
-  private async open(made: NamedContext, guest: OwnedGuest, options: TestContextOptions): Promise<TestContext> {
+  private async open(made: LaunchRequest, guest: OwnedGuest): Promise<TestContext> {
     const { environment, hosting } = this;
-    const { name } = made;
-    // The app's processes run for the test's own target already; this host only drives the app.
+    const { name, session, storage } = made;
     const target: ResolvedTarget = {
-      ...environment.target, trace: OFF, video: OFF,
-      app: { ...environment.target.app, command: undefined, readyUrl: undefined },
+      ...made.target, trace: OFF, video: OFF,
+      app: { ...made.target.app, command: undefined, readyUrl: undefined },
     };
-    const { session, storage, signal } = options;
-    const state = storage !== undefined ? restoredStorage('context.create()', storage, target) : session === undefined ? undefined : await hosting.restore(session);
+    const state = storage !== undefined ? restoredStorage('launch()', storage, target) : session === undefined ? undefined : await hosting.restore(session);
     const { opened } = await openWithOutput(undefined, 'e2e-context-', async (output) => {
       // Only what the test's record lists goes to the artifact store: the copies the attempt takes of the context's video and screenshots.
       const config: ResolvedConfig = { ...environment.config, output: output.dir, artifactStore: undefined };
@@ -259,7 +240,7 @@ export class MadeContexts implements ContextMaker {
       const hostOptions: StandaloneHostOptions = {
         // It starts no app command, so no environment of one.
         config, target, env: {}, headed: hosting.headed,
-        signal: signal === undefined ? guest.signal : AbortSignal.any([guest.signal, signal]),
+        signal: guest.signal,
         services: environment.services,
         // A secret the context comes to know after the attempt released its others is withdrawn at once, not leaked into later tests.
         holdSecrets: (each) => (released ? each() : void held.push(each)),
@@ -271,34 +252,30 @@ export class MadeContexts implements ContextMaker {
     return opened;
   }
 
-  /** Opens the context's one session on a worker of its own, and hands both to the attempt. Closes them itself when it fails. */
-  private async openSession(made: NamedContext, hostOptions: StandaloneHostOptions, output: HostOutput, state: RestoredState | undefined, guest: OwnedGuest, release: () => void): Promise<TestContext> {
+  /** Hands the session to the attempt. A failed opening closes its own resources. */
+  private async openSession(made: LaunchRequest, hostOptions: StandaloneHostOptions, output: HostOutput, state: RestoredState | undefined, guest: OwnedGuest, release: () => void): Promise<TestContext> {
     const { environment, hosting } = this;
-    const { name, key } = made;
-    let single: SingleAttempt | undefined;
+    const { name } = made;
+    let single: ContextAttempt | undefined;
     let closing: Promise<void> | undefined;
     const close = (): Promise<void> => {
       closing ??= (async () => {
         const opened = single;
-        try {
-          throwClosingErrors(
-            await closeHost({
-              session: async () => (opened === undefined ? [] : closeGuestSession(opened.attempt, guest)),
-              host: { close: async () => (opened === undefined ? [] : opened.close()) },
-              output,
-            }),
-            `closing context "${name}"`,
-            `context "${name}": `,
-          );
-        } finally {
-          made.release();
-        }
+        throwClosingErrors(
+          await closeHost({
+            session: async () => (opened === undefined ? [] : closeGuestSession(opened.attempt, guest)),
+            host: { close: async () => (opened === undefined ? [] : opened.close()) },
+            output,
+          }),
+          `closing context "${name}"`,
+          `context "${name}": `,
+        );
       })();
       return closing;
     };
     try {
       const { test } = environment;
-      single = await openSingleAttempt(hostOptions, {
+      single = await openContextAttempt(hosting.worker, hostOptions, {
         signal: hostOptions.signal,
         agent: environment.agent,
         mirror: (progress, record) => {
@@ -317,21 +294,19 @@ export class MadeContexts implements ContextMaker {
         },
         ...(state === undefined ? {} : { state }),
         environment: (own) => {
-          const cache = hosting.cache(key, guest.placed);
+          const cache = hosting.cache(replayIdentity(environment.target, made), name, guest.placed);
           return {
-            // `toHaveScreenshot` keeps the context's screenshots beside the test file too; the owner's key names the unnamed ones apart from the test's own.
+            // `toHaveScreenshot` keeps the context's screenshots beside the test file too; the owner's name names the unnamed ones apart from the test's own.
             ...(test === undefined ? {} : { test }),
             attempt: { ...own.attempt, titlePath: environment.attempt.titlePath, index: environment.attempt.index },
             agentContext: environment.agentContext,
             models: environment.models,
             ...(cache === undefined ? {} : { cache }),
-            contextOwner: { kind: 'made', contexts: this, name, key, close },
+            contextOwner: { kind: 'made', name, close },
           };
         },
       }, {
-        borrows: hosting.worker,
-        engine: (options) => new WorkerEngine(options),
-        identity: () => ({ testId: environment.attempt.testId, segments: ['context', key] }),
+        identity: () => ({ testId: environment.attempt.testId, segments: ['context', name] }),
       });
       const opened = single.attempt;
       if (!guest.attach({ root: environment.config.projectRoot, busy: () => opened.steps.busy, abandonRunning: () => opened.steps.abandonRunning(), close, release })) {

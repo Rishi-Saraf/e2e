@@ -297,7 +297,7 @@ session. When the personas don't need separate sessions,
 
 Available from `e2e` 0.27.0 with `@e2e-dev/web` 0.18.0.
 
-`context.create()` adds a second user to a test: another browser context
+`launch({ name })` adds a second user to a test: another browser context
 in the same browser, with its own cookies, `screen`, and `agent`. Name the
 saved session it starts from, and list that session in the test's
 `sessions` option so its setup test runs first.
@@ -306,8 +306,8 @@ saved session it starts from, and list that session in the test's
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ screen, context }) => {
-  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ screen, launch }) => {
+  const reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
   await screen.navigate('/documents/42');
   await reviewer.screen.navigate('/documents/42');
 
@@ -327,7 +327,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
   the target's pool with whatever app data that device holds. Desktop
   targets don't support it.
 
-See [`context.create`](/reference/context#create) for the name rules and
+See [`launch`](/reference/context#launch) for the name rules and
 errors.
 
 ## Next

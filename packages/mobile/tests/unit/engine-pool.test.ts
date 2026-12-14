@@ -94,6 +94,35 @@ describe('prepare', () => {
     }
   });
 
+  it('keeps a reserved device unavailable to a named launch while its worker recycles', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    h.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17'), booted('U-17P', 'iPhone 17 Pro')]);
+    const { workers } = await h.prepare({ maxWorkers: 2 });
+    const { engine } = h.engine.forLaunch!({ device: 'iPhone 17 Pro' }, workers![0]!);
+    await expect(engine.prepare!({
+      runId: 'other', targetName: 'ios', app: h.app, projectRoot: '/project', headed: false, maxWorkers: 1,
+      signal: new AbortController().signal, onEvent: () => undefined,
+    })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(boots(h)).toHaveLength(2);
+  });
+
+  it('respects an explicit launch device without changing the device selected for the test', async () => {
+    vi.stubEnv('E2E_DEVICE', 'iPhone 17 Pro');
+    const h = harness();
+    h.fake.respond('devices.list', () => [booted('U-16E', 'iPhone 16e'), booted('U-17P', 'iPhone 17 Pro')]);
+    const { engine } = h.engine.forLaunch!({ device: 'iPhone 16e' });
+    const prepared = await engine.prepare!({
+      runId: 'other', targetName: 'ios', app: h.app, projectRoot: '/project', headed: false, maxWorkers: 1,
+      signal: new AbortController().signal, onEvent: () => undefined,
+    });
+    try {
+      expect(driven(prepared.workers)).toEqual(['U-16E']);
+      expect(driven((await h.prepare()).workers)).toEqual(['U-17P']);
+    } finally {
+      await prepared.dispose?.({ signal: new AbortController().signal });
+    }
+  });
+
   it('binds the one device E2E_DEVICE names over a configured pool or the booted devices', async () => {
     vi.stubEnv('E2E_DEVICE', 'iPhone 17 Pro');
     for (const configured of [['iPhone 16e', 'iPad Pro 11-inch'], undefined]) {

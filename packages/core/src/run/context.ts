@@ -21,12 +21,6 @@ import type { AppLifecycle } from './app.ts';
 import { pinnedEngine, screenLifecycle } from './screen-lifecycle.ts';
 import { redactOpening } from './redact-opening.ts';
 
-/** What makes the contexts of one test beside its own, for `context.create()`. */
-export interface ContextMaker {
-  /** Takes what the test passed, unchecked: the maker refuses what is no `ContextOptions`. */
-  create(options?: unknown): Promise<TestContext>;
-}
-
 /** What a context is built from. */
 export interface ContextParts {
   readonly name: string;
@@ -64,9 +58,7 @@ export type ScreenExtender = (context: ScreenContext, info: EngineScreen) => Scr
 const PINNED_SCREEN: EngineScreen = { id: FIRST_SCREEN, title: '', focused: false, first: true };
 
 /** What a context has where something owns its agent and its end (`ContextOwner`). */
-export interface ContextOwnerParts<Created extends object = object> {
-  /** `context.create()`: makes a sibling of the context, whichever context of its family it is called on. */
-  readonly create: (options: unknown) => Promise<Created>;
+export interface ContextOwnerParts {
   /** `context.close()`. */
   readonly close: () => Promise<void>;
   /** `context[Symbol.asyncDispose]()`: `close()`, or nothing on a test's own context, which closes with the test. */
@@ -212,7 +204,7 @@ function describeMatcher(match: ScreenMatcher): string {
  * (`newScreen` where the engine opens screens) included: an engine's
  * members are every other name on it.
  */
-export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof TestWindowContext, symbol> | 'newScreen'>([
+export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof TestWindowContext, symbol> | 'newScreen' | 'create'>([
   'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
 ]);
 
@@ -255,20 +247,19 @@ function testMembers(parts: ContextParts): Pick<TestContext, 'name' | 'target'> 
   return { name: parts.name, target: parts.target };
 }
 
-/** The members an owner gives a context: `agent`, `create`, `close`, and `Symbol.asyncDispose`. */
-function ownerMembers<Created extends object>(owner: ContextOwnerParts<Created>): Pick<Context, 'agent' | 'close' | typeof Symbol.asyncDispose> & { create(options: unknown): Promise<Created> } {
+/** The members an owner gives a context: `agent`, `close`, and `Symbol.asyncDispose`. */
+function ownerMembers(owner: ContextOwnerParts): Pick<Context, 'agent' | 'close' | typeof Symbol.asyncDispose> {
   return {
     get agent() {
       return owner.agent();
     },
-    create: (options) => owner.create(options),
     close: () => owner.close(),
     [Symbol.asyncDispose]: () => owner.dispose(),
   };
 }
 
 /** Builds the `context` fixture of an attempt something owns: a test, a hook, or an `e2e mcp` session. */
-export function createContext(parts: ContextParts, owner: ContextOwnerParts<TestContext>): TestContext {
+export function createContext(parts: ContextParts, owner: ContextOwnerParts): TestContext {
   return withEngineMembers(compose<TestContext>(testMembers(parts), baseMembers(parts), ownerMembers(owner), screensMembers(parts)), parts);
 }
 
@@ -281,7 +272,7 @@ export function isLaunchedContext(context: object): context is Context {
 }
 
 /** Builds the context `launch()` returns, and each one its `create()` makes. */
-export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerParts<Context>): Context {
+export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerParts & Pick<Context, 'create'>): Context {
   const base = baseMembers(parts);
   const engine = base.storage;
   // No report stands between an engine's storage failure and the program, and its cause can carry the stored data: only a sanitized record crosses out.
@@ -290,7 +281,7 @@ export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerPa
     set: (data) => redactOpening(() => engine.set(data)),
     clear: () => redactOpening(() => engine.clear()),
   };
-  const built = withEngineMembers(compose<Context>(base, { storage }, ownerMembers(owner), screensMembers(parts)), parts);
+  const built = withEngineMembers(compose<Context>(base, { storage, create: owner.create }, ownerMembers(owner), screensMembers(parts)), parts);
   launchedContexts.add(built);
   return built;
 }
@@ -310,9 +301,8 @@ export type HeldOverrides = Partial<Record<(typeof HELD_FIXTURES)[number], unkno
  * The test's own `context` holding `overrides` in place of the built-in
  * `app`, `screen`, and `agent`, so that `context.screen === screen` for code that
  * names both. Where the engine lists screens, an overridden `screen` is also
- * the first one `screens()` and `waitForScreen()` resolve with. Every other
- * member is the built-in context's own, so a context `create()` makes keeps
- * the fixtures of its own session.
+ * the first one `screens()` and `waitForScreen()` resolve with. Each named
+ * launch keeps its own session's fixtures.
  */
 export function withHeldOverrides<Built extends object>(context: Built, overrides: HeldOverrides): Built {
   const view: Built = Object.defineProperties({} as Built, Object.getOwnPropertyDescriptors(context));

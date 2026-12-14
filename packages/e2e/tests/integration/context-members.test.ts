@@ -1,7 +1,7 @@
 /**
  * What an engine adds to `context` (`EngineExtension`): its members called
  * on context itself, its metadata and platform, its expectations through
- * `expect(context)`, the same on a `context.create()` child, and a
+ * `expect(context)`, the same on a `launch()` child, and a
  * deprecated alias fixture whose calls are the context's.
  */
 
@@ -18,7 +18,7 @@ const check = (what, actual, expected) => {
   if (actual !== expected) throw new Error(what + ': ' + JSON.stringify(actual) + ' is not ' + JSON.stringify(expected));
 };
 
-test('calls the engine on context', async ({ app, context, device }) => {
+test('calls the engine on context', async ({ app, context, device, launch }) => {
   await app.open();
   check('platform', context.platform, 'bell');
   check('metadata', context.metadata.handle, 0);
@@ -26,7 +26,7 @@ test('calls the engine on context', async ({ app, context, device }) => {
   await context.ring('context');
   await device.ring('alias');
   await expect(context).toHaveRung(2);
-  const child = await context.create({ name: 'child' });
+  const child = await launch({ name: 'child' });
   check('child platform', child.platform, 'bell');
   check('child metadata', child.metadata.handle, 1);
   await child.ring('child');

@@ -89,13 +89,15 @@ export function defineEngine<
   WorkerData = undefined,
   Platform extends string = string,
   Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>,
->(engine: Engine<WorkerData, Platform, Extension>): EngineHandle<WorkerData, Platform, Extension>;
+  Options extends object = object,
+>(engine: Engine<WorkerData, Platform, Extension, Options>): EngineHandle<WorkerData, Platform, Extension, Options>;
 
 export interface EngineHandle<
   WorkerData = unknown,
   Platform extends string = string,
   Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>,
-> extends Engine<WorkerData, Platform, Extension> {}
+  Options extends object = object,
+> extends Engine<WorkerData, Platform, Extension, Options> {}
 ```
 
 Every function on the engine is bound to the object it came from, so a class
@@ -153,16 +155,29 @@ const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }
 | [`start`](#start) | method |
 
 ```ts
-export interface Engine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>> {
+export interface Engine<WorkerData = undefined, Platform extends string = string, Extension extends AnyEngineExtension = EngineExtension<{}, {}, {}>, Options extends object = object> {
   readonly name: string;
   readonly version: string;
   readonly platform: Platform;
   validate?(app: EngineAppDeclaration, options: EngineValidateOptions): EngineValidateResult | void;
+  forLaunch?(options: Options, worker?: WorkerData): {
+    readonly engine: EngineHandle<WorkerData, Platform, Extension, Options>;
+    readonly replayKey: string;
+  };
   doctor?(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]>;
   prepare?(options: EnginePrepareOptions): Promise<EnginePrepareResult<WorkerData>>;
   start?(options: EngineStartOptions<WorkerData>): Promise<EngineWorker<Extension>>;
 }
 ```
+
+Implement `forLaunch` to accept the [launch fixture's options](/reference/context#launch)
+from `e2e` 0.27.0. On the current target, `worker` carries the data from
+`prepare`, including any resources reserved for other slots. Validate the
+overrides and return a stable, secret-free `replayKey` for the settings
+that affect replay, plus an `engine` with the same name, platform and
+version. Return the original engine to reuse the worker
+on the test's own target. Returning another engine gives that launch its
+own prepare, start and disposal lifecycle.
 
 The members with no section of their own:
 
@@ -459,7 +474,7 @@ await prepared?.dispose?.({ signal });
 | [`prepare(options)`](#prepare) | Once per target, before any worker | none |
 | [`doctor(options)`](#doctor) | Once per target in `e2e doctor`, never in a run | 30 seconds |
 | [`start(options)`](#start) | Once per worker or host, before its first handle | `launchTimeout` |
-| [`worker.open(options)`](#open) | Before each attempt, and for each `context.create()` | `launchTimeout` |
+| [`worker.open(options)`](#open) | Before each attempt, and for each `launch({ name })` | `launchTimeout` |
 | [`handle.flush(call)`](#flush) | After the body, and again after teardown | `cleanupTimeout` |
 | [`handle.dispose(options)`](#dispose) | After each attempt or created context | `cleanupTimeout` |
 | [`worker.dispose(options)`](#dispose) | Worker or host shutdown | `cleanupTimeout` |
@@ -657,7 +672,7 @@ export interface EngineWorker<Extension extends AnyEngineExtension = AnyEngineEx
 `worker.open(options)` opens one isolated client handle, such as a browser
 context or an app instance, with cookies, storage, and app data of its own,
 and returns the [`EngineSessionHandle`](#enginesessionhandle) that operates
-it. Core opens one per attempt and one per `context.create()`, and several
+it. Core opens one per attempt and one per `launch({ name })`, and several
 may be open on one worker at once. Core disposes each when its context ends.
 
 ```ts
@@ -677,7 +692,7 @@ open: async ({ basicAuth, onEvent, signal }) => {
 - On failure or timeout, `signal` aborts and core disposes nothing: a handle
   `open` never returned is the engine's to release.
 - Throw `UNSUPPORTED_CAPABILITY` when there is no room for another handle,
-  so `context.create()` fails with it.
+  so `launch({ name })` fails with it.
 
 ```ts
 export interface EngineOpenOptions {
@@ -692,7 +707,7 @@ export interface EngineOpenOptions {
 
 | Field | Description |
 | --- | --- |
-| `attemptId` | The id of the attempt the handle serves. Name what the handle leases or records outside the machine by it (a cloud browser, a provider recording). A test's or serial group's handle gets the attempt's `id` in `report.json`. A handle from `context.create()` or `launch()` gets a fresh id of its own; a made context's steps record under its parent attempt. Core always passes it; generate one when it is absent. |
+| `attemptId` | The id of the attempt the handle serves. Name what the handle leases or records outside the machine by it (a cloud browser, a provider recording). A test's or serial group's handle gets the attempt's `id` in `report.json`. A handle from `launch({ name })` or a standalone `launch()` gets a fresh id of its own; a made context's steps record under its parent attempt. Core always passes it; generate one when it is absent. |
 | `basicAuth` | Resolved HTTP Basic credentials for `app.origin`, when the target's app declares [`basicAuth`](/reference/config#the-app-under-test). The harness has already registered the password and the base64 forms of `username:password` for redaction, so a page echoing its request headers is redacted too. A page that shows the password outside a secure field is not masked in screenshots. |
 | `traced` | The handle keeps a trace: the engine may emit `snapshot` events. |
 | `onTiming` | With [`--debug`](/reference/cli#debug-output), records one completed phase in milliseconds. Use a fixed name such as `mobile.snapshot`. Keep arguments and app content out of phase names. |
@@ -2009,7 +2024,7 @@ moment `get` returns. It encrypts them at rest with a per-run key, binds them
 to the engine, its version, the platform, and the app identity, and deletes
 them when the run ends. It never logs, reports, or digests them, or sends
 them to a model. `context.storage.get()` hands the bytes to the test or
-program as they are, and `context.storage.set()` and `launch({ storage })`
+program as they are, and `context.storage.set()` and the test fixture `launch({ name, storage })`
 give them back to `set`.
 
 | Field | Description |
@@ -2216,7 +2231,7 @@ The last four parameters are types only, with no member behind them:
 | `ScreenMembers` | What each screen has beyond `Screen`, such as the members `screen` adds. |
 | `Windowed` | `true` when the handle holds the windows the app opens, so `context` has `screens()` and `waitForScreen()` and each screen is a `WindowScreen`; `'opens'` when `context.newScreen()` opens one too; `false`, or left unset, for one screen. |
 | `AppType` | The `app` tests read, such as one with `baseUrl` always set or `open()` options of its own. |
-| `MultiContext` | Whether the engine supports `context.create()` (`boolean` by default). Set it to `false` on a single-context engine so `createTest` and `test.extend` omit `context.create()` from the context type instead of letting calls compile and fail at run time with `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
+| `MultiContext` | Set to `false` if a test cannot open a second handle on its own target. `createTest(config)` then requires a target for the launch fixture. |
 
 #### Steps
 

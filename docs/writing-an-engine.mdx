@@ -64,7 +64,7 @@ export function hyperdrive(options: { device: string }) {
       const device = await connectDevice(options.device, { signal });
       const bundleId = String(app.declared['bundleId']);
       return {
-        // One isolated app instance per test, and one more per context.create().
+        // One isolated app instance per test, and one more per launch({ name }).
         async open({ signal, onEvent }) {
           const session = await device.createSession({ signal });
           session.onLog((text) => onEvent?.({ type: 'console', level: 'info', text }));
@@ -177,7 +177,7 @@ and a `dispose`, each optional.
 | --- | --- | --- |
 | `prepare(options)` | Once per target, in the runner process, on a run with tests to run | Install runtimes, build a device pool, lease cloud resources. Return one `WorkerData` entry per worker, at most `maxWorkers` |
 | `start(options)` | Once per worker process, `launch()` call, and MCP session | Boot the device or the browser process. Return `{ open, dispose }` |
-| `worker.open(options)` | Once per attempt, and again for each `context.create()` | Create an isolated handle with its own storage, a browser context or an app instance, and the operations on it |
+| `worker.open(options)` | Once per attempt, and again for each `launch({ name })` | Create an isolated handle with its own storage, a browser context or an app instance, and the operations on it |
 | `handle.flush(call)` | Before the runner captures failure evidence and fixes the verdict | Wait for in-flight background handlers, such as a dialog callback |
 | `handle.dispose(options)` | When its context ends | Close what `open` made. Make it idempotent |
 | `worker.dispose(options)` | When the worker, or the context `launch()` returned, ends | Close what `start` launched. While `reuseSignal` is not aborted, keep the lease for the replacement worker |
@@ -362,7 +362,7 @@ or `FIRST_SCREEN`. Never give a screen the id `first`, which is what
 `FIRST_SCREEN` is. Read or act on that screen without focusing it. With no
 `screenId`, the call goes to the focused one, as the agent's calls do.
 
-`context.create()` calls `worker.open()` again on the same worker, so each
+`launch({ name })` calls `worker.open()` again on the same worker, so each
 handle must be isolated from the others the worker has open. Throw
 `UNSUPPORTED_CAPABILITY` from `open` when there is no room for another. See
 [Screens in `e2e/engine`](/reference/engine#screens).

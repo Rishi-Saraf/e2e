@@ -1,7 +1,6 @@
 /**
- * The output directory and the end of a host with a session on it, as a
- * `launch()` worker (`core/launch.ts`) and a context `context.create()` makes
- * (`made-contexts.ts`) share them, so the order of the cleanup lives once.
+ * Standalone launches and the test fixture share an output directory
+ * lifecycle and the order in which they close sessions and workers.
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';

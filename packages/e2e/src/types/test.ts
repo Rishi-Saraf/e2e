@@ -43,7 +43,7 @@ export interface TestOptions {
   session?: string;
   /**
    * Sessions setup tests saved that the test starts more contexts from, with
-   * `context.create({ name, session })`. Their setup tests run first, as the
+   * `launch({ name, session })`. Their setup tests run first, as the
    * one of `session` does. Innermost wins.
    */
   sessions?: readonly string[];
@@ -331,7 +331,7 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    *   export const test = base.extend<{ device: Device }>();
    */
   extend<Extra = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
-    ConfigBase<Fixtures, Config> & Extra & ConfigFixtures<Config, 'test'>,
+    ConfigBase<'launch' extends keyof Extra ? OmitEach<Fixtures, 'launch'> : Fixtures, Config> & Extra & ConfigFixtures<Config, 'test'>,
     ConfigBase<Worker, Config> & ExtraWorker & ConfigFixtures<Config, 'worker'>
   >;
   /**
@@ -393,7 +393,7 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
       ExtraWorker
     >,
   ): TestAPI<
-    ConfigBase<Fixtures, Config> & Extra & ConfigFixtures<Config, 'test'>,
+    ConfigBase<'launch' extends keyof Extra ? OmitEach<Fixtures, 'launch'> : Fixtures, Config> & Extra & ConfigFixtures<Config, 'test'>,
     ConfigBase<Worker, Config> & ExtraWorker & ConfigFixtures<Config, 'worker'>
   >;
   /** Declares a group synchronously; `describe.fail` declares one whose tests are expected to fail, `describe.only` a focused one. */

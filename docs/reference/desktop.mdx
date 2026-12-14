@@ -301,7 +301,7 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | `perform` | `tap`, `secondaryTap`, `fill`, `clear`, `check`, `uncheck`, `focus`, `scrollIntoView`, `selectOption`, `swipe`, and `press`. With [`physicalInput`](#physicalinput), also `doubleTap` and `hover`. `blur`, `longPress`, `dragTo`, `setInputFiles`, and tap `modifiers` are not declared. |
 | `performAt` | With `physicalInput` only: `tap`, `doubleTap`, `secondaryTap`, and `hover` at a point. |
 | `keyboard` | `type` and `press` into whatever has focus. [`screen.keyboard`](/reference/screen#keyboard) makes that screen's window the app's key window first. See [Keys](#keys). |
-| `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. No `newScreen`, and no `context.create()`: the engine runs one app per test. |
+| `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. No `newScreen`, and no `launch({ name })`: the engine runs one app per test. |
 | `locate` | Every `screen` query except `getByPlaceholder`. |
 | `validate` | See [The app under test](#the-app-under-test). |
 | `openApp`, `closeApp` | `app.open()` launches or foregrounds the app. `app.open({ restart: true })` relaunches it. `app.close()` quits it. `screen.navigate()` and `screen.back()` reject with `UNSUPPORTED_CAPABILITY`. |

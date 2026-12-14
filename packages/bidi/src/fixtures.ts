@@ -7,12 +7,13 @@
  */
 
 import type { ActionOptions, App, Keyboard, WindowScreen } from '@e2e-dev/core';
-import type { EngineExtension, ScreenScope, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
+import type { LaunchFixture, EngineExtension, ScreenScope, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
 
 /** What a session on a `bidi()` target holds, typed for it. */
 export interface BidiFixtures {
+  readonly launch: LaunchFixture<BidiContext, never>;
   readonly app: BidiApp;
   readonly context: BidiContext;
   readonly screen: BidiScreen;

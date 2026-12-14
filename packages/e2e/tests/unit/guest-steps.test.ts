@@ -165,11 +165,10 @@ describe('what an attempt offers the contexts a test makes', () => {
       },
     };
   }
-  const made = (name: string, key = name) => ({ name, key });
 
   it('says where a session\'s step stands in the test\'s record, and lets its checks confirm what came before', async () => {
     const { steps, guests } = attempt();
-    const guest = guests.offer.session({ name: 'reviewer', key: 'reviewer' }).take(session().session)!;
+    const guest = guests.offer.session('reviewer').take(session().session)!;
     const theirs = new StepRecorder('reviewer-attempt', { mirror: guest.progress });
     await steps.run('app', 'app.open', '/', async () => undefined);
     await theirs.run('agent', 'agent.act', 'post a note', async () => undefined);
@@ -188,8 +187,8 @@ describe('what an attempt offers the contexts a test makes', () => {
     const { guests } = attempt();
     const idle = session();
     const running = session(true);
-    guests.offer.session(made('idle')).take(idle.session);
-    guests.offer.session(made('running')).take(running.session);
+    guests.offer.session('idle').take(idle.session);
+    guests.offer.session('running').take(running.session);
 
     // The body is over: only the context a step still runs on is closed before teardown.
     await guests.quiesce();
@@ -204,9 +203,9 @@ describe('what an attempt offers the contexts a test makes', () => {
 
   it('fails the test for an opening the body left in flight, and expects the rejection of the opening it cancels', async () => {
     const { guests } = attempt();
-    const opening = guests.offer.session(made('guest'));
+    const opening = guests.offer.session('guest');
     const errors = await guests.abandonRunning();
-    expect(errors.map((error) => [error.code, error.message])).toEqual([['STEP_NOT_AWAITED', expect.stringContaining('context.create()')]]);
+    expect(errors.map((error) => [error.code, error.message])).toEqual([['STEP_NOT_AWAITED', expect.stringContaining('launch()')]]);
     expect(opening.signal.aborted).toBe(true);
     const cancelled = new Error('opening the e2e session was cancelled');
     guests.offer.gaveUp(cancelled);
@@ -215,7 +214,7 @@ describe('what an attempt offers the contexts a test makes', () => {
 
   it('cancels an opening still in flight when the body ends, and takes nothing once the attempt settles', async () => {
     const { guests } = attempt();
-    const inFlight = guests.offer.session(made('guest'));
+    const inFlight = guests.offer.session('guest');
     expect(inFlight.signal.aborted).toBe(false);
     await guests.quiesce();
     expect(inFlight.signal.aborted).toBe(true);
@@ -224,17 +223,17 @@ describe('what an attempt offers the contexts a test makes', () => {
 
     // A teardown hook may still open one, until the attempt settles.
     const inTeardown = session();
-    expect(guests.offer.session(made('teardown')).take(inTeardown.session)).toBeDefined();
+    expect(guests.offer.session('teardown').take(inTeardown.session)).toBeDefined();
     await guests.settle('passed');
     expect(inTeardown.seen.closed).toBe(1);
-    const late = guests.offer.session(made('late'));
+    const late = guests.offer.session('late');
     expect(late.signal.aborted).toBe(true);
     expect(late.take(session().session)).toBeUndefined();
   });
 
   it('waits for an opening it cancelled until that has closed what it opened', async () => {
     const { guests } = attempt();
-    const seat = guests.offer.session({ name: 'late', key: 'late' });
+    const seat = guests.offer.session('late');
     let cancel = (_cause: Error): void => undefined;
     seat.wait!(new Promise<never>((_resolve, reject) => { cancel = reject; }));
     let settled = false;
@@ -248,24 +247,24 @@ describe('what an attempt offers the contexts a test makes', () => {
 
   it('gives a cancelled opening the cleanup budget, and names the call that outlasts it', async () => {
     const { guests } = attempt(20);
-    guests.offer.session(made('late')).wait(new Promise<never>(() => undefined));
+    guests.offer.session('late').wait(new Promise<never>(() => undefined));
     // An opening that ended in time is not waited for again.
-    guests.offer.session(made('done')).wait(Promise.resolve());
+    guests.offer.session('done').wait(Promise.resolve());
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
-      ['CLEANUP_TIMEOUT', 'context.create() was cancelled when the test ended, and did not finish closing what it had opened'],
+      ['CLEANUP_TIMEOUT', 'launch() was cancelled when the test ended, and did not finish closing what it had opened'],
     ]);
   });
 
   it('names a context that did not close in time by its name', async () => {
     const { guests } = attempt(20);
     const stuck = (): Promise<void> => new Promise<void>(() => undefined);
-    guests.offer.session(made('guest', 'guest~2')).take({ ...session().session, close: stuck });
+    guests.offer.session('guest').take({ ...session().session, close: stuck });
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
-      ['CLEANUP_TIMEOUT', 'the context "guest" the test made with context.create() did not close'],
+      ['CLEANUP_TIMEOUT', 'the context "guest" the test made with launch() did not close'],
     ]);
   });
 
-  it('names a video after its context\'s key, so one made again under a closed one\'s name is no later part of it', async () => {
+  it('keeps multipart video filenames distinct from other client names', async () => {
     const out = mkdtempSync(path.join(tmpdir(), 'e2e-guest-videos-'));
     try {
       const recorded = path.join(out, 'recorded.webm');
@@ -273,17 +272,15 @@ describe('what an attempt offers the contexts a test makes', () => {
       const registered: [string, string | undefined][] = [];
       const sink: ArtifactSink = { dir: out, register: (_kind, file, options) => { registered.push([file, options?.actor]); return 'artifact'; }, link: () => 'artifact' };
       const guests = new AttemptGuestSessions(new StepRecorder('test-attempt', { projectRoot: ROOT }), sink, { keep: 'always', videoPrefix: '', cleanupTimeout: 1_000 });
-      const first = guests.offer.session({ name: 'guest', key: 'guest' }).take(session().session)!;
-      const again = guests.offer.session({ name: 'guest', key: 'guest~2' }).take(session().session)!;
+      const first = guests.offer.session('guest').take(session().session)!;
       // A name a part's file had before parts were told apart by `~`.
-      const other = guests.offer.session({ name: 'guest-part2', key: 'guest-part2' }).take(session().session)!;
+      const other = guests.offer.session('guest-part2').take(session().session)!;
       const video = { path: recorded, startedAt: undefined };
       await first.video(video);
-      await again.video(video);
       await other.video(video);
       await first.video(video);
       expect(await guests.settle('passed')).toEqual([]);
-      expect(registered).toEqual([['video/guest.webm', 'guest'], ['video/guest~2.webm', 'guest'], ['video/guest-part2.webm', 'guest-part2'], ['video/guest~part2.webm', 'guest']]);
+      expect(registered).toEqual([['video/guest.webm', 'guest'], ['video/guest-part2.webm', 'guest-part2'], ['video/guest~part2.webm', 'guest']]);
       expect(registered.every(([file]) => existsSync(path.join(out, file)))).toBe(true);
     } finally {
       rmSync(out, { recursive: true, force: true });
@@ -305,7 +302,7 @@ describe('what an attempt offers the contexts a test makes', () => {
       };
       try {
         const guests = new AttemptGuestSessions(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout: 1_000 });
-        const guest = guests.offer.session(made('guest')).take(session().session)!;
+        const guest = guests.offer.session('guest').take(session().session)!;
         const firstPng = path.join(srcDir, 'fake.png');
         writeFileSync(firstPng, Buffer.from('png-one'));
         const theirs = new StepRecorder('guest-attempt', { mirror: guest.progress });
@@ -338,8 +335,8 @@ describe('what an attempt offers the contexts a test makes', () => {
     const stuck = new InfrastructureError('CLEANUP_TIMEOUT', 'the browser did not close');
     const lost = new TestError('ACTION_FAILED', 'the video was not written');
     const closing = { ...session().session, close: () => Promise.reject(new AggregateError([stuck, lost], 'closing the session failed')) };
-    guests.offer.session(made('guest')).take(closing);
-    guests.offer.session(made('other')).take({ ...session().session, close: () => Promise.reject(new Error('the engine crashed')) });
+    guests.offer.session('guest').take(closing);
+    guests.offer.session('other').take({ ...session().session, close: () => Promise.reject(new Error('the engine crashed')) });
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
       ['CLEANUP_TIMEOUT', 'the browser did not close'],
       ['ACTION_FAILED', 'the video was not written'],

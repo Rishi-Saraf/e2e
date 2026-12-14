@@ -2,7 +2,7 @@
  * The standalone workers: one `launch()` keeps alive under the contexts it
  * opens, any number at once (`openCoreHost`), and one that serves a single
  * attempt and closes with it (`openSingleAttempt`), as a context
- * `context.create()` makes (`made-contexts.ts`) and an `e2e mcp` session
+ * `launch()` makes (`made-contexts.ts`) and an `e2e mcp` session
  * (`mcp/attempt.ts`) open. What differs by kind is a `WorkerPolicy`.
  */
 
@@ -50,6 +50,30 @@ export interface StandaloneHost {
   close(): Promise<readonly SerializedError[]>;
 }
 
+export type ContextAttempt = Pick<SingleAttempt, 'attempt' | 'close'>;
+
+/**
+ * A test can open another handle directly on its worker. An independently
+ * configured engine needs its own prepare/start/dispose scope instead.
+ */
+export async function openContextAttempt(
+  worker: WorkerEngine,
+  host: StandaloneHostOptions,
+  session: StandaloneSessionOptions,
+  policy: AttemptPolicy,
+): Promise<ContextAttempt> {
+  const { config, target, signal } = host;
+  if (target.name !== worker.target.name || target.engine !== worker.target.engine) {
+    return openSingleAttempt(host, session, { ...policy, engine: (options) => new WorkerEngine(options) });
+  }
+  checkStandaloneOptions({ signal }, session);
+  const attempt = await launchAttempt({
+    config, target, runId: worker.runId, executor: worker, resultsDir: outputLayout(config.output).results, debug: worker.debug, signal,
+  }, policy, { ...session, holdSecrets: host.holdSecrets }, async () => {});
+  // closeGuestSession ends the handle. The runner owns the worker.
+  return { attempt, close: async () => [] };
+}
+
 /** One attempt on a worker of its own, closed together. */
 export interface SingleAttempt<Engine extends WorkerEngine = WorkerEngine> {
   readonly attempt: StandaloneAttempt;
@@ -60,17 +84,10 @@ export interface SingleAttempt<Engine extends WorkerEngine = WorkerEngine> {
 }
 
 /**
- * What a kind of worker adds: what runs its sessions, and whose worker scope
- * they borrow. Any number of workers may share one engine instance: each
+ * What a kind of worker adds: what runs its sessions. Any number of workers may share one engine instance: each
  * drives its own worker scope (`Engine.start`).
  */
 export interface WorkerPolicy<Engine extends WorkerEngine = WorkerEngine> extends AttemptPolicy {
-  /**
-   * Another worker whose engine worker scope this one opens its handles on
-   * (`WorkerEngineOptions.borrowed`): nothing is prepared or started for
-   * this one, and its teardown leaves the scope to its owner.
-   */
-  readonly borrows?: WorkerEngine;
   /** The worker's engine, given where its results go. */
   engine(options: WorkerEngineOptions & { readonly artifactsRoot: string }): Engine;
 }
@@ -176,9 +193,7 @@ async function startWorker<Engine extends WorkerEngine>(options: StandaloneHostO
   };
   const cancelled = (): InfrastructureError => new InfrastructureError('CANCELLED', `opening a host on target "${target.name}" was cancelled`);
   try {
-    const workers = policy.borrows === undefined
-      ? await engines.prepare(target, 1, { runId, projectRoot: config.projectRoot, signal, headed: options.headed, notice })
-      : undefined;
+    const workers = await engines.prepare(target, 1, { runId, projectRoot: config.projectRoot, signal, headed: options.headed, notice });
     const hooks: ProcessHooks = {
       ci: config.ci,
       env: options.env,
@@ -192,7 +207,6 @@ async function startWorker<Engine extends WorkerEngine>(options: StandaloneHostO
     engine = policy.engine({
       config, target, runId, artifactsRoot: layout.results, sessionStore, headed: options.headed,
       ...(worker === undefined ? {} : { worker }),
-      ...(policy.borrows === undefined ? {} : { borrowed: policy.borrows }),
       interruptSignal: signal, debug, services: options.services, holdSecrets: options.holdSecrets,
       onEvent: (event) => {
         if (event.type === 'notice') notice(target.name, event.message);

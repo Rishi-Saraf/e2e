@@ -26,6 +26,8 @@ import { StepRecorder, type StepProgress, type StepRecord } from './steps.ts';
 import { WorkerModels } from './worker-models.ts';
 
 export interface StandaloneSessionOptions {
+  /** A test keeps its launched clients' secrets redacted until the entire attempt ends. */
+  readonly holdSecrets?: ((release: () => void) => void) | undefined;
   readonly signal: AbortSignal;
   /** Session deadline from launch, positive and finite; omit for an unlimited session. */
   readonly timeoutMs?: number | undefined;
@@ -62,7 +64,7 @@ export interface StandaloneSessionOptions {
   readonly video?: (VideoRecording & { readonly keep: 'always' }) | undefined;
   /**
    * What the session's fixtures are built from over the attempt's own inputs,
-   * given those: a context `context.create()` makes is given its test's
+   * given those: a context `launch()` makes is given its test's
    * agent, cache, and screenshots here, so its one fixture graph has them.
    */
   readonly environment?: ((own: FixtureBase) => Partial<AttemptEnvironment>) | undefined;
@@ -197,7 +199,7 @@ export async function launchAttempt(
   } catch (cause) { return failLaunch(cause, launchCleanup); }
   const opened = session;
   const closeOpened = (record: ClosingRecord): Promise<void> =>
-    executor.closeSession(opened, { video }, record, artifacts.sink, attemptErrors);
+    executor.closeSession(opened, { video, holdSecrets: options.holdSecrets }, record, artifacts.sink, attemptErrors);
   if (attemptSignal.aborted) {
     const record: ClosingRecord = { status: 'interrupted', cleanup: 'complete' };
     await closeOpened(record);

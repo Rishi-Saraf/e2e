@@ -144,7 +144,7 @@ describe('CDP session recovery', () => {
     };
     const { handle } = await start({ cdpEndpoint, reconnectEndpoint: () => current.endpoint });
     const { worker } = handle;
-    // Two at once, as `context.create()` asks: `reconnectEndpoint(signal)` could not tell which browser dropped.
+    // Two at once, as `launch({ name })` asks: `reconnectEndpoint(signal)` could not tell which browser dropped.
     await expect(openHandle(worker)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('reconnectEndpoint') });
     await handle.dispose(cleanup());
     activeHandles.delete(handle);

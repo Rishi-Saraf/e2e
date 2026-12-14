@@ -1,6 +1,6 @@
 /**
  * The steps of a context a test makes beside its own with
- * `context.create()`, kept in the test's own record: the context's session
+ * `launch()`, kept in the test's own record: the context's session
  * tells the attempt of each step it takes, the way the test's own steps are
  * told. So the report, the live output, and the model usage of the test
  * cover every context it drove, each step under its context's name.
@@ -84,20 +84,12 @@ export interface GuestSeat<Opened, Taken> {
   wait(opening: Promise<unknown>): void;
 }
 
-/** A context `context.create()` makes, as the attempt seats its session. */
-export interface MadeGuest {
-  /** The context's name, which its steps are told under. */
-  readonly name: string;
-  /** What its files are named after: the name, told apart from a context that had the name before it (`MadeContexts`). */
-  readonly key: string;
-}
-
-/** What an attempt offers the contexts a test makes beside its own with `context.create()`. */
+/** What an attempt offers the contexts a test makes beside its own with `launch()`. */
 export interface AttemptGuests {
   /** Whether the attempt keeps a video of each context made in it, so one made now records. */
   readonly video: boolean;
   /** Reserves a seat for the session of `made`, the context the test is making. */
-  session(made: MadeGuest): GuestSeat<GuestSession, GuestSteps>;
+  session(name: string): GuestSeat<GuestSession, GuestSteps>;
   /**
    * Says an opening failed because the attempt gave up its seat: the error is
    * the attempt's doing and already told, so a caller that never awaited the

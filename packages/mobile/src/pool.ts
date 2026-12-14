@@ -287,6 +287,7 @@ export class DevicePool {
   constructor(
     private readonly options: MobileOptions,
     private readonly createClient: ClientFactory,
+    private readonly launch?: { readonly reserved: readonly string[] },
   ) {
     this.inventory = async (signal) => {
       const devices = await listDevices(this.createClient(this.options.session ?? 'e2e-inventory'), options.platform, signal);
@@ -325,7 +326,8 @@ export class DevicePool {
    * given.
    */
   private runSource(): LocalSource | undefined {
-    const named = process.env[DEVICE_VARIABLE];
+    // --device pins the run's primary device. A launch can explicitly request a different one.
+    const named = this.launch === undefined ? process.env[DEVICE_VARIABLE] : undefined;
     if (named === undefined || named.trim() === '' || this.local === undefined) return this.local;
     return new ConfiguredDevices([named], this.options.platform, this.inventory);
   }
@@ -480,6 +482,10 @@ export class DevicePool {
     if (binding.deviceId === undefined) {
       binding = await this.identify(binding, info.signal, info.log);
       bindings[slot] = binding;
+    }
+    const key = deviceKey(binding);
+    if (key !== undefined && this.launch?.reserved.includes(key)) {
+      throw new EngineError('UNSUPPORTED_CAPABILITY', `device ${key} is reserved for a worker in this run`, { retryable: false });
     }
     const session = this.sessionFor(info.runId, slot, info.targetName);
     const worker: MobileWorkerData = { binding: obj({ ...binding, session }), session, runId: info.runId, targetName: info.targetName };

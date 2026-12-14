@@ -114,8 +114,7 @@ function namedStem(api: string, name: string): string {
  * A name for an unnamed call: the test's title path, lowercase so titles that
  * differ only in case never share a file on a case-insensitive disk, and a
  * count, `checkout-pays-by-card-1`. A title cut to fit keeps a hash of the whole.
- * A context `context.create()` made adds its key: `checkout-pays-by-card--alice-1`,
- * and `checkout-pays-by-card--alice~2-1` for the second context of the name.
+ * A named launch adds its name, as in `checkout-pays-by-card--alice-1`.
  */
 function unnamedStem(store: ScreenshotContext): string {
   const count = (unnamedCalls.get(store) ?? 0) + 1;

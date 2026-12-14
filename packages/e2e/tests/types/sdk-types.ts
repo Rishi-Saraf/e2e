@@ -1230,18 +1230,26 @@ test.extend<{ agent: string }>({ agent: async ({}, use) => { await use('x'); } }
 test.extend<{ count: number }>({ count: async ({}, use) => { await use('one'); } });
 
 // The context fixture: the test's own client of the app, and the saved sessions a test starts more contexts from.
-test('uses its context', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
+test('uses its context', { session: 'author', sessions: ['reviewer'] }, async ({ context, launch: launchClient }) => {
   context.name satisfies string;
   context.target satisfies string;
   context.screen satisfies Screen;
   context.agent satisfies Agent;
-  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  const reviewer = await launchClient({ name: 'reviewer', session: 'reviewer' });
   reviewer satisfies TestContext;
   void (reviewer.storage.get() satisfies Promise<Blob>);
-  await context.create({ name: 'guest', storage: new Blob(), signal: AbortSignal.timeout(5_000) });
+  await launchClient({ name: 'guest', storage: new Blob() });
+  // @ts-expect-error the attempt owns cancellation
+  await launchClient({ name: 'guest', signal: AbortSignal.abort() });
+  // @ts-expect-error saved sessions and storage are mutually exclusive
+  await launchClient({ name: 'guest', session: 'saved', storage: new Blob() });
+  // @ts-expect-error only the test can launch another client
+  await reviewer.create({ name: 'child' });
   await reviewer.close();
-  await (await context.create({ session: 'reviewer' })).close();
-  await (await context.create()).close();
+  // @ts-expect-error name is required
+  await (await launchClient({ session: 'reviewer' })).close();
+  // @ts-expect-error launch needs a name
+  await (await launchClient()).close();
   // @ts-expect-error screens come from an engine with tabs or windows, not from the base context
   await context.screens();
 });
@@ -1615,8 +1623,26 @@ createTest({});
 // @ts-expect-error createTest requires a config object
 createTest(42);
 
-// Engines that differ in screens/waitForScreen and MultiContext preserve their narrowed context and create() type through createTest.
+// Engines that differ in screens/waitForScreen and MultiContext preserve their narrowed context and launch() type through createTest.
 declare const singleContextWindowWorker: EngineWorker<EngineExtension<{}, {}, {}, {}, true, App, false>>;
+const multiTarget = createTest(defineConfig({
+  targets: [
+    { name: 'shop', engine: webEngine(), app: { url: 'https://shop.example' } },
+    { name: 'phone', engine: mobile({ platform: 'ios' }) },
+  ],
+}));
+multiTarget('infers launches by configured name', async ({ launch: launchClient }) => {
+  const phone = await launchClient({ name: 'buyer', target: 'phone', options: { device: 'iPhone' } });
+  await phone.app.install();
+  // @ts-expect-error no tabs on mobile
+  await phone.newScreen();
+  const browser = await launchClient({ name: 'admin', target: 'shop', options: { dedicatedProcess: true } });
+  await browser.newScreen();
+  // @ts-expect-error engine options come from the selected target
+  await launchClient({ name: 'guest', target: 'phone', options: { dedicatedProcess: true } });
+  // @ts-expect-error a platform is not a configured target name
+  await launchClient({ name: 'guest', target: 'ios' });
+});
 const singleContextWindowEngine = defineEngine({ name: 'desktop-like', version: '1.0.0', platform: 'macos', start: async () => singleContextWindowWorker });
 const mixedContextTest = createTest(defineConfig({
   targets: [
@@ -1624,15 +1650,17 @@ const mixedContextTest = createTest(defineConfig({
     { name: 'ios', engine: handsetEngine },
   ],
 }));
-mixedContextTest('keeps screens and omits create() on single-context window platform', { platforms: ['macos'] }, async ({ context }) => {
+mixedContextTest('keeps screens and rejects a same-target launch on single-context window platform', { platforms: ['macos'] }, async ({ context, launch: launchClient }) => {
   await context.screens();
   await context.waitForScreen({ title: 'Settings' });
-  // @ts-expect-error single-context engine omits context.create()
-  await context.create({ name: 'second' });
+  // @ts-expect-error a single-context engine cannot launch another client on this target
+  await launchClient({ name: 'second' });
+  // @ts-expect-error this engine has no per-launch options
+  await launchClient({ name: 'peer', target: 'macos', options: { dedicatedProcess: true } });
 });
-mixedContextTest('preserves engine members on context.create() and omits screens on single-screen platform', { platforms: ['ios'] }, async ({ context }) => {
+mixedContextTest('preserves engine members on launch() and omits screens on single-screen platform', { platforms: ['ios'] }, async ({ context, launch: launchClient }) => {
   await context.closeApp();
-  const second = await context.create({ name: 'second' });
+  const second = await launchClient({ name: 'second' });
   await second.closeApp();
   // @ts-expect-error ios target holds one screen and has no screens()
   await context.screens();
@@ -2427,8 +2455,8 @@ void launch(gadgetEngine, coreOptions);
 void defineConfig({ targets: [{ engine: gadgetEngine }], ...coreOptions });
 void (builtInAgent() satisfies CoreStepExecutor);
 void (defineExecutor({ name: 'script', async runStep(step) { await step.observe(); return { status: 'passed', summary: 'seen' }; } }) satisfies CoreStepExecutor);
-declare const runnerOptions: import('../../src/index.ts').ContextOptions;
-void (runnerOptions satisfies import('@e2e-dev/core').ContextOptions);
+declare const runnerOptions: import('../../src/index.ts').TestLaunchOptions;
+void (runnerOptions.name satisfies string);
 declare const coreAppConfig: import('@e2e-dev/core').AppConfig;
 void (coreAppConfig satisfies import('../../src/index.ts').TargetApp);
 // @ts-expect-error launch has no session registry
@@ -2618,7 +2646,7 @@ test('navigates with the shared screen', async ({ screen: shared, context }) => 
   void shared.getByText('Order').startRecording();
 });
 const webConfig = { targets: [{ engine: webEngine(), app: { url: 'http://localhost:3000' } }] } satisfies E2EConfig;
-test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, context, screen: tab }) => {
+test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, context, screen: tab, launch: launchClient }) => {
   void (app.baseUrl satisfies string);
   const [first] = await context.screens();
   void (first?.locator('#save') satisfies Locator | undefined);
@@ -2629,7 +2657,7 @@ test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, c
   void tab.frameLocator('iframe').stopRecording();
   void (context.screen satisfies WebScreen);
   void (context satisfies WebFixtures['context']);
-  const guest = await context.create({ name: 'guest', session: 'signed-in' });
+  const guest = await launchClient({ name: 'guest', session: 'signed-in' });
   void (guest satisfies WebFixtures['context']);
   void (guest.app.baseUrl satisfies string);
   void (guest.storage.set(await context.storage.get()) satisfies Promise<void>);

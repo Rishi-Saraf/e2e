@@ -432,7 +432,7 @@ describe('lifecycle', () => {
     }
   });
 
-  it('never steals a device reserved for another worker slot during context.create()', async () => {
+  it('never steals a device reserved for another worker slot during launch({ name })', async () => {
     const booted = (id: string) => ({ platform: 'ios', id, name: id, booted: true });
     const h = harness({ device: undefined });
     h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
@@ -441,7 +441,7 @@ describe('lifecycle', () => {
     worker0.fake.respond('devices.list', () => [booted('A'), booted('B')]);
     await worker0.start({ worker: workers![0]! });
     await worker0.open();
-    // Even if slot 1's device B appears unclaimed while slot 1 recycles, slot 0's context.create() skips it.
+    // Even if slot 1's device B appears unclaimed while slot 1 recycles, slot 0's launch({ name }) skips it.
     await expect(worker0.worker.open({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 

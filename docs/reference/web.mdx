@@ -51,6 +51,7 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | --- | --- | --- |
 | [`browser`](#browser) | `BrowserName \| BrowserProvider` | `'chromium'` |
 | [`chromiumSandbox`](#chromiumsandbox) | `boolean` | `true`, `false` on Linux |
+| `dedicatedProcess` | `boolean` | `false` |
 | [`viewport`](#viewport) | `ViewportSize \| null` | 1280 by 720 |
 | [`deviceScaleFactor`](#devicescalefactor) | `number` | `1` |
 | [`screencast`](#screencast) | `WebScreencastOptions` | the viewport's size |
@@ -127,6 +128,16 @@ web({ chromiumSandbox: true }); // default: true on macOS and Windows, false on 
 | --- | --- |
 | `INVALID_CONFIG` | Any value that is not a boolean, at config load. |
 | `ENGINE_FAILURE` | The sandbox is on and cannot start on this host. |
+
+#### `dedicatedProcess`
+
+From `@e2e-dev/web` 0.18.0, set `web({ dedicatedProcess: true })` to give
+each context its own local browser process. The default shares a browser
+and isolates cookies and storage. Remote connections and browser providers
+don't support this option.
+
+To request a separate process for one [launch](/reference/context#launch),
+use `await launch({ name: 'buyer', options: { dedicatedProcess: true } })`.
 
 #### `viewport`
 
@@ -280,7 +291,7 @@ A persistent context does not support `headers`, `basicAuth`, `userAgent`,
 `locale`, `timezoneId`, `deviceScaleFactor` (see [Options](#options)),
 `context.storage`, or session state capture and restore.
 `context.storage.clear()` fails with `UNSUPPORTED_CAPABILITY`. With
-`reconnectEndpoint`, [`context.create()`](/reference/context#create) does
+`reconnectEndpoint`, [`launch({ name })`](/reference/context#launch) does
 too; a provider with `scope: 'attempt'` leases a fresh browser for each
 context instead. `app.open({ restart: true })` remains available.
 </Note>
@@ -2029,6 +2040,7 @@ with `context` and `screen` as
 
 ```ts
 export interface WebOptions {
+  readonly dedicatedProcess?: boolean;
   readonly browser?: BrowserName | BrowserProvider;
   readonly chromiumSandbox?: boolean;
   readonly viewport?: ViewportSize | null;

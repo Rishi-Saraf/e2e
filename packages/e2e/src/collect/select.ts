@@ -21,7 +21,7 @@ export interface ResolvedTestOptions {
   /** The config's targets the test names (its or a group's `targets` option); undefined runs it on every target. */
   readonly targets: readonly string[] | undefined;
   readonly session: string | undefined;
-  /** The saved sessions the test starts more contexts from (`context.create({ session })`), innermost layer's list; `[]` when it names none. */
+  /** The saved sessions the test starts more contexts from (`launch({ name, session })`), innermost layer's list; `[]` when it names none. */
   readonly sessions: readonly string[];
   readonly agentContext: string | undefined;
   /**

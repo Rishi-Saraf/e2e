@@ -23,8 +23,9 @@ void fixtures.context.desktop;
 void fixtures.context.windows();
 // @ts-expect-error the platform is `context.platform`, not metadata
 void fixtures.context.metadata.platform;
-// @ts-expect-error a desktop worker serves one context at a time, so its context has no create().
-void fixtures.context.create({ name: 'second' });
+// @ts-expect-error a desktop worker cannot launch a second client on its own target
+void fixtures.launch({ name: 'second' });
+void fixtures.launch({ name: 'buyer', target: 'ios' });
 // @ts-expect-error Desktop has no engine-specific fixture alias
 void fixtures.desktop;
 test('a desktop context has no create()', async ({ context, screen }) => {
@@ -53,10 +54,9 @@ test.beforeAll(({ context }) => void context);
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 e2eTest.extend<{}, {}, typeof config>().beforeAll(({ context }) => void context);
 
-// createTest keeps desktop's context without create().
 const createdDesktopTest = createTest(defineConfig({ targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit' } }] }));
-createdDesktopTest('omits create() on desktop context', async ({ context }) => {
+createdDesktopTest('requires an explicit launch target on desktop', async ({ context, launch: launchClient }) => {
   await context.app.close();
-  // @ts-expect-error a desktop worker serves one context at a time, so its context has no create().
-  await context.create({ name: 'second' });
+  // @ts-expect-error desktop requires a target
+  await launchClient({ name: 'second' });
 });

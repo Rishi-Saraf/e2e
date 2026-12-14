@@ -29,7 +29,7 @@ import { invalidState, message } from './support.ts';
  * How long a lease lives. `worker` (the default) is one browser per worker
  * slot, acquired in `prepare` and released after the last worker ends;
  * `attempt` is a fresh browser per handle (a test's context, and each
- * `context.create()`), acquired when the handle opens and released when it
+ * `launch()`), acquired when the handle opens and released when it
  * is disposed, reconnected through the lease's `reconnectEndpoint` after a
  * transport drop.
  */

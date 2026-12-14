@@ -494,7 +494,7 @@ Save sign-in state under a name in a setup test, and declare it with
 
 For a test of two users interacting, use distinct accounts in separate
 sessions. Restore the primary user's named session through `session`.
-For the second user, call `context.create({ name, session })` and list that
+For the second user, call `launch({ name, session })` and list that
 session in the test's `sessions` option ("Popups, windows, and a second
 user"). Check the outcome on the screen of the user who should see it.
 
@@ -644,14 +644,14 @@ test('pays in the popup', async ({ screen, context }) => {
 - A mobile target has one screen and none of these members. Its
   `screen.keyboard.dismiss()` hides the on-screen keyboard.
 
-A second user in the same test is `context.create()`: a second browser
+Use the `launch` fixture for a second user in the same test: a second browser
 context in the test's own browser (a second app process on Electron,
 another free device of the pool on mobile), with its own cookies,
 `screen`, `agent`, and engine members.
 
 ```ts
-test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ screen, context }) => {
-  await using reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ screen, launch }) => {
+  await using reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
   await screen.navigate('/documents/42');
   await reviewer.screen.navigate('/documents/42');
   await screen.getByLabel('Comment').fill('Ready for review');
@@ -666,22 +666,24 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
   pool with its existing app data (mobile and Electron save no sessions).
 - `storage` restores a Blob from a launched context on the same app and engine.
   Choose either `storage` or `session`. Omit both for a fresh context.
-- `signal` cancels opening and operations on the new context.
+- Use `launch({ name: 'buyer', target: 'ios' })` for another configured target
+  without an app command. A saved session belongs to the test's own target.
+  Web accepts `options: { dedicatedProcess: true }` or a viewport override.
+  A local mobile target can select a device with `options: { device }`.
 - `name` labels the context's steps and video in the report: 1 to 64
   letters, numbers, `_`, `-`, or `.`, unique in the test whatever the case,
-  never `default` or `video`. Omit it for `context-1`,
-  `context-2`, and so on, skipping names already used in the test.
+  never `default` or `video`. The name is required and stays reserved after close.
 - It is closed with the test, or earlier with `reviewer.close()`. Its app
   is not open: call `reviewer.app.open()` or `reviewer.screen.navigate()`.
 - `UNSUPPORTED_CAPABILITY` on desktop, on mobile with no other free device
   or a leased pool, and on a web target on `connect.reconnectEndpoint`. An
   attempt-scoped provider leases a fresh browser for each context.
-- `launch()` runs independently even inside a test. Close each context from
+- The `launch` import from `@e2e-dev/core` runs independently even inside a test. Close each context from
   `launch()` and its `create()` calls with `await using` or `await context.close()`.
   For parallel `create()` calls, use `Promise.allSettled` and close every context
   that opened, even if one failed or the launch signal aborted.
   Other contexts can still call `create()`. The last close releases the worker
-  and removes temporary artifacts. Use the test's `context.create()` to include
+  and removes temporary artifacts. Use the test's `launch({ name })` to include
   steps and video in the report.
 - Import `Context` from `e2e` for the test fixture and from `@e2e-dev/core`
   for `launch()`. Both expose `storage`. After `set()` or `clear()`,

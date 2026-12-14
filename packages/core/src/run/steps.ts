@@ -163,7 +163,7 @@ export interface StepRecord {
   label: string;
   /**
    * The context the step ran on, when it is not the test's own: one the test
-   * made beside it with `context.create()`, by its name. Absent for a step
+   * made beside it with `launch()`, by its name. Absent for a step
    * of the test's own session.
    */
   actor?: string;

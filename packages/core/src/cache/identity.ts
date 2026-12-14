@@ -60,7 +60,7 @@ export interface TraceCacheKey {
   readonly policyVersion: string;
   /**
    * The context the step ran on (`StepRecord.actor`), when it is one
-   * `context.create()` made. Absent for the test's own, so its keys are
+   * `launch()` made. Absent for the test's own, so its keys are
    * the ones they were before a test could make a context.
    */
   readonly actor?: string;

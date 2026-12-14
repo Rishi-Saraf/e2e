@@ -47,9 +47,8 @@ export interface ContextStorage {
 export interface ContextOptions {
   /**
    * What scopes the context's replay recordings: 1 through 64 ASCII
-   * letters, numbers, "_", "-", or "."; never `default` or `video`. Left
-   * out, a test assigns context-1, context-2, and so on. A standalone
-   * context shares the first context's recordings.
+   * letters, numbers, "_", "-", or "."; never `default` or `video`. When omitted,
+   * a standalone context shares the first context's recordings.
    */
   readonly name?: string | undefined;
   /** Storage `context.storage.get()` read on a context of the same engine and app, restored into the new context. */

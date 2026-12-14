@@ -4,7 +4,7 @@
  * from the engine's own modules.
  */
 
-import type { EngineExtension, Expectable, TestWindowContext, Locator, TextMatch } from '@e2e-dev/core/engine';
+import type { LaunchFixture, EngineExtension, Expectable, TestWindowContext, Locator, TextMatch } from '@e2e-dev/core/engine';
 import type { ActionOptions, App, AppOpenOptions, Keyboard, WindowScreen } from '@e2e-dev/core';
 import type { DialogHandler } from './dialogs.ts';
 import type { ElectronScreenMembers } from './screen-members.ts';
@@ -244,6 +244,7 @@ export interface ElectronContext extends TestWindowContext<ElectronScreen, 'elec
 
 /** What a session on an `electron()` target holds beside `app`: `context` and `screen` with each window's own members. */
 export interface ElectronFixtures {
+  readonly launch: LaunchFixture<ElectronContext, never>;
   readonly app: ElectronApp;
   readonly context: ElectronContext;
   readonly screen: ElectronScreen;

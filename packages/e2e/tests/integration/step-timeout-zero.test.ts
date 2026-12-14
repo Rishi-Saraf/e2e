@@ -38,9 +38,9 @@ function expectFiniteBudgets(operations: readonly RecordedOperation[]): void {
 
 const MADE_CONTEXT = `import { test, expect } from 'e2e';
 
-test('taps with timeout 0 in a made context', async ({ app, context }) => {
+test('taps with timeout 0 in a made context', async ({ app, launch }) => {
   await app.open();
-  const guest = await context.create({ name: 'guest' });
+  const guest = await launch({ name: 'guest' });
   await guest.screen.navigate('/');
   await guest.screen.getByRole('button', 'Increment').tap({ timeout: 0 });
   await expect(guest.screen.getByRole('status', 'Count')).toHaveText('1');
@@ -76,7 +76,7 @@ describe('timeout: 0 on an engine with no session deadline', { timeout: 120_000 
     expectFiniteBudgets(fake.operations);
   });
 
-  it('sends the fake engine a finite budget from a context.create() context in e2e run', async () => {
+  it('sends the fake engine a finite budget from a launch() context in e2e run', async () => {
     const fake = createFakeEngine({ scene: counter });
     const { outcome, project } = await runProject({ 'tests/one.e2e.ts': MADE_CONTEXT }, { config: engineConfig(fake.engine) });
     try {
@@ -96,7 +96,7 @@ describe('timeout: 0 on an engine with no session deadline', { timeout: 120_000 
     });
   });
 
-  it('taps in a real browser from a context.create() context in e2e run', async () => {
+  it('taps in a real browser from a launch() context in e2e run', async () => {
     const { outcome, project } = await runProjectWithConfigFile(
       { 'tests/one.e2e.ts': MADE_CONTEXT.replace("getByRole('status', 'Count')", "getByRole('status', 'Counter')") },
       { appUrl: app.url, configSource: workerConfigSource(1, "\n  cache: 'off',\n  timeout: 60_000,") },

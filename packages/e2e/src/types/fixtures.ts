@@ -6,8 +6,8 @@
 
 import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
 import type { targetAnnotation } from '@e2e-dev/core/lib/internal/brands';
-import type { FixtureScope } from '@e2e-dev/core/lib/types';
-import type { EngineAliasesOf, EngineAppOf, EnginePlatformOf, EngineScreenOf, EngineTestContextOf } from '@e2e-dev/core/lib/types/fixtures';
+import type { FixtureScope, TestLaunchOptions } from '@e2e-dev/core/lib/types';
+import type { AllowsSibling, EngineAliasesOf, EngineAppOf, EnginePlatformOf, EngineScreenOf, EngineTestContextOf } from '@e2e-dev/core/lib/types/fixtures';
 import type { ServiceValues } from './services.ts';
 
 /**
@@ -135,6 +135,23 @@ export type OmitEach<Worker, Names extends PropertyKey> = Worker extends unknown
  */
 export type PickEach<Worker, Names extends PropertyKey> = Worker extends unknown ? Pick<Worker, Extract<Names | 'platform', keyof Worker>> : never;
 
+type OverridesOf<Engine> = Engine extends EngineHandle<infer _Worker, infer _Platform, infer _Extension, infer Options> ? keyof Options extends never ? never : Options : never;
+type NamedTargets<Config> = Config extends { readonly targets: readonly (infer Entry)[] }
+  ? Entry extends { readonly engine: infer Engine }
+    ? { name: Entry extends { readonly name: infer Name extends string } ? Name : EnginePlatformOf<Engine>; engine: Engine }
+    : never
+  : never;
+type MatchingEngine<Entry, Name> = Entry extends { name: infer Target; engine: infer Engine } ? Name extends Target ? Engine : never : never;
+type LaunchEngine<Config, Engine, Name> = Name extends string ? MatchingEngine<NamedTargets<Config>, Name> : Engine;
+
+/** A single signature stays callable even before narrowing a multi-target test by platform. */
+export interface ConfigLaunch<Config, Engine> {
+  <Name extends NamedTargets<Config>['name'] | undefined = undefined>(
+    options: { target?: Name } & TestLaunchOptions<OverridesOf<LaunchEngine<Config, Engine, NoInfer<Name>>>>
+      & (Name extends string ? { target: Name } : AllowsSibling<Engine> extends false ? never : { target?: never }),
+  ): Promise<EngineTestContextOf<LaunchEngine<Config, Engine, Name>>>;
+}
+
 /**
  * Test or worker fixture types for each target in `Config`, the third type
  * argument of `test.extend`. Each union member is one target, its `context`
@@ -155,7 +172,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends 'test'
         ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine> }
-          & { readonly context: EngineTestContextOf<Engine> }
+          & { readonly context: EngineTestContextOf<Engine>; readonly launch: ConfigLaunch<Config, Engine> }
           & EngineAliasesOf<Engine>
           // Another target's aliases, as undefined here, so a test can destructure every alias of the config.
           & { readonly [Name in Exclude<ConfigMemberNames<ConfigEngines<Config>>, keyof EngineAliasesOf<Engine>>]?: undefined }
@@ -167,7 +184,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
  * this, a fixture typed on the base `test` would keep that type on every
  * target, whatever the target's engine adds.
  */
-export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, 'app' | 'screen' | 'context' | 'services' | ConfigMemberNames<ConfigEngines<Config>>>;
+export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, 'app' | 'screen' | 'context' | 'launch' | 'services' | ConfigMemberNames<ConfigEngines<Config>>>;
 
 /** Mapped service values from `Config`, keyed by name. Empty when the config doesn't declare any services. */
 type ConfigServices<Config> = Config extends { readonly services?: infer Services } ? ServiceValues<NonNullable<Services>> : {};

@@ -40,7 +40,7 @@ export interface ElectronEngine extends EngineHandle<undefined, 'electron', Elec
 /**
  * Each Electron context starts with an empty user-data directory.
  * `app.open({ restart: true })` preserves it. `context.storage.clear()`
- * quits the app and empties the directory. Each `context.create()` opens another app
+ * quits the app and empties the directory. Each `launch()` opens another app
  * process on a user-data directory of its own. Its windows are the screens
  * of a context, which the agent and a screen's `activate()` switch between:
  * `screen` stays on the first, whichever one is active.

@@ -17,7 +17,7 @@ import { resolveSecretValue, sessionLedger } from './secrecy.ts';
 import { appLifecycle, createApp, type AppLifecycle } from './app.ts';
 import { engineStepFactory } from './engine-steps.ts';
 import { lazily, pinnedEngine } from './screen-lifecycle.ts';
-import { createContext, createLaunchedContext, createSessionContext, ownScreen, type ContextMaker, type ContextOwnerParts, type ContextParts, type OwnerlessContext, type OwnScreen, type ScreenExtender } from './context.ts';
+import { createContext, createLaunchedContext, createSessionContext, ownScreen, type ContextOwnerParts, type ContextParts, type OwnerlessContext, type OwnScreen, type ScreenExtender } from './context.ts';
 import { DEPRECATED_CONTEXT_ALIASES } from '../internal/context-aliases.ts';
 import { createRequest } from './request.ts';
 import type { AttemptBudget } from './budget.ts';
@@ -117,24 +117,12 @@ export interface AttemptEnvironment {
   readonly onDeprecatedFixture?: ((message: string) => void) | undefined;
 }
 
-/**
- * What owns an attempt's `context`: its agent, its end, and the contexts
- * `context.create()` makes beside it.
- * - `test`: the test's own context. `contexts` makes its siblings
- *   (`made-contexts.ts`), and it closes with the test.
- * - `made`: a context `context.create()` made, with the key its files are
- *   named after (`MadeContexts`) and what closes it.
- * - `none`: a suite hook or an `e2e mcp` session. No test
- *   attempt could own a made context, so `create()` refuses.
- * - `launched`: a context `launch()` returned or one its `create()` made.
- *   Its `context` is a `Context`, without the members only a test's
- *   has, and its agent, siblings, and end are `launch()`'s.
- */
+/** Only the running test can launch peers. A standalone context has its own create method. */
 export type ContextOwner =
-  | { readonly kind: 'test'; readonly contexts: ContextMaker }
-  | { readonly kind: 'made'; readonly contexts: ContextMaker; readonly name: string; readonly key: string; close(): Promise<void> }
+  | { readonly kind: 'test'; readonly launch: TestFixtures['launch'] }
+  | { readonly kind: 'made'; readonly name: string; close(): Promise<void> }
   | { readonly kind: 'none' }
-  | ({ readonly kind: 'launched' } & Omit<ContextOwnerParts<Context>, 'agent'>);
+  | ({ readonly kind: 'launched' } & Omit<ContextOwnerParts, 'agent'> & Pick<Context, 'create'>);
 
 /** Builds the lazy fixture graph for one attempt. */
 export interface AttemptFixtures<Client extends TestContext | Context = TestContext> {
@@ -242,7 +230,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
             pathTemplate: environment.config.snapshotPathTemplate,
             file: environment.test.file,
             titlePath: environment.test.titlePath,
-            context: environment.contextOwner.kind === 'made' ? environment.contextOwner.key : undefined,
+            context: environment.contextOwner.kind === 'made' ? environment.contextOwner.name : undefined,
             written: environment.test.writtenScreenshots,
             ignore: environment.config.ignoreSnapshots,
             artifacts: environment.artifacts,
@@ -482,6 +470,13 @@ export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFi
   },
   app: { scope: 'test', create: ({ builtInApp }) => builtInApp() },
   screen: { scope: 'test', create: ({ builtInScreen }) => builtInScreen().screen },
+  launch: {
+    scope: 'test',
+    create({ environment: { contextOwner } }) {
+      if (contextOwner.kind !== 'test') throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'the launch fixture requires a running e2e test');
+      return contextOwner.launch;
+    },
+  },
   context: {
     scope: 'test',
     create({ environment, screenContext, fixtures, builtInScreen, builtInApp, extension, screenExtension, lifecycleOf, agentRuntime }) {
@@ -500,14 +495,10 @@ export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFi
       };
       if (owner.kind === 'launched') return createLaunchedContext(parts, { ...owner, agent: lazily(() => createAgentFixture(agentRuntime)) });
       return createContext(parts, {
-        create: (options) =>
-          owner.kind === 'none'
-            ? Promise.reject(new ConfigurationError('UNSUPPORTED_CAPABILITY', 'context.create() makes a context of a test that `e2e run` runs, which closes it with the test: nothing here would own one'))
-            : owner.contexts.create(options),
         close: () =>
           owner.kind === 'made'
             ? owner.close()
-            : Promise.reject(new TestError('INVALID_ARGUMENT', "context.close() closes a context that context.create() made: the test's own context closes with the test. To close the app while keeping the context, call app.close()")),
+            : Promise.reject(new TestError('INVALID_ARGUMENT', "context.close() closes a context that launch() made: the test's own context closes with the test. To close the app while keeping the context, call app.close()")),
         dispose: () => (owner.kind === 'made' ? owner.close() : Promise.resolve()),
         agent: () => fixtures.agent,
       });
@@ -533,7 +524,7 @@ export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFi
   },
 };
 
-/** The name of a test's own context, which no context `context.create()` makes may take. */
+/** The name of a test's own context, which no context `launch()` makes may take. */
 export const DEFAULT_CONTEXT = 'default';
 
 /** The table by any name: `CORE_FIXTURES` typed for a lookup that may miss. */

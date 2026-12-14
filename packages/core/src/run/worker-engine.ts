@@ -34,12 +34,6 @@ export interface WorkerEngineOptions {
    * `Engine.start` as it is; absent when the engine prepared none.
    */
   readonly worker?: unknown;
-  /**
-   * Another worker's engine whose worker scope this one opens its handles
-   * on, beside that worker's own (`context.create()`): the scope is that
-   * worker's to start and to dispose.
-   */
-  readonly borrowed?: WorkerEngine | undefined;
   readonly interruptSignal: AbortSignal;
   readonly debug?: DebugTrace;
   /**
@@ -91,7 +85,7 @@ export interface SessionPlan {
   /**
    * Handed to `worker.open()` (`EngineOpenOptions.attemptId`): the attempt's
    * `id` in `report.json` for a test or serial group, a fresh id for a
-   * `context.create()` or `launch()` handle.
+   * handle opened by a fixture or standalone launch.
    */
   readonly attemptId: string;
   /** A saved session to restore: its name in the run's store, or a state an `@e2e-dev/core` session holds. */
@@ -109,12 +103,16 @@ export interface RestoredState {
 
 /** What closing an attempt's session needs besides its verdict: the video it started. */
 export interface SessionClose {
+  readonly holdSecrets?: WorkerEngineOptions['holdSecrets'];
   readonly video: VideoRecording | undefined;
 }
 
 /** One worker's engine: one worker scope (`Engine.start`), then one handle per session (`worker.open()`). */
 export class WorkerEngine {
   readonly target: ResolvedTarget;
+  get workerData(): unknown {
+    return this.options.worker;
+  }
   get runId(): string {
     return this.options.runId;
   }
@@ -173,7 +171,6 @@ export class WorkerEngine {
    * timeout but never charged against a step budget.
    */
   startWorkerOnce(): Promise<EngineWorker> {
-    if (this.options.borrowed !== undefined) return this.options.borrowed.startWorkerOnce();
     const engine = this.target.engine;
     // Memoized for the worker's lifetime, failure included: an engine that
     // could not boot fails every attempt on this worker with the same cause
@@ -386,7 +383,7 @@ export class WorkerEngine {
   }
 
   /** Disposes one session's handle within the cleanup budget; the session's secrets are its own again from here. */
-  private endAttempt(session: TargetSession): Promise<void> {
+  private endAttempt(session: TargetSession, holdSecrets = this.options.holdSecrets): Promise<void> {
     return this.lifecycle(
       'disposing the handle',
       this.config.cleanupTimeout,
@@ -395,8 +392,8 @@ export class WorkerEngine {
       (signal) => session.close(this.op(this.config.cleanupTimeout, signal)),
     ).finally(() => {
       const release = (): void => releaseSessionLedger(session);
-      if (this.options.holdSecrets === undefined) release();
-      else this.options.holdSecrets(release);
+      if (holdSecrets === undefined) release();
+      else holdSecrets(release);
     });
   }
 
@@ -424,7 +421,7 @@ export class WorkerEngine {
       });
     }
     try {
-      await this.debug.time('session.close', () => this.endAttempt(session));
+      await this.debug.time('session.close', () => this.endAttempt(session, close.holdSecrets));
     } catch (cause) {
       record.cleanup = 'failed';
       secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup' }));

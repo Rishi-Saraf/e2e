@@ -1,6 +1,6 @@
 ---
 title: context
-description: "API reference for the context fixture in e2e: the test's own client of the app, its tabs and windows as screens, and context.create() for a second user."
+description: "API reference for the context fixture in e2e: the test's own client of the app, its tabs and windows as screens, and the launch fixture for additional users."
 ---
 
 The `context` fixture is one isolated client of the app: a browser context
@@ -45,7 +45,6 @@ with what that engine adds.
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>`, on bidi `Promise<BidiScreen>` |
-| [`create`](#create) | `Promise<this>` |
 | [`close`](#close) | `Promise<void>` |
 
 `screens`, `waitForScreen`, and `newScreen` exist only where
@@ -121,7 +120,7 @@ test('exports a report', async ({ screen, context }) => {
 ```
 
 A member is `undefined` on a target whose engine doesn't add it. A context
-that [`create`](#create) made has its own. In a config with targets of
+from [the `launch` fixture](#launch) has its own. In a config with targets of
 several engines, check [`platform`](#platform) to narrow `context` to one
 engine's members.
 
@@ -158,8 +157,8 @@ An engine that reports none leaves it empty.
 
 #### `name`, `target`
 
-`name` is `default` for the test's own context, and the explicit or generated
-name for one [`create`](#create) made. `target` is the name of the config
+`name` is `default` for the test's own context, and the required
+name for one opened by [the `launch` fixture](#launch). `target` is the name of the config
 target the context runs on.
 
 <a id="screen-agent" />
@@ -174,7 +173,7 @@ that names `context` sets up their overrides, as if it named them,
 except an override that needs that code: a fixture that wraps a member of
 `context` and a `screen` override that names that fixture are no cycle, and
 the fixture's context holds the built-in `screen`. A context made by
-[`create`](#create) holds its own and gets no override. The built-in `app` and
+[the `launch` fixture](#launch) holds its own and gets no override. The built-in `app` and
 `context.app` share the same [lifecycle methods](/reference/app).
 
 ```ts
@@ -256,77 +255,84 @@ or at `url`. It opens in the background. Call `app.open()` or
 const second = await context.newScreen('/settings');
 ```
 
-#### `create`
+<a id="create" />
 
-Makes another context of the test on the same target: a second user, with
-cookies, storage, and app data of its own.
+#### `launch`
+
+Available from `e2e` 0.27.0. Request the `launch` fixture to add another
+user to a test. The test's `context` is already the first user. To open a
+tab with the same cookies, use [`context.newScreen()`](#newscreen).
 
 ```ts
-test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
-  await using reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+test('two users', { sessions: ['reviewer'] }, async ({ context: author, launch }) => {
+  const reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
+  await author.screen.navigate('/drafts');
   await reviewer.screen.navigate('/inbox');
-  await reviewer.screen.getByRole('link', 'Drafts').tap();
 });
 ```
 
-| Option | Type | Default |
-| --- | --- | --- |
-| `name` | `string` | `context-1`, `context-2`, ... |
-| `session` | `string` | - |
-| `storage` | `Blob` | - |
-| `signal` | `AbortSignal` | - |
+Pass a configured target name to drive a different app in the same test.
+With [`createTest(config)`](/reference/test), the target name determines
+the engine methods and options TypeScript offers.
 
-- `name` is what the report calls the context. It is 1 to 64 ASCII letters,
-  digits, `_`, `.`, or `-`, and unique among the test's open contexts.
-  Names are compared without case: `Reviewer` and `reviewer` are one name,
-  and `default` and `video` are refused.
-  Without `name`, `create()` picks `context-1`, `context-2`, and so on, skipping
-  names already used in this test.
-- `session` is a session a setup test saved. The test must list it in its
-  [`sessions`](/reference/test#sessions) or `session` option, so the setup
-  test runs first. Without `session` or `storage`, browser and Electron
-  contexts start signed out; mobile takes another free device from the pool
-  with whatever app data that device holds (mobile and Electron save no
-  sessions).
-- From `e2e` 0.27.0, `storage` restores a [storage Blob](/reference/core#storage)
-  from the same engine and app. Passing both `storage` and `session` throws
-  `INVALID_ARGUMENT`. Use `signal` to cancel opening and subsequent operations.
-- On the web engine the new context is a second browser context in the
-  test's own browser: no second browser starts, and a browser provider in
-  `'worker'` scope leases none. One in `'attempt'` scope leases a fresh
-  browser for it, and one that runs the app beside each browser, such as
-  [smol](/integrations/smol) with `app`, gives it a copy of the app of its
-  own. On bidi it is a second user context in the test's browser,
-  on Electron a second app process, and on mobile another free device of
-  the target's pool. It uses the target's app as configured and starts no
-  app command.
-- It has its own `app`, `screen`, `agent`, `storage`, and engine members,
-  and the same screen members as the test's context. Its app is not open:
-  call `app.open()` or `screen.navigate()` on it first.
-- The report lists its steps under `name`. When the test records video, its
-  video is kept as `video/<name>.webm`, with later parts as
-  `video/<name>~part<n>.webm`. Its agent steps have recordings of their own.
-- A name used again after its context closed keeps its files apart, under
-  `<name>~2`, then `<name>~3`.
-- It is closed with the test, or earlier with [`close`](#close).
+```ts
+test('approve login', { targets: ['web'] }, async ({ screen, launch }) => {
+  const phone = await launch({ name: 'buyer', target: 'ios' });
+  await screen.navigate('/login');
+  await phone.app.open();
+  await phone.screen.getByRole('button', 'Approve').tap();
+  await expect(screen.getByText('Welcome')).toBeVisible();
+});
+```
+
+| Option | Type | Meaning |
+| --- | --- | --- |
+| `name` | `string` | Required. Labels steps, artifacts and replay recordings. |
+| `target` | `string` | Defaults to the test's target. |
+| `session` | `string` | A saved session listed in the test's [`sessions`](/reference/test#sessions) or `session` option, on the test's own target. |
+| `storage` | `Blob` | [Storage](/reference/core#storage) from the same engine and app. Choose either `storage` or `session`. |
+| `options` | Engine-specific | Web accepts `viewport` and `dedicatedProcess`. Local mobile targets accept `device`. |
+
+Use 1 to 64 ASCII letters, digits, `_`, `.` or `-` for `name`. Names made
+entirely of dots, `default` and `video` are reserved. Pick a unique name for
+each launch in an attempt, even after [`close()`](#close). Case doesn't
+distinguish names. You can retry a launch that failed to open.
+
+Replay uses the name, the test's target, the launched target and the
+engine's replay settings. Skipping an earlier launch leaves the remaining
+clients' recordings in place.
+
+Each client has its own `screen`, `app`, `storage` and `agent`. Open the app
+or navigate before interacting. The test closes every client it launched,
+including on timeout, and keeps their steps and artifacts together.
+The standalone [`launch` import](/reference/core) has its own lifetime and
+doesn't contribute to the test report.
+
+On the same target, web and BiDi normally share a browser with separate
+cookies. Electron starts another process. Mobile needs another free device
+and retains the data on that device. A different target or a new engine
+configuration needs its own resources. Allow time for startup in the test
+timeout. Launching another target doesn't run its setup tests or start its
+app command. Use an already running app without `app.command` for that target.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | A `name` that breaks the rules above or that an open context has, an unknown option, or a `session` that is not a name. |
-| `INVALID_CONFIG` | `session` names a session the test lists in neither `sessions` nor `session`. |
-| `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile with no other free device in the pool or with a leased pool, and a web target on `connect.reconnectEndpoint`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` session, where no test would close the context. |
+| `INVALID_ARGUMENT` | A missing, invalid or reused name, an unknown launch option, or both `session` and `storage`. |
+| `UNKNOWN_TARGET` | No configured target has that name. |
+| `INVALID_CONFIG` | A saved session is missing from the test's session list. |
+| `UNSUPPORTED_CAPABILITY` | The engine can't open another client or accept overrides, or a different target needs a saved session or declares `app.command`. |
 
 <a id="dispose" />
 
 #### `close`
 
-Ends a context that `create` made and cancels the calls still running on
+Ends a context opened by the `launch` fixture and cancels the calls still running on
 it, which fail with `CANCELLED`. Closing it twice does nothing.
 `await using` closes it at the end of the block. To close the app and keep
 the context, call [`app.close()`](/reference/app#close).
 
 ```ts
-await using reviewer = await context.create({ name: 'reviewer' });
+await using reviewer = await launch({ name: 'reviewer' });
 await reviewer.close(); // or let await using do it
 ```
 
@@ -509,16 +515,16 @@ await agent.act('Pay with the saved card');
 | `forward` on a screen | yes | - | - | - |
 | [`keyboard.dismiss`, `keyboard.isShown`](/reference/mobile#screen) on a screen | - | - | - | yes |
 | `context.storage.get`, `context.storage.set` | yes | - | - | - |
-| `context.create` | yes | yes | - | yes |
-| `context.create({ session })` | yes | - | - | - |
+| `launch({ name })` | yes | yes | - | yes |
+| `launch({ name, session })` | yes | - | - | - |
 
 A dash usually means a type error with the engine's `test` or
 [`createTest`](/reference/test#createtest). A few calls compile and fail at runtime.
 
 - `screen.navigate()` throws `UNSUPPORTED_CAPABILITY` on Electron and desktop. On desktop, `screen.back()` does too.
 - `context.storage.get()` and `context.storage.set()` throw `UNSUPPORTED_CAPABILITY` on Electron, desktop, and mobile.
-- `context.create({ session })` fails on Electron and mobile, where setup tests cannot save sessions.
-- `context.create()` fails on a web target without a fresh browser context.
+- `launch({ name, session })` fails on Electron and mobile, where setup tests cannot save sessions.
+- `launch({ name })` fails on a web target without a fresh browser context.
 - `close()` fails on the test's own context.
 
 A mobile target has one screen. Electron and the desktop engine save no
@@ -540,7 +546,6 @@ export interface Context<Platform extends string = string, Metadata = object> {
   readonly agent: Agent;
   readonly screen: Screen;
   readonly storage: ContextStorage;
-  create(options?: ContextOptions): Promise<this>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -551,12 +556,11 @@ export interface ContextStorage {
   clear(): Promise<void>;
 }
 
-export interface ContextOptions {
-  readonly name?: string;
-  readonly storage?: Blob;
-  readonly signal?: AbortSignal;
-  session?: string;
-}
+export type TestLaunchOptions<Options = object> = {
+  readonly name: string;
+  readonly target?: string;
+  readonly options?: Options;
+} & ({ session?: string; storage?: never } | { storage?: Blob; session?: never });
 
 export interface WindowContext<
   S extends WindowScreen = WindowScreen,

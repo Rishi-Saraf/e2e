@@ -128,7 +128,7 @@ and recorded as `device.<method>` steps. Import `test` from this package to
 have it typed. `context.metadata` names the device (`deviceId`,
 `deviceName`). The `device` fixture still works, deprecated, with the same
 members.
-`context.create()` opens another context on another free device of the
+`launch({ name })` opens another context on another free device of the
 target's pool, and fails with `UNSUPPORTED_CAPABILITY` when none is free.
 
 ```ts

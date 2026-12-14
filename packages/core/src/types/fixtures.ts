@@ -74,13 +74,10 @@ export type EngineContextOf<Engine, Platform extends string = never> = Engine ex
   readonly app: EngineAppOf<Engine>;
 } & EngineScreensOf<Engine> & ExtensionMember<Engine, 'context', {}> : never;
 
-/**
- * Keep TestContext's polymorphic `this` so a sibling has the same engine
- * members, including in emitted declarations. Only single-context engines
- * omit `create`.
- */
-export type EngineTestContextOf<Engine> =
-  (SurfaceOf<Engine>['multiContext'] extends false ? Omit<TestContext, 'create'> : TestContext) & EngineContextOf<Engine>;
+export type EngineTestContextOf<Engine> = TestContext & EngineContextOf<Engine>;
+
+/** Single-client engines can still launch a different target. */
+export type AllowsSibling<Engine> = SurfaceOf<Engine>['multiContext'] extends false ? false : true;
 
 /**
  * The top-level fixtures kept so tests written before an engine's members

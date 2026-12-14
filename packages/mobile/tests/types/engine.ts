@@ -94,8 +94,8 @@ void device.lock(5);
 
 void (fixtures.context.screen satisfies MobileFixtures['screen']);
 // A second context drives another free device of the target's pool.
-void (fixtures.context.create({ name: 'second' }) satisfies Promise<MobileFixtures['context']>);
-test('a mobile context drives its device through its own members', async ({ context, screen, device: deprecated }) => {
+void (fixtures.launch({ name: 'second' }) satisfies Promise<MobileFixtures['context']>);
+test('a mobile context drives its device through its own members', async ({ context, screen, device: deprecated, launch: launchClient }) => {
   void (context satisfies MobileContextMembers);
   void (deprecated satisfies Device);
   void (screen satisfies MobileFixtures['screen']);
@@ -110,7 +110,7 @@ test('a mobile context drives its device through its own members', async ({ cont
   void context.locator('id=ABOUT');
   void deprecated.locator('id=ABOUT');
   await context.setLocale('pl-PL');
-  const second = await context.create({ name: 'second' });
+  const second = await launchClient({ name: 'second' });
   void (second satisfies MobileContextMembers);
   void (second.platform satisfies 'ios' | 'android');
   await second.app.install();
@@ -127,10 +127,10 @@ configTest.beforeAll(async ({ device: workerDevice }) => { await workerDevice.lo
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 configTest.beforeAll(async ({ context }) => { void context.name; });
 
-// createTest preserves the mobile context type on context.create().
+// createTest preserves the mobile context type on launch().
 const createdMobileTest = createTest(defineConfig({ targets: [{ engine: mobile({ platform: 'ios' }) }] }));
-createdMobileTest('preserves mobile context on create()', async ({ context }) => {
-  const second = await context.create({ name: 'second' });
+createdMobileTest('preserves mobile context on launch()', async ({ launch: launchClient }) => {
+  const second = await launchClient({ name: 'second' });
   await second.setLocale('pl-PL');
   await second.app.install();
   await second.close();

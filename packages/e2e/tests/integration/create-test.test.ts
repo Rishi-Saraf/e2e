@@ -686,8 +686,8 @@ export const test = base.extend<{}, {}, typeof config>();
       write({
         'consumer.ts': `import { test } from './dist/tests/${fixture}.js';
 
-test('guest', async ({ context }) => {
-  const guest = await context.create({ name: 'guest' });
+test('guest', async ({ launch }) => {
+  const guest = await launch({ name: 'guest' });
   await guest.cookies();
   // @ts-expect-error a web context has no mobile device controls
   await guest.setLocale('fr');

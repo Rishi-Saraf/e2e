@@ -68,10 +68,10 @@ electronConfigTest('reads the electron context', async ({ context }) => { await 
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 electronConfigTest.beforeAll(({ context }) => void context);
 
-// createTest preserves the electron context type on context.create().
+// createTest preserves the electron context type on launch().
 const createdElectronTest = createTest(defineConfig({ targets: [{ engine: electron() }] }));
-createdElectronTest('preserves electron context on create()', async ({ context }) => {
-  const second = await context.create({ name: 'second' });
+createdElectronTest('preserves electron context on launch()', async ({ launch: launchClient }) => {
+  const second = await launchClient({ name: 'second' });
   await second.waitForScreen({ title: 'Updates' });
   await second.app.open({ launchArguments: ['--lang=de'] });
   await second.close();

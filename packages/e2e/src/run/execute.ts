@@ -592,7 +592,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       identity: { runId: this.options.runId, testId: pair.test.id, attemptId: shared?.attemptId ?? attemptId },
     });
 
-    /** The contexts the test makes beside its own with `context.create()`. */
+    /** The contexts the test makes beside its own with `launch()`. */
     const guests = new AttemptGuestSessions(steps, artifacts.sink, { keep: video?.keep, videoPrefix: shared === undefined ? '' : `${attemptId}-`, cleanupTimeout: this.config.cleanupTimeout });
 
     const record: AttemptRecord = {
@@ -790,15 +790,15 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       const { fixtures: builtIns, agentRuntime } = createFixtures({
         ...environment,
         onDeprecatedFixture: this.options.onTargetNotice ?? notice,
-        contextOwner: { kind: 'test', contexts: new MadeContexts(environment, {
+        contextOwner: { kind: 'test', launch: new MadeContexts(environment, {
           guests: guests.offer,
           sessions: consumedSessions(pair.options),
           restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
-          cache: (key, placed) => contextRecordings.cache(key, placed),
+          cache: (target, key, placed) => contextRecordings.cache(target, key, placed),
           headed: this.options.headed,
           worker: this,
           ...(notice === undefined ? {} : { notice }),
-        }) },
+        }).launch },
       });
       if (hold !== undefined) {
         const tools = new HeldTestTools({

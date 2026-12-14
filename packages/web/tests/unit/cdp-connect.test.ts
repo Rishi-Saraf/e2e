@@ -11,6 +11,11 @@ import { webSettings } from '../../src/worker.ts';
 import { startWorker } from '../helpers/harness.ts';
 
 describe('web({ connect })', () => {
+  it('cannot fork the same persistent browser through launch options', () => {
+    const engine = web({ connect: { cdpEndpoint: () => 'ws://localhost:0', reconnectEndpoint: () => 'ws://localhost:0' } });
+    expect(() => engine.forLaunch!({ viewport: { width: 400, height: 800 } })).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
+  });
+
   it('rides a persistent context with persistent recovery, and names why a reset is refused', () => {
     const settings = webSettings({ connect: { cdpEndpoint: () => 'ws://localhost:0', reconnectEndpoint: () => 'ws://localhost:0' } }, undefined);
     expect(isPersistent(settings)).toBe(true);

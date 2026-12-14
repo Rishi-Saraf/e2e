@@ -1,8 +1,7 @@
 /**
- * A context a test made with `context.create()` and closed: a value it
- * resolved from a provider stays redacted on the test's own screen, and out
- * of everything the run wrote, until the test ends. A context opened
- * with `launch()` has its own lifetime and stays out of the test report.
+ * Secrets resolved by a named launch stay redacted until the test ends,
+ * even after the client closes. Standalone launches from @e2e-dev/core
+ * have their own lifetime and stay out of the test report.
  */
 
 import path from 'node:path';
@@ -15,9 +14,9 @@ const CODE_VALUE = 'one-time-code-558201';
 
 const MADE = `import { test, expect, secrets } from 'e2e';
 
-test('the test session shows a value only a context it closed resolved', async ({ app, screen, context }) => {
+test('the test session shows a value only a context it closed resolved', async ({ app, screen, launch }) => {
   await app.open();
-  const guest = await context.create({ name: 'guest' });
+  const guest = await launch({ name: 'guest' });
   await guest.screen.navigate('/');
   await guest.screen.getByLabel('Code').fill(secrets.get('CODE'));
   await guest.close();
@@ -87,7 +86,7 @@ test.afterAll(async () => {
     }
   });
 
-  it('allows launch() in a worker fixture and launch-1 as a context.create() name', async () => {
+  it('keeps a standalone worker fixture separate from a client named launch-1', async () => {
     const fake = createFakeEngine();
     const { outcome, project } = await runProject(
       {
@@ -106,10 +105,10 @@ const test = base.extend<{}, { openStandalone: (path: string) => Promise<void> }
   }, { scope: 'worker' }],
 });
 
-test('allows a launch-1 context and a worker fixture launch', async ({ app, context, openStandalone }) => {
+test('allows a launch-1 context and a worker fixture launch', async ({ app, openStandalone, launch }) => {
   await app.open();
   await openStandalone('/standalone-1');
-  const named = await context.create({ name: 'launch-1' });
+  const named = await launch({ name: 'launch-1' });
   await named.app.open();
   await named.close();
 });

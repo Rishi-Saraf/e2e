@@ -105,7 +105,7 @@ export interface TraceProvenance {
   readonly callIndex?: number;
   /** Name of the configured agent the step ran with. */
   readonly agent?: string;
-  /** The name of the context the step ran on, when it is one `context.create()` made. */
+  /** The name of the context the step ran on, when it is one `launch()` made. */
   readonly actor?: string;
   /**
    * SHA-256 of the whole redacted test id, target id, and agent name, and

@@ -176,10 +176,14 @@ mobile({ platform: 'ios', session: 'checkout' }); // default: e2e
   (`e2e-h<host>-p<pid>-<run id>-t<target>-<n>` by default), where `<host>`
   is a short hash of the machine's hostname and `<target>` a short hash of
   the target's name, so two mobile targets in one run never share a
-  session. A [`context.create()`](/reference/context#create)
+  session. A [`launch({ name })`](/reference/context#launch)
   context beside it runs under the worker's session with `-ctx-<id>`
   added, owned by the worker's own pid.
-- Every run and every `launch()` host has a run id of its own, so
+- To select a specific local device for an additional client, use
+  `launch({ name: 'buyer', options: { device: 'iPhone 17 Pro' } })`.
+  This selection applies only to that client, even with `--device`. Devices
+  reserved for other workers remain unavailable.
+- Every run and every standalone `launch()` host has a run id of its own, so
   they never share a session even when `session` is set. If a process is
   killed and leaves an open session behind, the next run on the same
   machine closes sessions of exactly that shape whose owner pid is gone. A
