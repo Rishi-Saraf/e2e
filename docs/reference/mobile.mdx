@@ -253,14 +253,13 @@ changed. Raise it for slower transitions.
   and so does the action after one that was sent with no read since the one
   before it: in a tap, `alert('dismiss')`, tap sequence, the second tap
   waits.
-- After `app.open()` or `screen.navigate()`, the budget counts from the first
-  screen the engine can read, not from the launch. On Android, when a test's
-  first action after a launch is on a control and isn't `fill` or `clear`,
-  it also waits until two reads of the screen at least 100 ms apart agree,
-  up to 2 seconds, so a list still sliding in doesn't take the tap. Any other
-  action first, `fill` included, skips this check. Past 2 seconds the action
-  goes ahead. A timeout that runs out first fails the action with nothing
-  sent. Available from `@e2e-dev/mobile` 0.14.0.
+- On Android, when a test's first action after `app.open()` or
+  `screen.navigate()` is on a control and isn't `fill` or `clear`, it also
+  waits until two reads of the screen at least 100 ms apart agree, up to 2
+  seconds, so a list still sliding in doesn't take the tap. Any other action
+  first, `fill` included, skips this check. Past 2 seconds the action goes
+  ahead. A timeout that runs out first fails the action with nothing sent.
+  Available from `@e2e-dev/mobile` 0.14.0.
 - A screen swipe in a test waits out the remaining budget. Within one
   `screen.scrollUntilVisible()` call, the first swipe uses that budget and
   repeat swipes cap it at 500 ms. Checking for the target counts toward

@@ -1165,31 +1165,6 @@ describe('deterministic actions', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(presses);
   });
 
-  it.each([
-    ['app.open()', (h: Harness) => h.handle.openApp!({ restart: true }, test())],
-    ['screen.navigate()', (h: Harness) => h.handle.navigate!({ url: 'https://example.com/orders/42' }, test())],
-  ] as const)('counts the transition after %s from the first screen the app shows, not from the launch', async (_name, launch) => {
-    const h = harness({ transition: 120 });
-    await openHandle(h);
-    await sleep(150);
-    // The app shows its splash first, a sparse tree the capture retries.
-    let shownAt = 0;
-    let captures = 0;
-    h.fake.respond('capture.snapshot', () => {
-      captures += 1;
-      if (captures === 1) return { nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' } };
-      if (shownAt === 0) shownAt = Date.now();
-      return SETTINGS_SNAPSHOT;
-    });
-    await launch(h);
-    const launchedAt = Date.now();
-
-    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
-
-    expect(shownAt - launchedAt).toBeGreaterThan(120);
-    expect(Date.now() - shownAt).toBe(120);
-  });
-
   it('taps the first control after an Android launch once two reads agree on the screen', async () => {
     const h = harness({ platform: 'android', transition: 0 });
     // The list slides in for three reads, then rests with its cell at y 120.
@@ -1392,7 +1367,6 @@ describe('deterministic actions', () => {
   it('reads an Android screen again at least 100 ms after the transition wait before trusting it rests', async () => {
     const h = harness({ platform: 'android', transition: 120 });
     await openHandle(h);
-    await observed(h, 'Back');
     await sleep(100);
     const about = await observed(h, 'About');
     const startedAt = Date.now();
@@ -1425,7 +1399,6 @@ describe('deterministic actions', () => {
   it('acts at once after a swipe on a control when the screen kept the layout the swipe was aimed from', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
-    await observed(h, 'Back');
     await sleep(150);
     // The sheet is in flight when the list is located and has landed when the swipe reads the screen.
     const sheet = (y: number) => settingsWith({ ...SHEET_BUTTON, rect: { x: 0, y, width: 390, height: 44 } });
@@ -1483,7 +1456,6 @@ describe('deterministic actions', () => {
   it('does not count a toggle already in the wanted state as an action', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
-    await observed(h, 'About');
     await sleep(150);
     // Airplane Mode reads unchecked, so uncheck sends nothing.
     await h.handle.perform!((await observed(h, 'Airplane Mode')).ref, { kind: 'uncheck' }, test());

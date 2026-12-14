@@ -285,8 +285,7 @@ interface NodeBinding {
  * screen: a tab bar under a push stays put while the push slides in. So a
  * control is immediate only when the whole screen's layout is the one
  * before the action, and keyboard state also stayed the same; a visible
- * keyboard can precede the app's relayout. After a launch the budget counts
- * from the first capture that shows the app, not from the launch command.
+ * keyboard can precede the app's relayout.
  */
 const DEFAULT_TRANSITION_MS = 500;
 
@@ -586,8 +585,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private appIdentity: string | undefined;
   /** True from a launch until a snapshot succeeds: an app iOS reports not running in between is still starting, not gone. */
   private launching = false;
-  /** True from a launch until a capture shows more than a sparse tree, where the transition budget starts again, or the next action. */
-  private awaitingLaunchScreen = false;
   /** On Android, true from a launch until the next action is sent: a test's first action on a control reads until the screen rests; see LAUNCH_REST_MS. */
   private launchRestPending = false;
   /** The app the build `appPath` installed, once `start` has, itself or through a lease. */
@@ -1303,7 +1300,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (identity !== undefined) this.appIdentity = identity;
     this.launching = true;
     this.screenReplaced();
-    this.awaitingLaunchScreen = true;
     this.launchRestPending = this.options.platform === 'android';
   }
 
@@ -1507,13 +1503,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (last.appBundleId !== undefined || last.appName !== undefined) {
         this.appIdentity = last.appBundleId ?? last.appName;
       }
-      if (last.snapshotQuality?.state !== 'sparse') {
-        // An unreadable or sparse capture spent the time since the launch;
-        // the first screen the engine can read starts the transition now.
-        if (this.awaitingLaunchScreen) this.lastActionAt = Date.now();
-        this.awaitingLaunchScreen = false;
-        return last;
-      }
+      if (last.snapshotQuality?.state !== 'sparse') return last;
     }
     return last;
   }
@@ -1992,14 +1982,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * With no read since the previous action, `before` shows the screen from
    * before that one, which may have changed it unseen (a tap that opened an
    * alert, then a dismiss), so there is no screen to compare against. An
-   * action also ends the waits a launch left pending: the screen after it is
-   * the action's, not the launch's.
+   * action also ends the Android launch check: the screen after it is the
+   * action's, not the launch's.
    */
   private markAction(before: ProjectedScreen | undefined): void {
     this.screenBeforeAction = this.observedSinceAction ? before : undefined;
     this.lastActionAt = Date.now();
     this.observedSinceAction = false;
-    this.awaitingLaunchScreen = false;
     this.launchRestPending = false;
   }
 

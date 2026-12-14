@@ -128,11 +128,10 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * budget, even for a control that stayed put. An action on a control also
    * waits with no read of the screen since the last action, or when the last
    * action was sent with no read since the one before it (tap,
-   * `alert('dismiss')`, tap). After `app.open()` or `screen.navigate()` the
-   * budget counts from the first screen the engine can read, and on Android,
-   * when a test's first action after a launch is on a control and is not
-   * `fill` or `clear`, it also waits, up to 2 seconds, until two reads of the
-   * screen agree. Opening or closing the keyboard and swiping the screen also
+   * `alert('dismiss')`, tap). On Android, when a test's first action after
+   * `app.open()` or `screen.navigate()` is on a control and is not `fill` or
+   * `clear`, it also waits, up to 2 seconds, until two reads of the screen
+   * agree. Opening or closing the keyboard and swiping the screen also
    * use the remaining budget. Within one `screen.scrollUntilVisible()` call,
    * only the first swipe uses the full budget. Repeat swipes cap it at 500
    * ms. Actions at a point chosen blind, with no read since the last action,
