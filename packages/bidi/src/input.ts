@@ -340,8 +340,12 @@ export class Mouse {
     try {
       await this.pointer(steps);
     } catch (cause) {
-      // Release the held button on a failing move so subsequent actions do not inherit a stuck press.
-      await this.pointer([{ type: 'pointerUp', button: code }]).catch(() => undefined);
+      // Release the held button and restore the pointer to the last tracked coordinates so subsequent wheel or move calls do not drift.
+      await this.pointer([
+        { type: 'pointerUp', button: code },
+        { type: 'pointerMove', x: this.x, y: this.y, origin: 'viewport' },
+      ]).catch(() => undefined);
+      if (this.x === 0 && this.y === 0) this.onPointerMove?.(true);
       throw cause;
     }
     this.x = last.x;
