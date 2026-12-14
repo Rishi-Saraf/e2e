@@ -195,7 +195,8 @@ function keyboardTop(raw: RawSnapshot, viewport: ViewportSize): number | undefin
 /**
  * What the transition and rest checks know of one capture, kept with every
  * projection and binding made from it: when it was requested and how long
- * it took, how many actions this surface had sent by then, its layout (see
+ * it took, how many actions this surface had sent by then, whether it lists
+ * every node on screen (see {@link isTruncated}), its layout (see
  * {@link layoutOf}), and the soft keyboard in it, with the keyboard's top
  * edge where the capture bounds it.
  */
@@ -203,6 +204,7 @@ interface ScreenRead {
   readonly startedAt: number;
   readonly durationMs: number;
   readonly action: number;
+  readonly complete: boolean;
   readonly layout: string;
   readonly keyboardVisible: boolean;
   readonly keyboardTop: number | undefined;
@@ -234,11 +236,6 @@ function layoutOf(index: readonly ProjectedNode[]): string {
     .toSorted()
     .join('\n');
   return createHash('sha1').update(rects).digest('base64');
-}
-
-/** Whether two nodes are the same control to a relocation: same role, test id, name and text. */
-function sameControl(a: SemanticNode, b: SemanticNode): boolean {
-  return a.role === b.role && a.testId === b.testId && a.name === b.name && a.text === b.text;
 }
 
 /**
@@ -294,9 +291,6 @@ interface NodeBinding {
   readonly takesText: boolean;
   /** What the capture the node came from read. */
   readonly read: ScreenRead;
-  /** How many nodes in that capture are the same control (see {@link sameControl}), and which of them in tree order this one is. */
-  readonly twins: number;
-  readonly twin: number;
 }
 
 /**
@@ -610,8 +604,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private appIdentity: string | undefined;
   /** True from a launch until a snapshot succeeds: an app iOS reports not running in between is still starting, not gone. */
   private launching = false;
-  /** On Android, true from a launch until the next action is sent: a test's first action on a control reads until the screen rests; see STEADY_MS. */
-  private launchRestPending = false;
+  /**
+   * On Android, from a launch until the next action is sent, when a test's
+   * action on a control stops reading until the screen rests: unbounded
+   * until the first such action starts the check, so a retry of it keeps
+   * the check's deadline; see STEADY_MS. Undefined when there is no check.
+   */
+  private launchRestUntil: number | undefined;
   /** The app the build `appPath` installed, once `start` has, itself or through a lease. */
   private installedApp: string | undefined;
   /** The target's app, as `start` received it. */
@@ -1325,7 +1324,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (identity !== undefined) this.appIdentity = identity;
     this.launching = true;
     this.screenReplaced();
-    this.launchRestPending = this.options.platform === 'android';
+    this.launchRestUntil = this.options.platform === 'android' ? Number.POSITIVE_INFINITY : undefined;
   }
 
   /**
@@ -1613,6 +1612,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         startedAt: raw.startedAt,
         durationMs: raw.durationMs,
         action: raw.action,
+        complete: !isTruncated(raw),
         layout: layoutOf(snapshot.index),
         keyboardVisible: keyboardShowing(raw),
         keyboardTop: keyboardOn === undefined ? undefined : keyboardTop(raw, keyboardOn),
@@ -1803,7 +1803,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private bind(entry: ProjectedNode, snapshot: ProjectedScreen): NodeBinding {
     const { children: _children, ...node } = entry.node;
     const control = this.controlOf(entry, snapshot.index);
-    const twins = snapshot.index.filter((candidate) => sameControl(candidate.node, entry.node));
     return {
       id: entry.id,
       ref: entry.ref,
@@ -1814,8 +1813,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       takesText: mayTakeText(entry.node),
       refsGeneration: snapshot.refsGeneration,
       read: snapshot.read,
-      twins: twins.length,
-      twin: twins.indexOf(entry),
     };
   }
 
@@ -1837,14 +1834,26 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * The node a binding stands for, in a fresh snapshot: of the nodes that are
-   * the same control (see {@link sameControl}), the one in the binding's
-   * place in tree order. When the count of such nodes changed, which one the
-   * binding stands for is unknown, so none is.
+   * The node a binding stands for, in a fresh snapshot: same role, same test
+   * id, same name and text, and of those the one closest to where it was.
+   * Which one it is is unknown, so none is returned, when two are about as
+   * close, or, with `unique`, when there are several at all.
    */
-  private refind(entry: NodeBinding, index: readonly ProjectedNode[]): ProjectedNode | undefined {
-    const twins = index.filter((candidate) => sameControl(candidate.node, entry.node));
-    return twins.length === entry.twins ? twins[entry.twin] : undefined;
+  private refind(entry: NodeBinding, index: readonly ProjectedNode[], unique = false): ProjectedNode | undefined {
+    const candidates = index.filter(
+      (candidate) =>
+        candidate.node.role === entry.node.role &&
+        candidate.node.testId === entry.node.testId &&
+        candidate.node.name === entry.node.name &&
+        candidate.node.text === entry.node.text,
+    );
+    if (candidates.length > 1 && unique) return undefined;
+    if (candidates.length <= 1 || entry.node.rect === undefined) return candidates[0];
+    const was = centreOf(entry.node.rect);
+    const distance = ({ node: { rect } }: ProjectedNode): number =>
+      rect === undefined ? Number.POSITIVE_INFINITY : Math.hypot(centreOf(rect).x - was.x, centreOf(rect).y - was.y);
+    const [nearest, next] = candidates.toSorted((a, b) => distance(a) - distance(b));
+    return nearest !== undefined && next !== undefined && distance(next) - distance(nearest) < 1 ? undefined : nearest;
   }
 
   /** Waits for the transition without exceeding the action's remaining budget. */
@@ -1885,6 +1894,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (before === undefined) return this.transitionMs;
     if (!this.readsLastAction(entry.read)) return Math.min(SAME_SCREEN_READ_MS, this.transitionMs);
     const unchanged =
+      before.read.complete &&
+      entry.read.complete &&
       before.read.keyboardVisible === entry.read.keyboardVisible &&
       before.read.layout === entry.read.layout &&
       this.samePlace(entry, before.index) !== undefined;
@@ -1917,26 +1928,34 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * Reads the control's screen again until two reads at least
+   * Reads the control's screen again until two complete reads at least
    * STEADY_POLL_MS apart agree on the screen's layout and the control's
    * measured bounds; see STEADY_MS for when. A read starts only while the
-   * pause and a read as long as the last one fit before `deadline`, where
-   * the action goes ahead on the latest read; an action budget that runs
-   * out first fails it with nothing sent. An input action keeps the checks
+   * pause and a read as long as the last one fit before `deadline` and
+   * before the action's budget ends. When `deadline` comes first the action
+   * goes ahead on the latest read; when the budget does, it fails with
+   * nothing sent. Once a read found the screen moving, a control listed
+   * more than once is a retryable NODE_STALE: the nearest one may be
+   * another that moved into its place. An input action keeps the checks
    * `relocated` makes on every read.
    */
   private async steadied(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, deadline: number): Promise<NodeBinding> {
     let current = entry;
     for (;;) {
       const needed = STEADY_POLL_MS + current.read.durationMs;
-      if (Date.now() + needed >= deadline) return current;
-      if (budget.remainingMs() < needed) {
-        throw new EngineError('OPERATION_TIMEOUT', 'the screen kept moving until the action budget ran out', { retryable: false });
+      const budgetEnd = Date.now() + budget.remainingMs();
+      if (Date.now() + needed >= Math.min(deadline, budgetEnd)) {
+        if (deadline <= budgetEnd) return current;
+        throw new EngineError('OPERATION_TIMEOUT', 'the action budget cannot fit the check that the screen stopped moving', { retryable: false });
       }
       await this.timed('wait.stability', sleep(STEADY_POLL_MS, operation.signal));
       if (operation.signal.aborted) throw new EngineError('CANCELLED', 'stability wait cancelled', { retryable: false });
-      const next = await this.relocated(current, operation, budget, input);
-      const steady = next.read.layout === current.read.layout && sameRect(current.node.rect, next.node.rect);
+      const next = await this.relocated(current, operation, budget, input, current !== entry);
+      const steady =
+        current.read.complete &&
+        next.read.complete &&
+        next.read.layout === current.read.layout &&
+        sameRect(current.node.rect, next.node.rect);
       current = next;
       if (steady) return current;
     }
@@ -1947,15 +1966,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * is a retryable NODE_STALE, so the locator resolves again; input mutations
    * also refuse a truncated snapshot or changed security facts.
    */
-  private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false): Promise<NodeBinding> {
-    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input));
+  private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false, unique = false): Promise<NodeBinding> {
+    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input, unique));
   }
 
   /** Resolves the binding against a fresh device snapshot, including the checks before mutation. */
-  private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean): Promise<NodeBinding> {
+  private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, unique: boolean): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
-    const found = this.refind(entry, projected.index);
+    const found = this.refind(entry, projected.index, unique);
     if (input && (isTruncated(raw) || found === undefined ||
       entry.node.inputPurpose !== found.node.inputPurpose ||
       entry.node.states?.disabled !== found.node.states?.disabled ||
@@ -1983,7 +2002,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.screenBeforeAction = before !== undefined && this.readsLastAction(before.read) ? before : undefined;
     this.actions += 1;
     this.lastActionAt = Date.now();
-    this.launchRestPending = false;
+    this.launchRestUntil = undefined;
   }
 
   async perform(ref: NodeRef, action: LocatorAction, operation: EngineCall, input: InputBudget): Promise<void> {
@@ -2053,16 +2072,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       // A fill checks the field in a capture of its own, and a swipe reads
       // its region off one.
       const reads = filling || action.kind === 'swipe';
-      let target = entry;
-      if (deterministic) target = await this.settled(entry, operation, input, filling, reads);
-      else if (reads) target = await this.relocated(entry, operation, input, filling);
+      // A drag takes both of its refs from the newest capture, so the wait
+      // is decided on that one.
+      let target = action.kind === 'dragTo' ? this.current(entry) : entry;
+      if (deterministic) target = await this.settled(target, operation, input, filling, reads);
+      else if (reads) target = await this.relocated(target, operation, input, filling);
       if (filling && !target.takesText) throw refuseFill(target);
       if (deterministic) {
+        if (this.launchRestUntil !== undefined && !filling) this.launchRestUntil = Math.min(this.launchRestUntil, Date.now() + STEADY_MS);
         const afterGesture = this.skippedStabilizationAt === 0 ? 0 : this.skippedStabilizationAt + STEADY_MS;
-        const afterLaunch = this.launchRestPending && !filling ? Date.now() + STEADY_MS : 0;
-        const deadline = Math.max(afterGesture, afterLaunch);
+        const deadline = Math.max(afterGesture, filling ? 0 : this.launchRestUntil ?? 0);
         if (deadline > Date.now()) {
-          target = await this.steadied(target, operation, input, filling, deadline);
+          // The reads that confirm the screen rests may show it changed since
+          // the transition check, so the check runs again on the last one.
+          target = await this.settled(await this.steadied(target, operation, input, filling, deadline), operation, input, filling, false);
           if (filling && !target.takesText) throw refuseFill(target);
         }
         this.skippedStabilizationAt = 0;
@@ -2138,7 +2161,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           return sent;
         }
         case 'scrollTo':
-          return this.scrollToEdge(target, action.edge, operation, input);
+          // A wait skipped within the transition budget was decided on the
+          // control's own read, so the first drag needs that screen still.
+          return this.scrollToEdge(target, action.edge, operation, input, deterministic && Date.now() - this.lastActionAt < this.transitionMs ? target.read : undefined);
         case 'dragTo': {
           // A test locates the drop target in a capture of its own, after the
           // source's; agent-device takes both refs from the newest one only.
@@ -2177,15 +2202,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * list's own label can change as it scrolls, and the node is never looked
    * up again once input went out. Each drag keeps agent-device's post-gesture
    * stabilization, which holds the next read until the content rests, so a
-   * list still coasting is never read as at its edge.
+   * list still coasting is never read as at its edge. A first capture whose
+   * layout is not that of `decided`, the read a transition check passed, is
+   * a retryable NODE_STALE with nothing sent, so the check runs again.
    */
-  private async scrollToEdge(entry: NodeBinding | undefined, edge: ScrollEdge, operation: EngineCall, input: InputBudget): Promise<void> {
+  private async scrollToEdge(entry: NodeBinding | undefined, edge: ScrollEdge, operation: EngineCall, input: InputBudget, decided?: ScreenRead): Promise<void> {
     const client = this.requireClient();
     const capture = async (): Promise<{ raw: RawSnapshot; projected: ProjectedScreen }> => {
       const raw = await this.snapshotOrEmpty(operation, false, input);
       return { raw, projected: this.project(raw) };
     };
     const first = await capture();
+    if (decided !== undefined && first.projected.read.layout !== decided.layout) {
+      throw new EngineError('NODE_STALE', 'the screen changed after the transition check; re-resolve', { retryable: true });
+    }
     const viewport = first.projected.viewport ?? this.knownViewport;
     let rect: Rect | undefined;
     if (entry === undefined) {

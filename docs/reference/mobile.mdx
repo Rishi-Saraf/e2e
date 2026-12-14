@@ -243,7 +243,9 @@ changed. Raise it for slower transitions.
   action, the rest of the screen has the same controls (role, test id, and
   bounds) in the same places, and keyboard visibility is unchanged. Text
   that changes in place, like a counter or a status label, doesn't count,
-  and neither do the keyboard's keys. A screen that gained, lost, or swapped
+  and neither do the keyboard's keys, so two screens whose controls differ
+  only in their text read as the same screen. A read that left nodes out
+  never counts as unchanged. A screen that gained, lost, or swapped
   controls (a pushed screen, a sheet, a dismissed alert) uses the remaining
   budget, even for a tab bar that didn't move. Opening or closing the
   keyboard also uses the remaining budget. Available from `@e2e-dev/mobile`
@@ -261,17 +263,23 @@ changed. Raise it for slower transitions.
   only a quick one, the second tap waits.
 - `fill`, `clear`, and a swipe on a control read the screen for themselves
   and decide on that read, so a control that arrived while it was taken
-  still makes them wait.
+  still makes them wait. A drag decides on the read its target was located
+  on. A `scrollTo` on a control whose first read shows a different screen
+  than the one checked sends nothing, and the locator resolves again.
 - On Android, when a test's first action after `app.open()` or
   `screen.navigate()` is on a control and isn't `fill` or `clear`, it also
   waits until two reads at least 100 ms apart agree on the screen's layout
   and the control's bounds, for up to 2 seconds from the check's start, so a
   list still sliding in doesn't take the tap. A control without bounds never
   counts as agreeing. Any other action first, `fill` included, skips this
-  check. Past 2 seconds the action goes ahead on the latest read. A timeout
-  that runs out first fails the action with nothing sent. The action after
-  a test's swipe or scroll makes the same check, for up to 2 seconds from
-  the gesture. Available from `@e2e-dev/mobile` 0.14.0.
+  check. The 2 seconds cap when the last read may start. A read already
+  running, including the retries of a capture that came back empty, can end
+  later.
+  Past 2 seconds the action goes ahead on the latest read. A timeout that
+  ends first fails the action with nothing sent. The action after a test's
+  swipe or scroll makes the same check, for up to 2 seconds from the
+  gesture. A screen these reads find changed goes through the comparison
+  above again. Available from `@e2e-dev/mobile` 0.14.0.
 - A screen swipe in a test waits out the remaining budget. Within one
   `screen.scrollUntilVisible()` call, the first swipe uses that budget and
   repeat swipes cap it at 500 ms. Checking for the target counts toward
@@ -295,9 +303,9 @@ changed. Raise it for slower transitions.
 
 If the control changes during the wait, the action finds it again within its
 timeout before acting. Of several alike controls (same role, test id, name,
-and text), it finds the one at the same place in tree order. When their count
-changed, it can't tell which one is meant, so it sends nothing and the
-locator resolves again.
+and text), it finds the one nearest where the control was. When two are about
+as near, or the screen was still moving while it read, it can't tell which
+one is meant, so it sends nothing and the locator resolves again.
 
 `back`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
 `setOrientation`, and `fold` on [`context`](#device), and `screen.keyboard`'s `type`, `press`, and `dismiss`, change the screen, so they count as actions for this
