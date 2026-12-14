@@ -664,6 +664,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
   (or `session`), else `INVALID_CONFIG`. Without it, browser and Electron
   contexts start signed out; mobile takes another free device from the
   pool with its existing app data (mobile and Electron save no sessions).
+  A worker's device stays reserved across targets even while the worker restarts.
 - `storage` restores a Blob from a launched context on the same app and engine.
   Choose either `storage` or `session`. Omit both for a fresh context.
 - Use `launch({ name: 'buyer', target: 'ios' })` for another configured target

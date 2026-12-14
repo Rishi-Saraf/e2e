@@ -238,6 +238,7 @@ async function bootstrap(
     rerunDir: message.rerunDir,
     headed: message.headed,
     workerSlot: message.workerSlot,
+    reservations: message.reservations,
     ...(message.worker === undefined ? {} : { worker: message.worker }),
     isolated: true,
     resolvePairs,

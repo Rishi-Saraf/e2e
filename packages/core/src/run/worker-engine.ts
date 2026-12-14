@@ -5,6 +5,7 @@
  * `@e2e-dev/core` host drives it directly.
  */
 
+import type { EngineReservations } from './provision.ts';
 import type { EngineStorageData, EngineWorker } from '../engine/index.ts';
 import { diagnosticCall, type TargetSession, type EngineCall, type SessionVideoSegment } from '../engine/surface.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
@@ -34,6 +35,7 @@ export interface WorkerEngineOptions {
    * `Engine.start` as it is; absent when the engine prepared none.
    */
   readonly worker?: unknown;
+  readonly reservations?: readonly EngineReservations[] | undefined;
   readonly interruptSignal: AbortSignal;
   readonly debug?: DebugTrace;
   /**
@@ -114,9 +116,11 @@ export class WorkerEngine {
     return this.options.sessionStore.load(name, this.sessionIdentity);
   }
 
-  get workerData(): unknown {
-    return this.options.worker;
+  /** A replacement worker keeps its slot even while the previous process has released the resource. */
+  reservedResources(engine: string): readonly string[] {
+    return this.options.reservations?.flatMap((entry) => entry.engine === engine ? entry.ids : []) ?? [];
   }
+
   get runId(): string {
     return this.options.runId;
   }

@@ -97,13 +97,22 @@ describe('prepare', () => {
   it('keeps a reserved device unavailable to a named launch while its worker recycles', async () => {
     const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
     h.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17'), booted('U-17P', 'iPhone 17 Pro')]);
-    const { workers } = await h.prepare({ maxWorkers: 2 });
-    const { engine } = h.engine.forLaunch!({ device: 'iPhone 17 Pro' }, workers![0]!);
+    const { reservedResources } = await h.prepare({ maxWorkers: 2 });
+    expect(reservedResources).toEqual(['U-17', 'U-17P']);
+    const { engine } = h.engine.forLaunch!({ device: 'iPhone 17 Pro' });
     await expect(engine.prepare!({
-      runId: 'other', targetName: 'ios', app: h.app, projectRoot: '/project', headed: false, maxWorkers: 1,
+      reservedResources: reservedResources!, runId: 'other', targetName: 'ios', app: h.app, projectRoot: '/project', headed: false, maxWorkers: 1,
       signal: new AbortController().signal, onEvent: () => undefined,
     })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(boots(h)).toHaveLength(2);
+  });
+
+  it('skips reserved devices when a cross-target launch can use another device', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone Air'] });
+    h.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17'), booted('U-AIR', 'iPhone Air')]);
+    const prepared = await h.prepare({ reservedResources: ['U-17'] });
+    expect(driven(prepared.workers)).toEqual(['U-AIR']);
+    expect(boots(h)).toHaveLength(1);
   });
 
   it('respects an explicit launch device without changing the device selected for the test', async () => {

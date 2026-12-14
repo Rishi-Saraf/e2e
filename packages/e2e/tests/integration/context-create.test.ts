@@ -801,6 +801,35 @@ test('invalid launches', { sessions: ['author'] }, async ({ launch }) => {
   }
 }, 60_000);
 
+it('passes reservations into a launch with overrides in an in-process run', async () => {
+  const seen: (readonly string[])[] = [];
+  const fake = createFakeEngine();
+  const destination = defineEngine({
+    ...fake.engine,
+    async prepare({ reservedResources }) {
+      if (reservedResources !== undefined) seen.push(reservedResources);
+      return { reservedResources: ['slot-1'] };
+    },
+  });
+  const phone = defineEngine({ ...destination, forLaunch: () => ({ engine: destination, replayKey: 'chosen' }) });
+  const { outcome, project } = await runProject({
+    'tests/launch.e2e.ts': `import { test } from 'e2e';
+test('web', { targets: ['site'] }, async ({ launch }) => {
+  await launch({ name: 'buyer', target: 'phone', options: { device: 'chosen' } });
+});
+test('mobile', { targets: ['phone'] }, async ({ app }) => { await app.open(); });`,
+  }, { config: { targets: [
+    { name: 'site', engine: createFakeEngine().engine, app: FAKE_APP },
+    { name: 'phone', engine: phone, app: FAKE_APP },
+  ] } });
+  try {
+    expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+    expect(seen).toEqual([['slot-1']]);
+  } finally {
+    project.cleanup();
+  }
+});
+
 it('keeps replay entries apart by parent target and effective launch options', async () => {
   const site = createFakeEngine({ platform: 'web', scene });
   const peer = createFakeEngine({ platform: 'web', scene });

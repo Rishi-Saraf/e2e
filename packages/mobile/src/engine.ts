@@ -64,13 +64,13 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
     name: 'mobile',
     version: ownVersion(),
     platform,
-    forLaunch(overrides, worker) {
+    forLaunch(overrides) {
       rejectUnknownKeys('launch() options', overrides, ['device']);
       const { device } = overrides;
       if (typeof device !== 'string' || device.trim() === '') throw new ConfigurationError('INVALID_CONFIG', 'launch() needs a non-empty device name or id');
       if (!runtime.pool.drivesLocalDevices) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'launch() cannot select a local device on a leased target');
       const options = { ...runtime.options, device };
-      const pool = new DevicePool(options, runtime.createClient, { reserved: worker?.reservedDevices ?? [] });
+      const pool = new DevicePool(options, runtime.createClient, { explicitDevice: true });
       return { engine: buildEngine({ ...runtime, options, pool }), replayKey: device };
     },
     validate: (app, options) => validateApp(app, options.fileApp === true, platform),
@@ -91,6 +91,7 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
         app: mobileApp(options.app.declared),
         projectRoot: options.projectRoot,
         slots: options.maxWorkers,
+        reservedDevices: options.reservedResources,
         env: process.env,
         signal: options.signal,
         log: (message: string) => options.onEvent({ type: 'notice', message }),

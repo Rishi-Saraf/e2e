@@ -75,7 +75,13 @@ function retryOnlyNotice(
   return `${asked}, and ${uncaptured} ${tests} with retries: 0, so no ${plural} will be recorded for ${uncaptured === 1 ? 'it' : 'them'}; set retries, or ${kind}: 'on'`;
 }
 
+export interface EngineReservations {
+  readonly engine: string;
+  readonly ids: readonly string[];
+}
+
 export interface PrepareScope {
+  readonly reservedResources?: readonly string[] | undefined;
   readonly runId: string;
   /** The config's directory, where an engine resolves a relative option (a build path). */
   readonly projectRoot: string;
@@ -108,6 +114,7 @@ interface PreparedTarget {
  */
 export class PreparedEngines {
   private readonly prepared: PreparedTarget[] = [];
+  readonly reservations: EngineReservations[] = [];
 
   /**
    * Runs one target's `prepare` hook for at most `maxWorkers` workers,
@@ -130,6 +137,7 @@ export class PreparedEngines {
         app: engineApp(target.app),
         projectRoot: scope.projectRoot,
         headed: scope.headed,
+        ...(scope.reservedResources === undefined ? {} : { reservedResources: scope.reservedResources }),
         maxWorkers,
         signal: scope.signal,
         onEvent: (event) => scope.notice(target.name, event.message),
@@ -137,10 +145,11 @@ export class PreparedEngines {
     } catch (cause) {
       throw translateProvisioningError(cause, label);
     }
-    const { dispose, workers, problem } = parsePrepareResult(result);
+    const { dispose, workers, reservedResources, problem } = parsePrepareResult(result);
     // Registered before any problem is thrown: what the hook provisioned is in `prepared`, which the run disposes.
     if (dispose !== undefined) this.prepared.push({ target, dispose });
     if (problem !== undefined) throw translateProvisioningError(new EngineError('ENGINE_FAILURE', problem, { retryable: false }), label);
+    if (reservedResources !== undefined) this.reservations.push({ engine: engine.name, ids: reservedResources });
     if (workers === undefined) return undefined;
     const slots = Math.max(1, maxWorkers);
     if (workers.length > slots) {
@@ -211,11 +220,12 @@ async function disposeWithin(timeoutMs: number, label: string, run: (signal: Abo
 interface ParsedPrepareResult {
   readonly dispose?: PreparedTarget['dispose'];
   readonly workers?: readonly unknown[];
+  readonly reservedResources?: readonly string[];
   readonly problem?: string;
 }
 
 /**
- * Reads `{ workers?, dispose? }` off what an engine's `prepare` returned.
+ * Reads `{ workers?, reservedResources?, dispose? }` off what an engine's `prepare` returned.
  * A `dispose` is kept whatever else is wrong, so what the hook provisioned
  * is still released. Every worker entry, holes included, must be JSON: it
  * crosses to a worker process in `e2e run`, and `launch()` holds it to the
@@ -225,17 +235,21 @@ function parsePrepareResult(result: unknown): ParsedPrepareResult {
   if (result === undefined) return {};
   const shape = 'prepare() must return { workers?, dispose? }, workers an array';
   if (typeof result !== 'object' || result === null) return { problem: shape };
-  const { workers, dispose: hook } = result as { readonly workers?: unknown; readonly dispose?: unknown };
+  const { workers, reservedResources, dispose: hook } = result as { readonly workers?: unknown; readonly reservedResources?: unknown; readonly dispose?: unknown };
   const kept = typeof hook === 'function' ? { dispose: (options: EngineDisposeOptions) => (hook as PreparedTarget['dispose']).call(result, options) } : {};
   if ((hook !== undefined && typeof hook !== 'function') || (workers !== undefined && !Array.isArray(workers))) return { ...kept, problem: shape };
-  if (workers === undefined) return kept;
+  if (reservedResources !== undefined && (!Array.isArray(reservedResources) || Array.from(reservedResources).some((id) => typeof id !== 'string' || id.length === 0))) {
+    return { ...kept, problem: 'prepare() reservedResources must be an array of non-empty strings' };
+  }
+  const prepared = reservedResources === undefined ? kept : { ...kept, reservedResources: [...reservedResources] };
+  if (workers === undefined) return prepared;
   if (workers.length === 0) return { ...kept, problem: 'prepare() returned no worker entry: the run has nothing to start a worker with' };
   try {
     validateJsonEntries(workers, (index) => `prepare() worker entry ${index}`);
   } catch (cause) {
     return { ...kept, problem: errorMessage(cause) };
   }
-  return { ...kept, workers };
+  return { ...prepared, workers };
 }
 
 /** The hooks the app commands report through; a run narrates each as a setup step. */

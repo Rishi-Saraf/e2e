@@ -160,7 +160,7 @@ export interface Engine<WorkerData = undefined, Platform extends string = string
   readonly version: string;
   readonly platform: Platform;
   validate?(app: EngineAppDeclaration, options: EngineValidateOptions): EngineValidateResult | void;
-  forLaunch?(options: Options, worker?: WorkerData): {
+  forLaunch?(options: Options): {
     readonly engine: EngineHandle<WorkerData, Platform, Extension, Options>;
     readonly replayKey: string;
   };
@@ -171,13 +171,13 @@ export interface Engine<WorkerData = undefined, Platform extends string = string
 ```
 
 Implement `forLaunch` to accept the [launch fixture's options](/reference/context#launch)
-from `e2e` 0.27.0. On the current target, `worker` carries the data from
-`prepare`, including any resources reserved for other slots. Validate the
-overrides and return a stable, secret-free `replayKey` for the settings
+from `e2e` 0.27.0. Validate the overrides and return a stable,
+secret-free `replayKey` for the settings
 that affect replay, plus an `engine` with the same name, platform and
 version. Return the original engine for unchanged settings. This keeps
-the original replay key and reuses the worker on the test's own target. Returning another engine gives that launch its
-own prepare, start and disposal lifecycle.
+the original replay key and reuses the worker on the test's own target.
+Returning another engine gives that launch its own prepare, start and
+disposal lifecycle.
 
 The members with no section of their own:
 
@@ -460,7 +460,7 @@ run, `start` once per worker or host, and `open` once per isolated handle.
 Each stage returns what tears it down.
 
 ```ts
-const prepared = await engine.prepare?.({ maxWorkers, ...options }); // { workers?, dispose? }
+const prepared = await engine.prepare?.({ maxWorkers, ...options }); // { workers?, reservedResources?, dispose? }
 const worker = await engine.start({ worker: prepared?.workers?.[i], ...options }); // { open, dispose }
 const handle = await worker.open({ onEvent, signal }); // a test's context
 await handle.observe?.({}, call); // every operation is a handle member, call last
@@ -510,6 +510,11 @@ async prepare({ maxWorkers, signal, onEvent }) {
   refuses at compile time a `WorkerData` type JSON would lose, such as a
   function or a `URL`. Omit `workers` when the engine is unbounded and has
   nothing to hand over.
+- Return `reservedResources` to keep worker assignments exclusive while a
+  worker restarts. Use non-secret IDs, such as device IDs. When a test
+  launches another worker, its `prepare` receives the IDs reserved by
+  targets with the same engine name. Skip those resources even if they
+  appear idle. Available from `@e2e-dev/core` 0.27.0.
 - A `prepare` that throws part-way releases its own partial leases before it
   rethrows.
 - A run with nothing to run (the test filters left nothing, or
@@ -522,7 +527,7 @@ A failure ends the run before any test:
 | A runner error class, such as a `ConfigurationError` for an option the engine cannot honour | The same code. |
 | An `EngineError` with code `CANCELLED` | A cancellation. |
 | Any other `EngineError`, or a plain `Error` | Infrastructure `ENGINE_FAILURE`. |
-| A result that is not `{ workers?, dispose? }`, or an empty `workers` list | Infrastructure `ENGINE_FAILURE`. |
+| A result that is not `{ workers?, reservedResources?, dispose? }`, or an empty `workers` list | Infrastructure `ENGINE_FAILURE`. |
 
 ```ts
 export interface EnginePrepareOptions {
@@ -531,6 +536,7 @@ export interface EnginePrepareOptions {
   readonly app: EngineApp;
   readonly projectRoot: string;
   readonly headed: boolean;
+  readonly reservedResources?: readonly string[];
   readonly maxWorkers: number;
   readonly signal: AbortSignal;
   readonly onEvent: (event: EngineNoticeEvent) => void;
@@ -543,6 +549,7 @@ export interface EngineNoticeEvent {
 
 export interface EnginePrepareResult<WorkerData> extends Partial<EngineDisposable> {
   readonly workers?: readonly WorkerData[];
+  readonly reservedResources?: readonly string[];
 }
 ```
 

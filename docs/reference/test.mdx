@@ -1531,7 +1531,7 @@ export type SuiteFixtures = WorkerFixtures;
 | `agent` | Agent steps. Acquiring the built-in agent without a configured model is `MODEL_UNAVAILABLE`. |
 | `app` | The app under test: `open()` and `close()`. See [`app`](/reference/app). |
 | `screen` | Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. |
-| [`launch`](/reference/context#launch) | Open another named client, optionally on a different configured target. |
+| [`launch`](/reference/context#launch) | Open another named client, optionally on a different configured target. Available from `e2e` 0.27.0. |
 | `context` | The test's own [context](/reference/context): its `screen`, `agent`, and storage, and on an engine with tabs or windows, its other screens. |
 | `platform` | The target's platform label: `web`, `ios`, `android`, or an engine's own string. |
 | `request` | HTTP calls, each one a step. A path resolves against the app URL. |

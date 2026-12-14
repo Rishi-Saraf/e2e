@@ -7,13 +7,13 @@ import { web, type BrowserProvider } from '@e2e-dev/web/engine';
 import { idleStart } from '../helpers/fake-engine.ts';
 
 /** A target whose engine's `prepare` hands over `workers`, and records whether its `dispose` ran. */
-function targetPreparing(workers: readonly unknown[], disposed: string[]): ResolvedTarget {
+function targetPreparing(workers: readonly unknown[], disposed: string[], reservedResources?: readonly string[]): ResolvedTarget {
   const engine = defineEngine({
     name: 'fake',
     version: '1.0.0',
     platform: 'fake',
     start: idleStart,
-    prepare: async () => ({ workers, dispose: async () => void disposed.push('fake') }),
+    prepare: async () => ({ workers, ...(reservedResources === undefined ? {} : { reservedResources }), dispose: async () => void disposed.push('fake') }),
   });
   const app = resolveTargetApp('web', checkTargetApp('web', engine, { url: 'https://app.example.com' }), '/tmp/project');
   // The hook reads the target's name, engine, and app alone.
@@ -41,6 +41,17 @@ describe('PreparedEngines.prepare', () => {
     const engines = new PreparedEngines();
     const workers = [{ device: 'A', port: 4723, tags: ['fast'] }, null, 'B'];
     await expect(engines.prepare(targetPreparing(workers, []), 3, scope)).resolves.toEqual(workers);
+  });
+
+  it('rejects a malformed resource list and still disposes the workers', async () => {
+    const engines = new PreparedEngines();
+    const disposed: string[] = [];
+    await expect(engines.prepare(targetPreparing([{}], disposed, ['']), 1, scope)).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE', message: expect.stringContaining('reservedResources'),
+    });
+    expect(engines.reservations).toEqual([]);
+    await engines.dispose({ timeoutMs: 1_000, onFailure: (cause) => { throw cause; } });
+    expect(disposed).toEqual(['fake']);
   });
 
   it('uses the first maxWorkers entries of more, and says so', async () => {

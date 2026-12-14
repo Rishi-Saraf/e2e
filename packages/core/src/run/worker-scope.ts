@@ -16,6 +16,7 @@ import { PreparedEngines, startDeclaredProcesses, type ProcessHooks } from './pr
 import { processSecrets } from './secrecy.ts';
 import { SessionStore } from './sessions.ts';
 export interface WorkerScopeOptions {
+  readonly reservedResources?: readonly string[];
   readonly config: ResolvedConfig;
   readonly target: ResolvedTarget;
   readonly headed: boolean;
@@ -82,7 +83,7 @@ export async function openWorker(options: WorkerScopeOptions, create: EngineFact
   };
   const cancelled = (): InfrastructureError => new InfrastructureError('CANCELLED', `opening a host on target "${target.name}" was cancelled`);
   try {
-    const workers = await engines.prepare(target, 1, { runId, projectRoot: config.projectRoot, signal, headed: options.headed, notice });
+    const workers = await engines.prepare(target, 1, { runId, projectRoot: config.projectRoot, signal, headed: options.headed, notice, reservedResources: options.reservedResources });
     const hooks: ProcessHooks = {
       ci: config.ci,
       env: options.env,
@@ -94,7 +95,7 @@ export async function openWorker(options: WorkerScopeOptions, create: EngineFact
     if (signal.aborted) throw cancelled();
     const worker = workers?.[0];
     engine = create({
-      config, target, runId, artifactsRoot: layout.results, sessionStore, headed: options.headed,
+      config, target, runId, reservations: engines.reservations, artifactsRoot: layout.results, sessionStore, headed: options.headed,
       ...(worker === undefined ? {} : { worker }),
       interruptSignal: signal, debug, services: options.services,
       onEvent: (event) => {

@@ -5,6 +5,7 @@
  * run-error forwarding exist exactly once.
  */
 
+import type { EngineReservations } from '@e2e-dev/core/lib/run/provision';
 import inspector from 'node:inspector';
 import type { ModuleRegistration } from '../../collect/registry.ts';
 import type { TestTargetPair } from '../../collect/select.ts';
@@ -56,6 +57,7 @@ export interface TargetWorkerDeps {
   readonly workerSlot: number;
   /** See `WorkerEngineOptions.worker`. */
   readonly worker?: unknown;
+  readonly reservations?: readonly EngineReservations[] | undefined;
   /** Whether the worker has a process of its own; see `TargetExecutorOptions.isolated`. */
   readonly isolated: boolean;
   readonly resolvePairs: ResolveUnitPairs;
@@ -137,6 +139,7 @@ export class TargetWorker {
         rerunDir: deps.rerunDir,
         sessionStore: deps.sessionStore,
         headed: deps.headed,
+        reservations: deps.reservations,
         ...(deps.worker === undefined ? {} : { worker: deps.worker }),
         isolated: deps.isolated,
         services: deps.services,

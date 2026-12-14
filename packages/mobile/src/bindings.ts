@@ -81,6 +81,7 @@ export interface PoolPrepareInfo {
   readonly projectRoot: string;
   /** Devices the run wants at most: the run's workers for the target, capped by a configured pool's size. */
   readonly slots: number;
+  readonly reservedDevices?: readonly string[] | undefined;
   /** The run's environment: where a provider reads its token from. */
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly signal: AbortSignal;

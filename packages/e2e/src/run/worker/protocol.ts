@@ -7,6 +7,7 @@
  * each identity with a locally resolved test function.
  */
 
+import type { EngineReservations } from '@e2e-dev/core/lib/run/provision';
 import type { ResolvedTestOptions } from '../../collect/select.ts';
 import type { SkipInfo, TestIdentity } from '@e2e-dev/core/lib/run/records';
 import type { CliOverrides, PortAssignments, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
@@ -74,6 +75,7 @@ export interface WorkerBootstrap {
    * absent when the engine prepared none.
    */
   readonly worker?: unknown;
+  readonly reservations?: readonly EngineReservations[] | undefined;
   readonly runId: string;
   readonly artifactsRoot: string;
   /** See `TargetExecutorOptions.rerunDir`. */

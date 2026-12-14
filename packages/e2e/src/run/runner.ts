@@ -1256,6 +1256,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             debug,
             holdSteps,
             services,
+            reservations: engines.reservations,
             workerFor: preparedWorkerFor(plans),
           })
         : childProcessSpawner({
@@ -1276,6 +1277,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             services: services.wire,
             callService: services.call,
             env,
+            reservations: engines.reservations,
             workerFor: preparedWorkerFor(plans),
           });
 

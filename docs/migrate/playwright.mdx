@@ -196,7 +196,7 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `page.on('dialog')`, `page.waitForEvent('download')` | `context.onDialog('accept')` or a handler; `context.waitForDownload(() => trigger)` |
 | `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)`, then `popup.getByRole(...)`. `screen` stays on the first tab, see [Tabs](/reference/web#tabs) |
 | `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`, `context.newScreen()`, `popup.activate()`; no `context.on('page')` event. Cookies and routes are on `context` too |
-| `browser.newContext()` for a second user | Add `sessions: ['reviewer']` to the test options, then `await launch({ name: 'reviewer', session: 'reviewer' })`. See [Two users in one test](/authentication#two-users-in-one-test) |
+| `browser.newContext()` for a second user | Add `sessions: ['reviewer']` to the test options, then `await launch({ name: 'reviewer', session: 'reviewer' })`. See [Two users in one test](/authentication#two-users-in-one-test). Available from `e2e` 0.27.0. |
 | `page.evaluate(fn, arg)` | `screen.evaluate(fn, arg)`, JSON in and out |
 | `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | the same on `context.webmcp`, with `web({ webmcp: true })` in place of the launch argument or preferences; the main frame only, see [WebMCP](/reference/web#webmcp) |
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `context.addInitScript()` or `web({ initScripts })`; `context.emulateMedia()` |

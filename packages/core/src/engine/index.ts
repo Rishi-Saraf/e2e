@@ -148,8 +148,8 @@ export interface Engine<WorkerData = undefined, Platform extends string = string
    */
   doctor?(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]>;
 
-  /** Validate overrides and identify replay-relevant settings without secrets. Only the same target receives its prepared worker data. */
-  forLaunch?(options: Options, worker?: WorkerData): {
+  /** Validate overrides and identify replay-relevant settings without secrets. */
+  forLaunch?(options: Options): {
     readonly engine: EngineHandle<WorkerData, Platform, Extension, Options>;
     readonly replayKey: string;
   };
@@ -437,6 +437,8 @@ export interface EnginePrepareOptions {
   readonly projectRoot: string;
   /** The run asked for a visible surface (`--headed`). */
   readonly headed: boolean;
+  /** Non-secret IDs reserved for workers of this engine in the enclosing run. */
+  readonly reservedResources?: readonly string[];
   /** The most workers the run starts for this target. Provision for at most these. */
   readonly maxWorkers: number;
   /** Aborts on interrupt only: provisioning has no budget. */
@@ -456,6 +458,8 @@ export interface EnginePrepareResult<WorkerData> extends Partial<EngineDisposabl
    * unbounded and has nothing to hand over.
    */
   readonly workers?: readonly WorkerData[];
+  /** Stable, non-secret resource IDs to exclude from additional launches until disposal. */
+  readonly reservedResources?: readonly string[];
 }
 
 /** Handed to `start`, once per worker or host. */

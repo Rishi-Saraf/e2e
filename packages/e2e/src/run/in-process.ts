@@ -6,6 +6,7 @@
  * scheduler is capped at one worker so nothing overlaps in this process.
  */
 
+import type { EngineReservations } from '@e2e-dev/core/lib/run/provision';
 import type { ModuleRegistration } from '../collect/registry.ts';
 import type { Selection, TestTargetPair } from '../collect/select.ts';
 import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
@@ -22,6 +23,7 @@ import { TargetWorker, type ResolvedUnitPairs, type TargetWorkerDeps } from './w
 
 export interface InProcessRunnerOptions {
   readonly config: ResolvedConfig;
+  readonly reservations?: readonly EngineReservations[] | undefined;
   readonly selection: Selection;
   /**
    * The tests supplied in memory (`RunOptions.tests`). There is no file to
@@ -185,6 +187,7 @@ class InProcessRunner implements UnitRunner {
       rerunDir: this.options.rerunDir,
       headed: this.options.headed,
       workerSlot: this.workerSlot,
+      reservations: this.options.reservations,
       ...(worker === undefined ? {} : { worker }),
       isolated: false,
       debug: this.options.debug,

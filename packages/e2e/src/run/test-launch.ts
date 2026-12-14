@@ -35,7 +35,7 @@ interface LaunchRequest extends LaunchDestination {
 }
 
 /** Resolve once, so storage, replay, fixtures and worker acquisition all use the same destination. */
-function launchTarget(environment: Pick<AttemptEnvironment, 'config' | 'target'>, worker: WorkerEngine, name: unknown, options: unknown): LaunchDestination {
+function launchTarget(environment: Pick<AttemptEnvironment, 'config' | 'target'>, name: unknown, options: unknown): LaunchDestination {
   const target = name === undefined || name === environment.target.name ? environment.target : environment.config.targets.find((item) => item.name === name);
   if (target === undefined) throw new ConfigurationError('UNKNOWN_TARGET', `launch() needs a configured target name, got ${JSON.stringify(name)}`);
   if (target.name !== environment.target.name && target.app.command !== undefined) {
@@ -46,7 +46,7 @@ function launchTarget(environment: Pick<AttemptEnvironment, 'config' | 'target'>
   if (target.engine.forLaunch === undefined) {
     throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `target "${target.name}" does not accept launch() options`);
   }
-  const result = target.engine.forLaunch(options, target === environment.target ? worker.workerData : undefined);
+  const result = target.engine.forLaunch(options);
   if (typeof result?.replayKey !== 'string') throw new ConfigurationError('INVALID_CONFIG', 'forLaunch() must return a replayKey string');
   const { engine, replayKey } = result;
   if (!isEngineHandle(engine) || engine.name !== target.engine.name || engine.platform !== target.platform || engine.version !== target.engine.version) {
@@ -70,13 +70,13 @@ function replayIdentity(parent: ResolvedTarget, launch: LaunchDestination): Cach
   };
 }
 
-function checkOptions(input: unknown, environment: TestEnvironment, executor: WorkerEngine, sessions: readonly string[]): LaunchRequest {
+function checkOptions(input: unknown, environment: TestEnvironment, sessions: readonly string[]): LaunchRequest {
   if (!isRecord(input)) throw new TestError('INVALID_ARGUMENT', 'launch() takes an options object with a name');
   rejectUnknownOptions('launch', input, ['name', 'session', 'storage', 'target', 'options']);
   const { name, session } = input;
   checkContextName(name, 'launch()');
   const storage = checkStorage('launch()', input['storage']);
-  const destination = launchTarget(environment, executor, input['target'], input['options']);
+  const destination = launchTarget(environment, input['target'], input['options']);
   const { target } = destination;
   if (session !== undefined) {
     if (storage !== undefined) throw new TestError('INVALID_ARGUMENT', 'launch() takes either storage or session, never both');
@@ -102,7 +102,7 @@ export function createTestFixtures(
   sessions: readonly string[] = [],
 ): AttemptFixtures {
   const launch = async (input: unknown) => {
-    const made = checkOptions(input, environment, executor, sessions);
+    const made = checkOptions(input, environment, sessions);
     return clients.open(made.name, (events) => openNamedClient(environment, executor, clients, made, events));
   };
   const cache = clients.recordings.primary;
@@ -143,6 +143,7 @@ async function openNamedClient(environment: TestEnvironment, executor: WorkerEng
   };
   try {
     if (!shared) worker = await openWorker({
+      reservedResources: executor.reservedResources(target.engine.name),
       config, target, env: {}, headed: executor.headed, signal, services: environment.services,
       ...(environment.debug === undefined ? {} : { debug: environment.debug }),
       notice: (_target, message) => executor.notice(`context "${name}": ${message}`),

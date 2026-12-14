@@ -182,7 +182,8 @@ mobile({ platform: 'ios', session: 'checkout' }); // default: e2e
 - To select a specific local device for an additional client, use
   `launch({ name: 'buyer', options: { device: 'iPhone 17 Pro' } })`.
   This selection applies only to that client, even with `--device`. Devices
-  reserved for other workers remain unavailable.
+  reserved for other workers remain unavailable across targets, including
+  while a worker restarts. Available from `e2e` 0.27.0.
 - Every run and every standalone `launch()` host has a run id of its own, so
   they never share a session even when `session` is set. If a process is
   killed and leaves an open session behind, the next run on the same

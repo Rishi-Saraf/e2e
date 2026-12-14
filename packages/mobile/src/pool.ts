@@ -287,7 +287,7 @@ export class DevicePool {
   constructor(
     private readonly options: MobileOptions,
     private readonly createClient: ClientFactory,
-    private readonly launch?: { readonly reserved: readonly string[] },
+    private readonly launch?: { readonly explicitDevice: true },
   ) {
     this.inventory = async (signal) => {
       const devices = await listDevices(this.createClient(this.options.session ?? 'e2e-inventory'), options.platform, signal);
@@ -327,7 +327,7 @@ export class DevicePool {
    */
   private runSource(): LocalSource | undefined {
     // --device pins the run's primary device. A launch can explicitly request a different one.
-    const named = this.launch === undefined ? process.env[DEVICE_VARIABLE] : undefined;
+    const named = this.launch?.explicitDevice ? undefined : process.env[DEVICE_VARIABLE];
     if (named === undefined || named.trim() === '' || this.local === undefined) return this.local;
     return new ConfiguredDevices([named], this.options.platform, this.inventory);
   }
@@ -418,7 +418,12 @@ export class DevicePool {
     const report = { heldDevices: this.options.session === undefined, log: info.log };
     try {
       const workers = await this.placeAll(sessions, source, { ...info, slots });
-      return { workers, dispose: (options) => closeWarmed(sessions, options, { ...report, rollback: false }) };
+      const reservedResources = workers.map((worker) => deviceKey(worker.binding)).filter((id): id is string => id !== undefined);
+      return {
+        workers: reservedResources.length === 0 ? workers : workers.map((worker) => ({ ...worker, reservedDevices: reservedResources })),
+        reservedResources,
+        dispose: (options) => closeWarmed(sessions, options, { ...report, rollback: false }),
+      };
     } catch (cause) {
       throw await rollback(cause, (options) => closeWarmed(sessions, options, { ...report, rollback: true }), info.log);
     }
@@ -459,6 +464,7 @@ export class DevicePool {
           bindings.splice(slot, 1);
           info.log(`no other device is free for slot ${slot}; the run goes on with ${bindings.length} worker(s)`);
         } else {
+          if (cause.refusal instanceof EngineError && cause.refusal.code === 'UNSUPPORTED_CAPABILITY') throw cause.refusal;
           throw new EngineError(
             'ENGINE_FAILURE',
             `${cause.refusal.message.replace(/\.$/, '')}; no other ${this.options.platform} device in the pool is free for worker slot ${slot}: boot another one, or name a free device`,
@@ -467,9 +473,7 @@ export class DevicePool {
         }
       }
     }
-    const reservedDevices = workers.map((worker) => deviceKey(worker.binding)).filter((id): id is string => id !== undefined);
-    if (reservedDevices.length === 0) return workers;
-    return workers.map((worker) => ({ ...worker, reservedDevices }));
+    return workers;
   }
 
   /**
@@ -484,8 +488,9 @@ export class DevicePool {
       bindings[slot] = binding;
     }
     const key = deviceKey(binding);
-    if (key !== undefined && this.launch?.reserved.includes(key)) {
-      throw new EngineError('UNSUPPORTED_CAPABILITY', `device ${key} is reserved for a worker in this run`, { retryable: false });
+    if (key !== undefined && info.reservedDevices?.includes(key)) {
+      const refusal = new EngineError('UNSUPPORTED_CAPABILITY', `device ${key} is reserved for a worker in this run`, { retryable: false });
+      throw new TakenDevice(key, 'a worker in this run', refusal, false);
     }
     const session = this.sessionFor(info.runId, slot, info.targetName);
     const worker: MobileWorkerData = { binding: obj({ ...binding, session }), session, runId: info.runId, targetName: info.targetName };

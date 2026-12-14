@@ -412,6 +412,44 @@ describe('engine targets', () => {
     }
   });
 
+  it('passes only the destination engine reservations to a launch in a worker process', async () => {
+    const notices: string[] = [];
+    const { outcome, project } = await runProjectWithConfigFile({
+      'tests/launch.e2e.ts': `import { test } from 'e2e';
+test('desktop', { targets: ['site'] }, async ({ launch }) => {
+  const phone = await launch({ name: 'buyer', target: 'phone' });
+  await phone.app.open();
+});
+test('mobile', { targets: ['phone'] }, async ({ app }) => { await app.open(); });`,
+    }, {
+      configSource: `import { defineEngine } from 'e2e/engine';
+const engine = (name) => defineEngine({
+  name, version: '1.0.0', platform: name,
+  async prepare({ reservedResources, onEvent }) {
+    if (reservedResources !== undefined) onEvent({ type: 'notice', message: 'reserved ' + JSON.stringify(reservedResources) });
+    return { reservedResources: [name + '-slot'], workers: [{ private: name }] };
+  },
+  async start() {
+    return {
+      open: async () => ({ openApp: async () => {}, dispose: async () => {} }),
+      dispose: async () => {},
+    };
+  },
+});
+export default {
+  targets: [{ name: 'site', engine: engine('browser') }, { name: 'phone', engine: engine('handset') }],
+  workers: 1, cache: 'off',
+};`,
+      runOptions: { onEvent: (event) => { if (event.type === 'notice') notices.push(event.message); } },
+    });
+    try {
+      expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+      expect(notices).toContainEqual(expect.stringContaining('reserved ["handset-slot"]'));
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it('hands each worker process only its own entry of what prepare returned', async () => {
     const notices: string[] = [];
     const { outcome, project } = await runProjectWithConfigFile(
