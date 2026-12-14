@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Async States
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Async States"
     other #initial-loading
       status "In progress" value="1"

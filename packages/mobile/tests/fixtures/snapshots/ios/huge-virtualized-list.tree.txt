@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Huge Virtualized List
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Huge Virtualized List"
     other #huge-list
       scroll-view
@@ -20,7 +20,7 @@ screen
         other "Row 0011" #row-11
         other "Row 0012" #row-12
         other "Row 0013" #row-13
-        other "Vertical scroll bar, 45 pages" value="0%"
+        other "Vertical scroll bar, 44 pages" value="0%"
         other "Horizontal scroll bar, 1 page" value="0%"
-        other "Vertical scroll bar, 45 pages" value="0%"
+        other "Vertical scroll bar, 44 pages" value="0%"
         other "Horizontal scroll bar, 1 page" value="0%"

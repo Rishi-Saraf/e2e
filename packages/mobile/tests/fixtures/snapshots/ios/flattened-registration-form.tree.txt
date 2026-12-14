@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Flattened Registration Form
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Flattened Registration Form"
     scroll-view
       other "Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multiple pages, matching the production app this scenario was distilled from., CREATE ACCOUNT, More filler content below the primary action: support links, privacy policy, and terms and conditions would normally live here. It pads the scroll extent so off-screen estimation has something to measure."

@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Sequential Onboarding
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Sequential Onboarding"
     other #onboarding-step-email
       scroll-view
@@ -15,10 +15,8 @@ screen
         other "Horizontal scroll bar, 1 page" value="0%" [hidden]
         other "Vertical scroll bar, 1 page" value="0%"
         other "Horizontal scroll bar, 1 page" value="0%" [hidden]
-    other [hidden] #inputView
     keyboard
       other #UIKeyboardLayoutStar Preview
-        key "Padding-Left"
         key "q"
         key "w"
         key "e"
@@ -29,8 +27,6 @@ screen
         key "i"
         key "o"
         key "p"
-        key "Padding-Right"
-        key "Padding-Left"
         key "a"
         key "s"
         key "d"
@@ -40,9 +36,7 @@ screen
         key "j"
         key "k"
         key "l"
-        key "Padding-Right"
         key "shift" #shift
-        key "Padding-Left"
         key "z"
         key "x"
         key "c"
@@ -50,14 +44,12 @@ screen
         key "b"
         key "n"
         key "m"
-        key "Padding-Right"
         key "delete" #delete
         key "numbers" #more
-        key "Emoji" #emoji
-        key " " #space
+        key "space" #space
         key "@"
         key "."
         key "return" #Return
-    button "Next keyboard" value="Polski"
+    button "Emoji"
     button "Dictate" #dictation
     button "Dictate" #dictation

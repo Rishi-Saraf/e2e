@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -26,13 +26,13 @@
       "identifier": "Flattened Registration Form",
       "rect": {
         "x": 0,
-        "y": 62,
+        "y": 56.33333333333334,
         "width": 402,
-        "height": 54
+        "height": 44
       },
       "enabled": true,
       "depth": 1,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -44,16 +44,15 @@
       "role": "UIAccessibilityBackButtonElement",
       "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "identifier": "BackButton",
       "rect": {
-        "x": 16,
-        "y": 62,
-        "width": 44,
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 68,
         "height": 44
       },
       "enabled": true,
       "depth": 2,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e3",
       "kind": "button"
@@ -65,14 +64,14 @@
       "role": "UILabel",
       "label": "Flattened Registration Form",
       "rect": {
-        "x": 90.33333333333331,
-        "y": 73.66666666666666,
-        "width": 221.33333333333331,
-        "height": 20.66666666666667
+        "x": 90.33333333333333,
+        "y": 68.00000000000001,
+        "width": 221.33333333333337,
+        "height": 20.33333333333333
       },
       "enabled": true,
       "depth": 2,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e4",
       "kind": "text"
@@ -85,13 +84,13 @@
       "subrole": "UIScrollView",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
-        "height": 758
+        "height": 773.6666666666667
       },
       "enabled": true,
       "depth": 1,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e5",
       "kind": "scroll-area"
@@ -105,13 +104,13 @@
       "label": "Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multiple pages, matching the production app this scenario was distilled from., CREATE ACCOUNT, More filler content below the primary action: support links, privacy policy, and terms and conditions would normally live here. It pads the scroll extent so off-screen estimation has something to measure.",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
-        "height": 758
+        "height": 773.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e6",
       "kind": "other"
@@ -125,13 +124,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e7",
       "kind": "other"
@@ -144,14 +143,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e8",
       "kind": "other"
@@ -165,13 +164,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e9",
       "kind": "other"
@@ -184,14 +183,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 16000,
+      "pid": 26083,
       "hittable": true,
       "ref": "e10",
       "kind": "other"

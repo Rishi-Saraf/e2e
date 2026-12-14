@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Debounced Search
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Debounced Search"
     text "Search for and select \"Benchmark Target\""
       text "Search for and select \"Benchmark Target\""

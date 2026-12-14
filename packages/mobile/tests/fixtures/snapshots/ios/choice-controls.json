@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -26,13 +26,13 @@
       "identifier": "Choice Controls",
       "rect": {
         "x": 0,
-        "y": 62,
+        "y": 56.33333333333334,
         "width": 402,
-        "height": 54
+        "height": 44
       },
       "enabled": true,
       "depth": 1,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -44,16 +44,15 @@
       "role": "UIAccessibilityBackButtonElement",
       "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "identifier": "BackButton",
       "rect": {
-        "x": 16,
-        "y": 62,
-        "width": 44,
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 68,
         "height": 44
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e3",
       "kind": "button"
@@ -65,14 +64,14 @@
       "role": "UILabel",
       "label": "Choice Controls",
       "rect": {
-        "x": 137.33333333333331,
-        "y": 73.66666666666666,
-        "width": 127,
-        "height": 20.66666666666667
+        "x": 137.66666666666666,
+        "y": 68.00000000000001,
+        "width": 126.99999999999997,
+        "height": 20.33333333333333
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e4",
       "kind": "text"
@@ -85,13 +84,13 @@
       "subrole": "UIScrollView",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
-        "height": 758
+        "height": 773.6666666666667
       },
       "enabled": true,
       "depth": 1,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e5",
       "kind": "scroll-area"
@@ -105,13 +104,13 @@
       "label": "Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).",
       "rect": {
         "x": 24,
-        "y": 140,
+        "y": 124.33333333333331,
         "width": 354,
         "height": 50.333335876464844
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e6",
       "kind": "text"
@@ -125,13 +124,13 @@
       "label": "Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).",
       "rect": {
         "x": 24,
-        "y": 140,
+        "y": 124.33333333333331,
         "width": 354,
         "height": 50.333335876464844
       },
       "enabled": true,
       "depth": 3,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e7",
       "kind": "text"
@@ -145,13 +144,13 @@
       "label": "Size",
       "rect": {
         "x": 24,
-        "y": 210.33333587646484,
+        "y": 194.66666920979816,
         "width": 354,
         "height": 19.333328247070312
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e8",
       "kind": "text"
@@ -165,13 +164,13 @@
       "label": "Size",
       "rect": {
         "x": 24,
-        "y": 210.33333587646484,
+        "y": 194.66666920979816,
         "width": 354,
         "height": 19.333328247070312
       },
       "enabled": true,
       "depth": 3,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e9",
       "kind": "text"
@@ -187,7 +186,7 @@
       "identifier": "size-small",
       "rect": {
         "x": 24,
-        "y": 241.66666412353516,
+        "y": 225.99999745686847,
         "width": 71.33333587646484,
         "height": 36.00000762939453
       },
@@ -198,7 +197,7 @@
         "encoding": "en",
         "role": "radio"
       },
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e10",
       "kind": "other"
@@ -214,7 +213,7 @@
       "identifier": "size-medium",
       "rect": {
         "x": 103.33333587646484,
-        "y": 241.66666412353516,
+        "y": 225.99999745686847,
         "width": 88.99999237060547,
         "height": 36.00000762939453
       },
@@ -225,7 +224,7 @@
         "encoding": "en",
         "role": "radio"
       },
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e11",
       "kind": "other"
@@ -241,7 +240,7 @@
       "identifier": "size-large",
       "rect": {
         "x": 200.3333282470703,
-        "y": 241.66666412353516,
+        "y": 225.99999745686847,
         "width": 73.00001525878906,
         "height": 36.00000762939453
       },
@@ -252,7 +251,7 @@
         "encoding": "en",
         "role": "radio"
       },
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e12",
       "kind": "other"
@@ -266,13 +265,13 @@
       "label": "Toppings",
       "rect": {
         "x": 24,
-        "y": 297.6666717529297,
+        "y": 282.000005086263,
         "width": 354,
         "height": 19.333328247070312
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e13",
       "kind": "text"
@@ -286,13 +285,13 @@
       "label": "Toppings",
       "rect": {
         "x": 24,
-        "y": 297.6666717529297,
+        "y": 282.000005086263,
         "width": 354,
         "height": 19.333328247070312
       },
       "enabled": true,
       "depth": 3,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e14",
       "kind": "text"
@@ -308,7 +307,7 @@
       "identifier": "topping-cheese",
       "rect": {
         "x": 24,
-        "y": 329,
+        "y": 313.3333333333333,
         "width": 354,
         "height": 36
       },
@@ -321,7 +320,7 @@
         "checked": false
       },
       "checked": false,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e15",
       "kind": "other"
@@ -337,7 +336,7 @@
       "identifier": "topping-olives",
       "rect": {
         "x": 24,
-        "y": 377,
+        "y": 361.3333333333333,
         "width": 354,
         "height": 36
       },
@@ -350,7 +349,7 @@
         "checked": false
       },
       "checked": false,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e16",
       "kind": "other"
@@ -366,7 +365,7 @@
       "identifier": "topping-mushrooms",
       "rect": {
         "x": 24,
-        "y": 425,
+        "y": 409.3333333333333,
         "width": 354,
         "height": 36
       },
@@ -379,7 +378,7 @@
         "checked": false
       },
       "checked": false,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e17",
       "kind": "other"
@@ -395,7 +394,7 @@
       "identifier": "topping-onions",
       "rect": {
         "x": 24,
-        "y": 473,
+        "y": 457.3333333333333,
         "width": 354,
         "height": 36
       },
@@ -408,7 +407,7 @@
         "checked": false
       },
       "checked": false,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e18",
       "kind": "other"
@@ -422,13 +421,13 @@
       "label": "Rush delivery",
       "rect": {
         "x": 24,
-        "y": 533.333333492279,
+        "y": 518.9999998410542,
         "width": 97.66666412353516,
-        "height": 19.33331298828125
+        "height": 19.333343505859375
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e19",
       "kind": "text"
@@ -442,13 +441,13 @@
       "label": "Rush delivery",
       "rect": {
         "x": 24,
-        "y": 533.333333492279,
+        "y": 518.9999998410542,
         "width": 97.66666412353516,
-        "height": 19.33331298828125
+        "height": 19.333343505859375
       },
       "enabled": true,
       "depth": 3,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e20",
       "kind": "text"
@@ -461,15 +460,15 @@
       "value": "0",
       "identifier": "rush-delivery",
       "rect": {
-        "x": 315,
-        "y": 529,
-        "width": 63,
-        "height": 28
+        "x": 327,
+        "y": 513.3333333333333,
+        "width": 51,
+        "height": 31
       },
       "enabled": true,
       "depth": 2,
       "checked": false,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e21",
       "kind": "switch"
@@ -483,13 +482,13 @@
       "label": "Delivery notes",
       "rect": {
         "x": 24,
-        "y": 577,
+        "y": 564.3333333333333,
         "width": 354,
         "height": 19.333343505859375
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e22",
       "kind": "text"
@@ -503,13 +502,13 @@
       "label": "Delivery notes",
       "rect": {
         "x": 24,
-        "y": 577,
+        "y": 564.3333333333333,
         "width": 354,
         "height": 19.333343505859375
       },
       "enabled": true,
       "depth": 3,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e23",
       "kind": "text"
@@ -525,7 +524,7 @@
       "identifier": "delivery-notes",
       "rect": {
         "x": 25,
-        "y": 609.3333435058594,
+        "y": 596.6666768391926,
         "width": 352,
         "height": 43.333343505859375
       },
@@ -533,7 +532,7 @@
       "depth": 2,
       "password": false,
       "editable": true,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e24",
       "kind": "text-field"
@@ -548,13 +547,13 @@
       "identifier": "place-order",
       "rect": {
         "x": 24,
-        "y": 673.6666870117188,
+        "y": 661.000020345052,
         "width": 354,
         "height": 47.33331298828125
       },
       "enabled": false,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": false,
       "ref": "e25",
       "kind": "other"
@@ -568,13 +567,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e26",
       "kind": "other"
@@ -587,14 +586,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e27",
       "kind": "other"
@@ -608,13 +607,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e28",
       "kind": "other"
@@ -627,14 +626,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 19505,
+      "pid": 29736,
       "hittable": true,
       "ref": "e29",
       "kind": "other"

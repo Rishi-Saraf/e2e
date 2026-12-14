@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Gestures
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Gestures"
     text "Step 1 of 3"
       text "Step 1 of 3"

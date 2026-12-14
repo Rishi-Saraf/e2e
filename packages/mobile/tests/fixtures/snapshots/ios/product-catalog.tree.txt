@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Product Catalog
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Product Catalog"
     scroll-view
       text "Add exactly 2 × Trail Mix 500 g to the cart, then review the cart"

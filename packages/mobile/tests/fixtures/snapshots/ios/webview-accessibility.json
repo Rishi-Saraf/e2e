@@ -1,559 +1,596 @@
 {
   "nodes": [
     {
-      "type": "Application",
-      "depth": 0,
-      "rect": {
-        "height": 874,
-        "width": 402,
-        "x": 0,
-        "y": 0
-      },
       "enabled": true,
-      "label": "e2e Benchmark",
-      "index": 0,
+      "depth": 0,
+      "type": "Application",
       "hittable": false,
+      "index": 0,
+      "rect": {
+        "width": 402,
+        "y": 0,
+        "x": 0,
+        "height": 874
+      },
+      "label": "e2e Benchmark",
       "ref": "e1",
       "kind": "application"
     },
     {
-      "type": "Other",
-      "depth": 1,
-      "rect": {
-        "height": 874,
-        "width": 402,
-        "x": 0,
-        "y": 0
-      },
       "enabled": true,
-      "label": "Benchmark Examples",
       "index": 1,
+      "type": "Other",
       "parentIndex": 0,
+      "rect": {
+        "y": 0,
+        "x": 0,
+        "width": 402,
+        "height": 874
+      },
       "hittable": true,
+      "label": "Benchmark Examples",
+      "depth": 1,
       "ref": "e2",
       "kind": "other"
     },
     {
-      "type": "NavigationBar",
-      "depth": 2,
-      "rect": {
-        "x": 0,
-        "y": 62,
-        "width": 402,
-        "height": 54
-      },
-      "enabled": true,
-      "label": "Benchmark Examples",
-      "index": 2,
       "parentIndex": 1,
       "identifier": "WebView Accessibility",
+      "rect": {
+        "y": 56.33333333333334,
+        "x": 0,
+        "width": 402,
+        "height": 44
+      },
+      "index": 2,
       "hittable": true,
+      "label": "Benchmark Examples",
+      "enabled": true,
+      "type": "NavigationBar",
+      "depth": 2,
       "ref": "e3",
       "kind": "navigation-bar"
     },
     {
-      "type": "Button",
-      "depth": 3,
+      "parentIndex": 2,
       "rect": {
-        "x": 16,
-        "y": 62,
-        "width": 44,
+        "y": 56.33333333333334,
+        "x": 0,
+        "width": 68,
         "height": 44
       },
-      "enabled": true,
-      "label": "Benchmark Examples",
-      "index": 3,
-      "parentIndex": 2,
-      "identifier": "BackButton",
       "hittable": true,
+      "index": 3,
+      "label": "Benchmark Examples",
+      "enabled": true,
+      "type": "Button",
+      "depth": 3,
       "ref": "e4",
       "kind": "button"
     },
     {
+      "label": "WebView Accessibility",
+      "enabled": true,
       "type": "StaticText",
       "depth": 3,
-      "rect": {
-        "x": 112,
-        "y": 73.66666666666666,
-        "width": 177.66666666666663,
-        "height": 20.66666666666667
-      },
-      "enabled": true,
-      "label": "WebView Accessibility",
-      "index": 4,
       "parentIndex": 2,
+      "index": 4,
+      "rect": {
+        "y": 68.00000000000001,
+        "x": 112.33333333333333,
+        "width": 177.66666666666669,
+        "height": 20.33333333333333
+      },
       "hittable": true,
       "ref": "e5",
       "kind": "text"
     },
     {
       "type": "Other",
-      "depth": 2,
+      "label": "Apply the coupon shown inside the web page (accept the terms first)",
+      "parentIndex": 1,
+      "enabled": true,
+      "hittable": true,
+      "index": 5,
       "rect": {
-        "x": 0,
         "y": 0,
+        "x": 0,
         "width": 402,
         "height": 874
       },
-      "enabled": true,
-      "label": "Apply the coupon shown inside the web page (accept the terms first)",
-      "index": 5,
-      "parentIndex": 1,
-      "hittable": true,
+      "depth": 2,
       "ref": "e6",
       "kind": "other"
     },
     {
       "type": "Other",
-      "depth": 3,
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "width": 402,
-        "height": 758
-      },
+      "index": 6,
       "enabled": true,
       "label": "Apply the coupon shown inside the web page (accept the terms first)",
-      "index": 6,
-      "parentIndex": 5,
+      "depth": 3,
       "hittable": true,
+      "parentIndex": 5,
+      "rect": {
+        "y": 100.33333333333331,
+        "x": 0,
+        "width": 402,
+        "height": 773.6666666666667
+      },
       "ref": "e7",
       "kind": "other"
     },
     {
-      "type": "StaticText",
-      "depth": 4,
-      "rect": {
-        "x": 16,
-        "y": 132,
-        "width": 370,
-        "height": 33.66666793823242
-      },
       "enabled": true,
-      "label": "Apply the coupon shown inside the web page (accept the terms first)",
-      "index": 7,
-      "parentIndex": 6,
-      "hittable": true,
-      "ref": "e8",
-      "kind": "text"
-    },
-    {
-      "type": "Other",
-      "depth": 4,
       "rect": {
+        "y": 100.33333333333331,
         "x": 0,
-        "y": 182,
         "width": 402,
-        "height": 692
+        "height": 773.6666666666667
       },
-      "enabled": true,
-      "label": "Vertical scroll bar, 1 page",
-      "index": 8,
+      "depth": 4,
       "parentIndex": 6,
-      "identifier": "coupon-webview",
+      "label": "Apply the coupon shown inside the web page (accept the terms first)",
+      "type": "Other",
       "hittable": true,
-      "ref": "e9",
+      "index": 7,
+      "ref": "e8",
       "kind": "other"
     },
     {
-      "type": "Other",
-      "depth": 5,
-      "rect": {
-        "x": 0,
-        "y": 182,
-        "width": 402,
-        "height": 692
-      },
-      "enabled": true,
-      "label": "Vertical scroll bar, 1 page",
-      "index": 9,
-      "parentIndex": 8,
       "hittable": true,
+      "enabled": true,
+      "type": "StaticText",
+      "index": 8,
+      "depth": 5,
+      "label": "Apply the coupon shown inside the web page (accept the terms first)",
+      "parentIndex": 7,
+      "rect": {
+        "y": 116.33333333333331,
+        "x": 16,
+        "width": 370,
+        "height": 33.66666793823242
+      },
+      "ref": "e9",
+      "kind": "text"
+    },
+    {
+      "rect": {
+        "y": 166.33333333333331,
+        "x": 0,
+        "width": 402,
+        "height": 707.6666666666667
+      },
+      "type": "Other",
+      "enabled": true,
+      "label": "Vertical scroll bar, 2 pages",
+      "identifier": "coupon-webview",
+      "index": 9,
+      "parentIndex": 7,
+      "hittable": true,
+      "depth": 5,
       "ref": "e10",
       "kind": "other"
     },
     {
-      "type": "WebView",
-      "depth": 6,
-      "rect": {
-        "x": 0,
-        "y": 182,
-        "width": 402,
-        "height": 692
-      },
-      "enabled": true,
-      "label": "Vertical scroll bar, 1 page",
-      "index": 10,
       "parentIndex": 9,
+      "rect": {
+        "y": 166.33333333333331,
+        "x": 0,
+        "width": 402,
+        "height": 707.6666666666667
+      },
+      "label": "Vertical scroll bar, 2 pages",
+      "depth": 6,
+      "index": 10,
       "hittable": true,
+      "type": "Other",
+      "enabled": true,
       "ref": "e11",
-      "kind": "webview"
+      "kind": "other"
     },
     {
-      "depth": 7,
-      "type": "WebView",
-      "rect": {
-        "x": 0,
-        "y": 182,
-        "width": 402,
-        "height": 692
-      },
-      "enabled": true,
-      "index": 11,
       "parentIndex": 10,
+      "rect": {
+        "y": 166.33333333333331,
+        "x": 0,
+        "width": 402,
+        "height": 707.6666666666667
+      },
+      "label": "Vertical scroll bar, 2 pages",
+      "depth": 7,
+      "index": 11,
       "hittable": true,
+      "type": "WebView",
+      "enabled": true,
       "ref": "e12",
       "kind": "webview"
     },
     {
-      "rect": {
-        "x": 0,
-        "y": 0,
-        "width": 402,
-        "height": 692
-      },
-      "enabled": true,
-      "hittable": true,
-      "label": "Checkout coupon",
-      "depth": 8,
-      "type": "Other",
       "parentIndex": 11,
+      "rect": {
+        "y": 166.33333333333331,
+        "x": 0,
+        "width": 402,
+        "height": 707.6666666666667
+      },
+      "depth": 8,
       "index": 12,
+      "hittable": true,
+      "type": "WebView",
+      "enabled": true,
       "ref": "e13",
-      "kind": "other"
+      "kind": "webview"
     },
     {
+      "parentIndex": 12,
       "rect": {
+        "y": 0,
         "x": 0,
-        "y": 182,
         "width": 402,
-        "height": 692
+        "height": 708
       },
-      "enabled": true,
-      "hittable": true,
       "label": "Checkout coupon",
       "depth": 9,
-      "type": "Other",
-      "parentIndex": 12,
       "index": 13,
+      "hittable": true,
+      "type": "Other",
+      "enabled": true,
       "ref": "e14",
       "kind": "other"
     },
     {
-      "enabled": true,
+      "parentIndex": 13,
       "rect": {
-        "x": 24,
-        "y": 206,
-        "width": 354,
-        "height": 29
+        "y": 166,
+        "x": 0,
+        "width": 402,
+        "height": 708
       },
       "label": "Checkout coupon",
-      "hittable": true,
       "depth": 10,
-      "type": "Other",
-      "parentIndex": 13,
-      "value": "1",
       "index": 14,
-      "focused": true,
+      "hittable": true,
+      "type": "Other",
+      "enabled": true,
       "ref": "e15",
       "kind": "other"
     },
     {
-      "enabled": true,
+      "parentIndex": 14,
       "rect": {
-        "x": 24,
-        "y": 206,
-        "width": 198,
-        "height": 29
+        "y": 166,
+        "x": 0,
+        "width": 402,
+        "height": 708
       },
       "label": "Checkout coupon",
-      "hittable": true,
       "depth": 11,
-      "type": "StaticText",
-      "parentIndex": 14,
-      "value": "Checkout coupon",
       "index": 15,
+      "hittable": true,
       "focused": true,
+      "type": "Other",
+      "enabled": true,
       "ref": "e16",
-      "kind": "text"
+      "kind": "other"
     },
     {
+      "parentIndex": 15,
       "rect": {
+        "y": 190,
         "x": 24,
-        "y": 253,
         "width": 354,
-        "height": 23
+        "height": 30
       },
-      "enabled": true,
-      "label": "Your coupon code is",
-      "hittable": true,
-      "depth": 10,
-      "type": "Other",
-      "parentIndex": 13,
+      "label": "Checkout coupon",
+      "depth": 12,
       "index": 16,
+      "hittable": true,
       "focused": true,
+      "type": "Other",
+      "value": "1",
+      "enabled": true,
       "ref": "e17",
       "kind": "other"
     },
     {
-      "enabled": true,
-      "rect": {
-        "x": 24,
-        "y": 253,
-        "width": 168,
-        "height": 23
-      },
-      "label": "Your coupon code is",
-      "hittable": true,
-      "depth": 11,
-      "type": "StaticText",
       "parentIndex": 16,
-      "value": "Your coupon code is",
+      "rect": {
+        "y": 190,
+        "x": 24,
+        "width": 198,
+        "height": 30
+      },
+      "label": "Checkout coupon",
+      "depth": 13,
       "index": 17,
+      "hittable": true,
       "focused": true,
+      "type": "StaticText",
+      "value": "Checkout coupon",
+      "enabled": true,
       "ref": "e18",
       "kind": "text"
     },
     {
-      "enabled": true,
+      "parentIndex": 15,
       "rect": {
-        "x": 191,
-        "y": 253,
-        "width": 126,
-        "height": 23
+        "y": 237,
+        "x": 24,
+        "width": 354,
+        "height": 24
       },
-      "label": "TA-BENCH-50",
-      "hittable": true,
-      "depth": 11,
-      "type": "StaticText",
-      "parentIndex": 16,
-      "value": "TA-BENCH-50",
+      "label": "Your coupon code is",
+      "depth": 12,
       "index": 18,
+      "hittable": true,
       "focused": true,
+      "type": "Other",
+      "enabled": true,
       "ref": "e19",
-      "kind": "text"
+      "kind": "other"
     },
     {
-      "enabled": true,
+      "parentIndex": 18,
       "rect": {
-        "x": 316,
-        "y": 253,
-        "width": 6,
-        "height": 23
+        "y": 237,
+        "x": 24,
+        "width": 168,
+        "height": 24
       },
-      "label": ".",
-      "hittable": true,
-      "depth": 11,
-      "type": "StaticText",
-      "parentIndex": 16,
-      "value": ".",
+      "label": "Your coupon code is",
+      "depth": 13,
       "index": 19,
+      "hittable": true,
       "focused": true,
+      "type": "StaticText",
+      "value": "Your coupon code is",
+      "enabled": true,
       "ref": "e20",
       "kind": "text"
     },
     {
+      "parentIndex": 18,
       "rect": {
-        "x": 24,
-        "y": 294,
-        "width": 354,
-        "height": 23
+        "y": 237,
+        "x": 191,
+        "width": 126,
+        "height": 24
       },
-      "enabled": true,
-      "label": "Coupon code",
-      "hittable": true,
-      "depth": 10,
-      "type": "Other",
-      "parentIndex": 13,
+      "label": "TA-BENCH-50",
+      "depth": 13,
       "index": 20,
+      "hittable": true,
       "focused": true,
+      "type": "StaticText",
+      "value": "TA-BENCH-50",
+      "enabled": true,
       "ref": "e21",
-      "kind": "other"
+      "kind": "text"
     },
     {
-      "enabled": true,
-      "rect": {
-        "x": 24,
-        "y": 294,
-        "width": 108,
-        "height": 23
-      },
-      "label": "Coupon code",
-      "hittable": true,
-      "depth": 11,
+      "parentIndex": 18,
       "type": "StaticText",
-      "parentIndex": 20,
-      "value": "Coupon code",
-      "index": 21,
       "focused": true,
+      "value": ".",
+      "index": 21,
+      "hittable": true,
+      "depth": 13,
+      "label": ".",
+      "rect": {
+        "y": 237,
+        "x": 316,
+        "width": 6,
+        "height": 24
+      },
+      "enabled": true,
       "ref": "e22",
       "kind": "text"
     },
     {
-      "rect": {
-        "x": 24,
-        "y": 321,
-        "width": 337,
-        "height": 41
-      },
-      "enabled": true,
-      "label": "Coupon code",
-      "hittable": true,
-      "depth": 10,
-      "type": "TextField",
-      "parentIndex": 13,
-      "index": 22,
+      "depth": 12,
+      "parentIndex": 15,
       "focused": true,
-      "password": false,
-      "editable": true,
-      "ref": "e23",
-      "kind": "text-field"
-    },
-    {
+      "hittable": true,
       "rect": {
+        "y": 278,
         "x": 24,
-        "y": 378,
         "width": 354,
-        "height": 23
+        "height": 24
       },
       "enabled": true,
-      "label": "I accept the terms",
-      "hittable": true,
-      "depth": 10,
+      "index": 22,
+      "label": "Coupon code",
       "type": "Other",
-      "parentIndex": 13,
-      "index": 23,
-      "focused": true,
-      "ref": "e24",
+      "ref": "e23",
       "kind": "other"
     },
     {
+      "depth": 13,
+      "label": "Coupon code",
       "rect": {
-        "x": 26,
-        "y": 378,
-        "height": 23,
-        "width": 168
+        "y": 278,
+        "x": 24,
+        "width": 108,
+        "height": 24
       },
+      "parentIndex": 22,
       "enabled": true,
-      "label": "I accept the terms",
       "hittable": true,
-      "depth": 11,
-      "type": "Switch",
-      "parentIndex": 23,
-      "value": "0",
-      "index": 24,
       "focused": true,
-      "checked": false,
-      "ref": "e25",
-      "kind": "switch"
+      "type": "StaticText",
+      "index": 23,
+      "value": "Coupon code",
+      "ref": "e24",
+      "kind": "text"
     },
     {
-      "rect": {
-        "height": 23,
-        "width": 146,
-        "x": 48,
-        "y": 378
-      },
+      "depth": 12,
+      "parentIndex": 15,
+      "type": "TextField",
+      "label": "Coupon code",
+      "index": 24,
       "enabled": true,
-      "label": "I accept the terms",
       "hittable": true,
-      "depth": 11,
-      "type": "Other",
-      "parentIndex": 23,
-      "index": 25,
+      "rect": {
+        "y": 305,
+        "x": 24,
+        "width": 337,
+        "height": 42
+      },
       "focused": true,
+      "password": false,
+      "editable": true,
+      "ref": "e25",
+      "kind": "text-field"
+    },
+    {
+      "focused": true,
+      "label": "I accept the terms",
+      "type": "Other",
+      "depth": 12,
+      "hittable": true,
+      "enabled": true,
+      "index": 25,
+      "parentIndex": 15,
+      "rect": {
+        "y": 362,
+        "x": 24,
+        "width": 354,
+        "height": 24
+      },
       "ref": "e26",
       "kind": "other"
     },
     {
+      "parentIndex": 25,
+      "label": "I accept the terms",
+      "type": "Switch",
+      "depth": 13,
+      "enabled": true,
+      "focused": true,
+      "index": 26,
       "rect": {
+        "y": 362,
+        "x": 26,
+        "width": 168,
+        "height": 24
+      },
+      "value": "0",
+      "hittable": true,
+      "checked": false,
+      "ref": "e27",
+      "kind": "switch"
+    },
+    {
+      "focused": true,
+      "type": "Other",
+      "index": 27,
+      "hittable": true,
+      "label": "I accept the terms",
+      "depth": 13,
+      "rect": {
+        "y": 362,
+        "x": 48,
         "width": 146,
-        "height": 23,
-        "y": 378,
-        "x": 48
+        "height": 24
       },
       "enabled": true,
-      "label": "I accept the terms",
-      "hittable": true,
-      "depth": 12,
-      "type": "StaticText",
       "parentIndex": 25,
+      "ref": "e28",
+      "kind": "other"
+    },
+    {
+      "depth": 14,
       "value": "I accept the terms",
-      "index": 26,
+      "enabled": true,
       "focused": true,
-      "ref": "e27",
+      "label": "I accept the terms",
+      "rect": {
+        "y": 362,
+        "x": 48,
+        "width": 146,
+        "height": 24
+      },
+      "type": "StaticText",
+      "index": 28,
+      "hittable": true,
+      "parentIndex": 27,
+      "ref": "e29",
       "kind": "text"
     },
     {
-      "rect": {
-        "width": 161,
-        "height": 49,
-        "y": 425,
-        "x": 24
-      },
-      "enabled": true,
-      "label": "Apply coupon",
-      "hittable": true,
-      "depth": 10,
+      "parentIndex": 15,
       "type": "Button",
-      "parentIndex": 13,
-      "index": 27,
+      "rect": {
+        "y": 409,
+        "x": 24,
+        "width": 149,
+        "height": 34
+      },
+      "depth": 12,
+      "label": "Apply coupon",
+      "enabled": true,
       "focused": true,
-      "ref": "e28",
+      "index": 29,
+      "hittable": true,
+      "ref": "e30",
       "kind": "button"
     },
     {
       "rect": {
-        "width": 354,
-        "height": 10,
-        "y": 206,
-        "x": 24
+        "y": 0,
+        "x": 0,
+        "width": 0,
+        "height": 0
       },
-      "enabled": true,
-      "label": "alert",
-      "hittable": true,
-      "depth": 10,
-      "type": "Other",
-      "parentIndex": 13,
-      "index": 28,
       "focused": true,
-      "ref": "e29",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "width": 30,
-        "height": 630,
-        "y": 182,
-        "x": 369
-      },
+      "index": 30,
       "enabled": true,
-      "label": "Vertical scroll bar, 1 page",
-      "hittable": true,
-      "depth": 7,
+      "hittable": false,
       "type": "Other",
-      "parentIndex": 10,
-      "value": "0%",
-      "index": 29,
-      "ref": "e30",
+      "label": "alert",
+      "parentIndex": 15,
+      "depth": 12,
+      "presentationHints": [
+        "unmeasured"
+      ],
+      "ref": "e31",
       "kind": "other"
     },
     {
+      "depth": 8,
+      "index": 31,
+      "label": "Vertical scroll bar, 2 pages",
+      "hittable": true,
+      "parentIndex": 11,
       "rect": {
-        "width": 278,
-        "height": 30,
-        "y": 841,
-        "x": 62
+        "y": 166.33333333333331,
+        "x": 369,
+        "width": 30,
+        "height": 707.6666666666667
       },
+      "value": "0%",
+      "type": "Other",
       "enabled": true,
+      "ref": "e32",
+      "kind": "other"
+    },
+    {
+      "index": 32,
+      "type": "Other",
+      "parentIndex": 11,
+      "value": "0%",
+      "depth": 8,
+      "rect": {
+        "y": 841,
+        "x": 0,
+        "width": 402,
+        "height": 30
+      },
       "label": "Horizontal scroll bar, 1 page",
       "hittable": true,
-      "depth": 7,
-      "type": "Other",
-      "parentIndex": 10,
-      "value": "0%",
-      "index": 30,
-      "ref": "e31",
+      "enabled": true,
+      "ref": "e33",
       "kind": "other"
     }
   ],

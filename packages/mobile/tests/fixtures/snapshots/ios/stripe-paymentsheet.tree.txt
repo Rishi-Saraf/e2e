@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Stripe PaymentSheet
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Stripe PaymentSheet"
     text "Stripe test payment"
       text "Stripe test payment"
@@ -15,27 +15,6 @@ screen
       text "Expiry: 12/34 · CVC: 123"
     text "Postal code: SW1A 1AA"
       text "Postal code: SW1A 1AA"
-    text "Stripe PaymentSheet is open"
-      text "Stripe PaymentSheet is open"
+    text "Preparing Stripe's test checkout…"
+      text "Preparing Stripe's test checkout…"
     status "In progress" value="1"
-    text "TEST"
-    button "Close" #UIButton.Close
-    scroll-view
-      text "Select payment method"
-      other #Card
-        button "Card" #Card
-      other #Crypto
-        button "Crypto" #Crypto
-      other #Alipay
-        button "Alipay" #Alipay
-      other #Cash App Pay
-        button "Cash App Pay" #Cash App Pay
-      other #Amazon Pay
-        button "Amazon Pay" #Amazon Pay
-      button "Pay $10.99" [disabled]
-        image #icon_plus
-        image #icon_lock
-      other "Vertical scroll bar, 1 page" value="0%"
-      other "Horizontal scroll bar, 1 page" value="0%"
-      other "Vertical scroll bar, 1 page" value="0%"
-      other "Horizontal scroll bar, 1 page" value="0%"

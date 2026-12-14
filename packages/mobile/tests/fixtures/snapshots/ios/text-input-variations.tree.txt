@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Text Input Variations
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Text Input Variations"
     scroll-view
       text "Username (min 3 chars)"

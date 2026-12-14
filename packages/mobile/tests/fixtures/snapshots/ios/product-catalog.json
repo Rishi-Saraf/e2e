@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -26,13 +26,13 @@
       "identifier": "Product Catalog",
       "rect": {
         "x": 0,
-        "y": 62,
+        "y": 56.33333333333334,
         "width": 402,
-        "height": 54
+        "height": 44
       },
       "enabled": true,
       "depth": 1,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -44,16 +44,15 @@
       "role": "UIAccessibilityBackButtonElement",
       "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "identifier": "BackButton",
       "rect": {
-        "x": 16,
-        "y": 62,
-        "width": 44,
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 68,
         "height": 44
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e3",
       "kind": "button"
@@ -65,14 +64,14 @@
       "role": "UILabel",
       "label": "Product Catalog",
       "rect": {
-        "x": 136.33333333333331,
-        "y": 73.66666666666666,
-        "width": 129,
-        "height": 20.66666666666667
+        "x": 136.66666666666666,
+        "y": 68.00000000000001,
+        "width": 128.99999999999997,
+        "height": 20.33333333333333
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e4",
       "kind": "text"
@@ -85,13 +84,13 @@
       "subrole": "UIScrollView",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
-        "height": 758
+        "height": 773.6666666666667
       },
       "enabled": true,
       "depth": 1,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e5",
       "kind": "scroll-area"
@@ -105,13 +104,13 @@
       "label": "Add exactly 2 × Trail Mix 500 g to the cart, then review the cart",
       "rect": {
         "x": 16,
-        "y": 132,
+        "y": 116.33333333333331,
         "width": 370,
         "height": 33.66666793823242
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e6",
       "kind": "text"
@@ -125,13 +124,13 @@
       "label": "Add exactly 2 × Trail Mix 500 g to the cart, then review the cart",
       "rect": {
         "x": 16,
-        "y": 132,
+        "y": 116.33333333333331,
         "width": 370,
         "height": 33.66666793823242
       },
       "enabled": true,
       "depth": 3,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e7",
       "kind": "text"
@@ -146,13 +145,13 @@
       "identifier": "open-cart",
       "rect": {
         "x": 304.6666564941406,
-        "y": 173.66666793823242,
+        "y": 158.00000127156574,
         "width": 81.33334350585938,
         "height": 28.999996185302734
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e8",
       "kind": "other"
@@ -167,13 +166,13 @@
       "identifier": "product-trail-mix-250",
       "rect": {
         "x": 28.333333015441895,
-        "y": 222.99999713897705,
+        "y": 207.33333047231037,
         "width": 308.33331298828125,
         "height": 37
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e9",
       "kind": "other"
@@ -188,13 +187,13 @@
       "identifier": "favorite-trail-mix-250",
       "rect": {
         "x": 336.6666564941406,
-        "y": 228.33333015441895,
+        "y": 212.66666348775226,
         "width": 37,
         "height": 26.333335876464844
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e10",
       "kind": "other"
@@ -209,13 +208,13 @@
       "identifier": "product-trail-mix-500",
       "rect": {
         "x": 28.333333015441895,
-        "y": 292.6666612625122,
+        "y": 276.9999945958455,
         "width": 308.33331298828125,
         "height": 37
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e11",
       "kind": "other"
@@ -230,13 +229,13 @@
       "identifier": "favorite-trail-mix-500",
       "rect": {
         "x": 336.6666564941406,
-        "y": 297.9999942779541,
+        "y": 282.3333276112874,
         "width": 37,
         "height": 26.333328247070312
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e12",
       "kind": "other"
@@ -251,13 +250,13 @@
       "identifier": "product-trail-mix-1000",
       "rect": {
         "x": 28.333333015441895,
-        "y": 362.3333330154419,
+        "y": 346.6666663487752,
         "width": 308.33331298828125,
         "height": 37.00001525878906
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e13",
       "kind": "other"
@@ -272,13 +271,13 @@
       "identifier": "favorite-trail-mix-1000",
       "rect": {
         "x": 336.6666564941406,
-        "y": 367.6666660308838,
+        "y": 351.9999993642171,
         "width": 37,
         "height": 26.333328247070312
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e14",
       "kind": "other"
@@ -293,13 +292,13 @@
       "identifier": "product-granola-500",
       "rect": {
         "x": 28.333333015441895,
-        "y": 431.9999895095825,
+        "y": 416.33332284291583,
         "width": 308.33331298828125,
         "height": 37
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e15",
       "kind": "other"
@@ -314,13 +313,13 @@
       "identifier": "favorite-granola-500",
       "rect": {
         "x": 336.6666564941406,
-        "y": 437.3333225250244,
+        "y": 421.66665585835773,
         "width": 37,
         "height": 26.33331298828125
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e16",
       "kind": "other"
@@ -335,13 +334,13 @@
       "identifier": "product-almonds-250",
       "rect": {
         "x": 28.333333015441895,
-        "y": 501.66667652130127,
+        "y": 486.0000098546346,
         "width": 308.33331298828125,
-        "height": 37
+        "height": 36.99999999999994
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e17",
       "kind": "other"
@@ -356,13 +355,13 @@
       "identifier": "favorite-almonds-250",
       "rect": {
         "x": 336.6666564941406,
-        "y": 507.00000953674316,
+        "y": 491.3333428700765,
         "width": 37,
-        "height": 26.333343505859375
+        "height": 26.333343505859318
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e18",
       "kind": "other"
@@ -377,13 +376,13 @@
       "identifier": "product-cashews-250",
       "rect": {
         "x": 28.333333015441895,
-        "y": 571.3333330154419,
+        "y": 555.6666663487752,
         "width": 308.33331298828125,
         "height": 37
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e19",
       "kind": "other"
@@ -398,13 +397,13 @@
       "identifier": "favorite-cashews-250",
       "rect": {
         "x": 336.6666564941406,
-        "y": 576.6666660308838,
+        "y": 560.999999364217,
         "width": 37,
         "height": 26.333343505859375
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e20",
       "kind": "other"
@@ -418,13 +417,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e21",
       "kind": "other"
@@ -437,14 +436,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e22",
       "kind": "other"
@@ -458,13 +457,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e23",
       "kind": "other"
@@ -477,14 +476,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 18671,
+      "pid": 28807,
       "hittable": true,
       "ref": "e24",
       "kind": "other"

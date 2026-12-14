@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -26,13 +26,13 @@
       "identifier": "Huge Virtualized List",
       "rect": {
         "x": 0,
-        "y": 62,
+        "y": 56.33333333333334,
         "width": 402,
-        "height": 54
+        "height": 44
       },
       "enabled": true,
       "depth": 1,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -44,16 +44,15 @@
       "role": "UIAccessibilityBackButtonElement",
       "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "identifier": "BackButton",
       "rect": {
-        "x": 16,
-        "y": 62,
-        "width": 44,
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 68,
         "height": 44
       },
       "enabled": true,
       "depth": 2,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e3",
       "kind": "button"
@@ -65,14 +64,14 @@
       "role": "UILabel",
       "label": "Huge Virtualized List",
       "rect": {
-        "x": 118.33333333333331,
-        "y": 73.66666666666666,
-        "width": 165.33333333333331,
-        "height": 20.66666666666667
+        "x": 118.33333333333333,
+        "y": 68.00000000000001,
+        "width": 165.33333333333337,
+        "height": 20.33333333333333
       },
       "enabled": true,
       "depth": 2,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e4",
       "kind": "text"
@@ -86,13 +85,13 @@
       "identifier": "huge-list",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
-        "height": 758
+        "height": 773.6666666666667
       },
       "enabled": true,
       "depth": 1,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e5",
       "kind": "other"
@@ -105,13 +104,13 @@
       "subrole": "UIScrollView",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
-        "height": 758
+        "height": 773.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "hiddenContentBelow": true,
       "ref": "e6",
@@ -126,13 +125,13 @@
       "label": "All 600 rows are loaded. Scroll to Row 0512 and tap it.",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
         "height": 47.66666793823242
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e7",
       "kind": "text"
@@ -146,13 +145,13 @@
       "label": "All 600 rows are loaded. Scroll to Row 0512 and tap it.",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
         "height": 47.66666793823242
       },
       "enabled": true,
       "depth": 4,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e8",
       "kind": "text"
@@ -167,13 +166,13 @@
       "identifier": "row-1",
       "rect": {
         "x": 0,
-        "y": 163.66666793823242,
+        "y": 148.00000127156574,
         "width": 402,
         "height": 55.999996185302734
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e9",
       "kind": "other"
@@ -188,13 +187,13 @@
       "identifier": "row-2",
       "rect": {
         "x": 0,
-        "y": 219.66666412353516,
+        "y": 203.99999745686847,
         "width": 402,
         "height": 56.00000762939453
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e10",
       "kind": "other"
@@ -209,13 +208,13 @@
       "identifier": "row-3",
       "rect": {
         "x": 0,
-        "y": 275.6666717529297,
+        "y": 260.000005086263,
         "width": 402,
         "height": 56
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e11",
       "kind": "other"
@@ -230,13 +229,13 @@
       "identifier": "row-4",
       "rect": {
         "x": 0,
-        "y": 331.6666717529297,
+        "y": 316.000005086263,
         "width": 402,
         "height": 55.99998474121094
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e12",
       "kind": "other"
@@ -251,13 +250,13 @@
       "identifier": "row-5",
       "rect": {
         "x": 0,
-        "y": 387.6666564941406,
+        "y": 371.99998982747394,
         "width": 402,
         "height": 56
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e13",
       "kind": "other"
@@ -272,13 +271,13 @@
       "identifier": "row-6",
       "rect": {
         "x": 0,
-        "y": 443.6666564941406,
+        "y": 427.99998982747394,
         "width": 402,
         "height": 56
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e14",
       "kind": "other"
@@ -293,13 +292,13 @@
       "identifier": "row-7",
       "rect": {
         "x": 0,
-        "y": 499.6666564941406,
+        "y": 483.99998982747394,
         "width": 402,
-        "height": 56
+        "height": 55.99999999999994
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e15",
       "kind": "other"
@@ -314,13 +313,13 @@
       "identifier": "row-8",
       "rect": {
         "x": 0,
-        "y": 555.6666564941406,
+        "y": 539.9999898274739,
         "width": 402,
         "height": 56
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e16",
       "kind": "other"
@@ -335,13 +334,13 @@
       "identifier": "row-9",
       "rect": {
         "x": 0,
-        "y": 611.6666564941406,
+        "y": 595.9999898274739,
         "width": 402,
         "height": 56.000030517578125
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e17",
       "kind": "other"
@@ -356,13 +355,13 @@
       "identifier": "row-10",
       "rect": {
         "x": 0,
-        "y": 667.6666870117188,
+        "y": 652.000020345052,
         "width": 402,
         "height": 56
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e18",
       "kind": "other"
@@ -377,13 +376,13 @@
       "identifier": "row-11",
       "rect": {
         "x": 0,
-        "y": 723.6666870117188,
+        "y": 708.000020345052,
         "width": 402,
         "height": 56
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e19",
       "kind": "other"
@@ -398,13 +397,13 @@
       "identifier": "row-12",
       "rect": {
         "x": 0,
-        "y": 779.6666870117188,
+        "y": 764.000020345052,
         "width": 402,
         "height": 56
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e20",
       "kind": "other"
@@ -419,13 +418,13 @@
       "identifier": "row-13",
       "rect": {
         "x": 0,
-        "y": 835.6666870117188,
+        "y": 820.000020345052,
         "width": 402,
-        "height": 38.33331298828125
+        "height": 53.99997965494799
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e21",
       "kind": "other"
@@ -435,17 +434,17 @@
       "parentIndex": 5,
       "type": "Other",
       "role": "_UIScrollViewScrollIndicator",
-      "label": "Vertical scroll bar, 45 pages",
+      "label": "Vertical scroll bar, 44 pages",
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e22",
       "kind": "other"
@@ -458,14 +457,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e23",
       "kind": "other"
@@ -475,17 +474,17 @@
       "parentIndex": 5,
       "type": "Other",
       "role": "_UIScrollViewScrollIndicator",
-      "label": "Vertical scroll bar, 45 pages",
+      "label": "Vertical scroll bar, 44 pages",
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e24",
       "kind": "other"
@@ -498,14 +497,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 3,
-      "pid": 15523,
+      "pid": 25615,
       "hittable": true,
       "ref": "e25",
       "kind": "other"

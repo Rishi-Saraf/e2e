@@ -1,6 +1,6 @@
 screen
   application "e2e Benchmark"
     navigation #Flattened Login
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Flattened Login"
     other "Use tester@tester.army / benchmark123, Email, Password, SIGN IN"

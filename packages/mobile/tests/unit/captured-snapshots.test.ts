@@ -75,6 +75,7 @@ const IOS_TITLES: Record<string, string | undefined> = {
   'photo-picker': 'Photo Picker',
   'product-catalog': 'Product Catalog',
   'sequential-onboarding': 'Sequential Onboarding',
+  'stack-transitions': 'Stack Transitions',
   'sticky-chrome-target': 'Sticky Chrome Target',
   'stripe-paymentsheet': 'Stripe PaymentSheet',
   'swiftui-compose': 'Compose',

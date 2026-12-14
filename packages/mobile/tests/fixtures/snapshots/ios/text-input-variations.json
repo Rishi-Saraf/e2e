@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -26,13 +26,13 @@
       "identifier": "Text Input Variations",
       "rect": {
         "x": 0,
-        "y": 62,
+        "y": 56.33333333333334,
         "width": 402,
-        "height": 54
+        "height": 44
       },
       "enabled": true,
       "depth": 1,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -44,16 +44,15 @@
       "role": "UIAccessibilityBackButtonElement",
       "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "identifier": "BackButton",
       "rect": {
-        "x": 16,
-        "y": 62,
-        "width": 44,
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 68,
         "height": 44
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e3",
       "kind": "button"
@@ -65,14 +64,14 @@
       "role": "UILabel",
       "label": "Text Input Variations",
       "rect": {
-        "x": 119.66666666666669,
-        "y": 73.66666666666666,
-        "width": 162.66666666666669,
-        "height": 20.66666666666667
+        "x": 119.66666666666667,
+        "y": 68.00000000000001,
+        "width": 162.66666666666663,
+        "height": 20.33333333333333
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e4",
       "kind": "text"
@@ -85,13 +84,13 @@
       "subrole": "UIScrollView",
       "rect": {
         "x": 0,
-        "y": 116,
+        "y": 100.33333333333331,
         "width": 402,
-        "height": 758
+        "height": 773.6666666666667
       },
       "enabled": true,
       "depth": 1,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e5",
       "kind": "scroll-area"
@@ -105,13 +104,13 @@
       "label": "Username (min 3 chars)",
       "rect": {
         "x": 24,
-        "y": 148,
+        "y": 132.33333333333331,
         "width": 354,
         "height": 15.666667938232422
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e6",
       "kind": "text"
@@ -125,13 +124,13 @@
       "label": "Username (min 3 chars)",
       "rect": {
         "x": 24,
-        "y": 148,
+        "y": 132.33333333333331,
         "width": 354,
         "height": 15.666667938232422
       },
       "enabled": true,
       "depth": 3,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e7",
       "kind": "text"
@@ -145,7 +144,7 @@
       "identifier": "username-input",
       "rect": {
         "x": 25,
-        "y": 172.66666793823242,
+        "y": 157.00000127156574,
         "width": 352,
         "height": 39.33333206176758
       },
@@ -153,7 +152,7 @@
       "depth": 2,
       "password": false,
       "editable": true,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e8",
       "kind": "text-field"
@@ -167,13 +166,13 @@
       "label": "PIN (exactly 4 digits, secure)",
       "rect": {
         "x": 24,
-        "y": 229,
+        "y": 213.33333333333331,
         "width": 354,
         "height": 15.666671752929688
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e9",
       "kind": "text"
@@ -187,13 +186,13 @@
       "label": "PIN (exactly 4 digits, secure)",
       "rect": {
         "x": 24,
-        "y": 229,
+        "y": 213.33333333333331,
         "width": 354,
         "height": 15.666671752929688
       },
       "enabled": true,
       "depth": 3,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e10",
       "kind": "text"
@@ -207,7 +206,7 @@
       "identifier": "pin-input",
       "rect": {
         "x": 25,
-        "y": 253.6666717529297,
+        "y": 238.000005086263,
         "width": 352,
         "height": 39.33332824707031
       },
@@ -215,7 +214,7 @@
       "depth": 2,
       "password": true,
       "editable": true,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e11",
       "kind": "securetextfield"
@@ -229,13 +228,13 @@
       "label": "Notes (multiline, min 10 chars) — 0/10",
       "rect": {
         "x": 24,
-        "y": 310,
+        "y": 294.3333333333333,
         "width": 354,
         "height": 15.666671752929688
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e12",
       "kind": "text"
@@ -249,13 +248,13 @@
       "label": "Notes (multiline, min 10 chars) — 0/10",
       "rect": {
         "x": 24,
-        "y": 310,
+        "y": 294.3333333333333,
         "width": 354,
         "height": 15.666671752929688
       },
       "enabled": true,
       "depth": 3,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e13",
       "kind": "text"
@@ -269,7 +268,7 @@
       "identifier": "notes-input",
       "rect": {
         "x": 25,
-        "y": 334.6666717529297,
+        "y": 319.000005086263,
         "width": 352,
         "height": 93.99998474121094
       },
@@ -277,7 +276,7 @@
       "depth": 2,
       "password": false,
       "editable": true,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e14",
       "kind": "text-view"
@@ -291,13 +290,13 @@
       "value": "0%",
       "rect": {
         "x": 344,
-        "y": 334.6666717529297,
+        "y": 319.000005086263,
         "width": 30,
         "height": 93.99998474121094
       },
       "enabled": true,
       "depth": 3,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e15",
       "kind": "other"
@@ -311,13 +310,13 @@
       "value": "0%",
       "rect": {
         "x": 25,
-        "y": 395.6666564941406,
+        "y": 379.99998982747394,
         "width": 352,
         "height": 30
       },
       "enabled": true,
       "depth": 3,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e16",
       "kind": "other"
@@ -332,13 +331,13 @@
       "identifier": "submit-button",
       "rect": {
         "x": 24,
-        "y": 453.6666564941406,
+        "y": 437.99998982747394,
         "width": 354,
         "height": 43.333343505859375
       },
       "enabled": false,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": false,
       "ref": "e17",
       "kind": "other"
@@ -352,13 +351,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e18",
       "kind": "other"
@@ -371,14 +370,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e19",
       "kind": "other"
@@ -392,13 +391,13 @@
       "value": "0%",
       "rect": {
         "x": 369,
-        "y": 144,
+        "y": 128.33333333333331,
         "width": 30,
-        "height": 668
+        "height": 689.6666666666667
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e20",
       "kind": "other"
@@ -411,14 +410,14 @@
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
       "rect": {
-        "x": 62,
-        "y": 807,
-        "width": 278,
+        "x": 56,
+        "y": 841,
+        "width": 290,
         "height": 30
       },
       "enabled": true,
       "depth": 2,
-      "pid": 12596,
+      "pid": 22879,
       "hittable": true,
       "ref": "e21",
       "kind": "other"

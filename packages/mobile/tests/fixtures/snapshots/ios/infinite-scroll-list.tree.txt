@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Infinite Scroll List
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Infinite Scroll List"
     other #benchmark-list
       scroll-view
@@ -22,6 +22,7 @@ screen
         other "Item 13" #item-13
         other "Item 14" #item-14
         other "Item 15" #item-15
+        other "Item 16" #item-16
         other "Vertical scroll bar, 2 pages" value="0%"
         other "Horizontal scroll bar, 1 page" value="0%"
         other "Vertical scroll bar, 2 pages" value="0%"

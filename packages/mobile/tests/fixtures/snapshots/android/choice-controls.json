@@ -3,8 +3,8 @@
     {
       "index": 0,
       "type": "android.widget.TextView",
-      "label": "1:48",
-      "contentDescription": "1:48 PM",
+      "label": "9:44",
+      "contentDescription": "9:44 PM",
       "enabled": true,
       "selected": false,
       "editable": false,
@@ -13,8 +13,8 @@
       "identifier": "com.android.systemui:id/clock",
       "bundleId": "com.android.systemui",
       "rect": {
-        "x": 47,
-        "y": 47,
+        "x": 11,
+        "y": 10,
         "width": 104,
         "height": 43
       },
@@ -27,7 +27,7 @@
     {
       "index": 1,
       "type": "android.widget.ImageView",
-      "label": "Clock notification: ",
+      "label": "Android System notification: ",
       "text": "",
       "enabled": true,
       "selected": false,
@@ -36,10 +36,10 @@
       "hintShowing": false,
       "bundleId": "com.android.systemui",
       "rect": {
-        "x": 151,
-        "y": 1,
+        "x": 115,
+        "y": 0,
         "width": 58,
-        "height": 135
+        "height": 63
       },
       "visibleToUser": true,
       "depth": 0,
@@ -50,7 +50,7 @@
     {
       "index": 2,
       "type": "android.widget.ImageView",
-      "label": "Android System notification: ",
+      "label": "Security & privacy notification: ",
       "text": "",
       "enabled": true,
       "selected": false,
@@ -59,10 +59,10 @@
       "hintShowing": false,
       "bundleId": "com.android.systemui",
       "rect": {
-        "x": 209,
-        "y": 1,
+        "x": 173,
+        "y": 0,
         "width": 58,
-        "height": 135
+        "height": 63
       },
       "visibleToUser": true,
       "depth": 0,
@@ -72,6 +72,52 @@
     },
     {
       "index": 3,
+      "type": "android.widget.ImageView",
+      "label": "Digital Wellbeing notification: ",
+      "text": "",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "bundleId": "com.android.systemui",
+      "rect": {
+        "x": 231,
+        "y": 0,
+        "width": 58,
+        "height": 63
+      },
+      "visibleToUser": true,
+      "depth": 0,
+      "systemBar": "status",
+      "ref": "e4",
+      "kind": "image"
+    },
+    {
+      "index": 4,
+      "type": "android.widget.ImageView",
+      "label": "Android System notification: ",
+      "text": "",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "bundleId": "com.android.systemui",
+      "rect": {
+        "x": 289,
+        "y": 0,
+        "width": 58,
+        "height": 63
+      },
+      "visibleToUser": true,
+      "depth": 0,
+      "systemBar": "status",
+      "ref": "e5",
+      "kind": "image"
+    },
+    {
+      "index": 5,
       "type": "android.widget.ImageView",
       "label": "Wifi signal full.",
       "text": "",
@@ -84,20 +130,20 @@
       "bundleId": "com.android.systemui",
       "rect": {
         "x": 891,
-        "y": 48,
+        "y": 11,
         "width": 39,
         "height": 39
       },
       "visibleToUser": true,
       "depth": 0,
       "systemBar": "status",
-      "ref": "e4",
+      "ref": "e6",
       "kind": "image"
     },
     {
-      "index": 4,
+      "index": 6,
       "type": "android.widget.FrameLayout",
-      "label": "T-Mobile, signal full.",
+      "label": "T-Mobile, one bar.",
       "text": "",
       "enabled": true,
       "selected": false,
@@ -108,56 +154,9 @@
       "bundleId": "com.android.systemui",
       "rect": {
         "x": 930,
-        "y": 39,
+        "y": 2,
         "width": 39,
         "height": 58
-      },
-      "visibleToUser": true,
-      "depth": 0,
-      "systemBar": "status",
-      "ref": "e5",
-      "kind": "group"
-    },
-    {
-      "index": 5,
-      "type": "android.widget.ImageView",
-      "enabled": true,
-      "selected": false,
-      "editable": false,
-      "password": false,
-      "hintShowing": false,
-      "identifier": "com.android.systemui:id/mobile_signal",
-      "bundleId": "com.android.systemui",
-      "rect": {
-        "x": 930,
-        "y": 48,
-        "width": 39,
-        "height": 39
-      },
-      "visibleToUser": true,
-      "depth": 1,
-      "parentIndex": 4,
-      "systemBar": "status",
-      "ref": "e6",
-      "kind": "image"
-    },
-    {
-      "index": 6,
-      "type": "android.widget.LinearLayout",
-      "label": "Battery charging, 100 percent.",
-      "text": "",
-      "enabled": true,
-      "selected": false,
-      "editable": false,
-      "password": false,
-      "hintShowing": false,
-      "identifier": "com.android.systemui:id/battery",
-      "bundleId": "com.android.systemui",
-      "rect": {
-        "x": 985,
-        "y": 51,
-        "width": 20,
-        "height": 34
       },
       "visibleToUser": true,
       "depth": 0,
@@ -173,12 +172,13 @@
       "editable": false,
       "password": false,
       "hintShowing": false,
+      "identifier": "com.android.systemui:id/mobile_signal",
       "bundleId": "com.android.systemui",
       "rect": {
-        "x": 985,
-        "y": 51,
-        "width": 20,
-        "height": 34
+        "x": 930,
+        "y": 11,
+        "width": 39,
+        "height": 39
       },
       "visibleToUser": true,
       "depth": 1,
@@ -189,44 +189,49 @@
     },
     {
       "index": 8,
-      "type": "android.widget.FrameLayout",
+      "type": "android.widget.LinearLayout",
+      "label": "Battery charging, 100 percent.",
+      "text": "",
       "enabled": true,
       "selected": false,
       "editable": false,
       "password": false,
       "hintShowing": false,
-      "bundleId": "dev.e2e.benchmark",
+      "identifier": "com.android.systemui:id/battery",
+      "bundleId": "com.android.systemui",
       "rect": {
-        "x": 0,
-        "y": 136,
-        "width": 1080,
-        "height": 2264
+        "x": 985,
+        "y": 14,
+        "width": 20,
+        "height": 34
       },
       "visibleToUser": true,
       "depth": 0,
+      "systemBar": "status",
       "ref": "e9",
       "kind": "group"
     },
     {
       "index": 9,
-      "type": "android.widget.LinearLayout",
+      "type": "android.widget.ImageView",
       "enabled": true,
       "selected": false,
       "editable": false,
       "password": false,
       "hintShowing": false,
-      "bundleId": "dev.e2e.benchmark",
+      "bundleId": "com.android.systemui",
       "rect": {
-        "x": 0,
-        "y": 136,
-        "width": 1080,
-        "height": 2264
+        "x": 985,
+        "y": 14,
+        "width": 20,
+        "height": 34
       },
       "visibleToUser": true,
       "depth": 1,
       "parentIndex": 8,
+      "systemBar": "status",
       "ref": "e10",
-      "kind": "group"
+      "kind": "image"
     },
     {
       "index": 10,
@@ -239,13 +244,12 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 1080,
-        "height": 2264
+        "height": 2337
       },
       "visibleToUser": true,
-      "depth": 2,
-      "parentIndex": 9,
+      "depth": 0,
       "ref": "e11",
       "kind": "group"
     },
@@ -257,16 +261,15 @@
       "editable": false,
       "password": false,
       "hintShowing": false,
-      "identifier": "dev.e2e.benchmark:id/action_bar_root",
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 1080,
-        "height": 2264
+        "height": 2337
       },
       "visibleToUser": true,
-      "depth": 3,
+      "depth": 1,
       "parentIndex": 10,
       "ref": "e12",
       "kind": "group"
@@ -279,22 +282,65 @@
       "editable": false,
       "password": false,
       "hintShowing": false,
-      "identifier": "android:id/content",
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 1080,
-        "height": 2264
+        "height": 2337
       },
       "visibleToUser": true,
-      "depth": 4,
+      "depth": 2,
       "parentIndex": 11,
       "ref": "e13",
       "kind": "group"
     },
     {
       "index": 13,
+      "type": "android.widget.LinearLayout",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "identifier": "dev.e2e.benchmark:id/action_bar_root",
+      "bundleId": "dev.e2e.benchmark",
+      "rect": {
+        "x": 0,
+        "y": 63,
+        "width": 1080,
+        "height": 2337
+      },
+      "visibleToUser": true,
+      "depth": 3,
+      "parentIndex": 12,
+      "ref": "e14",
+      "kind": "group"
+    },
+    {
+      "index": 14,
+      "type": "android.widget.FrameLayout",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "identifier": "android:id/content",
+      "bundleId": "dev.e2e.benchmark",
+      "rect": {
+        "x": 0,
+        "y": 63,
+        "width": 1080,
+        "height": 2337
+      },
+      "visibleToUser": true,
+      "depth": 4,
+      "parentIndex": 13,
+      "ref": "e15",
+      "kind": "group"
+    },
+    {
+      "index": 15,
       "type": "android.widget.FrameLayout",
       "enabled": true,
       "selected": false,
@@ -304,60 +350,60 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 1080,
-        "height": 2264
+        "height": 2337
       },
       "visibleToUser": true,
       "depth": 5,
-      "parentIndex": 12,
-      "ref": "e14",
-      "kind": "group"
-    },
-    {
-      "index": 14,
-      "type": "android.view.ViewGroup",
-      "enabled": true,
-      "selected": false,
-      "editable": false,
-      "password": false,
-      "hintShowing": false,
-      "bundleId": "dev.e2e.benchmark",
-      "rect": {
-        "x": 0,
-        "y": 136,
-        "width": 1080,
-        "height": 2264
-      },
-      "visibleToUser": true,
-      "depth": 6,
-      "parentIndex": 13,
-      "ref": "e15",
-      "kind": "group"
-    },
-    {
-      "index": 15,
-      "type": "android.view.ViewGroup",
-      "enabled": true,
-      "selected": false,
-      "editable": false,
-      "password": false,
-      "hintShowing": false,
-      "bundleId": "dev.e2e.benchmark",
-      "rect": {
-        "x": 0,
-        "y": 136,
-        "width": 1080,
-        "height": 2264
-      },
-      "visibleToUser": true,
-      "depth": 7,
       "parentIndex": 14,
       "ref": "e16",
       "kind": "group"
     },
     {
       "index": 16,
+      "type": "android.view.ViewGroup",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "bundleId": "dev.e2e.benchmark",
+      "rect": {
+        "x": 0,
+        "y": 63,
+        "width": 1080,
+        "height": 2337
+      },
+      "visibleToUser": true,
+      "depth": 6,
+      "parentIndex": 15,
+      "ref": "e17",
+      "kind": "group"
+    },
+    {
+      "index": 17,
+      "type": "android.view.ViewGroup",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "bundleId": "dev.e2e.benchmark",
+      "rect": {
+        "x": 0,
+        "y": 63,
+        "width": 1080,
+        "height": 2337
+      },
+      "visibleToUser": true,
+      "depth": 7,
+      "parentIndex": 16,
+      "ref": "e18",
+      "kind": "group"
+    },
+    {
+      "index": 18,
       "type": "android.widget.ScrollView",
       "enabled": true,
       "selected": false,
@@ -367,18 +413,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 1080,
-        "height": 2264
+        "height": 2337
       },
       "visibleToUser": true,
       "depth": 8,
-      "parentIndex": 15,
-      "ref": "e17",
+      "parentIndex": 17,
+      "ref": "e19",
       "kind": "scroll-area"
     },
     {
-      "index": 17,
+      "index": 19,
       "type": "android.widget.LinearLayout",
       "enabled": true,
       "selected": false,
@@ -388,18 +434,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 1080,
         "height": 147
       },
       "visibleToUser": true,
       "depth": 9,
-      "parentIndex": 16,
-      "ref": "e18",
+      "parentIndex": 18,
+      "ref": "e20",
       "kind": "group"
     },
     {
-      "index": 18,
+      "index": 20,
       "type": "android.view.ViewGroup",
       "enabled": true,
       "selected": false,
@@ -409,18 +455,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 1080,
         "height": 147
       },
       "visibleToUser": true,
       "depth": 10,
-      "parentIndex": 17,
-      "ref": "e19",
+      "parentIndex": 19,
+      "ref": "e21",
       "kind": "group"
     },
     {
-      "index": 19,
+      "index": 21,
       "type": "android.widget.ImageButton",
       "label": "Navigate up",
       "text": "",
@@ -432,19 +478,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 136,
+        "y": 63,
         "width": 147,
         "height": 147
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 11,
-      "parentIndex": 18,
-      "ref": "e20",
+      "parentIndex": 20,
+      "ref": "e22",
       "kind": "button"
     },
     {
-      "index": 20,
+      "index": 22,
       "type": "android.widget.TextView",
       "label": "Choice Controls",
       "enabled": true,
@@ -455,18 +501,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 189,
-        "y": 174,
+        "y": 101,
         "width": 380,
         "height": 71
       },
       "visibleToUser": true,
       "depth": 11,
-      "parentIndex": 18,
-      "ref": "e21",
+      "parentIndex": 20,
+      "ref": "e23",
       "kind": "text"
     },
     {
-      "index": 21,
+      "index": 23,
       "type": "android.view.ViewGroup",
       "enabled": true,
       "selected": false,
@@ -476,58 +522,15 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 283,
+        "y": 210,
         "width": 1080,
-        "height": 2117
+        "height": 2190
       },
       "visibleToUser": true,
       "depth": 9,
-      "parentIndex": 16,
-      "ref": "e22",
-      "kind": "group"
-    },
-    {
-      "index": 22,
-      "type": "android.view.ViewGroup",
-      "enabled": true,
-      "selected": false,
-      "editable": false,
-      "password": false,
-      "hintShowing": false,
-      "bundleId": "dev.e2e.benchmark",
-      "rect": {
-        "x": 0,
-        "y": 283,
-        "width": 1080,
-        "height": 2117
-      },
-      "visibleToUser": true,
-      "depth": 10,
-      "parentIndex": 21,
-      "ref": "e23",
-      "kind": "group"
-    },
-    {
-      "index": 23,
-      "type": "android.widget.ScrollView",
-      "enabled": true,
-      "selected": false,
-      "editable": false,
-      "password": false,
-      "hintShowing": false,
-      "bundleId": "dev.e2e.benchmark",
-      "rect": {
-        "x": 0,
-        "y": 283,
-        "width": 1080,
-        "height": 2117
-      },
-      "visibleToUser": true,
-      "hittable": true,
-      "depth": 11,
-      "parentIndex": 22,
+      "parentIndex": 18,
       "ref": "e24",
-      "kind": "scroll-area"
+      "kind": "group"
     },
     {
       "index": 24,
@@ -540,18 +543,61 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 0,
-        "y": 283,
+        "y": 210,
         "width": 1080,
-        "height": 1692
+        "height": 2190
       },
       "visibleToUser": true,
-      "depth": 12,
+      "depth": 10,
       "parentIndex": 23,
       "ref": "e25",
       "kind": "group"
     },
     {
       "index": 25,
+      "type": "android.widget.ScrollView",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "bundleId": "dev.e2e.benchmark",
+      "rect": {
+        "x": 0,
+        "y": 210,
+        "width": 1080,
+        "height": 2190
+      },
+      "visibleToUser": true,
+      "hittable": true,
+      "depth": 11,
+      "parentIndex": 24,
+      "ref": "e26",
+      "kind": "scroll-area"
+    },
+    {
+      "index": 26,
+      "type": "android.view.ViewGroup",
+      "enabled": true,
+      "selected": false,
+      "editable": false,
+      "password": false,
+      "hintShowing": false,
+      "bundleId": "dev.e2e.benchmark",
+      "rect": {
+        "x": 0,
+        "y": 210,
+        "width": 1080,
+        "height": 1692
+      },
+      "visibleToUser": true,
+      "depth": 12,
+      "parentIndex": 25,
+      "ref": "e27",
+      "kind": "group"
+    },
+    {
+      "index": 27,
       "type": "android.widget.TextView",
       "label": "Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first).",
       "enabled": true,
@@ -562,18 +608,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 346,
+        "y": 273,
         "width": 954,
         "height": 137
       },
       "visibleToUser": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e26",
+      "parentIndex": 26,
+      "ref": "e28",
       "kind": "text"
     },
     {
-      "index": 26,
+      "index": 28,
       "type": "android.widget.TextView",
       "label": "Size",
       "enabled": true,
@@ -584,18 +630,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 535,
+        "y": 462,
         "width": 954,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e27",
+      "parentIndex": 26,
+      "ref": "e29",
       "kind": "text"
     },
     {
-      "index": 27,
+      "index": 29,
       "type": "android.widget.RadioButton",
       "label": "Small",
       "text": "",
@@ -608,19 +654,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 624,
+        "y": 551,
         "width": 190,
         "height": 101
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e28",
+      "parentIndex": 26,
+      "ref": "e30",
       "kind": "radiobutton"
     },
     {
-      "index": 28,
+      "index": 30,
       "type": "android.widget.TextView",
       "label": "Small",
       "enabled": true,
@@ -631,18 +677,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 107,
-        "y": 647,
+        "y": 574,
         "width": 101,
         "height": 54
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 27,
-      "ref": "e29",
+      "parentIndex": 29,
+      "ref": "e31",
       "kind": "text"
     },
     {
-      "index": 29,
+      "index": 31,
       "type": "android.widget.RadioButton",
       "label": "Medium",
       "text": "",
@@ -655,19 +701,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 274,
-        "y": 624,
+        "y": 551,
         "width": 236,
         "height": 101
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e30",
+      "parentIndex": 26,
+      "ref": "e32",
       "kind": "radiobutton"
     },
     {
-      "index": 30,
+      "index": 32,
       "type": "android.widget.TextView",
       "label": "Medium",
       "enabled": true,
@@ -678,18 +724,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 318,
-        "y": 647,
+        "y": 574,
         "width": 146,
         "height": 54
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 29,
-      "ref": "e31",
+      "parentIndex": 31,
+      "ref": "e33",
       "kind": "text"
     },
     {
-      "index": 31,
+      "index": 33,
       "type": "android.widget.RadioButton",
       "label": "Large",
       "text": "",
@@ -702,19 +748,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 531,
-        "y": 624,
+        "y": 551,
         "width": 190,
         "height": 101
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e32",
+      "parentIndex": 26,
+      "ref": "e34",
       "kind": "radiobutton"
     },
     {
-      "index": 32,
+      "index": 34,
       "type": "android.widget.TextView",
       "label": "Large",
       "enabled": true,
@@ -725,18 +771,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 575,
-        "y": 647,
+        "y": 574,
         "width": 101,
         "height": 54
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 31,
-      "ref": "e33",
+      "parentIndex": 33,
+      "ref": "e35",
       "kind": "text"
     },
     {
-      "index": 33,
+      "index": 35,
       "type": "android.widget.TextView",
       "label": "Toppings",
       "enabled": true,
@@ -747,18 +793,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 777,
+        "y": 704,
         "width": 954,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e34",
+      "parentIndex": 26,
+      "ref": "e36",
       "kind": "text"
     },
     {
-      "index": 34,
+      "index": 36,
       "type": "android.widget.CheckBox",
       "label": "Cheese",
       "text": "",
@@ -772,19 +818,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 866,
+        "y": 793,
         "width": 954,
         "height": 95
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e35",
+      "parentIndex": 26,
+      "ref": "e37",
       "kind": "checkbox"
     },
     {
-      "index": 35,
+      "index": 37,
       "type": "android.widget.TextView",
       "label": "Cheese",
       "enabled": true,
@@ -795,18 +841,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 152,
-        "y": 884,
+        "y": 811,
         "width": 138,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 34,
-      "ref": "e36",
+      "parentIndex": 36,
+      "ref": "e38",
       "kind": "text"
     },
     {
-      "index": 36,
+      "index": 38,
       "type": "android.widget.CheckBox",
       "label": "Olives",
       "text": "",
@@ -820,19 +866,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 992,
+        "y": 919,
         "width": 954,
         "height": 95
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e37",
+      "parentIndex": 26,
+      "ref": "e39",
       "kind": "checkbox"
     },
     {
-      "index": 37,
+      "index": 39,
       "type": "android.widget.TextView",
       "label": "Olives",
       "enabled": true,
@@ -843,18 +889,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 152,
-        "y": 1010,
+        "y": 937,
         "width": 113,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 36,
-      "ref": "e38",
+      "parentIndex": 38,
+      "ref": "e40",
       "kind": "text"
     },
     {
-      "index": 38,
+      "index": 40,
       "type": "android.widget.CheckBox",
       "label": "Mushrooms",
       "text": "",
@@ -868,19 +914,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 1118,
+        "y": 1045,
         "width": 954,
         "height": 95
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e39",
+      "parentIndex": 26,
+      "ref": "e41",
       "kind": "checkbox"
     },
     {
-      "index": 39,
+      "index": 41,
       "type": "android.widget.TextView",
       "label": "Mushrooms",
       "enabled": true,
@@ -891,18 +937,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 152,
-        "y": 1136,
+        "y": 1063,
         "width": 226,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 38,
-      "ref": "e40",
+      "parentIndex": 40,
+      "ref": "e42",
       "kind": "text"
     },
     {
-      "index": 40,
+      "index": 42,
       "type": "android.widget.CheckBox",
       "label": "Onions",
       "text": "",
@@ -916,19 +962,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 1244,
+        "y": 1171,
         "width": 954,
         "height": 95
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e41",
+      "parentIndex": 26,
+      "ref": "e43",
       "kind": "checkbox"
     },
     {
-      "index": 41,
+      "index": 43,
       "type": "android.widget.TextView",
       "label": "Onions",
       "enabled": true,
@@ -939,18 +985,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 152,
-        "y": 1262,
+        "y": 1189,
         "width": 131,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 40,
-      "ref": "e42",
+      "parentIndex": 42,
+      "ref": "e44",
       "kind": "text"
     },
     {
-      "index": 42,
+      "index": 44,
       "type": "android.widget.TextView",
       "label": "Rush delivery",
       "enabled": true,
@@ -961,18 +1007,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 1398,
+        "y": 1325,
         "width": 247,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e43",
+      "parentIndex": 26,
+      "ref": "e45",
       "kind": "text"
     },
     {
-      "index": 43,
+      "index": 45,
       "type": "android.widget.Switch",
       "enabled": true,
       "selected": false,
@@ -984,19 +1030,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 895,
-        "y": 1391,
+        "y": 1318,
         "width": 122,
         "height": 71
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e44",
+      "parentIndex": 26,
+      "ref": "e46",
       "kind": "switch"
     },
     {
-      "index": 44,
+      "index": 46,
       "type": "android.widget.TextView",
       "label": "Delivery notes",
       "enabled": true,
@@ -1007,18 +1053,18 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 1514,
+        "y": 1441,
         "width": 954,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e45",
+      "parentIndex": 26,
+      "ref": "e47",
       "kind": "text"
     },
     {
-      "index": 45,
+      "index": 47,
       "type": "android.widget.EditText",
       "label": "Ring the doorbell twice",
       "value": "",
@@ -1032,19 +1078,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 1603,
+        "y": 1530,
         "width": 954,
         "height": 126
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e46",
+      "parentIndex": 26,
+      "ref": "e48",
       "kind": "text-field"
     },
     {
-      "index": 46,
+      "index": 48,
       "type": "android.view.ViewGroup",
       "label": "Place order",
       "text": "",
@@ -1057,19 +1103,19 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 63,
-        "y": 1781,
+        "y": 1708,
         "width": 954,
         "height": 131
       },
       "visibleToUser": true,
       "hittable": true,
       "depth": 13,
-      "parentIndex": 24,
-      "ref": "e47",
+      "parentIndex": 26,
+      "ref": "e49",
       "kind": "group"
     },
     {
-      "index": 47,
+      "index": 49,
       "type": "android.widget.TextView",
       "label": "Place order",
       "enabled": true,
@@ -1080,14 +1126,14 @@
       "bundleId": "dev.e2e.benchmark",
       "rect": {
         "x": 432,
-        "y": 1817,
+        "y": 1744,
         "width": 216,
         "height": 57
       },
       "visibleToUser": true,
       "depth": 14,
-      "parentIndex": 46,
-      "ref": "e48",
+      "parentIndex": 48,
+      "ref": "e50",
       "kind": "text"
     }
   ],

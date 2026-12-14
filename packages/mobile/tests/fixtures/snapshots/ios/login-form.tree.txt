@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Login Form
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Login Form"
     text "Use tester@tester.army / benchmark123"
       text "Use tester@tester.army / benchmark123"

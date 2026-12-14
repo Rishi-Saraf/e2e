@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Control Inventory
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Control Inventory"
     other #inventory-scroll
       scroll-view

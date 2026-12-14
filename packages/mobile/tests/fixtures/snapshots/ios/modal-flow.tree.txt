@@ -1,6 +1,6 @@
 screen
   application "e2e Benchmark"
     navigation #Modal Flow
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Modal Flow"
     other "Open modal" #open-modal-button

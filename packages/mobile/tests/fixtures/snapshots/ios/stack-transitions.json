@@ -1,0 +1,310 @@
+{
+  "nodes": [
+    {
+      "index": 0,
+      "type": "Application",
+      "role": "UIApplication",
+      "label": "e2e Benchmark",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 402,
+        "height": 874
+      },
+      "enabled": true,
+      "depth": 0,
+      "pid": 32007,
+      "hittable": false,
+      "ref": "e1",
+      "kind": "application"
+    },
+    {
+      "index": 1,
+      "parentIndex": 0,
+      "type": "NavigationBar",
+      "role": "UINavigationBar",
+      "identifier": "Stack Transitions",
+      "rect": {
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 402,
+        "height": 44
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e2",
+      "kind": "navigation-bar"
+    },
+    {
+      "index": 2,
+      "parentIndex": 1,
+      "type": "Button",
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Benchmark Examples",
+      "rect": {
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 68,
+        "height": 44
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e3",
+      "kind": "button"
+    },
+    {
+      "index": 3,
+      "parentIndex": 1,
+      "type": "StaticText",
+      "role": "UILabel",
+      "label": "Stack Transitions",
+      "rect": {
+        "x": 132.33333333333331,
+        "y": 68.00000000000001,
+        "width": 137.33333333333331,
+        "height": 20.33333333333333
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e4",
+      "kind": "text"
+    },
+    {
+      "index": 4,
+      "parentIndex": 0,
+      "type": "NavigationBar",
+      "role": "UINavigationBar",
+      "identifier": "Step One",
+      "rect": {
+        "x": 0,
+        "y": 100.33333333333331,
+        "width": 402,
+        "height": 44
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e5",
+      "kind": "navigation-bar"
+    },
+    {
+      "index": 5,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "UILabel",
+      "label": "Step One",
+      "rect": {
+        "x": 164.33333333333334,
+        "y": 111.99999999999999,
+        "width": 73.66666666666666,
+        "height": 20.33333333333333
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e6",
+      "kind": "text"
+    },
+    {
+      "index": 6,
+      "parentIndex": 0,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "identifier": "stack-step-one",
+      "rect": {
+        "x": 0,
+        "y": 144.33333333333331,
+        "width": 402,
+        "height": 646.6666870117188
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e7",
+      "kind": "other"
+    },
+    {
+      "index": 7,
+      "parentIndex": 0,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Step one",
+      "rect": {
+        "x": 160,
+        "y": 168.33333333333331,
+        "width": 81.66667175292969,
+        "height": 24
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e8",
+      "kind": "text"
+    },
+    {
+      "index": 8,
+      "parentIndex": 7,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Step one",
+      "rect": {
+        "x": 160,
+        "y": 168.33333333333331,
+        "width": 81.66667175292969,
+        "height": 24
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e9",
+      "kind": "text"
+    },
+    {
+      "index": 9,
+      "parentIndex": 0,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Continue pushes step two.",
+      "rect": {
+        "x": 120.33333587646484,
+        "y": 200.33333333333331,
+        "width": 161.33331298828125,
+        "height": 15.666664123535156
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e10",
+      "kind": "text"
+    },
+    {
+      "index": 10,
+      "parentIndex": 9,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Continue pushes step two.",
+      "rect": {
+        "x": 120.33333587646484,
+        "y": 200.33333333333331,
+        "width": 161.33331298828125,
+        "height": 15.666664123535156
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e11",
+      "kind": "text"
+    },
+    {
+      "index": 11,
+      "parentIndex": 0,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Continue",
+      "identifier": "stack-continue",
+      "rect": {
+        "x": 24,
+        "y": 723.6666463216145,
+        "width": 354,
+        "height": 43.33331298828125
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e12",
+      "kind": "other"
+    },
+    {
+      "index": 12,
+      "parentIndex": 0,
+      "type": "Button",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Steps, tab, 1 of 3",
+      "identifier": "tab-steps",
+      "rect": {
+        "x": 0,
+        "y": 791.3333536883194,
+        "width": 134,
+        "height": 48.66668701171875
+      },
+      "enabled": true,
+      "selected": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e13",
+      "kind": "button"
+    },
+    {
+      "index": 13,
+      "parentIndex": 0,
+      "type": "Button",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Inbox, tab, 2 of 3",
+      "identifier": "tab-inbox",
+      "rect": {
+        "x": 134,
+        "y": 791.3333536883194,
+        "width": 134,
+        "height": 48.66668701171875
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e14",
+      "kind": "button"
+    },
+    {
+      "index": 14,
+      "parentIndex": 0,
+      "type": "Button",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Plain, tab, 3 of 3",
+      "identifier": "tab-plain",
+      "rect": {
+        "x": 268,
+        "y": 791.3333536883194,
+        "width": 134,
+        "height": 48.66668701171875
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 32007,
+      "hittable": true,
+      "ref": "e15",
+      "kind": "button"
+    }
+  ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
+  "truncated": false,
+  "appName": "dev.e2e.benchmark",
+  "appBundleId": "dev.e2e.benchmark"
+}

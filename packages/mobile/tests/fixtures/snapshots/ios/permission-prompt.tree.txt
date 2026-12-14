@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Permission Prompt
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Permission Prompt"
     text "Voice notes"
       text "Voice notes"

@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Choice Controls
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Choice Controls"
     scroll-view
       text "Order a Medium pizza with exactly Cheese and Olives, enable rush delivery, then place the order (dismiss the keyboard first)."

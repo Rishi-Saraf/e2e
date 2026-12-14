@@ -1,7 +1,7 @@
 screen
   application "e2e Benchmark"
     navigation #Photo Picker
-      button "Benchmark Examples" #BackButton
+      button "Benchmark Examples"
       text "Photo Picker"
     text "Expense report"
       text "Expense report"

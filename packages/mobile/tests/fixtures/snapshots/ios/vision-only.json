@@ -13,7 +13,7 @@
       },
       "enabled": true,
       "depth": 0,
-      "pid": 13428,
+      "pid": 23797,
       "hittable": false,
       "ref": "e1",
       "kind": "application"
@@ -26,13 +26,13 @@
       "identifier": "Vision Only",
       "rect": {
         "x": 0,
-        "y": 62,
+        "y": 56.33333333333334,
         "width": 402,
-        "height": 54
+        "height": 44
       },
       "enabled": true,
       "depth": 1,
-      "pid": 13428,
+      "pid": 23797,
       "hittable": true,
       "ref": "e2",
       "kind": "navigation-bar"
@@ -44,16 +44,15 @@
       "role": "UIAccessibilityBackButtonElement",
       "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "identifier": "BackButton",
       "rect": {
-        "x": 16.00000000000001,
-        "y": 62,
-        "width": 219.66666666666666,
+        "x": 0,
+        "y": 56.33333333333334,
+        "width": 68,
         "height": 44
       },
       "enabled": true,
       "depth": 2,
-      "pid": 13428,
+      "pid": 23797,
       "hittable": true,
       "ref": "e3",
       "kind": "button"
@@ -65,14 +64,14 @@
       "role": "UILabel",
       "label": "Vision Only",
       "rect": {
-        "x": 247.66666666666669,
-        "y": 73.66666666666666,
-        "width": 89.66666666666669,
-        "height": 20.66666666666667
+        "x": 156.33333333333334,
+        "y": 68.00000000000001,
+        "width": 89.66666666666666,
+        "height": 20.33333333333333
       },
       "enabled": true,
       "depth": 2,
-      "pid": 13428,
+      "pid": 23797,
       "hittable": true,
       "ref": "e4",
       "kind": "text"
