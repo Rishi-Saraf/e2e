@@ -166,6 +166,8 @@ never wait: `expect` polls their outcome.
 
 #### `hidden`
 
+Available from `@e2e-dev/electron` 0.2.0.
+
 ```ts
 readonly hidden?: boolean | undefined;
 ```
@@ -211,6 +213,8 @@ What `hidden` doesn't hide, and what behaves differently:
   don't fire. `BrowserWindow.getFocusedWindow()` returns `null`.
 - On macOS, `setEnabled(false)` on a window does nothing and `isEnabled()`
   returns `true`, because macOS disables a window by showing a sheet over it.
+- A [native press](#keyboard) fails with `ACTION_FAILED`, because it needs the
+  window on screen.
 - A process that the app starts with `app.relaunch()` waits for an inspector
   that never connects. It never runs the app's code, and the engine doesn't
   close it. Use [`app.restart()`](/reference/app#restart) in tests instead.
