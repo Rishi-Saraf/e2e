@@ -9,7 +9,6 @@ import { types } from 'node:util';
 import type { BrowserContext, Request, Response } from 'playwright-core';
 import {
   expectable,
-  obj,
   pollCondition,
   raceAbort,
   rejectUnknownOptions,
@@ -32,7 +31,7 @@ import {
 } from './network.ts';
 import { callTimedOut, timeoutOption, waitDeadline } from './page-members.ts';
 import { patternLabel, routeMethodMatches, toWaitPattern } from './route-pattern.ts';
-import { ErrorLatch, isClassified, message as causeMessage } from './support.ts';
+import { BackgroundHandlers, isClassified, message as causeMessage } from './support.ts';
 import { urlPattern } from './url-glob.ts';
 
 /** Max requests one tracker retains so a runaway polling page cannot exhaust memory. */
@@ -155,7 +154,7 @@ export class RequestTrackerHub {
   private boundContext: BrowserContext | undefined;
   private disposed = false;
 
-  constructor(private readonly latch: ErrorLatch) {}
+  constructor(private readonly handlers: BackgroundHandlers) {}
 
   /** Whether the owning browser handle has been disposed. */
   get isDisposed(): boolean {
@@ -213,9 +212,9 @@ export class RequestTrackerHub {
     };
   }
 
-  /** Latches an error thrown by a tracker's synchronous filter predicate so it surfaces on the next step. */
+  /** Reports an error thrown by a tracker's synchronous filter predicate so it surfaces on the next step. */
   latchPredicateError(cause: unknown): void {
-    this.latch.latch(
+    this.handlers.fail(
       isClassified(cause)
         ? cause
         : new TestError('ACTION_FAILED', `trackRequests predicate failed: ${causeMessage(cause)}`, { cause }),
@@ -443,14 +442,10 @@ function wrapResponse(base: WebResponse, body: () => Promise<Buffer>): WebRespon
   };
 }
 
-/**
- * Builds one `RequestTracker` attached to `hub`, recording steps through `step`
- * and checking `throwPending` (the handle's error latch) on async calls.
- */
+/** Builds one `RequestTracker` attached to `hub`, recording steps through `step`. */
 export function createRequestTracker(
   hub: RequestTrackerHub,
   step: EngineStepFactory,
-  throwPending: () => void,
   pattern: { readonly matches: (request: WebRequest) => boolean; readonly label: string },
   trackerOptions: { readonly captureBodies: boolean },
 ): RequestTracker {
@@ -532,19 +527,18 @@ export function createRequestTracker(
   };
 
   /** Creates an immutable snapshot of `entry` (re-reads current state/response/error). */
-  const snapshot = (entry: InternalEntry): TrackedRequest =>
-    obj({
-      url: entry.request.url,
-      method: entry.request.method,
-      headers: entry.request.headers,
-      postData: entry.request.postData,
-      resourceType: entry.resourceType,
-      startedAt: entry.startedAt,
-      durationMs: entry.durationMs,
-      state: entry.state,
-      response: entry.response,
-      error: entry.error,
-    });
+  const snapshot = (entry: InternalEntry): TrackedRequest => ({
+    url: entry.request.url,
+    method: entry.request.method,
+    headers: entry.request.headers,
+    ...(entry.request.postData === undefined ? {} : { postData: entry.request.postData }),
+    resourceType: entry.resourceType,
+    startedAt: entry.startedAt,
+    ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+    state: entry.state,
+    ...(entry.response === undefined ? {} : { response: entry.response }),
+    ...(entry.error === undefined ? {} : { error: entry.error }),
+  });
 
   const sink: TrackerSink = {
     onRequest(request, view) {
@@ -719,7 +713,6 @@ export function createRequestTracker(
     },
     async (call, first, second) => {
       const { predicate, stage } = parseWaitArgs(first, second);
-      throwPending();
       const deadline = waitDeadline(call.timeoutMs);
       const waitMs = Math.round(deadline.remaining());
       const timedOut = (): TestError =>
@@ -829,12 +822,6 @@ export function createRequestTracker(
                 checkStopped();
                 return;
               }
-              try {
-                throwPending();
-              } catch (cause) {
-                finish({ error: cause });
-                return;
-              }
               const scanGeneration = generation;
               for (let i = cursor; i < entries.length; i += 1) {
                 const entry = entries[i]!;
@@ -935,7 +922,6 @@ export function createRequestTracker(
           if (!Number.isSafeInteger(expected) || expected < 0) {
             throw new TestError('INVALID_ARGUMENT', `${prefix}toHaveCount expected count must be a non-negative integer`);
           }
-          throwPending();
           const expectedText = `${expected} ${expected === 1 ? 'request' : 'requests'} matching ${pattern.label}`;
           const deadline = waitDeadline(call.timeoutMs);
           await pollCondition({
@@ -943,7 +929,6 @@ export function createRequestTracker(
             signal: call.signal,
             negated,
             evaluate: () => {
-              throwPending();
               const count = totalMatched;
               // Count is monotonic until `clear()`: fail fast when the target is unreachable.
               if (!negated && (count > expected || (stopped && count < expected))) {
@@ -967,7 +952,6 @@ export function createRequestTracker(
         },
         async (call, options) => {
           rejectUnknownOptions(`${prefix}toHaveBeenCalled`, options, ['timeout']);
-          throwPending();
           const expectedText = `at least 1 request matching ${pattern.label}`;
           const deadline = waitDeadline(call.timeoutMs);
           await pollCondition({
@@ -975,7 +959,6 @@ export function createRequestTracker(
             signal: call.signal,
             negated,
             evaluate: () => {
-              throwPending();
               const count = totalMatched;
               // Monotonic count: once > 0, `.not.toHaveBeenCalled()` can never become true.
               if (negated && count > 0) throw fail('toHaveBeenCalled', expectedText);

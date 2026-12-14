@@ -186,6 +186,13 @@ describe('context.trackRequests and route times', () => {
   const steps: RecordedStep[] = [];
   const hits = new Map<string, number>();
 
+  /** The failure a route or tracker handler reported as the handle's error event, once handlers ran. */
+  const reportedFailure = async (): Promise<unknown> => {
+    await surface.flush(call());
+    expect(opened.errors).toHaveLength(1);
+    return opened.errors.shift();
+  };
+
   beforeAll(async () => {
     const started = await startTestServer(hits);
     server = started.server;
@@ -591,10 +598,10 @@ describe('context.trackRequests and route times', () => {
     await expect(tracker.waitFor({ stage: 'bogus' as 'settled' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(e2eExpect(tracker).toHaveCount(-1)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 
-    // Async filter predicate on trackRequests latches INVALID_ARGUMENT instead of matching everything.
+    // Async filter predicate on trackRequests reports INVALID_ARGUMENT instead of matching everything.
     await browser.trackRequests((async () => false) as unknown as () => boolean);
     await browser.evaluate(() => fetch('/api/orders?seq=async-pred').then((r) => r.text()));
-    await expect(browser.title()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await reportedFailure()).toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
   it('supports context.route(..., { times }) to handle only the first N matching requests', async () => {
@@ -630,7 +637,7 @@ describe('context.trackRequests and route times', () => {
       { times: 1 },
     );
     await browser.evaluate(() => fetch('/api/echo').then((r) => r.text()).catch(() => 'failed'));
-    await expect(browser.title()).rejects.toThrow('one-shot boom');
+    expect(await reportedFailure()).toMatchObject({ message: 'one-shot boom' });
 
     // Follow-up request hits the network because the exhausted route was detached.
     await expect(browser.evaluate(() => fetch('/api/echo').then((r) => r.text()))).resolves.toBe('network:1');
@@ -755,7 +762,7 @@ describe('context.trackRequests and route times', () => {
       await (await fetch('/api/orders?seq=throw-filter')).text();
       return null;
     });
-    await expect(browser.title()).rejects.toMatchObject({
+    expect(await reportedFailure()).toMatchObject({
       code: 'ACTION_FAILED',
       message: expect.stringContaining('trackRequests predicate failed: filter boom'),
     });

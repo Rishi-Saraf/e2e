@@ -10,7 +10,7 @@ import type { BrowserContext, Request, Response } from 'playwright-core';
 import { describe, expect, it } from 'vitest';
 import { expect as e2eExpect } from 'e2e';
 import { compileTrackPattern, createRequestTracker, RequestTrackerHub, trackPatternLabel } from '../../src/request-tracker.ts';
-import { ErrorLatch } from '../../src/support.ts';
+import { BackgroundHandlers } from '../../src/support.ts';
 import { testStep, type RecordedStep } from '../helpers/harness.ts';
 
 function fakeRequest(url: string, method = 'GET'): Request {
@@ -68,8 +68,8 @@ function makeFakeContext(): {
 
 describe('RequestTrackerHub & createRequestTracker', () => {
   it('binds BrowserContext listeners lazily only when a tracker is active', async () => {
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const step = testStep();
 
     const first = makeFakeContext();
@@ -79,7 +79,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const tracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: () => true, label: '"**/*"' },
       { captureBodies: false },
     );
@@ -89,7 +88,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const secondTracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: () => true, label: '"**/*"' },
       { captureBodies: false },
     );
@@ -109,8 +107,8 @@ describe('RequestTrackerHub & createRequestTracker', () => {
   });
 
   it('keeps exact counts past the 2,000-entry retention cap and fails waitFor explicitly on overflow', async () => {
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const step = testStep();
     const fake = makeFakeContext();
     hub.attach(fake.context);
@@ -118,7 +116,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const tracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: (req) => req.url.includes('/api/'), label: '"**/api/*"' },
       { captureBodies: false },
     );
@@ -164,8 +161,8 @@ describe('RequestTrackerHub & createRequestTracker', () => {
   });
 
   it('rejects waitFor immediately when hub.dispose() runs during an async predicate and ignores late truthy resolution', async () => {
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const step = testStep();
     const fake = makeFakeContext();
     hub.attach(fake.context);
@@ -173,7 +170,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const tracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: () => true, label: '"**/*"' },
       { captureBodies: false },
     );
@@ -210,8 +206,8 @@ describe('RequestTrackerHub & createRequestTracker', () => {
   });
 
   it('scopes predicate body reads to waitFor without recording independent body steps', async () => {
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const steps: RecordedStep[] = [];
     const step = testStep(steps);
     const fake = makeFakeContext();
@@ -220,7 +216,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const tracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: () => true, label: '"**/*"' },
       { captureBodies: false },
     );
@@ -260,8 +255,8 @@ describe('RequestTrackerHub & createRequestTracker', () => {
   });
 
   it('does not consume a candidate when its predicate resolves after the waitFor deadline expired', async () => {
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const step = testStep();
     const fake = makeFakeContext();
     hub.attach(fake.context);
@@ -269,7 +264,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const tracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: () => true, label: '"**/*"' },
       { captureBodies: false },
     );
@@ -312,12 +306,12 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     expect(compiledRegex.matches({ url: 'http://localhost/api?token=regex-secret', method: 'POST', headers: {} })).toBe(true);
     expect(compiledRegex.matches({ url: 'http://localhost/api?token=other', method: 'POST', headers: {} })).toBe(false);
 
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const step = testStep();
     const fake = makeFakeContext();
     hub.attach(fake.context);
-    const tracker = createRequestTracker(hub, step, () => latch.throwPending(), compiled, { captureBodies: false });
+    const tracker = createRequestTracker(hub, step, compiled, { captureBodies: false });
 
     await expect(e2eExpect(tracker).toHaveCount(1, { timeout: 40 })).rejects.toMatchObject({
       code: 'ASSERTION_FAILED',
@@ -326,8 +320,8 @@ describe('RequestTrackerHub & createRequestTracker', () => {
   });
 
   it('rejects a waitFor predicate on hub disposal even after tracker.stop() detached the sink', async () => {
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const step = testStep();
     const fake = makeFakeContext();
     hub.attach(fake.context);
@@ -335,7 +329,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const tracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: () => true, label: '"**/*"' },
       { captureBodies: false },
     );
@@ -375,8 +368,8 @@ describe('RequestTrackerHub & createRequestTracker', () => {
   });
 
   it('does not invoke response.body() when a losing predicate resumes after waitFor settled', async () => {
-    const latch = new ErrorLatch();
-    const hub = new RequestTrackerHub(latch);
+    const handlers = new BackgroundHandlers();
+    const hub = new RequestTrackerHub(handlers);
     const step = testStep();
     const fake = makeFakeContext();
     hub.attach(fake.context);
@@ -384,7 +377,6 @@ describe('RequestTrackerHub & createRequestTracker', () => {
     const tracker = createRequestTracker(
       hub,
       step,
-      () => latch.throwPending(),
       { matches: () => true, label: '"**/*"' },
       { captureBodies: false },
     );
