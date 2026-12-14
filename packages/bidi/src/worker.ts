@@ -6,16 +6,23 @@
  * handle whose user context or tab it names.
  */
 
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import {
   EngineError,
   raceAbort,
+  WorkerLeases,
+  type BrowserLease,
+  type BrowserWorkerData,
+  type CdpTarget,
   type EngineApp,
   type EngineDisposeOptions,
   type EngineOpenOptions,
   type EngineSessionHandle,
   type EngineStartOptions,
   type EngineWorker,
+  type LeaseDownloads,
+  type LeaseRecording,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import type { Budget } from './budget.ts';
@@ -24,7 +31,8 @@ import { invalidState, unsupported } from './errors.ts';
 import type { BidiExtension } from './fixtures.ts';
 import { sessionHandle } from './handle.ts';
 import { ensureBrowser, installedExecutable, pinnedVersion, type BrowserName } from './install/index.ts';
-import { launchBrowser, type LaunchedBrowser } from './launch/launch.ts';
+import { normalizeCdpTarget } from './launch/cdp-endpoint.ts';
+import { attachCdpBrowser, launchBrowser, type LaunchedBrowser } from './launch/launch.ts';
 import type { ResolvedBidiOptions } from './options.ts';
 import { installPreloadScripts } from './page-lib.ts';
 import { Foreground } from './foreground.ts';
@@ -75,8 +83,11 @@ const OPTIONAL_EVENTS: readonly (readonly [string, ...string[]])[] = [
 export class BidiWorker implements EngineWorker<BidiExtension> {
   private browser: LaunchedBrowser | undefined;
   private relaunching: Promise<void> | undefined;
+  private reconnecting: Promise<void> | undefined;
   private stopListening: (() => void)[] = [];
   private readonly handles = new Set<BidiSurface>();
+  /** Child workers spawned for per-attempt remote browsers (`scope: 'attempt'` or `connect.reconnectEndpoint`). */
+  private readonly attemptWorkers = new Set<BidiWorker>();
   /** User contexts asked to go that the browser has not confirmed gone: their tabs may still run, so every teardown asks again. */
   private readonly unremoved = new Set<string>();
   private disposed = false;
@@ -97,26 +108,112 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     readonly options: ResolvedBidiOptions,
     readonly app: EngineApp,
     readonly projectRoot: string,
-    headed: boolean,
+    private readonly headed: boolean,
     private readonly launch: (signal: AbortSignal) => Promise<LaunchedBrowser>,
+    private readonly leases?: WorkerLeases,
+    private readonly leaseProvider?: () => BrowserLease | undefined,
+    private readonly reconnectTarget?: (signal: AbortSignal) => Promise<CdpTarget>,
+    private readonly perAttempt = false,
   ) {
     this.foreground = new Foreground(options.browser === 'firefox', headed);
   }
 
-  /** Launches the worker's browser: the pinned build, installed first when `prepare` did not run here, or `executablePath`. */
-  static async start(options: ResolvedBidiOptions, start: EngineStartOptions<undefined>): Promise<BidiWorker> {
+  /** Launches or attaches to the worker's browser (local binary, hosted `BrowserProvider`, or `connect.cdpEndpoint`). */
+  static async start(options: ResolvedBidiOptions, start: EngineStartOptions<BrowserWorkerData>): Promise<BidiWorker> {
+    const log = (message: string): void => start.onEvent({ type: 'notice', message });
+
+    if (options.provider !== undefined) {
+      const leases = new WorkerLeases(options.provider, start.worker, log);
+      if (leases.scope === 'attempt') {
+        const neverLaunch = (): Promise<LaunchedBrowser> => Promise.reject(invalidState('attempt-scope provider opens one browser per handle'));
+        return new BidiWorker(options, start.app, start.projectRoot, start.headed, neverLaunch, leases, undefined, undefined, true);
+      }
+      const launch = async (signal: AbortSignal): Promise<LaunchedBrowser> => {
+        const target = await leases.endpoint(signal);
+        return await attachCdpBrowser(target, { timeoutMs: LAUNCH_TIMEOUT_MS, signal });
+      };
+      const worker = new BidiWorker(options, start.app, start.projectRoot, start.headed, launch, leases, () => leases.sharedLease());
+      await worker.run(launch, start.signal);
+      return worker;
+    }
+
+    if (options.connect !== undefined) {
+      const { connect } = options;
+      if (connect.reconnectEndpoint !== undefined) {
+        const neverLaunch = (): Promise<LaunchedBrowser> => Promise.reject(invalidState('connect.reconnectEndpoint opens one browser per handle'));
+        return new BidiWorker(options, start.app, start.projectRoot, start.headed, neverLaunch, undefined, undefined, undefined, true);
+      }
+      const launch = async (signal: AbortSignal): Promise<LaunchedBrowser> => {
+        const target = normalizeCdpTarget(await connect.cdpEndpoint(signal));
+        return await attachCdpBrowser(target, { timeoutMs: LAUNCH_TIMEOUT_MS, signal });
+      };
+      const worker = new BidiWorker(options, start.app, start.projectRoot, start.headed, launch);
+      await worker.run(launch, start.signal);
+      return worker;
+    }
     const executable =
       options.executablePath !== undefined
         ? path.resolve(start.projectRoot, options.executablePath)
-        : (installedExecutable(options.browser, start.headed, process.env) ?? (await ensureBrowser(options.browser, start.headed, { env: process.env, log: (message) => start.onEvent({ type: 'notice', message }), signal: start.signal })));
+        : (installedExecutable(options.browser, start.headed, process.env) ?? (await ensureBrowser(options.browser, start.headed, { env: process.env, log, signal: start.signal })));
     const launch = (signal: AbortSignal): Promise<LaunchedBrowser> =>
       launchBrowser({ browser: options.browser, executable, headed: start.headed, args: options.args, env: process.env, timeoutMs: LAUNCH_TIMEOUT_MS, signal });
     const worker = new BidiWorker(options, start.app, start.projectRoot, start.headed, launch);
     const browser = await worker.run(launch, start.signal);
     if (options.executablePath === undefined && !browser.version.startsWith(pinnedVersion(options.browser).split('.')[0]!)) {
-      start.onEvent({ type: 'notice', message: `${options.browser} reports version ${browser.version}` });
+      log(`${options.browser} reports version ${browser.version}`);
     }
     return worker;
+  }
+
+  /** Whether this worker has a reconnect resolver configured for transport-drop recovery. */
+  canReconnect(): boolean {
+    return this.reconnectTarget !== undefined;
+  }
+
+  /** Whether the browser connection is currently live. */
+  isRunning(): boolean {
+    return this.browser?.running === true;
+  }
+
+  /** Provider video recorder factory for an attempt, when the configured `BrowserProvider` supports `record()`. */
+  recorder(attemptId: string): ((signal: AbortSignal) => Promise<LeaseRecording>) | undefined {
+    if (this.leases === undefined || this.leaseProvider === undefined) return undefined;
+    return this.leases.recorder(attemptId, this.leaseProvider);
+  }
+
+  /** Provider remote download reader, when the configured `BrowserProvider` supplies `downloads`. */
+  leaseDownloads(): LeaseDownloads | undefined {
+    if (this.leases === undefined || this.leaseProvider === undefined) return undefined;
+    return this.leases.downloads(this.leaseProvider);
+  }
+
+  /** Reconnects to the same remote browser after a transport drop, re-subscribing events and re-applying session state. */
+  async reconnect(signal: AbortSignal): Promise<void> {
+    if (this.disposed) throw invalidState('the worker has closed');
+    if (this.browser?.running === true) return;
+    if (this.reconnectTarget === undefined) throw invalidState('the browser connection closed and no reconnectEndpoint is configured');
+    if (this.reconnecting !== undefined) {
+      await raceAbort(() => this.reconnecting!, signal, 'reconnecting to the browser');
+      return;
+    }
+    const targetFn = this.reconnectTarget;
+    this.reconnecting = (async () => {
+      const gone = this.browser;
+      this.stopFollowing();
+      await gone?.close().catch(() => undefined);
+      this.browser = undefined;
+      const attach = async (sig: AbortSignal): Promise<LaunchedBrowser> => {
+        const target = await targetFn(sig);
+        return await attachCdpBrowser(target, { timeoutMs: LAUNCH_TIMEOUT_MS, signal: sig });
+      };
+      const fresh = await this.run(attach, AbortSignal.any([this.closing.signal, signal]));
+      for (const handle of this.handles) {
+        await handle.afterReconnect(fresh.connection);
+      }
+    })().finally(() => {
+      this.reconnecting = undefined;
+    });
+    await raceAbort(() => this.reconnecting!, signal, 'reconnecting to the browser');
   }
 
   /** The browser's name and version. */
@@ -145,6 +242,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
   async openSurface(options: EngineOpenOptions): Promise<BidiSurface> {
     if (this.disposed) throw invalidState('the worker has closed');
     if (options.basicAuth !== undefined) throw unsupported('a bidi() target sends no HTTP Basic credentials yet: remove app.basicAuth');
+    if (this.perAttempt) return await this.openPerAttemptSurface(options);
     await raceAbort(() => this.ensureRunning(), options.signal, 'relaunching the browser');
     if (this.disposed) throw invalidState('the worker has closed');
     const surface = new BidiSurface(this, options);
@@ -161,18 +259,93 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
     return surface;
   }
 
-  /** Closes every handle still open, then the browser. */
+  /** Opens a dedicated remote browser for one attempt (`scope: 'attempt'` provider or `connect.reconnectEndpoint`). */
+  private async openPerAttemptSurface(options: EngineOpenOptions): Promise<BidiSurface> {
+    const attemptId = options.attemptId ?? randomUUID();
+    let lease: BrowserLease | undefined;
+    let initialTarget: CdpTarget;
+    let reconnectTarget: (signal: AbortSignal) => Promise<CdpTarget>;
+    if (this.leases !== undefined) {
+      const leases = this.leases;
+      lease = await leases.leaseFor(attemptId, options.signal);
+      const leased = lease;
+      try {
+        initialTarget = await leases.cdpTarget(leased, options.signal, leased.cdpEndpoint);
+      } catch (cause) {
+        await leases.releaseLease(leased, AbortSignal.timeout(5_000)).catch(() => undefined);
+        throw cause;
+      }
+      reconnectTarget = (signal) => leases.cdpTarget(leased, signal, leased.reconnectEndpoint ?? leased.cdpEndpoint);
+    } else if (this.options.connect !== undefined) {
+      const { connect } = this.options;
+      initialTarget = normalizeCdpTarget(await connect.cdpEndpoint(options.signal));
+      const reconnectFn = connect.reconnectEndpoint ?? connect.cdpEndpoint;
+      reconnectTarget = async (signal) => normalizeCdpTarget(await reconnectFn(signal));
+    } else {
+      throw invalidState('per-attempt worker has neither provider leases nor connect options');
+    }
+
+    const attach = (signal: AbortSignal): Promise<LaunchedBrowser> => attachCdpBrowser(initialTarget, { timeoutMs: LAUNCH_TIMEOUT_MS, signal });
+    const child = new BidiWorker(
+      this.options,
+      this.app,
+      this.projectRoot,
+      this.headed,
+      attach,
+      this.leases,
+      lease === undefined ? undefined : () => lease,
+      reconnectTarget,
+      false,
+    );
+    this.attemptWorkers.add(child);
+    const cleanupChild = async (disposeOptions: EngineDisposeOptions): Promise<void> => {
+      this.attemptWorkers.delete(child);
+      try {
+        await child.dispose(disposeOptions);
+      } finally {
+        if (lease !== undefined && this.leases !== undefined) {
+          const toRelease = lease;
+          lease = undefined;
+          await this.leases.releaseLease(toRelease, disposeOptions.signal);
+        }
+      }
+    };
+    try {
+      await child.run(attach, options.signal);
+      if (this.disposed) throw invalidState('the worker has closed');
+      const surface = new BidiSurface(child, options, cleanupChild);
+      child.handles.add(surface);
+      await raceAbort(() => surface.open(), options.signal, 'opening a browser context');
+      if (this.disposed) {
+        await surface.dispose({ signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+        throw invalidState('the worker has closed');
+      }
+      return surface;
+    } catch (cause) {
+      await cleanupChild({ signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+      throw cause;
+    }
+  }
+
+  /** Closes every handle still open, then the browser (and releases any worker-owned provider lease). */
   async dispose(options: EngineDisposeOptions): Promise<void> {
     this.disposed = true;
     this.closing.abort(invalidState('the worker has closed'));
     // A relaunch that launched anyway closes its own browser (`run`); this waits for that, within the dispose's signal.
     const relaunching = this.relaunching;
     if (relaunching !== undefined) await raceAbort(relaunching, options.signal, 'stopping a browser relaunch').catch(() => undefined);
+    const reconnecting = this.reconnecting;
+    if (reconnecting !== undefined) await raceAbort(reconnecting, options.signal, 'stopping a browser reconnect').catch(() => undefined);
     await Promise.allSettled([...this.handles].map((handle) => handle.dispose(options)));
+    await Promise.allSettled([...this.attemptWorkers].map((child) => child.dispose(options)));
+    this.attemptWorkers.clear();
     this.stopFollowing();
     const browser = this.browser;
     this.browser = undefined;
     await browser?.close();
+    if (this.leases !== undefined && this.leaseProvider !== undefined && !this.perAttempt && this.leases.scope === 'worker') {
+      await this.leases.dispose(options);
+    }
   }
 
   /**

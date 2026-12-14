@@ -4,12 +4,20 @@ import { resolveOptions, type BidiOptions } from '../../src/options.ts';
 
 describe('resolveOptions', () => {
   it('applies the defaults', () => {
-    expect(resolveOptions({})).toEqual({ browser: 'chromium', args: [], viewport: { width: 1280, height: 720 }, testIdAttribute: 'data-testid', settleMs: 100 });
+    expect(resolveOptions({})).toEqual({
+      browser: 'chromium',
+      remote: false,
+      args: [],
+      viewport: { width: 1280, height: 720 },
+      testIdAttribute: 'data-testid',
+      settleMs: 100,
+    });
   });
 
   it('keeps given values, and reads settle: false as no wait', () => {
     expect(resolveOptions({ browser: 'firefox', executablePath: '/opt/firefox', args: ['--lang=pl'], viewport: { width: 800, height: 600 }, settle: false, testIdAttribute: 'data-test' })).toEqual({
       browser: 'firefox',
+      remote: false,
       executablePath: '/opt/firefox',
       args: ['--lang=pl'],
       viewport: { width: 800, height: 600 },
@@ -49,7 +57,7 @@ describe('resolveOptions', () => {
   });
 
   it.each([
-    [{ browser: 'webkit' }, /'chromium' or 'firefox'/],
+    [{ browser: 'webkit' }, /'chromium', 'firefox', or a BrowserProvider/],
     [{ executablePath: ' ' }, /executablePath/],
     [{ viewport: { width: 0, height: 10 } }, /viewport/],
     [{ testIdAttribute: 'data test' }, /attribute name/],

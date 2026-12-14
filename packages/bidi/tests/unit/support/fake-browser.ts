@@ -85,7 +85,7 @@ export function deferred<T>() {
 }
 
 export const signal = new AbortController().signal;
-const startOptions: EngineStartOptions<undefined> = { projectRoot: process.cwd(), app: { declared: {}, base: { origin: 'http://localhost', href: 'http://localhost/', basePath: '/' } }, headed: false, signal, onEvent: () => undefined };
+const startOptions: EngineStartOptions<never> = { projectRoot: process.cwd(), app: { declared: {}, base: { origin: 'http://localhost', href: 'http://localhost/', basePath: '/' } }, headed: false, signal, onEvent: () => undefined };
 export const operation = (timeoutMs = 5_000, screenId?: string): EngineCall => ({ signal, timeoutMs, origin: 'test', ...(screenId === undefined ? {} : { screenId }) });
 export const cleanup = { signal };
 

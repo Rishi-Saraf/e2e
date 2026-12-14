@@ -15,7 +15,9 @@ import path from 'node:path';
 import {
   ConfigurationError,
   defineEngine,
+  prepareLeases,
   rejectUnknownKeys,
+  type BrowserWorkerData,
   type Engine,
   type EngineAppDeclaration,
   type EngineDoctorCheck,
@@ -33,7 +35,7 @@ import { BidiWorker } from './worker.ts';
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface BidiEngine extends Engine<undefined, 'web', BidiExtension> {}
+export interface BidiEngine extends Engine<BrowserWorkerData, 'web', BidiExtension> {}
 
 /** App fields that describe an installed native app, which a browser target cannot open. */
 const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments'] as const;
@@ -52,15 +54,23 @@ const APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'command', 'rea
  */
 export function bidi(options: BidiOptions = {}): BidiEngine {
   const resolved = resolveOptions(options);
-  return defineEngine<undefined, 'web', BidiExtension>({
+  return defineEngine<BrowserWorkerData, 'web', BidiExtension>({
     name: 'bidi',
     version: ownVersion(),
     platform: 'web',
     validate: (app, validateOptions) => validate(app, validateOptions),
     doctor: (doctorOptions) => doctor(resolved, doctorOptions),
-    async prepare({ headed, signal, onEvent }) {
+    async prepare(prepareOptions) {
+      if (resolved.provider !== undefined) return prepareLeases(resolved.provider, prepareOptions);
+      if (resolved.connect !== undefined) return {};
       // The pinned build the run takes (Chromium's headless shell unless it is headed), unless `executablePath` names one.
-      if (resolved.executablePath === undefined) await ensureBrowser(resolved.browser, headed, { env: process.env, log: (message) => onEvent({ type: 'notice', message }), signal });
+      if (resolved.executablePath === undefined) {
+        await ensureBrowser(resolved.browser, prepareOptions.headed, {
+          env: process.env,
+          log: (message) => prepareOptions.onEvent({ type: 'notice', message }),
+          signal: prepareOptions.signal,
+        });
+      }
       return {};
     },
     start: (startOptions) => BidiWorker.start(resolved, startOptions),
@@ -82,6 +92,12 @@ function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions)
 
 /** For `e2e doctor`: whether a run has a browser to start. */
 async function doctor(options: ResolvedBidiOptions, { projectRoot, headed }: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]> {
+  if (options.provider !== undefined) {
+    return [{ id: 'browser', status: 'pass', message: `browser provider "${options.provider.name}" (${options.provider.scope ?? 'worker'} scope)` }];
+  }
+  if (options.connect !== undefined) {
+    return [{ id: 'browser', status: 'pass', message: 'remote Chromium over CDP (connect.cdpEndpoint)' }];
+  }
   if (options.executablePath !== undefined) {
     const executable = path.resolve(projectRoot, options.executablePath);
     if (!isExecutableFile(executable)) return [{ id: 'browser', status: 'fail', message: `bidi({ executablePath }) names ${executable}, which is not an executable file` }];

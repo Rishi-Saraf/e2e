@@ -11,6 +11,10 @@
  * protocol with no automation library between.
  */
 
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   FIRST_SCREEN,
   OperationQueue,
@@ -18,6 +22,7 @@ import {
   rejectUnknownOptions,
   resolveNavigationUrl,
   sleep,
+  stopProviderRecording,
   TestError,
   type EngineApp,
   type EngineCall,
@@ -30,11 +35,13 @@ import {
   type EngineScreenshotOptions,
   type EngineSnapshot,
   type EngineStorageData,
+  type LeaseRecording,
   type LocatorAction,
   type LocatorExpression,
   type NodeRef,
   type PointerAction,
   type SemanticNode,
+  type VideoSegment,
   type ViewportIntersection,
   type ViewportPoint,
   type ViewportSize,
@@ -96,11 +103,19 @@ export class BidiSurface implements EngineDisposable {
   private closed = false;
   /** Why the browser went away under this handle, once it did: every call after fails with it. */
   private lostReason: string | undefined;
+  /** Set when a reconnectable transport dropped; cleared once `ensureConnected` re-attaches. */
+  private needsReconnect = false;
+  /** Active provider-managed video recording, when the configured `BrowserProvider` supports `record()`. */
+  private providerRecording: LeaseRecording | undefined;
+  private tempDir: string | undefined;
+  private readonly attemptId: string;
 
   constructor(
     private readonly worker: BidiWorker,
-    private readonly listeners: Pick<EngineOpenOptions, 'onEvent' | 'traced'>,
+    private readonly listeners: Pick<EngineOpenOptions, 'onEvent' | 'traced' | 'attemptId'>,
+    private readonly onDispose?: (options: EngineDisposeOptions) => Promise<void>,
   ) {
+    this.attemptId = listeners.attemptId ?? randomUUID();
     this.viewport = worker.options.viewport;
     this.dialogs = new DialogRouter((error) => this.emit({ type: 'error', error }));
   }
@@ -128,8 +143,35 @@ export class BidiSurface implements EngineDisposable {
     this.tabs.endAttempt();
     this.ownContexts.clear();
     this.dialogs.close();
+    const providerRec = this.providerRecording;
+    this.providerRecording = undefined;
+    if (providerRec !== undefined) {
+      await stopProviderRecording(providerRec.recording, {
+        dir: path.join(this.ensureTempDir(), 'provider-video'),
+        provider: providerRec.provider,
+        leaseId: providerRec.leaseId,
+        signal: options.signal,
+      }).catch(() => undefined);
+    }
     this.worker.release(this);
     await this.worker.removeUserContexts(userContext, options.signal);
+    if (this.onDispose !== undefined) {
+      await this.onDispose(options);
+    }
+    if (this.tempDir !== undefined) {
+      const dir = this.tempDir;
+      this.tempDir = undefined;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  private ensureTempDir(): string {
+    return (this.tempDir ??= mkdtempSync(path.join(os.tmpdir(), 'e2e-bidi-ctx-')));
+  }
+
+  /** Whether this handle's provider supports `record()` video. */
+  hasProviderRecorder(): boolean {
+    return this.worker.recorder(this.attemptId) !== undefined;
   }
 
   /** Waits for the dialog handlers still running, within the call's budget: what they fail with goes out as `error` events. */
@@ -220,10 +262,34 @@ export class BidiSurface implements EngineDisposable {
     this.emit({ type: 'console', level: entry.level === 'error' ? 'error' : entry.level === 'warn' ? 'warning' : 'info', text: entry.text });
   }
 
-  /** The browser's connection closed: every call of the handle fails from now on. */
+  /** The browser's connection closed: marks for reconnect when supported, else fails every subsequent call. */
   browserLost(reason: string | undefined): void {
-    this.lostReason ??= reason === undefined || reason === '' ? 'the BiDi connection closed' : reason;
+    const detail = reason === undefined || reason === '' ? 'the BiDi connection closed' : reason;
+    if (this.worker.canReconnect()) {
+      this.needsReconnect = true;
+      return;
+    }
+    this.lostReason ??= detail;
     this.emit({ type: 'system', level: 'error', text: `the browser went away: ${this.lostReason}` });
+  }
+
+  /** Reconnects to the remote browser if the transport dropped and a reconnect endpoint is configured. */
+  private async ensureConnected(signal: AbortSignal): Promise<void> {
+    if (!this.needsReconnect && this.worker.isRunning()) return;
+    if (!this.worker.canReconnect()) return;
+    await this.worker.reconnect(signal);
+  }
+
+  /** Rebinds open tabs and reapplies session configuration on the fresh BiDi connection after a reconnect. */
+  async afterReconnect(connection: BidiConnection): Promise<void> {
+    this.needsReconnect = false;
+    this.lostReason = undefined;
+    for (const tab of this.tabs.open) {
+      tab.rebind(connection);
+    }
+    if (this.userContext !== undefined) {
+      await this.configureUserContext(this.userContext).catch(() => undefined);
+    }
   }
 
   /** A top-level context nothing of the engine's created: a tab the app opened (window.open, a link with a target), shown only when asked. */
@@ -270,7 +336,7 @@ export class BidiSurface implements EngineDisposable {
     // Tracked for teardown while sizing is in flight, without exposing an unsized context to `requireUserContext()`.
     this.pendingUserContext = userContext;
     try {
-      await this.sizeUserContext(userContext, this.viewport);
+      await this.configureUserContext(userContext);
       if (generation !== this.generation || this.closed) throw superseded();
     } catch (cause) {
       if (this.pendingUserContext === userContext) {
@@ -284,6 +350,19 @@ export class BidiSurface implements EngineDisposable {
     this.userContext = userContext;
   }
 
+  /** Reapplies viewport and provider download destination on a freshly created or reconnected user context. */
+  private async configureUserContext(userContext: string): Promise<void> {
+    await this.sizeUserContext(userContext, this.viewport);
+    const leaseDownloads = this.worker.leaseDownloads();
+    if (leaseDownloads !== undefined) {
+      await this.connection()
+        .send('browser.setDownloadBehavior', {
+          downloadBehavior: { type: 'allowed', destinationFolder: leaseDownloads.dir },
+          userContexts: [userContext],
+        })
+        .catch(() => undefined);
+    }
+  }
   /**
    * Opens a blank tab in the handle's user context, while `generation` holds
    * it; behind the others in the browser when `background`. One in front
@@ -461,6 +540,7 @@ export class BidiSurface implements EngineDisposable {
 
   /** Navigate inside the lifecycle queue when this call can open the first tab. */
   private async navigateTab(url: string, wait: 'complete' | 'interactive', call: EngineCall, budget: Budget): Promise<void> {
+    await this.ensureConnected(call.signal);
     const tab = await this.tabToNavigate(call, budget);
     await tab.exclusive(() =>
       tab.navigating(async () => {
@@ -561,6 +641,7 @@ export class BidiSurface implements EngineDisposable {
 
   /** Reads the screen of the call's tab, with its pixels when asked. */
   async observe(options: EngineObserveOptions, call: EngineCall): Promise<EngineSnapshot> {
+    await this.ensureConnected(call.signal);
     return await withBudget(call, 'observe', async (budget) => {
       const tab = this.readTab(call);
       if (tab === undefined) return { root: { ref: { id: ROOT_ID, revision: '' }, role: 'document' }, viewport: this.viewport };
@@ -571,6 +652,7 @@ export class BidiSurface implements EngineDisposable {
 
   /** Finds the nodes a locator matches in the call's tab, handing the trace the screen it read. */
   async locate(expression: LocatorExpression, call: EngineCall): Promise<readonly SemanticNode[]> {
+    await this.ensureConnected(call.signal);
     return await withBudget(call, 'locate', async (budget) => {
       const tab = this.readTab(call);
       if (tab === undefined) return [];
@@ -590,7 +672,7 @@ export class BidiSurface implements EngineDisposable {
   // --- acting ---
 
   private actions(call: EngineCall): ActionContext {
-    return { projectRoot: this.worker.projectRoot, home: (ref) => this.home(ref, call) };
+    return { projectRoot: this.worker.projectRoot, remote: this.worker.options.remote, home: (ref) => this.home(ref, call) };
   }
 
   /**
@@ -639,6 +721,7 @@ export class BidiSurface implements EngineDisposable {
    * the screen it left for the trace.
    */
   private async act(call: EngineCall, label: string, tab: Tab, input: (budget: Budget) => Promise<void>): Promise<void> {
+    await this.ensureConnected(call.signal);
     await withBudget(call, label, (budget) => tab.exclusive(() => this.worker.foreground.hold(tab, () => this.worker.sharesFront(), budget, () => this.tabs.shown, () => input(budget))));
     if (call.origin === 'agent' && this.worker.options.settleMs > 0) await sleep(Math.min(this.worker.options.settleMs, call.timeoutMs), call.signal).catch(() => undefined);
     await this.traceScreen(tab);
@@ -813,6 +896,7 @@ export class BidiSurface implements EngineDisposable {
    * `decodeEvaluation` reads. `api` names the call in its failures.
    */
   async evaluate(tab: Tab, declaration: string, arg: LocalValue, call: EngineCall, api: string): Promise<string> {
+    await this.ensureConnected(call.signal);
     return await withBudget(call, api, async (budget) => {
       const answer = await budget.send(() =>
         this.connection().send('script.callFunction', {
@@ -858,9 +942,44 @@ export class BidiSurface implements EngineDisposable {
 
   /** The screenshot of the call's tab, as a PNG: the viewport, or the page `options` asks for. */
   async screenshot(options: EngineScreenshotOptions, call: EngineCall): Promise<Blob> {
+    await this.ensureConnected(call.signal);
     const tab = this.tabFor(call);
     const region = options.fullPage === true || options.clip !== undefined ? options : undefined;
     const png = await withBudget(call, 'screenshot', () => screenshotPng(tab, region));
     return new Blob([png], { type: 'image/png' });
+  }
+
+  /** `artifacts.startVideo`: starts provider-managed video recording when `BrowserProvider.record` is present. */
+  async startVideo(call: EngineCall): Promise<void> {
+    if (this.closed) throw invalidState('the browser context has closed');
+    if (this.providerRecording !== undefined) throw invalidState('a video recording is already in progress on this context');
+    await this.ensureConnected(call.signal);
+    const providerRecorder = this.worker.recorder(this.attemptId);
+    if (providerRecorder === undefined) throw invalidState('this browser provider does not support video recording');
+    const recording = await withBudget(call, 'video start', (budget) => providerRecorder(budget.call.signal));
+    if (this.closed) {
+      await stopProviderRecording(recording.recording, {
+        dir: path.join(this.ensureTempDir(), 'provider-video'),
+        provider: recording.provider,
+        leaseId: recording.leaseId,
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => undefined);
+      throw invalidState('the browser context has closed');
+    }
+    this.providerRecording = recording;
+  }
+
+  /** `artifacts.stopVideo`: stops the active provider recording and returns its segment(s). */
+  async stopVideo(call?: EngineCall): Promise<readonly VideoSegment[]> {
+    const providerRec = this.providerRecording;
+    this.providerRecording = undefined;
+    if (providerRec === undefined) return [];
+    const segment = await stopProviderRecording(providerRec.recording, {
+      dir: path.join(this.ensureTempDir(), 'provider-video'),
+      provider: providerRec.provider,
+      leaseId: providerRec.leaseId,
+      signal: call?.signal ?? AbortSignal.timeout(10_000),
+    });
+    return [segment];
   }
 }

@@ -4,8 +4,19 @@
  * which browser the engine launches and how it reads pages.
  */
 
-import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
+import { asBrowserProvider, ConfigurationError, rejectUnknownKeys, type BrowserProvider, type CdpTarget } from '@e2e-dev/core/engine';
 import type { BrowserName } from './install/index.ts';
+
+/** Resolves a remote CDP endpoint (`ws://`, `wss://`, `http://`, or `https://`), optionally with handshake headers. */
+export type CdpEndpointResolver = (signal: AbortSignal) => string | CdpTarget | Promise<string | CdpTarget>;
+
+/** Attach to a remote Chromium over CDP instead of launching a local browser. */
+export interface BidiConnectOptions {
+  /** Resolves the CDP endpoint when a worker starts (or per attempt when `reconnectEndpoint` is provided). */
+  readonly cdpEndpoint: CdpEndpointResolver;
+  /** Opts into per-attempt remote browsers and reconnects to the same browser after a transport drop. */
+  readonly reconnectEndpoint?: CdpEndpointResolver | undefined;
+}
 
 /** A viewport size in CSS pixels. */
 export interface ViewportSize {
@@ -18,8 +29,10 @@ export interface ViewportSize {
  * so values read straight from `process.env` need no conditional spread.
  */
 export interface BidiOptions {
-  /** The browser to launch: `'chromium'` (Chrome for Testing, through the chromium-bidi mapper) or `'firefox'`. Default `'chromium'`. */
-  readonly browser?: BrowserName | undefined;
+  /** The browser to launch (`'chromium'` or `'firefox'`, default `'chromium'`), or a hosted `BrowserProvider` attached over CDP. */
+  readonly browser?: BrowserName | BrowserProvider | undefined;
+  /** Attach to a remote Chromium over CDP instead of launching a local browser; excludes a `BrowserProvider`. */
+  readonly connect?: BidiConnectOptions | undefined;
   /**
    * The browser executable to launch instead of the pinned build the engine
    * downloads: absolute, or relative to the project root.
@@ -41,6 +54,7 @@ export interface BidiOptions {
 
 const OPTION_KEYS = Object.keys({
   browser: true,
+  connect: true,
   executablePath: true,
   args: true,
   viewport: true,
@@ -51,6 +65,9 @@ const OPTION_KEYS = Object.keys({
 /** The options with defaults applied. */
 export interface ResolvedBidiOptions {
   readonly browser: BrowserName;
+  readonly provider?: BrowserProvider;
+  readonly connect?: BidiConnectOptions;
+  readonly remote: boolean;
   readonly executablePath?: string;
   readonly args: readonly string[];
   readonly viewport: ViewportSize;
@@ -91,8 +108,47 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
   if (typeof options !== 'object' || options === null) throw new ConfigurationError('INVALID_CONFIG', 'bidi() takes an options object');
   rejectUnknownKeys('bidi()', options, OPTION_KEYS);
   // Only a missing value defaults: a null one (from JSON an agent wrote for e2e mcp) is a config error.
-  const browser = options.browser === undefined ? 'chromium' : options.browser;
-  if (browser !== 'chromium' && browser !== 'firefox') throw new ConfigurationError('INVALID_CONFIG', `bidi({ browser }) is 'chromium' or 'firefox', not ${JSON.stringify(browser)}`);
+  let browser: BrowserName = 'chromium';
+  let provider: BrowserProvider | undefined;
+  if (options.browser !== undefined) {
+    if (typeof options.browser === 'object' && options.browser !== null && !Array.isArray(options.browser)) {
+      provider = asBrowserProvider(options.browser, 'bidi');
+      browser = 'chromium';
+    } else if (options.browser === 'chromium' || options.browser === 'firefox') {
+      browser = options.browser;
+    } else {
+      throw new ConfigurationError('INVALID_CONFIG', `bidi({ browser }) is 'chromium', 'firefox', or a BrowserProvider, not ${JSON.stringify(options.browser)}`);
+    }
+  }
+  let connect: BidiConnectOptions | undefined;
+  if (options.connect !== undefined) {
+    if (typeof options.connect !== 'object' || options.connect === null || Array.isArray(options.connect)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ connect }) must be an object with cdpEndpoint');
+    }
+    rejectUnknownKeys('bidi({ connect })', options.connect, ['cdpEndpoint', 'reconnectEndpoint']);
+    if (typeof options.connect.cdpEndpoint !== 'function') {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ connect: { cdpEndpoint } }) must be a function returning a CDP URL or { endpoint, headers }');
+    }
+    if (options.connect.reconnectEndpoint !== undefined && typeof options.connect.reconnectEndpoint !== 'function') {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ connect: { reconnectEndpoint } }) must be a function returning a CDP URL or { endpoint, headers }');
+    }
+    if (provider !== undefined) {
+      throw new ConfigurationError('INVALID_CONFIG', 'bidi({ browser }) as a BrowserProvider cannot be combined with bidi({ connect })');
+    }
+    if (browser !== 'chromium') {
+      throw new ConfigurationError('INVALID_CONFIG', `bidi({ connect }) attaches over CDP and requires browser: 'chromium', not ${JSON.stringify(browser)}`);
+    }
+    connect = {
+      cdpEndpoint: options.connect.cdpEndpoint,
+      ...(options.connect.reconnectEndpoint === undefined ? {} : { reconnectEndpoint: options.connect.reconnectEndpoint }),
+    };
+  }
+  const remote = provider !== undefined || connect !== undefined;
+  if (remote) {
+    const why = provider !== undefined ? `browser provider "${provider.name}"` : 'bidi({ connect })';
+    if (options.executablePath !== undefined) throw new ConfigurationError('INVALID_CONFIG', `bidi({ executablePath }) cannot be used with ${why}`);
+    if (options.args !== undefined && options.args.length > 0) throw new ConfigurationError('INVALID_CONFIG', `bidi({ args }) cannot be used with ${why}`);
+  }
   if (options.executablePath !== undefined && (typeof options.executablePath !== 'string' || options.executablePath.trim() === '')) {
     throw new ConfigurationError('INVALID_CONFIG', 'bidi({ executablePath }) takes the path of a browser executable');
   }
@@ -108,6 +164,9 @@ export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
   if (settle !== false && (typeof settle !== 'number' || !Number.isFinite(settle) || settle < 0)) throw new ConfigurationError('INVALID_CONFIG', 'bidi({ settle }) takes milliseconds, or false');
   return {
     browser,
+    ...(provider === undefined ? {} : { provider }),
+    ...(connect === undefined ? {} : { connect }),
+    remote,
     ...(options.executablePath === undefined ? {} : { executablePath: options.executablePath }),
     args: [...args],
     viewport: { width: viewport.width, height: viewport.height },

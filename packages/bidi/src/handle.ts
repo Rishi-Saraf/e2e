@@ -4,7 +4,7 @@
  * and state stay the engine's.
  */
 
-import { expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, rejectUnknownOptions, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
+import { expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, rejectUnknownOptions, type EngineCall, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
 import { browserExpectation, contextMembers, waitForUrlStep } from './browser.ts';
 import type { BidiExpectation, BidiExtension, BidiScreenMembers } from './fixtures.ts';
 import { screenKeyboard, screenMembers, urlResolver } from './page-members.ts';
@@ -49,6 +49,7 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     artifacts: {
       // Both browsers paint the whole page past the viewport, and the masks with it.
       screenshot: (options, call) => surface.screenshot(options, call),
+      ...(surface.hasProviderRecorder() ? { startVideo: (call: EngineCall) => surface.startVideo(call), stopVideo: (call: EngineCall) => surface.stopVideo(call) } : {}),
     },
     extend(step) {
       const { members, metadata } = contextMembers(surface, step, resolveUrl);

@@ -8,6 +8,7 @@
  */
 
 import { statSync, type Stats } from 'node:fs';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   EngineError,
@@ -26,6 +27,7 @@ import {
 import { REGISTRY_KEY } from '@e2e-dev/dom';
 import { answerOr, type Budget } from './budget.ts';
 import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
+import { localValue } from './evaluation.ts';
 import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
@@ -45,6 +47,8 @@ const WHEEL_SHARE: Readonly<Record<Momentum, number>> = { none: 0.5, slow: 0.75,
 /** What every action reads beside its tab. */
 export interface ActionContext {
   readonly projectRoot: string;
+  /** True when driving a remote/hosted browser whose disk is separate from the runner's. */
+  readonly remote?: boolean;
   /** Where another node of the attempt lives, for a drag's target. */
   home(ref: { readonly id: string }): NodeHome;
 }
@@ -430,6 +434,38 @@ async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promi
  * control that opens a file chooser (a button over a hidden input), the
  * control is tapped and the files go to the input the chooser was opened for.
  */
+/** Reads local file paths (or a single directory recursively) into encoded payloads for remote browser upload transfer. */
+async function readLocalFilesAsPayloads(
+  files: readonly string[],
+  mode: 'files' | 'directory',
+): Promise<{ readonly name: string; readonly mimeType: string; readonly base64: string }[]> {
+  const out: { readonly name: string; readonly mimeType: string; readonly base64: string }[] = [];
+  if (mode === 'directory' && files.length === 1) {
+    const rootDir = files[0]!;
+    const rootName = path.basename(rootDir);
+    const walk = async (dir: string, relPrefix: string): Promise<void> => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        const rel = `${relPrefix}/${entry.name}`;
+        if (entry.isDirectory()) {
+          await walk(full, rel);
+        } else if (entry.isFile()) {
+          const bytes = await readFile(full);
+          out.push({ name: rel, mimeType: 'application/octet-stream', base64: bytes.toString('base64') });
+        }
+      }
+    };
+    await walk(rootDir, rootName);
+    return out;
+  }
+  for (const file of files) {
+    const bytes = await readFile(file);
+    out.push({ name: path.basename(file), mimeType: 'application/octet-stream', base64: bytes.toString('base64') });
+  }
+  return out;
+}
+
 async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Promise<void> {
   const files = action.paths.map((file) => path.resolve(step.context.projectRoot, file));
   // The protocol attaches a directory as a file named after it: only regular files go out.
@@ -457,6 +493,26 @@ async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Pro
     },
     onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
   });
+  if (step.context.remote === true) {
+    const encoded = files.length === 0 ? [] : await readLocalFilesAsPayloads(files, 'files');
+    if (state === 'chooser') return await chooseRemoteFilePayloads(step, encoded);
+    if (encoded.length === 0) {
+      await step.budget.send(() => op(step, 'clearFiles'));
+      return;
+    }
+    const element = await sharedReference(step);
+    await step.budget.send(() =>
+      step.home.tab.connection.send('script.callFunction', {
+        functionDeclaration: ASSIGN_REMOTE_PAYLOADS_DECLARATION,
+        target: { context: step.home.context },
+        arguments: [element, localValue(encoded)],
+        awaitPromise: false,
+        resultOwnership: 'none',
+        userActivation: false,
+      }),
+    );
+    return;
+  }
   if (state === 'chooser') return await chooseFiles(step, files);
   if (files.length === 0) {
     await step.budget.send(() => op(step, 'clearFiles'));
@@ -477,6 +533,65 @@ function statOf(file: string): Stats | undefined {
   } catch (cause) {
     const code = cause instanceof Error && 'code' in cause && typeof cause.code === 'string' ? cause.code : undefined;
     throw new TestError('INVALID_ARGUMENT', `setInputFiles: cannot read ${file}${code === undefined ? '' : ` (${code})`}`, { cause });
+  }
+}
+
+const ASSIGN_REMOTE_PAYLOADS_DECLARATION = `(input, files) => {
+  if (!(input instanceof HTMLInputElement) || input.type !== 'file') return;
+  const dt = new DataTransfer();
+  for (const file of files) {
+    const binary = atob(file.base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    dt.items.add(new File([bytes], file.name, { type: file.mimeType }));
+  }
+  input.files = dt.files;
+  const EventCtor = typeof Event === 'function' ? Event : input.ownerDocument.createEvent('Event').constructor;
+  if (typeof EventCtor === 'function') {
+    try {
+      input.dispatchEvent(new EventCtor('input', { bubbles: true, composed: true }));
+      input.dispatchEvent(new EventCtor('change', { bubbles: true }));
+      return;
+    } catch {}
+  }
+  const inputEvent = input.ownerDocument.createEvent('Event');
+  inputEvent.initEvent('input', true, false);
+  input.dispatchEvent(inputEvent);
+  const changeEvent = input.ownerDocument.createEvent('Event');
+  changeEvent.initEvent('change', true, false);
+  input.dispatchEvent(changeEvent);
+}`;
+
+async function chooseRemoteFilePayloads(
+  step: Step,
+  encoded: readonly { readonly name: string; readonly mimeType: string; readonly base64: string }[],
+): Promise<void> {
+  const { tab } = step.home;
+  let opened!: (info: { readonly context: string; readonly element?: { readonly sharedId: string } }) => void;
+  const chooser = new Promise<{ readonly context: string; readonly element?: { readonly sharedId: string } }>((resolve) => {
+    opened = resolve;
+  });
+  const stop = tab.connection.on('input.fileDialogOpened', (info) => {
+    if (info.context === step.home.context || info.context === tab.context) opened(info);
+  });
+  try {
+    const point = await actionablePoint(step, true);
+    await click(step.budget, tab, point, {});
+    const waitMs = Math.max(1, step.deadline.remaining());
+    const info = await withTimeout(chooser, waitMs, () => new TestError('ACTION_FAILED', `the control opened no file chooser within ${waitMs}ms of the tap`));
+    if (info.element === undefined) throw unsupported('the file chooser the control opened names no file input to take the files');
+    await step.budget.send(() =>
+      tab.connection.send('script.callFunction', {
+        functionDeclaration: ASSIGN_REMOTE_PAYLOADS_DECLARATION,
+        target: { context: info.context },
+        arguments: [{ sharedId: info.element!.sharedId }, localValue(encoded)],
+        awaitPromise: false,
+        resultOwnership: 'none',
+        userActivation: false,
+      }),
+    );
+  } finally {
+    stop();
   }
 }
 

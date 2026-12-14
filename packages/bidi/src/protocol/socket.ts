@@ -14,14 +14,18 @@ import type { BidiTransport } from './connection.ts';
 const MAX_MESSAGE = 256 * 1024 * 1024;
 
 /** Opens a WebSocket to the browser at `url`, offering no compression. Resolves once it is open. */
-export function openSocket(url: string, signal: AbortSignal): Promise<WebSocket> {
+export function openSocket(url: string, signal: AbortSignal, headers?: Readonly<Record<string, string>>): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const cancelled = (): Error => (signal.reason instanceof Error ? signal.reason : new Error('the connection was cancelled'));
     if (signal.aborted) {
       reject(cancelled());
       return;
     }
-    const socket = new WebSocket(url, { perMessageDeflate: false, maxPayload: MAX_MESSAGE });
+    const socket = new WebSocket(url, {
+      perMessageDeflate: false,
+      maxPayload: MAX_MESSAGE,
+      ...(headers === undefined ? {} : { headers }),
+    });
     // Listening before anything can terminate the socket: `ws` emits an error for a handshake cut short, which would otherwise go unhandled.
     socket.once('error', (cause) => {
       signal.removeEventListener('abort', aborted);

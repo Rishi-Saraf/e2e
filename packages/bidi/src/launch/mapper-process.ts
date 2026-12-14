@@ -14,6 +14,10 @@ import { openSocket, textOf } from '../protocol/socket.ts';
 
 /** First line on stdout once the mapper serves, so the parent knows it can send. */
 export const MAPPER_READY = '{"e2e":"ready"}';
+/** Environment variable carrying the CDP WebSocket URL to the mapper child process (keeps tokens out of argv / `ps`). */
+export const MAPPER_ENV_URL = 'E2E_BIDI_CDP_URL';
+/** Environment variable carrying optional JSON-encoded CDP handshake headers to the mapper child process. */
+export const MAPPER_ENV_HEADERS = 'E2E_BIDI_CDP_HEADERS';
 
 /**
  * The rejection the mapper leaves unhandled when a tab closes while its
@@ -78,7 +82,7 @@ function inTasks(socket: WebSocket, deliver: (message: string) => void, closed: 
 }
 
 /** Serves the CDP target at `cdpUrl` until the parent or the browser goes away. */
-async function serve(cdpUrl: string): Promise<void> {
+async function serve(cdpUrl: string, headers?: Readonly<Record<string, string>>): Promise<void> {
   installDisposableStack();
   process.on('unhandledRejection', (reason) => {
     if (isCloseRace(reason)) return;
@@ -99,7 +103,7 @@ async function serve(cdpUrl: string): Promise<void> {
   const [{ BidiServer }, { MapperCdpConnection }, socket] = await Promise.all([
     import('chromium-bidi/out/Default/gen/src/bidiMapper/BidiMapper.js'),
     import('chromium-bidi/out/Default/gen/src/cdp/CdpConnection.js'),
-    openSocket(cdpUrl, new AbortController().signal),
+    openSocket(cdpUrl, new AbortController().signal, headers),
   ]);
   socket.on('error', (cause) => {
     process.stderr.write(`chromium-bidi: the CDP connection failed: ${cause.message}\n`);
@@ -146,12 +150,32 @@ async function serve(cdpUrl: string): Promise<void> {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const cdpUrl = process.argv[2];
-  if (cdpUrl === undefined) {
+  const cdpUrl = process.env[MAPPER_ENV_URL] ?? process.argv[2];
+  const rawHeaders = process.env[MAPPER_ENV_HEADERS];
+  delete process.env[MAPPER_ENV_URL];
+  delete process.env[MAPPER_ENV_HEADERS];
+  if (cdpUrl === undefined || cdpUrl === '') {
     process.stderr.write('chromium-bidi: no CDP URL given\n');
     process.exit(2);
   }
-  serve(cdpUrl).catch((cause: unknown) => {
+  let headers: Readonly<Record<string, string>> | undefined;
+  if (rawHeaders !== undefined && rawHeaders !== '') {
+    try {
+      // oxlint-disable-next-line e2e/no-unchecked-json -- serialized by our own parent process
+      const parsed: unknown = JSON.parse(rawHeaders);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        const checked: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'string') checked[k] = v;
+        }
+        headers = checked;
+      }
+    } catch {
+      process.stderr.write('chromium-bidi: invalid CDP headers JSON\n');
+      process.exit(2);
+    }
+  }
+  serve(cdpUrl, headers).catch((cause: unknown) => {
     process.stderr.write(`${cause instanceof Error ? cause.message : String(cause)}\n`);
     process.exit(1);
   });

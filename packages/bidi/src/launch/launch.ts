@@ -11,12 +11,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { InfrastructureError, raceAbort, withTimeout } from '@e2e-dev/core/engine';
+import { InfrastructureError, raceAbort, withTimeout, type CdpTarget } from '@e2e-dev/core/engine';
 import type { BrowserName } from '../install/index.ts';
 import { BidiConnection, type BidiTransport } from '../protocol/connection.ts';
 import { openSocket, socketTransport } from '../protocol/socket.ts';
+import { resolveCdpWsEndpoint } from './cdp-endpoint.ts';
 import { chromiumArgs, firefoxArgs } from './flags.ts';
-import { MAPPER_READY } from './mapper-process.ts';
+import { MAPPER_ENV_HEADERS, MAPPER_ENV_URL, MAPPER_READY } from './mapper-process.ts';
 import { startWatchdog, type Watchdog } from './watchdog.ts';
 
 /** One launched browser with its open BiDi session. */
@@ -139,9 +140,19 @@ async function spawnBrowser(options: LaunchOptions, profile: string, watchdogs: 
   }
 }
 
-/** Starts the chromium-bidi mapper on Chromium's CDP endpoint and returns BiDi over its stdio. */
-async function chromiumMapper(cdpUrl: string, timeoutMs: number, signal: AbortSignal): Promise<{ transport: BidiTransport; child: ChildProcess }> {
-  const child = spawn(process.execPath, [MAPPER_ENTRY, cdpUrl], { stdio: ['pipe', 'pipe', 'pipe'] });
+/** Starts the chromium-bidi mapper on Chromium's CDP endpoint and returns BiDi over its stdio. Passes URL and headers via env so secrets stay out of argv. */
+async function chromiumMapper(
+  cdpUrl: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+  headers?: Readonly<Record<string, string>>,
+): Promise<{ transport: BidiTransport; child: ChildProcess }> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    [MAPPER_ENV_URL]: cdpUrl,
+    ...(headers === undefined ? {} : { [MAPPER_ENV_HEADERS]: JSON.stringify(headers) }),
+  };
+  const child = spawn(process.execPath, [MAPPER_ENTRY], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   installExitHook();
   live.add(child);
   child.once('exit', () => live.delete(child));
@@ -292,6 +303,87 @@ export async function launchBrowser(options: LaunchOptions): Promise<LaunchedBro
     kill();
     removeProfile();
     if (cause instanceof Error && cause.name === 'BidiError') throw launchFailed(`${options.browser} refused the BiDi session: ${cause.message}`, cause);
+    throw cause;
+  }
+}
+
+/**
+ * Attaches to an already-running remote or hosted Chromium over CDP (through
+ * the `chromium-bidi` mapper child process). Closing the returned handle ends
+ * the local mapper and connection without closing the remote browser itself.
+ */
+export async function attachCdpBrowser(
+  target: CdpTarget,
+  options: { readonly timeoutMs: number; readonly signal: AbortSignal },
+): Promise<LaunchedBrowser> {
+  const started = Date.now();
+  const left = (): number => Math.max(1, options.timeoutMs - (Date.now() - started));
+  let mapperChild: ChildProcess | undefined;
+  let connection: BidiConnection | undefined;
+  const tearDown = (): void => {
+    connection?.close();
+    if (mapperChild !== undefined) killTree(mapperChild);
+  };
+  try {
+    const wsUrl = await raceAbort(
+      () =>
+        withTimeout(
+          resolveCdpWsEndpoint(target.endpoint, target.headers, options.signal),
+          left(),
+          () => launchFailed(`remote Chromium CDP endpoint did not answer within ${options.timeoutMs}ms`),
+        ),
+      options.signal,
+      'browser connect',
+    );
+    const mapper = await chromiumMapper(wsUrl, left(), options.signal, target.headers);
+    mapperChild = mapper.child;
+    connection = new BidiConnection(mapper.transport);
+    const opened = connection;
+    const session = await raceAbort(
+      () =>
+        withTimeout(
+          opened.send('session.new', { capabilities: { alwaysMatch: { acceptInsecureCerts: false, unhandledPromptBehavior: { default: 'ignore', file: 'dismiss' } } } }),
+          left(),
+          () => launchFailed(`remote Chromium did not open a BiDi session within ${options.timeoutMs}ms`),
+        ),
+      options.signal,
+      'browser connect',
+    );
+    const version = session.capabilities.browserVersion || 'remote';
+    let lost: string | undefined;
+    mapper.child.once('exit', (code, signal) => {
+      lost ??= `chromium-bidi mapper exited (${signal ?? `code ${String(code)}`})`;
+    });
+    opened.onClose((reason) => {
+      lost ??= reason === undefined || reason === '' ? 'the remote CDP connection closed' : reason;
+    });
+    let closing: Promise<void> | undefined;
+    return {
+      name: 'chromium',
+      version,
+      connection: opened,
+      get lostReason() {
+        return lost;
+      },
+      get running() {
+        return mapper.child.exitCode === null && mapper.child.signalCode === null && !opened.closed;
+      },
+      close: () => {
+        closing ??= (async () => {
+          opened.close();
+          const exited = new Promise<void>((resolve) => {
+            if (mapper.child.exitCode !== null || mapper.child.signalCode !== null) resolve();
+            else mapper.child.once('exit', () => resolve());
+          });
+          await withTimeout(exited, 2_000, () => new Error('mapper did not exit')).catch(() => undefined);
+          tearDown();
+        })();
+        return closing;
+      },
+    };
+  } catch (cause) {
+    tearDown();
+    if (cause instanceof Error && cause.name === 'BidiError') throw launchFailed(`remote Chromium refused the BiDi session: ${cause.message}`, cause);
     throw cause;
   }
 }

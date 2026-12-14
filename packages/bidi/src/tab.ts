@@ -42,8 +42,8 @@ interface FrameLink {
 export class Tab {
   /** A navigation created this tab but has not yet succeeded. */
   needsNavigation = false;
-  readonly keyboard: Keyboard;
-  readonly mouse: Mouse;
+  keyboard: Keyboard;
+  mouse: Mouse;
   /** Set once the browser says the tab closed. */
   closed = false;
   /** The page id of the document element the root id stands for, from the newest read. */
@@ -59,13 +59,20 @@ export class Tab {
   private ownNavigation: string | undefined;
 
   constructor(
-    readonly connection: BidiConnection,
+    public connection: BidiConnection,
     readonly context: string,
-    onPointerMove?: (atOrigin: boolean) => void,
+    private readonly onPointerMove?: (atOrigin: boolean) => void,
     private readonly syncFrameBeforeWheel = false,
   ) {
     this.keyboard = new Keyboard(connection, () => this.context);
     this.mouse = new Mouse(connection, () => this.context, onPointerMove);
+  }
+
+  /** Rebinds this tab and its input controllers to a fresh BiDi connection after a remote CDP reconnect. */
+  rebind(connection: BidiConnection): void {
+    this.connection = connection;
+    this.keyboard = new Keyboard(connection, () => this.context);
+    this.mouse = new Mouse(connection, () => this.context, this.onPointerMove);
   }
 
   /**
