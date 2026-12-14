@@ -63,6 +63,10 @@ export interface PageLibrary {
   frameBox(selector: string, x?: number, y?: number): { readonly x: number; readonly y: number; readonly hit: boolean } | null;
   placeMasks(selector: string): MaskState;
   removeMasks(selector: string): MaskState;
+  /** Hides text carets and pauses running CSS animations during comparable screenshots. */
+  stabilizeCapture(): void;
+  /** Restores carets and animations paused by `stabilizeCapture`. */
+  restoreCapture(): void;
   /** The viewport, the page's size, and where it is scrolled to, in CSS pixels. */
   metrics(): PageMetrics;
   /** Resolves after the next frame renders. */

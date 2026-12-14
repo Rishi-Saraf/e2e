@@ -30,6 +30,10 @@ export class TabSet {
   /** Kept once it has closed, so a call naming it fails instead of reading another tab. */
   private first: Tab | undefined;
   private current: Tab | undefined;
+  /** Opener tab for each popup opened by an existing tab, matching `@e2e-dev/web`'s tab-close order. */
+  private readonly openers = new Map<Tab, Tab>();
+  /** Tabs ordered by most recently shown (last entry is most recent). */
+  private recent: Tab[] = [];
 
   /** The open tabs, in the order they opened. */
   get open(): readonly Tab[] {
@@ -54,13 +58,14 @@ export class TabSet {
    * Nor is a `blank` one, which `context.newScreen()` opened behind the
    * others: the tab it opened behind can close while it opens.
    */
-  add(tab: Tab, origin: TabOrigin): void {
+  add(tab: Tab, origin: TabOrigin, opener?: Tab): void {
     if (origin === 'attempt' && (this.first === undefined || !this.anyOpen)) this.first = tab;
     this.ordinal += 1;
     const id = `tab-${String(this.ordinal)}`;
     this.ids.set(tab, id);
     this.byId.set(id, tab);
     this.list.push(tab);
+    if (opener !== undefined && this.ids.has(opener)) this.openers.set(tab, opener);
   }
 
   /** Only a navigation of the pinned screen replaces a closed first tab while others remain. */
@@ -72,6 +77,9 @@ export class TabSet {
   show(tab: Tab): void {
     if (!this.ids.has(tab)) throw notOpen();
     this.current = tab;
+    const prev = this.recent.indexOf(tab);
+    if (prev >= 0) this.recent.splice(prev, 1);
+    this.recent.push(tab);
   }
 
   /** Shows a fresh first tab after a restart or a navigation that replaces a closed first tab. */
@@ -80,7 +88,11 @@ export class TabSet {
     this.first = tab;
   }
 
-  /** Forgets a tab that closed, or is being closed. When it was shown, the one before it is shown next. */
+  /**
+   * Forgets a tab that closed, or is being closed. When it was shown, activates
+   * the tab that opened it (if still open), else the open tab shown most
+   * recently, else the tab at the previous index — matching `@e2e-dev/web`.
+   */
   drop(tab: Tab): void {
     tab.closed = true;
     tab.forget();
@@ -88,9 +100,27 @@ export class TabSet {
     if (id === undefined) return;
     this.ids.delete(tab);
     this.byId.delete(id);
+    const opener = this.openers.get(tab);
+    this.openers.delete(tab);
     const index = this.list.indexOf(tab);
     this.list.splice(index, 1);
-    if (this.current === tab) this.current = this.list[Math.max(0, index - 1)];
+    this.recent = this.recent.filter((each) => each !== tab);
+    if (this.current === tab) {
+      let next: Tab | undefined;
+      if (opener !== undefined && this.ids.has(opener)) {
+        next = opener;
+      } else if (this.recent.length > 0) {
+        next = this.recent.at(-1);
+      } else {
+        next = this.list[Math.max(0, index - 1)];
+      }
+      this.current = next;
+      if (next !== undefined) {
+        const pos = this.recent.indexOf(next);
+        if (pos >= 0) this.recent.splice(pos, 1);
+        this.recent.push(next);
+      }
+    }
   }
 
   /** Forgets every tab: the user context they were in is going away. */
@@ -102,6 +132,8 @@ export class TabSet {
     this.list = [];
     this.ids.clear();
     this.byId.clear();
+    this.openers.clear();
+    this.recent = [];
     this.current = undefined;
     this.first = undefined;
   }

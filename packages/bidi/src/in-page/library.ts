@@ -210,6 +210,63 @@ export function createPageLibrary(deps: PageLibraryDeps) {
     },
     placeMasks,
     removeMasks,
+    stabilizeCapture(): void {
+      const KEY = Symbol.for('e2e.bidi.captureStabilizer');
+      if (Reflect.get(globalThis, KEY) !== undefined) return;
+      const adoptedRoots: (Document | ShadowRoot)[] = [];
+      let sheet: CSSStyleSheet | undefined;
+      try {
+        sheet = new CSSStyleSheet();
+        sheet.replaceSync(':focus, :focus [contenteditable] { caret-color: transparent !important; }');
+        for (const root of collectRoots()) {
+          if ('adoptedStyleSheets' in root) {
+            root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+            adoptedRoots.push(root);
+          }
+        }
+      } catch {
+        sheet = undefined;
+      }
+      const paused: Animation[] = [];
+      try {
+        if (typeof document.getAnimations === 'function') {
+          for (const animation of document.getAnimations()) {
+            if (animation.playState === 'running') {
+              animation.pause();
+              paused.push(animation);
+            }
+          }
+        }
+      } catch {
+        // Ignore realms without Web Animations API.
+      }
+      Reflect.set(globalThis, KEY, () => {
+        if (sheet !== undefined) {
+          for (const root of adoptedRoots) {
+            try {
+              root.adoptedStyleSheets = root.adoptedStyleSheets.filter((other) => other !== sheet);
+            } catch {
+              // Root detached.
+            }
+          }
+        }
+        for (const animation of paused) {
+          try {
+            animation.play();
+          } catch {
+            // Animation gone.
+          }
+        }
+      });
+    },
+    restoreCapture(): void {
+      const KEY = Symbol.for('e2e.bidi.captureStabilizer');
+      const undo = Reflect.get(globalThis, KEY) as (() => void) | undefined;
+      if (undo !== undefined) {
+        Reflect.deleteProperty(globalThis, KEY);
+        undo();
+      }
+    },
     metrics() {
       const root = document.scrollingElement ?? document.documentElement;
       return { width: innerWidth, height: innerHeight, scrollX, scrollY, pageWidth: Math.max(root.scrollWidth, innerWidth), pageHeight: Math.max(root.scrollHeight, innerHeight), devicePixelRatio };

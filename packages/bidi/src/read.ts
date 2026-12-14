@@ -16,6 +16,7 @@ import {
   OBSERVED_TEXT_LIMIT,
   resolveExpression,
   sameSite,
+  withTimeout,
   type CustomLocatorExpression,
   type EngineSnapshot,
   type LocatorExpression,
@@ -31,6 +32,10 @@ import { BidiClosedError, BidiError } from './protocol/connection.ts';
 const MAX_OBSERVED_NODES = 3_000;
 /** The most elements one locate reads, across its documents. */
 const MAX_LOCATE_NODES = 50_000;
+/** Per-frame read cap during an observation, matching `@e2e-dev/web` so one stalled iframe cannot spend the whole budget. */
+const FRAME_READ_CAP_MS = 3_000;
+/** Whole-document read cap during an observation, matching `@e2e-dev/web`. */
+const DOCUMENT_READ_CAP_MS = 15_000;
 
 /** What a read needs beside the tab. */
 export interface ReadContext {
@@ -100,7 +105,15 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
         ? { kind: 'tree', maxNodes: budget, idSeed: walk.context.reserveIds(budget), nameLimit: OBSERVED_NAME_LIMIT, textLimit: OBSERVED_TEXT_LIMIT }
         : { kind: 'all', maxNodes: budget, idSeed: walk.context.reserveIds(budget), ...(filter === undefined ? {} : { filter }) },
   };
-  const answer = await pageRead(walk.tab.connection, browsingContext, options, selectors, walk.context.base64Transfer);
+  const capMs =
+    walk.mode === 'tree'
+      ? Math.max(1, Math.min(walk.deadline - Date.now(), framePath.length === 0 ? DOCUMENT_READ_CAP_MS : FRAME_READ_CAP_MS))
+      : Math.max(1, walk.deadline - Date.now());
+  const answer = await withTimeout(
+    pageRead(walk.tab.connection, browsingContext, options, selectors, walk.context.base64Transfer),
+    capMs,
+    () => new EngineError('OPERATION_TIMEOUT', `${framePath.length === 0 ? 'document' : 'frame'} read timed out after ${capMs}ms`, { retryable: false }),
+  );
   const invalid = Object.entries(answer.invalid)[0];
   if (invalid !== undefined) throw new EngineError('INVALID_STATE', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`, { retryable: false });
   const { nodes } = answer;
@@ -155,7 +168,11 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
     try {
       read = await capture(walk, child, [...framePath, selector], budget - nodeCount);
     } catch (cause) {
-      // Only a frame that navigated or closed under the read leaves the tree incomplete, not wrong; a lost connection or any other failure fails the read at any depth.
+      // A frame that navigated, closed, or hit its per-frame time cap leaves the observation tree truncated rather than failing it.
+      if (walk.mode === 'tree' && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
+        truncated = true;
+        continue;
+      }
       if (cause instanceof BidiClosedError || !frameGone(cause)) throw cause;
       truncated = true;
       continue;
@@ -224,9 +241,10 @@ function isOnSiteFrame(url: string, site: string | undefined): boolean {
   return protocol !== 'data:' && sameSite(url, site);
 }
 
-/** Reads the tab for an observation. */
+/** Reads the tab for an observation, bounded by the document cap (15s) and per-frame cap (3s). */
 export async function observeTab(tab: Tab, context: ReadContext, deadline: number): Promise<EngineSnapshot> {
-  const read = await capture({ tab, context, mode: 'tree', enterFrames: true, selectors: [], deadline }, tab.context, [], MAX_OBSERVED_NODES);
+  const capped = Math.min(deadline, Date.now() + DOCUMENT_READ_CAP_MS);
+  const read = await capture({ tab, context, mode: 'tree', enterFrames: true, selectors: [], deadline: capped }, tab.context, [], MAX_OBSERVED_NODES);
   return {
     location: read.answer.href,
     root: read.tree,

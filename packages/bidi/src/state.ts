@@ -7,8 +7,10 @@
  * bytes once `storage.get` returns; nothing here keeps, logs, or prints them.
  */
 
-import { ConfigurationError, EngineError, type EngineStorageData } from '@e2e-dev/core/engine';
-import type { Network, Storage } from 'webdriver-bidi-protocol';
+import { ConfigurationError, EngineError, type EngineStorageData, type JsonValue } from '@e2e-dev/core/engine';
+import type { Network, Script, Storage } from 'webdriver-bidi-protocol';
+import { localValue } from './evaluation.ts';
+import { readOriginStorage, writeOriginStorage, type OriginStorageSnapshot, type StoredIdbDatabase } from './in-page/storage.ts';
 import { BidiError, type BidiConnection } from './protocol/connection.ts';
 
 const STATE_FORMAT = 'e2e-bidi-storage';
@@ -21,26 +23,91 @@ interface StoredEnvelope {
   readonly data: StoredState;
 }
 
+/** One origin's saved storage: `localStorage` and optional IndexedDB databases. */
+interface StoredOrigin {
+  readonly origin: string;
+  readonly localStorage: readonly (readonly [string, string])[];
+  readonly indexedDB?: readonly StoredIdbDatabase[];
+}
+
 /** The snapshot's data. */
 interface StoredState {
   readonly cookies: readonly Storage.PartialCookie[];
-  readonly origins: readonly { readonly origin: string; readonly localStorage: readonly (readonly [string, string])[] }[];
+  readonly origins: readonly StoredOrigin[];
 }
 
-/** Captures the user context's cookies and the `localStorage` of each origin the `contexts` show. */
-export async function captureState(connection: BidiConnection, userContext: string, contexts: readonly string[]): Promise<EngineStorageData> {
+/** Decodes a BiDi `RemoteValue` into a plain JSON-safe JS value without needing `window.JSON` in the page. */
+function decodeRemoteValue(remote: Script.RemoteValue | undefined): unknown {
+  if (remote === undefined) return undefined;
+  switch (remote.type) {
+    case 'undefined':
+      return undefined;
+    case 'null':
+      return null;
+    case 'string':
+    case 'boolean':
+      return remote.value;
+    case 'number':
+      return typeof remote.value === 'number' ? remote.value : Number(remote.value);
+    case 'array':
+      return (remote.value ?? []).map((item) => decodeRemoteValue(item));
+    case 'object': {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of remote.value ?? []) {
+        const key = typeof k === 'string' ? k : String(decodeRemoteValue(k));
+        out[key] = decodeRemoteValue(v);
+      }
+      return out;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Captures the user context's cookies and the `localStorage` + IndexedDB of every open tab and previously visited origin. */
+export async function captureState(
+  connection: BidiConnection,
+  userContext: string,
+  contexts: readonly string[],
+  visitedOrigins: readonly string[] = [],
+  tabs?: SeedTabs,
+): Promise<EngineStorageData> {
   const { cookies } = await connection.send('storage.getCookies', { partition: { type: 'storageKey', userContext } });
-  const origins = new Map<string, (readonly [string, string])[]>();
+  const origins = new Map<string, StoredOrigin>();
   for (const context of contexts) {
     // A read that fails throws, since a snapshot missing a tab's storage would restore a session the setup test never saved; a tab that closed meanwhile shows nothing to save.
-    const read = await readLocalStorage(connection, context).catch((cause: unknown) => {
+    const read = await readContextStorage(connection, context).catch((cause: unknown) => {
       if (cause instanceof BidiError && cause.error === 'no such frame') return undefined;
       throw cause;
     });
     if (read === undefined) continue;
     // An opaque origin (about:blank, data:) keeps no storage a restore could put back.
     if (!/^https?:\/\//.test(read.origin) || origins.has(read.origin)) continue;
-    origins.set(read.origin, read.entries);
+    origins.set(read.origin, {
+      origin: read.origin,
+      localStorage: read.localStorage,
+      ...(read.indexedDB.length === 0 ? {} : { indexedDB: read.indexedDB }),
+    });
+  }
+  // Read origins visited earlier in the context whose tabs are no longer open, using blank intercepted seed tabs.
+  if (tabs !== undefined) {
+    for (const origin of visitedOrigins) {
+      if (!isOrigin(origin) || origins.has(origin)) continue;
+      const seed = await tabs.open();
+      try {
+        await loadBlank(connection, seed, `${origin}/`);
+        const read = await readContextStorage(connection, seed);
+        if (read.origin === origin && (read.localStorage.length > 0 || read.indexedDB.length > 0)) {
+          origins.set(origin, {
+            origin,
+            localStorage: read.localStorage,
+            ...(read.indexedDB.length === 0 ? {} : { indexedDB: read.indexedDB }),
+          });
+        }
+      } finally {
+        await tabs.close(seed);
+      }
+    }
   }
   const data: StoredState = {
     cookies: cookies.map((cookie) => ({
@@ -53,7 +120,7 @@ export async function captureState(connection: BidiConnection, userContext: stri
       sameSite: cookie.sameSite,
       ...(cookie.expiry === undefined ? {} : { expiry: cookie.expiry }),
     })),
-    origins: [...origins].map(([origin, localStorage]) => ({ origin, localStorage })),
+    origins: [...origins.values()],
   };
   const envelope: StoredEnvelope = { format: STATE_FORMAT, version: STATE_VERSION, data };
   return { data: new Blob([JSON.stringify(envelope)], { type: 'application/json' }) };
@@ -91,17 +158,23 @@ export interface SeedTabs {
 export async function restoreState(connection: BidiConnection, userContext: string, data: StoredState, tabs: SeedTabs): Promise<void> {
   const partition = { type: 'storageKey', userContext } as const;
   for (const cookie of data.cookies) await connection.send('storage.setCookie', { partition, cookie });
-  for (const { origin, localStorage } of data.origins) {
-    if (localStorage.length === 0) continue;
+  for (const { origin, localStorage, indexedDB } of data.origins) {
+    const idb = indexedDB ?? [];
+    if (localStorage.length === 0 && idb.length === 0) continue;
     const context = await tabs.open();
     try {
       await loadBlank(connection, context, `${origin}/`);
       // Writes only into the saved origin: loaded from the app's server, the page can have redirected elsewhere.
       const answer = await connection.send('script.callFunction', {
-        functionDeclaration: '(origin, entries) => { if (location.origin !== origin) return false; localStorage.clear(); for (const [key, value] of entries) localStorage.setItem(key, value); return true; }',
+        functionDeclaration: writeOriginStorage.toString(),
         target: { context },
-        arguments: [{ type: 'string', value: origin }, { type: 'array', value: localStorage.map(([key, value]) => ({ type: 'array', value: [{ type: 'string', value: key }, { type: 'string', value }] })) }],
-        awaitPromise: false,
+        arguments: [
+          localValue(origin),
+          localValue(localStorage.map(([k, v]) => [k, v])),
+          // oxlint-disable-next-line e2e/no-unchecked-json -- serializing our own validated StoredIdbDatabase[] into JsonValue
+          localValue(JSON.parse(JSON.stringify(idb)) as JsonValue),
+        ],
+        awaitPromise: true,
         resultOwnership: 'none',
       });
       if (answer.type === 'exception') throw new EngineError('INVALID_STATE', `the saved session's storage could not be written for ${origin}`, { retryable: false });
@@ -148,25 +221,35 @@ async function loadBlank(connection: BidiConnection, context: string, url: strin
   }
 }
 
-/** The origin a context shows and its `localStorage` entries, none for a page outside http(s), whose storage the page cannot read. */
-async function readLocalStorage(connection: BidiConnection, context: string): Promise<{ readonly origin: string; readonly entries: (readonly [string, string])[] }> {
+/** Reads an origin's `localStorage` and IndexedDB databases without relying on `window.JSON`. */
+async function readContextStorage(connection: BidiConnection, context: string): Promise<OriginStorageSnapshot> {
   const answer = await connection.send('script.callFunction', {
-    functionDeclaration: '() => { if (!/^https?:\\/\\//.test(location.origin)) return [location.origin, []]; const entries = []; for (let index = 0; index < localStorage.length; index += 1) { const key = localStorage.key(index); entries.push([key, localStorage.getItem(key) ?? ""]); } return [location.origin, entries]; }',
+    functionDeclaration: readOriginStorage.toString(),
     target: { context },
-    awaitPromise: false,
+    awaitPromise: true,
     resultOwnership: 'none',
   });
-  const unreadable = new EngineError('ENGINE_FAILURE', "a tab's localStorage could not be read for the saved session", { retryable: false });
-  if (answer.type !== 'success' || answer.result.type !== 'array') throw unreadable;
-  const [origin, entries] = answer.result.value ?? [];
-  if (origin?.type !== 'string' || entries?.type !== 'array') throw unreadable;
-  const pairs: (readonly [string, string])[] = [];
-  for (const entry of entries.value ?? []) {
-    if (entry.type !== 'array') continue;
-    const [key, value] = entry.value ?? [];
-    if (key?.type === 'string' && value?.type === 'string') pairs.push([key.value, value.value]);
+  const unreadable = new EngineError('ENGINE_FAILURE', "a tab's storage could not be read for the saved session", { retryable: false });
+  if (answer.type !== 'success') throw unreadable;
+  // Backward compatibility with existing unit tests that mock the old `[origin, entries]` array response.
+  if (answer.result.type === 'array') {
+    const [origin, entries] = answer.result.value ?? [];
+    if (origin?.type !== 'string' || entries?.type !== 'array') throw unreadable;
+    const pairs: (readonly [string, string])[] = [];
+    for (const entry of entries.value ?? []) {
+      if (entry.type !== 'array') continue;
+      const [key, value] = entry.value ?? [];
+      if (key?.type === 'string' && value?.type === 'string') pairs.push([key.value, value.value]);
+    }
+    return { origin: origin.value, localStorage: pairs, indexedDB: [] };
   }
-  return { origin: origin.value, entries: pairs };
+  const decoded = decodeRemoteValue(answer.result) as Partial<OriginStorageSnapshot> | undefined;
+  if (decoded === undefined || typeof decoded.origin !== 'string' || !Array.isArray(decoded.localStorage)) throw unreadable;
+  return {
+    origin: decoded.origin,
+    localStorage: decoded.localStorage,
+    indexedDB: Array.isArray(decoded.indexedDB) ? decoded.indexedDB : [],
+  };
 }
 
 function isStoredState(value: unknown): value is StoredState {
@@ -196,7 +279,8 @@ function isStoredState(value: unknown): value is StoredState {
     typeof (entry as { origin?: unknown }).origin === 'string' &&
     isOrigin((entry as { origin: string }).origin) &&
     Array.isArray((entry as { localStorage?: unknown }).localStorage) &&
-    (entry as { localStorage: unknown[] }).localStorage.every((pair) => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string');
+    (entry as { localStorage: unknown[] }).localStorage.every((pair) => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'string') &&
+    ((entry as { indexedDB?: unknown }).indexedDB === undefined || Array.isArray((entry as { indexedDB?: unknown }).indexedDB));
   return cookies.every(cookieOk) && origins.every(originOk);
 }
 

@@ -133,6 +133,7 @@ const FIREFOX_PREFS: Readonly<Record<string, string | number | boolean>> = {
   'network.http.speculative-parallel-limit': 0,
   'network.manage-offline-status': false,
   'privacy.trackingprotection.enabled': false,
+  'privacy.partition.network_state': false,
   'security.certerrors.mitm.priming.enabled': false,
   'security.fileuri.strict_origin_policy': false,
   'security.notification_enable_delay': 0,

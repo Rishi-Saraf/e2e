@@ -476,7 +476,14 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
           this.owner(info.parent)?.frameCreated(info.parent, info.context);
           return;
         }
-        for (const handle of this.handles) handle.tabCreated({ context: info.context, url: info.url, userContext: info.userContext });
+        for (const handle of this.handles) {
+          handle.tabCreated({
+            context: info.context,
+            url: info.url,
+            userContext: info.userContext,
+            ...(info.originalOpener === null || info.originalOpener === undefined ? {} : { originalOpener: info.originalOpener }),
+          });
+        }
       }),
       connection.on('browsingContext.contextDestroyed', (info) => {
         for (const handle of this.handles) handle.contextDestroyed(info.context);

@@ -6,9 +6,11 @@
  * appeared or moved) is withheld.
  */
 
-import { ConfigurationError, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
+import { ConfigurationError, sleep, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
 import type { MaskState } from '@e2e-dev/dom';
 import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
+import type { Budget } from './budget.ts';
+import { isGone } from './errors.ts';
 import { pageCall, type PageMetrics } from './page-lib.ts';
 import type { Tab } from './tab.ts';
 
@@ -20,7 +22,7 @@ interface Shot {
 }
 
 /** A capture with its masks painted over, or why it is withheld; `masked` says how many regions the masks cover either way. */
-type MaskedCapture = { readonly masked: number } & (Shot | { readonly withheld: string });
+type MaskedCapture = { readonly masked: number } & (Shot | { readonly withheld: string; readonly retryable?: boolean });
 
 /** One capture of a tab at a time: the masks are the page's, and a second capture would take the first one's away. */
 const captures = new WeakMap<Tab, Promise<unknown>>();
@@ -37,13 +39,13 @@ async function documentsOf(tab: Tab): Promise<string[]> {
   return found;
 }
 
-function maskedCapture(tab: Tab, region: EngineScreenshotOptions | undefined): Promise<MaskedCapture> {
-  const turn = (captures.get(tab) ?? Promise.resolve()).then(() => captureUnderMasks(tab, region));
+function maskedCapture(tab: Tab, region: EngineScreenshotOptions | undefined, stabilize = false): Promise<MaskedCapture> {
+  const turn = (captures.get(tab) ?? Promise.resolve()).then(() => captureUnderMasks(tab, region, stabilize));
   captures.set(tab, turn.catch(() => undefined));
   return turn;
 }
 
-async function captureUnderMasks(tab: Tab, region: EngineScreenshotOptions | undefined): Promise<MaskedCapture> {
+async function captureUnderMasks(tab: Tab, region: EngineScreenshotOptions | undefined, stabilize: boolean): Promise<MaskedCapture> {
   const documents = await documentsOf(tab);
   let placed: MaskState[] = [];
   // Frames that took no masks: harmless only when they are gone by the time the pixels are taken.
@@ -53,6 +55,9 @@ async function captureUnderMasks(tab: Tab, region: EngineScreenshotOptions | und
   let after: (MaskState | undefined)[] = [];
   let placing: Promise<MaskState[]> | undefined;
   try {
+    if (stabilize) {
+      await Promise.all(documents.map((context) => pageCall(tab.connection, context, 'stabilizeCapture').catch(() => undefined)));
+    }
     placing = Promise.all(
       documents.map((context) =>
         pageCall(tab.connection, context, 'placeMasks', SECURE_FIELD_SELECTOR).catch(() => {
@@ -69,17 +74,20 @@ async function captureUnderMasks(tab: Tab, region: EngineScreenshotOptions | und
     // Wait for every in-flight placeMasks call to settle so a failed metrics read cannot remove masks before a late frame places one.
     await placing;
     after = await Promise.all(documents.map((context) => pageCall(tab.connection, context, 'removeMasks', SECURE_FIELD_SELECTOR).catch(() => undefined)));
+    if (stabilize) {
+      await Promise.all(documents.map((context) => pageCall(tab.connection, context, 'restoreCapture').catch(() => undefined)));
+    }
   }
   const masked = placed.reduce((sum, state) => sum + state.count, 0);
   if (placed.some((state) => !state.placed)) return { masked, withheld: 'a mask did not cover the password field it was placed over, so the screenshot is withheld' };
-  if (frames === undefined) return { masked, withheld: "the tab's frames could not be read after the screenshot, so it is withheld" };
-  if (frames.some((context) => unmasked.has(context))) return { masked, withheld: 'a frame that could not be masked was still on the page, so the screenshot is withheld' };
+  if (frames === undefined) return { masked, withheld: "the tab's frames could not be read after the screenshot, so it is withheld", retryable: true };
+  if (frames.some((context) => unmasked.has(context))) return { masked, withheld: 'a frame that could not be masked was still on the page, so the screenshot is withheld', retryable: true };
   const appeared = frames.filter((frame) => !documents.includes(frame));
   if (appeared.length > 0) {
     // A frame that appeared during the capture had no masks: its pixels are safe only when it has no password field.
     const checked = await Promise.all(appeared.map((context) => pageCall(tab.connection, context, 'removeMasks', SECURE_FIELD_SELECTOR).catch(() => undefined)));
     if (checked.some((fields) => fields === undefined || fields.count > 0)) {
-      return { masked, withheld: 'a frame appeared while the screenshot was taken, with no mask on it, so the screenshot is withheld' };
+      return { masked, withheld: 'a frame appeared while the screenshot was taken, with no mask on it, so the screenshot is withheld', retryable: true };
     }
   }
   for (let index = 0; index < documents.length; index += 1) {
@@ -136,8 +144,8 @@ function overlap(
 }
 
 /** Adds the pixels of the viewport, or with `fullPage` of the whole page, to an observation, or leaves them out when they are withheld. */
-export async function withPixels(tab: Tab, snapshot: EngineSnapshot, fullPage: boolean): Promise<EngineSnapshot> {
-  const capture = await maskedCapture(tab, fullPage ? { fullPage: true } : undefined);
+export async function withPixels(tab: Tab, snapshot: EngineSnapshot, fullPage: boolean, stabilize = false): Promise<EngineSnapshot> {
+  const capture = await maskedCapture(tab, fullPage ? { fullPage: true } : undefined, stabilize);
   if ('withheld' in capture) return { ...snapshot, maskedRegionCount: capture.masked };
   const pixels: ObservationPixels = {
     data: new Uint8Array(capture.image),
@@ -150,11 +158,25 @@ export async function withPixels(tab: Tab, snapshot: EngineSnapshot, fullPage: b
 
 /**
  * `artifacts.screenshot`: the viewport, or the whole page the region asks
- * for, with its masks painted over, as PNG bytes the harness writes.
- * Refused with `POLICY_DENIED` when the capture is withheld.
+ * for, with carets hidden, animations paused, and masks painted over, as PNG
+ * bytes the harness writes. Retries when a navigation replaces the document
+ * mid-capture; refuses with `POLICY_DENIED` when masking cannot be proven.
  */
-export async function screenshotPng(tab: Tab, region?: EngineScreenshotOptions): Promise<Uint8Array<ArrayBuffer>> {
-  const capture = await maskedCapture(tab, region);
-  if ('withheld' in capture) throw new ConfigurationError('POLICY_DENIED', capture.withheld);
-  return new Uint8Array(capture.image);
+export async function screenshotPng(tab: Tab, region?: EngineScreenshotOptions, budget?: Budget): Promise<Uint8Array<ArrayBuffer>> {
+  const maxAttempts = budget === undefined ? 1 : 3;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const capture = await maskedCapture(tab, region, true);
+      if (!('withheld' in capture)) return new Uint8Array(capture.image);
+      if (capture.retryable !== true || attempt + 1 >= maxAttempts || (budget !== undefined && !budget.live())) {
+        throw new ConfigurationError('POLICY_DENIED', capture.withheld);
+      }
+    } catch (cause) {
+      if (cause instanceof ConfigurationError || !isGone(cause) || attempt + 1 >= maxAttempts || (budget !== undefined && !budget.live())) {
+        throw cause;
+      }
+    }
+    if (budget !== undefined) await sleep(50, budget.call.signal).catch(() => undefined);
+  }
+  throw new ConfigurationError('POLICY_DENIED', 'the screenshot could not be captured cleanly');
 }
