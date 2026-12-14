@@ -242,7 +242,7 @@ export class AppProcess {
       // The app's code, and so its first window, waits until its windows are kept hidden.
       const { hiding } = app;
       if (hiding !== undefined) {
-        await raceAbort(() => Promise.race([hiding, quitEarly]), operation.signal, 'hiding the app\'s windows');
+        await raceAbort(() => hiding, operation.signal, 'hiding the app\'s windows');
       }
       // Any window counts, not the first one opened: a splash screen may close, or never finish loading, before the app's real window is there.
       const open = (): PageTarget[] => this.windows.open().map((window) => window.page);
@@ -330,9 +330,8 @@ export class AppProcess {
     process.onWaitingForInspector(() => letGo.abort());
     void process.exited.then(() => letGo.abort());
     let hide: HideHooks | undefined;
-    const connecting = process.inspector.then((address) => MainProcess.connect(address, { connectMs: INSPECTOR_CONNECT_MS, onConsole: log, signal: letGo.signal, ...(hide === undefined ? {} : { hide }) }));
-    const main = Promise.race([connecting.catch(() => undefined), none]);
     let hiding: Promise<void> | undefined;
+    let settle: (cause?: Error) => void = () => undefined;
     if (hidden) {
       let hookRan = false;
       hiding = new Promise<void>((resolve, reject) => {
@@ -340,9 +339,10 @@ export class AppProcess {
         // The launch's one bound on its hidden phase: the app's code, and so its first window, waits for it.
         const timer = setTimeout(() => {
           process.killNow();
-          reject(new EngineError('INVALID_STATE', `the engine could not hide the app's windows within ${timeoutMs}ms, while the app's code waited for it${stderrQuote(process)}`, { retryable: false }));
+          // An app that printed no inspector address never waited for one: it opened no window in time, or only a BaseWindow.
+          reject(process.inspectorSeen ? new EngineError('INVALID_STATE', `the engine could not hide the app's windows within ${timeoutMs}ms, while the app's code waited for it${stderrQuote(process)}`, { retryable: false }) : unsupported(NO_INSPECTOR_HIDDEN));
         }, timeoutMs);
-        const settle = (cause?: Error): void => {
+        settle = (cause) => {
           clearTimeout(timer);
           if (cause === undefined) resolve();
           else reject(cause);
@@ -372,13 +372,15 @@ export class AppProcess {
           if (targetInfo.type !== 'page' || hookRan) return;
           settle(process.inspectorSeen ? notHidden(new Error('the app ran its code before the engine could hide its windows')) : unsupported(NO_INSPECTOR_HIDDEN));
         });
-        connecting.then(
-          () => settle(),
-          () => undefined,
-        );
       });
       hiding.catch(() => undefined);
     }
+    const connecting = process.inspector.then((address) => MainProcess.connect(address, { connectMs: INSPECTOR_CONNECT_MS, onConsole: log, signal: letGo.signal, ...(hide === undefined ? {} : { hide }) }));
+    const main = Promise.race([connecting.catch(() => undefined), none]);
+    connecting.then(
+      () => settle(),
+      () => undefined,
+    );
     return { process, main, withoutMain, ...(hiding === undefined ? {} : { hiding }), pages: new Map() };
   }
 

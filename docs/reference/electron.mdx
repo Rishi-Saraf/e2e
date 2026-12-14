@@ -186,20 +186,29 @@ window. Needs Electron 30 or newer.
 - The app can't bring itself to the front or back into the Dock.
 - A page's `alert()` or `confirm()` opens no native message box. The engine
   answers it as it does any dialog, see [`onDialog`](#ondialog).
-- An error the main process doesn't catch opens no error box. Its stack goes
-  to stderr, and a launch that fails quotes it.
+- An error the main process doesn't catch opens no error box. Unless the app
+  handles it with a `process.on('uncaughtException')` handler of its own, the
+  error goes to stderr, a launch that fails quotes it, and the app keeps
+  running, as Electron's own handler leaves it.
 - On macOS, the app's Dock icon can appear for a moment as it starts, before
   its code runs.
 
 What a hidden run doesn't hide, or reports differently:
 
-- Native UI the app opens itself still shows: `dialog.showMessageBox()` and
-  `dialog.showMessageBoxSync()`, file choosers, `dialog.showErrorBox()`,
-  context menus from `Menu.popup()`, tray icons, notifications, a detached
-  DevTools window, and a dialog from a `<webview>`.
+- Native UI the app opens itself still shows, such as
+  `dialog.showMessageBox()` and `dialog.showMessageBoxSync()`, file choosers,
+  `dialog.showErrorBox()`, context menus from `Menu.popup()`, Quick Look
+  previews from `win.previewFile()`, print dialogs, the About panel, tray
+  icons, notifications, a detached DevTools window, and a dialog from a
+  `<webview>`.
+- A syntax error in the main script of a packaged app that is an ES module
+  still opens Electron's error box, until the launch's time runs out and the
+  app is killed: the script fails before the engine's code runs.
 - In the app, a window's `isVisible()`, `isFocused()`, and
   `isFullScreenable()` return `false`, `BrowserWindow.getFocusedWindow()`
   returns `null`, and a window's `show` and `focus` events don't fire.
+- On macOS, a window's `setEnabled(false)` does nothing, since macOS disables
+  a window by showing a sheet over it, and `isEnabled()` returns `true`.
 - A dialog a page opens before the engine has attached to the page, such as
   one a script writes into a new `about:blank` window, is not answered and
   blocks the page. A run without `hidden` blocks the same way.
@@ -272,11 +281,9 @@ them.
 | `--user-data-dir=<directory>` | The test's own [user-data directory](#userdatadir). |
 | `-ApplePersistenceIgnoreState YES` | On macOS only, after your arguments: an app the engine killed is not asked, in a modal alert, whether to reopen its windows. macOS reads the setting only as two arguments, so the app's `process.argv` ends with both, `-ApplePersistenceIgnoreState` and then `YES`, which is no switch. An app that opens its leftover arguments as files or URLs must skip both. |
 
-`app.launchArguments` and `app.open({ launchArguments })` must not set `--user-data-dir`,
-`--inspect`, `--inspect-brk`, `--inspect-brk-node`, `--inspect-port`,
-`--debug-port`, `--inspect-publish-uid`, `--remote-debugging-port`, or
-`--remote-debugging-pipe`, with `-` or `--` (or `/` on Windows) and in any letter case: the engine
-owns them.
+`app.launchArguments` and `launch({ launchArguments })` must not set `--user-data-dir`,
+`--inspect`, `--inspect-brk`, `--inspect-port`, `--inspect-publish-uid`,
+`--remote-debugging-port`, or `--remote-debugging-pipe`: the engine owns them.
 
 #### Environment
 

@@ -147,6 +147,14 @@ describe('resolveOptions', () => {
     expect(() => resolveOptions({ args: ['--disable-gpu'] } as never)).toThrow(/args/);
     expect(() => resolveOptions({ launchTimeout: 1000 } as never)).toThrow(/launchTimeout/);
     expect(() => resolveOptions({ dialogs: 'accept' } as never)).toThrow(/dialogs/);
+    expect(() => checkLaunchArguments(['--user-data-dir=/tmp/x'])).toThrow(/app\.launchArguments must not set --user-data-dir/);
+    // The engine opens the inspector and the DevTools pipe itself; a fixed port also collides between workers.
+    expect(() => checkLaunchArguments(['--inspect=9229'])).toThrow(/--inspect/);
+    // A uid published only over HTTP leaves the engine no inspector address to read.
+    expect(() => checkLaunchArguments(['--inspect-publish-uid=http'])).toThrow(/--inspect-publish-uid/);
+    expect(() => checkLaunchArguments(['--inspect-port=9229'])).toThrow(/--inspect-port/);
+    expect(() => checkLaunchArguments(['--remote-debugging-port=9222'])).toThrow(/--remote-debugging-port/);
+    expect(() => checkLaunchArguments(['--lang=de', '--no-update-check'])).not.toThrow();
     expect(() => resolveOptions({ env: { ELECTRON_RUN_AS_NODE: '1' } })).toThrow(/ELECTRON_RUN_AS_NODE/);
     // Windows reads a variable's name in any case.
     expect(() => resolveOptions({ env: { electron_run_as_node: '1' } })).toThrow(/electron_run_as_node/);

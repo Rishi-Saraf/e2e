@@ -17,8 +17,9 @@ export interface HideHooks {
   /** `keepHidden` ran, and the app's code is about to. */
   readonly ran: () => void;
   /**
-   * Connecting failed, `ended` when the connection had closed first, as it
-   * does for an app that is ending: called before the inspector is let go.
+   * Connecting failed, `ended` when the connection had closed first, or
+   * never opened, as for an app that is ending: called before the inspector
+   * is let go.
    */
   readonly failed: (cause: unknown, ended: boolean) => void;
 }
@@ -57,8 +58,9 @@ export class MainProcess {
       if (hide !== undefined) await main.startHidden(hide);
       return main;
     } catch (cause) {
-      // Letting go of the inspector would run the app's code with nothing hidden: the launch ends the app first.
-      hide?.failed(cause, closed);
+      // Letting go of the inspector would run the app's code with nothing hidden: the launch ends the app first. A
+      // connection that never opened is as likely an app that is ending as one that closed.
+      hide?.failed(cause, closed || connection === undefined);
       connection?.close();
       throw cause;
     }
@@ -75,6 +77,10 @@ export class MainProcess {
     paused.catch(() => undefined);
     try {
       await root.send('Debugger.enable');
+      // A packaged app's main script is compiled before the pause at its first line, so a syntax error in it throws first,
+      // and would open Electron's error box: the pause the error makes, the first one, runs `keepHidden` too. Electron's
+      // own startup throws and catches errors before then, so the uncaught ones only.
+      await root.send('Debugger.setPauseOnExceptions', { state: 'uncaught' });
       await root.send('Runtime.runIfWaitingForDebugger');
       await paused;
     } finally {
@@ -92,6 +98,7 @@ export class MainProcess {
     });
     await root.send('NodeWorker.enable', { waitForDebuggerOnStart: false });
     hide.ran();
+    await root.send('Debugger.setPauseOnExceptions', { state: 'none' });
     await root.send('Debugger.resume');
     await root.send('Debugger.disable');
   }
@@ -123,11 +130,6 @@ export class MainProcess {
     const source = functionSource(fn, 'app.evaluate');
     const objectId = await this.electronModule();
     return (await callForPlainData(this.connection.root, { objectId, source, leading: [{ objectId }], arg })) as R;
-  }
-
-  /** Disconnects. Node waits for its inspector's clients before it exits, so a quitting app is let go of here. */
-  close(): void {
-    this.connection.close();
   }
 }
 
@@ -165,6 +167,8 @@ function keepHidden(electron: ElectronMainModule): void {
       construct: (target, [options], newTarget) => Reflect.construct(target, [{ ...options, ...shown }], newTarget),
     });
     exports[name] = hidden;
+    // `new window.constructor()` reaches the class too.
+    Window.prototype.constructor = hidden;
     return hidden;
   };
   const browserWindow = replace('electron_browser_window', 'BrowserWindow');
@@ -174,6 +178,8 @@ function keepHidden(electron: ElectronMainModule): void {
   for (const method of ['show', 'showInactive', 'focus', 'moveTop', 'moveAbove', 'maximize', 'minimize', 'restore', 'setFullScreen', 'setFullScreenable', 'setSimpleFullScreen', 'setKiosk'] satisfies (keyof Electron.BaseWindow)[]) {
     window[method] = () => undefined;
   }
+  // macOS disables a window by attaching a sheet to it, which puts the window and the sheet on screen: it stays enabled.
+  if (process.platform === 'darwin') window.setEnabled = () => undefined;
   const { setVisibleOnAllWorkspaces } = window;
   // macOS shows the app in the Dock again unless told not to.
   window.setVisibleOnAllWorkspaces = function (this: Electron.BaseWindow, visible, options) {
@@ -216,9 +222,24 @@ function keepHidden(electron: ElectronMainModule): void {
     const type = contents.getType();
     if (type === 'window' || type === 'browserView' || type === 'offscreen') contents.removeAllListeners('-run-dialog');
   });
-  // Electron shows an error box, a window, for an error the main process does not catch, unless something else listens:
-  // the error goes to stderr instead, the error itself last, since a launch that fails quotes the last lines.
-  process.on('uncaughtException', (error) => console.error(`${error.stack ?? ''}\nUncaught exception in the main process: ${String(error)}`));
+  // Electron's own handler opens an error box, a window, for an error the main process does not catch, unless another
+  // handler listens. Its replacement keeps that rule, and writes the error to stderr instead, whatever was thrown, the
+  // error itself last, since a launch that fails quotes the last lines.
+  const [errorBox, ...others] = process.listeners('uncaughtException').filter((listener) => String(listener).includes('showErrorBox'));
+  if (errorBox === undefined || others.length > 0) throw new Error('Electron no longer opens its error box from the handler the engine replaces');
+  process.removeListener('uncaughtException', errorBox);
+  process.on('uncaughtException', (error: unknown) => {
+    if (process.listenerCount('uncaughtException') > 1) return;
+    let thrown: string;
+    try {
+      thrown = String(error);
+    } catch {
+      // An object with no prototype has no string form.
+      thrown = Object.prototype.toString.call(error);
+    }
+    const stack = error instanceof Error && error.stack !== undefined ? `${error.stack}\n` : '';
+    console.error(`${stack}Uncaught exception in the main process: ${thrown}`);
+  });
   app.focus = () => undefined;
   if (app.dock !== undefined) {
     app.show = () => undefined;

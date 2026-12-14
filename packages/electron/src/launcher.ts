@@ -21,7 +21,7 @@ const INSPECTOR_LISTENING = /^Debugger listening on (ws:\/\/\S+)/;
 /** What the Node inspector prints about itself, which is not the app's output. */
 const INSPECTOR_NOISE = /^(Debugger listening on |For help, see: https:\/\/nodejs\.org\/|Debugger attached\.|Waiting for the debugger to disconnect)/;
 /** Printed when the process is done and only the inspector's client keeps it alive. */
-const INSPECTOR_WAITING = /Waiting for the debugger to disconnect/;
+const INSPECTOR_WAITING = /^Waiting for the debugger to disconnect/;
 
 export interface LaunchCommand {
   readonly executable: string;
