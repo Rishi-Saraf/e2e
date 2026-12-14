@@ -1835,11 +1835,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /**
    * The node a binding stands for, in a fresh snapshot: same role, same test
-   * id, same name and text, and of those the one closest to where it was.
-   * Which one it is is unknown, so none is returned, when two are about as
-   * close, or, with `unique`, when there are several at all.
+   * id, same name and text, and of those the one closest to where it was. A
+   * node listed inside an alike one, as iOS lists a text inside its own
+   * StaticText and Android nests unnamed wrappers, is the same control.
+   * Which one it is is unknown, so none is returned, when two separate ones
+   * are about as close, or, with `moved`, when there are separate ones at
+   * all: on a screen that moved, another one may have taken its place.
    */
-  private refind(entry: NodeBinding, index: readonly ProjectedNode[], unique = false): ProjectedNode | undefined {
+  private refind(entry: NodeBinding, index: readonly ProjectedNode[], moved = false): ProjectedNode | undefined {
     const candidates = index.filter(
       (candidate) =>
         candidate.node.role === entry.node.role &&
@@ -1847,13 +1850,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         candidate.node.name === entry.node.name &&
         candidate.node.text === entry.node.text,
     );
-    if (candidates.length > 1 && unique) return undefined;
+    const nested = (a: ProjectedNode, b: ProjectedNode): boolean => a === b || isWithin(a, b) || isWithin(b, a);
+    if (moved && !candidates.every((a) => candidates.every((b) => nested(a, b)))) return undefined;
     if (candidates.length <= 1 || entry.node.rect === undefined) return candidates[0];
     const was = centreOf(entry.node.rect);
     const distance = ({ node: { rect } }: ProjectedNode): number =>
       rect === undefined ? Number.POSITIVE_INFINITY : Math.hypot(centreOf(rect).x - was.x, centreOf(rect).y - was.y);
-    const [nearest, next] = candidates.toSorted((a, b) => distance(a) - distance(b));
-    return nearest !== undefined && next !== undefined && distance(next) - distance(nearest) < 1 ? undefined : nearest;
+    const sorted = candidates.toSorted((a, b) => distance(a) - distance(b));
+    const nearest = sorted[0];
+    if (nearest === undefined) return undefined;
+    const tied = sorted.filter((candidate) => distance(candidate) - distance(nearest) < 1);
+    if (!tied.every((a) => tied.every((b) => nested(a, b)))) return undefined;
+    return tied.find((candidate) => sameRect(candidate.node.rect, entry.node.rect)) ?? nearest;
   }
 
   /** Waits for the transition without exceeding the action's remaining budget. */
@@ -1922,7 +1930,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const wait = this.transitionWait(current);
       if (wait === 0 && fresh) return current;
       await this.waitOutTransition(operation, budget, wait);
-      current = await this.relocated(current, operation, budget, input);
+      // After the short wait the control is expected where it was: on a
+      // screen that moved, an alike control may have taken its place.
+      current = await this.relocated(current, operation, budget, input, wait > 0 && wait < this.transitionMs);
       fresh = true;
     }
   }
@@ -1934,10 +1944,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * pause and a read as long as the last one fit before `deadline` and
    * before the action's budget ends. When `deadline` comes first the action
    * goes ahead on the latest read; when the budget does, it fails with
-   * nothing sent. Once a read found the screen moving, a control listed
-   * more than once is a retryable NODE_STALE: the nearest one may be
-   * another that moved into its place. An input action keeps the checks
-   * `relocated` makes on every read.
+   * nothing sent. A read that finds the screen moved, the last one too, is
+   * a retryable NODE_STALE when alike controls are listed apart (see
+   * {@link refind}): the nearest one may be another that moved into its
+   * place. An input action keeps the checks `relocated` makes on every read.
    */
   private async steadied(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, deadline: number): Promise<NodeBinding> {
     let current = entry;
@@ -1950,7 +1960,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       await this.timed('wait.stability', sleep(STEADY_POLL_MS, operation.signal));
       if (operation.signal.aborted) throw new EngineError('CANCELLED', 'stability wait cancelled', { retryable: false });
-      const next = await this.relocated(current, operation, budget, input, current !== entry);
+      const next = await this.relocated(current, operation, budget, input, true);
       const steady =
         current.read.complete &&
         next.read.complete &&
@@ -1963,18 +1973,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /**
    * The same control in a fresh snapshot. A snapshot that no longer lists it
-   * is a retryable NODE_STALE, so the locator resolves again; input mutations
-   * also refuse a truncated snapshot or changed security facts.
+   * is a retryable NODE_STALE, so the locator resolves again, and so is one
+   * where {@link refind} cannot tell which alike control it is, `strict`
+   * counting a changed layout as a screen that moved; input mutations also
+   * refuse a truncated snapshot or changed security facts.
    */
-  private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false, unique = false): Promise<NodeBinding> {
-    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input, unique));
+  private relocated(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input = false, strict = false): Promise<NodeBinding> {
+    return this.timed('relocate', this.refreshBinding(entry, operation, budget, input, strict));
   }
 
   /** Resolves the binding against a fresh device snapshot, including the checks before mutation. */
-  private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, unique: boolean): Promise<NodeBinding> {
+  private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean, strict: boolean): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
-    const found = this.refind(entry, projected.index, unique);
+    const found = this.refind(entry, projected.index, strict && projected.read.layout !== entry.read.layout);
     if (input && (isTruncated(raw) || found === undefined ||
       entry.node.inputPurpose !== found.node.inputPurpose ||
       entry.node.states?.disabled !== found.node.states?.disabled ||
@@ -2068,6 +2080,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     let before = this.latestScreen;
     let dispatched = true;
+    const refuseUnknownOrigin = (): never => {
+      throw notActionable(
+        `${label} failed: the ${ORIGIN_UNKNOWN_BOUNDS} Nothing was sent. Swipe the screen with screen.swipe({ direction }), or between screen points with screen.swipe({ from, to }) not taken from those bounds.`,
+      );
+    };
+    // A swipe's node is found again by its bounds, which mean nothing next
+    // to a capture whose window was placed.
+    if (action.kind === 'swipe' && entry.originUnknown) refuseUnknownOrigin();
     const run = async (): Promise<unknown> => {
       // A fill checks the field in a capture of its own, and a swipe reads
       // its region off one.
@@ -2141,11 +2161,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         case 'swipe': {
           const rect = target.node.rect;
           if (rect === undefined) throw notActionable(`node ${target.id} has no bounds to swipe within`);
-          const refuseUnknownOrigin = (): never => {
-            throw notActionable(
-              `${label} failed: the ${ORIGIN_UNKNOWN_BOUNDS} Nothing was sent. Swipe the screen with screen.swipe({ direction }), or between screen points with screen.swipe({ from, to }) not taken from those bounds.`,
-            );
-          };
           // The gesture runs inside the node's box cut off above the soft
           // keyboard, as scrollTo does: agent-device cuts its swipe viewport
           // at the keyboard's top edge on iOS, so a gesture built from the
@@ -2163,7 +2178,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         case 'scrollTo':
           // A wait skipped within the transition budget was decided on the
           // control's own read, so the first drag needs that screen still.
-          return this.scrollToEdge(target, action.edge, operation, input, deterministic && Date.now() - this.lastActionAt < this.transitionMs ? target.read : undefined);
+          return this.scrollToEdge(target, action.edge, operation, input, deterministic && Date.now() - this.lastActionAt < this.transitionMs);
         case 'dragTo': {
           // A test locates the drop target in a capture of its own, after the
           // source's; agent-device takes both refs from the newest one only.
@@ -2202,27 +2217,32 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * list's own label can change as it scrolls, and the node is never looked
    * up again once input went out. Each drag keeps agent-device's post-gesture
    * stabilization, which holds the next read until the content rests, so a
-   * list still coasting is never read as at its edge. A first capture whose
-   * layout is not that of `decided`, the read a transition check passed, is
-   * a retryable NODE_STALE with nothing sent, so the check runs again.
+   * list still coasting is never read as at its edge. With `recheck`, a
+   * first capture that is not the screen the node was found on (complete,
+   * with its layout and keyboard visibility, the node at its bounds) is a
+   * retryable NODE_STALE with nothing sent, so the transition check runs
+   * again.
    */
-  private async scrollToEdge(entry: NodeBinding | undefined, edge: ScrollEdge, operation: EngineCall, input: InputBudget, decided?: ScreenRead): Promise<void> {
+  private async scrollToEdge(entry: NodeBinding | undefined, edge: ScrollEdge, operation: EngineCall, input: InputBudget, recheck = false): Promise<void> {
     const client = this.requireClient();
     const capture = async (): Promise<{ raw: RawSnapshot; projected: ProjectedScreen }> => {
       const raw = await this.snapshotOrEmpty(operation, false, input);
       return { raw, projected: this.project(raw) };
     };
     const first = await capture();
-    if (decided !== undefined && first.projected.read.layout !== decided.layout) {
-      throw new EngineError('NODE_STALE', 'the screen changed after the transition check; re-resolve', { retryable: true });
-    }
     const viewport = first.projected.viewport ?? this.knownViewport;
     let rect: Rect | undefined;
     if (entry === undefined) {
       rect = viewport === undefined ? undefined : { x: 0, y: 0, width: viewport.width, height: viewport.height };
     } else {
       const found = this.refind(entry, first.projected.index);
-      if (found === undefined) throw new EngineError('NODE_STALE', `node ${entry.id} is gone from the screen; re-resolve`, { retryable: true });
+      if (found === undefined) {
+        throw new EngineError('NODE_STALE', `node ${entry.id} is gone from the screen, or alike nodes make it ambiguous; re-resolve`, { retryable: true });
+      }
+      const { read } = first.projected;
+      if (recheck && !(read.complete && read.layout === entry.read.layout && read.keyboardVisible === entry.read.keyboardVisible && sameRect(found.node.rect, entry.node.rect))) {
+        throw new EngineError('NODE_STALE', 'the screen changed after the transition check; re-resolve', { retryable: true });
+      }
       if (first.projected.originUnknown) {
         throw notActionable(`perform scrollTo failed: the ${ORIGIN_UNKNOWN_BOUNDS} Nothing was sent. Scroll the screen with screen.scrollTo(edge).`);
       }
@@ -2392,6 +2412,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       const startedAt = Date.now();
       const raw = await this.snapshot(signal, false, input);
+      // A keyboard check reads the screen like any other read.
+      this.project(raw);
       captureMs = Date.now() - startedAt;
       reading = { raw, shown: keyboardShownIn(raw, isTruncated(raw)) };
       if (typeof reading.shown === 'boolean' || reading.shown.settling !== true) return reading;

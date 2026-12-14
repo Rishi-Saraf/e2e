@@ -265,7 +265,8 @@ changed. Raise it for slower transitions.
   and decide on that read, so a control that arrived while it was taken
   still makes them wait. A drag decides on the read its target was located
   on. A `scrollTo` on a control whose first read shows a different screen
-  than the one checked sends nothing, and the locator resolves again.
+  than the one checked (other controls or bounds, nodes left out, or the
+  keyboard shown or hidden) sends nothing, and the locator resolves again.
 - On Android, when a test's first action after `app.open()` or
   `screen.navigate()` is on a control and isn't `fill` or `clear`, it also
   waits until two reads at least 100 ms apart agree on the screen's layout
@@ -295,7 +296,8 @@ changed. Raise it for slower transitions.
   percentage (it reads the viewport), `tap({ position })`, `click({ position })`,
   and a replayed `tap_at` or `swipe_at`. Point actions wait only when nothing
   read the screen since the last action. Any read that started after it
-  counts, however soon, and they don't compare layouts.
+  counts, however soon, `screen.keyboard.isShown()` included, and they don't
+  compare layouts.
 - The wait counts against the action's timeout. A timeout too short for the
   rest of the budget, or for a swipe's `duration` after it, fails with
   `ACTION_FAILED` and sends nothing. Point actions wait from
@@ -303,9 +305,13 @@ changed. Raise it for slower transitions.
 
 If the control changes during the wait, the action finds it again within its
 timeout before acting. Of several alike controls (same role, test id, name,
-and text), it finds the one nearest where the control was. When two are about
-as near, or the screen was still moving while it read, it can't tell which
-one is meant, so it sends nothing and the locator resolves again.
+and text), it finds the one nearest where the control was. A control listed
+inside an alike one counts as one, as iOS lists a text inside its own text
+element and Android nests unnamed wrappers. When two separate ones are about
+as near, it can't tell which one is meant, so it sends nothing and the
+locator resolves again. The same happens when there are separate ones at all
+and the screen moved since the control was located, as read after the 100 ms
+wait or by the Android check that the screen rests.
 
 `back`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
 `setOrientation`, and `fold` on [`context`](#device), and `screen.keyboard`'s `type`, `press`, and `dismiss`, change the screen, so they count as actions for this

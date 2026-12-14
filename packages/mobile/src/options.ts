@@ -116,11 +116,10 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    */
   readonly settle?: number | false | undefined;
   /**
-   * How long a control that appeared or moved with the last action is given
-   * to finish arriving before a test acts on it, in milliseconds. Default
-   * 500, the length of a modal or screen transition. When a test acts at
-   * once, and when it waits, is in
-   * https://e2e.com/docs/reference/mobile#transition.
+   * For a test's steps: milliseconds the screen gets to finish changing
+   * after the last action before a control is acted on. Default 500, the
+   * length of a modal or screen transition. When a test acts at once, and
+   * when it waits, is in https://e2e.com/docs/reference/mobile#transition.
    */
   readonly transition?: number | undefined;
   /**

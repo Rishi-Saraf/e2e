@@ -1,5 +1,7 @@
 /** Input freshness and deterministic actions through the engine contract over a scripted client. */
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import type { EngineCall, SemanticNode } from '@e2e-dev/core/engine';
@@ -13,6 +15,11 @@ import { autoAdvanceTimers, observed, screenRootOf, sleep, testIdQuery, walk } f
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/** A snapshot captured from a real simulator or emulator, as agent-device returns it. */
+function golden(platform: 'ios' | 'android', scenario: string): unknown {
+  return JSON.parse(readFileSync(path.join(import.meta.dirname, '../fixtures/snapshots', platform, `${scenario}.json`), 'utf8'));
+}
 
 describe('input freshness', () => {
   beforeEach(autoAdvanceTimers);
@@ -352,6 +359,19 @@ describe('deterministic actions', () => {
     await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, test());
 
     expect(Date.now() - readAt).toBeLessThan(60);
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(2);
+  });
+
+  it('sends a point at once when a keyboard check read the screen after the last action', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
+    expect(await recordedDevices().deviceFor(h).isKeyboardShown()).toBe(false);
+
+    await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, { ...test(), timeoutMs: 100 });
+
     expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(2);
   });
 
@@ -742,6 +762,26 @@ describe('deterministic actions', () => {
     expect(h.fake.methods()).not.toContain('interactions.swipe');
   });
 
+  it.each([
+    ['left nodes out', { ...SETTINGS_SNAPSHOT, truncated: true }],
+    ['shows the keyboard', { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visible', frame: { x: 0, y: 583, width: 390, height: 261 } } }],
+  ])('sends no scroll and asks for the locator again when the scroll\'s first read %s with the same layout', async (_name, snapshot) => {
+    const h = harness({ transition: 600 });
+    await openHandle(h);
+    await sleep(700);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    await sleep(100);
+    const scroller = await observed(h, 'Scroller');
+    h.fake.respond('capture.snapshot', () => snapshot);
+    h.fake.respond('interactions.swipe', () => {
+      throw new Error('scrolled');
+    });
+
+    await expect(h.handle.perform!(scroller.ref, { kind: 'scrollTo', edge: 'bottom' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+
+    expect(h.fake.methods()).not.toContain('interactions.swipe');
+  });
+
   it('waits out the transition when the read after the last action left nodes out', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
@@ -917,8 +957,11 @@ describe('deterministic actions', () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
     const remove = (ref: string, y: number) => ({ ref, index: 10, parentIndex: 0, depth: 1, type: 'button', label: 'Delete', identifier: 'delete', rect: { x: 0, y, width: 390, height: 44 } });
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove('@e11', 200), { ...remove('@e12', 300), index: 11 }] }));
+    await sleep(150);
     await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    await sleep(100);
+    // The tap brings a list whose rows each carry an identical Delete button, so the next tap waits out the transition.
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove('@e11', 200), { ...remove('@e12', 300), index: 11 }] }));
     const [, rowB] = await h.handle.locate!(testIdQuery('delete'), operation());
     if (rowB === undefined) throw new Error('row B not located');
     // Row A leaves and row C arrives: row B settles 10 points lower, still the second Delete is now row C's.
@@ -928,6 +971,51 @@ describe('deterministic actions', () => {
 
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e20' });
   });
+
+  it('sends nothing and asks for the locator again when an alike control moved into its place within 100 ms of the last action', async () => {
+    const h = harness({ transition: 500 });
+    await openHandle(h);
+    const remove = (ref: string, y: number, index: number) => ({ ref, index, parentIndex: 0, depth: 1, type: 'button', label: 'Delete', identifier: 'delete', rect: { x: 0, y, width: 390, height: 44 } });
+    await sleep(600);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove('@e11', 200, 10), remove('@e12', 300, 11)] }));
+    const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
+    if (second === undefined) throw new Error('second Delete not located');
+    // The rows slide down by one row, so the first Delete takes the second's place.
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove('@e20', 300, 10), remove('@e21', 400, 11)] }));
+
+    await expect(h.handle.perform!(second.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(1);
+  });
+
+  it('taps an iOS text listed inside an alike StaticText at the same bounds', async () => {
+    const h = harness({ transition: 120 });
+    h.fake.respond('capture.snapshot', () => golden('ios', 'login-form'));
+    await openHandle(h);
+    const hint = await observed(h, 'Use tester@tester.army / benchmark123');
+
+    await h.handle.perform!(hint.ref, { kind: 'tap' }, test());
+
+    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: expect.stringMatching(/^@e[56]$/) });
+  });
+
+  for (const origin of ['test', 'agent'] as const) {
+    it.each([
+      ['an iOS text inside an alike StaticText', 'ios', 'login-form', (node: SemanticNode) => node.name === 'Use tester@tester.army / benchmark123'],
+      ['an Android scroll view inside unnamed wrappers', 'android', 'choice-controls', (node: SemanticNode) => node.attributes?.['class'] === 'android.widget.ScrollView' && node.rect?.y === 210],
+    ] as const)(`swipes %s at the same bounds for ${origin}`, async (_name, platform, scenario, matches) => {
+      const h = harness({ platform, transition: 0 });
+      h.fake.respond('capture.snapshot', () => golden(platform, scenario));
+      await openHandle(h);
+      const target = [...walk(await screenRootOf(h))].find(matches);
+      if (target === undefined) throw new Error('target not observed');
+
+      await h.handle.perform!(target.ref, { kind: 'swipe', direction: 'up' }, { ...operation(), origin });
+
+      expect(h.fake.methods()).toContain('interactions.swipe');
+    });
+  }
 
   it('sends nothing and asks for the locator again when two alike controls are as close to where it was', async () => {
     const h = harness({ transition: 120 });
@@ -1187,6 +1275,20 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
     await expect(h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: ORIGIN_UNKNOWN_SWIPE,
+    });
+    expect(h.fake.methods()).not.toContain('interactions.swipe');
+  });
+
+  it.each(['test', 'agent'] as const)('refuses a node swipe for %s aimed from a capture without the window origin even when the re-read places it', async (origin) => {
+    const h = harness({ settle: false, transition: 0 });
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ORIGIN_UNKNOWN_SNAPSHOT);
+    const scroller = await observed(h, 'Scroller');
+    h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
+
+    await expect(h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, { ...operation(), origin })).rejects.toMatchObject({
       code: 'NOT_ACTIONABLE',
       message: ORIGIN_UNKNOWN_SWIPE,
     });
@@ -1455,6 +1557,25 @@ describe('deterministic actions', () => {
       return { ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove(`@d${y}`, y ?? 0, 10), remove(`@d${(y ?? 0) + 100}`, (y ?? 0) + 100, 11)] };
     });
     await openHandle(h);
+    const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
+    if (second === undefined) throw new Error('second Delete not located');
+
+    await expect(h.handle.perform!(second.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+
+    expect(h.fake.methods()).not.toContain('interactions.press');
+  });
+
+  it('sends nothing and asks for the locator again when the only read the Android launch check fits finds an alike control moved into its place', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    await openHandle(h);
+    const ys = [200, 300];
+    // Each capture takes 950 ms, so after the first read of the check the next would end past 2 seconds.
+    h.fake.respond('capture.snapshot', async () => {
+      await sleep(950);
+      const y = ys.length > 1 ? ys.shift() : ys[0];
+      const remove = (ref: string, at: number, index: number) => ({ ref, index, parentIndex: 0, depth: 1, type: 'android.widget.Button', label: 'Delete', identifier: 'delete', rect: { x: 0, y: at, width: 390, height: 44 } });
+      return { ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, remove(`@d${y}`, y ?? 0, 10), remove(`@d${(y ?? 0) + 100}`, (y ?? 0) + 100, 11)] };
+    });
     const [, second] = await h.handle.locate!(testIdQuery('delete'), operation());
     if (second === undefined) throw new Error('second Delete not located');
 
