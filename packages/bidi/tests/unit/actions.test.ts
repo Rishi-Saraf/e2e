@@ -235,7 +235,7 @@ describe('dragTo', () => {
   it.each(['none', 'cancelled'] as const)('drags with the pointer when the HTML drag answers %s', async (answer) => {
     const { tab, inputs } = scriptedTab((name) => ({ value: name === 'htmlDrag' ? answer : null }), () => ({ type: 'null' }));
     await performAtPoint(tab, { x: 10, y: 10 }, { kind: 'dragTo', target: { x: 50, y: 50 } }, budgetFor('dragTo'));
-    expect(pointer(inputs)).toEqual(['move 10,10', 'pointerDown', 'move 30,30', 'move 50,50', 'move 50,50', 'pointerUp']);
+    expect(pointer(inputs)).toEqual(['move 10,10', 'pointerDown', 'move 30,30', 'move 50,50', 'pointerUp']);
   });
 
   it.each(['dropped', 'refused'] as const)('presses no button when the HTML drag answers %s', async (answer) => {
@@ -335,7 +335,7 @@ describe('type', () => {
 });
 
 describe('type with replace', () => {
-  const focusedOp = (selected: boolean) => (name: string, args: unknown[]) => ({ value: name !== 'focused' ? null : args[0] === 'takesText' ? true : selected ? true : null });
+  const focusedOp = (selected: boolean) => (name: string, args: unknown[]) => ({ value: name !== 'focused' ? null : args[0] === 'prepareType' ? (selected ? 'ok' : 'lostFocus') : null });
 
   it('sends no key when focus left before the content was selected', async () => {
     const { tab, inputs } = scriptedTab(focusedOp(false), () => ({ type: 'null' }));
@@ -343,15 +343,12 @@ describe('type with replace', () => {
     expect(inputs).toEqual([]);
   });
 
-  it('deletes the selection, then types', async () => {
+  it('deletes the selection, then types in one input call', async () => {
     const { tab, inputs } = scriptedTab(focusedOp(true), () => ({ type: 'null' }));
     await typeText(tab, 'new', true, budgetFor('type'));
     const keys = (inputs as { actions: { actions: { type: string; value: string }[] }[] }[]).map((input) => input.actions.flatMap((source) => source.actions.map((each) => `${each.type} ${each.value}`)));
     // U+E017 is the protocol's Delete key.
-    expect(keys).toEqual([
-      ['keyDown \uE017', 'keyUp \uE017'],
-      ['keyDown n', 'keyUp n', 'keyDown e', 'keyUp e', 'keyDown w', 'keyUp w'],
-    ]);
+    expect(keys).toEqual([['keyDown \uE017', 'keyUp \uE017', 'keyDown n', 'keyUp n', 'keyDown e', 'keyUp e', 'keyDown w', 'keyUp w']]);
   });
 });
 

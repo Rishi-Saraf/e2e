@@ -28,7 +28,7 @@ import { answerOr, type Budget } from './budget.ts';
 import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
 import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
-import type { NodeOps, Readiness } from './in-page/node-ops.ts';
+import type { NodeOps } from './in-page/node-ops.ts';
 import type { NodeHome, Tab } from './tab.ts';
 
 /** How long a long press holds by default. */
@@ -74,8 +74,8 @@ interface Box {
 /** What `probeActionable` answers. */
 type ActionableProbe = Awaited<ReturnType<NodeOps['probeActionable']>>;
 
-/** The checks `waitReady` runs: the `NodeOps` that answer `Readiness`. */
-type ReadinessCheck = { [K in keyof NodeOps]: ReturnType<NodeOps[K]> extends Readiness ? K : never }[keyof NodeOps];
+/** What `fillValue` answers. */
+type FillOutcome = ReturnType<NodeOps['fillValue']>;
 
 function op<K extends keyof NodeOps>(target: Pick<WaitTarget, 'home'>, name: K, ...args: Parameters<NodeOps[K]>): Promise<Awaited<ReturnType<NodeOps[K]>>> {
   return target.home.tab.op(target.home, name, ...args);
@@ -120,7 +120,7 @@ export function performOnNode(context: ActionContext, home: NodeHome, action: Lo
     case 'focus':
       return focus(step);
     case 'blur':
-      return waitReady(step, 'checkConnected').then(() => budget.send(() => op(step, 'blur')));
+      return budget.send(() => op(step, 'blur'));
     case 'scrollIntoView':
       return scrollIntoView(step);
     case 'fill':
@@ -193,14 +193,21 @@ export async function scrollTabTo(tab: Tab, edge: ActionOf<'scrollTo'>['edge'], 
 
 /** Types into the focused element, one character at a time: no key goes out once the caller stopped waiting. */
 export async function typeText(tab: Tab, text: string, replace: boolean, budget: Budget): Promise<void> {
-  if ((await tab.focused('takesText')) !== true) throw notActionable('nothing that takes text has keyboard focus; tap the field first');
-  if (replace) {
-    // Selected in the page rather than with a shortcut, which a browser driven this way does not run on every platform.
-    // Focus that left between the check and here would send the Delete to whatever holds it now.
-    if ((await budget.send(() => tab.focused('selectAll'))) !== true) throw lostFocus();
-    await budget.send(() => tab.keyboard.press('Delete'));
+  if (!replace) {
+    if ((await tab.focused('takesText')) !== true) throw notActionable('nothing that takes text has keyboard focus; tap the field first');
+    await typeKeys(tab, text, 0, budget);
+    return;
   }
-  await typeKeys(tab, text, 0, budget);
+  const earlier = budget.sent;
+  // Selected in the page rather than with a shortcut, which a browser driven this way does not run on every platform.
+  // Checking focus and selecting in one call avoids a second focused-frame lookup; a `noText` refusal mutates nothing.
+  const state = await budget.send(() => tab.focused('prepareType', true));
+  if (state !== 'ok') {
+    if (!earlier && state === 'noText') budget.withdraw();
+    if (state === 'lostFocus') throw lostFocus();
+    throw notActionable('nothing that takes text has keyboard focus; tap the field first');
+  }
+  await budget.send(() => tab.keyboard.type(text, { clear: true }));
 }
 
 /** Types text into whatever holds focus, key by key, `delayMs` apart. */
@@ -224,24 +231,6 @@ export async function pressKey(tab: Tab, key: string, budget: Budget): Promise<v
 }
 
 // --- waits ---
-
-/** Waits until a page-side check passes, for actions that need no point. Gives up with the check's last reason at the deadline. */
-async function waitReady<K extends ReadinessCheck>(target: WaitTarget, check: K, ...args: Parameters<NodeOps[K]>): Promise<void> {
-  let reason = '';
-  await pollCondition({
-    deadline: target.deadline,
-    signal: target.call.signal,
-    negated: false,
-    evaluate: async () => {
-      const state = (await op(target, check, ...args)) as Readiness;
-      if (state.ok) return true;
-      if (state.final === true) throw notActionable(`the element cannot take the action: ${state.reason}`);
-      reason = state.reason;
-      return false;
-    },
-    onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
-  });
-}
 
 /**
  * Waits until the node can take a pointer action, then returns the point to
@@ -320,7 +309,6 @@ async function tap(step: Step, action: ActionOf<'tap' | 'doubleTap' | 'secondary
 }
 
 async function focus(step: Step): Promise<void> {
-  await waitReady(step, 'checkConnected');
   if ((await step.budget.send(() => op(step, 'focus'))) === 'moved') throw lostFocus();
 }
 
@@ -343,9 +331,29 @@ async function scrollIntoView(step: Step): Promise<void> {
 
 async function fill(step: Step, value: string): Promise<void> {
   const { budget, home } = step;
-  await waitReady(step, 'checkEditable');
-  // Date/time/color/range inputs set their value directly; text fields focus, select, and insert text in one round-trip.
-  const outcome = await budget.send(() => op(step, 'fillValue', value));
+  let reason = '';
+  let outcome: FillOutcome | undefined;
+  // Checks editability and sets/inserts in one round-trip; a refusal mutates nothing so `withdraw` restores retryability.
+  await pollCondition({
+    deadline: step.deadline,
+    signal: step.call.signal,
+    negated: false,
+    evaluate: async () => {
+      if (step.deadline.expired() || step.call.signal.aborted) return false;
+      const earlier = budget.sent;
+      const tried = await budget.send(() => op(step, 'fillValue', value));
+      if (tried.kind === 'notReady') {
+        if (!earlier) budget.withdraw();
+        if (tried.final === true) throw notActionable(`the element cannot take the action: ${tried.reason}`);
+        reason = tried.reason;
+        return false;
+      }
+      outcome = tried;
+      return true;
+    },
+    onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
+  });
+  if (outcome === undefined || outcome.kind === 'notReady') throw notActionable(`the element cannot take the action: ${reason}`);
   if (outcome.kind === 'set') {
     if (!outcome.result.ok) throw notActionable(outcome.result.reason);
     return;
@@ -413,16 +421,30 @@ async function leftChecked(step: Step): Promise<boolean | null> {
 
 async function press(step: Step, action: ActionOf<'press'>): Promise<void> {
   const chord = keyChord(action.key);
-  await waitReady(step, 'checkConnected');
   await step.budget.send(() => op(step, 'focus'));
   await step.budget.send(() => step.home.tab.keyboard.pressChord(chord.key, chord.modifiers));
 }
 
 async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promise<void> {
   const option = typeof action.value === 'string' ? { label: action.value } : action.value;
-  await waitReady(step, 'checkSelect', option);
-  const outcome = await step.budget.send(() => op(step, 'selectOption', option));
-  if (!outcome.ok) throw notActionable(outcome.reason);
+  let reason = '';
+  await pollCondition({
+    deadline: step.deadline,
+    signal: step.call.signal,
+    negated: false,
+    evaluate: async () => {
+      if (step.deadline.expired() || step.call.signal.aborted) return false;
+      const earlier = step.budget.sent;
+      const outcome = await step.budget.send(() => op(step, 'trySelectOption', option));
+      if (outcome.kind === 'selected') return true;
+      if (outcome.kind === 'failed') throw notActionable(outcome.reason);
+      if (!earlier) step.budget.withdraw();
+      if (outcome.final === true) throw notActionable(`the element cannot take the action: ${outcome.reason}`);
+      reason = outcome.reason;
+      return false;
+    },
+    onTimeout: () => notActionable(`the element cannot take the action: ${reason}`),
+  });
 }
 
 /**
@@ -555,7 +577,6 @@ async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
 
 /** Scrolls the node's container to an edge, then waits for it to stay there, as content that loads on reaching the edge may move it. */
 async function scrollTo(step: Step, action: ActionOf<'scrollTo'>): Promise<void> {
-  await waitReady(step, 'checkConnected');
   await pollCondition({
     deadline: step.deadline,
     signal: step.call.signal,
@@ -578,8 +599,7 @@ async function hover(budget: Budget, tab: Tab, at: ViewportPoint): Promise<void>
 
 /** Presses at a point and holds for `durationMs`, never past the operation's end, and releases whatever happens. */
 async function longPress(budget: Budget, tab: Tab, at: ViewportPoint, durationMs = LONG_PRESS_MS): Promise<void> {
-  await budget.send(() => tab.mouse.move(at.x, at.y));
-  await budget.send(() => tab.mouse.down());
+  await budget.send(() => tab.mouse.moveAndDown(at.x, at.y));
   const held = Math.min(durationMs, Math.max(0, budget.deadline.remaining() - RELEASE_MARGIN_MS));
   try {
     await sleep(held, budget.call.signal);
@@ -601,8 +621,8 @@ async function longPress(budget: Budget, tab: Tab, at: ViewportPoint, durationMs
  */
 async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () => Promise<ViewportPoint>, durationMs?: number, html = false): Promise<void> {
   const { mouse } = tab;
-  await budget.send(() => mouse.move(from.x, from.y));
   if (html) {
+    await budget.send(() => mouse.move(from.x, from.y));
     const to = await target();
     const dragged = await budget.send(() => tab.call('htmlDrag', from.x, from.y, to.x, to.y));
     if (dragged === 'dropped' || dragged === 'refused') {
@@ -611,19 +631,28 @@ async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () =>
     }
     // An app that cancels `dragstart` follows the pointer itself (a sortable list), so the drag is the pointer's. The pointer's own
     // drag fires `dragstart` once more, which the app cancels again.
+    await budget.send(() => mouse.down());
+  } else {
+    await budget.send(() => mouse.moveAndDown(from.x, from.y));
   }
-  await budget.send(() => mouse.down());
+  let released = false;
   try {
     // Measured again: an app may rearrange on the press (a list lifting the item).
     const to = await target();
-    const steps = durationMs === undefined ? 2 : Math.max(2, Math.round(durationMs / FRAME_MS));
+    if (durationMs === undefined) {
+      released = true;
+      await budget.send(() => mouse.dragFinish([{ x: from.x + (to.x - from.x) / 2, y: from.y + (to.y - from.y) / 2 }, to]));
+      return;
+    }
+    const steps = Math.max(2, Math.round(durationMs / FRAME_MS));
     for (let index = 1; index <= steps; index += 1) {
       await budget.send(() => mouse.move(from.x + ((to.x - from.x) * index) / steps, from.y + ((to.y - from.y) * index) / steps));
-      if (durationMs !== undefined) await sleep(durationMs / steps, budget.call.signal);
+      await sleep(durationMs / steps, budget.call.signal);
     }
-    await budget.send(() => mouse.move(to.x, to.y));
+    released = true;
+    await budget.send(() => mouse.dragFinish([to]));
   } finally {
-    await mouse.up();
+    if (!released) await mouse.up();
   }
 }
 

@@ -243,12 +243,18 @@ export class Keyboard {
     this.held.delete(value);
   }
 
-  /** Types `text` as key presses, one per character, in one call. */
-  async type(text: string): Promise<void> {
+  /** Types `text` as key presses, one per character, in one call; with `clear`, sends Delete first in the same call. */
+  async type(text: string, options?: { readonly clear?: boolean }): Promise<void> {
     const values = [...text].map(keyValue);
-    if (values.length === 0) return;
-    await this.send(values.flatMap((value): KeyAction[] => [{ type: 'keyDown', value }, { type: 'keyUp', value }]));
+    const actions: KeyAction[] = [];
+    const clear = options?.clear === true;
+    const del = clear ? keyValue('Delete') : undefined;
+    if (del !== undefined) actions.push({ type: 'keyDown', value: del }, { type: 'keyUp', value: del });
+    for (const value of values) actions.push({ type: 'keyDown', value }, { type: 'keyUp', value });
+    if (actions.length === 0) return;
+    await this.send(actions);
     // Each keyUp released its key in the protocol, as a press does, even one the test held down before.
+    if (del !== undefined) this.held.delete(del);
     for (const value of values) this.held.delete(value);
   }
 
@@ -302,6 +308,45 @@ export class Mouse {
     const code = BUTTONS[button];
     this.pressed.delete(code);
     await this.pointer([{ type: 'pointerUp', button: code }]);
+  }
+
+  /** Moves to `(x, y)` and presses `button` down in one protocol call. */
+  async moveAndDown(x: number, y: number, button: MouseButton = 'left'): Promise<void> {
+    const code = BUTTONS[button];
+    const to = { x: Math.round(x), y: Math.round(y) };
+    if (to.x !== 0 || to.y !== 0) this.onPointerMove?.(false);
+    await this.pointer([
+      { type: 'pointerMove', ...to, origin: 'viewport', ...(this.pressed.size > 0 ? { pressure: PRESSED } : {}) },
+      { type: 'pointerDown', button: code, pressure: PRESSED },
+    ]);
+    this.x = to.x;
+    this.y = to.y;
+    this.pressed.add(code);
+    if (to.x === 0 && to.y === 0) this.onPointerMove?.(true);
+  }
+
+  /** Moves through `points` while holding `button` and releases it in one protocol call. */
+  async dragFinish(points: readonly { readonly x: number; readonly y: number }[], button: MouseButton = 'left'): Promise<void> {
+    const code = BUTTONS[button];
+    const steps: PointerStep[] = [];
+    let last = { x: this.x, y: this.y };
+    for (const point of points) {
+      last = { x: Math.round(point.x), y: Math.round(point.y) };
+      if (last.x !== 0 || last.y !== 0) this.onPointerMove?.(false);
+      steps.push({ type: 'pointerMove', ...last, origin: 'viewport', pressure: PRESSED });
+    }
+    steps.push({ type: 'pointerUp', button: code });
+    this.pressed.delete(code);
+    try {
+      await this.pointer(steps);
+    } catch (cause) {
+      // Release the held button on a failing move so subsequent actions do not inherit a stuck press.
+      await this.pointer([{ type: 'pointerUp', button: code }]).catch(() => undefined);
+      throw cause;
+    }
+    this.x = last.x;
+    this.y = last.y;
+    if (last.x === 0 && last.y === 0) this.onPointerMove?.(true);
   }
 
   /** Moves to the point and clicks `count` times in a row, in one call, so the browser counts them as one multi-click. */

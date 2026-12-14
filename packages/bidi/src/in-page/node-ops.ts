@@ -30,10 +30,20 @@ type ActionableProbe =
 
 /** Outcome of a combined `fillValue` operation on an editable element. */
 type FillOutcome =
+  | { readonly kind: 'notReady'; readonly reason: string; readonly final?: true }
   | { readonly kind: 'set'; readonly result: Readiness }
   | { readonly kind: 'inserted' }
   | { readonly kind: 'type' }
   | { readonly kind: 'lostFocus' };
+
+/** Outcome of checking and selecting an option on a `<select>` in one call. */
+type SelectOutcome =
+  | { readonly kind: 'notReady'; readonly reason: string; readonly final?: true }
+  | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'selected' };
+
+/** Outcome of checking focus and optionally selecting contents before typing. */
+type PrepareTypeOutcome = 'noText' | 'lostFocus' | 'ok';
 
 /** Outcome of checking a control before toggling its checked state. */
 type CheckState = { readonly kind: 'none' | 'already' | 'radio' | 'toggle' };
@@ -47,8 +57,6 @@ type FileInputState =
 
 /** Every operation `nodeOp` runs, by name. A text node acts through its element. */
 export interface NodeOps {
-  /** In the document. */
-  checkConnected(): Readiness;
   /** In the document, visible, and enabled when `enabled` asks. */
   checkEnabled(enabled: boolean): Readiness;
   /** Whether a click at the viewport point lands on the element, a node inside it, or a label for it. */
@@ -119,8 +127,12 @@ export interface NodeOps {
   scrollToEdge(edge: 'top' | 'bottom' | 'left' | 'right'): { readonly atEdge: boolean };
   /** Checks enabled/visible, scrolls into view, waits for a stable box, re-checks enabled, clips to the document viewport, and hit-tests in one call. */
   probeActionable(enabled: boolean, center: boolean): Promise<ActionableProbe>;
-  /** Runs `setValue`, else `selectContents` + `insertText`, in one call. */
+  /** Checks `checkEditable`, then runs `setValue`, else `selectContents` + `insertText`, in one call. */
   fillValue(value: string): FillOutcome;
+  /** Checks `checkSelect`, then runs `selectOption`, in one call. */
+  trySelectOption(wanted: WantedOption): SelectOutcome;
+  /** Checks `takesText`, and when `replace` is true runs `selectAll`, in one call. */
+  prepareType(replace: boolean): PrepareTypeOutcome;
   /** Reads checked state and native-radio refusal for `check`/`uncheck` in one call. */
   checkState(want: boolean): CheckState;
   /** Checks whether a node is a file chooser trigger, a busy file input, an invalid file input, or ready for `count` files. */
@@ -385,10 +397,6 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     return { intersects: inside > 0, ratio };
   };
   const ops: NodeOps = {
-    checkConnected() {
-      live();
-      return { ok: true };
-    },
     checkEnabled(enabled) {
       const element = live();
       if (enabled && isDisabled(element)) return { ok: false, reason: 'it is disabled' };
@@ -720,10 +728,23 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return { ok: true, point: centre, ownBox: ops.box() };
     },
     fillValue(value) {
+      const ready = ops.checkEditable();
+      if (!ready.ok) return { kind: 'notReady', reason: ready.reason, ...(ready.final === true ? { final: true } : {}) };
       const set = ops.setValue(value);
       if (set !== null) return { kind: 'set', result: set };
       if (!ops.selectContents()) return { kind: 'lostFocus' };
       return ops.insertText(value) ? { kind: 'inserted' } : { kind: 'type' };
+    },
+    trySelectOption(wanted) {
+      const ready = ops.checkSelect(wanted);
+      if (!ready.ok) return { kind: 'notReady', reason: ready.reason, ...(ready.final === true ? { final: true } : {}) };
+      const outcome = ops.selectOption(wanted);
+      return outcome.ok ? { kind: 'selected' } : { kind: 'failed', reason: outcome.reason };
+    },
+    prepareType(replace) {
+      if (!ops.takesText()) return 'noText';
+      if (replace && !ops.selectAll()) return 'lostFocus';
+      return 'ok';
     },
     checkState(want) {
       const now = ops.readChecked();

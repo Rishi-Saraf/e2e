@@ -245,4 +245,55 @@ describe('Mouse', () => {
       ],
     });
   });
+
+  it('batches moveAndDown and dragFinish into single input.performActions calls', async () => {
+    const sent: unknown[] = [];
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const parsed = JSON.parse(message) as { id: number; params: unknown };
+        sent.push(parsed.params);
+        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id: parsed.id, result: {} })));
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const mouse = new Mouse(new BidiConnection(transport), () => 'context');
+    await mouse.moveAndDown(10, 20);
+    await mouse.dragFinish([{ x: 30, y: 40 }, { x: 50, y: 60 }]);
+    expect(sent).toEqual([
+      {
+        context: 'context',
+        actions: [
+          {
+            type: 'pointer',
+            id: 'e2e-mouse',
+            parameters: { pointerType: 'mouse' },
+            actions: [
+              { type: 'pointerMove', x: 10, y: 20, origin: 'viewport' },
+              { type: 'pointerDown', button: 0, pressure: 0.5 },
+            ],
+          },
+        ],
+      },
+      {
+        context: 'context',
+        actions: [
+          {
+            type: 'pointer',
+            id: 'e2e-mouse',
+            parameters: { pointerType: 'mouse' },
+            actions: [
+              { type: 'pointerMove', x: 30, y: 40, origin: 'viewport', pressure: 0.5 },
+              { type: 'pointerMove', x: 50, y: 60, origin: 'viewport', pressure: 0.5 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
 });
