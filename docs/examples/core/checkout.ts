@@ -3,13 +3,13 @@ import { web } from '@e2e-dev/web/engine';
 import { gateway } from 'ai';
 import { z } from 'zod';
 
-await using root = await launch(web(), {
+await using context = await launch(web(), {
+  name: 'best-coupon',
   app: { url: 'https://shop.example.com' },
   agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
   // An explicit mode records in CI too, where a defaulted one only replays.
   cache: { dir: '.shop-bot/cache', mode: 'read-write' },
 });
-await using context = await root.create({ name: 'best-coupon' });
 await context.screen.navigate('/products/A-1001');
 
 await context.agent.act('Add the item to the cart and apply the coupon with the largest discount');

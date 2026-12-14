@@ -70,10 +70,9 @@ members, such as `context.cookies()`.
 import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
-await using root = await launch(web(), { app: { url: 'https://shop.example.com' } });
+await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
 
 for (const sku of ['A-1001', 'B-2040']) {
-  await using context = await root.create({ name: sku });
   await context.screen.navigate(`/products/${sku}`);
   const soldOut = context.screen.getByText('Sold out', { exact: false, visible: true });
   if (await soldOut.isVisible()) continue;
@@ -90,7 +89,7 @@ returned a host whose `newSession()` opened one.
 
 `screen` is the same API as in a test: see [screen](/reference/screen).
 Use `await using` for each context. It closes that context at the end of
-the block. The shared worker stays open until the last context closes.
+the block.
 `await using` needs Node.js 24 or Bun. On Node.js 22, call `close()` in a
 `finally` block.
 
@@ -105,14 +104,13 @@ try {
 
 | Rule | Behavior |
 | --- | --- |
-| Engine instances | Contexts may share one engine instance: each `launch()` starts its own worker, such as its own browser. |
-| More contexts | `context.create()` opens another context on the same worker, with storage of its own: a second user. Any number may be open at once. On `desktop()` it throws `UNSUPPORTED_CAPABILITY`: a desktop worker drives one context. |
+| More contexts | Call [`launch` again](#several-users). Each call has its own worker and storage. |
 | Devices | Each `mobile()` launch claims its own device session. See [Several launches on devices](#several-launches-on-devices). |
 | App launch | Nothing opens until `context.app.open()` or `screen.navigate()`. A `screen` read or action before that fails with `APP_NOT_OPEN`. |
-| Timeouts | Actions, waits, and reads default to 30s; `screen.navigate()` and `app.open()` default to 120s. Override with `launch({ timeout })`. |
-| Cancellation | Pass an `AbortSignal` to `launch({ signal })` or `create({ signal })`. |
+| Timeouts | Actions, waits, and reads default to 30s; `screen.navigate()` and `app.open()` default to 120s. Override with `launch(engine, { timeout })`. |
+| Cancellation | Pass an `AbortSignal` in the launch options. |
 | Ctrl-C | `launch` installs no signal handlers. Abort the signal from your own `SIGINT` handler to cancel work. Close each context with `await using` or in `finally`. |
-| Files | Screenshots and downloads go to a temp folder that's deleted when the last context closes. Pass `artifactsDir` to keep them. |
+| Files | Screenshots and downloads go to a temp folder that's deleted when that context closes. Pass `artifactsDir` to keep them. |
 
 On Ctrl-C, the interrupted call throws `CANCELLED` and `await using` closes
 the context as the script leaves the block.
@@ -126,6 +124,28 @@ await context.app.open();
 ```
 
 The [reference](/reference/core) lists every option.
+
+### Several users
+
+Each `launch` starts an independent worker, even when you pass the same
+engine twice. With local `web()`, Alice and Bob get separate browser processes.
+Closing Alice leaves Bob running.
+
+```ts
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const browser = web();
+const app = { url: 'https://shop.example.com' };
+await using alice = await launch(browser, { app, name: 'alice' });
+await using bob = await launch(browser, { app, name: 'bob' });
+await alice.screen.navigate('/chat');
+await bob.screen.navigate('/chat');
+```
+
+Use `context.newScreen()` for another tab with the same user's storage.
+In an e2e test, the [launch fixture](/reference/context#launch) gets the
+engine from the target and handles cleanup.
 
 <a id="several-hosts-on-devices" />
 
@@ -231,14 +251,13 @@ like a document-based app, needs `headed: true` or
 ## Keep a signed-in state
 
 `context.storage.get()` reads a browser context's cookies and local storage
-as one `Blob`. Pass it to `create({ storage })`, or to `launch({ storage })`
-in a later run, to start signed in. `storage.set(blob)` replaces the storage
+as one `Blob`. Pass it to `launch` to start signed in. `storage.set(blob)` replaces the storage
 of an open context, and `storage.clear()` empties it. An engine with no
 storage to read, such as `mobile()`, throws `UNSUPPORTED_CAPABILITY`.
 
 ```ts
 const storage = await context.storage.get();
-await using next = await context.create({ storage });
+await using next = await launch(web(), { app: { url: 'https://shop.example.com' }, storage });
 ```
 
 The blob holds credentials in the clear: keep it out of logs and version
@@ -301,7 +320,6 @@ try {
 | `ACTION_FAILED` | The action did not finish. It may still have reached the app, so do not repeat a payment. |
 | `APP_UNREACHABLE` | Nothing answered at the app's URL. |
 | `CANCELLED` | A `signal` aborted the operation, or the context is disposed of. |
-| `WORKER_PROTOCOL` | `create()` after a context's cleanup failed, which retires its worker. |
 
 [Errors](/reference/errors) lists every code.
 
@@ -319,13 +337,13 @@ import { web } from '@e2e-dev/web/engine';
 import { gateway } from 'ai';
 import { z } from 'zod';
 
-await using root = await launch(web(), {
+await using context = await launch(web(), {
+  name: 'best-coupon',
   app: { url: 'https://shop.example.com' },
   agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
   // An explicit mode records in CI too, where a defaulted one only replays.
   cache: { dir: '.shop-bot/cache', mode: 'read-write' },
 });
-await using context = await root.create({ name: 'best-coupon' });
 await context.screen.navigate('/products/A-1001');
 
 await context.agent.act('Add the item to the cart and apply the coupon with the largest discount');
@@ -359,9 +377,9 @@ test runner starts services for tool factories.
 
 Set `cache` on `launch` to record passing `agent.act` steps and replay them
 on future runs without a model call. Give each flow a stable context name
-with `root.create({ name: 'best-coupon' })`. The cache also uses the app,
+with `launch(web(), { app, name: 'best-coupon' })`. The cache also uses the app,
 agent name, instruction, params and occurrence within that context.
-The root and unnamed contexts share the default scope.
+A one-off launch without a name uses the default scope.
 
 Recordings are saved when the context is disposed of, as long as a check
 like `locator.waitFor()`, `agent.assert()`, or `agent.waitFor()` passed
@@ -379,12 +397,11 @@ See [Caching](/cache) for how replay and self-healing work.
 ## Use in another test runner
 
 Keep Playwright Test, Vitest, or another test runner for collection, retries, assertions, and
-reports, and drive e2e's engines and agent through `@e2e-dev/core`. Launch one
-context per worker or test file.
+reports, and drive e2e's engines and agent through `@e2e-dev/core`. Use a stable name and a fresh context per test.
 
 <Tabs>
   <Tab title="Playwright Test">
-    Launch one browser per worker. Use Playwright's test ID to give each
+    Use Playwright's test ID to give each
     test its own context and recordings. Attach a failure screenshot
     before closing the context.
 
@@ -394,20 +411,14 @@ context per worker or test file.
     import { web, type WebEngine } from '@e2e-dev/web/engine';
     import { gateway } from 'ai';
 
-    type Shop = Context<WebEngine>;
-
-    export const test = base.extend<{ shop: Shop }, { root: Shop }>({
-      root: [async ({}, use) => {
-        await using root = await launch(web(), {
+    export const test = base.extend<{ shop: Context<WebEngine> }>({
+      shop: async ({}, use, testInfo) => {
+        await using shop = await launch(web(), {
+          name: testInfo.testId,
           app: { url: 'http://127.0.0.1:3000' },
           agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
           cache: { dir: '.e2e/cache' },
         });
-        await use(root);
-      }, { scope: 'worker' }],
-
-      shop: async ({ root }, use, testInfo) => {
-        await using shop = await root.create({ name: testInfo.testId });
         await shop.app.open();
         await use(shop);
         if (testInfo.status !== testInfo.expectedStatus) {
@@ -428,30 +439,23 @@ context per worker or test file.
     ```
   </Tab>
   <Tab title="Vitest">
-    Launch one browser per file with a file-scoped fixture, and create one
-    context per test with Vitest's `signal` so a test timeout cancels running
+    Pass Vitest's `signal` so a test timeout cancels running
     actions. Here the test title doubles as a context name. For titles with
-    spaces, use a stable ID that fits the [name rules](/reference/core#create).
+    spaces, use a stable ID that fits the [name rules](/reference/core#name).
 
     ```ts title="tests/checkout.test.ts"
-    import { expect, test as base } from 'vitest';
-    import { launch, type Context } from '@e2e-dev/core';
-    import { web, type WebEngine } from '@e2e-dev/web/engine';
+    import { expect, test } from 'vitest';
+    import { launch } from '@e2e-dev/core';
+    import { web } from '@e2e-dev/web/engine';
     import { gateway } from 'ai';
 
-    const test = base.extend<{ shop: Context<WebEngine> }>({
-      shop: [async ({}, use) => {
-        await using shop = await launch(web(), {
-          app: { url: 'http://127.0.0.1:3000' },
-          agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
-          cache: { dir: '.e2e/cache' },
-        });
-        await use(shop);
-      }, { scope: 'file' }],
-    });
-
-    test('applies-a-coupon', async ({ shop, signal, task }) => {
-      await using context = await shop.create({ name: task.name, signal });
+    test('applies-a-coupon', async ({ signal, task }) => {
+      await using context = await launch(web(), {
+        name: task.name, signal,
+        app: { url: 'http://127.0.0.1:3000' },
+        agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+        cache: { dir: '.e2e/cache' },
+      });
       await context.screen.navigate('/products/A-1001');
       await context.agent.act('add the item to the cart and apply SAVE10');
       await context.screen.getByRole('button', /pay now/i).waitFor();
@@ -464,9 +468,9 @@ context per worker or test file.
 
 | Rule | Why |
 | --- | --- |
-| One launch per worker or file | Each `launch()` starts its own browser or claims its own device. On a browser, `create()` gives each test a fresh context; on a device, reset the app with `storage.clear()`. |
+| Worker lifetime | Each test starts its own worker. Closing the context releases it. |
 | Signals | `launch` installs no signal handlers, so your runner's `SIGINT` and `SIGTERM` handling and fixture teardown stay in charge. |
-| Cancellation and timeouts | Pass your runner's `AbortSignal` (such as Vitest's `signal`) to `create({ signal })`. In Playwright Test, omit `signal` so fixture teardown still has its own budget to capture failure screenshots. `launch({ timeout })` sets the per-operation default. |
+| Cancellation and timeouts | Pass your runner's `AbortSignal` (such as Vitest's `signal`) to `launch(engine, { name, signal })`. In Playwright Test, omit `signal` so fixture teardown still has its own budget to capture failure screenshots. `launch(engine, { timeout })` sets the per-operation default. |
 | Confirm cached steps | Give each test a stable context name. Follow `agent.act()` with a check like `locator.waitFor()` so `close()` saves the recording. |
 | Keep artifacts | Pass `artifactsDir` to `launch()` to keep screenshots and recordings after `close()`, or attach them during test teardown while the context is still open. |
 

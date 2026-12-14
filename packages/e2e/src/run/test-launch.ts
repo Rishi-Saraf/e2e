@@ -146,6 +146,7 @@ async function openNamedClient(environment: TestEnvironment, executor: WorkerEng
   try {
     if (signal.aborted) throw new InfrastructureError('CANCELLED', 'launch() was cancelled before opening the client');
     if (!shared) worker = await openWorker({
+      onLaunchCleanupFailure: guest.onLaunchCleanupFailure,
       reservedResources: executor.reservedResources(target.engine.name),
       config, target, env: {}, headed: executor.headed, signal, services: environment.services,
       ...(environment.debug === undefined ? {} : { debug: environment.debug }),

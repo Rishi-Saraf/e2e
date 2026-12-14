@@ -874,6 +874,30 @@ test('acts on peer', async ({ launch }) => {
   }
 }, 60_000);
 
+it('fails cleanup when a caught cross-target startup error also fails to release its resources', async () => {
+  const phone = createFakeEngine({
+    preparedWorkers: 1,
+    onStart: () => { throw new Error('startup failed'); },
+    onPrepareDispose: () => { throw new Error('could not release device'); },
+  });
+  const { outcome, project } = await runProject({
+    'tests/start.e2e.ts': `import { test } from 'e2e';
+test('caught startup', { targets: ['site'] }, async ({ launch }) => {
+  try { await launch({ name: 'buyer', target: 'phone' }); } catch {}
+});`,
+  }, { runOptions: { targetIds: ['site'] }, config: { targets: [
+    { name: 'site', engine: createFakeEngine().engine, app: FAKE_APP },
+    { name: 'phone', engine: phone.engine, app: FAKE_APP },
+  ] } });
+  try {
+    const attempt = resultByTitle(outcome, 'caught startup').attempts[0]!;
+    expect(attempt.cleanup).toBe('failed');
+    expect(JSON.stringify(attempt)).toContain('could not release device');
+  } finally {
+    project.cleanup();
+  }
+});
+
 it('charges a failed handle cleanup to the test even when the launch error was caught', async () => {
   const fake = createFakeEngine({
     storage: true,

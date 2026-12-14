@@ -204,8 +204,8 @@ function describeMatcher(match: ScreenMatcher): string {
  * (`newScreen` where the engine opens screens) included: an engine's
  * members are every other name on it.
  */
-export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof TestWindowContext, symbol> | 'newScreen' | 'create'>([
-  'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
+export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof TestWindowContext, symbol> | 'newScreen'>([
+  'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'close', 'screens', 'waitForScreen', 'newScreen',
 ]);
 
 /** The members a context has only with an owner (`ContextOwnerParts`); an engine's member may take none of their names anywhere. */
@@ -263,8 +263,8 @@ export function createContext(parts: ContextParts, owner: ContextOwnerParts): Te
   return withEngineMembers(compose<TestContext>(testMembers(parts), baseMembers(parts), ownerMembers(owner), screensMembers(parts)), parts);
 }
 
-/** Builds the context `launch()` returns, and each one its `create()` makes. */
-export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerParts & Pick<Context, 'create'>): Context {
+/** Builds the context `launch()` returns. */
+export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerParts): Context {
   const base = baseMembers(parts);
   const engine = base.storage;
   // No report stands between an engine's storage failure and the program, and its cause can carry the stored data: only a sanitized record crosses out.
@@ -273,7 +273,7 @@ export function createLaunchedContext(parts: ContextParts, owner: ContextOwnerPa
     set: (data) => redactOpening(() => engine.set(data)),
     clear: () => redactOpening(() => engine.clear()),
   };
-  return withEngineMembers(compose<Context>(base, { storage, create: owner.create }, ownerMembers(owner), screensMembers(parts)), parts);
+  return withEngineMembers(compose<Context>(base, { storage }, ownerMembers(owner), screensMembers(parts)), parts);
 }
 
 /** Builds a context with no owner, over a session another attempt holds: `e2e mcp`'s code on a held test. */

@@ -133,10 +133,11 @@ test('closed while recording', { video: 'on' }, async ({ app, screen, context })
   });
 
   it('rejects class assertions with a locator from another tab or context', async () => {
-    await using context = await launch(web(), { app: { url } });
+    const engine = web();
+    await using context = await launch(engine, { app: { url }, name: 'alice' });
     await context.app.open();
     const popup = await context.newScreen('/popup');
-    const other = await context.create();
+    await using other = await launch(engine, { app: { url }, name: 'bob' });
     await other.app.open();
     for (const foreign of [popup, other.screen]) {
       await expect(expectScreen(foreign).toHaveClass(context.screen.locator('h1'), 'paid')).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });

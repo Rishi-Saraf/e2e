@@ -4,9 +4,8 @@ description: "API reference for @e2e-dev/core, with launch, contexts, storage, s
 ---
 
 `@e2e-dev/core` is the API of a program that drives a browser, a device,
-or a Mac app with no test runner around it. `launch` returns a context, a
-context's `create()` opens more, and `context.agent` acts
-on one. The [guide](/core) shows each of them in use.
+or a Mac app with no test runner around it. `launch` returns one context.
+Call it once per user. The [guide](/core) shows each of them in use.
 
 ```ts title="prices.ts"
 import { launch } from '@e2e-dev/core';
@@ -45,7 +44,7 @@ console.log(await context.screen.getByTestId('sale-price').textContent());
 Available from `@e2e-dev/core` 0.27.0. Earlier releases returned a `Host`
 whose `newSession()` opened a session.
 
-Prepares an engine, starts a worker on it, and returns the first context.
+Prepares an engine, starts a worker on it, and returns one context.
 The first launch of `web()` downloads a browser.
 
 `launch()` runs independently of the test runner, even inside an `e2e` test.
@@ -67,6 +66,7 @@ await using context = await launch(web(), {
 | Option | Type | Default |
 | --- | --- | --- |
 | [`app`](#app) | `AppConfig` | - |
+| [`name`](#name) | `string` | default replay scope |
 | `secrets` | `SecretsConfig` | - |
 | `storage` | `Blob` | - |
 | `agents` | `AgentsConfig` | - |
@@ -83,7 +83,7 @@ await using context = await launch(web(), {
   [`secrets.get(name)`](#secrets). A value given here wins over an
   `E2E_SECRET_<NAME>` variable. An `undefined` entry reads that variable.
 - `storage`: what [`context.storage.get()`](#storage) read on a context of the
-  same engine and app, restored into the first context. The same `Blob`
+  same engine and app, restored into this context. The same `Blob`
   object, in the same process, is checked as [`storage.set`](#storage) checks it.
 - `agents`: the agents [`context.agent`](#agent) runs, as an
   [`agents` entry](/reference/config#agents) declares them:
@@ -94,10 +94,10 @@ await using context = await launch(web(), {
   [Replay recorded steps](/core#replay-recorded-steps).
 - `headed`: shows the browser window, or brings a desktop app to the front
   when it opens. A device ignores it.
-- `signal`: cancels opening and operations on every context. You still
-  need to close each open context.
+- `signal`: cancels opening and operations on this context. You still
+  need to close it.
 - `artifactsDir`: where screenshots, downloads, and recordings go, from
-  `cwd`. The default directory is deleted when the last context closes.
+  `cwd`. The default directory is deleted when this context closes.
   A directory you specify is kept.
 - `cwd`: what upload paths, `artifactsDir`, and the cache directory resolve
   from.
@@ -184,6 +184,23 @@ await using context = await launch(web(), {
 From `@e2e-dev/core` 0.27.0. Earlier releases took `onNotice(message)`
 instead, and had no app events or `error`.
 
+<a id="create" />
+
+#### `name`
+
+Available from `@e2e-dev/core` 0.27.0. Pass a stable `name` to separate
+replay recordings by flow. Omitting it uses the default replay scope.
+Use 1 to 64 ASCII letters, digits, underscores, dots or hyphens. Names made
+only of dots and the names `default` and `video` are reserved, ignoring case.
+
+Every call starts its own worker, even when you pass the same engine and
+name. Each client has its own storage unless you restore a copy with
+`storage`. For parallel calls, use `Promise.allSettled` and close every
+fulfilled result, even if another launch failed.
+
+An invalid name throws `INVALID_ARGUMENT`. If opening and cleanup both
+fail, `launch()` reports both errors in an `AggregateError`.
+
 <a id="secret" />
 
 #### `secrets`
@@ -195,7 +212,7 @@ Available from `@e2e-dev/core` 0.27.0.
 didn't get throws `SECRET_UNAVAILABLE`.
 
 Every context redacts the values a secret provider returns on that launch.
-Each distinct value stays in the shared set until the last context closes,
+Each distinct value stays in the shared set until its launch closes,
 so a long-running launch can accumulate values as a provider rotates them.
 
 ```ts
@@ -208,7 +225,7 @@ await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 
 Available from `@e2e-dev/core` 0.27.0.
 
-`launch()` and `create()` return a `Context<Engine>`. TypeScript infers
+`launch()` returns a `Context<Engine>`. TypeScript infers
 the engine, so `launch(web())` gives you `context.cookies()` and
 `launch(mobile(...))` gives you `context.setLocale()`. Import `Context`
 from `@e2e-dev/core` for a helper that works with every engine, or use
@@ -225,7 +242,6 @@ It has `name` and `target`. The runner's [`launch` fixture](/reference/context#l
 | `platform` | `string` |
 | `metadata` | the engine's |
 | [`storage`](#storage) | `ContextStorage` |
-| [`create`](#create) | `Promise<Context>` |
 | [`close`](#close) | `Promise<void>` |
 
 - `platform` is `web`, `ios`, `android`, or a custom engine's own label.
@@ -244,12 +260,12 @@ work in a program and a test. Calls use `default` unless you select another
 agent. A built-in agent without a model throws `MODEL_UNAVAILABLE`.
 
 ```ts
-await using root = await launch(web(), {
+await using cart = await launch(web(), {
+  name: 'add-to-cart',
   app: { url },
   agents: { shopper: { model } },
   cache: 'read-write',
 });
-await using cart = await root.create({ name: 'add-to-cart' });
 await cart.screen.navigate('/products/A-1001');
 await cart.agent.act('Add the item to the cart', { agent: 'shopper' });
 await cart.screen.getByText('View cart').waitFor();
@@ -298,66 +314,24 @@ await using next = await launch(web(), { app, storage });
 
 <a id="newsession" />
 
-#### `create`
-
-Opens another context on the same worker, with storage of its own: a second
-user. Any number may be open at once, on an engine that can open more than
-one.
-
-```ts
-await using second = await context.create({ storage, signal: AbortSignal.timeout(60_000) });
-```
-
-When opening contexts in parallel, use `Promise.allSettled` and close every
-fulfilled result's `value`, even if another call failed. With `Promise.all`,
-one rejection can leave you without a handle to a context that opened.
-That context keeps the worker and temporary files alive.
-
-| Option | Type | Default |
-| --- | --- | --- |
-| `name` | `string` | unnamed |
-| `storage` | `Blob` | - |
-| `signal` | `AbortSignal` | - |
-
-`ContextOptions.name` separates recordings by flow. Use 1 to 64 ASCII letters,
-digits, underscores, dots or hyphens. Names made only of dots and the names
-`default` and `video` are reserved, ignoring case.
-The context `launch()` returns and unnamed contexts share the default replay scope.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | An option is unknown, `name` is not one `context.create()` takes, `storage` is not a `Blob`, or `signal` is not an `AbortSignal`. |
-| `SESSION_MISMATCH` | `storage` is a `Blob` this process read on another engine, engine version, or app. |
-| `SESSION_EXPIRED` | `storage` is a `Blob` this process read whose storage has expired. |
-| `SESSION_INVALID` | `storage` holds no storage the engine wrote. |
-| `CANCELLED` | The context you called `create()` on is closed or a `signal` aborted. |
-| `UNSUPPORTED_CAPABILITY` | The engine can't open another context beside the open ones. |
-| `WORKER_PROTOCOL` | A context failed to clean up and the worker can't open more contexts. Close the remaining contexts and call `launch()` again. |
-
-If opening and cleanup both fail, `create()` reports the opening error and
-the last `close()` reports the cleanup failures. If no other context is left,
-`create()` reports both in an `AggregateError`.
-
 <a id="dispose" />
 
 #### `close`
 
 Closes only this context. Its running calls and later operations fail with
-`CANCELLED`. Other contexts stay open and can still call `create()`, even
-after you close the context `launch()` returned. A `create()` already in
-progress can finish too.
+`CANCELLED`. Other clients stay open. A launch already in progress can finish too.
 
-The last context to close releases the worker and removes the temporary
+Closing a context releases its worker and removes its temporary
 artifacts directory. `await using` calls `close()` at the end of the block.
 Repeated calls return the same promise. If cleanup fails, `close()` rejects
 with an `AggregateError`. An explicit `close()` and the disposal at the end
-of an `await using` block both report that failure. The last close also
-reports worker cleanup failures.
+of an `await using` block both report that failure. Worker cleanup failures appear
+in that same error.
 
 #### `cache`
 
 Pass a mode string or a `CacheConfig` object to `launch`. Omit `cache` to
-disable replay. Every context uses the launch settings.
+disable replay. Each context uses its own launch settings.
 
 | Field | Type | Default |
 | --- | --- | --- |

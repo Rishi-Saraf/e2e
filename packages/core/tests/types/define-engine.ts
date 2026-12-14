@@ -77,16 +77,18 @@ export async function launched(): Promise<void> {
   const context = await launch(prepared);
   assertType<Equal<typeof context, Context<typeof prepared>>>();
   const plain: Context = context;
-  await plain.create({ storage: await plain.storage.get() });
+  // @ts-expect-error contexts cannot launch peers
+  await plain.create();
+  await launch(prepared, { storage: await plain.storage.get() });
   // @ts-expect-error a program has no saved test session
-  await plain.create({ name: 'reviewer', session: 'signed-in' });
+  await launch(prepared, { name: 'reviewer', session: 'signed-in' });
   // @ts-expect-error a program runs without a target
   void plain.target;
   assertType<Equal<ReturnType<typeof context.pageName>, string>>();
   assertType<Equal<typeof context.platform, 'web'>>();
   // @ts-expect-error: the engine adds no such member
   context.missing();
-  const sibling = await context.create();
+  const sibling = await launch(prepared, { name: 'peer' });
   assertType<Equal<ReturnType<typeof sibling.pageName>, string>>();
   const aliased = await launch(browserEngine);
   assertType<Equal<ReturnType<typeof aliased.title>, string>>();

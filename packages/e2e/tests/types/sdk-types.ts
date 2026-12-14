@@ -2396,7 +2396,9 @@ defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startEx
 defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startExtending(() => ({ agentTools: { engineTool: () => engineTool } })) });
 void (gadgetEngine satisfies EngineHandle);
 // launch() opens a context typed with the engine's members, flat.
-const gadgetContext = await launch(gadgetEngine);
+const gadgetContext = await launch(gadgetEngine, { name: 'first' });
+// @ts-expect-error standalone contexts cannot launch other contexts
+await gadgetContext.create();
 void (gadgetContext satisfies Context<typeof gadgetEngine>);
 await gadgetContext.gadget.poke('typed without an argument');
 void (gadgetContext.screen satisfies Screen);
@@ -2408,9 +2410,9 @@ void (gadgetContext.app.open() satisfies Promise<void>);
 void (gadgetContext.close() satisfies Promise<void>);
 // @ts-expect-error storage restores a Blob storage.get() read, nothing else
 await gadgetContext.storage.set('state');
-const gadgetSibling = await gadgetContext.create({ name: 'second', storage: new Blob(), signal: AbortSignal.timeout(1_000) });
+const gadgetSibling = await launch(gadgetEngine, { name: 'second', storage: new Blob(), signal: AbortSignal.timeout(1_000) });
 await gadgetSibling.gadget.poke('typed on a sibling too');
-void (gadgetContext.create({ storage: new Blob() }) satisfies Promise<Context<typeof gadgetEngine>>);
+void (launch(gadgetEngine, { name: 'test', storage: new Blob() }) satisfies Promise<Context<typeof gadgetEngine>>);
 void (coreSecrets.get('SHOP_PASSWORD') satisfies Secret);
 await using disposed = gadgetContext;
 void disposed;
@@ -2468,7 +2470,7 @@ void (runnerOptions.name satisfies string);
 declare const coreAppConfig: import('@e2e-dev/core').AppConfig;
 void (coreAppConfig satisfies import('../../src/index.ts').TargetApp);
 // @ts-expect-error launch has no session registry
-await gadgetContext.create({ name: 'guest', session: 'saved' });
+await launch(gadgetEngine, { name: 'guest', session: 'saved' });
 // @ts-expect-error only a runner target labels its environment
 void launch(gadgetEngine, { app: { environment: 'test' } });
 
@@ -2579,15 +2581,15 @@ if (mixedContext.platform === 'ios') {
   // @ts-expect-error Web has no app installation.
   void mixedContext.app.install();
 }
-const webContext = await launch(webEngine());
+const webContext = await launch(webEngine(), { name: 'first' });
 const plainWeb: Context = await launch(webEngine());
-void ((await plainWeb.create()).storage.get() satisfies Promise<Blob>);
+void (plainWeb.storage.get() satisfies Promise<Blob>);
 void (webContext satisfies WindowContext<WebScreen>);
-void ((await webContext.create()).newScreen() satisfies Promise<WebScreen>);
+void ((await launch(webEngine(), { name: 'second' })).newScreen() satisfies Promise<WebScreen>);
 // @ts-expect-error a launched context has no configured target
 void webContext.target;
 // @ts-expect-error saved test sessions belong to the runner
-await webContext.create({ name: 'guest', session: 'saved' });
+await launch(webEngine(), { name: 'guest', session: 'saved' });
 // web() refuses a launch() without app.url, so its context's baseUrl is a string.
 void (webContext.app.baseUrl satisfies string);
 // @ts-expect-error the resolved base URL is read-only

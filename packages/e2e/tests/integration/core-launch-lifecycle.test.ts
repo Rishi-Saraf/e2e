@@ -35,16 +35,25 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
   const recordings = (cacheDir: string): string[] =>
     existsSync(cacheDir) ? readdirSync(cacheDir, { recursive: true }).map(String).filter((file) => file.endsWith('.json')) : [];
 
-  it('refuses an aborted signal with CANCELLED before the engine prepares, in launch() and create()', async () => {
+  it('rejects invalid names before preparing an engine', async () => {
+    const fake = createFakeEngine({ preparedWorkers: 1 });
+    for (const name of ['', 'a/b', 'default', 'video', 'a'.repeat(65)]) {
+      await expect(launch(fake.engine, { cwd: dir, name })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    expect(fake.events).toEqual([]);
+  });
+
+  it('refuses an aborted signal with CANCELLED before the engine prepares, including named launches', async () => {
     const fake = createFakeEngine({ preparedWorkers: 1 });
     await expect(launch(fake.engine, { cwd: dir, app: FAKE_APP, signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.events).toEqual([]);
-    const context = await host(fake.engine, { app: FAKE_APP });
-    await expect(context.create({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED' });
+    const context = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'first' });
+    launched.push(context);
+    await expect(launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'second', signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.stats()).toMatchObject({ opens: 1 });
   });
 
-  it('refuses create() on a context whose signal aborted, and closes one whose signal aborts while its members are built', async () => {
+  it('cancels one client independently and rolls back an abort while building its members', async () => {
     const aborting = new AbortController();
     const fake = createFakeEngine({
       extend: () => (handle) => {
@@ -52,13 +61,14 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         return {};
       },
     });
-    const context = await host(fake.engine, { app: FAKE_APP });
+    const context = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'first' });
+    launched.push(context);
     const cancelled = new AbortController();
-    await using sibling = await context.create({ signal: cancelled.signal });
+    await using sibling = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'second', signal: cancelled.signal });
     cancelled.abort();
-    await expect(sibling.create()).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(sibling.app.open()).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.stats()).toMatchObject({ opens: 2 });
-    await expect(context.create({ signal: aborting.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'aborting', signal: aborting.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.stats()).toMatchObject({ opens: 3, closes: 1 });
   });
 
@@ -86,24 +96,24 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     expect(fake.stats()).toMatchObject({ closes: 1, disposes: 1 });
   });
 
-  it('reports each context\'s failures on its own close and worker failures on the last close', async () => {
+  it('reports session and worker failures on the launch that owns them', async () => {
     const fake = createFakeEngine({
       onDispose: () => { throw new Error('worker cleanup failed'); },
     });
-    const first = await launch(fake.engine, { cwd: dir, app: FAKE_APP });
-    const second = await first.create();
+    const first = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'first' });
+    const second = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'second' });
     fake.emit(0, { type: 'error', error: new Error('first route failed') });
     fake.emit(1, { type: 'error', error: new Error('second route failed') });
     await expect(first.close()).rejects.toMatchObject({
-      errors: [{ message: expect.stringContaining('first route failed') }],
+      errors: [{ message: expect.stringContaining('first route failed') }, { message: expect.stringContaining('worker cleanup failed') }],
     });
-    expect(fake.stats().disposes).toBe(0);
+    expect(fake.stats().disposes).toBe(1);
     const last = second.close();
     await expect(last).rejects.toMatchObject({
       errors: [{ message: expect.stringContaining('second route failed') }, { message: expect.stringContaining('worker cleanup failed') }],
     });
     expect(second.close()).toBe(last);
-    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 2 });
   });
 
   it('reports a failed handle close only to its owner and keeps the sibling usable', async () => {
@@ -112,20 +122,20 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         if (index === 0) throw new Error('first handle failed to close');
       },
     });
-    const first = await launch(fake.engine, { cwd: dir, app: FAKE_APP });
-    await using sibling = await first.create();
+    const first = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'first' });
+    await using sibling = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'second' });
     const closing = first.close();
     await expect(closing).rejects.toMatchObject({
       errors: [{ message: expect.stringContaining('first handle failed to close') }],
     });
     expect(first.close()).toBe(closing);
-    expect(fake.stats().disposes).toBe(0);
+    expect(fake.stats().disposes).toBe(1);
     await sibling.app.open();
     await expect(sibling.close()).resolves.toBeUndefined();
-    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 2 });
   });
 
-  it.each([true, false])('reports cleanup of a failed create() once, with another context open: %s', async (otherOpen) => {
+  it.each([true, false])('reports cleanup of a failed launch once, with another context open: %s', async (otherOpen) => {
     const closing = gate();
     const release = gate();
     const fake = createFakeEngine({
@@ -140,21 +150,18 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         throw new Error('the handle did not close');
       },
     });
-    const context = await launch(fake.engine, { cwd: dir, app: FAKE_APP });
-    const opening = context.create();
+    const context = await launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'first' });
+    const opening = launch(fake.engine, { cwd: dir, app: FAKE_APP, name: 'second' });
     await closing.promise;
     if (!otherOpen) await context.close();
     release.open();
     const cleanup = { message: expect.stringContaining('the handle did not close') };
+    await expect(opening).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('members refused') }, cleanup] });
     if (otherOpen) {
-      await expect(opening).rejects.toThrow('members refused');
       await context.app.open();
-      await expect(context.create()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-      await expect(context.close()).rejects.toMatchObject({ errors: [cleanup] });
-    } else {
-      await expect(opening).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('members refused') }, cleanup] });
+      await context.close();
     }
-    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ closes: 2, disposes: 2 });
   });
 
   it('keeps a caught model failure to its call: the close succeeds and another agent still runs', async () => {
@@ -203,7 +210,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     });
   });
 
-  it('keeps a provider value redacted for existing and new siblings until the last close', async () => {
+  it('shares provider redaction until the last launch that learned the value closes', async () => {
     const code = 'one-time-code-73819';
     const fake = createFakeEngine({ scene: () => [
       { id: 'code', role: 'textbox', name: 'Code', value: '' },
@@ -211,23 +218,53 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     ] });
     const observer = await host(fake.engine, { app: FAKE_APP });
     await observer.app.open();
-    const first = await host(fake.engine, { app: FAKE_APP, secrets: { CODE: () => code } });
-    await using second = await first.create();
+    const defaults = { cwd: dir, app: FAKE_APP, secrets: { CODE: () => code } } as const;
+    const first = await launch(fake.engine, { ...defaults, name: 'first' });
+    launched.push(first);
+    await using second = await launch(fake.engine, { ...defaults, name: 'second' });
     await first.app.open();
     await second.app.open();
     await first.screen.getByLabel('Code').fill(secrets.get('CODE'));
     const masked = 'Your code is <secret:CODE>';
     expect(await second.screen.tree()).toContain(masked);
+    await second.screen.getByLabel('Code').fill(secrets.get('CODE'));
     await first.close();
     expect(await second.screen.tree()).toContain(masked);
 
-    await using third = await second.create();
-    await second.close();
+    await using third = await launch(fake.engine, { ...defaults, name: 'third' });
     await third.app.open();
     expect(await third.screen.tree()).toContain(masked);
     expect(await observer.screen.tree()).toContain(masked);
     await third.close();
+    await second.close();
     expect(await observer.screen.tree()).toContain(code);
+  });
+
+  it('redacts the target in a storage mismatch before starting the worker', async () => {
+    const source = createFakeEngine({ storage: true });
+    const storage = await (await host(source.engine, { app: FAKE_APP })).storage.get();
+    const platform = 'private-label';
+    const other = createFakeEngine({ storage: true, platform });
+    await expect(launch(other.engine, { cwd: dir, app: FAKE_APP, storage, secrets: { LABEL: platform } })).rejects.toMatchObject({
+      code: 'SESSION_MISMATCH',
+      message: expect.not.stringContaining(platform),
+      stack: expect.not.stringContaining(platform),
+    });
+    expect(other.stats().starts).toBe(0);
+  });
+
+  it('reports both startup and rollback failures', async () => {
+    const fake = createFakeEngine({
+      preparedWorkers: 1,
+      onStart: () => { throw new Error('startup failed'); },
+      onPrepareDispose: () => { throw new Error('rollback failed'); },
+    });
+    await expect(launch(fake.engine, { cwd: dir, app: FAKE_APP })).rejects.toMatchObject({
+      errors: [
+        expect.objectContaining({ message: expect.stringContaining('startup failed') }),
+        expect.objectContaining({ message: expect.stringContaining('rollback failed') }),
+      ],
+    });
   });
 
   it('refuses a storage Blob that expires while the engine prepares', async () => {
@@ -253,12 +290,13 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     it('isolates recordings by context and agent name, including outside a test', async () => {
       const cacheDir = path.join(dir, 'cache');
       const executor = scripted();
-      const root = await host(createFakeEngine({ scene: shop }).engine, {
-        app: FAKE_APP, cache: { dir: cacheDir, mode: 'read-write' },
+      const engine = createFakeEngine({ scene: shop }).engine;
+      const defaults = {
+        cwd: dir, app: FAKE_APP, cache: { dir: cacheDir, mode: 'read-write' },
         agents: { default: { executor }, express: { executor } },
-      });
-      const round = async (name?: string, agent?: string) => {
-        await using session = await root.create({ name });
+      } as const;
+      const round = async (name = 'regular', agent?: string) => {
+        await using session = await launch(engine, { ...defaults, name });
         return await checkout(session, agent);
       };
       for (const mode of ['missed', 'self-finalized']) {
@@ -290,8 +328,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       const cacheDir = path.join(dir, 'from-env');
       vi.stubEnv('E2E_CACHE_DIR', cacheDir);
       const round = async (cache: 'read-write' | 'off' | { mode?: 'read-write' }) => {
-        await using root = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: scripted() } }, cache });
-        await using session = await root.create();
+        await using session = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: scripted() } }, cache });
         return await checkout(session);
       };
       expect(await round({})).toBe('missed');

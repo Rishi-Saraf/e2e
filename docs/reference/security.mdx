@@ -432,7 +432,7 @@ the [session errors](/reference/errors).
 
 A `Blob` from [`context.storage.get()`](/core#keep-a-signed-in-state) holds
 the storage in plaintext. Inside one process, the context that restores it,
-through `storage.set()`, `create({ storage })`, or `launch({ storage })`,
+through `storage.set()` or `launch` with `storage`,
 redacts the secret values the reading context knew, and refuses a blob another
 engine, engine version, or app read (`SESSION_MISMATCH`) or one past its expiry
 (`SESSION_EXPIRED`). Only the same `Blob` object carries the secrets, the

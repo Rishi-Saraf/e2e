@@ -42,10 +42,9 @@ console.log(await context.screen.getByTestId('sale-price').textContent());
 node prices.ts
 ```
 
-`launch` prepares an engine and returns the first context: one isolated
+`launch` prepares an engine and returns a context: one isolated
 client of the app, with `screen`, `agent`, `storage`, and the engine's
-members flat on it (`context.cookies()` on a browser). `context.create()`
-opens another beside it, a second user. Use `await using` for each context
+members flat on it (`context.cookies()` on a browser). Call `launch` once per user. Use `await using` for each context
 to close it at the end of its block. On Node.js 22, call `close()` in a
 `finally` block.
 
@@ -83,7 +82,7 @@ await using context = await launch(web(), {
 });
 await context.screen.navigate('/login');
 await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
-// A Blob: restore it with launch's `storage` or create({ storage }). The same Blob object, in this
+// A Blob: restore it with the `storage` option on launch. The same Blob object, in this
 // process, carries the secrets to redact, the engine and app that read it, and its expiry; bytes
 // reloaded from disk carry none of them.
 const signedIn = await context.storage.get();
@@ -94,12 +93,12 @@ const signedIn = await context.storage.get();
 ```ts
 import { gateway } from 'ai';
 
-await using root = await launch(web(), {
+await using context = await launch(web(), {
+  name: 'add-to-cart',
   app: { url: 'https://shop.example.com' },
   agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
   cache: { dir: '.shop-bot/cache' },
 });
-await using context = await root.create({ name: 'add-to-cart' });
 await context.screen.navigate('/products/A-1001');
 await context.agent.act('Add the item to the cart');
 await context.screen.getByText('View cart').waitFor();
@@ -125,21 +124,34 @@ and may change in any release.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()`, and `linkBase` for `screen.navigate(path)` |
+| `name` | default replay scope | Stable identifier for this flow |
 | `secrets` | - | Values by name, read with `secrets.get(name)` and redacted from errors and the agent |
-| `storage` | - | A `Blob` from `context.storage.get()`, restored into the first context. The same `Blob` object carries its secrets, engine and app, and expiry in-process; bytes reloaded from disk carry none |
+| `storage` | - | A `Blob` from `context.storage.get()`, restored into this context. The same `Blob` object carries its secrets, engine and app, and expiry in-process; bytes reloaded from disk carry none |
 | `agents` | - | The agents `context.agent` runs: `{ default: { model } }` |
 | `cache` | `'off'` | The replay cache of `agent.act` |
 | `headed` | `false` | Show the browser window |
 | `timeout` | 30000 ms per action, 120000 ms per navigation or restart | One timeout for every operation |
-| `signal` | - | Cancels opening and operations on every context. Close each open context even after aborting. |
+| `signal` | - | Cancels opening and operations on this context. Close it even after aborting. |
 | `artifactsDir` | a temp directory | Where screenshots, downloads, and recordings go |
 | `cwd` | `process.cwd()` | What paths resolve from |
 | `onEvent` | - | What happened outside operations: `notice` progress, such as a browser download, the app's `console`, `pageError`, `network`, `system`, and `navigation` events, and background `error`s |
 
-After you close a context, the others stay open and can call `create()`.
-For parallel `create()` calls, use `Promise.allSettled` so you can close every
+Each call starts an independent worker, even with the same engine.
+
+```ts
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const browser = web();
+const app = { url: 'https://shop.example.com' };
+await using alice = await launch(browser, { app, name: 'alice' });
+await using bob = await launch(browser, { app, name: 'bob' });
+```
+
+Closing Alice leaves Bob open.
+For parallel launches, use `Promise.allSettled` so you can close every
 context that opened even if another failed.
-The last close releases the worker and removes the temporary directory.
+Each close releases its worker and removes its temporary directory.
 Pass `artifactsDir` to keep your files.
 
 Check errors with `isE2EError(error)` to read their `code`.

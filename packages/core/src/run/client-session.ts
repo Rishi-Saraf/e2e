@@ -58,8 +58,6 @@ interface SessionInputs {
   readonly cache?: AttemptEnvironment['cache'];
   readonly models?: WorkerModels;
   readonly agentContext?: string | undefined;
-  /** A standalone family retires its worker if a handle failed to release. */
-  readonly onWorkerDirty?: () => void;
   /** No session reaches the caller when opening fails, so close() cannot report these errors. */
   readonly onLaunchCleanupFailure?: (errors: readonly SerializedError[]) => void;
 }
@@ -133,15 +131,11 @@ export async function openClientSession(
     attemptErrors.push(serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact }));
   };
   const { video, holdSecrets } = options;
-  const reportFailedCleanup = (): void => {
-    options.onWorkerDirty?.();
-    options.onLaunchCleanupFailure?.(attemptErrors);
-  };
   session = await executor.launchSession(
     { attemptId, session: options.state, recordings: { trace: undefined, video }, holdSecrets }, artifacts.dir, attemptSignal,
     (cause) => {
       recordFailure(cause, 'cleanup');
-      reportFailedCleanup();
+      options.onLaunchCleanupFailure?.(attemptErrors);
     },
   );
   const opened = session;
@@ -150,7 +144,7 @@ export async function openClientSession(
   if (attemptSignal.aborted) {
     const record: ClosingRecord = { status: 'interrupted', cleanup: 'complete' };
     await closeOpened(record);
-    if (record.cleanup === 'failed') reportFailedCleanup();
+    if (record.cleanup === 'failed') options.onLaunchCleanupFailure?.(attemptErrors);
     throw new InfrastructureError('CANCELLED', 'opening the session was cancelled');
   }
   opened.appLog.route((event, at) => steps.recordAppEvent(event, at));
@@ -222,7 +216,6 @@ export async function openClientSession(
       opened.appLog.route(undefined);
       opened.downloads.route(undefined);
       try { await artifacts.settle(); } catch (cause) { recordFailure(cause, 'cleanup'); }
-      if (record.cleanup === 'failed') options.onWorkerDirty?.();
       return attemptErrors;
     })();
     return ending;

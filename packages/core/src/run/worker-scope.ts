@@ -16,6 +16,7 @@ import { PreparedEngines, startDeclaredProcesses, type ProcessHooks } from './pr
 import { processSecrets } from './secrecy.ts';
 import { SessionStore } from './sessions.ts';
 export interface WorkerScopeOptions {
+  readonly onLaunchCleanupFailure?: (errors: readonly SerializedError[]) => void;
   readonly reservedResources?: readonly string[];
   readonly config: ResolvedConfig;
   readonly target: ResolvedTarget;
@@ -107,6 +108,7 @@ export async function openWorker(options: WorkerScopeOptions, create: EngineFact
     if (signal.aborted) throw cancelled();
   } catch (cause) {
     await close();
+    if (errors.length > 0) options.onLaunchCleanupFailure?.(errors);
     for (const error of errors) notice(target.name, error.message);
     throw cause;
   }

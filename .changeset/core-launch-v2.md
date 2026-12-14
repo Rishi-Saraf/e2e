@@ -2,7 +2,7 @@
 '@e2e-dev/core': minor
 ---
 
-**Breaking:** Change `launch()` to return the first `Context<Engine>` directly. Close each context independently, including those you open with `create()`. The last close releases the worker and removes the temporary artifacts directory.
+**Breaking:** Change `launch()` to return a `Context<Engine>` directly. Each call starts an independent worker. Close each context to release its worker and temporary files.
 
 Import `Context` from `@e2e-dev/core` for launched contexts with `storage`. The test fixture uses `Context` from `e2e` (also exported as `TestContext`) and the `launch` fixture accepts a required name and optional saved session.
 
@@ -25,8 +25,7 @@ Configure named agents and replay on `launch()`. Each context records verified s
 ```diff
 - const agent = createAgent(session, { model, cache });
 - await agent.act('Apply the coupon', { cacheKey: 'checkout' });
-+ await using root = await launch(web(), { app: { url }, agents: { default: { model } }, cache });
-+ await using checkout = await root.create({ name: 'checkout' });
++ await using checkout = await launch(web(), { name: 'checkout', app: { url }, agents: { default: { model } }, cache });
 + await checkout.screen.navigate('/cart');
 + await checkout.agent.act('Apply the coupon');
 + await checkout.screen.getByText('Discount applied').waitFor();
@@ -35,14 +34,14 @@ Configure named agents and replay on `launch()`. Each context records verified s
 | Removed | Use |
 | --- | --- |
 | `Host`, `Session`, `SessionContext`, `SessionControls`, `SessionMembers`, `CoreFixtures` | `Context` |
-| `NewSessionOptions`, `host.newSession()` | `ContextOptions`, `context.create()` |
-| `session.saveState()`, `SessionState`, `SessionStateKeyOptions` | `context.storage.get()`, then `launch({ storage })` or `create({ storage })` |
-| `newSession({ state })` | `create({ storage })`, `launch({ storage })` |
+| `NewSessionOptions`, `host.newSession()` | `LaunchOptions`, `launch(engine, options)` |
+| `session.saveState()`, `SessionState`, `SessionStateKeyOptions` | `context.storage.get()`, then `launch(engine, { storage })` |
+| `newSession({ state })` | `launch(engine, { storage })` |
 | `SessionState.export({ key })`, `SessionState.import(data, { key })` | the plaintext `Blob`: encrypt it yourself before you write it anywhere. Bytes read back restore with no secrets to redact. |
 | `session.context.name`, `session.context.target` | none: a `launch()` context has neither. `context.platform` names the platform. |
 | `host.secret()` | `secrets.get(name)` |
 | `createAgent()`, `CreateAgentOptions` | `context.agent`, `AgentConfig` |
-| `act({ cacheKey })` | `context.create({ name })` |
+| `act({ cacheKey })` | `launch(engine, { name })` |
 | `LaunchApp` | `AppConfig` |
 | `Expectable`, `WebResponse` | Import from `@e2e-dev/core/engine` or `e2e`. |
 | `CoreAgent`, `UncheckedAgent`, `CachingAgent`, `CachingActOptions` | `Agent`, `ActOptions` |

@@ -23,9 +23,8 @@ model-call budget, no shared transcript. No agent step, no model calls.
 
 ## Configure a model
 
-For a script or another test runner, pass `agents` and `cache` to
-`launch(engine, options)` from `@e2e-dev/core`. Open each flow with
-`await using context = await root.create({ name: 'checkout' })` and call
+For a script or another test runner, pass `agents`, `cache` and a stable
+`name` to `launch(engine, options)` from `@e2e-dev/core`. Call
 `context.agent.act(goal, { agent: 'shopper' })`. Use a stable name per flow
 and confirm the step with a locator check before the context closes.
 
