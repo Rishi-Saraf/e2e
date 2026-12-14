@@ -313,8 +313,10 @@ export function appLogEntry(event: Extract<EngineEvent, { type: 'network' | 'sys
     case 'network': {
       if (typeof event.method !== 'string' || typeof event.url !== 'string') return undefined;
       const reason = typeof event.statusText === 'string' && event.statusText !== '' ? ` ${event.statusText}` : '';
-      const outcome = typeof event.error === 'string' ? event.error : typeof event.status === 'number' ? `${event.status}${reason}` : '';
-      const level = typeof event.error === 'string' || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
+      const statusPart = typeof event.status === 'number' ? `${event.status}${reason}` : undefined;
+      const errorPart = typeof event.error === 'string' && event.error !== '' ? event.error : undefined;
+      const outcome = [statusPart, errorPart].filter((part) => part !== undefined).join(' ');
+      const level = errorPart !== undefined || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
       // A secret redacted in the host leaves a URL no parser takes, which reads up to its query as the label would.
       const url = navigationLabel(event.url) || event.url.replace(/[?#].*$/s, '');
       return { source: 'network', level, text: `${event.method} ${url}${outcome === '' ? '' : ` ${outcome}`}` };
@@ -405,6 +407,7 @@ export function redactHeardEvent<T extends HeardEvent>(event: T, redact: (text: 
         url: text(event.url),
         ...(event.statusText === undefined ? {} : { statusText: text(event.statusText) }),
         ...(event.error === undefined ? {} : { error: text(event.error) }),
+        ...(event.startedAt === undefined ? {} : { startedAt: text(event.startedAt) }),
         ...(event.resourceType === undefined ? {} : { resourceType: text(event.resourceType) }),
         ...(event.contentType === undefined ? {} : { contentType: text(event.contentType) }),
         ...(event.responseBody === undefined ? {} : { responseBody: text(event.responseBody) }),

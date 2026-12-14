@@ -474,7 +474,7 @@ function StepRow({
                   const isWarning = !isError && (net?.status ?? 0) >= 400;
                   const tone = isError ? 'text-status-failed' : isWarning ? 'text-status-flaky' : 'text-shade-300';
                   const url = net === undefined ? (event.detail ?? 'network') : shortenLoopbackUrl(net.url);
-                  const outcome = net?.error ?? (net?.status === undefined ? '' : String(net.status));
+                  const outcome = [net?.status === undefined ? undefined : String(net.status), net?.error].filter((part) => part !== undefined).join(' ');
                   const count = (event.count ?? 1) > 1 ? ` ×${event.count}` : '';
                   return (
                     <li key={`${event.startedAt}:${index}`} className="type-code-s flex flex-col gap-e2e-half">

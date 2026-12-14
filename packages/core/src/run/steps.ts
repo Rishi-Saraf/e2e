@@ -1180,11 +1180,13 @@ export class StepRecorder {
     }
     if (event.kind === 'network') {
       const { network } = event;
+      // File delayed async network events under the step active when the request started, not when the body read finished.
+      const networkTarget = this.stepForTime(network.startedAt) ?? target;
       if (isNetworkErrorOrWarning(network)) {
         const level = network.error !== undefined || (network.status ?? 0) >= 500 ? 'error' : 'warning';
-        this.pushAppLog({ source: 'network', level, text: this.networkRawLine(network) }, at, target);
+        this.pushAppLog({ source: 'network', level, text: this.networkRawLine(network) }, at, networkTarget);
       }
-      if (target === undefined) {
+      if (networkTarget === undefined) {
         const earlyCap = NETWORK_LOG_LIMITS.perStep * 2;
         if (this.earlyNetwork.length < earlyCap) {
           this.earlyNetwork.push({ network, at });
@@ -1196,7 +1198,7 @@ export class StepRecorder {
           }
         }
       } else {
-        this.fileNetwork(target, network, at);
+        this.fileNetwork(networkTarget, network, at);
       }
       return;
     }
@@ -1285,9 +1287,24 @@ export class StepRecorder {
     });
   }
 
+  /** Finds the latest own step whose `startedAt` is at or before `startedAt` so delayed body reads stay with their initiating step. */
+  private stepForTime(startedAt: string | undefined): StepRecord | undefined {
+    if (startedAt === undefined) return undefined;
+    const eventMs = Date.parse(startedAt);
+    if (!Number.isFinite(eventMs)) return undefined;
+    for (let index = this.steps.length - 1; index >= 0; index -= 1) {
+      const candidate = this.steps[index]!;
+      if (!isOwnStep(candidate)) continue;
+      const stepMs = Date.parse(candidate.startedAt);
+      if (Number.isFinite(stepMs) && stepMs <= eventMs) return candidate;
+    }
+    return undefined;
+  }
+
   private networkRawLine(network: AppNetworkEvent): string {
     const reason = network.statusText !== undefined && network.statusText !== '' ? ` ${network.statusText}` : '';
-    const outcome = network.error ?? (network.status === undefined ? '' : `${network.status}${reason}`);
+    const statusPart = network.status === undefined ? undefined : `${network.status}${reason}`;
+    const outcome = [statusPart, network.error].filter((part) => part !== undefined && part !== '').join(' ');
     const method = this.redactMethod(network.method);
     return `${method} ${stripUrlUserinfo(network.url)}${outcome === '' ? '' : ` ${outcome}`}`.replace(/\s+/g, ' ').trim();
   }
@@ -1295,6 +1312,30 @@ export class StepRecorder {
   private fileNetwork(target: StepRecord, raw: AppNetworkEvent, at: string): void {
     const isError = isNetworkErrorOrWarning(raw);
     const bucket = isError ? 'errors' : 'info';
+    const last = lastNetworkEvent(target);
+
+    let stepNetworkCount = 0;
+    let oldestInfoIndex = -1;
+    for (let index = 0; index < target.events.length; index += 1) {
+      const existing = target.events[index]!;
+      if (existing.kind !== 'network') continue;
+      stepNetworkCount += 1;
+      if (oldestInfoIndex === -1 && existing.network !== undefined && !isNetworkErrorOrWarning(existing.network)) {
+        oldestInfoIndex = index;
+      }
+    }
+    // Skip redaction work when quotas already reject this event and it cannot fold into the final event.
+    const mightFold =
+      last?.network !== undefined &&
+      last.network.status === raw.status &&
+      (last.network.error === undefined) === (raw.error === undefined);
+    if (!mightFold) {
+      if (this.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
+      if ((stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) && (!isError || oldestInfoIndex === -1)) {
+        return;
+      }
+    }
+
     const redacted = this.redactNetwork(raw);
     // Keep the step event's `detail` byte-for-byte identical to the mirrored `appLog` text so renderers deduplicate cleanly.
     const rawLine = this.networkRawLine(raw);
@@ -1309,7 +1350,6 @@ export class StepRecorder {
     };
 
     // Fold consecutive identical requests (e.g. polling endpoints) before charging quotas.
-    const last = lastNetworkEvent(target);
     if (last?.network !== undefined && last.detail === detail && sameNetworkFold(last.network, redacted)) {
       foldInto(last);
       return;
@@ -1333,20 +1373,15 @@ export class StepRecorder {
 
     if (this.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
 
-    // Enforce per-step cap; an error/warning may evict the oldest 2xx/3xx request on the step.
-    let stepNetworkCount = 0;
-    let oldestInfoIndex = -1;
-    for (let index = 0; index < target.events.length; index += 1) {
-      const existing = target.events[index]!;
-      if (existing.kind !== 'network') continue;
-      stepNetworkCount += 1;
-      if (oldestInfoIndex === -1 && existing.network !== undefined && !isNetworkErrorOrWarning(existing.network)) {
-        oldestInfoIndex = index;
-      }
-    }
+    // Enforce per-step cap; an error/warning may evict the oldest 2xx/3xx request on the step and refund its quotas.
     if (stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) {
       if (!isError || oldestInfoIndex === -1) return;
-      target.events.splice(oldestInfoIndex, 1);
+      const [evicted] = target.events.splice(oldestInfoIndex, 1);
+      this.networkCounts.info = Math.max(0, this.networkCounts.info - 1);
+      const evictedBodyChars = evicted?.network?.responseBody?.length ?? 0;
+      if (evictedBodyChars > 0) {
+        this.networkBodyChars.info = Math.max(0, this.networkBodyChars.info - evictedBodyChars);
+      }
     }
     if (target.events.length >= this.maxEventsPerStep) return;
 

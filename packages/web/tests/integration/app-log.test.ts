@@ -229,7 +229,7 @@ describe('app log', () => {
         const lateAborted = network.filter((entry) => entry.url.endsWith('/api/abort-late'));
         expect(lateAborted).toHaveLength(1);
         expect(lateAborted[0]!.error).toMatch(/^net::ERR_/);
-        expect(lateAborted[0]!.status).toBeUndefined();
+        expect(lateAborted[0]!.status).toBe(200);
         // A text/event-stream that resets after 200 headers still emits its transport failure.
         const sseReset = network.filter((entry) => entry.url.endsWith('/api/sse-reset'));
         expect(sseReset.some((entry) => entry.status === 200)).toBe(true);
