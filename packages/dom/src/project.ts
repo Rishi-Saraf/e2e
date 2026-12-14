@@ -28,13 +28,14 @@ export interface FrameChild {
  * before a parent is built. Child documents attach under their iframe nodes.
  */
 export function assembleTree(nodes: readonly RawObservedNode[], ids: readonly string[], framePath: readonly string[], frameChildren: ReadonlyMap<number, FrameChild>): SemanticNode {
-  const childLists: SemanticNode[][] = nodes.map(() => []);
+  const childLists: (SemanticNode[] | undefined)[] = [];
   const built: SemanticNode[] = [];
   for (let index = nodes.length - 1; index >= 0; index -= 1) {
     const raw = nodes[index]!;
     const embedded = frameChildren.get(index);
-    // Children were appended last first, so one reverse puts them in document order: prepending each would move every sibling of a wide list again.
-    const children = childLists[index]!.toReversed();
+    // Children were appended last first, so one in-place reverse puts them in document order: prepending each would move every sibling of a wide list again.
+    let children = childLists[index];
+    if (children !== undefined) children.reverse();
     // A hidden iframe renders nothing of its document, which reads its own nodes as visible all the same.
     const tree = embedded !== undefined && raw.states.hidden ? hideTree(embedded.tree) : embedded?.tree;
     if (tree !== undefined && embedded !== undefined && raw.rect !== null) {
@@ -45,14 +46,20 @@ export function assembleTree(nodes: readonly RawObservedNode[], ids: readonly st
       // overflows its frame cannot claim a point over the page around it. A
       // frame under a CSS transform is not unwound: its boxes are where the
       // untransformed frame would put them.
+      children ??= [];
       children.unshift(placeInFrame(tree, contentBox(raw.rect, embedded.inset)));
     } else if (embedded !== undefined) {
       // An iframe with no box (display: none) still holds its document, every node of it hidden and nowhere on screen.
+      children ??= [];
       children.unshift(hideTree(unplaced(embedded.tree)));
     }
     const node = toSemanticNode({ id: ids[index]!, revision: '' }, raw, children, framePath);
     built[index] = node;
-    if (raw.parent >= 0) childLists[raw.parent]!.push(node);
+    if (raw.parent >= 0) {
+      const parentList = childLists[raw.parent];
+      if (parentList === undefined) childLists[raw.parent] = [node];
+      else parentList.push(node);
+    }
   }
   return built[0]!;
 }
@@ -123,33 +130,50 @@ function clipRect(rect: Rect, bounds: Rect): Rect | undefined {
   return width > 0 && height > 0 ? { x, y, width, height } : undefined;
 }
 
-function toSemanticNode(ref: NodeRef, raw: RawNodeData, children: readonly SemanticNode[] = [], framePath: readonly string[] = []): SemanticNode {
+function toSemanticNode(ref: NodeRef, raw: RawNodeData, children?: readonly SemanticNode[], framePath?: readonly string[]): SemanticNode {
   const states: Record<string, boolean> = {};
-  if (raw.states.checked !== null) states['checked'] = raw.states.checked;
-  if (raw.states.disabled) states['disabled'] = true;
-  if (raw.states.selected !== null) states['selected'] = raw.states.selected;
-  if (raw.states.expanded !== null) states['expanded'] = raw.states.expanded;
-  if (raw.states.pressed !== null) states['pressed'] = raw.states.pressed;
-  if (raw.states.focused) states['focused'] = true;
-  if (raw.states.hidden) states['hidden'] = true;
-  if (raw.states.secure) states['secure'] = true;
-  if (raw.states.readonly !== null) states['readonly'] = raw.states.readonly;
-  if (raw.states.empty !== null) states['empty'] = raw.states.empty;
-  return {
-    ref,
-    ...(raw.role !== null ? { role: raw.role } : {}),
-    ...(raw.name !== null ? { name: raw.name } : {}),
-    ...(raw.text !== null ? { text: raw.text } : {}),
-    ...(raw.value !== null ? { value: raw.value } : {}),
-    ...(raw.selection !== null ? { selection: raw.selection } : {}),
-    ...(raw.testId !== null ? { testId: raw.testId } : {}),
-    inputPurpose: raw.inputPurpose,
-    states,
-    ...(raw.level !== null ? { level: raw.level } : {}),
-    attributes: raw.attributes,
-    ...(raw.rect !== null ? { rect: raw.rect } : {}),
-    ...(raw.origin !== null ? { origin: raw.origin } : {}),
-    ...(framePath.length > 0 ? { framePath } : {}),
-    ...(children.length > 0 ? { children } : {}),
-  };
+  const rawStates = raw.states;
+  if (rawStates.checked !== null) states['checked'] = rawStates.checked;
+  if (rawStates.disabled) states['disabled'] = true;
+  if (rawStates.selected !== null) states['selected'] = rawStates.selected;
+  if (rawStates.expanded !== null) states['expanded'] = rawStates.expanded;
+  if (rawStates.pressed !== null) states['pressed'] = rawStates.pressed;
+  if (rawStates.focused) states['focused'] = true;
+  if (rawStates.hidden) states['hidden'] = true;
+  if (rawStates.secure) states['secure'] = true;
+  if (rawStates.readonly !== null) states['readonly'] = rawStates.readonly;
+  if (rawStates.empty !== null) states['empty'] = rawStates.empty;
+  // Preserve the exact property insertion order (ref, role..testId, inputPurpose, states, level, attributes, rect, origin, framePath, children) without allocating spread temporaries.
+  const node: {
+    ref: NodeRef;
+    role?: string;
+    name?: string;
+    text?: string;
+    value?: string;
+    selection?: string;
+    testId?: string;
+    inputPurpose?: RawNodeData['inputPurpose'];
+    states?: Record<string, boolean>;
+    level?: number;
+    attributes?: Record<string, string>;
+    rect?: NonNullable<RawNodeData['rect']>;
+    origin?: NonNullable<RawNodeData['origin']>;
+    framePath?: readonly string[];
+    children?: readonly SemanticNode[];
+  } = { ref };
+  if (raw.role !== null) node.role = raw.role;
+  if (raw.name !== null) node.name = raw.name;
+  if (raw.text !== null) node.text = raw.text;
+  if (raw.value !== null) node.value = raw.value;
+  if (raw.selection !== null) node.selection = raw.selection;
+  if (raw.testId !== null) node.testId = raw.testId;
+  node.inputPurpose = raw.inputPurpose;
+  node.states = states;
+  if (raw.level !== null) node.level = raw.level;
+  node.attributes = raw.attributes;
+  if (raw.rect !== null) node.rect = raw.rect;
+  if (raw.origin !== null) node.origin = raw.origin;
+  if (framePath !== undefined && framePath.length > 0) node.framePath = framePath;
+  if (children !== undefined && children.length > 0) node.children = children;
+  return node as SemanticNode;
 }

@@ -590,9 +590,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    */
   const generatedContentOf = (el: Element, pseudo: '::before' | '::after'): string => {
     const style = el.ownerDocument.defaultView?.getComputedStyle(el, pseudo);
-    if (style === undefined || style.display === 'none' || style.visibility === 'hidden') return '';
+    if (style === undefined) return '';
+    // Check `content` before `display`/`visibility`: almost all elements have no pseudo-element (`none`/`normal`), avoiding two extra style reads per element.
     const value = style.content;
     if (value === '' || value === 'none' || value === 'normal') return '';
+    if (style.display === 'none' || style.visibility === 'hidden') return '';
     const text = contentTextOf(el, value);
     if (text === null) return '';
     return style.display === 'inline' ? text : ` ${text} `;
@@ -1399,7 +1401,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * so each host's root is searched on its own.
    */
   const openModalDialogsIn = (root: Document | ShadowRoot, found: Element[] = []): Element[] => {
-    for (const el of Array.from(root.querySelectorAll('*'))) {
+    const all = typeof (root as Document).getElementsByTagName === 'function' ? (root as Document).getElementsByTagName('*') : root.querySelectorAll('*');
+    for (let index = 0; index < all.length; index += 1) {
+      const el = all[index]!;
       if (isOpenModalDialog(el)) found.push(el);
       const shadow = shadowRootOf(el);
       if (shadow !== null) openModalDialogsIn(shadow, found);
@@ -1869,7 +1873,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     } else if (autocomplete === 'one-time-code') inputPurpose = 'one-time-code';
 
     const attributes: Record<string, string> = Object.create(null);
-    for (const attribute of Array.from(el.attributes)) {
+    const elAttrs = el.attributes;
+    for (let index = 0; index < elAttrs.length; index += 1) {
+      const attribute = elAttrs[index]!;
       if (
         projection.attributes === null ||
         projection.attributes.indexOf(attribute.name) !== -1 ||
@@ -2037,8 +2043,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   // A form answers `children` with its control of that name, so the walks ask the prototype's own getter.
   const elementChildren = Object.getOwnPropertyDescriptor(Element.prototype, 'children')?.get;
-  const childrenOf = (parent: Element | ShadowRoot): Element[] =>
-    Array.from(parent instanceof Element && elementChildren !== undefined ? (elementChildren.call(parent) as HTMLCollection) : parent.children);
+  const childrenOf = (parent: Element | ShadowRoot): HTMLCollection =>
+    parent instanceof Element && elementChildren !== undefined ? (elementChildren.call(parent) as HTMLCollection) : parent.children;
 
   /**
    * What a slotted element takes from the shadow tree that draws it: the
