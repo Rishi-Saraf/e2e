@@ -140,10 +140,9 @@ the agentic suite leaves it out.
 
 Stack Transitions is ours, not copied from the e2e-inc monorepo. It gates
 the runner, not an agent: a test's tap sent while a native stack push
-is still running, on a control that did not move (the tab bar outside the
-stack, and a Continue button the pushed step places where the old step had
-one, with a header and without one, where both steps have the same
-bounds). Its deterministic tests are in `tests/stack-transitions.e2e.ts`. An
+is still running, on a control that did not move: a Continue button the
+pushed step places where the old step had one, with a header and without
+one, where both steps have the same bounds. Its deterministic tests are in `tests/stack-transitions.e2e.ts`. An
 agent's step waits for the screen to settle before it reads it, so it never
 sends that tap, and the agentic suite leaves the scenario out.
 

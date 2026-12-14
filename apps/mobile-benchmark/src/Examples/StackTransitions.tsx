@@ -6,9 +6,8 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 /**
  * Ours, not copied from the e2e-inc monorepo (like Control Inventory). It
  * gates a test's tap sent while a native stack push is still running, on a
- * control that did not move: the tab bar sits outside the stack, so its
- * buttons stay put through a push, and both steps place their Continue
- * button, with the same test id and label, at the same spot. The push fades
+ * control that did not move: both steps place their Continue button, with
+ * the same test id and label, at the same spot. The push fades
  * in place, so the new Continue is where the old one was from its first
  * frame, and Android keeps the old step in the tree until the push ends. A
  * tap sent while the push runs can miss: iOS ignores touches during a
@@ -81,16 +80,6 @@ function PlainTab() {
   );
 }
 
-function InboxTab() {
-  return (
-    <View style={styles.container}>
-      <Text testID="inbox-tab-content" style={styles.title}>
-        Inbox
-      </Text>
-    </View>
-  );
-}
-
 const Tab = createBottomTabNavigator();
 
 export default function StackTransitions() {
@@ -101,7 +90,6 @@ export default function StackTransitions() {
         component={StepsTab}
         options={{ headerShown: false, tabBarButtonTestID: "tab-steps" }}
       />
-      <Tab.Screen name="Inbox" component={InboxTab} options={{ tabBarButtonTestID: "tab-inbox" }} />
       <Tab.Screen name="Plain" component={PlainTab} options={{ headerShown: false, tabBarButtonTestID: "tab-plain" }} />
     </Tab.Navigator>
   );
