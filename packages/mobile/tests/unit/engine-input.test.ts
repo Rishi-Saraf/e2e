@@ -599,6 +599,97 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4' });
   });
 
+  it.each([
+    ['role', { type: 'switch' }],
+    ['test id', { identifier: 'CloseButton' }],
+  ] as const)('waits out the transition when a control in an unchanged place has another %s', async (_name, change) => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    // The pushed screen has its own control where the old one had Back, with the same bounds.
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => node.ref === '@e3' ? { ...node, ...change } : node) }));
+    await sleep(100);
+
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - tappedAt).toBe(120);
+  });
+
+  it.each(['fill', 'swipe'] as const)('decides the wait on the read a %s takes for itself, so a control that arrived during it is not missed', async (kind) => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    await sleep(100);
+    // The read that locates the control still shows the screen the tap was aimed from; a sheet arrives by the next one.
+    const target = await observed(h, kind === 'fill' ? 'Search' : 'Scroller');
+    h.fake.respond('capture.snapshot', () => settingsWith(SHEET_BUTTON));
+
+    await h.handle.perform!(target.ref, kind === 'fill' ? { kind, value: 'wifi', sensitive: false } : { kind, direction: 'up' }, test());
+
+    expect(Date.now() - tappedAt).toBe(120);
+  });
+
+  it.each(['back()', "alert('dismiss')"] as const)('waits out the transition before a tap after %s when the only read since the tap before came within 100 ms of it', async (kind) => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    // The tap opens an alert; a quick check right after it still finds the screen under it.
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+    await observed(h, 'About');
+    const device = recordedDevices().deviceFor(h);
+    await (kind === 'back()' ? device.back() : device.alert('dismiss'));
+    const closedAt = Date.now();
+
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - closedAt).toBe(120);
+  });
+
+  it('reads the screen again before acting at once when the only read since the last action started right after it, however long it took', async () => {
+    const h = harness({ transition: 500 });
+    await openHandle(h);
+    await sleep(600);
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    // Every read from here takes 300 ms.
+    h.fake.respond('capture.snapshot', async () => {
+      await sleep(300);
+      return SETTINGS_SNAPSHOT;
+    });
+    const about = await observed(h, 'About');
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    // The read that located the cell started at once; the one after it finds the screen unchanged.
+    expect(Date.now() - tappedAt).toBe(600);
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4' });
+  });
+
+  it('waits out the transition before a point tap when the only read since the last action started before it', async () => {
+    const h = harness({ transition: 500 });
+    await openHandle(h);
+    await sleep(600);
+    const about = await observed(h, 'About');
+    h.fake.respond('capture.snapshot', async () => {
+      await sleep(300);
+      return SETTINGS_SNAPSHOT;
+    });
+    // A read that is still running when the tap goes out, and finishes after it.
+    const reading = observed(h, 'About');
+    await sleep(10);
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    await reading;
+
+    await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, test());
+
+    expect(Date.now() - tappedAt).toBe(500);
+  });
+
   it('gives a control that came with the last action the transition budget before acting on it', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
@@ -742,20 +833,35 @@ describe('deterministic actions', () => {
     }
   });
 
-  it('acts on the duplicate nearest where the control was when a fresh snapshot lists several alike', async () => {
+  it('acts on the same one of several alike controls after they moved, by their order on the screen', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    const add = (ref: string, y: number) => ({ ref, index: 10, parentIndex: 0, depth: 1, type: 'button', label: 'Add', identifier: 'add', rect: { x: 0, y, width: 390, height: 44 } });
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, add('@e11', 200), { ...add('@e12', 300), index: 11 }] }));
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    const [, second] = await h.handle.locate!(testIdQuery('add'), operation());
+    if (second === undefined) throw new Error('second Add button not located');
+    // The list settles 100 points lower: the first button now sits where the second was.
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, add('@e20', 300), { ...add('@e21', 400), index: 11 }] }));
+
+    await h.handle.perform!(second.ref, { kind: 'tap' }, test());
+
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e21' });
+  });
+
+  it('sends nothing and asks for the locator again when the count of alike controls changed', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
     await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
     const add = (ref: string, y: number) => ({ ref, index: 10, parentIndex: 0, depth: 1, type: 'button', label: 'Add', rect: { x: 0, y, width: 390, height: 44 } });
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, add('@e11', 600)] }));
     const arriving = await observed(h, 'Add');
-    // A list of rows that each carry an identical Add button: the row the test meant has settled 10 points lower.
-    h.fake.respond('capture.snapshot', () => ({
-      ...SETTINGS_SNAPSHOT,
-      nodes: [...SETTINGS_NODES, add('@e20', 200), { ...add('@e21', 610), index: 11 }],
-    }));
-    await h.handle.perform!(arriving.ref, { kind: 'tap' }, test());
-    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e21' });
+    // A pushed screen brings an identical Add button while the old one is still listed.
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, add('@e20', 600), { ...add('@e21', 600), index: 11 }] }));
+
+    await expect(h.handle.perform!(arriving.ref, { kind: 'tap' }, test())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e3' });
   });
 
   it('gives a control that moved with the last action the budget too, and skips it once the budget has elapsed', async () => {
@@ -911,9 +1017,9 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down' }, test());
     await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down' }, test());
-    // The control moved from y 320 to 350 after the gesture, then rested; the
-    // third read is the swipe's own read of the keyboard-aware region.
-    expect(reads).toBe(3);
+    // The swipe's own read finds the control moved from y 320 to 350 after
+    // the gesture, and a read 100 ms later finds it resting there.
+    expect(reads).toBe(2);
     expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { y: expect.any(Number) } });
   });
 
@@ -1222,7 +1328,7 @@ describe('deterministic actions', () => {
     expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(reads + 1);
   });
 
-  it('taps the first control within 2 seconds of an Android launch when the screen never rests, aimed from a read that finished', async () => {
+  it('taps the first control after an Android launch on its latest finished read when the screen does not rest within 2 seconds of the check\'s start', async () => {
     const h = harness({ platform: 'android', transition: 0 });
     let y = 120;
     // Every capture takes 300 ms and finds the cell a pixel lower.
@@ -1237,9 +1343,40 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
 
-    // Four pauses and reads end at 1.6 s; a fifth would not finish by 2 s, so none starts.
+    // Four pauses and reads end at 1.6 s; a fifth, as long as the reads before it, would end at 2 s, so none starts.
     expect(Date.now() - startedAt).toBe(1_600);
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: `@a${y}` });
+  });
+
+  it('starts no read for the Android launch check that the action\'s timeout cannot fit, and sends nothing', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    h.fake.respond('capture.snapshot', async () => {
+      await sleep(300);
+      return SETTINGS_SNAPSHOT;
+    });
+    await openHandle(h);
+    const about = await observed(h, 'About');
+    const startedAt = Date.now();
+
+    // A pause and a read as long as the 300 ms one that located the cell do not fit in 350 ms.
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, { ...test(), timeoutMs: 350 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+
+    expect(Date.now() - startedAt).toBe(0);
+    expect(h.fake.methods()).not.toContain('interactions.press');
+  });
+
+  it('does not take two reads that measure no bounds for the control as a rested Android screen after a launch', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map(({ rect: _rect, ...node }) => node.ref === '@e4' ? node : { ...node, rect: _rect }) }));
+    await openHandle(h);
+    const about = await observed(h, 'About');
+    const startedAt = Date.now();
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    // A read every 100 ms, none of which agrees; the last that fits ends at 1.9 s.
+    expect(Date.now() - startedAt).toBe(1_900);
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4' });
   });
 
   /** The settings screen with its About cell at `y`, under a ref that names the place, so a tap shows which read it was aimed from. */
@@ -1391,7 +1528,7 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.fill')).toEqual({ ref: '@e7', text: kind === 'fill' ? 'wifi' : '' });
   });
 
-  it('taps the first control after an iOS launch at once', async () => {
+  it('runs no launch check on iOS, so with no transition budget the first tap after a launch reads nothing', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
     const about = await observed(h, 'About');
@@ -1415,45 +1552,7 @@ describe('deterministic actions', () => {
     expect(Date.now() - startedAt).toBe(120);
   });
 
-  it('keeps the Android launch check when a toggle was already in the wanted state and nothing was sent', async () => {
-    const h = harness({ platform: 'android', transition: 0 });
-    let captures = 0;
-    // Airplane Mode reads off when located and on by the time the check reads it again.
-    h.fake.respond('capture.snapshot', () => {
-      captures += 1;
-      return captures === 1 ? SETTINGS_SNAPSHOT : { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => node.ref === '@e6' ? { ...node, value: '1' } : node) };
-    });
-    await openHandle(h);
-    await h.handle.perform!((await observed(h, 'Airplane Mode')).ref, { kind: 'check' }, test());
-    expect(h.fake.methods()).not.toContain('interactions.press');
-    const about = await observed(h, 'About');
-    const startedAt = Date.now();
-
-    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
-
-    expect(Date.now() - startedAt).toBe(100);
-  });
-
-  it('acts at once after a swipe on a control when the screen kept the layout the swipe was aimed from', async () => {
-    const h = harness({ transition: 120 });
-    await openHandle(h);
-    await sleep(150);
-    // The sheet is in flight when the list is located and has landed when the swipe reads the screen.
-    const sheet = (y: number) => settingsWith({ ...SHEET_BUTTON, rect: { x: 0, y, width: 390, height: 44 } });
-    h.fake.respond('capture.snapshot', () => sheet(2000));
-    const scroller = await observed(h, 'Scroller');
-    h.fake.respond('capture.snapshot', () => sheet(600));
-    await h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'up' }, test());
-    await sleep(100);
-    const about = await observed(h, 'About');
-    const startedAt = Date.now();
-
-    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
-
-    expect(Date.now() - startedAt).toBe(0);
-  });
-
-  it('waits before tapping the same control again when nothing read the screen in between', async () => {
+  it('reads the screen 100 ms after a tap before tapping the same control again when nothing read it in between', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
     await sleep(150);
@@ -1463,7 +1562,8 @@ describe('deterministic actions', () => {
 
     await h.handle.perform!(about.ref, { kind: 'tap' }, test());
 
-    expect(Date.now() - tappedAt).toBe(120);
+    expect(Date.now() - tappedAt).toBe(100);
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.press')).toHaveLength(2);
   });
 
   it('acts at once on a control located before the newest read when the screen\'s layout did not change', async () => {

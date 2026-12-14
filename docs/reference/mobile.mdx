@@ -240,30 +240,38 @@ The wait, in milliseconds, before a test acts on a control after the screen
 changed. Raise it for slower transitions.
 
 - A control is acted on at once only when it's where it was before the last
-  action, the rest of the screen kept its layout, and keyboard visibility is
-  unchanged. Text that changes in place, like a counter or a status label,
-  doesn't count, and neither do the keyboard's keys. A screen that gained or
-  lost controls (a pushed screen, a sheet, a dismissed alert) uses the
-  remaining budget, even for a tab bar that didn't move. Opening or closing
-  the keyboard also uses the remaining budget. Available from
-  `@e2e-dev/mobile` 0.14.0. Earlier versions acted at once on a control that
-  hadn't moved, as long as keyboard visibility was unchanged.
-- That comparison needs the screen read both before and after the last
-  action. An action on a control with no read since the last action waits,
-  and so does the action after one that was sent with no read since the one
-  before it: in a tap, `alert('dismiss')`, tap sequence, the second tap
-  waits.
-- A read taken within 100 ms of the last action can still show the screen
-  before it: a push can start a frame or more after the tap. So the action
-  waits until 100 ms have passed, reads the screen again, and compares that
-  read.
+  action, the rest of the screen has the same controls (role, test id, and
+  bounds) in the same places, and keyboard visibility is unchanged. Text
+  that changes in place, like a counter or a status label, doesn't count,
+  and neither do the keyboard's keys. A screen that gained, lost, or swapped
+  controls (a pushed screen, a sheet, a dismissed alert) uses the remaining
+  budget, even for a tab bar that didn't move. Opening or closing the
+  keyboard also uses the remaining budget. Available from `@e2e-dev/mobile`
+  0.14.0. Earlier versions acted at once on a control that hadn't moved, as
+  long as keyboard visibility was unchanged.
+- That comparison counts only reads that started 100 ms or more after an
+  action: a push can start a frame or more after the tap, so a sooner read
+  can still show the old screen. When the control was located on a sooner
+  read, or on one from before the last action, the action waits until 100 ms
+  have passed, reads the screen again, and compares that read.
+- The screen the last action was aimed from must have been read the same
+  way after the action before it. Otherwise there is nothing to compare
+  against and the action waits out the budget: in a tap,
+  `alert('dismiss')`, tap sequence with no read between the first two, or
+  only a quick one, the second tap waits.
+- `fill`, `clear`, and a swipe on a control read the screen for themselves
+  and decide on that read, so a control that arrived while it was taken
+  still makes them wait.
 - On Android, when a test's first action after `app.open()` or
   `screen.navigate()` is on a control and isn't `fill` or `clear`, it also
-  waits until two reads of the screen at least 100 ms apart agree, up to 2
-  seconds, so a list still sliding in doesn't take the tap. Any other action
-  first, `fill` included, skips this check. Past 2 seconds the action goes
-  ahead. A timeout that runs out first fails the action with nothing sent.
-  Available from `@e2e-dev/mobile` 0.14.0.
+  waits until two reads at least 100 ms apart agree on the screen's layout
+  and the control's bounds, for up to 2 seconds from the check's start, so a
+  list still sliding in doesn't take the tap. A control without bounds never
+  counts as agreeing. Any other action first, `fill` included, skips this
+  check. Past 2 seconds the action goes ahead on the latest read. A timeout
+  that runs out first fails the action with nothing sent. The action after
+  a test's swipe or scroll makes the same check, for up to 2 seconds from
+  the gesture. Available from `@e2e-dev/mobile` 0.14.0.
 - A screen swipe in a test waits out the remaining budget. Within one
   `screen.scrollUntilVisible()` call, the first swipe uses that budget and
   repeat swipes cap it at 500 ms. Checking for the target counts toward
@@ -277,13 +285,19 @@ changed. Raise it for slower transitions.
   blind point actions wait between them even on a still screen.
 - A point placed from a read after the last action goes out at once: a
   percentage (it reads the viewport), `tap({ position })`, `click({ position })`,
-  and a replayed `tap_at` or `swipe_at`.
+  and a replayed `tap_at` or `swipe_at`. Point actions wait only when nothing
+  read the screen since the last action. Any read that started after it
+  counts, however soon, and they don't compare layouts.
 - The wait counts against the action's timeout. A timeout too short for the
   rest of the budget, or for a swipe's `duration` after it, fails with
   `ACTION_FAILED` and sends nothing. Point actions wait from
   `@e2e-dev/mobile` 0.14.0. Earlier versions sent them at once.
 
-If the control changes during the wait, the action finds it again within its timeout before acting.
+If the control changes during the wait, the action finds it again within its
+timeout before acting. Of several alike controls (same role, test id, name,
+and text), it finds the one at the same place in tree order. When their count
+changed, it can't tell which one is meant, so it sends nothing and the
+locator resolves again.
 
 `back`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
 `setOrientation`, and `fold` on [`context`](#device), and `screen.keyboard`'s `type`, `press`, and `dismiss`, change the screen, so they count as actions for this

@@ -118,27 +118,9 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
   /**
    * How long a control that appeared or moved with the last action is given
    * to finish arriving before a test acts on it, in milliseconds. Default
-   * 500, the length of a modal or screen transition. Accessibility frames
-   * report a control's final position from the first frame of a transition,
-   * so this budget is the only thing that keeps a test from tapping a point
-   * the control has not reached. A control is acted on immediately only when
-   * it did not move, the rest of the screen kept its layout (text changing in
-   * place and the keyboard's keys do not count), and keyboard visibility is
-   * unchanged: a screen that gained or lost controls uses the remaining
-   * budget, even for a control that stayed put. An action on a control also
-   * waits with no read of the screen since the last action, or when the last
-   * action was sent with no read since the one before it (tap,
-   * `alert('dismiss')`, tap). A read taken within 100 ms of the last action
-   * can predate the change it starts, so the action reads the screen again
-   * once 100 ms have passed and compares that read. On Android, when a test's first action after
-   * `app.open()` or `screen.navigate()` is on a control and is not `fill` or
-   * `clear`, it also waits, up to 2 seconds, until two reads of the screen
-   * agree. Opening or closing the keyboard and swiping the screen also
-   * use the remaining budget. Within one `screen.scrollUntilVisible()` call,
-   * only the first swipe uses the full budget. Repeat swipes cap it at 500
-   * ms. Actions at a point chosen blind, with no read since the last action,
-   * wait out the remaining budget first in tests. Raise it for slower
-   * transitions.
+   * 500, the length of a modal or screen transition. When a test acts at
+   * once, and when it waits, is in
+   * https://e2e.com/docs/reference/mobile#transition.
    */
   readonly transition?: number | undefined;
   /**

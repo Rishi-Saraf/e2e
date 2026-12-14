@@ -340,8 +340,9 @@ export default {
   platform takes `{ platforms: ['ios'] }`.
 - Raising `mobile()`'s `transition` gives a changing screen longer to settle
   before a test's tap. A control that stayed put still waits when the rest of
-  the screen changed (a push, a sheet, a dismissed alert); text changing in
-  place does not count.
+  the screen gained, lost, or swapped controls (a push, a sheet, a dismissed
+  alert); text changing in place does not count. The check trusts only a
+  read taken 100 ms or more after the action.
   Within one `screen.scrollUntilVisible()` call, repeat swipes cap that wait
   at 500 ms. The first swipe and later taps keep the configured budget.
 - `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`, and
