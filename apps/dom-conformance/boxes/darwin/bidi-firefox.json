@@ -1116,5 +1116,27 @@
     {"node":"none \"\"","rect":{"x":482.433349609375,"y":209.1999969482422,"width":36.43333435058594,"height":16}},
     {"node":"textbox \"Other\"","rect":{"x":518.86669921875,"y":205.1999969482422,"width":189,"height":22},"origin":{"x":520.86669921875,"y":207.1999969482422}}
   ]
+},
+"widgets labelled by controls": {
+  "documents": [
+    [
+      {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":76.39999389648438}},
+      {"node":"treeitem \"Alpha item, status idle\"","rect":{"x":8,"y":8,"width":1264,"height":19.199996948242188}},
+      {"node":"link \"Alpha item, status idle\"","rect":{"x":8,"y":9.600006103515625,"width":71.55000305175781,"height":16}},
+      {"node":"button \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":27.199996948242188,"width":108.55000305175781,"height":22},"origin":{"x":10,"y":29.199996948242188}},
+      {"node":"none \"\"","rect":{"x":14,"y":30.199996948242188,"width":96.55000305175781,"height":16}},
+      {"node":"listbox \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":49.19999694824219,"width":1264,"height":19.199996948242188}},
+      {"node":"option \"Mono\"","rect":{"x":8,"y":49.19999694824219,"width":1264,"height":19.199996948242188}}
+    ]
+  ],
+  "tree": [
+    {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":76.39999389648438}},
+    {"node":"treeitem \"Alpha item, status idle\"","rect":{"x":8,"y":8,"width":1264,"height":19.199996948242188}},
+    {"node":"link \"Alpha item, status idle\"","rect":{"x":8,"y":9.600006103515625,"width":71.55000305175781,"height":16}},
+    {"node":"button \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":27.199996948242188,"width":108.55000305175781,"height":22},"origin":{"x":10,"y":29.199996948242188}},
+    {"node":"none \"\"","rect":{"x":14,"y":30.199996948242188,"width":96.55000305175781,"height":16}},
+    {"node":"listbox \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":49.19999694824219,"width":1264,"height":19.199996948242188}},
+    {"node":"option \"Mono\"","rect":{"x":8,"y":49.19999694824219,"width":1264,"height":19.199996948242188}}
+  ]
 }
 }

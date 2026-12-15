@@ -1080,5 +1080,27 @@
     {"node":"none \"\"","rect":{"x":410.4375,"y":204,"width":36.4375,"height":18}},
     {"node":"textbox \"Other\"","rect":{"x":446.875,"y":203,"width":153,"height":21},"origin":{"x":448.875,"y":205}}
   ]
+},
+"widgets labelled by controls": {
+  "documents": [
+    [
+      {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":73}},
+      {"node":"treeitem \"Alpha item, status idle\"","rect":{"x":8,"y":8,"width":1264,"height":18}},
+      {"node":"link \"Alpha item, status idle\"","rect":{"x":8,"y":8,"width":71.546875,"height":18}},
+      {"node":"button \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":26,"width":108.625,"height":21},"origin":{"x":10,"y":28}},
+      {"node":"none \"\"","rect":{"x":16,"y":29,"width":92.625,"height":15}},
+      {"node":"listbox \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":47,"width":1264,"height":18}},
+      {"node":"option \"Mono\"","rect":{"x":8,"y":47,"width":1264,"height":18}}
+    ]
+  ],
+  "tree": [
+    {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":73}},
+    {"node":"treeitem \"Alpha item, status idle\"","rect":{"x":8,"y":8,"width":1264,"height":18}},
+    {"node":"link \"Alpha item, status idle\"","rect":{"x":8,"y":8,"width":71.546875,"height":18}},
+    {"node":"button \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":26,"width":108.625,"height":21},"origin":{"x":10,"y":28}},
+    {"node":"none \"\"","rect":{"x":16,"y":29,"width":92.625,"height":15}},
+    {"node":"listbox \"Terminal font: JetBrains Mono\"","rect":{"x":8,"y":47,"width":1264,"height":18}},
+    {"node":"option \"Mono\"","rect":{"x":8,"y":47,"width":1264,"height":18}}
+  ]
 }
 }

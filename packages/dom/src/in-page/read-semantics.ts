@@ -656,8 +656,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   /**
    * Each aria-labelledby target's contribution (accname 2B), in attribute
-   * order, unnamed targets dropped; null when the targets' joined text is
-   * empty, so the element names itself. The join is untrimmed, as Playwright
+   * order, unnamed targets dropped. For role names an empty result lets the
+   * element name itself. The join is untrimmed, as Playwright
    * reads it: a target holding only whitespace, or two unnamed targets, end
    * the computation with no names. A hidden target is read whole, as a screen
    * reader reads it, and a reference inside a target is not followed, so this
@@ -681,7 +681,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         }),
       );
     }
-    if (contributions.join(' ') === '') return null;
+    // A resolved but empty label suppresses fallback for getByLabel. Role names still fall back.
+    if (contributions.length === 0 || (walk.accessible && contributions.join(' ') === '')) return null;
     return contributions.map((text) => text.replace(/\s+/g, ' ').trim()).filter((name) => name !== '');
   };
 
@@ -798,8 +799,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (referenced !== null) return referenced.join(' ');
     const embedded = walk.accessible ? embeddedControlNameOf(el, walk) : null;
     if (embedded !== null) return embedded;
-    const ariaLabel = el.getAttribute('aria-label');
-    if (ariaLabel !== null && ariaLabel.trim() !== '') return ariaLabel.trim();
+    // A reference supplies text to getByLabel, even when the target has its own accessible name.
+    if (walk.inReference && !walk.accessible) {
+      if (el instanceof HTMLInputElement && (el.type === 'button' || el.type === 'submit' || el.type === 'reset')) return el.value;
+    } else {
+      const ariaLabel = el.getAttribute('aria-label');
+      if (ariaLabel !== null && ariaLabel.trim() !== '') return ariaLabel.trim();
+    }
     const alternative = altOf(el) ?? svgTitleOf(el);
     if (alternative !== null) return alternative;
     if (NAME_OPAQUE_TAGS.has(el.tagName)) return '';
@@ -973,34 +979,12 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return labels === undefined || labels === null ? [] : Array.from(labels);
   };
 
-  /** Text of an aria-labelledby target for getByLabel. Only role names follow ARIA naming inside the target. */
-  const labelTextOf = memoized((el: Element): string => {
-    if (el.matches('script, style, noscript') || el.ownerDocument.head?.contains(el)) return '';
-    if (el instanceof HTMLInputElement && (el.type === 'button' || el.type === 'submit' || el.type === 'reset')) return el.value;
-    let text = '';
-    for (const child of contentChildrenOf(el)) {
-      if (child.nodeType === Node.TEXT_NODE) text += child.nodeValue;
-      else if (child instanceof Element) text += labelTextOf(child);
-    }
-    return text;
-  });
-
   /** A resolved reference takes precedence even when its target has no text. */
   const labelsOf = (el: Element): string[] | null => {
-    const labels: string[] = [];
-    const ids = el.getAttribute('aria-labelledby')?.trim();
-    if (ids) {
-      for (const id of ids.split(/\s+/)) {
-        const target = referencedElementOf(el, id);
-        if (target !== null) labels.push(labelTextOf(target).replace(/\s+/g, ' ').trim());
-      }
-    }
-    if (labels.length === 0) {
+    let labels = referencedNamesOf(el, nameWalk([], false));
+    if (labels === null) {
       const ariaLabel = el.getAttribute('aria-label')?.trim();
-      if (ariaLabel) labels.push(ariaLabel);
-      else {
-        for (const label of associatedLabels(el)) labels.push(nameTextOf(label, false));
-      }
+      labels = ariaLabel ? [ariaLabel] : associatedLabels(el).map((label) => nameTextOf(label, false));
     }
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
     return shown.length === 0 ? null : shown;

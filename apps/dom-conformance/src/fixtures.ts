@@ -61,13 +61,24 @@ const LOCATOR_PAGES: readonly Page[] = [
           '<label>Email <input data-testid="shadow-email"></label>';
       </script>
     `,
-    // Keep querying the overridden aria-label and the button inside canvas fallback content.
+    // The reference read omits overridden labels and canvas fallback content.
     labels: ['Name', 'Chart options'],
+  },
+  {
+    name: 'widgets labelled by controls',
+    html: `
+      <div role="treeitem" aria-labelledby="row-link">
+        <a id="row-link" href="#alpha" aria-label="Alpha item, status idle">Alpha item</a>
+      </div>
+      <button id="trig" aria-label="Terminal font: JetBrains Mono"><span>JetBrains Mono</span></button>
+      <div role="listbox" aria-label="Terminal font" aria-labelledby="trig"><div role="option">Mono</div></div>
+    `,
+    labels: ['Terminal font'],
   },
 ];
 
 export const PAGES: readonly Page[] = [
-  // The native label overridden by aria-label no longer appears in the reference read.
+  // The reference read omits the native label overridden by aria-label.
   ...FIXTURE_PAGES.map((page) => page.name === 'names' ? { ...page, labels: ['Loses'] } : page),
   ...FRAME_PAGES,
   ...LOCATOR_PAGES,

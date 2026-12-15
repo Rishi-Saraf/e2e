@@ -1,0 +1,22 @@
+{
+  "documents": [
+    [
+      {"role":"document","name":"","labels":null,"text":"","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":null,"parent":-1},
+      {"role":"treeitem","name":"Alpha item, status idle","labels":["Alpha item"],"text":"","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{"role":"treeitem","aria-labelledby":"row-link"},"testId":null,"rect":"box","origin":null,"parent":0},
+      {"role":"link","name":"Alpha item, status idle","labels":["Alpha item, status idle"],"text":"Alpha item","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{"href":"http://fixtures/33#…","aria-label":"Alpha item, status idle"},"testId":null,"rect":"box","origin":null,"parent":1},
+      {"role":"button","name":"Terminal font: JetBrains Mono","labels":["Terminal font: JetBrains Mono"],"text":"","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{"aria-label":"Terminal font: JetBrains Mono"},"testId":null,"rect":"box","origin":"box","parent":0},
+      {"role":null,"name":null,"labels":null,"text":"JetBrains Mono","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{},"testId":null,"rect":"box","origin":null,"parent":3},
+      {"role":"listbox","name":"Terminal font: JetBrains Mono","labels":["JetBrains Mono"],"text":"","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":false,"empty":null},"level":null,"attributes":{"role":"listbox","aria-label":"Terminal font","aria-labelledby":"trig"},"testId":null,"rect":"box","origin":null,"parent":0},
+      {"role":"option","name":"Mono","labels":null,"text":"Mono","value":null,"selection":null,"inputPurpose":"none","states":{"checked":null,"disabled":false,"selected":null,"expanded":null,"pressed":null,"focused":false,"hidden":false,"secure":false,"readonly":null,"empty":null},"level":null,"attributes":{"role":"option"},"testId":null,"rect":"box","origin":null,"parent":5}
+    ]
+  ],
+  "tree": [
+    {"depth":0,"role":"document","name":"","text":"","inputPurpose":"none","states":{},"attributes":{},"rect":"box"},
+    {"depth":1,"role":"treeitem","name":"Alpha item, status idle","text":"","inputPurpose":"none","states":{},"attributes":{"role":"treeitem","aria-labelledby":"row-link"},"rect":"box"},
+    {"depth":2,"role":"link","name":"Alpha item, status idle","text":"Alpha item","inputPurpose":"none","states":{},"attributes":{"href":"http://fixtures/33#…","aria-label":"Alpha item, status idle"},"rect":"box"},
+    {"depth":1,"role":"button","name":"Terminal font: JetBrains Mono","text":"","inputPurpose":"none","states":{},"attributes":{"aria-label":"Terminal font: JetBrains Mono"},"rect":"box","origin":"box"},
+    {"depth":2,"text":"JetBrains Mono","inputPurpose":"none","states":{},"attributes":{},"rect":"box"},
+    {"depth":1,"role":"listbox","name":"Terminal font: JetBrains Mono","text":"","inputPurpose":"none","states":{"readonly":false},"attributes":{"role":"listbox","aria-label":"Terminal font","aria-labelledby":"trig"},"rect":"box"},
+    {"depth":2,"role":"option","name":"Mono","text":"Mono","inputPurpose":"none","states":{},"attributes":{"role":"option"},"rect":"box"}
+  ]
+}

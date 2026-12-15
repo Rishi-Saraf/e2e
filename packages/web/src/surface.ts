@@ -843,9 +843,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       );
     }
     const candidates = reads.flatMap((raw, index) => (projected.visible && raw.states.hidden ? [] : [{ raw, index }]));
-    // An exact label query matches any of the control's labels as the engine's reader names
-    // them, so text a label marks aria-hidden (a required-field marker) never hides a field,
-    // and an aria-label override or a second label does not either.
+    // Check each label from the winning source separately, ignoring hidden required-field markers.
     const predicate =
       displayValue !== null
         ? (raw: RawNodeData) => matchesText(raw.value ?? '', displayValue)

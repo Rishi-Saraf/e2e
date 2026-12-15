@@ -12,7 +12,7 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
   test('uses the referenced link text for the label and its accessible name for the role', async ({ screen }) => {
     await screen.navigate(content(`
       <div id="row" role="treeitem" aria-labelledby="row-link">
-        <a id="row-link" href="#alpha" aria-label="Alpha item, status idle">Alpha item</a>
+        <a id="row-link" href="#alpha" aria-label="Alpha item, status idle">Alpha item<span aria-hidden="true">*</span></a>
       </div>
     `));
     await expect(screen.getByLabel(/^Alpha item, status idle$/)).toHaveAttribute('id', 'row-link');
@@ -37,11 +37,14 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
       <label for="user">Lower priority</label><input id="user" aria-label="Account" aria-labelledby="missing">
       <input aria-label="Overridden" aria-labelledby="empty">
       <input id="doc" aria-labelledby="missing title">
+      <div id="billing"><div>Billing</div><div>address <span aria-hidden="true">*</span></div></div>
+      <input id="address" aria-labelledby="billing">
     `));
     await expect(screen.getByLabel('Lower priority')).toHaveCount(0);
     await expect(screen.getByLabel('Account')).toHaveAttribute('id', 'user');
     await expect(screen.getByLabel('Overridden')).toHaveCount(0);
     await expect(screen.getByLabel('Title')).toHaveAttribute('id', 'doc');
+    await expect(screen.getByLabel('Billing address')).toHaveAttribute('id', 'address');
   });
 
   test('skips a button named by its own text', async ({ screen }) => {
