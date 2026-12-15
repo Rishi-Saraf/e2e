@@ -973,15 +973,34 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return labels === undefined || labels === null ? [] : Array.from(labels);
   };
 
-  /** The label sources an exact label query may match; see `RawNodeData.labels`. */
+  /** Text of an aria-labelledby target for getByLabel. Only role names follow ARIA naming inside the target. */
+  const labelTextOf = memoized((el: Element): string => {
+    if (el.matches('script, style, noscript') || el.ownerDocument.head?.contains(el)) return '';
+    if (el instanceof HTMLInputElement && (el.type === 'button' || el.type === 'submit' || el.type === 'reset')) return el.value;
+    let text = '';
+    for (const child of contentChildrenOf(el)) {
+      if (child.nodeType === Node.TEXT_NODE) text += child.nodeValue;
+      else if (child instanceof Element) text += labelTextOf(child);
+    }
+    return text;
+  });
+
+  /** A resolved reference takes precedence even when its target has no text. */
   const labelsOf = (el: Element): string[] | null => {
     const labels: string[] = [];
-    const ariaLabel = el.getAttribute('aria-label');
-    if (ariaLabel !== null && ariaLabel.trim() !== '') labels.push(ariaLabel.trim());
-    for (const name of referencedNamesOf(el, nameWalk([], false)) ?? []) labels.push(name);
-    for (const label of associatedLabels(el)) {
-      const text = nameTextOf(label, false);
-      if (text !== '') labels.push(text);
+    const ids = el.getAttribute('aria-labelledby')?.trim();
+    if (ids) {
+      for (const id of ids.split(/\s+/)) {
+        const target = referencedElementOf(el, id);
+        if (target !== null) labels.push(labelTextOf(target).replace(/\s+/g, ' ').trim());
+      }
+    }
+    if (labels.length === 0) {
+      const ariaLabel = el.getAttribute('aria-label')?.trim();
+      if (ariaLabel) labels.push(ariaLabel);
+      else {
+        for (const label of associatedLabels(el)) labels.push(nameTextOf(label, false));
+      }
     }
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
     return shown.length === 0 ? null : shown;

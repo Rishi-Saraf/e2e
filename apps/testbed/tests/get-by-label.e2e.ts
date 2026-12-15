@@ -9,6 +9,41 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('getByLabel', { platforms: ['web'] }, () => {
+  test('uses the referenced link text for the label and its accessible name for the role', async ({ screen }) => {
+    await screen.navigate(content(`
+      <div id="row" role="treeitem" aria-labelledby="row-link">
+        <a id="row-link" href="#alpha" aria-label="Alpha item, status idle">Alpha item</a>
+      </div>
+    `));
+    await expect(screen.getByLabel(/^Alpha item, status idle$/)).toHaveAttribute('id', 'row-link');
+    await expect(screen.getByLabel('Alpha item, status idle')).toHaveAttribute('id', 'row-link');
+    await expect(screen.getByLabel('Alpha item')).toHaveAttribute('id', 'row');
+    await expect(screen.getByRole('treeitem', 'Alpha item, status idle')).toHaveAttribute('id', 'row');
+  });
+
+  test('does not copy the trigger label onto a listbox or match its overridden label', async ({ screen }) => {
+    await screen.navigate(content(`
+      <button id="trig" aria-label="Terminal font: JetBrains Mono"><span>JetBrains Mono</span></button>
+      <div id="fonts" role="listbox" aria-label="Terminal font" aria-labelledby="trig"></div>
+    `));
+    await expect(screen.getByLabel(/^Terminal font: JetBrains Mono$/)).toHaveAttribute('id', 'trig');
+    await expect(screen.getByLabel('JetBrains Mono')).toHaveAttribute('id', 'fonts');
+    await expect(screen.getByLabel('Terminal font')).toHaveCount(0);
+  });
+
+  test('uses the first available label source even with missing and empty references', async ({ screen }) => {
+    await screen.navigate(content(`
+      <span id="empty"></span><span id="title">Title</span>
+      <label for="user">Lower priority</label><input id="user" aria-label="Account" aria-labelledby="missing">
+      <input aria-label="Overridden" aria-labelledby="empty">
+      <input id="doc" aria-labelledby="missing title">
+    `));
+    await expect(screen.getByLabel('Lower priority')).toHaveCount(0);
+    await expect(screen.getByLabel('Account')).toHaveAttribute('id', 'user');
+    await expect(screen.getByLabel('Overridden')).toHaveCount(0);
+    await expect(screen.getByLabel('Title')).toHaveAttribute('id', 'doc');
+  });
+
   test('skips a button named by its own text', async ({ screen }) => {
     await screen.navigate(content(`<button>Contacts</button><div role="tab" aria-label="Contacts">C</div>`));
     await expect(screen.getByLabel('Contacts')).toHaveCount(1);

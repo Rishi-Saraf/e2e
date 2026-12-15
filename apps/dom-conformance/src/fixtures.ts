@@ -61,9 +61,14 @@ const LOCATOR_PAGES: readonly Page[] = [
           '<label>Email <input data-testid="shadow-email"></label>';
       </script>
     `,
-    // The reader skips canvas fallback content, so the reference read produces no query for this button.
-    labels: ['Chart options'],
+    // Keep querying the overridden aria-label and the button inside canvas fallback content.
+    labels: ['Name', 'Chart options'],
   },
 ];
 
-export const PAGES: readonly Page[] = [...FIXTURE_PAGES, ...FRAME_PAGES, ...LOCATOR_PAGES];
+export const PAGES: readonly Page[] = [
+  // The native label overridden by aria-label no longer appears in the reference read.
+  ...FIXTURE_PAGES.map((page) => page.name === 'names' ? { ...page, labels: ['Loses'] } : page),
+  ...FRAME_PAGES,
+  ...LOCATOR_PAGES,
+];

@@ -192,10 +192,16 @@ getByLabel(text: TextMatch, options?: TextMatchOptions): Locator;
 await screen.getByLabel('Email').fill('ada@example.test');
 ```
 
-In a browser, `getByLabel` matches elements labelled by `aria-label`,
-`aria-labelledby`, or a `<label>`. It doesn't match an element by its own text,
-placeholder, `title`, or `alt`. On a device or desktop app, it matches the
-element's accessibility label.
+In a browser, `getByLabel` matches the text of each element that
+`aria-labelledby` points to. If none of the IDs resolve, it uses a nonempty
+`aria-label`, then falls back to associated `<label>` elements.
+
+For example, if a listbox points to a button that displays `Mono` and has
+`aria-label="Choose font"`, `getByLabel('Mono')` finds the listbox and
+`getByLabel('Choose font')` finds the button.
+
+An element's own text, placeholder, `title`, and `alt` don't label it.
+On a device or desktop app, `getByLabel` matches the accessibility label.
 
 #### `getByPlaceholder`
 
