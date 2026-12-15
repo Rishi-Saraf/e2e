@@ -337,7 +337,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
           const now = Date.now();
           if (deadline.expired(now)) break;
           if (found !== undefined) return screenOf(found);
-          await sleep(Math.min(pollDelay(now - startedMs), deadline.remaining(now)), engine.signal);
+          await sleep(pollDelay(now - startedMs, deadline.remaining(now)), engine.signal);
         }
         throw timedOut(cut);
       });

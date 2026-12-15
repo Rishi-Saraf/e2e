@@ -323,6 +323,17 @@ describe('context.waitForScreen', () => {
     expect(await Promise.race([title, 'pending'])).toBe('Late');
   });
 
+  it.each(['matcher', 'trigger'])('checks once more before a short deadline with a %s', async (kind) => {
+    const { context, windows } = await timedWindow();
+    setTimeout(() => windows.add('Just in time'), 70);
+    const pending = kind === 'trigger'
+      ? context.waitForScreen(async () => {}, { timeout: 90 })
+      : context.waitForScreen({ title: 'Just in time' }, { timeout: 90 });
+    const result = pending.then((popup) => popup.title(), () => 'timed out');
+    await vi.advanceTimersByTimeAsync(90);
+    expect(await result).toBe('Just in time');
+  });
+
   it('does not start the trigger when the first listing used up the timeout', async () => {
     const { context, windows } = await timedWindow();
     windows.relist((open) => {

@@ -135,10 +135,13 @@ const MIN_POLL_GAP_MS = 10;
  * every `POLL_INTERVAL_MS` would see it; an engine whose reads outlast the
  * early times reads as one did.
  */
-export function pollDelay(elapsedMs: number): number {
+export function pollDelay(elapsedMs: number, remainingMs = Infinity): number {
   const earliest = elapsedMs + MIN_POLL_GAP_MS;
   const next = EARLY_READS_MS.find((at) => at >= earliest) ?? Math.ceil(earliest / POLL_INTERVAL_MS) * POLL_INTERVAL_MS;
-  return Math.min(next - elapsedMs, POLL_INTERVAL_MS);
+  // A strict deadline leaves no time to read at expiry. Reserve one poll gap for the last read.
+  const delay = Math.min(next - elapsedMs, POLL_INTERVAL_MS);
+  if (remainingMs >= 2 * MIN_POLL_GAP_MS) return Math.min(delay, remainingMs - MIN_POLL_GAP_MS);
+  return Math.min(delay, remainingMs);
 }
 
 /**
