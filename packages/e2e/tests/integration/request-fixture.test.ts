@@ -627,7 +627,7 @@ test('ok and statusText', async ({ request }) => {
     }
     // No label shows a query, the one `params` adds included.
     expect(resultByTitle(outcome, 'params').attempts[0]!.steps.map((step) => step.label)).toEqual([
-      ...Array.from({ length: 13 }, () => 'GET /api/raw'), 'POST /api/raw',
+      ...Array.from({ length: 16 }, () => 'GET /api/raw'), 'POST /api/raw',
     ]);
     expect(JSON.stringify(outcome.report)).not.toContain(PLACEHOLDER);
   });
