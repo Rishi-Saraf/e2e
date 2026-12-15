@@ -1,5 +1,6 @@
 /** Serial-group execution: one shared session per group attempt. */
 
+import { videoDisposition } from './recording-modes.ts';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import {
   classifyError,
@@ -11,17 +12,17 @@ import { canonicalDigest, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/i
 import type { CollectedTest } from '../collect/collect.ts';
 import { groupTitles, type RegisteredTest } from '../collect/registry.ts';
 import { pairRecordings, type TestTargetPair } from '../collect/select.ts';
-import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
-import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { SkipInfo } from './records.ts';
+import type { ResolvedTarget } from '../config/project.ts';
 import type { ArtifactStore } from '@e2e-dev/core/lib/types';
-import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev/core/lib/run/artifacts';
-import type { AttemptContext } from './execute.ts';
-import type { ClosingRecord, SessionClose, SessionPlan } from '@e2e-dev/core/lib/run/worker-engine';
-import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
+import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { attemptSegments, resultSegment } from './result-paths.ts';
+import type { AttemptContext, TargetExecutor } from './execute.ts';
+import type { EngineHost } from '@e2e-dev/core/lib/run/engine-host';
 import { isOwnStep, type StepRecord } from '@e2e-dev/core/lib/run/steps';
 import { findRegistered, type FileRef, type Realm, RealmManager } from './realm.ts';
-import type { AttemptRecord, ResultRecord, ResultStatus, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord, FailedStatus } from '@e2e-dev/core/lib/run/records';
-import { isFailedStatus } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, ResultRecord, ResultStatus, SerialAttemptRecord, SerialGroupRecord, SerialMemberRecord, FailedStatus } from './records.ts';
+import { isFailedStatus } from './records.ts';
 import { isCutSerialRetry, isRetryEligible, retryVerdict, runWithRetries } from './retry.ts';
 import { interruptedSkip, pairResult } from './units.ts';
 
@@ -59,21 +60,9 @@ export interface SerialHost {
   /** The configured artifact store, so group-owned artifacts (the shared trace) upload like any other. */
   readonly artifactStore: ArtifactStore | undefined;
   readonly interruptSignal: AbortSignal;
-  /** See `WorkerEngine.canRetry`. */
-  readonly canRetry: boolean;
+  readonly engine: Pick<EngineHost, 'startupFailed' | 'closeSession'>;
   readonly realms: RealmManager;
-  launchSession(
-    plan: SessionPlan,
-    artifactsDir: string,
-    signal: AbortSignal,
-  ): Promise<TargetSession>;
-  closeSession(
-    session: TargetSession,
-    close: SessionClose,
-    record: ClosingRecord,
-    sink: ArtifactSink,
-    secondaryErrors: SerializedError[],
-  ): Promise<void>;
+  readonly launchSession: TargetExecutor['launchSession'];
   runAttempt(
     pair: TestTargetPair,
     registered: RegisteredTest,
@@ -134,7 +123,7 @@ export async function runSerialUnit(
       if (attempt.error?.code === 'HOOK_FAILED') return undefined;
       return attempt;
     },
-    () => host.canRetry,
+    () => !host.engine.startupFailed,
   );
 
   if (group.attempts.length === 0) {
@@ -418,7 +407,7 @@ async function runSerialAttempt(
   try {
     shared = {
       // Members share the group's session and recordings, which selection resolved alike for each.
-      session: await host.launchSession({ attemptId, session: first.options.session, recordings }, artifacts.dir, host.interruptSignal),
+      session: await host.launchSession({ attemptId, session: first.options.session, recordings }, artifacts.dir, host.interruptSignal, record),
       attemptId,
       artifactSegments,
       priorSteps: [],
@@ -522,7 +511,10 @@ async function runSerialAttempt(
     record.status = failedMember.status;
     if (failedMember.error !== undefined) record.error = failedMember.error;
   }
-  await host.closeSession(shared.session, { video: recordings.video }, record, artifacts.sink, record.secondaryErrors);
+  await host.engine.closeSession(shared.session, { video: videoDisposition(recordings.video, record.status) }, artifacts.sink, (cause) => {
+    record.cleanup = 'failed';
+    record.secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup' }));
+  });
   await artifacts.settle();
   record.durationMs = Date.now() - startedMs;
   return finishedSerialAttempt(record, true);

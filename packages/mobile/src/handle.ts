@@ -7,7 +7,7 @@
 
 import { customLocator, type EngineCall, type EngineSessionHandle, type RevocableHandle } from '@e2e-dev/core/engine';
 import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
-import { createDevice, deviceMetadata } from './device.ts';
+import { contextMembers, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
 import { appLabel, navigationLink, screenLink } from './links.ts';
 import type { MobileNavigateOptions } from './fixtures.ts';
@@ -21,7 +21,7 @@ export type MobileHandle = EngineSessionHandle<MobileExtension>;
 /** The surface behind each handle this package opened, for the unit tests that inspect it. */
 const surfaces = new WeakMap<MobileHandle, RevocableHandle<AgentDeviceSurface>>();
 
-/** The surface `handle` drives while it is open, else undefined. */
+/** The current surface, if the handle is still open. */
 export function surfaceOf(handle: MobileHandle): AgentDeviceSurface | undefined {
   return surfaces.get(handle)?.current;
 }
@@ -84,26 +84,11 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
       startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),
       stopVideo: (call) => operate(held, 'stop video', call, (surface) => surface.stopVideo(call)),
     },
-    extend: (step, screen) => {
-      const device = createDevice(held, step, screen);
-      const {
-        locator: _locator,
-        keyboard: _keyboard,
-        dismissKeyboard: _dismissKeyboard,
-        isKeyboardShown: _isKeyboardShown,
-        back: _back,
-        openApp: _openApp,
-        closeApp: _closeApp,
-        installApp: _installApp,
-        uninstallApp: _uninstallApp,
-        isAppInstalled: _isAppInstalled,
-        ...context
-      } = device;
+    extend: (step) => {
       const appId = (app?: string): string => appLabel(app ?? held.current?.pinnedApp ?? 'app');
       return {
-        context,
+        context: contextMembers(held, step),
         metadata: deviceMetadata(held),
-        aliases: { device },
         app: {
           install: step(
             { name: 'app.install', label: (appPath?: string) => appPath ?? held.current?.appPath ?? 'appPath' },
@@ -112,13 +97,18 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
           uninstall: step({ name: 'app.uninstall', label: appId }, (call, app?: string) => held.value.uninstallApp(app, call.signal)),
           isInstalled: step({ name: 'app.isInstalled', label: appId }, (call, app?: string) => held.value.isAppInstalled(app, call.signal)),
         },
-        screen: (own) => ({
+        screen: (own, screenStep) => ({
+          viewport: screenStep({ name: 'screen.viewport' }, (call) => held.value.viewport(call, held.value.inputBudget('screen.viewport', call))),
           locator: (selector: string) => customLocator(own, { kind: 'custom', type: 'selector', value: selector }),
         }),
-        keyboard: (core, _info, screenStep) => ({
-          ...core,
-          isShown: screenStep({ name: 'screen.keyboard.isShown' }, (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('screen.keyboard.isShown', call))),
-        }),
+        keyboard: (core, screenStep) => {
+          if (core.dismiss === undefined) throw new Error('Mobile handles require keyboard.dismiss');
+          return {
+            ...core,
+            dismiss: core.dismiss,
+            isShown: screenStep({ name: 'screen.keyboard.isShown' }, (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('screen.keyboard.isShown', call))),
+          };
+        },
       };
     },
     dispose: (options) => held.dispose(options),

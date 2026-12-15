@@ -1,5 +1,5 @@
 import { decodeSync } from '@swc/anyfiles-image';
-import { EngineError, type EngineCall, type EngineEvent, type EngineStepFactory, type EngineStepOptions, type EngineWorker, type Screen } from '@e2e-dev/core/engine';
+import { EngineError, type EngineCall, type EngineEvent, type EngineStepFactory, type EngineStepOptions, type EngineRuntime, type Screen } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineDesktop, desktop } from '../../src/engine.ts';
 import type { DesktopExtension } from '../../src/fixtures.ts';
@@ -8,10 +8,10 @@ import { DesktopSurface } from '../../src/surface.ts';
 import { fakeDriver, killSpawned, snapshotAnswer, type Answer, type FakeDriver } from '../helpers/fake-driver.ts';
 
 const signal = new AbortController().signal;
-const workers: EngineWorker<DesktopExtension>[] = [];
+const runtimes: EngineRuntime<DesktopExtension>[] = [];
 
 afterEach(async () => {
-  for (const worker of workers.splice(0)) await worker.dispose({ signal }).catch(() => undefined);
+  for (const runtime of runtimes.splice(0)) await runtime.dispose({ signal }).catch(() => undefined);
   killSpawned();
 });
 
@@ -23,19 +23,19 @@ const steps: EngineStepFactory = <Args extends unknown[], Result>(options: Engin
     return await run(call(), ...args);
   };
 
-/** A desktop engine on the scripted driver, its one worker started for the sign-in form. */
+/** A desktop engine on the scripted driver, its one runtime started for the sign-in form. */
 async function started(fake: FakeDriver = fakeDriver({ snapshot: [snapshotAnswer('macos/sign-in-form')] }), options: Parameters<typeof resolveOptions>[0] = {}) {
   const engine = defineDesktop(resolveOptions({ settle: false, ...options }), 'macos', () => fake);
   const notices: string[] = [];
-  const worker = await engine.start!({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: (event) => notices.push(event.message) });
-  workers.push(worker);
-  return { engine, worker, fake, notices };
+  const runtime = await engine.start!({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: (event) => notices.push(event.message) });
+  runtimes.push(runtime);
+  return { engine, runtime, fake, notices };
 }
 
 describe('desktop()', () => {
   it('offers keys without physicalInput, and the pointer-only actions with physicalInput alone', async () => {
-    const plainWorker = (await started()).worker;
-    const plain = await plainWorker.open({ signal });
+    const plainRuntime = (await started()).runtime;
+    const plain = await plainRuntime.launch({ signal });
     expect(plain.actions?.kinds).not.toContain('doubleTap');
     expect(plain.actions?.kinds).not.toContain('hover');
     // A key goes into the app's own event queue, which reaches its key window while it stays in the background.
@@ -44,8 +44,8 @@ describe('desktop()', () => {
     expect(plain.pointerActions).toBeUndefined();
     expect(plain.performAt).toBeUndefined();
     await plain.dispose({ signal });
-    const physicalWorker = (await started(undefined, { physicalInput: true })).worker;
-    const physical = await physicalWorker.open({ signal });
+    const physicalRuntime = (await started(undefined, { physicalInput: true })).runtime;
+    const physical = await physicalRuntime.launch({ signal });
     expect(physical.actions?.kinds).toEqual(expect.arrayContaining(['doubleTap', 'hover', 'press']));
     expect(physical.pointerActions?.kinds).toEqual(expect.arrayContaining(['tap', 'doubleTap', 'secondaryTap', 'hover']));
     expect(physical.keyboard).toBeDefined();
@@ -95,11 +95,11 @@ describe('desktop()', () => {
     await onPlatform('win32', async () => expect(desktop().platform).toBe('windows'));
   });
 
-  it("gives the app's quit the budget core gave the worker's dispose", async () => {
-    const { worker } = await started();
+  it("gives the app's quit the budget core gave the runtime's dispose", async () => {
+    const { runtime } = await started();
     const dispose = vi.spyOn(DesktopSurface.prototype, 'dispose');
     try {
-      await worker.dispose({ signal, timeoutMs: 1_234 });
+      await runtime.dispose({ signal, timeoutMs: 1_234 });
       expect(dispose).toHaveBeenCalledWith(signal, 1_234);
     } finally {
       dispose.mockRestore();
@@ -107,52 +107,57 @@ describe('desktop()', () => {
   });
 
   it('refuses an open once its dispose began, so no context drives the app it quits', async () => {
-    const { worker } = await started();
-    const disposing = worker.dispose({ signal });
-    await expect(worker.open({ signal })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    const { runtime } = await started();
+    const disposing = runtime.dispose({ signal });
+    await expect(runtime.launch({ signal })).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await disposing;
   });
 
-  it('prepares one worker, and loads the driver before any starts', async () => {
+  it('limits the target to one runtime and checks the driver during preflight', async () => {
     let loads = 0;
     const engine = defineDesktop(resolveOptions({}), 'macos', () => {
       loads += 1;
       return fakeDriver();
     });
-    await expect(engine.prepare?.({ runId: 'run', targetName: 'mac', app: { declared: { bundleId: 'com.example.app' } }, projectRoot: process.cwd(), headed: false, maxWorkers: 4, signal, onEvent: () => undefined })).resolves.toEqual({ workers: [{}] });
-    expect(loads).toBe(1);
+    const scope = {
+      runId: 'run', targetName: 'mac', app: { declared: { bundleId: 'com.example.app' } },
+      projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined,
+    };
+    await expect(engine.provision?.({ ...scope, demand: 0 })).resolves.toEqual({ limit: 1, reservedResources: [] });
+    await expect(engine.provision?.({ ...scope, demand: 4 })).resolves.toEqual({ limit: 1, reservedResources: ['desktop'] });
+    expect(loads).toBe(2);
   });
 
   it.each(['linux', 'freebsd'] as const)('loads on %s, and reports a target there as unsupported before it starts', async (platform) => {
     await onPlatform(platform, async () => {
       const engine = desktop();
       const unsupported = { code: 'UNSUPPORTED_CAPABILITY', message: `desktop() is not supported on ${platform}: it drives macOS and Windows apps only` };
-      await expect(Promise.resolve().then(() => engine.prepare?.({} as never))).rejects.toMatchObject(unsupported);
+      await expect(Promise.resolve().then(() => engine.provision?.({} as never))).rejects.toMatchObject(unsupported);
       await expect(Promise.resolve().then(() => engine.start!({} as never))).rejects.toMatchObject(unsupported);
       await expect(engine.doctor?.({} as never)).resolves.toEqual([{ id: 'platform', status: 'fail', message: unsupported.message }]);
     });
   });
 });
 
-describe('desktop(): worker and handles', () => {
-  it('starts a worker, says which driver it runs, and opens one handle at a time', async () => {
-    const { worker, notices } = await started();
+describe('desktop(): runtime and handles', () => {
+  it('starts a runtime, says which driver it runs, and opens one handle at a time', async () => {
+    const { runtime, notices } = await started();
     expect(notices).toEqual(['desktop driver 0.0.0-test on macOS']);
-    const first = await worker.open({ signal });
+    const first = await runtime.launch({ signal });
     await expect(first.info?.(call())).resolves.toEqual({ platform: 'macos', 'desktop-driver': '0.0.0-test' });
-    await expect(worker.open({ signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/one context at a time/) });
+    await expect(runtime.launch({ signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/one context at a time/) });
     await first.dispose({ signal });
-    // A disposed handle is closed for good, and the worker serves the next one.
+    // A disposed handle is closed for good, and the runtime serves the next one.
     await expect(first.info?.(call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await expect(first.openApp?.({ restart: true }, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
-    const second = await worker.open({ signal });
+    const second = await runtime.launch({ signal });
     await second.dispose({ signal });
   });
 
-  it('refuses an open whose signal already aborted, and leaves the worker free for the next one', async () => {
-    const { worker } = await started();
-    await expect(worker.open({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED', retryable: false });
-    const handle = await worker.open({ signal });
+  it('refuses an open whose signal already aborted, and leaves the runtime free for the next one', async () => {
+    const { runtime } = await started();
+    await expect(runtime.launch({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED', retryable: false });
+    const handle = await runtime.launch({ signal });
     await handle.dispose({ signal });
   });
 
@@ -166,8 +171,8 @@ describe('desktop(): worker and handles', () => {
   });
 
   it('opens a handle whose own keys are contract members only', async () => {
-    const { worker } = await started(undefined, { physicalInput: true });
-    const handle = await worker.open({ signal });
+    const { runtime } = await started(undefined, { physicalInput: true });
+    const handle = await runtime.launch({ signal });
     expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'screens']);
     await handle.dispose({ signal });
   });
@@ -176,8 +181,8 @@ describe('desktop(): worker and handles', () => {
     // The window the fake lists by default, so the read after the capture finds the same one.
     const form = JSON.parse(JSON.stringify(snapshotAnswer('macos/sign-in-form')).replaceAll('w-8321', 'w-mine')) as Answer;
     const { width, height } = (form as Answer & { data: { tree: { bounds: { width: number; height: number } } } }).data.tree.bounds;
-    const { worker } = await started(fakeDriver({ snapshot: [form], screenshot: [{ ok: true, writePng: { width, height }, data: { scale_factor: 1 } }] }));
-    const handle = await worker.open({ signal });
+    const { runtime } = await started(fakeDriver({ snapshot: [form], screenshot: [{ ok: true, writePng: { width, height }, data: { scale_factor: 1 } }] }));
+    const handle = await runtime.launch({ signal });
     await handle.openApp?.({ restart: true }, call());
     const shot = await handle.artifacts?.screenshot({ clip: { x: 0, y: 0, width: 100, height: 50 } }, call());
     expect(shot).toBeInstanceOf(Blob);
@@ -186,23 +191,23 @@ describe('desktop(): worker and handles', () => {
   });
 
   it('emits the screen a locate read as a snapshot event, and only when the handle is traced', async () => {
-    const { worker } = await started();
+    const { runtime } = await started();
     const events: EngineEvent[] = [];
-    const traced = await worker.open({ signal, traced: true, onEvent: (event) => events.push(event) });
+    const traced = await runtime.launch({ signal, traced: true, onEvent: (event) => events.push(event) });
     await traced.openApp?.({ restart: true }, call());
     const button = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } } } as const;
     await traced.locate?.(button, call());
     expect(events.map((event) => event.type)).toEqual(['snapshot']);
     await traced.dispose({ signal });
-    const quiet = await worker.open({ signal, onEvent: (event) => events.push(event) });
+    const quiet = await runtime.launch({ signal, onEvent: (event) => events.push(event) });
     await quiet.openApp?.({ restart: true }, call());
     await quiet.locate?.(button, call());
     expect(events).toHaveLength(1);
   });
 
   it('presses a key with its modifiers held, and refuses a full-page screenshot and observation', async () => {
-    const { worker, fake } = await started();
-    const handle = await worker.open({ signal });
+    const { runtime, fake } = await started();
+    const handle = await runtime.launch({ signal });
     await handle.openApp?.({ restart: true }, call());
     await handle.keyboard?.press({ key: 'a', modifiers: ['ControlOrMeta'] }, call());
     expect(fake.of('press').at(-1)?.args[0]).toMatchObject({ combo: 'cmd+a' });
@@ -214,15 +219,15 @@ describe('desktop(): worker and handles', () => {
   });
 
   it('times out, rather than cancels, an open whose budget ran out', async () => {
-    const { worker } = await started();
-    const handle = await worker.open({ signal });
+    const { runtime } = await started();
+    const handle = await runtime.launch({ signal });
     const spent = AbortSignal.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false }));
     await expect(handle.openApp?.({ restart: true }, call({ signal: spent }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 
   it('adds only app.open and driver metadata, both revoked when the handle closes', async () => {
-    const { worker, fake } = await started();
-    const handle = await worker.open({ signal });
+    const { runtime, fake } = await started();
+    const handle = await runtime.launch({ signal });
     const extension = handle.extend!(steps, {} as Screen);
     expect(Object.keys(extension).toSorted()).toEqual(['metadata']);
     expect(extension.metadata?.driverVersion).toBeTypeOf('string');

@@ -11,8 +11,9 @@ describe('manifest', () => {
     const h = harness();
     expect(h.engine.name).toBe('mobile');
     expect(h.engine.version).not.toBe('unknown');
+    expect(h.engine.replayProfile!({ device: 'local-udid' })).toBeUndefined();
     expect(h.engine.doctor).toBeTypeOf('function');
-    expect(h.engine.prepare).toBeTypeOf('function');
+    expect(h.engine.provision).toBeTypeOf('function');
     await h.start();
     const handle = await h.open();
     expect(Object.keys(handle).toSorted()).toEqual([

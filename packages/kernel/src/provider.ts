@@ -29,8 +29,8 @@ const DEFAULT_TIMEOUT_SECONDS = 600;
  */
 export interface KernelOptions extends KernelBrowserParams {
   /**
-   * `worker` (default): one browser per worker slot, leased in `prepare` and
-   * released in `finish`. `attempt`: a fresh browser per test attempt,
+   * `worker` (default): one browser per worker slot, leased in `provision` and
+   * released in `close`. `attempt`: a fresh browser per test attempt,
    * reattached after a CDP transport drop; rules out `headers`, `basicAuth`,
    * `userAgent`, `locale`, `timezoneId`, and `deviceScaleFactor`.
    */

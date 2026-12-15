@@ -9,18 +9,19 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { decodeSync, encodeSync } from '@swc/anyfiles-image';
-import { describe, expect, it } from 'vitest';
+import { aroundEach, describe, expect, it } from 'vitest';
 import type { EngineObserveOptions, ObservationPixels, SemanticNode } from '@e2e-dev/core/lib/engine/index';
 import type { E2EConfig } from '../../src/index.ts';
 import { engineFailure } from '../helpers/engine-runtime.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { runExisting, runProject, type RunOutcome } from '../helpers/run-project.ts';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 
 type Rgb = readonly [number, number, number];
 
-const WIDTH = 1280;
-const HEIGHT = 720;
+const WIDTH = 400;
+const HEIGHT = 300;
 const BUTTON = { x: 100, y: 50, width: 40, height: 20 };
 const SUFFIX = `-fake-${process.platform}`;
 
@@ -83,22 +84,18 @@ interface ScreenEngineOptions {
   readonly observe?: () => void | Promise<void>;
   /** Captures the whole page; without it a `fullPage` capture is `UNSUPPORTED_CAPABILITY`. */
   readonly fullPage?: boolean;
-  /** Declares screens, which screen members such as `frame()` need. */
-  readonly screens?: boolean;
 }
 
 /** A fake engine whose screen is `current()`, recording every observe option it was asked for. */
 function screenEngine(
   current: () => ObservationPixels | undefined,
-  { tree = TREE, observe, fullPage = false, screens = false }: ScreenEngineOptions = {},
+  { tree = TREE, observe, fullPage = false }: ScreenEngineOptions = {},
 ): { fake: FakeEngineHandle; asked: EngineObserveOptions[] } {
   const asked: EngineObserveOptions[] = [];
   const fake = createFakeEngine({
     platform: 'web',
     tree,
-    gadget: true,
     ...(fullPage ? { fullPage: true } : {}),
-    ...(screens ? { screens: {} } : {}),
     ...(observe === undefined ? {} : { observe }),
     locate: (expression) => {
       if (expression.kind === 'query' && expression.query.kind === 'role') return [tree.children![0]!];
@@ -140,6 +137,8 @@ test('home', async ({ screen }) => {
 `;
 
 describe('toHaveScreenshot', () => {
+  aroundEach(withAcceleratedClock);
+
   it(
     'writes a missing screenshot and fails, passes against it next run, fails with the stored, actual, and diff images once the screen changes, and rewrites it under updateSnapshots',
     async () => {
@@ -234,7 +233,7 @@ test('crops and masks', async ({ screen }) => {
 test('tolerant', async ({ screen }) => {
   await screen.navigate('/');
   await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 800, timeout: 0 });
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0.001, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0.01, timeout: 1000 });
   await expect(screen).not.toHaveScreenshot('home', { timeout: 1000 });
 });
 `;
@@ -260,22 +259,22 @@ test('tolerant', async ({ screen }) => {
 
 test('from the config', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { timeout: 250 });
 });
 
 test('stricter pixels', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 0, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: 0, timeout: 250 });
 });
 
 test('stricter ratio', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixelRatio: 0, timeout: 250 });
 });
 
 test('looser pixels', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: ${BUTTON.width * BUTTON.height}, timeout: 1000 });
+  await expect(screen).toHaveScreenshot('home', { maxDiffPixels: ${BUTTON.width * BUTTON.height}, timeout: 250 });
 });
 `;
       const pixels = BUTTON.width * BUTTON.height;
@@ -842,28 +841,6 @@ test('${title}', async ({ screen }) => {
       }
     },
     60_000,
-  );
-
-  it(
-    'refuses a screen scoped to a frame instead of comparing the whole viewport',
-    async () => {
-      const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE), { screens: true });
-      const test = `import { test, expect } from 'e2e';
-
-test('frame', async ({ screen }) => {
-  await screen.navigate('/');
-  await expect((screen as unknown as { frame(): typeof screen }).frame()).toHaveScreenshot('pay.png');
-});
-`;
-      const { outcome, project } = await runProject({ 'tests/frame.e2e.ts': test }, { appUrl: FAKE_APP_URL, config: fakeConfig(fake) });
-      try {
-        expect(attemptOf(outcome, 'frame').error).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('locator inside the frame') });
-        expect(asked).toEqual([]);
-      } finally {
-        project.cleanup();
-      }
-    },
-    30_000,
   );
 
   it.each([

@@ -203,8 +203,11 @@ async function stubRunnerRelease(): Promise<ReturnType<typeof vi.fn>> {
   return fetch;
 }
 
-it('pins the sha256 of the runner of the agent-device it depends on', () => {
-  expect(RUNNER_SHA256[agentDevice().version]).toMatch(/^[0-9a-f]{64}$/);
+it('pins the sha256 of the runner of every agent-device it accepts', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as { peerDependencies: Record<string, string> };
+  for (const version of [agentDevice().version, ...manifest.peerDependencies['agent-device']!.split('||').map((range) => range.trim())]) {
+    expect(RUNNER_SHA256[version], version).toMatch(/^[0-9a-f]{64}$/);
+  }
 });
 
 it('downloads the runner into a cache that does not exist yet, with ARGENT_CLOUD_BIN set', async () => {

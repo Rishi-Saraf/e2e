@@ -108,7 +108,7 @@ These calls fail with `POLICY_DENIED`.
 | The agent's `navigate` verb on a device target with `app.linkBase` | The joined link, or an absolute link on `http:`, `https:`, or the link base's own scheme, with no credentials in it | Every other scheme (`tel:`, `sms:`, another app's scheme) |
 | The agent's `navigate` verb on a device target without `app.linkBase` | `http:` and `https:`, with no credentials in the URL | Every other scheme and a relative path |
 | `screen.navigate` on a device target | A path joined to `app.linkBase`, or any absolute URL: an app's custom scheme, or `http:` and `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, `content:` |
-| `device.openApp`, the `open_app` tool | An app id | A link |
+| `app.open({ app })` on a device, the `open_app` tool | An app id | A link |
 | The browser `e2e login` opens | `http:` and `https:` | Every other scheme; the link is printed instead, for you to open yourself |
 
 - The runner doesn't re-check redirects or attach to popup pages. Register
@@ -428,7 +428,7 @@ the [session errors](/reference/errors).
 
 A `Blob` from [`context.storage.get()`](/core#keep-a-signed-in-state) holds
 the storage in plaintext. Inside one process, the context that restores it,
-through `storage.set()`, `create({ storage })`, or `launch({ storage })`,
+through `storage.set()` or `launch` with `storage`,
 redacts the secret values the reading context knew, and refuses a blob another
 engine, engine version, or app read (`SESSION_MISMATCH`) or one past its expiry
 (`SESSION_EXPIRED`). Only the same `Blob` object carries the secrets, the

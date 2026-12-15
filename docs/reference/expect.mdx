@@ -30,7 +30,7 @@ test('checkout summary', async ({ app, screen }) => {
 | Call | Returns |
 | --- | --- |
 | [`expect(locator, message?)`](#locator-matchers) | `AsyncExpectation` |
-| [`expect(screen, message?)`](#screenshot-matchers) | `ScreenExpectation`, with the engine's [browser matchers](#browser-matchers) |
+| [`expect(screen, message?)`](#screenshot-matchers) | `ScreenExpectation`, plus [window and browser matchers](#browser-matchers) |
 | [`expect(value, message?)`](#value-matchers) | `ValueExpectation<T>` |
 | [`expect.poll(read, options?)`](#polling-a-value) | `PollExpectation<T>` |
 | [`expect(fn).toPass(options?)`](#retrying-a-block) | `Promise<void>` |
@@ -39,10 +39,9 @@ test('checkout summary', async ({ app, screen }) => {
 
 `expect` tells the argument apart by what it is:
 
-- `screen` gets the screenshot matchers and the ones its engine attaches,
-  such as `expect(screen).toHaveURL()` on a browser, through
-  [`expectable`](/reference/engine#expectations). Web also supports the
-  deprecated `expect(browser)` on the active tab.
+- `screen` gets screenshot matchers. Windowed screens (desktop, Electron, and
+  browsers) also get `toHaveTitle`, and screens with a URL (web and Electron)
+  also get `toHaveURL` ([window and browser matchers](#browser-matchers)).
 - Every other argument gets the value matchers, a promise included. Await a
   promise before passing its result to `expect`, or check what it settles
   with through [`resolves` and `rejects`](#resolves-and-rejects).
@@ -88,6 +87,7 @@ await expect(screen.getByTestId('cart-empty'), 'the cart is empty').toBeVisible(
 | [`toContainText`](#tohavetext-and-tocontaintext) | Waits for contained normalized text |
 | [`toHaveValue`](#tohavevalue) | Waits for a control's value |
 | [`toHaveAttribute`](#tohaveattribute) | Waits for an attribute |
+| [`toHaveClass`](#tohaveclass) | Waits for a node's `class` attribute |
 | [`toHaveCount`](#tohavecount) | Waits for an exact match count |
 | [`toHaveAccessibleName`](#tohaveaccessiblename) | Waits for an accessible name |
 | [`toHaveRole`](#tohaverole) | Waits for a role |
@@ -304,6 +304,25 @@ await expect(screen.getByRole('link', 'Help')).toHaveAttribute('href', '/help');
 The name matches in any letter case, as
 [`getAttribute`](/reference/screen#getattribute) reads it.
 
+#### `toHaveClass`
+
+Waits for the match's `class` attribute to match: a string is the whole
+normalized class list, a `RegExp` is tested against it.
+
+```ts
+await expect(screen.locator('.card')).toHaveClass('card active');
+await expect(screen.locator('.card')).toHaveClass(/active/);
+```
+
+- Targets without DOM class support reject both positive and negated checks immediately with `UNSUPPORTED_CAPABILITY`.
+- It polls for the node: a locator that matches nothing yet keeps polling,
+  negated or not, until the assertion timeout runs out.
+- An ambiguous locator fails at once with `LOCATOR_AMBIGUOUS`.
+- Reading a secure field is denied with `POLICY_DENIED`, negated or not.
+- It reads the `class` attribute, so `''` matches `class=""` and not an
+  element with no `class` attribute at all. Playwright's `toHaveClass('')`
+  accepts both.
+
 #### `toHaveCount`
 
 Waits for an exact match count.
@@ -357,8 +376,9 @@ the test file by default, on every engine that captures pixels. The
 
 Waits for the screen, or the one match of a locator, to look like its stored
 screenshot: `name`, or one named after the test. On a context from
-[`context.create()`](/reference/context), the default name has the test's
-title and the context's name.
+[`launch({ name })`](/reference/context#launch), the default name has the test's
+title and the context's name. To check content inside a frame, pass a locator
+from that frame to `expect()`. A frame itself has no screenshot matcher.
 
 ```ts
 await expect(screen).toHaveScreenshot('home.png');
@@ -384,7 +404,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | Before the screen is read: a name with a path separator, an option the matcher does not take (Playwright's `animations`, `caret`, `scale`), `fullPage` or `clip` on a locator, a value out of range, or `expect` on a screen scoped to a frame. Compare a locator inside the frame instead. After the first read: a `clip` with nothing of the viewport inside it |
+| `INVALID_ARGUMENT` | Before the screen is read: a name with a path separator, an option the matcher does not take (Playwright's `animations`, `caret`, `scale`), `fullPage` or `clip` on a locator, or a value out of range. After the first read: a `clip` with nothing of the viewport inside it |
 | `UNSUPPORTED_CAPABILITY` | `fullPage` on an engine that can't capture beyond the viewport, such as mobile and desktop |
 | `ASSERTION_FAILED` | A missing, different, or same-run stored screenshot, as in the table above |
 | `POLICY_DENIED` | The engine can't prove every secure field on screen is masked |
@@ -427,17 +447,15 @@ The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
 
 ### browser matchers
 
-`expect(screen)` on a web or Electron target, on that screen's tab
-or window. Contributed by the engine; the `BrowserExpectation` type is
-exported from `@e2e-dev/web`. The deprecated `expect(browser)`
-asserts on the active tab. Every matcher call is a recorded `expect.<matcher>`
-assertion step.
+On windowed screens (web, Electron, and desktop), `expect(screen)` checks the
+selected tab or window. `toHaveTitle` is available on every windowed screen,
+and `toHaveURL` is available on screens with a URL (web and Electron). Each
+matcher records one assertion step, including all its polls.
 
 | Matcher | Description |
 | --- | --- |
 | [`toHaveURL`](#tohaveurl) | Waits for the current URL |
 | [`toHaveTitle`](#tohavetitle) | Waits for the current title |
-| [`toHaveClass`](#tohaveclass) | Waits for a target's `class` |
 
 Any other option key is `INVALID_ARGUMENT`, such as `ignoreCase` on
 `toHaveTitle`, which Playwright does not take either.
@@ -461,28 +479,12 @@ await expect(screen).toHaveURL(/\/orders\/\d+$/);
 
 #### `toHaveTitle`
 
-Waits for the current title to match.
+Waits for the current title to match, on browser tabs, Electron windows, and
+desktop windows.
 
 ```ts
 await expect(screen).toHaveTitle(/Dashboard/);
 ```
-
-#### `toHaveClass`
-
-Waits for the target's `class` attribute to match: a string is the whole
-normalized class list, a `RegExp` is tested against it.
-
-```ts
-await expect(screen).toHaveClass(screen.locator('.card'), 'card active');
-```
-
-- A locator from another screen or context fails with `INVALID_LOCATOR`.
-- It polls for the node too: a target that matches nothing yet is one more
-  poll, not a failure, until the assertion timeout runs out.
-- An ambiguous target still fails at once with `LOCATOR_AMBIGUOUS`.
-- It reads the `class` attribute, so `''` matches `class=""` and not an
-  element with no `class` attribute at all. Playwright's `toHaveClass('')`
-  accepts both.
 
 ### Value matchers
 
@@ -819,7 +821,7 @@ expect(created, 'the company exists through the API').toBeTruthy();
 ```
 
 A [locator](#locator-matchers) or `screen` expectation takes a message the
-same way. A browser matcher on `expect(screen)` takes none; its failure names the matcher.
+same way, including browser matchers.
 
 #### Not included
 
@@ -1161,16 +1163,18 @@ type NotAny<T> = 0 extends 1 & T ? never : T;
 
 export interface ExpectCall {
   <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
+  <S extends WindowScreen & { url(): Promise<string> }>(actual: NotAny<S>, message?: string): BrowserScreenExpectation;
+  <S extends WindowScreen>(actual: NotAny<S>, message?: string): WindowScreenExpectation;
   <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
-  <E extends object>(actual: Expectable<E>): E;
   <F extends () => unknown>(actual: NotAny<F>, message?: string): PassExpectation<F>;
   <T>(actual: T, message?: string): ValueExpectation<T>;
 }
 
 export interface SoftExpectCall {
   <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
+  <S extends WindowScreen & { url(): Promise<string> }>(actual: NotAny<S>, message?: string): BrowserScreenExpectation;
+  <S extends WindowScreen>(actual: NotAny<S>, message?: string): WindowScreenExpectation;
   <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
-  <E extends object>(actual: Expectable<E>): E;
   <F extends () => unknown>(actual: NotAny<F>, message?: string): PassExpectation<F, SoftValueExpectation<F>>;
   <T>(actual: T, message?: string): SoftValueExpectation<T>;
 }
@@ -1212,6 +1216,7 @@ export interface AsyncExpectation {
   toHaveValue(expected: TextMatch, options?: { timeout?: number }): Promise<void>;
   toHaveAttribute(name: string, options?: { timeout?: number }): Promise<void>;
   toHaveAttribute(name: string, value: TextMatch, options?: TextMatcherOptions): Promise<void>;
+  toHaveClass(expected: TextMatch, options?: { timeout?: number }): Promise<void>;
   toHaveCount(expected: number, options?: { timeout?: number }): Promise<void>;
   toHaveAccessibleName(expected: TextMatch, options?: TextMatcherOptions): Promise<void>;
   toHaveRole(role: Role | RoleAlias, options?: { timeout?: number }): Promise<void>;
@@ -1230,11 +1235,11 @@ export interface TextMatcherOptions {
 ```ts
 export interface ScreenExpectation {
   readonly not: ScreenExpectation;
-  toHaveScreenshot(name: string, options?: ScreenScreenshotOptions): Promise<void>;
-  toHaveScreenshot(options?: ScreenScreenshotOptions): Promise<void>;
+  toHaveScreenshot(name: string, options?: ScreenshotAssertionOptions): Promise<void>;
+  toHaveScreenshot(options?: ScreenshotAssertionOptions): Promise<void>;
 }
 
-export interface ScreenScreenshotOptions extends ScreenshotOptions, AppScreenshotOptions {}
+export interface ScreenshotAssertionOptions extends ScreenshotOptions, ScreenScreenshotOptions {}
 
 export interface ScreenshotOptions {
   threshold?: number;
@@ -1246,14 +1251,17 @@ export interface ScreenshotOptions {
 }
 ```
 
-### `BrowserExpectation`
+### `WindowScreenExpectation` and `BrowserScreenExpectation`
 
 ```ts
-export interface BrowserExpectation {
-  readonly not: BrowserExpectation;
-  toHaveURL(expected: string | RegExp, options?: { ignoreCase?: boolean; timeout?: number }): Promise<void>;
+export interface WindowScreenExpectation extends ScreenExpectation {
+  readonly not: WindowScreenExpectation;
   toHaveTitle(expected: TextMatch, options?: { timeout?: number }): Promise<void>;
-  toHaveClass(target: Locator, expected: TextMatch, options?: { timeout?: number }): Promise<void>;
+}
+
+export interface BrowserScreenExpectation extends WindowScreenExpectation {
+  readonly not: BrowserScreenExpectation;
+  toHaveURL(expected: string | RegExp, options?: { ignoreCase?: boolean; timeout?: number }): Promise<void>;
 }
 ```
 

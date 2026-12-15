@@ -38,10 +38,7 @@ const ACTIONS: readonly LocatorActionKind[] = ['tap', 'secondaryTap', 'fill', 'c
 const PHYSICAL_ACTIONS: readonly LocatorActionKind[] = [...ACTIONS, 'doubleTap', 'hover'];
 const PHYSICAL_POINTER_ACTIONS: readonly PointerActionKind[] = ['tap', 'doubleTap', 'secondaryTap', 'hover'];
 
-/** What `prepare` hands the one worker: nothing, since it drives this machine's own screen. */
-export type DesktopWorkerData = Readonly<Record<string, never>>;
-
-/** One context open on a desktop worker. Its operations fail with `INVALID_STATE` once it is disposed. */
+/** One desktop context. Its operations fail with `INVALID_STATE` after disposal. */
 export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
 
 /**
@@ -49,20 +46,15 @@ export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface DesktopEngine<Platform extends string = string> extends Engine<DesktopWorkerData, Platform, DesktopExtension> {}
+export interface DesktopEngine<Platform extends string = string> extends Engine<undefined, Platform, DesktopExtension> {}
 
 /**
- * Creates one desktop engine: it drives the target's app on this machine,
- * a macOS or a Windows one, one worker and one context at a time. Its
- * platform label is the OS the config loads on (`macos` or `windows`), so a
- * test's `platforms` picks the OS it runs on. A test launches the app with
- * `app.open()`; every context ends with the app quit. A config that names it
- * loads on any OS, and its other targets run elsewhere when `--target` picks
- * them; a run that includes this target stops before any test starts on any
- * other OS.
+ * Drives one app on this machine, one context at a time. The platform
+ * is the host OS (`macos` or `windows`). A config can load on any OS,
+ * but preparation rejects an unsupported host before the first test.
  */
 export function desktop(options: DesktopOptions = {}): DesktopEngine<DesktopPlatform> {
-  // Off macOS and Windows the label is never used: the run stops in `prepare`.
+  // Off macOS and Windows the label is never used: the run stops in `provision`.
   return defineDesktop(resolveOptions(options), hostPlatform() ?? 'macos', loadNativeDriver, true);
 }
 
@@ -73,7 +65,7 @@ export function defineDesktop(
   loadDriver: () => DesktopDriver,
   checkHost = false,
 ): DesktopEngine<DesktopPlatform> {
-  return defineEngine<DesktopWorkerData, DesktopPlatform, DesktopExtension>({
+  return defineEngine<undefined, DesktopPlatform, DesktopExtension>({
     name: 'desktop',
     version: ownVersion(),
     platform,
@@ -82,12 +74,12 @@ export function defineDesktop(
       checkHost && hostPlatform() === undefined
         ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }]
         : await new DesktopSurface(resolved, platform, loadDriver).doctor(doctorOptions),
-    prepare: async () => {
+    async provision({ demand }) {
       if (checkHost) requireSupportedOS();
-      // Loaded once in the runner, so a machine without the driver fails before any test starts.
+      // A missing driver should fail preflight before any app starts.
       loadDriver();
-      // One worker per target: two would share one screen and one app.
-      return { workers: [{}] };
+      // Even differently named targets drive the same desktop.
+      return { limit: 1, reservedResources: demand > 0 ? ['desktop'] : [] };
     },
     start: async (startOptions) => {
       if (checkHost) requireSupportedOS();
@@ -95,15 +87,16 @@ export function defineDesktop(
       try {
         await surface.start({ ...startOptions, env: process.env });
       } catch (cause) {
-        // No worker reaches core to dispose: the private state directory goes here.
+        // A failed start leaves no runtime for core to dispose.
         await surface.dispose(startOptions.signal).catch(() => undefined);
         throw cause;
       }
-      // Set before the first teardown await, so an open that arrives while the worker ends drives nothing.
+      // Block new opens before teardown starts waiting for the app to quit.
       let disposed = false;
       return {
-        open: async (openOptions) => {
-          if (disposed) throw new EngineError('INVALID_STATE', 'this desktop worker is disposed, so it opens no more contexts', { retryable: false });
+        launch: async (openOptions) => {
+          rejectUnknownOptions('desktop launch', openOptions.overrides, []);
+          if (disposed) throw new EngineError('INVALID_STATE', 'cannot open a context on a disposed desktop runtime', { retryable: false });
           // Before the surface is taken: a cancelled open leaves it free for the next context.
           if (openOptions.signal.aborted) throw new EngineError('CANCELLED', 'opening the desktop handle was cancelled', { retryable: false });
           surface.open(openOptions);
@@ -119,10 +112,8 @@ export function defineDesktop(
 }
 
 /**
- * The handle over the worker's one surface, open until disposed: every
- * operation reads the surface through `revocableHandle`, so a disposed
- * handle never reaches the app the worker opens for the next context. Each
- * operation is async so that refusal rejects rather than throws.
+ * A disposed handle must never reach the app that the next context opens
+ * on the same surface.
  */
 function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
   const held = revocableHandle(surface, ({ signal, timeoutMs }) => surface.close(signal, timeoutMs), 'desktop context');

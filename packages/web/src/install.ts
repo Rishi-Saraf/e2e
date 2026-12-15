@@ -138,7 +138,7 @@ export interface InstallContext {
 
 export interface EnsureBrowsersOptions {
   /**
-   * Receives progress lines; defaults to stderr. The engine's `prepare` hands
+   * Receives progress lines; defaults to stderr. The engine's `provision` hands
    * the harness's `info.log` here, so a first-run download narrates through
    * the reporter rather than underneath it.
    */
@@ -171,7 +171,7 @@ function installEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.Proces
 
 /**
  * Ensures the given Playwright browsers are installed, downloading any
- * missing ones via `playwright-core install`. Called from the engine's `prepare`,
+ * missing ones via `playwright-core install`. Called from the engine's `provision`,
  * once per run before any worker starts, so a download is never charged
  * against a launch timeout and never runs once per worker. Concurrent
  * installs (two runs at once) are still safe: the Playwright CLI serializes

@@ -28,7 +28,7 @@ import { readSkillFiles } from '../../src/cli/skill.ts';
 const CORE_ENGINE = import.meta.resolve('@e2e-dev/core/engine');
 
 /** The lines that declare `engine`, a web engine that drives nothing, for an existing config init loads. */
-const WEB_ENGINE = `import { defineEngine } from ${JSON.stringify(CORE_ENGINE)};\nconst engine = defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });\n`;
+const WEB_ENGINE = `import { defineEngine } from ${JSON.stringify(CORE_ENGINE)};\nconst engine = defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });\n`;
 
 vi.mock('@clack/prompts', { spy: true });
 vi.mock('../../src/cli/skill.ts', { spy: true });
@@ -2400,7 +2400,7 @@ export default {
       writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ devDependencies: { e2e: '*', '@e2e-dev/web': '*', '@e2e-dev/mobile': '*' } }));
       writeFileSync(path.join(dir, 'e2e.config.ts'), [
         `import { defineEngine } from ${JSON.stringify(CORE_ENGINE)};`,
-        "const engine = (platform: string) => defineEngine({ name: 'stub', version: '1.0.0', platform, start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });",
+        "const engine = (platform: string) => defineEngine({ name: 'stub', version: '1.0.0', platform, start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });",
         "export default { targets: [{ name: 'chromium', engine: engine('web') }, { name: 'iphone', engine: engine('ios') }, { name: 'pixel', engine: engine('android') }] };",
         '',
       ].join('\n'));

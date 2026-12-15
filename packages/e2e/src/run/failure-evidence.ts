@@ -13,15 +13,15 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { formatNode, prepareObservation, type AgentObservation, type RedactedNode } from '@e2e-dev/core/lib/agent/observation';
-import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig } from '../config/project.ts';
 import { diagnosticCall, type EngineCall, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { truncateUtf8, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import type { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { isTypoOf } from '@e2e-dev/core/lib/internal/suggest';
 import { withAbort } from '@e2e-dev/core/lib/internal/time';
 import { isFileBase, leftFileApp, type NormalizedBaseUrl } from '@e2e-dev/core/lib/internal/urls';
-import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
-import type { FailureEvidence } from '@e2e-dev/core/lib/run/records';
+import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
+import type { FailureEvidence } from './records.ts';
 
 /** The whole capture, observation and screenshot together, gets this long. */
 const EVIDENCE_TIMEOUT_MS = 5_000;
@@ -39,7 +39,7 @@ export interface FailureEvidenceOptions {
   readonly error: E2EError;
   /**
    * Whether the step that failed ran on `session`. False for a step of a
-   * context the test made beside it (`context.create()`): the screen is still the
+   * context the test made beside it (`launch()`): the screen is still the
    * test's own to show, but the failed locator was never asked of it.
    */
   readonly ownStep: boolean;

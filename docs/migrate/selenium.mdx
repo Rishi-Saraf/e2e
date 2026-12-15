@@ -95,7 +95,7 @@ test('signs in', async ({ screen, context }) => {
 | `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`, `.toHaveText(...)`, `expect(screen).toHaveURL(/.../)` |
 | `switchTo().frame()`, `switchTo().alert().accept()` | `screen.frameLocator('#frame')`, `context.onDialog('accept')` before the action |
 | `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | No switching: each tab is a screen you drive directly. `context.screens()`, `context.newScreen()`, and `context.waitForScreen(() => trigger)` for a tab the app opens, see [Tabs](/reference/web#tabs) |
-| Two drivers in one test, WebdriverIO `multiremote` | `await context.create({ name: 'reviewer', session: 'reviewer' })` with `sessions: ['reviewer']` on the test, see [Two users in one test](/authentication#two-users-in-one-test) |
+| Two drivers in one test, WebdriverIO `multiremote` | `await launch({ name: 'reviewer', session: 'reviewer' })` with `sessions: ['reviewer']` on the test. See [Two users in one test](/authentication#two-users-in-one-test) |
 | `getCapabilities().getBrowserName()`, `getBrowserVersion()`, WebdriverIO `browser.capabilities` | [`context.metadata.browser`](/reference/web#metadata), which is `chromium`, `firefox`, or `webkit` and never a brand, and `context.metadata.version` |
 | `getCapabilities().getPlatformName()` | `process.platform` for a browser on the runner's machine; for a hosted one, `screen.evaluate(() => navigator.platform)` |
 | `executeScript(script, args)` | `screen.evaluate(fn, arg)`, JSON in and out only |

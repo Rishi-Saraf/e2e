@@ -1,7 +1,7 @@
 /**
  * The session host in-process on the fake engine: the headed flag reaches the
- * engine, an idle session closes itself, the TTL ends a session through the
- * step's own deadline, sessions open side by side up to the limit, hold their
+ * engine, an idle session closes itself, the TTL ends a live session,
+ * sessions open side by side up to the limit, hold their
  * engine and config until their attempt is gone, and share one app process,
  * a session opens on a named engine where the project has no config file,
  * a shutdown cancels sessions still opening and waits for them, a cancelled
@@ -22,7 +22,8 @@ import { gate } from '../helpers/gate.ts';
 import { startupLog, writeStartupScripts } from '../helpers/startup-scripts.ts';
 import type { EngineSession } from '../../src/mcp/config.ts';
 import type { McpSessionSummary } from '../../src/mcp/usage.ts';
-import type { RecordingMode, TargetApp } from '@e2e-dev/core/lib/types';
+import type { RecordingMode } from '../../src/types/project.ts';
+import type { TargetApp } from '../../src/types/project.ts';
 
 const sessionModule = new URL('../../dist/mcp/session.js', import.meta.url).href;
 const { SessionHost } = (await import(sessionModule)) as typeof import('../../src/mcp/session.ts');
@@ -58,6 +59,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     readonly idleMs?: number;
     readonly ttlMs?: number;
     readonly maxSessions?: number;
+    readonly maxSteps?: number;
     readonly video?: RecordingMode;
     /** The target's app; the fake's own URL by default. */
     readonly app?: TargetApp;
@@ -94,7 +96,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
             ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
             ...(options.services === undefined ? {} : { services: options.services }),
             ...(options.video === undefined ? {} : { video: options.video }),
-            ...(options.tools === undefined ? {} : { agents: { default: { tools: options.tools } } }),
+            ...(options.tools === undefined ? {} : { agents: { default: { tools: options.tools, maxSteps: options.maxSteps } } }),
           } as never,
           { projectRoot: dir, env: {}, configPath },
         );
@@ -223,7 +225,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(fakes.made[0]!.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 
-  it('ends a session at its TTL through the step deadline', async () => {
+  it('ends a session at its deadline', async () => {
     const fakes = engines();
     const short = host(fakes.next, { ttlMs: 500 });
     await short.open({});
@@ -552,7 +554,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(fake.stats()).toMatchObject({ starts: 2 });
       await shared.close('done');
     } finally {
-      await owner.close();
+      await owner.dispose();
     }
     expect(fake.stats()).toMatchObject({ starts: 2, disposes: 2 });
   });
@@ -638,6 +640,60 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(closed).not.toContain('Recording');
   });
 
+  it('keeps observations and commands available past the configured agent budget', async () => {
+    const fakes = engines();
+    const live = host(fakes.next, { maxSteps: 1, tools: {
+      update: defineTool({ description: 'Update the app.', inputSchema: z.object({}), execute: async () => 'ok' }, { mutates: true }),
+    } });
+    const id = sessionId(await live.open({}));
+    try {
+      for (const name of ['update', 'update', 'observe']) {
+        const result = await live.call(id, name, {}, { signal: new AbortController().signal });
+        expect(result.isError).not.toBe(true);
+      }
+    } finally {
+      await live.close('done');
+    }
+    expect(fakes.made[0]!.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
+  });
+
+  it.each(['close', 'timeout'])('refuses queued mutations on %s and bounds the active command by the deadline', async (end) => {
+    const fakes = engines();
+    const started = gate();
+    const release = gate();
+    let calls = 0;
+    const live = host(fakes.next, { ttlMs: end === 'timeout' ? 500 : 5_000, tools: {
+      hold: defineTool({ description: 'Hold until released.', inputSchema: z.object({}), execute: async () => {
+        calls += 1;
+        started.open();
+        await release.promise;
+        return 'released';
+      } }, { mutates: true }),
+    } });
+    const id = sessionId(await live.open({}));
+    try {
+      const hold = () => live.call(id, 'hold', {}, { signal: new AbortController().signal });
+      const first = hold();
+      await started.promise;
+      const waiting = hold();
+      if (end === 'close') {
+        const closed = live.close('done');
+        release.open();
+        expect((await first).isError).not.toBe(true);
+        await closed;
+      } else {
+        await expect.poll(() => live.isOpen, { timeout: 5_000 }).toBe(false);
+        expect((await first).isError).toBe(true);
+      }
+      expect((await waiting).isError).toBe(true);
+      expect(calls).toBe(1);
+      await expect.poll(() => fakes.made[0]!.stats()).toMatchObject({ closes: 1, disposes: 1 });
+    } finally {
+      release.open();
+      await live.closeAll('done');
+    }
+  });
+
   it('counts a cancelled queued request as a received call with an error result', async () => {
     const started = gate();
     const released = gate();
@@ -683,8 +739,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await coded.close('done');
   });
 
-  it("gives run_code an engine's deprecated alias by name and its members through context, and lists none of core's own", async () => {
-    const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ screen: () => ({ advance: () => 5 }), context: { default: 'kept', 'my-api': 'kept too', gadget: 'gadget' }, aliases: { device: { name: 'device' } } }) });
+  it("exposes engine members to run_code only through context and lists none of core's own", async () => {
+    const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ screen: () => ({ advance: () => 5 }), context: { default: 'kept', 'my-api': 'kept too', gadget: 'gadget' } }) });
     const coded = host(() => fake);
     const opened = await coded.open({});
     const line = /^ {2}context: a test body's context: (.*); what the engine adds: (.*)\.$/m.exec(opened);
@@ -694,10 +750,10 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(line?.[1]).toBe('platform, metadata, app, screen, storage, screens(), waitForScreen(), newScreen()');
     expect(line?.[2]?.split(', ').toSorted()).toEqual(['default', 'gadget', 'my-api']);
     const id = sessionId(opened);
-    const ran = await coded.call(id, 'run_code', { code: "return [typeof newScreen, typeof gadget, device.name, context.default, context['my-api'], context.platform].join(' ');" }, { signal: new AbortController().signal });
+    const ran = await coded.call(id, 'run_code', { code: "return [typeof newScreen, typeof gadget, typeof device, context.default, context['my-api'], context.platform].join(' ');" }, { signal: new AbortController().signal });
     const text = ran.content.map((part) => ('text' in part ? part.text : '')).join('\n');
     expect(ran.isError === true, text).toBe(false);
-    expect(text).toMatch(/^Returned: "undefined undefined device kept kept too fake"\n/);
+    expect(text).toMatch(/^Returned: "undefined undefined undefined kept kept too fake"\n/);
     await coded.close('done');
   });
 

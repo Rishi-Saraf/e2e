@@ -9,7 +9,7 @@ import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
 import { realPath } from './real-path.ts';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { declarationSite } from './fixture-errors.ts';
 import {
@@ -22,7 +22,7 @@ import {
 } from './registry.ts';
 import { parallelPlacements, type ParallelPlacement } from './parallel.ts';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
-import type { TestIdentity } from '@e2e-dev/core/lib/run/records';
+import type { TestIdentity } from '../run/records.ts';
 
 export interface CollectedTest extends RegisteredTest, TestIdentity {
   /** Outermost serial group, when the test is a serial-group member. */

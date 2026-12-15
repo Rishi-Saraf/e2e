@@ -32,9 +32,9 @@ for (const target of ['../secret.html', '/etc/hosts', 'file:///etc/hosts', '..%2
   });
 }
 
-test('browser.goto refuses a file outside the directory', async ({ app, browser }) => {
+test('screen.navigate refuses a file outside the directory', async ({ app, screen }) => {
   await app.open();
-  await browser.goto('../secret.html');
+  await screen.navigate('../secret.html');
 });
 
 test('a failure after the page left the directory', async ({ app, context, screen }) => {
@@ -124,7 +124,7 @@ describe('a file app', () => {
   });
 
   it('keeps the screen text of a failure in the directory, and no screenshot', () => {
-    const attempt = resultByTitle(outcome, 'browser.goto refuses a file outside the directory').attempts[0]!;
+    const attempt = resultByTitle(outcome, 'screen.navigate refuses a file outside the directory').attempts[0]!;
     expect(attempt.failure).toMatchObject({ url: expect.stringMatching(/index\.html$/), screen: expect.anything() });
     expect(attempt.failure).not.toHaveProperty('screenshot');
     expect(outcome.results.flatMap((result) => result.attempts.flatMap((each) => each.artifacts)).filter((artifact) => artifact.kind === 'screenshot')).toEqual([]);
@@ -144,7 +144,7 @@ describe('a file app', () => {
       code: 'POLICY_DENIED',
       message: expect.stringContaining('opens a file, not a directory'),
     });
-    expect(resultByTitle(outcome, 'browser.goto refuses a file outside the directory').attempts[0]!.error).toMatchObject({ code: 'POLICY_DENIED' });
+    expect(resultByTitle(outcome, 'screen.navigate refuses a file outside the directory').attempts[0]!.error).toMatchObject({ code: 'POLICY_DENIED' });
   });
 });
 

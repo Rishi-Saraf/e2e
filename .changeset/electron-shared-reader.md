@@ -1,7 +1,6 @@
 ---
 '@e2e-dev/electron': patch
 '@e2e-dev/core': patch
-'@e2e-dev/bidi': patch
 '@e2e-dev/dom': patch
 '@e2e-dev/web': patch
 ---

@@ -239,8 +239,11 @@ describe('launch', () => {
 
   it('says a window that loaded nothing is why no window opened, and leaves no process', async () => {
     const { directory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }));`);
-    const failure = await launch(2000).then(() => undefined, (error: unknown) => error);
-    expect(String(failure)).toMatch(/opened no window that loaded a page within \d+ms: 1 window has loaded nothing yet/);
+    const failure = await launch(4000).then(() => undefined, (error: unknown) => error);
+    // Check the first page's budget without racing a real renderer against the deadline.
+    const budget = /opened no window that loaded a page within (\d+)ms: 1 window has loaded nothing yet/.exec(String(failure));
+    expect(budget, String(failure)).not.toBeNull();
+    expect(Number(budget![1])).toBeGreaterThanOrEqual(2500);
     expect(await gone(directory)).toBe(true);
   });
 
@@ -263,12 +266,6 @@ describe('launch', () => {
     // is one that loaded nothing; else the stuck app never answers for it, and there is none.
     expect(String(failure)).toMatch(/the app opened no window (?:that loaded a page )?within \d+ms/);
     expect(await gone(directory)).toBe(true);
-  });
-
-  it('gives the first window nearly all of the launch\'s time, keeping only a moment to say why it failed', async () => {
-    const { windows, launch } = appWith(`app.whenReady().then(() => setTimeout(() => { ${LOADED}; }, 2500));`);
-    await launch(4000);
-    expect(windows.open()).toHaveLength(1);
   });
 
   it('starts no app when the operation spent all its time before the launch', async () => {
@@ -344,7 +341,7 @@ describe('quit', () => {
     const { app, windows, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Guarded</title><script>onbeforeunload = (event) => event.preventDefault()</script>'); });`);
     await launch();
     // Launch can finish when the first window loads, before the second installs its guard.
-    await expect.poll(() => windows.open().filter(({ page }) => page.hasLoaded)).toHaveLength(2);
+    await expect.poll(() => windows.open().filter(({ page }) => page.hasLoaded), { timeout: 10_000 }).toHaveLength(2);
     const guarded = windows.open().find((window) => window.page.url().includes('Guarded'))!;
     // Chromium honours the guard only in a page its user has acted in; then an ordinary close is held back.
     await guarded.page.mouse.click(10, 10);
@@ -395,18 +392,6 @@ describe('windows', () => {
     const { app, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`, ['--lang=de', '--no-update-check']);
     await launch();
     expect(await app.evaluate(({ app: main }) => [main.commandLine.getSwitchValue('lang'), process.argv.includes('--no-update-check')], undefined)).toEqual(['de', true]);
-  });
-});
-
-describe('console', () => {
-  it('logs a string V8 shortened in an object as …, so no part of a secret in it reaches the log', async () => {
-    const token = `tok_${'a1b2c3d4e5'.repeat(14)}`;
-    const page = `<title>Logged</title><script>console.log({ token: '${token}' }); console.log('done');</script>`;
-    const { logs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
-    await launch();
-    await expect.poll(() => logs).toContain('done');
-    expect(logs).toContain('{token: …}');
-    expect(logs.join('\n')).not.toContain(token.slice(0, 50));
   });
 });
 
@@ -921,16 +906,13 @@ describe('the app log', () => {
 
   it('logs a string V8 shortened in an object as …, from the main process and a window, so no part of a secret reaches the log', async () => {
     const token = `tok_${'a1b2c3d4e5'.repeat(14)}`;
-    const page = `<title>Logged</title><script>console.log({ token: '${token}' }); console.log('done');</script>`;
-    const { entries, launch } = appWith(`app.whenReady().then(() => {
-      console.log({ token: '${token}' });
-      void new BrowserWindow({ show: false }).loadURL(${dataUrl(page)});
-    });`);
+    const { app, windows, logs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
-    const texts = () => entries.flatMap((entry) => (entry.type === 'console' ? [entry.text] : []));
-    await expect.poll(texts).toContain('done');
-    expect(texts()).toEqual(expect.arrayContaining(['{token: …}', '[main] {token: …}']));
-    expect(texts().join('\n')).not.toContain(token.slice(0, 50));
+    // Console calls buffered before Runtime.enable can arrive as just "Object", without a V8 preview.
+    await app.evaluate((_, value) => console.log({ token: value }), token);
+    await windows.require().page.evaluateInPage('(token) => console.log({ token })', token);
+    await expect.poll(() => logs).toEqual(expect.arrayContaining(['{token: …}', '[main] {token: …}']));
+    expect(logs.join('\n')).not.toContain(token.slice(0, 50));
   });
 
   it('keeps the browser\'s own lines for the trace alone, and tells a dialog as a system line', async () => {

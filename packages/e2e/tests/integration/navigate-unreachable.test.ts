@@ -85,7 +85,7 @@ test('navigates', async ({ screen }) => {
       expect(failure?.message).not.toContain(token);
       expect(failure?.message).toContain('nothing answered at');
     } finally {
-      await context.close();
+      await context.dispose();
     }
   }, 60_000);
 

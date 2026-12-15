@@ -1,14 +1,14 @@
 /** Compile-time assertions for the handle `web()` returns: named by this package, accepted wherever an engine handle is. */
 import type { Engine } from '@e2e-dev/core/engine';
 import { createTest, defineConfig, test as baseTest } from 'e2e';
-import { test, web, type WebEngine, type WebExtension } from '../../src/index.ts';
+import { test, web, type WebEngine, type WebExtension, type WebLaunchOptions } from '../../src/index.ts';
 import type { WebEngine as EntryWebEngine } from '../../src/engine-entry.ts';
-import type { WebWorkerData } from '../../src/provider.ts';
+import type { WebResource } from '../../src/provider.ts';
 
 void (web() satisfies WebEngine);
 void (web() satisfies Engine);
-void (web() satisfies Engine<WebWorkerData, 'web', WebExtension>);
-declare const handle: Engine<WebWorkerData, 'web', WebExtension>;
+void (web() satisfies Engine<WebResource, 'web', WebExtension, WebLaunchOptions>);
+declare const handle: Engine<WebResource, 'web', WebExtension, WebLaunchOptions>;
 void (handle satisfies WebEngine);
 void (handle satisfies EntryWebEngine);
 void (web().platform satisfies 'web');
@@ -23,11 +23,11 @@ webConfigTest('reads the web context', async ({ context }) => { await context.ne
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 webConfigTest.beforeAll(({ context }) => void context);
 
-// createTest preserves the web context type on context.create().
+// createTest preserves the web context type on launch().
 const createdWebTest = createTest(defineConfig({ targets: [{ engine: web() }] }));
-createdWebTest('preserves web context on create()', async ({ context }) => {
-  const second = await context.create({ name: 'second' });
+createdWebTest('preserves web context on launch()', async ({ launch }) => {
+  const second = await launch({ name: 'second' });
   await second.cookies();
   await second.newScreen();
-  await second.close();
+  await second.dispose();
 });

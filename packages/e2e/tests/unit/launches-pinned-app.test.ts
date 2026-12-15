@@ -15,7 +15,7 @@ function engineOf(handle: Partial<EngineSessionHandle>) {
     version: '1.0.0',
     platform: 'kiosk',
     start: async () => ({
-      open: async () => ({
+      launch: async () => ({
         observe: async () => ({ revision: '1', root: { ref: { id: 'root', revision: '1' }, role: 'root' }, viewport: { width: 800, height: 600 } }),
         locate: async () => [],
         perform: async () => undefined,

@@ -4,8 +4,18 @@
  */
 
 import type { testCaseBrand } from '@e2e-dev/core/lib/internal/brands';
-import type { RecordingMode, SetupSession, TestFixtures } from '@e2e-dev/core/lib/types';
+import type { TestContext, TestLaunchOptions } from './context.ts';
+import type { RecordingMode } from './project.ts';
+import type { SetupSession, TestFixtures } from './fixtures.ts';
 import type { ConfigBase, ConfigFixtures, FixtureDefinitions, FixtureOverrides, InferredConfig, OmitEach, PickEach, SelectedFixtures, TestOverrides, WorkerFixtures } from './fixtures.ts';
+
+// Engine-specific launch signatures replace the generic one. Check built-ins
+// independently of the base so a generic TestAPI can still add new fixtures.
+type Refinements<Extra> = {
+  [K in keyof Extra]: K extends 'launch'
+    ? (options: TestLaunchOptions & { target: string }) => Promise<TestContext>
+    : K extends Exclude<keyof TestFixtures, 'services'> ? TestFixtures[K] : unknown;
+};
 
 export interface SetupFixtures extends TestFixtures {
   /** Saves the sessions the setup test declared. */
@@ -43,7 +53,7 @@ export interface TestOptions {
   session?: string;
   /**
    * Sessions setup tests saved that the test starts more contexts from, with
-   * `context.create({ name, session })`. Their setup tests run first, as the
+   * `launch({ name, session })`. Their setup tests run first, as the
    * one of `session` does. Innermost wins.
    */
   sessions?: readonly string[];
@@ -109,7 +119,7 @@ export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' |
 export type TestFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
 /** A setup test body; `session.save` is the extra fixture. */
 export type SetupFn<Fixtures = TestFixtures> = (
-  fixtures: Fixtures & SetupFixtures,
+  fixtures: Fixtures & Omit<SetupFixtures, keyof Fixtures>,
 ) => void | Promise<void>;
 /** A hook body: `beforeEach` and `afterEach` get the test's fixtures, `beforeAll` and `afterAll` its worker fixtures. */
 export type TestHookFn<Fixtures = TestFixtures> = (fixtures: Fixtures) => void | Promise<void>;
@@ -157,12 +167,12 @@ export interface TestRegistrar<Fixtures = TestFixtures & WorkerFixtures> {
   (title: string, fn: TestFn<Fixtures>): TestCase;
   /**
    * Registers one configured test synchronously during module evaluation.
-   * Its fixtures are typed for the targets its `platforms` option keeps.
+   * Its fixtures are typed for the targets its `platforms` and `targets` options keep.
    */
-  <const Platform extends string = string>(
+  <const Options extends TestOptions>(
     title: string,
-    options: TestOptions & { readonly platforms?: readonly Platform[] },
-    fn: TestFn<SelectedFixtures<Fixtures, Platform>>,
+    options: Options & (string extends keyof Options ? TestOptions : Record<Exclude<keyof Options, keyof TestOptions>, never>),
+    fn: TestFn<SelectedFixtures<Fixtures, Options>>,
   ): TestCase;
 }
 
@@ -328,10 +338,10 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    * target's engine at runtime, so a project types its device/desktop/web
    * surface without a global `declare module` augmentation:
    *
-   *   export const test = base.extend<{ device: Device }>();
+   *   export const test = base.extend<WebFixtures>();
    */
-  extend<Extra = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
-    ConfigBase<Fixtures, Config> & Extra & ConfigFixtures<Config, 'test'>,
+  extend<Extra extends Refinements<Extra> = {}, ExtraWorker = {}, Config extends InferredConfig<Config> = {}>(): TestAPI<
+    ConfigBase<OmitEach<Fixtures, Extract<keyof Extra, 'launch'>>, Config> & Extra & ConfigFixtures<Config, 'test'>,
     ConfigBase<Worker, Config> & ExtraWorker & ConfigFixtures<Config, 'worker'>
   >;
   /**
@@ -361,7 +371,7 @@ export interface TestAPI<Fixtures = TestFixtures, Worker = WorkerFixtures> exten
    * not set up:
    *
    *   export const test = base.extend<{ workspace: Workspace }>({
-   *     workspace: async ({ browser }, use) => {
+   *     workspace: async ({ app }, use) => {
    *       const workspace = await createWorkspace();
    *       await use(workspace);
    *       await workspace.cleanup();

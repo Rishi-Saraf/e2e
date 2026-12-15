@@ -162,7 +162,7 @@ calls on `context` run only in a browser, so a test that uses them declares
 
 | Playwright | e2e |
 | --- | --- |
-| `toBeVisible()`, `toBeHidden()`, `toBeEnabled()`, `toBeDisabled()`, `toBeChecked()`, `toBeFocused()`, `toBeAttached()`, `toBeInViewport()`, `toHaveText()`, `toContainText()`, `toHaveValue()`, `toHaveAttribute()`, `toHaveCount()`, `toHaveAccessibleName()`, `toHaveRole()`, `toBeEditable()` | the same, with `{ visible }`, `{ enabled }`, `{ editable }`, `{ checked }`, `{ attached }`, `{ ratio }`, and `{ ignoreCase }`; `toBeInViewport` reads a zero-size element as outside and [differs on a device](/reference/expect#tobeinviewport) |
+| `toBeVisible()`, `toBeHidden()`, `toBeEnabled()`, `toBeDisabled()`, `toBeChecked()`, `toBeFocused()`, `toBeAttached()`, `toBeInViewport()`, `toHaveText()`, `toContainText()`, `toHaveValue()`, `toHaveAttribute()`, `toHaveClass()`, `toHaveCount()`, `toHaveAccessibleName()`, `toHaveRole()`, `toBeEditable()` | the same, with `{ visible }`, `{ enabled }`, `{ editable }`, `{ checked }`, `{ attached }`, `{ ratio }`, and `{ ignoreCase }`; `toHaveClass('')` matches `class=""` only (not an absent attribute), and `toBeInViewport` reads a zero-size element as outside and [differs on a device](/reference/expect#tobeinviewport) |
 | `toBeEmpty()` | the same, with `{ timeout }` |
 | `.not` on a locator or `expect(page)` matcher | the same on a locator or `expect(screen)` matcher: it passes on the first read that satisfies the negation |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`, `toHaveAttribute('class', RegExp)` |
@@ -198,10 +198,10 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `page.on('dialog')`, `page.waitForEvent('download')` | `context.onDialog('accept')` or a handler; `context.waitForDownload(() => trigger)` |
 | `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)`, then `popup.getByRole(...)`. `screen` stays on the first tab, see [Tabs](/reference/web#tabs) |
 | `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`, `context.newScreen()`, `popup.activate()`; no `context.on('page')` event. Cookies and routes are on `context` too |
-| `browser.newContext()` for a second user | `await context.create({ name: 'reviewer', session: 'reviewer' })`, see [Two users in one test](/authentication#two-users-in-one-test) |
+| `browser.newContext()` for a second user | `await launch({ name: 'reviewer', session: 'reviewer' })` with `sessions: ['reviewer']` on the test. See [Two users in one test](/authentication#two-users-in-one-test) |
 | `page.evaluate(fn, arg)` | `screen.evaluate(fn, arg)`, JSON in and out |
-| `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | the same on `context.webmcp`, with `web({ webmcp: true })` in place of the launch argument or preferences; the main frame only, see [WebMCP](/reference/web#webmcp) |
-| `page.consoleMessages()`, `page.pageErrors()`, `page.on('console')`, `page.on('pageerror')` | [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) for every tab, or [`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors) for a single tab. `.snapshot()` reads entries captured so far, `.watch()` narrows to new entries, and `.subscribe(listener)` calls `listener` for existing entries first and then each new one, like `page.on('console')` |
+| `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | the same on `screen.webMcp`, with `web({ webMcp: true })` in place of the launch argument or preferences; the tab's main frame, even when in the background, see [WebMCP](/reference/web#webmcp) |
+| `page.consoleMessages()`, `page.pageErrors()`, `page.on('console')`, `page.on('pageerror')` | [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) for every tab, or [`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors) for a single tab. `.snapshot()` reads entries captured so far, `.watch()` narrows to new entries, and `.subscribe(listener)` calls `listener` for existing entries first and then each new one, like `page.on('console')`. |
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `context.addInitScript()` or `web({ initScripts })`; `context.emulateMedia()` |
 | `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `context.clock`, the same methods and arguments; it covers every tab, like Playwright's `context.clock` |
 | `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `context.setCookies()`, `context.cookies(urls)`, `context.clearCookies()` |
@@ -300,7 +300,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | Playwright | Use today |
 | --- | --- |
 | `locator.and()`, `filter({ visible })` | One `screen.locator` selector, or a `screen` query inside the scope |
-| `locator.evaluate()`, `expect(locator).toHaveClass()`, `toHaveCSS()`, `dispatchEvent()` | `screen.evaluate(fn, selector)`; `expect(screen).toHaveClass(locator, cls)` |
+| `locator.evaluate()`, `toHaveCSS()`, `dispatchEvent()` | `screen.evaluate(fn, selector)` |
 | `selectOption([...])`, `hover({ position })` | `screen.evaluate` for a multi-select; `screen.mouse` with `boundingBox()` |
 
 </Accordion>
@@ -414,9 +414,9 @@ purpose. Use the workaround, or keep the test in Playwright.
 - Sessions last one run. `test.setup` saves state under a name and
   `{ session }` restores it. The file is encrypted and deleted at cleanup,
   so there is no `.auth/user.json` to reuse.
-- Tests get no raw `Page`, because nothing on one is recorded, redacted, or
-  masked. `surfaceOf(engine)` is for
-  [custom executors](/executors#driving-the-page-yourself), not test code.
+- Tests do not receive a raw `Page` directly, because Playwright calls on one
+  are not recorded, redacted, or masked. Use [`surfaceOf(context)`](/reference/web#surfaceof)
+  only as an explicit escape hatch bound to a specific web `context`.
 
 ## Defaults that differ
 
@@ -448,7 +448,7 @@ an example test.
 | `page.waitForURL(re)` | `screen.waitForURL(re)`. A string is an absolute URL: rewrite a glob or a path as a `RegExp` |
 | `page.waitForFunction(fn, arg)` | `await expect.poll(() => screen.evaluate(fn, arg)).toBeTruthy()` |
 | `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(screen).toHaveURL(url)`, `toHaveTitle(title)` |
-| `expect(locator).toHaveClass(cls)` | `expect(screen).toHaveClass(locator, cls)` |
+| `expect(locator).toHaveClass(cls)` | `expect(locator).toHaveClass(cls)` |
 | `expect(locator).toHaveCSS(name, value)` | `expect.poll` over `screen.evaluate()` with `getComputedStyle` |
 | `electronApp.waitForEvent('window')` | `const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap())`, then `settings.getByRole(...)`. `screen` stays on the first window. For a window the app opens on its own, `const settings = await context.waitForScreen({ title: 'Settings' })` |
 | `page.on('dialog')` | `await context.onDialog('accept')`, `'dismiss'`, or a handler |

@@ -15,7 +15,7 @@ import { diagnosticCall, EngineError, type EngineCall, type SessionVideoSegment,
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
-import type { ArtifactSink } from './fixtures.ts';
+import type { ArtifactSink } from './client.ts';
 
 /** A span `screen.startRecording` started: its number in the attempt and its file name stem. */
 interface Span {

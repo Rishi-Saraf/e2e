@@ -5,7 +5,7 @@
  * that name a node in one.
  */
 
-import { FIRST_SCREEN, TestError, type EngineScreen, type NodeRef } from '@e2e-dev/core/engine';
+import { FIRST_SCREEN, TestError, type EngineScreenList, type NodeRef } from '@e2e-dev/core/engine';
 import { invalidState, notActionable, stale } from './errors.ts';
 import type { PageTarget } from './page.ts';
 
@@ -189,13 +189,14 @@ export class Windows {
    * that closed during the wait is left out, and which is shown and first is
    * read after it.
    */
-  async screens(title: (window: AppWindow) => Promise<string>): Promise<readonly EngineScreen[]> {
+  async screens(title: (window: AppWindow) => Promise<string>): Promise<EngineScreenList> {
     const titled = await Promise.all(this.open().map(async (window) => ({ window, title: await title(window) })));
     const shown = this.current();
     const first = this.first();
-    return titled
+    const screens = titled
       .filter(({ window }) => this.includes(window))
-      .map(({ window, title: read }) => ({ id: screenId(window), title: read, location: window.page.url(), focused: window === shown, first: window === first }));
+      .map(({ window, title: read }) => ({ id: screenId(window), title: read, location: window.page.url() }));
+    return { screens, primaryId: first && screenId(first), activeId: shown && screenId(shown) };
   }
 
   /** Where a call goes, by its `EngineCall.screenId`. Never throws: every caller maps `none` and `closed` to its own failure. */

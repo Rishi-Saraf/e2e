@@ -3,7 +3,7 @@
  * whole process group, runner and workers alike. The engine is a file-logging
  * fake declared in the fixture config, so the test can see, from outside,
  * whether the engine was disposed, whether the runner released what its
- * `prepare` acquired, and whether the worker outlived the runner.
+ * `provision` acquired, and whether the worker outlived the runner.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -49,14 +49,14 @@ export default {
     name: 'signal-fake',
     version: '1.0.0',
     platform: 'ios',
-    async prepare() {
+    async provision() {
       log('prepare');
       return { async dispose() { log('finish'); } };
     },
     async start() {
       log('start');
       return {
-        async open() {
+        async launch() {
           log('open');
           return {
             async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
@@ -450,6 +450,36 @@ setInterval(() => {
         await waitFor(() => !alive(pid), CLEANUP_TIMEOUT_MS + 5_000, 'the orphaned worker to exit');
         expect(run.events().filter((event) => event.startsWith('dispose'))).toEqual(['dispose', 'dispose.final', 'dispose.end']);
       }),
+    60_000,
+  );
+
+  it(
+    'a worker whose runner is killed closes a cross-target guest before exiting',
+    () => withRunningCli({
+      files: {
+        'guest.ts': config(),
+        'e2e.config.ts': `import guest from './guest.ts';
+import { stubEngine } from '../../helpers/fake-engine.ts';
+export default { ...guest, targets: [{ name: 'main', engine: stubEngine('site') }, ...guest.targets] };`,
+        'tests/sleep.e2e.ts': `import { appendFileSync } from 'node:fs';
+import { test } from 'e2e';
+${LOG_HELPER}
+test.afterEach(() => new Promise(() => {}));
+test('holds a guest', { targets: ['main'] }, async ({ launch }) => {
+  await launch({ name: 'buyer', target: 'fake' });
+  log('test.start');
+  await new Promise(() => {});
+});`,
+      },
+      until: 'test.start',
+    }, async (run) => {
+      const pid = run.workerPid;
+      run.child.kill('SIGKILL');
+      await run.exit;
+      await waitFor(() => !alive(pid), CLEANUP_TIMEOUT_MS + 5_000, 'the orphaned worker to exit');
+      const events = run.events();
+      expect(events.slice(events.indexOf('test.start') + 1)).toEqual(['close', 'dispose', 'dispose.final', 'dispose.end', 'finish']);
+    }),
     60_000,
   );
 

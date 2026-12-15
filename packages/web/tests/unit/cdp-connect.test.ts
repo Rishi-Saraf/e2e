@@ -20,6 +20,21 @@ describe('web({ connect })', () => {
     });
   });
 
+  it('refuses launch overrides requiring a new context before requesting a persistent endpoint', async () => {
+    const endpoint = vi.fn(() => 'ws://localhost:0');
+    const { worker } = await startWorker({ connect: { cdpEndpoint: endpoint, reconnectEndpoint: endpoint } });
+    const signal = AbortSignal.timeout(5_000);
+    try {
+      for (const options of [{ locale: 'de-DE' }, { timezoneId: 'Europe/Berlin' }]) {
+        await expect(worker.launch({ signal, overrides: options })).rejects.toThrow(/persistent context/);
+      }
+      await expect(worker.launch({ signal, overrides: { dedicatedProcess: true } })).rejects.toThrow(/requires a local browser/);
+      expect(endpoint).not.toHaveBeenCalled();
+    } finally {
+      await worker.dispose({ signal });
+    }
+  });
+
   it('creates contexts it can replace on an attach without persistent recovery', () => {
     expect(isPersistent(webSettings({ connect: { cdpEndpoint: () => 'ws://localhost:0' } }, undefined))).toBe(false);
   });

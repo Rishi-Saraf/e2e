@@ -501,7 +501,7 @@ export function sameSite(url: string | URL, site: string): boolean {
 export function urlMatches(
   current: string,
   expected: string | RegExp,
-  baseHref: string,
+  baseHref?: string,
   ignoreCase?: boolean,
 ): boolean {
   const pattern = withIgnoreCase(toTextPattern(expected), ignoreCase);

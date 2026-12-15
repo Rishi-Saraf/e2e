@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { defineEngine, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { EngineCall, SessionVideoSegment, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
-import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
+import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 
 const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
@@ -186,7 +186,7 @@ describe('screen.stopRecording with a failure the engine reported', () => {
       version: '1.0.0',
       platform: 'toy',
       start: async () => ({
-        open: async (options) => {
+        launch: async (options) => {
           report = options.onEvent;
           return {
             artifacts: {

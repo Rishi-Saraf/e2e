@@ -5,14 +5,14 @@
  * test runner, `e2e`, is built on it.
  */
 
-export { launch, type LaunchOptions } from './launch.ts';
+export { launch, prepare, type LaunchOptions, type PrepareOptions, type PreparedEngine } from './launch.ts';
 export { secrets } from '../secrets.ts';
 export type { AgentConfig, AgentsConfig } from '../types/agent-config.ts';
 export type { AppConfig, Secrets, SecretsConfig } from '../types.ts';
 export { ConfigurationError, isE2EError, type ErrorCategory, type ErrorDetails } from '../internal/errors.ts';
 export type { Engine } from '../engine/index.ts';
 export type { Context, ContextStorage, ContextOptions, WindowContext } from '../types/context.ts';
-export type { EngineAppOf, EngineContextOf, EngineScreenOf } from '../types/fixtures.ts';
+export type { ContextBase, EngineContextOf, EnginePlatformOf, EngineOverridesOf, SupportsMultipleContexts, WindowScreens } from '../types/context.ts';
 export type { SessionEvent } from '../engine/session.ts';
 export type {
   ActionOptions,
@@ -21,7 +21,7 @@ export type {
   App,
   AppError,
   AppOpenOptions,
-  AppScreenshotOptions,
+  ScreenScreenshotOptions,
   CacheConfig,
   CacheMode,
   AppPermissionState,
@@ -51,6 +51,7 @@ export type {
   ScrollDirection,
   ScrollEdge,
   Screen,
+  ScreenQueries,
   ScreenCoordinate,
   ScreenMatcher,
   ScreenPoint,

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WARNED_TSCONFIGS_ENV, warnedTsconfigs } from '../../config/tsconfig.ts';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { onBun } from '../../internal/runtime.ts';
+import type { HostReservation, ReserveHost } from '@e2e-dev/core/lib/run/reservations';
 import type { ServiceCaller } from '../services.ts';
 import type { SpawnUnitRunner, UnitRunner, UnitRunnerEvents } from '../unit-runner.ts';
 import type {
@@ -45,23 +46,23 @@ function workerExecArgv(env: NodeJS.ProcessEnv, loader: string[]): string[] {
 }
 
 /** Run-wide settings every child-process worker boots with. */
-export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot' | 'worker'> & {
+export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot' | 'resource'> & {
   /** The environment every worker process is spawned with. */
   readonly env: NodeJS.ProcessEnv;
-  /** The entry of what the target's engine prepared that the worker in `workerSlot` starts with; see `WorkerBootstrap.worker`. */
-  readonly workerFor: (targetName: string, workerSlot: number) => unknown;
+  /** The entry of what the target's engine prepared that the worker in `workerSlot` starts with; see `WorkerBootstrap.resource`. */
+  readonly resourceFor: (targetName: string, workerSlot: number) => WorkerBootstrap['resource'];
+  readonly reserveHost: ReserveHost;
   /** Handles a worker's call to a service function. */
   readonly callService: ServiceCaller;
 };
 
 /** Creates the spawn factory the scheduler uses for child-process execution. */
 export function childProcessSpawner(options: ChildProcessSpawnOptions): SpawnUnitRunner {
-  const { env, workerFor, callService, ...bootstrap } = options;
+  const { env, resourceFor, callService, reserveHost, ...bootstrap } = options;
   return (targetName, workerSlot, events) => {
-    const worker = workerFor(targetName, workerSlot);
     return new ChildProcessRunner(
-      { ...bootstrap, targetName, workerSlot, ...(worker === undefined ? {} : { worker }) },
-      { projectRoot: bootstrap.projectRoot, env, callService },
+      { ...bootstrap, targetName, workerSlot, resource: resourceFor(targetName, workerSlot) },
+      { projectRoot: bootstrap.projectRoot, env, callService, reserveHost },
       events,
     );
   };
@@ -75,7 +76,7 @@ class ChildProcessRunner implements UnitRunner {
 
   constructor(
     bootstrap: WorkerBootstrap,
-    spawn: { projectRoot: string; env: NodeJS.ProcessEnv; callService: ServiceCaller },
+    spawn: Pick<ChildProcessSpawnOptions, 'projectRoot' | 'env' | 'callService' | 'reserveHost'>,
     events: UnitRunnerEvents,
   ) {
     const entry = resolveEntry();
@@ -86,9 +87,28 @@ class ChildProcessRunner implements UnitRunner {
       // Collecting read the project's tsconfig.json files first; the worker warns only about ones it reaches on its own.
       env: { ...spawn.env, [WARNED_TSCONFIGS_ENV]: warnedTsconfigs() },
     });
+    const hosts = new Map<number, HostReservation>();
     this.child.on('message', (message) => {
       const outbound = message as ChildProcessOutbound;
 
+      if (outbound.type === 'reserve-host') {
+        const { id, engine, target } = outbound;
+        const host = spawn.reserveHost(engine, target);
+        hosts.set(id, host);
+        void host.ready.then((held) => {
+          if (hosts.has(id)) this.post({ type: 'host-ready', id, held });
+        });
+        return;
+      }
+      if (outbound.type === 'commit-host') {
+        hosts.get(outbound.id)?.commit(outbound.allocation);
+        return;
+      }
+      if (outbound.type === 'release-host') {
+        hosts.get(outbound.id)?.release();
+        hosts.delete(outbound.id);
+        return;
+      }
       if (outbound.type !== 'service-call') {
         events.onMessage(outbound);
 
@@ -106,6 +126,9 @@ class ChildProcessRunner implements UnitRunner {
       // delivered before the scheduler treats the worker as gone.
       this.child.once('close', (code, signal) => {
         this.exited = true;
+        // A crashed worker may still hold a turn to provision, or a live device.
+        for (const host of hosts.values()) host.release();
+        hosts.clear();
         events.onExit(`code ${String(code)}, signal ${String(signal)}`, signal);
         resolve();
       });

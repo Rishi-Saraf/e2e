@@ -41,7 +41,7 @@ function requireRuntime(engine: Engine): MobileRuntime {
 /**
  * The one device with a handle open. A worker runs one test at a time, so a
  * tool call made inside a step belongs to that test's device; a test with a
- * second context open (`context.create()`) drives two, and a tool cannot
+ * second context open (`launch()`) drives two, and a tool cannot
  * tell which one the agent means.
  */
 function runningSurface(runtimes: readonly MobileRuntime[]): AgentDeviceSurface {
@@ -52,7 +52,7 @@ function runningSurface(runtimes: readonly MobileRuntime[]): AgentDeviceSurface 
       'INVALID_STATE',
       running.length === 0
         ? 'no mobile test is running; device tools act inside a test only'
-        : 'several mobile devices are open in one worker (context.create()); tools cannot pick a device',
+        : 'several mobile devices are open in one worker; tools cannot pick a device',
       { retryable: false },
     );
   }

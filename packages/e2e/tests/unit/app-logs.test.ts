@@ -12,7 +12,8 @@ import type { SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import type { AppEvent, AppLogEntry } from '@e2e-dev/core/lib/engine/surface';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import type { AppError, LogEntry, TestWindowContext } from '@e2e-dev/core/lib/types';
+import type { AppError, LogEntry } from '@e2e-dev/core/lib/types';
+import type { TestWindowContext } from '../../src/types/context.ts';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
 import { createFakeEngine, type FakeEngineBehavior } from '../helpers/fake-engine.ts';
@@ -833,13 +834,13 @@ describe('the session seam', () => {
 });
 
 describe('the engine contract', () => {
-  /** An engine whose one handle declares `flags` beside `dispose`. */
+  /** An engine whose one handle declares `flags` beside `close`. */
   const toy = (flags: Record<string, unknown>) =>
     defineEngine({
       name: 'toy',
       version: '1.0.0',
       platform: 'toy',
-      start: async () => ({ open: async () => ({ ...flags, dispose: async () => undefined }), dispose: async () => undefined }),
+      start: async () => ({ launch: async () => ({ ...flags, dispose: async () => undefined }), dispose: async () => undefined }),
     });
 
   it('refuses a handle whose logs or errors is not a boolean with ENGINE_FAILURE', async () => {

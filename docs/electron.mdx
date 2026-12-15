@@ -200,7 +200,7 @@ does on the web:
 ```ts
 await expect(screen).toHaveURL(/\/settings$/);
 await expect(screen).toHaveTitle('Settings');
-await expect(screen).toHaveClass(screen.getByRole('row', 'Draft'), /selected/);
+await expect(screen.getByRole('row', 'Draft')).toHaveClass(/selected/);
 await expect(screen).not.toHaveTitle('Sign in');
 ```
 
@@ -208,8 +208,9 @@ await expect(screen).not.toHaveTitle('Sign in');
   app has no base URL, so a string with no scheme, such as `'settings.html'`
   or `'**/settings'`, is `INVALID_ARGUMENT`. A string is never a glob: use a
   `RegExp` for a pattern.
-- `toHaveClass` takes the locator first. A string is the whole class list. An
-  element with no `class` attribute matches no string, `''` included.
+- `expect(locator).toHaveClass(expected)` matches a string against the whole
+  normalized class list, or tests a `RegExp` against it. An element with no
+  `class` attribute matches no string, `''` included.
 - Every matcher takes `{ timeout }`, and `toHaveURL` also `{ ignoreCase }`.
 
 `screen.waitForURL()` runs the same wait as a step of its own:

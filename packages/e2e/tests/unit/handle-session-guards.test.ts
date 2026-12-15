@@ -24,7 +24,7 @@ function openOver(members: Omit<EngineSessionHandle, 'dispose'>, disposed: strin
     name: 'toy',
     version: '1.0.0',
     platform: 'toy',
-    start: async () => ({ open: async () => ({ ...members, dispose: async () => void disposed.push('handle') }), dispose: noop }),
+    start: async () => ({ launch: async () => ({ ...members, dispose: async () => void disposed.push('handle') }), dispose: noop }),
   });
   return openEngineSession(engine, { targetName: 'toy' });
 }
@@ -37,8 +37,8 @@ describe('HandleSession.open refuses a half-declared handle', () => {
     ['performAt without pointerActions', { performAt: noop }, 'must declare performAt and pointerActions together'],
     ['pointerActions with no kinds', { performAt: noop, pointerActions: { kinds: [] } }, 'must give performAt with a non-empty pointerActions.kinds'],
     ['keyboard without press', { keyboard: { type: noop } }, 'declares keyboard without keyboard.press()'],
-    ['screens without close', { screens: { list: async () => [], focus: noop } }, 'declares screens without screens.close()'],
-    ['screens without observe', { screens: { list: async () => [], focus: noop, close: noop } }, 'declares screens without observe'],
+    ['screens without close', { screens: { list: async () => ({ screens: [] }), focus: noop } }, 'declares screens without screens.close()'],
+    ['screens without observe', { screens: { list: async () => ({ screens: [] }), focus: noop, close: noop } }, 'declares screens without observe'],
     ['storage without set', { storage: { get: async () => ({ data: new Blob([]) }) } }, 'declares storage without storage.set()'],
     ['artifacts without screenshot', { artifacts: {} }, 'declares artifacts without artifacts.screenshot()'],
     ['startVideo without stopVideo', { artifacts: { screenshot: async () => new Blob([]), startVideo: noop } }, 'must declare artifacts.startVideo and stopVideo together'],
@@ -66,7 +66,7 @@ describe('HandleSession.open refuses a half-declared handle', () => {
   it('disposes a handle whose members throw when read, and refuses it', async () => {
     const disposed: string[] = [];
     const handle = Object.defineProperty({ dispose: async () => void disposed.push('handle') }, 'keyboard', { get: () => { throw new Error('getter exploded'); } });
-    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ open: async () => handle, dispose: noop }) });
+    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ launch: async () => handle, dispose: noop }) });
     await expect(openEngineSession(engine, { targetName: 'toy' })).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: 'engine toy opened a handle that could not be read: getter exploded' });
     expect(disposed).toEqual(['handle']);
   });
@@ -89,7 +89,7 @@ describe('HandleSession operations', () => {
   it('calls the navigation method it checked even when a second read would lose it', async () => {
     let sent = 0;
     const handle = { dispose: noop, navigate: noop };
-    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ open: async () => handle, dispose: noop }) });
+    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ launch: async () => handle, dispose: noop }) });
     const session = await openEngineSession(engine, { targetName: 'toy' });
     let available = true;
     Object.defineProperty(handle, 'navigate', {
@@ -165,7 +165,7 @@ describe('HandleSession.close', () => {
       version: '1.0.0',
       platform: 'toy',
       start: async () => ({
-        open: async () => ({
+        launch: async () => ({
           back: async () => void (counts.back += 1),
           dispose: async () => {
             counts.disposed += 1;
@@ -207,14 +207,14 @@ describe('HandleSession.close', () => {
   });
 
   it('refuses open() after close() without invoking worker.open(), and fails open() if closed during info()', async () => {
-    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ open: async () => ({ dispose: noop }), dispose: noop }) });
+    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ launch: async () => ({ dispose: noop }), dispose: noop }) });
     let opens = 0;
     const closedFirst = createHandleSession({ engine, targetName: 'toy', artifactsDir: tmpdir() });
     await closedFirst.session.close(OP);
     await expect(
       closedFirst.open(
         {
-          open: async () => {
+          launch: async () => {
             opens += 1;
             return { dispose: noop };
           },
@@ -230,7 +230,7 @@ describe('HandleSession.close', () => {
     const closedDuringInfo = createHandleSession({ engine, targetName: 'toy', artifactsDir: tmpdir() });
     const opening = closedDuringInfo.open(
       {
-        open: async () => ({
+        launch: async () => ({
           info: () => new Promise<Readonly<Record<string, string>>>((resolve) => {
             releaseInfo = () => resolve({ browser: 'toy' });
           }),
@@ -258,7 +258,7 @@ describe('HandleSession pending error events', () => {
       version: '1.0.0',
       platform: 'toy',
       start: async () => ({
-        open: async (options) => {
+        launch: async (options) => {
           report = options.onEvent;
           return { ...members, dispose: noop };
         },
@@ -309,7 +309,7 @@ describe('HandleSession pending error events', () => {
     const listed: string[] = [];
     const { session, fail } = await failing({
       observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'document' }, viewport: { width: 800, height: 600 } }),
-      screens: { list: async () => (listed.push('list'), [{ id: 'tab-1', title: '', focused: true, first: true }]), focus: noop, close: noop },
+      screens: { list: async () => (listed.push('list'), { screens: [{ id: 'tab-1', title: '' }] }), focus: noop, close: noop },
     });
     fail(stale);
     await expect(session.windows.list(OP)).rejects.toMatchObject({ name: 'EngineError', code: 'NODE_STALE', message: stale.message, retryable: false, cause: stale });
@@ -379,10 +379,10 @@ describe('HandleSession pending error events', () => {
   });
 
   it('leaves it pending through the harness\'s diagnostic reads, which still answer', async () => {
-    const screen = { id: 'tab-1', title: 'Home', focused: true, first: true };
+    const screen = { id: 'tab-1', title: 'Home' };
     const { session, fail } = await failing({
       observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'document' }, viewport: { width: 800, height: 600 } }),
-      screens: { list: async () => [screen], focus: noop, close: noop },
+      screens: { list: async () => ({ screens: [screen] }), focus: noop, close: noop },
       artifacts: { screenshot: async () => new Blob(['png'], { type: 'image/png' }), startVideo: noop, stopVideo: async () => [] },
     });
     const broke = new Error('dialog handler broke');
@@ -390,7 +390,7 @@ describe('HandleSession pending error events', () => {
     const diagnostic = diagnosticCall(OP);
     await expect(session.observe(diagnostic)).resolves.toMatchObject({ kind: 'semantic' });
     await expect(session.artifacts.screenshot!('failure', diagnostic)).resolves.toMatch(/failure\.png$/);
-    await expect(session.windows.list(diagnostic)).resolves.toEqual([screen]);
+    await expect(session.windows.list(diagnostic)).resolves.toEqual({ screens: [screen] });
     await expect(session.artifacts.startVideo!(diagnostic)).resolves.toBeUndefined();
     await expect(session.settle(OP)).rejects.toBe(broke);
   });
@@ -453,7 +453,7 @@ describe('HandleSession pending error events', () => {
     const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
     const extension = session.extend(steps, {} as Screen)!;
     await expect((extension.context as Extension['context']).cookies()).resolves.toBe('cookies');
-    expect(Object.keys(extension.screen!({} as Screen, { id: 'first', title: '', focused: true, first: true }, steps))).toEqual(['cookies']);
+    expect(Object.keys(extension.screen!({} as Screen, steps))).toEqual(['cookies']);
   });
 
   it('keeps app members and delivers a pending failure to a keyboard step', async () => {
@@ -461,13 +461,13 @@ describe('HandleSession pending error events', () => {
     const { session, fail } = await failing({
       extend: () => ({
         app,
-        keyboard: (core, _info, step) => ({ ...core, press: step({ name: 'screen.keyboard.press' }, noop) }),
+        keyboard: (core, step) => ({ ...core, press: step({ name: 'screen.keyboard.press' }, noop) }),
       }),
     });
     const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
     const extension = session.extend(steps, {} as Screen)!;
     expect(extension.app).toBe(app);
-    const keyboard = extension.keyboard!({ type: noop, press: noop }, { id: 'first', title: '', focused: true, first: true }, steps);
+    const keyboard = extension.keyboard!({ type: noop, press: noop }, steps);
     fail(new Error('handler broke'));
     await expect(keyboard.press('Enter')).rejects.toThrow('handler broke');
     await expect(keyboard.press('Enter')).resolves.toBeUndefined();
@@ -568,13 +568,13 @@ describe('HandleSession pending error events', () => {
     const { session, fail } = await failing({
       extend: (step: EngineStepFactory) => ({
         context: { cookies: step({ name: 'context.cookies' }, async () => void ran.push('cookies')) },
-        screen: (_screen, _info, screenStep) => ({ evaluate: screenStep({ name: 'screen.evaluate' }, async () => void ran.push('evaluate')) }),
+        screen: (_screen, screenStep) => ({ evaluate: screenStep({ name: 'screen.evaluate' }, async () => void ran.push('evaluate')) }),
       }),
     });
     const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
     const extension = session.extend(steps, {} as Screen)!;
     const cookies = (extension.context as { cookies: () => Promise<void> }).cookies;
-    const evaluate = (extension.screen!({} as Screen, { id: 'first', title: '', focused: true, first: true }, steps) as { evaluate: () => Promise<void> }).evaluate;
+    const evaluate = (extension.screen!({} as Screen, steps) as { evaluate: () => Promise<void> }).evaluate;
     fail(new Error('route handler broke'));
     await expect(cookies()).rejects.toThrow('route handler broke');
     fail(new Error('dialog handler broke'));
@@ -611,7 +611,7 @@ describe('HandleSession onEvent', () => {
       version: '1.0.0',
       platform: 'toy',
       start: async () => ({
-        open: async (options) => {
+        launch: async (options) => {
           for (const event of events) options.onEvent?.(event);
           return { dispose: noop };
         },

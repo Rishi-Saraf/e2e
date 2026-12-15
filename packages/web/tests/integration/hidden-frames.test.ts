@@ -54,7 +54,7 @@ describe('a node inside a hidden frame', () => {
     opened = await openHandle(worker);
     handle = opened.handle;
     await handle.navigate({ url: 'about:blank' }, operation);
-    page = surfaceOf(engine)!.page();
+    page = surfaceOf(handle)!.page();
     await page.setContent(DOCUMENT);
     await page.frameLocator('#outer').frameLocator('#inner').getByRole('button').waitFor({ state: 'attached' });
   });

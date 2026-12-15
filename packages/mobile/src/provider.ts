@@ -1,8 +1,8 @@
 /**
  * The seam a hosted device service plugs into: a `DeviceProvider` leases one
  * device per worker slot for the run and hands back the agent-device daemon
- * that drives it. The engine acquires in `prepare`, drives each lease from
- * its worker, and releases when the run disposes what `prepare` returned, on
+ * that drives it. The engine acquires in `provision`, drives each lease from
+ * its worker, and releases when the run disposes what `provision` returned, on
  * every exit path. A provider whose
  * service records its devices records an attempt's video in place of
  * agent-device, from the worker that drives the lease. Nothing here

@@ -2,25 +2,26 @@
  * In-process `UnitRunner`, used when the config cannot cross a process
  * boundary — a supplied `rawConfig` may hold live engine handles and
  * closures. Execution still goes through the scheduler and the same
- * `TargetWorker` core; only the transport and pair resolution differ, and the
+ * `TargetWorker` core; only the transport and module loading differ, and the
  * scheduler is capped at one worker so nothing overlaps in this process.
  */
 
 import type { ModuleRegistration } from '../collect/registry.ts';
-import type { Selection, TestTargetPair } from '../collect/select.ts';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { Selection } from '../collect/select.ts';
+import type { ResolvedConfig } from '../config/project.ts';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { classifyError, ConfigurationError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import type { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import type { InMemoryAttempts } from './execute.ts';
-import type { SessionStore } from '@e2e-dev/core/lib/run/sessions';
+import type { SessionStore } from './sessions.ts';
 import type { SpawnUnitRunner, UnitRunner, UnitRunnerEvents } from './unit-runner.ts';
-import { pairKey } from './units.ts';
 import { copyServiceValues, type RunServices } from './services.ts';
-import type { MainToWorker, RunUnitMessage, WirePair } from './worker/protocol.ts';
-import { TargetWorker, type ResolvedUnitPairs, type TargetWorkerDeps } from './worker/session.ts';
+import type { MainToWorker } from './worker/protocol.ts';
+import type { ChildProcessSpawnOptions } from './worker/handle.ts';
+import { TargetWorker, type TargetWorkerDeps } from './worker/session.ts';
 
-export interface InProcessRunnerOptions {
+export interface InProcessRunnerOptions extends Pick<ChildProcessSpawnOptions,
+  'runId' | 'artifactsRoot' | 'rerunDir' | 'headed' | 'holdSteps' | 'reserveHost' | 'resourceFor'> {
   readonly config: ResolvedConfig;
   readonly selection: Selection;
   /**
@@ -32,19 +33,10 @@ export interface InProcessRunnerOptions {
    * `InMemoryAttempts`.
    */
   readonly inMemory?: (InMemoryAttempts & { readonly registration: ModuleRegistration }) | undefined;
-  readonly runId: string;
-  readonly artifactsRoot: string;
-  /** See `TargetExecutorOptions.rerunDir`. */
-  readonly rerunDir: string | undefined;
   readonly sessionStore: SessionStore;
-  readonly headed: boolean;
   readonly debug: DebugTrace;
-  /** See `TargetWorkerDeps.holdSteps`. */
-  readonly holdSteps: boolean;
   /** Started services from the runner. Each worker receives a copy of their values, the same as a worker process. */
   readonly services: Pick<RunServices, 'wire' | 'call'>;
-  /** The entry of what the target's engine prepared that the worker in `workerSlot` starts with; see `WorkerBootstrap.worker`. */
-  readonly workerFor: (targetName: string, workerSlot: number) => unknown;
 }
 
 class InProcessRunner implements UnitRunner {
@@ -171,11 +163,13 @@ class InProcessRunner implements UnitRunner {
 
   private async bootstrap(): Promise<TargetWorkerDeps> {
     const { config } = this.options;
-    const worker = this.options.workerFor(this.targetName, this.workerSlot);
     const target = config.targets.find((candidate) => candidate.name === this.targetName);
     if (target === undefined) {
       throw new ConfigurationError('UNKNOWN_TARGET', `unknown target "${this.targetName}"`);
     }
+    const selected = this.options.selection.perTarget.find((entry) => entry.target.name === target.name);
+    const tests = new Map(selected?.pairs.map(({ test }) => [test.id, test]));
+    const { inMemory } = this.options;
     return {
       config,
       target,
@@ -185,42 +179,18 @@ class InProcessRunner implements UnitRunner {
       rerunDir: this.options.rerunDir,
       headed: this.options.headed,
       workerSlot: this.workerSlot,
-      ...(worker === undefined ? {} : { worker }),
+      resource: this.options.resourceFor(this.targetName, this.workerSlot),
+      reserveHost: this.options.reserveHost,
       isolated: false,
       debug: this.options.debug,
       holdSteps: this.options.holdSteps,
-      inMemory: this.options.inMemory,
+      inMemory,
       services: copyServiceValues(this.options.services.wire, this.options.services.call),
-      resolvePairs: (unit, reusable) =>
-        resolveFromSelection(
-          this.options.selection,
-          target,
-          unit,
-          this.options.inMemory?.file === unit.file ? this.options.inMemory.registration : reusable,
-        ),
+      loadTests: async (unit, reusable) => ({
+        tests, registration: inMemory?.file === unit.file ? inMemory.registration : reusable,
+      }),
     };
   }
-}
-
-/** Looks the unit's pairs up in the selection the runner already collected. */
-async function resolveFromSelection(
-  selection: Selection,
-  target: ResolvedTarget,
-  unit: RunUnitMessage,
-  registration: ModuleRegistration | undefined,
-): Promise<ResolvedUnitPairs> {
-  const selected = selection.perTarget.find((entry) => entry.target.name === target.name);
-  const available = new Map<string, TestTargetPair>();
-  for (const pair of selected?.pairs ?? []) available.set(pairKey(pair.test.id, pair.agent, pair.repeat), pair);
-
-  const pairs: TestTargetPair[] = [];
-  const missing: WirePair[] = [];
-  for (const wire of unit.pairs) {
-    const pair = available.get(pairKey(wire.test.id, wire.agent, wire.repeat));
-    if (pair === undefined) missing.push(wire);
-    else pairs.push(pair);
-  }
-  return { pairs, missing, ...(registration === undefined ? {} : { registration }) };
 }
 
 /** Creates the spawn factory the scheduler uses for in-process execution. */

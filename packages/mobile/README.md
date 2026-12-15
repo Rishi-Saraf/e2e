@@ -123,13 +123,16 @@ replay gap.
 
 ## Device methods on `context`
 
-Deterministic device management on the context's device, flat on `context`
-and recorded as `device.<method>` steps. Import `test` from this package to
-have it typed. `context.metadata` names the device (`deviceId`,
-`deviceName`). The `device` fixture still works, deprecated, with the same
-members.
-`context.create()` opens another context on another free device of the
-target's pool, and fails with `UNSUPPORTED_CAPABILITY` when none is free.
+Import `test` from this package to get typed device methods on `context`.
+The runner records each call as a `context.<method>` step. Read the device
+ID, name and session through `context.metadata`. Use `app` for installation
+and lifecycle, and `screen` for navigation, selectors and the keyboard.
+
+The `launch` fixture opens another context on a free device in the target's
+pool. To choose a specific local device, use
+`launch({ name: 'second', overrides: { device: 'iPhone 17 Pro' } })`.
+The launch fails with `UNSUPPORTED_CAPABILITY` if the device is already in
+use, reserved for another worker, or the target uses a cloud provider.
 
 ```ts
 import { test } from '@e2e-dev/mobile';
@@ -146,7 +149,7 @@ test('shows the version in dark mode', async ({ app, agent, context, screen }) =
 
 Methods: `setNetwork`, `setAirplaneMode`, `setPermission`, `setLocation`,
 `clearLocation`, `setAppearance`, `setLocale`, `setOrientation`, `fold`,
-`setBiometrics`, `enrollBiometrics`, `openApp`, `clearKeychain`,
+`setBiometrics`, `enrollBiometrics`, `clearKeychain`,
 `foregroundApp`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`,
 `unlock`, `alert`, `clipboard`, and `setClipboard`. `app` has `open`,
 `close`, `install`, `uninstall`, and `isInstalled`. Back, the keyboard, and
@@ -173,11 +176,13 @@ offline.
 `app.install(appPath, { app, reinstall })` puts a build on the device from a
 test, for upgrade and fresh-install paths the target's `app.appPath` cannot
 express.
-A plain install replaces the binary and keeps its data; `reinstall: true`
-removes the app named by `app` (default: the pinned app) first. It resolves to
-the bundle id or package to `openApp` the build by, else the `app` passed in;
-with no reported id and no `app`, it fails with `ENGINE_FAILURE`. `openApp` takes an app id,
-never a link; `screen.navigate(url)` opens one.
+A plain install replaces the binary and keeps its data. With `reinstall: true`,
+the engine removes `app` first, defaulting to the pinned app. The result
+includes the bundle ID or package reported by the device, or the supplied
+`app` if the device reports no ID. If neither exists it fails with
+`ENGINE_FAILURE`. Use `app.open({ app })` to open an app by ID and
+`screen.navigate(url)` for a link. `app.close()` terminates only the pinned
+app that this context launched, even if another app is in front.
 
 ## Agent tools
 

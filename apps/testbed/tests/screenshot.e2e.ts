@@ -474,7 +474,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
       expect(screenshot1.equals(screenshot2)).toBe(true);
     });
 
-    test('should work when subframe has stalled navigation', async ({ context, screen, browser }) => {
+    test('should work when subframe has stalled navigation', async ({ context, screen }) => {
       let routed!: () => void;
       const routeReady = new Promise<void>((f) => (routed = f));
       let release!: () => void;
@@ -487,7 +487,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
 
       await screen.navigate(content('<iframe></iframe>'));
       await storeReference(screen, 'mask-stalled-subframe');
-      await browser.goto(content(`<iframe src='/subframe.html'></iframe>`), { waitUntil: 'domcontentloaded' });
+      await screen.navigate(content(`<iframe src='/subframe.html'></iframe>`), { waitUntil: 'domcontentloaded' });
       await routeReady;
 
       await expect(screen).toHaveScreenshot('mask-stalled-subframe', { mask: [screen.locator('non-existent')] });

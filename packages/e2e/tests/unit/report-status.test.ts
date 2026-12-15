@@ -5,12 +5,12 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { type ResolvedConfig, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { type ResolvedConfig, type ResolvedTarget } from '../../src/config/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { buildReport, type BuildReportOptions } from '../../src/report/build.ts';
-import type { AttemptRecord, ResultRecord, SerialAttemptRecord, SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, ResultRecord, SerialAttemptRecord, SerialGroupRecord } from '../../src/run/records.ts';
 import type { StepRecord } from '@e2e-dev/core/lib/run/steps';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { stubEngine } from '../helpers/fake-engine.ts';

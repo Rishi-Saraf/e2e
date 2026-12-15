@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream, mkdirSync, readFileSync } from 'node:fs';
-import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
@@ -14,8 +14,8 @@ import { joinInside } from '../internal/paths.ts';
 import type { SecretLedger } from '../internal/redact.ts';
 import { withAbort } from '../internal/time.ts';
 import type { ArtifactStore, ArtifactStoreCallOptions, StoredArtifact } from '../types.ts';
-import type { ArtifactRegistration, ArtifactSink } from './fixtures.ts';
-import type { ArtifactRecord, SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot } from './records.ts';
+import type { ArtifactRegistration, ArtifactSink } from './client.ts';
+import type { ArtifactRecord } from './records.ts';
 import { redactsDownloads } from './secrecy.ts';
 
 /**
@@ -74,6 +74,23 @@ export interface AttemptArtifacts {
    * complete.
    */
   settle(): Promise<void>;
+  /**
+   * The same record, as another context of the attempt files into it: one a
+   * test made with `launch()`. Its files go under `segments` of this
+   * directory, a place of its own, and each is registered, measured, and
+   * stored once, here, under `actor` and the context's own running step.
+   */
+  forContext(context: ContextArtifacts): AttemptArtifacts;
+}
+
+/** What tells one context's artifacts from the attempt's own. */
+export interface ContextArtifacts {
+  readonly actor: string;
+  /** Directory segments under the attempt's artifact directory. */
+  readonly segments: readonly string[];
+  readonly currentStepId: () => string | undefined;
+  /** The ledger of the context's session; see `createAttemptArtifacts`. */
+  readonly ledger: () => SecretLedger | undefined;
 }
 
 /**
@@ -100,14 +117,6 @@ export function createAttemptArtifacts(options: {
    * scanned before being hashed or stored.
    */
   ledger?: () => SecretLedger | undefined;
-  /** Called when a screenshot artifact is registered on this sink, while its file is on disk. */
-  onScreenshot?: (screenshot: SessionScreenshot) => void;
-  /** Called when a recording of `screen.startRecording` is registered on this sink, while its file is on disk. */
-  onRecording?: (recording: SessionRecording) => void;
-  /** Called when a download the app made is registered on this sink, while its file is on disk. */
-  onDownload?: (download: SessionDownload) => void;
-  /** Called when a recording of `screen.startRecording` that a hosted service keeps is linked on this sink. */
-  onRecordingLink?: (recording: SessionRecordingLink) => void;
   /**
    * Report identity handed to the store with each artifact. `attemptId` is
    * the attempt the REPORT files the artifact under; a serial member's
@@ -120,128 +129,134 @@ export function createAttemptArtifacts(options: {
   storeTimeoutMs?: number;
 }): AttemptArtifacts {
   const storeTimeoutMs = options.storeTimeoutMs ?? STORE_CALL_TIMEOUT_MS;
-  const dir = path.join(options.artifactsRoot, ...options.segments);
-  mkdirSync(dir, { recursive: true });
   const records: ArtifactRecord[] = [];
   const pending: Promise<void>[] = [];
-
-  const sink: ArtifactSink = {
-    dir,
-    register: (kind, relativePath, registration?: ArtifactRegistration) => {
-      const absolute = artifactFile(dir, relativePath);
-      // Normalized, with `/`: the report and the store take no other spelling.
-      const canonical = path.relative(dir, absolute).split(path.sep).join('/');
-      const id = `${options.attemptId}:artifact:${records.length}`;
-      const stepId = registration?.stepId ?? (registration?.actor === undefined ? options.currentStepId?.() : undefined);
-      const startedAt = registration?.startedAt;
-      const record: ArtifactRecord = {
-        id,
-        kind,
-        mediaType: mediaTypeFor(relativePath),
-        ...(startedAt === undefined ? {} : { startedAt }),
-        ...(registration?.actor === undefined ? {} : { actor: registration.actor }),
-        redaction: 'incomplete',
-        producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
-      };
-      records.push(record);
-      if (kind === 'screenshot') options.onScreenshot?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) });
-      if (registration?.recording === true) options.onRecording?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }), ...(startedAt === undefined ? {} : { startedAt }) });
-      if (registration?.missing === true) return id;
-      if (kind === 'download') options.onDownload?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) });
-      const reportPath = path.posix.join(...options.segments, canonical);
-      const ledger = kind === 'download' ? options.ledger?.() : undefined;
-      pending.push(
-        (async () => {
-          let redaction = registration?.redaction ?? REDACTION_BY_KIND[kind];
-          if (registration?.redaction === undefined && ledger !== undefined && isTextLike(record.mediaType) && redactsDownloads(ledger)) {
-            redaction = await redactDownload(absolute, ledger);
-          }
-          // The file is streamed for its size and digest, and a store reads
-          // it from its path, so no artifact is held in memory whole. A file
-          // that never appeared stays without path, size, or digest, and
-          // keeps its incomplete redaction.
-          const measured = await measure(absolute);
-          if (measured === undefined) return;
-          record.path = reportPath;
-          record.size = measured.size;
-          record.sha256 = measured.sha256;
-          record.redaction = redaction;
-          const { store } = options;
-          if (store === undefined) return;
-          let bytes: Uint8Array | undefined;
-          const artifact: StoredArtifact = {
-            kind,
-            mediaType: record.mediaType,
-            file: absolute,
-            get bytes() {
-              return (bytes ??= readFileSync(absolute));
-            },
-            size: record.size,
-            sha256: record.sha256,
-            path: reportPath,
-            redaction: record.redaction,
-            runId: options.identity?.runId ?? '',
-            testId: options.identity?.testId ?? '',
-            attemptId: options.identity?.attemptId ?? options.attemptId,
-            ...(stepId === undefined ? {} : { stepId }),
-            ...(startedAt === undefined ? {} : { startedAt }),
-          };
-          const ref = await storeRef(storeTimeoutMs, (call) => store.put(artifact, call));
-          if (ref !== undefined) record.ref = ref;
-        })(),
-      );
-      return id;
-    },
-    link: (url, link) => {
-      const id = `${options.attemptId}:artifact:${records.length}`;
-      const stepId = link.stepId ?? (link.actor === undefined ? options.currentStepId?.() : undefined);
-      const record: ArtifactRecord = {
-        id,
-        kind: 'video',
-        mediaType: link.mediaType,
-        url,
-        startedAt: link.startedAt,
-        ...(link.actor === undefined ? {} : { actor: link.actor }),
-        redaction: REDACTION_BY_KIND.video,
-        producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
-      };
-      records.push(record);
-      if (link.recording === true) options.onRecordingLink?.({ url, mediaType: link.mediaType, startedAt: link.startedAt, ...(stepId === undefined ? {} : { stepId }) });
-      const { store } = options;
-      const putLink = store?.putLink;
-      if (putLink !== undefined) {
-        pending.push(
-          (async () => {
-            // Best-effort like `put`: the record keeps its URL either way.
-            const ref = await storeRef(storeTimeoutMs, (call) => putLink.call(store, {
-              kind: 'video',
-              url,
-              mediaType: link.mediaType,
-              redaction: 'incomplete',
-              runId: options.identity?.runId ?? '',
-              testId: options.identity?.testId ?? '',
-              attemptId: options.identity?.attemptId ?? options.attemptId,
-              startedAt: link.startedAt,
-              ...(stepId === undefined ? {} : { stepId }),
-            }, call));
-            if (ref !== undefined) record.ref = ref;
-          })(),
-        );
-      }
-      return id;
-    },
-  };
+  const downloads = new AbortController();
 
   const settle = async (): Promise<void> => {
+    // A session that exceeded its cleanup budget can still have a Blob read in flight.
+    downloads.abort();
     // Registrations may land while earlier ones are still hashing.
     while (pending.length > 0) await Promise.all(pending.splice(0));
   };
 
-  return { dir, records, sink, settle };
-}
+  /** The record as one context files into it: the attempt's own without `context`. */
+  const filing = (context: ContextArtifacts | undefined): AttemptArtifacts => {
+    const segments = [...options.segments, ...(context?.segments ?? [])];
+    const dir = path.join(options.artifactsRoot, ...segments);
+    mkdirSync(dir, { recursive: true });
+    const currentStepId = context === undefined ? options.currentStepId : context.currentStepId;
+    const sink: ArtifactSink = {
+      dir,
+      downloadSignal: downloads.signal,
+      register: (kind, relativePath, registration?: ArtifactRegistration) => {
+        const absolute = artifactFile(dir, relativePath);
+        // Normalized, with `/`: the report and the store take no other spelling.
+        const canonical = path.relative(dir, absolute).split(path.sep).join('/');
+        const id = `${options.attemptId}:artifact:${records.length}`;
+        const actor = registration?.actor ?? context?.actor;
+        const stepId = registration?.stepId ?? (registration?.actor === undefined ? currentStepId?.() : undefined);
+        const startedAt = registration?.startedAt;
+        const record: ArtifactRecord = {
+          id,
+          kind,
+          mediaType: mediaTypeFor(relativePath),
+          ...(startedAt === undefined ? {} : { startedAt }),
+          ...(actor === undefined ? {} : { actor }),
+          redaction: 'incomplete',
+          producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
+        };
+        records.push(record);
+        if (registration?.missing === true) return id;
+        const reportPath = path.posix.join(...segments, canonical);
+        const ledger = kind === 'download' ? (context === undefined ? options.ledger : context.ledger)?.() : undefined;
+        pending.push(
+          (async () => {
+            let redaction = registration?.redaction ?? REDACTION_BY_KIND[kind];
+            if (registration?.redaction === undefined && ledger !== undefined && isTextLike(record.mediaType) && redactsDownloads(ledger)) {
+              redaction = await redactDownload(absolute, ledger);
+            }
+            // The file is streamed for its size and digest, and a store reads
+            // it from its path, so no artifact is held in memory whole. A file
+            // that never appeared stays without path, size, or digest, and
+            // keeps its incomplete redaction.
+            const measured = await measure(absolute);
+            if (measured === undefined) return;
+            record.path = reportPath;
+            record.size = measured.size;
+            record.sha256 = measured.sha256;
+            record.redaction = redaction;
+            const { store } = options;
+            if (store === undefined) return;
+            let bytes: Uint8Array | undefined;
+            const artifact: StoredArtifact = {
+              kind,
+              mediaType: record.mediaType,
+              file: absolute,
+              get bytes() {
+                return (bytes ??= readFileSync(absolute));
+              },
+              size: record.size,
+              sha256: record.sha256,
+              path: reportPath,
+              redaction: record.redaction,
+              runId: options.identity?.runId ?? '',
+              testId: options.identity?.testId ?? '',
+              attemptId: options.identity?.attemptId ?? options.attemptId,
+              ...(stepId === undefined ? {} : { stepId }),
+              ...(startedAt === undefined ? {} : { startedAt }),
+            };
+            const ref = await storeRef(storeTimeoutMs, (call) => store.put(artifact, call));
+            if (ref !== undefined) record.ref = ref;
+          })(),
+        );
+        return id;
+      },
+      link: (url, link) => {
+        const id = `${options.attemptId}:artifact:${records.length}`;
+        const actor = link.actor ?? context?.actor;
+        const stepId = link.stepId ?? (link.actor === undefined ? currentStepId?.() : undefined);
+        const record: ArtifactRecord = {
+          id,
+          kind: 'video',
+          mediaType: link.mediaType,
+          url,
+          startedAt: link.startedAt,
+          ...(actor === undefined ? {} : { actor }),
+          redaction: REDACTION_BY_KIND.video,
+          producer: stepId === undefined ? { kind: 'attempt' } : { kind: 'step', stepId },
+        };
+        records.push(record);
+        const { store } = options;
+        const putLink = store?.putLink;
+        if (putLink !== undefined) {
+          pending.push(
+            (async () => {
+              // Best-effort like `put`: the record keeps its URL either way.
+              const ref = await storeRef(storeTimeoutMs, (call) => putLink.call(store, {
+                kind: 'video',
+                url,
+                mediaType: link.mediaType,
+                redaction: 'incomplete',
+                runId: options.identity?.runId ?? '',
+                testId: options.identity?.testId ?? '',
+                attemptId: options.identity?.attemptId ?? options.attemptId,
+                startedAt: link.startedAt,
+                ...(stepId === undefined ? {} : { stepId }),
+              }, call));
+              if (ref !== undefined) record.ref = ref;
+            })(),
+          );
+        }
+        return id;
+      },
+    };
 
-/** What a `--last-failed` rerun's attempt directory is called, `rerun-<n>`, numbered from 1. */
-const RERUN_DIR = /^rerun-([1-9][0-9]*)$/;
+    return { dir, records, sink, settle, forContext: filing };
+  };
+
+  return filing(undefined);
+}
 
 /**
  * Writes `bytes` into an artifact directory at `relative`, a path under it,
@@ -276,67 +291,6 @@ const MAX_LABEL_CHARS = 100;
  */
 export async function writeScreenshot(dir: string, label: string, bytes: Uint8Array): Promise<string> {
   return writeNumberedArtifact(dir, `${label.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, MAX_LABEL_CHARS)}.png`, bytes);
-}
-
-/**
- * Empties an artifact tree down to the files `keep` names, by their report
- * paths, and removes the directories left empty. A `--last-failed` rerun
- * starts this way rather than from an empty tree: the evidence the report it
- * reruns names stays, since that report's results fold into the rerun's and
- * its carried tests are not run again.
- */
-export async function pruneArtifacts(root: string, keep: ReadonlySet<string>): Promise<void> {
-  const prune = async (dir: string, relative: string): Promise<boolean> => {
-    let entries;
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return true;
-      throw cause;
-    }
-    let empty = true;
-    for (const entry of entries) {
-      const reportPath = relative === '' ? entry.name : `${relative}/${entry.name}`;
-      const absolute = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (await prune(absolute, reportPath)) await rmdir(absolute);
-        else empty = false;
-      } else if (keep.has(reportPath)) {
-        empty = false;
-      } else {
-        await rm(absolute, { force: true });
-      }
-    }
-    return empty;
-  };
-  await prune(root, '');
-}
-
-/**
- * The directory a `--last-failed` rerun's attempts write under inside each
- * test's directory, beside the evidence it kept: `rerun-<n>`, past every
- * number any test's directory already holds, so one rerun has one number
- * across the tree and no attempt of it writes into a directory an earlier
- * run's report still names. The number is read, not claimed: two runs on one
- * output at once already share its report and empty each other's results, so
- * a run owns its output alone, and a rerun is no exception.
- */
-export async function nextRerunDir(root: string): Promise<string> {
-  let taken = 0;
-  for (const test of await readdir(root, { withFileTypes: true }).catch(() => [])) {
-    if (!test.isDirectory()) continue;
-    for (const name of await readdir(path.join(root, test.name))) taken = Math.max(taken, Number(RERUN_DIR.exec(name)?.[1] ?? 0));
-  }
-  return `rerun-${taken + 1}`;
-}
-
-/**
- * An attempt's report segments: its owner's directory (`resultSegment` of the
- * result, or of the serial group its members share), the rerun's directory on
- * a `--last-failed` rerun, and `attempt-<n>`, numbered from 1.
- */
-export function attemptSegments(rerunDir: string | undefined, owner: string, attemptIndex: number): readonly string[] {
-  return [owner, ...(rerunDir === undefined ? [] : [rerunDir]), `attempt-${attemptIndex + 1}`];
 }
 
 /**
@@ -424,56 +378,6 @@ async function measure(absolute: string): Promise<{ size: number; sha256: string
   } catch {
     return undefined;
   }
-}
-
-/** Characters of the test file's name a result's segment keeps. */
-const MAX_FILE_SLUG_CHARS = 40;
-/** Characters of the title's first words a result's segment keeps. */
-const MAX_TITLE_SLUG_CHARS = 32;
-/**
- * Hex characters of the result id a result's segment ends in. Results whose
- * file and first title words agree differ only in it, and 32 bits collide
- * within a short search, so it keeps 64.
- */
-const RESULT_DIGEST_CHARS = 16;
-/** Latin letters NFKD leaves whole, spelled the way a slug reads them. */
-const LATIN_LETTERS: Readonly<Record<string, string>> = {
-  æ: 'ae', ð: 'd', đ: 'd', ı: 'i', ł: 'l', ø: 'o', œ: 'oe', ß: 'ss', þ: 'th',
-};
-
-/**
- * The name a result goes by on disk, its trace page's and its artifact
- * directory's alike: the test file's name, a lowercase ASCII slug of the
- * title's first words, and the head of the result id, e.g.
- * `checkout-applies-the-coupon-1a2b3c4d5e6f7a8b`. A first title word equal to
- * the file's name is left out rather than said twice. The slugs are for
- * reading only; the id keeps two results with the same words (another
- * target, agent, or repeat) apart.
- */
-export function resultSegment(result: { readonly id: string; readonly file: string; readonly titlePath: readonly string[] }): string {
-  const file = path.posix
-    .basename(result.file)
-    .replace(/(\.e2e)?\.[cm]?[jt]sx?$/u, '')
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]+/g, '-')
-    .replaceAll(/^-+|-+$/g, '')
-    .slice(0, MAX_FILE_SLUG_CHARS);
-  // Accents come off first, so `café` reads `cafe` and `żółć` reads `zolc`, not words split at each accent.
-  const words = result.titlePath
-    .join(' ')
-    .normalize('NFKD')
-    .replaceAll(/\p{M}/gu, '')
-    .toLowerCase()
-    .replaceAll(/[æðđıłøœßþ]/g, (letter) => LATIN_LETTERS[letter] ?? letter)
-    .split(/[^a-z0-9]+/)
-    .filter((word) => word !== '');
-  if (words[0] === file) words.shift();
-  let title = words[0]?.slice(0, MAX_TITLE_SLUG_CHARS) ?? '';
-  for (const word of words.slice(1)) {
-    if (title.length + 1 + word.length > MAX_TITLE_SLUG_CHARS) break;
-    title = `${title}-${word}`;
-  }
-  return [file, title, result.id.slice(0, RESULT_DIGEST_CHARS)].filter((part) => part !== '').join('-');
 }
 
 /**

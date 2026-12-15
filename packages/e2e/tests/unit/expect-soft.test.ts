@@ -1,8 +1,8 @@
 import { describe, expect as vexpect, it } from 'vitest';
 import { z } from 'zod';
-import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
+import { publishAttempt } from '../../src/expect/attempt.ts';
 import { expect as e2eExpect } from '../../src/expect/index.ts';
-import { SoftFailures, soften } from '@e2e-dev/core/lib/expect/soft';
+import { SoftFailures, soften } from '../../src/expect/soft.ts';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { serializeError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';

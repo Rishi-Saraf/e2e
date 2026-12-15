@@ -1,4 +1,4 @@
-import { test } from '@e2e-dev/web';
+import { surfaceOf, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
@@ -14,6 +14,21 @@ const CHECKOUT = content(`<title>Checkout</title>
 test.describe('context screens', { platforms: ['web'] }, () => {
   test.beforeEach(async ({ screen }) => {
     await screen.navigate(CHECKOUT);
+  });
+
+  test('applies a viewport override only to the named client', async ({ screen, context, launch }) => {
+    const width = await screen.evaluate(() => innerWidth);
+    const viewport = { width: width === 390 ? 420 : 390, height: 844 };
+    await using other = await launch({ name: 'narrow', overrides: { viewport } });
+    await other.screen.navigate(CHECKOUT);
+    const primary = surfaceOf(context)!;
+    const sibling = surfaceOf(other)!;
+    expect(primary.context() === sibling.context()).toBe(false);
+    expect(await sibling.page().evaluate(() => innerWidth)).toBe(viewport.width);
+    await other.dispose();
+    expect(() => sibling.page()).toThrow();
+    expect(await primary.page().title()).toBe('Checkout');
+    expect(await screen.evaluate(() => innerWidth)).toBe(width);
   });
 
   test('fails as ACTION_FAILED when the trigger opens no screen', async ({ screen, context }) => {
@@ -45,13 +60,14 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await expect(screen.getByRole('status')).toHaveText('Paid: order 7');
     await expect(screen.getByRole('heading', 'Receipt')).toHaveCount(0);
     expect(await screen.title()).toBe('Checkout');
-    // `expect(screen)` is the screenshot matcher, so identity is compared outside it.
-    expect((await context.screens()).map((each) => (each === screen ? 'screen' : each === popup ? 'popup' : 'other'))).toEqual(['screen', 'popup']);
+    const opener = await context.waitForScreen({ title: 'Checkout' });
+    expect(opener === screen).toBe(false);
+    expect((await context.screens()).map((each) => (each === opener ? 'screen' : each === popup ? 'popup' : 'other'))).toEqual(['screen', 'popup']);
     expect((await context.screens({ title: /^Rec/ })).map((each) => each === popup)).toEqual([true]);
 
     await popup.close();
     expect(await popup.isClosed()).toBe(true);
-    expect((await context.screens()).map((each) => each === screen)).toEqual([true]);
+    expect((await context.screens()).map((each) => each === opener)).toEqual([true]);
     await expect(screen).toHaveTitle('Checkout');
     await expect(screen.getByRole('status')).toHaveText('Paid: order 7');
   });

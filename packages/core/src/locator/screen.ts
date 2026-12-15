@@ -19,16 +19,15 @@ import type {
   FilePayload,
   LongPressOptions,
   Locator,
-  Momentum,
   Point,
   PressSequentiallyOptions,
   Role,
   RoleAlias,
   RoleOptions,
+  ScreenQueries,
   ScreenScope,
   ScreenCoordinate,
   ScreenPoint,
-  ScrollDirection,
   Secret,
   SelectOption,
   SwipeOptions,
@@ -50,8 +49,7 @@ import {
 } from './expression.ts';
 import { type Deadline, isOperationTimeout, POLL_INTERVAL_MS, pollReads } from '../internal/time.ts';
 import { SampleHistory } from '../expect/samples.ts';
-import type { ArtifactSink } from '../run/fixtures.ts';
-import type { ScreenshotContext } from '../run/screenshots.ts';
+import type { ArtifactSink } from '../run/client.ts';
 import { captureMatch } from './element-screenshot.ts';
 
 export interface SecretResolver {
@@ -63,6 +61,7 @@ export interface SecretResolver {
 }
 
 export interface ScreenContext {
+  readonly appBase?: string | undefined;
   readonly engine: LocatorEngine;
   readonly steps: StepRecorder;
   readonly secrets: SecretResolver;
@@ -70,8 +69,6 @@ export interface ScreenContext {
   readonly artifacts: ArtifactSink;
   /** Base directory for resolving relative file paths, e.g. uploads. */
   readonly projectRoot?: string;
-  /** Where `toHaveScreenshot` keeps screenshots; absent outside a test. */
-  readonly screenshots?: ScreenshotContext;
   /** Renders an observation as `screen.tree()` returns it: redacted, one node per line. */
   readonly renderTree: (observation: Observation) => string;
 }
@@ -114,7 +111,24 @@ export function locatorInternals(locator: unknown): LocatorInternals | undefined
 
 /** Creates the queries and input of one screen, as a plain object that core composes the whole screen from. */
 export function createScreen(context: ScreenContext): ScreenScope {
-  return createScopedScreen(context, undefined);
+  const input = new ScreenInput(context);
+  const screen: ScreenScope = {
+    ...boundQueries(new QueriesImpl(context, undefined, undefined)),
+    tapAt: input.tapAt.bind(input),
+    doubleTapAt: input.doubleTapAt.bind(input),
+    swipe: input.swipe.bind(input),
+    scrollUntilVisible: input.scrollUntilVisible.bind(input),
+    scrollTo: input.scrollTo.bind(input),
+    tree: input.tree.bind(input),
+    debug: input.debug.bind(input),
+    pause: input.pause.bind(input),
+    // Read on each access: whether it has `dismiss` is the handle's, which may open after the screen is made.
+    get keyboard() {
+      return createKeyboard(context);
+    },
+  };
+  screenSlot.set(screen, screenInternalsOf(context, undefined, undefined));
+  return screen;
 }
 
 /** Creates a public locator from a raw expression (a contributed fixture's platform selector). */
@@ -123,35 +137,28 @@ export function createLocator(context: ScreenContext, expression: LocatorExpress
 }
 
 /**
- * Creates a screen scope whose every query is wrapped by `wrap` - a
+ * Creates the queries of a part of the screen, each wrapped by `wrap` - a
  * contributed fixture scoping queries into a nested document, for example.
- * A plain object, its members and internals its own properties, so composing
- * a screen from it keeps them all.
+ * Queries only: pointer input, scrolling, the tree, a pause, and the keyboard
+ * act on the whole screen, so they stay on the screen. A plain object, its
+ * members and internals its own properties, so composing over it keeps them.
  */
-export function createScopedScreen(context: ScreenContext, wrap: ((expression: LocatorExpression) => LocatorExpression) | undefined): ScreenScope {
-  const scope = new ScreenImpl(context, undefined, wrap);
-  const screen: ScreenScope = {
-    getByRole: scope.getByRole.bind(scope),
-    getByLabel: scope.getByLabel.bind(scope),
-    getByPlaceholder: scope.getByPlaceholder.bind(scope),
-    getByText: scope.getByText.bind(scope),
-    getByDisplayValue: scope.getByDisplayValue.bind(scope),
-    getByTestId: scope.getByTestId.bind(scope),
-    tapAt: scope.tapAt.bind(scope),
-    doubleTapAt: scope.doubleTapAt.bind(scope),
-    swipe: scope.swipe.bind(scope),
-    scrollUntilVisible: scope.scrollUntilVisible.bind(scope),
-    scrollTo: scope.scrollTo.bind(scope),
-    tree: scope.tree.bind(scope),
-    debug: scope.debug.bind(scope),
-    pause: scope.pause.bind(scope),
-    // Read on each access: whether it has `dismiss` is the handle's, which may open after the screen is made.
-    get keyboard() {
-      return createKeyboard(context);
-    },
+export function createScopedScreen(context: ScreenContext, wrap: (expression: LocatorExpression) => LocatorExpression): ScreenQueries {
+  const queries = boundQueries(new QueriesImpl(context, undefined, wrap));
+  screenSlot.set(queries, screenInternalsOf(context, undefined, wrap));
+  return queries;
+}
+
+/** The queries of `impl` as own properties of a plain object. */
+function boundQueries(impl: QueriesImpl): ScreenQueries {
+  return {
+    getByRole: impl.getByRole.bind(impl),
+    getByLabel: impl.getByLabel.bind(impl),
+    getByPlaceholder: impl.getByPlaceholder.bind(impl),
+    getByText: impl.getByText.bind(impl),
+    getByDisplayValue: impl.getByDisplayValue.bind(impl),
+    getByTestId: impl.getByTestId.bind(impl),
   };
-  screenSlot.set(screen, screenInternalsOf(context, undefined, wrap));
-  return screen;
 }
 
 /** What `expect(screen)` and `customLocator` read off a screen or a locator scoped by `scope` and wrapped by `wrap`. */
@@ -196,16 +203,15 @@ function inWaitForState(node: SemanticNode | null, state: WaitForState): boolean
   }
 }
 
-/** The queries and input a screen, a frame scope, and a locator share; `plainScreen` makes a screen of it. */
-class ScreenImpl implements Omit<ScreenScope, 'keyboard'> {
+/** The queries a screen, a frame scope, and a locator share, and nothing else. */
+class QueriesImpl implements ScreenQueries {
   constructor(
     protected readonly context: ScreenContext,
-    protected readonly scope: LocatorExpression | undefined,
+    /** The locator's own expression, when the queries are a locator's. */
+    private readonly scope: LocatorExpression | undefined,
     /** When set, every query expression is passed through it before use. */
-    protected readonly wrap: ((expression: LocatorExpression) => LocatorExpression) | undefined = undefined,
-  ) {
-    screenSlot.set(this, screenInternalsOf(context, scope, wrap));
-  }
+    private readonly wrap: ((expression: LocatorExpression) => LocatorExpression) | undefined,
+  ) {}
 
   private build(expression: LocatorExpression): LocatorExpression {
     return this.wrap === undefined ? expression : this.wrap(expression);
@@ -252,6 +258,11 @@ class ScreenImpl implements Omit<ScreenScope, 'keyboard'> {
     rejectUnknownOptions('getByTestId', options, ['visible'], 'INVALID_LOCATOR');
     return new LocatorImpl(this.context, this.build(testIdQuery(id, options, this.scope)));
   }
+}
+
+/** What acts on or reads the whole screen: only `createScreen` puts these on an object. */
+class ScreenInput {
+  constructor(private readonly context: ScreenContext) {}
 
   async tapAt(point: ScreenPoint, options?: ActionOptions): Promise<void> {
     rejectUnknownOptions('tapAt', options, ['timeout']);
@@ -298,71 +309,13 @@ class ScreenImpl implements Omit<ScreenScope, 'keyboard'> {
     });
   }
 
-  async scrollUntilVisible(
-    target: Locator,
-    options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
-  ): Promise<void> {
-    const internals = this.ownLocator(target, 'scrollUntilVisible');
-    rejectUnknownOptions('scrollUntilVisible', options, ['direction', 'momentum', 'timeout']);
-    const direction = options?.direction ?? 'down';
-    const momentum = options?.momentum ?? 'slow';
-    const { engine } = this.context;
-    // On `screen` the viewport scrolls; on a locator the node itself does, so
-    // a scroll container pages without the pointer having to hover it first.
-    // Every swipe is bounded by the scroll's own deadline, not the action timeout.
-    const scope = this.scope;
-    const swipeStep = (deadline: Deadline, continuation: boolean) =>
-      scope === undefined
-        ? engine.session.swipe(direction, momentum, engine.operationWithin(deadline), continuation)
-        : engine.performUntil(scope, { kind: 'swipe', direction, momentum }, deadline);
-    const label = describeExpression(internals.expression);
-    await this.context.steps.run('screen', 'screen.scrollUntilVisible', label, async () => {
-      const deadline = engine.deadline(options?.timeout ?? 30_000);
-      const notVisible = (cause?: unknown) =>
-        new TestError('LOCATOR_NOT_FOUND', `target did not become visible while scrolling: ${label}`, {
-          details: locatorDetails(internals.expression, deadline.elapsed()),
-          ...(cause === undefined ? {} : { cause }),
-        });
-      const reads = engine.reads(deadline);
-      let swiped = false;
-      for (;;) {
-        let node: SemanticNode | null;
-        try {
-          ({ node } = await engine.tryRead(internals.expression, reads));
-        } catch (cause) {
-          if (swiped && reads.cutOff(cause)) throw notVisible(cause);
-          throw cause;
-        }
-        if (isNodeVisible(node)) return;
-        if (deadline.expired()) throw notVisible();
-        try {
-          await swipeStep(deadline, swiped);
-          swiped = true;
-        } catch (cause) {
-          // A swipe cut by the scroll's deadline is the scroll timing out. The
-          // engine's timer can wake a millisecond before this clock reads the
-          // deadline, so a swipe that ran out of its budget within a poll
-          // interval of the deadline is the deadline too, whichever timer fired first.
-          if (deadline.expired() || (isOperationTimeout(cause) && deadline.remaining() < POLL_INTERVAL_MS)) {
-            throw notVisible(cause);
-          }
-          throw cause;
-        }
-      }
-    });
+  scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void> {
+    return scrollUntilVisible(this.context, undefined, target, options);
   }
 
   async scrollTo(edge: ScrollEdge, options?: ActionOptions): Promise<void> {
     rejectUnknownOptions('scrollTo', options, ['timeout']);
     requireScrollEdge(edge);
-    // A frame's screen has no root of its own: the engine's root is the
-    // top-level screen, so scrolling it would scroll the page around the frame.
-    if (this.wrap !== undefined) {
-      throw new TestError(
-        'INVALID_ARGUMENT',
-        'scrollTo() on a frame would scroll the screen around it; call it on a locator inside the frame, such as its scroll container',
-      );
-    }
     await this.context.steps.run('screen', 'screen.scrollTo', edge, () =>
       this.context.engine.scrollTo(undefined, edge, options?.timeout),
     );
@@ -376,38 +329,76 @@ class ScreenImpl implements Omit<ScreenScope, 'keyboard'> {
     console.log(await this.readTree('screen.debug', options));
   }
 
-  /** Pauses the test. Call it on `screen`, since a pause affects the whole test. */
   async pause(): Promise<void> {
-    if (this.scope !== undefined || this.wrap !== undefined) {
-      throw new TestError(
-        'INVALID_ARGUMENT',
-        'you can\'t call pause() on a locator or a frame, since a pause stops the whole test; call screen.pause()',
-      );
-    }
-
     await this.context.steps.pause();
   }
 
-  /** One observation of the whole screen, rendered; a locator or a frame refuses, since the tree is not scoped. */
+  /** One observation of the whole screen, rendered. */
   private async readTree(api: string, options: ActionOptions | undefined): Promise<string> {
     rejectUnknownOptions(api, options, ['timeout']);
-    if (this.scope !== undefined || this.wrap !== undefined) {
-      throw new TestError('INVALID_ARGUMENT', `${api} reads the whole screen; call it on screen`);
-    }
     return await this.context.steps.run('screen', api, 'whole screen', async () => {
       const { engine } = this.context;
       return this.context.renderTree(await engine.session.observe(engine.operationWithin(engine.deadline(options?.timeout))));
     });
   }
+}
 
-  /**
-   * The internals of a locator this screen may resolve: an e2e locator made
-   * by this attempt's screen for the same target. One made elsewhere would be
-   * evaluated through this target's engine, so it is refused before any step.
-   */
-  protected ownLocator(candidate: unknown, api: string): LocatorInternals {
-    return ownedLocator(this.context, candidate, api);
-  }
+/** What `scrollUntilVisible` takes beside its target. */
+type ScrollUntilVisibleOptions = NonNullable<Parameters<ScreenScope['scrollUntilVisible']>[1]>;
+
+/**
+ * Swipes until `target` reads visible or the scroll's deadline passes: the
+ * viewport when `scope` is undefined, else the node `scope` resolves to. A
+ * target made by another engine session is refused before any step.
+ */
+async function scrollUntilVisible(context: ScreenContext, scope: LocatorExpression | undefined, target: Locator, options: ScrollUntilVisibleOptions | undefined): Promise<void> {
+  const internals = ownedLocator(context, target, 'scrollUntilVisible');
+  rejectUnknownOptions('scrollUntilVisible', options, ['direction', 'momentum', 'timeout']);
+  const direction = options?.direction ?? 'down';
+  const momentum = options?.momentum ?? 'slow';
+  const { engine } = context;
+  // On `screen` the viewport scrolls; on a locator the node itself does, so
+  // a scroll container pages without the pointer having to hover it first.
+  // Every swipe is bounded by the scroll's own deadline, not the action timeout.
+  const swipeStep = (deadline: Deadline, continuation: boolean) =>
+    scope === undefined
+      ? engine.session.swipe(direction, momentum, engine.operationWithin(deadline), continuation)
+      : engine.performUntil(scope, { kind: 'swipe', direction, momentum }, deadline);
+  const label = describeExpression(internals.expression);
+  await context.steps.run('screen', 'screen.scrollUntilVisible', label, async () => {
+    const deadline = engine.deadline(options?.timeout ?? 30_000);
+    const notVisible = (cause?: unknown) =>
+      new TestError('LOCATOR_NOT_FOUND', `target did not become visible while scrolling: ${label}`, {
+        details: locatorDetails(internals.expression, deadline.elapsed()),
+        ...(cause === undefined ? {} : { cause }),
+      });
+    const reads = engine.reads(deadline);
+    let swiped = false;
+    for (;;) {
+      let node: SemanticNode | null;
+      try {
+        ({ node } = await engine.tryRead(internals.expression, reads));
+      } catch (cause) {
+        if (swiped && reads.cutOff(cause)) throw notVisible(cause);
+        throw cause;
+      }
+      if (isNodeVisible(node)) return;
+      if (deadline.expired()) throw notVisible();
+      try {
+        await swipeStep(deadline, swiped);
+        swiped = true;
+      } catch (cause) {
+        // A swipe cut by the scroll's deadline is the scroll timing out. The
+        // engine's timer can wake a millisecond before this clock reads the
+        // deadline, so a swipe that ran out of its budget within a poll
+        // interval of the deadline is the deadline too, whichever timer fired first.
+        if (deadline.expired() || (isOperationTimeout(cause) && deadline.remaining() < POLL_INTERVAL_MS)) {
+          throw notVisible(cause);
+        }
+        throw cause;
+      }
+    }
+  });
 }
 
 /**
@@ -423,7 +414,7 @@ export function ownedLocator(context: ScreenContext, candidate: unknown, api: st
   if (internals === undefined) {
     throw new TestError('INVALID_LOCATOR', `${api} requires an e2e locator`);
   }
-  // A locator that names no screen (an engine fixture's, on the active one) goes with any screen of the session.
+  // A locator on the active screen without a fixed screen ID goes with any screen of the session.
   const [given, own] = [internals.context.engine.screen, context.engine.screen];
   if (internals.context.engine.session !== context.engine.session || (given !== undefined && own !== undefined && given !== own)) {
     throw new TestError(
@@ -449,24 +440,20 @@ export function joinedLocator(context: ScreenContext, candidate: unknown, api: s
   return { expression, context: { ...context, engine: context.engine.onScreen(screen) } };
 }
 
-class LocatorImpl extends ScreenImpl implements Locator {
+class LocatorImpl extends QueriesImpl implements Locator {
   readonly [locatorBrand] = true;
 
   constructor(
     context: ScreenContext,
     private readonly expression: LocatorExpression,
   ) {
-    super(context, expression);
+    super(context, expression, undefined);
+    screenSlot.set(this, screenInternalsOf(context, expression, undefined));
     internalsSlot.set(this, { expression, context });
   }
 
   private get label(): string {
     return describeExpression(this.expression);
-  }
-
-  /** Keys go to whatever holds focus on a screen, so a locator's would not go to its element. */
-  get keyboard(): never {
-    throw new TestError('INVALID_ARGUMENT', 'a locator has no keyboard: screen.keyboard sends keys to whatever holds focus, and locator.press() and locator.fill() send them to this element');
   }
 
   private action(api: string, body: () => Promise<void>): Promise<void> {
@@ -673,7 +660,7 @@ class LocatorImpl extends ScreenImpl implements Locator {
   }
 
   dragTo(target: Locator, options?: ActionOptions): Promise<void> {
-    const internals = this.ownLocator(target, 'dragTo');
+    const internals = ownedLocator(this.context, target, 'dragTo');
     // The drop target resolves inside the retry, so a superseded target ref
     // is re-resolved along with the source instead of looping until timeout.
     return this.perform(
@@ -690,7 +677,12 @@ class LocatorImpl extends ScreenImpl implements Locator {
     return this.perform('scrollIntoView', { kind: 'scrollIntoView' }, options);
   }
 
-  override scrollTo(edge: ScrollEdge, options?: ActionOptions): Promise<void> {
+  /** Swipes this node, not the viewport, so a scroll container pages without the pointer hovering it first. */
+  scrollUntilVisible(target: Locator, options?: ScrollUntilVisibleOptions): Promise<void> {
+    return scrollUntilVisible(this.context, this.expression, target, options);
+  }
+
+  scrollTo(edge: ScrollEdge, options?: ActionOptions): Promise<void> {
     rejectUnknownOptions('scrollTo', options, ['timeout']);
     requireScrollEdge(edge);
     return this.context.steps.run('locator', 'locator.scrollTo', `${this.label} → ${edge}`, () =>
@@ -698,7 +690,7 @@ class LocatorImpl extends ScreenImpl implements Locator {
     );
   }
 
-  override swipe(options: SwipeOptions & ActionOptions): Promise<void> {
+  swipe(options: SwipeOptions & ActionOptions): Promise<void> {
     rejectUnknownOptions('swipe', options, ['direction', 'momentum', 'timeout']);
     return this.action('locator.swipe', () =>
       this.context.engine.perform(

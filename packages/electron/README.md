@@ -58,9 +58,10 @@ test('signs in', async ({ app, screen }) => {
 
 ## How it works
 
-- **Launch.** `app.open()` waits for the first window to load. Each test
-  starts with an empty `app.userDataDir`. Both `app.open({ restart: true })`
-  and `app.close()` preserve that directory.
+- **Launch.** `app.open()` waits for the first window to load. Each context
+  gets its own app process and an empty `app.userDataDir`, even when several
+  contexts share one prepared engine. Both `app.open({ restart: true })` and
+  `app.close()` preserve that directory.
 - **Read.** One in-page read of the window's document by `@e2e-dev/dom`,
   the reader `web()` uses, so a window has the roles and names a web page has.
 - **Act.** Trusted mouse and keyboard input, once the node is enabled, on
@@ -68,7 +69,8 @@ test('signs in', async ({ app, screen }) => {
 - **Windows.** `screen` stays on the first window. Use `context.screens()`
   to list windows or `context.waitForScreen()` to wait for one. Each screen
   has its own `keyboard`, `mouse`, `locator()`, and `evaluate()`.
-  `expect(screen)` checks that window's URL, title, or an element's class.
+  `expect(screen)` checks the window's URL or title. Use `expect(locator)`
+  to check an element's class.
 - **App and context.** Use `app.evaluate()` for the main process and
   `app.menu` for the macOS menu bar. Handle dialogs and downloads with
   `context.onDialog()` and `context.waitForDownload()`.

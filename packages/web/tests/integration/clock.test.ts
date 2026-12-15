@@ -2,17 +2,17 @@
  * `context.clock` in a real browser: Playwright's page clock on the attempt's
  * context, through navigation, `app.open({ restart: true })`, `context.storage.clear()`, and tabs
  * the app opens, and the engine's own page-side waits under a paused clock.
- * Driven through the engine hooks and the `browser` fixture, as the attempt
+ * Driven through the engine hooks and the context, as the attempt
  * executor drives them.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineCall } from '@e2e-dev/core/engine';
-import { surfaceOf, type Browser, type BrowserClock, type WebEngine } from '../../src/index.ts';
+import { surfaceOf, type BrowserClock, type WebEngine } from '../../src/index.ts';
 import { selectorNode } from '../../src/locators.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker, type Driver } from '../helpers/harness.ts';
 
 const T0 = Date.parse('2024-02-02T08:00:00Z');
 const HOUR = 3_600_000;
@@ -34,12 +34,12 @@ describe('context.clock', () => {
 
   /** Runs `body` on one handle of a fresh worker, with no page open yet. */
   async function inAttempt(
-    body: (engine: WebEngine, handle: PlaywrightSurface, clock: BrowserClock, browser: Browser) => Promise<void>,
+    body: (engine: WebEngine, handle: PlaywrightSurface, clock: BrowserClock, browser: Driver) => Promise<void>,
     timeoutMs = 30_000,
   ): Promise<void> {
     const { engine, worker } = await startWorker({}, { app: appAt(`${app.url}/`) });
     const opened = await openHandle(worker);
-    const browser = browserOf(opened.handle, [], { action: timeoutMs, test: timeoutMs });
+    const browser = driverOf(opened.handle, [], { action: timeoutMs, test: timeoutMs });
     try {
       await body(engine, opened.handle, browser.clock, browser);
     } finally {

@@ -12,7 +12,7 @@ import type { ModelMessage, Tool, ToolExecutionOptions, ToolSet } from 'ai';
 
 import { BUILT_IN_AGENT, BUILT_IN_CAPABILITIES } from './agent-brand.ts';
 import { AgentError } from './error.ts';
-import type { ExecutorObservation, ExecutorObserveOptions, ReplayedPrefix, StepExecutor, StepExecutorContext } from './executor.ts';
+import type { ActionContext, ExecutorObservation, ExecutorObserveOptions, ReplayedPrefix, StepExecutor, StepExecutorContext } from './executor.ts';
 import { interactiveNodeCount } from './observation.ts';
 import { testTitleLine } from './prompts.ts';
 import { grammarTools } from './primitives.ts';
@@ -240,7 +240,7 @@ function formatReplayedPrefix(prefix: ReplayedPrefix): string {
  * and a host outside the loop reports them its own way.
  */
 export function createProjectTools(
-  context: StepExecutorContext,
+  context: ActionContext,
   tools: Readonly<Record<string, AgentTool>>,
 ): ToolSet {
   const wrapped: Record<string, ToolSet[string]> = {};

@@ -1,5 +1,5 @@
-/** Compile-time assertions for `context.webmcp` and the `webmcp` option. */
-import type { Browser, WebMcpTool, WebOptions } from '../../src/index.ts';
+/** Compile-time assertions for `screen.webMcp` and the `webMcp` option. */
+import type { WebContext, WebMcp, WebMcpTool, WebOptions, WebScreen } from '../../src/index.ts';
 import type { JsonValue } from '@e2e-dev/core';
 
 /** True only when A and B are the same type: `any`, `unknown`, and a dropped `readonly` all fail it. */
@@ -9,7 +9,7 @@ function assertTrue<T extends true>(): T | undefined {
   return undefined;
 }
 
-type WebMcp = Browser['webmcp'];
+assertTrue<Equal<WebScreen['webMcp'], WebMcp>>();
 
 assertTrue<Equal<WebMcpTool, {
   readonly name: string;
@@ -21,39 +21,46 @@ assertTrue<Equal<WebMcpTool, {
     readonly consequential?: boolean;
   };
 }>>();
-assertTrue<Equal<Parameters<WebMcp['tools']>, []>>();
-assertTrue<Equal<ReturnType<WebMcp['tools']>, Promise<readonly WebMcpTool[]>>>();
+assertTrue<Equal<Parameters<WebMcp['listTools']>, []>>();
+assertTrue<Equal<ReturnType<WebMcp['listTools']>, Promise<readonly WebMcpTool[]>>>();
 assertTrue<Equal<Parameters<WebMcp['callTool']>, [name: string, input?: { readonly [key: string]: JsonValue } | null | undefined]>>();
 assertTrue<Equal<ReturnType<WebMcp['callTool']>, Promise<JsonValue>>>();
 
-declare const browser: Browser;
-declare const tools: Awaited<ReturnType<WebMcp['tools']>>;
+declare const context: WebContext;
+declare const screen: WebScreen;
+declare const tools: Awaited<ReturnType<WebMcp['listTools']>>;
 declare const tool: WebMcpTool;
 
-browser.webmcp.callTool('add', { a: 2, b: 40 });
-browser.webmcp.callTool('refresh');
-browser.webmcp.callTool('refresh', null);
+screen.webMcp.callTool('add', { a: 2, b: 40 });
+screen.webMcp.callTool('refresh');
+screen.webMcp.callTool('refresh', null);
+// @ts-expect-error webMcp moved from context to screen
+void context.webmcp;
+// @ts-expect-error webMcp moved from context to screen
+void context.webMcp;
 // @ts-expect-error a tool name is a string
-browser.webmcp.callTool(42);
+screen.webMcp.callTool(42);
 // @ts-expect-error input is an object
-browser.webmcp.callTool('add', 42);
+screen.webMcp.callTool('add', 42);
 // @ts-expect-error input is an object, not a list
-browser.webmcp.callTool('add', [2, 40]);
+screen.webMcp.callTool('add', [2, 40]);
 // @ts-expect-error input is JSON, so it holds no function
-browser.webmcp.callTool('add', { a: () => 2 });
+screen.webMcp.callTool('add', { a: () => 2 });
 // @ts-expect-error input is JSON, so it holds no Date
-browser.webmcp.callTool('add', { at: new Date() });
+screen.webMcp.callTool('add', { at: new Date() });
 // @ts-expect-error the list is read-only
 tools.push(tool);
 // @ts-expect-error a tool is read-only
 tool.name = 'renamed';
 // @ts-expect-error the hint is `readOnly`, not the spec's `readOnlyHint`
 void tool.annotations?.readOnlyHint;
-declare const other: Browser;
+declare const other: WebScreen;
 // @ts-expect-error the member cannot be replaced
-browser.webmcp = other.webmcp;
+screen.webMcp = other.webMcp;
 
-assertTrue<Equal<WebOptions['webmcp'], boolean | undefined>>();
+assertTrue<Equal<WebOptions['webMcp'], boolean | undefined>>();
+void ({ webMcp: true } satisfies WebOptions);
+// @ts-expect-error webMcp was renamed from webmcp
 void ({ webmcp: true } satisfies WebOptions);
-// @ts-expect-error webmcp is a boolean
-void ({ webmcp: 'on' } satisfies WebOptions);
+// @ts-expect-error webMcp is a boolean
+void ({ webMcp: 'on' } satisfies WebOptions);

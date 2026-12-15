@@ -57,7 +57,7 @@ test('deterministic queries and reads', async ({ app, screen }) => {
 test('class assertions report the observed class on failure', async ({ app, screen }) => {
   await app.open();
   try {
-    await expect(screen).toHaveClass(screen.locator('#class-card'), 'card inactive', { timeout: 300 });
+    await expect(screen.locator('#class-card')).toHaveClass('card inactive', { timeout: 300 });
     throw new Error('toHaveClass unexpectedly passed');
   } catch (error) {
     if (!(error instanceof Error) || !error.message.includes('class "card active"')) throw error;
@@ -233,7 +233,10 @@ test('reads under an absent frame answer with no match', async ({ screen }) => {
 
 test('a nested absent frame counts as zero matches at once', async ({ screen }) => {
   await screen.navigate('/frame-nested');
-  expect(await screen.frameLocator('#outer').frameLocator('#absent').getByRole('button').count()).toBe(0);
+  const outer = screen.frameLocator('#outer');
+  expect(outer).toBeDefined();
+  expect(expect(outer)).not.toHaveProperty('toHaveScreenshot');
+  expect(await outer.frameLocator('#absent').getByRole('button').count()).toBe(0);
 });
 
 test('absence matchers and waits under an absent frame pass at once', async ({ screen }) => {
@@ -384,19 +387,18 @@ for (const url of ['view-source:' + marker, 'VIEW-SOURCE:' + marker, '  view-sou
     await leakCheck(screen);
   });
 }
-test('screen.navigate and browser.goto admit about:blank', async ({ app, browser, screen }) => {
+test('screen.navigate admits about:blank', async ({ app, screen }) => {
   await app.open();
   await screen.navigate('about:blank');
-  await browser.goto('about:blank');
   if ((await screen.url()) !== 'about:blank') throw new Error('not blank: ' + (await screen.url()));
 });
 test('setCookies refuses about:blank', async ({ app, context }) => {
   await app.open();
   await context.setCookies([{ name: 'flavor', value: 'oatmeal', url: 'about:blank' }]);
 });
-test('browser.goto refuses view-source', async ({ app, browser, screen }) => {
+test('screen.navigate refuses view-source', async ({ app, screen }) => {
   await app.open();
-  await browser.goto('view-source:' + marker);
+  await screen.navigate('view-source:' + marker);
   await leakCheck(screen);
 });
 `;
@@ -409,7 +411,7 @@ import { expect } from 'e2e';
 
 test('class assertions poll for a node that arrives late', async ({ context, screen }) => {
   await screen.navigate('/classes');
-  await expect(screen).toHaveClass(screen.locator('#late-card'), 'card late', { timeout: 1800 });
+  await expect(screen.locator('#late-card')).toHaveClass('card late', { timeout: 1800 });
 });
 
 test('reads wait for a node that arrives late', async ({ screen }) => {
@@ -425,22 +427,22 @@ test('a read of a node that never arrives fails with LOCATOR_NOT_FOUND', async (
 
 test('class assertions on an ambiguous locator fail at once', async ({ screen }) => {
   await screen.navigate('/classes');
-  await expect(screen).toHaveClass(screen.locator('.dup'), 'dup', { timeout: 1800 });
+  await expect(screen.locator('.dup')).toHaveClass('dup', { timeout: 1800 });
 });
 
 test('an empty class attribute is an empty class list', async ({ screen }) => {
   await screen.navigate('/classes');
-  await expect(screen).toHaveClass(screen.locator('#blank-card'), '');
+  await expect(screen.locator('#blank-card')).toHaveClass('');
 });
 
 test('class assertions on a node that never arrives fail as assertions', async ({ screen }) => {
   await screen.navigate('/classes');
-  await expect(screen).toHaveClass(screen.locator('#never-card'), 'card', { timeout: 300 });
+  await expect(screen.locator('#never-card')).toHaveClass('card', { timeout: 300 });
 });
 
 test('a missing class attribute is not an empty class list', async ({ screen }) => {
   await screen.navigate('/classes');
-  await expect(screen).toHaveClass(screen.getByTestId('items'), '', { timeout: 300 });
+  await expect(screen.getByTestId('items')).toHaveClass('', { timeout: 300 });
 });
 
 test('toHaveURL ignoreCase folds the comparison', async ({ screen }) => {
@@ -583,7 +585,7 @@ describe('web platform integration', () => {
       },
       {
         appUrl: app.url,
-        configSource: workerConfigSource(1, "\n  cache: 'off',\n  actionTimeout: 5_000,\n  assertionTimeout: 4_000,\n  timeout: 30_000,"),
+        configSource: workerConfigSource(3, "\n  cache: 'off',\n  actionTimeout: 2_000,\n  assertionTimeout: 4_000,\n  timeout: 30_000,"),
       },
     ));
   }, 240_000);
@@ -818,14 +820,14 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
     expect(result.attempts[0]!.error?.code).toBe('POLICY_DENIED');
   });
 
-  it('denies a wrapped or non-http(s) scheme on screen.navigate and browser.goto before it loads', () => {
+  it('denies a wrapped or non-http(s) scheme on screen.navigate before it loads', () => {
     const titles = [
       'screen.navigate refuses "view-source:file://',
       'screen.navigate refuses "VIEW-SOURCE:file://',
       'screen.navigate refuses "  view-source:file://',
       'screen.navigate refuses "blob:http://127.0.0.1/x"',
       'screen.navigate refuses "about:srcdoc"',
-      'browser.goto refuses view-source',
+      'screen.navigate refuses view-source',
     ];
     for (const title of titles) {
       const result = outcome.results.find((candidate) => candidate.test.title.startsWith(title));
@@ -834,7 +836,7 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
       expect(result!.attempts[0]!.error?.code, title).toBe('POLICY_DENIED');
       expect(result!.attempts[0]!.error?.message, title).toMatch(/^forbidden URL scheme: (view-source|blob|about):$/);
     }
-    expect(resultByTitle(outcome, 'screen.navigate and browser.goto admit about:blank').status).toBe('passed');
+    expect(resultByTitle(outcome, 'screen.navigate admits about:blank').status).toBe('passed');
     const cookie = resultByTitle(outcome, 'setCookies refuses about:blank');
     expect(cookie.status).toBe('failed');
     expect(cookie.attempts[0]!.error).toMatchObject({ code: 'POLICY_DENIED', message: 'cookie URL must be http(s): about:blank' });
@@ -887,7 +889,7 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
     expect(result.status).toBe('failed');
     expect(result.attempts[0]!.error?.code).toBe('LOCATOR_NOT_FOUND');
     expect(result.attempts[0]!.error?.message).toContain('Never card');
-    expect(result.attempts[0]!.durationMs).toBeGreaterThanOrEqual(5_000);
+    expect(result.attempts[0]!.durationMs).toBeGreaterThanOrEqual(2_000);
   });
 
   it('fails a class assertion on an ambiguous locator with LOCATOR_AMBIGUOUS before the deadline', () => {
@@ -904,7 +906,7 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
     expect(result.attempts[0]!.error?.code).toBe('ASSERTION_FAILED');
     expect(result.attempts[0]!.error?.message).toContain('observed: no node');
     const step = result.attempts[0]!.steps.find((candidate) => candidate.api === 'expect.toHaveClass');
-    expect(step?.durationMs).toBeLessThan(3000);
+    expect(step?.durationMs).toBeLessThan(1_500);
   });
 
   it('matches an empty class string against no class attribute only when one is present', () => {

@@ -144,12 +144,12 @@ export interface EngineHandle<
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#extensions) | 工厂 |
 | [`members`](#context-and-screen-members) | 工厂 |
-| [`sibling`](#open) | 方法 |
+| [`sibling`](#launch) | 方法 |
 | [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | 方法 |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`、`finish`、`doctor`、`init`、`startAttempt`、`settleAttempt`、`endAttempt`、`dispose`](#lifecycle) | 钩子 |
 
@@ -394,11 +394,11 @@ export interface EngineKeyboard {
 
 | 钩子 | 运行时机 |
 | --- | --- |
-| [`prepare(info)`](#prepare) | 每个测试目标一次，在任何工作进程启动前 |
+| [`prepare(info)`](#provision) | 每个测试目标一次，在任何工作进程启动前 |
 | [`finish(info)`](#dispose) | 测试目标的最后一个工作进程退出后 |
 | [`doctor(info)`](#doctor) | `e2e doctor` 中每个测试目标一次，测试运行期间不调用 |
 | [`init(info)`](#start) | 每个工作进程一次，在其第一个步骤之前 |
-| [`startAttempt(context)`](#open) | 每次尝试之前 |
+| [`startAttempt(context)`](#launch) | 每次尝试之前 |
 | [`settleAttempt(context)`](#flush) | 测试体结束后，以及拆除阶段结束后 |
 | [`endAttempt(context)`](#dispose) | 每次尝试之后 |
 | [`dispose(context)`](#dispose) | 工作进程关闭时 |

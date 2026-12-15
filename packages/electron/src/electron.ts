@@ -57,8 +57,8 @@ export function electronExtension(surface: ElectronSurface, step: EngineStepFact
     context,
     metadata: electronMetadata(surface),
     app,
-    screen: (screen, _info, screenStep) => createScreenMembers(surface, screen, screenStep),
-    keyboard: (_core, _info, screenStep) => createKeyboard(surface, screenStep),
+    screen: (screen, screenStep) => createScreenMembers(surface, screen, screenStep),
+    keyboard: (_core, screenStep) => createKeyboard(surface, screenStep),
   };
 }
 

@@ -11,14 +11,17 @@
 Replace `app.open(path)` with `screen.navigate(path)`, `app.restart()` with `app.open({ restart: true })`, and `app.back()` or `context.back()` with `screen.back()`. Replace the removed `context.openApp(id)` with `app.open({ app: id })` and `context.closeApp()` with `app.close()` for the pinned app.
 
 ```diff
-  test('opens an order', async ({ app, screen }) => {
--   await device.openLink('shopapp://orders/42');
-+   await screen.navigate('/orders/42');
+- test('opens an order', async ({ device }) => {
 -   await device.installApp(path);
+-   await device.openLink('shopapp://orders/42');
++ test('opens an order', async ({ app, screen }) => {
 +   await app.install(path);
++   await screen.navigate('shopapp://orders/42');
   });
 ```
 
-- `app.install()`, `app.uninstall()`, and `app.isInstalled()` replace the deprecated `device.installApp()`, `uninstallApp()`, and `isAppInstalled()`; `app.close()` closes the pinned app. The deprecated `device.openApp()` and `device.closeApp()` still work. `openLink` is removed everywhere.
-- `screen.back()`, `screen.locator()`, `screen.keyboard.dismiss()`, and `screen.keyboard.isShown()` replace `device.locator()`, `device.keyboard`, `device.dismissKeyboard()`, and `device.isKeyboardShown()`, which are gone from `context`.
+- Replace the `device` fixture and `Device` type with `context` and `MobileContext` for device settings. Install and manage apps with `app.install()`, `app.uninstall()` and `app.isInstalled()`.
+- Use `screen.back()`, `screen.locator()` and `screen.keyboard` for input. Replace `device.dismissKeyboard()` with `screen.keyboard.dismiss()` and `device.isKeyboardShown()` with `screen.keyboard.isShown()`.
 - `context.storage.clear()` leaves the app closed; call `app.open()` to relaunch it.
+
+Use `screen.viewport()` for the dimensions of the screen where you tap. It replaces `device.viewport()`.

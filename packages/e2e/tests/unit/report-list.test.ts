@@ -15,7 +15,7 @@ import type { CacheWrite } from '@e2e-dev/core/lib/cache/context';
 import type { RunEventFact, RunEventOf, RunEventResult } from '../../src/run/events.ts';
 import { stepPromptKeys } from '../../src/cli/step.ts';
 import { pauseEvents, type HeldStep, type NumberedStep, type StepPrompt } from '../../src/run/step-hold.ts';
-import type { ResultStatus, AttemptRecord, SerialGroupRecord, SerialMemberRecord, SkipInfo } from '@e2e-dev/core/lib/run/records';
+import type { ResultStatus, AttemptRecord, SerialGroupRecord, SerialMemberRecord, SkipInfo } from '../../src/run/records.ts';
 import type { ReportSystemLoad } from '../../src/report/build.ts';
 
 // eslint-disable-next-line no-control-regex

@@ -19,7 +19,7 @@ import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import { createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
-import type { ExecutorNode, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
+import type { ExecutorNode, ActionContext } from '@e2e-dev/core/lib/agent/executor';
 import { projectTree, redactNode, type NodeRedaction } from '@e2e-dev/core/lib/agent/observation';
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
@@ -51,13 +51,13 @@ export interface SessionCatalog {
   /** The project's own tools among them. */
   readonly project: ReadonlySet<string>;
   /** The step context the tools run on, keeping every observation for the test lines; the first screen is read through it too. */
-  readonly context: StepExecutorContext;
+  readonly context: ActionContext;
   /** The test lines the session's actions printed and `run_code` passed. */
   readonly lines: SessionTestLines;
 }
 
 export interface CatalogOptions {
-  readonly context: StepExecutorContext;
+  readonly context: ActionContext;
   readonly screen: ScreenPresenter;
   readonly locator: Pick<LocatorEngine, 'readAllNow' | 'operation'>;
   readonly session: {
@@ -106,7 +106,6 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     },
     appBase: options.appBase,
     fills: options.fills,
-    engineNames: options.runCode === undefined ? undefined : ['context'],
     testRan: options.testRan,
     attached: options.attached,
     hasAgent: options.hasAgent,
@@ -187,7 +186,7 @@ async function saveScreenshot(
  * look wants the whole screen, and the presenter takes it as the new
  * baseline for later changes.
  */
-function fullObserveTool(context: Pick<StepExecutorContext, 'observe'>, screen: Pick<ScreenPresenter, 'initial'>): ToolSet[string] {
+function fullObserveTool(context: Pick<ActionContext, 'observe'>, screen: Pick<ScreenPresenter, 'initial'>): ToolSet[string] {
   return {
     description:
       'Look at the whole current screen: each node with its id, role, name, and state. On a large screen, hidden nodes and long runs of like nodes are counted on one line each; read those with run_code. Action results report only what changed since the last screen; call this to see the whole screen again, or after waiting for something in progress.',

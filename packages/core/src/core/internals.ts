@@ -1,7 +1,7 @@
 /** How a launched context settles its agent's replay recordings. */
 import { MODEL_UNREACHABLE_CODES } from '../agent/error.ts';
 import type { AttemptSettlement, SurvivedFailure } from '../cache/context.ts';
-import type { StepProgress, StepRecorder } from '../run/steps.ts';
+import type { StepProgressFact, StepRecord, StepRecorder } from '../run/steps.ts';
 
 /**
  * Watches a session's steps for the agent steps that failed. A test ends at
@@ -15,13 +15,13 @@ export class FailureWatch {
   private readonly failures: SurvivedFailure[] = [];
 
   /** The `onProgress` hook the session's attempt reports its steps to. */
-  readonly onProgress = (progress: StepProgress): void => {
+  readonly onProgress = (progress: StepProgressFact, record: StepRecord): void => {
     // Only an agent step's failure implicates recordings: a program catches a locator's timeout on purpose, to branch.
     if (progress.phase !== 'end' || progress.kind !== 'agent' || progress.status === 'passed' || this.steps === undefined) return;
     const code = progress.error?.code;
     this.failures.push({
       from: this.steps.lastVerifiedStepIndex,
-      through: progress.identity?.stepIndex ?? Number.MAX_SAFE_INTEGER,
+      through: record.index,
       implicates: code === undefined || !MODEL_UNREACHABLE_CODES.has(code),
     });
   };

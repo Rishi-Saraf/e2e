@@ -9,8 +9,8 @@ import { checkStepTimeout } from '@e2e-dev/core/lib/internal/time';
 import { isPlainObject, rejectUnknownOptions } from '@e2e-dev/core/lib/internal/options';
 import { parseScreenshotRegion, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
 import { locatorInternals, ownedLocator, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
-import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
-import type { ScreenScreenshotOptions } from '../types/expect.ts';
+import type { ScreenshotContext } from '../run/screenshots.ts';
+import type { ScreenshotAssertionOptions } from '../types/expect.ts';
 
 /** One checked call. */
 export interface ScreenshotCall {
@@ -54,14 +54,14 @@ export function parseScreenshotCall(
   context: ScreenContext,
   store: ScreenshotContext,
   subject: LocatorExpression | undefined,
-  nameOrOptions: string | ScreenScreenshotOptions | undefined,
-  maybeOptions: ScreenScreenshotOptions | undefined,
+  nameOrOptions: string | ScreenshotAssertionOptions | undefined,
+  maybeOptions: ScreenshotAssertionOptions | undefined,
 ): ScreenshotCall {
   const named = typeof nameOrOptions === 'string';
   if (!named && nameOrOptions !== undefined && !isPlainObject(nameOrOptions)) {
     throw new TestError('INVALID_ARGUMENT', `${api} takes a name, options, or both`);
   }
-  const options: ScreenScreenshotOptions | undefined = named ? maybeOptions : (nameOrOptions ?? maybeOptions);
+  const options: ScreenshotAssertionOptions | undefined = named ? maybeOptions : (nameOrOptions ?? maybeOptions);
   rejectUnknownOptions(api, options, OPTION_KEYS);
   if (subject !== undefined && (options?.fullPage !== undefined || options?.clip !== undefined)) {
     throw new TestError('INVALID_ARGUMENT', `${api} on a locator compares the match's box and takes no ${options.fullPage === undefined ? 'clip' : 'fullPage'}; call it on screen for the whole page or a part of it`);
@@ -114,7 +114,7 @@ function namedStem(api: string, name: string): string {
  * A name for an unnamed call: the test's title path, lowercase so titles that
  * differ only in case never share a file on a case-insensitive disk, and a
  * count, `checkout-pays-by-card-1`. A title cut to fit keeps a hash of the whole.
- * A context `context.create()` made adds its key: `checkout-pays-by-card--alice-1`,
+ * A context `launch()` made adds its key: `checkout-pays-by-card--alice-1`,
  * and `checkout-pays-by-card--alice~2-1` for the second context of the name.
  */
 function unnamedStem(store: ScreenshotContext): string {

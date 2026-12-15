@@ -8,7 +8,7 @@ import {
   type EngineDisposeOptions,
   type EngineSessionHandle,
   type EngineSnapshot,
-  type EngineWorker,
+  type EngineRuntime,
   type LocatorExpression,
   type ObservationPixels,
   type SemanticNode,
@@ -69,7 +69,7 @@ describe('defineEngine', () => {
     expect(isEngine({ ...spec, start: 'yes' })).toBe(false);
   });
 
-  it('opens handles that declare nothing but dispose when the engine has no start', async () => {
+  it('opens handles that declare only dispose when the engine has no start hook', async () => {
     const session = await openEngineSession(defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }));
     await expect(session.observe(OP)).rejects.toThrow(/observation/);
   });
@@ -97,9 +97,9 @@ describe('defineEngine', () => {
       readonly version = '2.0.0';
       readonly platform = 'toy';
       started = 0;
-      async start(): Promise<EngineWorker> {
+      async start(): Promise<EngineRuntime> {
         this.started += 1;
-        return { open: async () => body, dispose: async () => undefined };
+        return { launch: async () => body, dispose: async () => undefined };
       }
     }
     const toy = new Toy();
@@ -241,12 +241,12 @@ describe('createHandleSession', () => {
 
   it('gives the call after a read only what the read left of one budget: the focus or close of a tab', async () => {
     const budgets: [string, number][] = [];
-    const tabs = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }] as const;
+    const tabs = [{ id: 's1', title: 'One' }, { id: 's2', title: 'Two' }] as const;
     // Each clock read is 100 ms later, so every call after the first starts with less of the step's budget.
     let now = Date.now();
     const session = await sessionOver(observingHandle({
         screens: {
-          list: async (call) => (budgets.push(['list', call.timeoutMs]), tabs),
+          list: async (call) => (budgets.push(['list', call.timeoutMs]), { screens: tabs }),
           focus: async (_target, call) => void budgets.push(['focus', call.timeoutMs]),
           close: async (_target, call) => void budgets.push(['close', call.timeoutMs]),
         },
@@ -269,11 +269,11 @@ describe('createHandleSession', () => {
   });
 
   it('closes tabs one at a time, so two closes at once leave one tab open', async () => {
-    const open = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }];
+    const open = [{ id: 's1', title: 'One' }, { id: 's2', title: 'Two' }];
     const closed: string[] = [];
     const session = await sessionOver(observingHandle({
         screens: {
-          list: async () => open.filter((screen) => !closed.includes(screen.id)),
+          list: async () => ({ screens: open.filter((screen) => !closed.includes(screen.id)) }),
           focus: async () => undefined,
           close: async ({ id }) => {
             await new Promise((resolve) => setTimeout(resolve, 10));
@@ -294,13 +294,13 @@ describe('createHandleSession', () => {
     }],
     ['its budget runs out', () => ({ operation: { ...OP, timeoutMs: 20 }, cancel: () => undefined, code: 'OPERATION_TIMEOUT' })],
   ])('drops a queued tab close once %s, and the close ahead of it still runs alone', async (_, queued) => {
-    const open = ['s1', 's2', 's3'].map((id, index) => ({ id, title: id, focused: index === 0, first: index === 0 }));
+    const open = ['s1', 's2', 's3'].map((id) => ({ id, title: id }));
     const calls: string[] = [];
     let release = (): void => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));
     const session = await sessionOver(observingHandle({
         screens: {
-          list: async () => (calls.push('list'), open),
+          list: async () => (calls.push('list'), { screens: open }),
           focus: async () => undefined,
           close: async ({ id }) => {
             calls.push(`close ${id}`);
@@ -329,7 +329,7 @@ describe('createHandleSession', () => {
     let screens: EngineSnapshot['screens'] = { count: 3, active: 2 };
     const session = await sessionOver(observingHandle({
       observe: async () => snapshot([node('n1', 'Save')], screens === undefined ? {} : { screens }),
-      screens: { list: async () => (listed += 1, []), focus: async () => undefined, close: async () => undefined },
+      screens: { list: async () => (listed += 1, { screens: [] }), focus: async () => undefined, close: async () => undefined },
     }));
     expect((await session.observe(OP)).tabs).toEqual({ count: 3, active: 2 });
     for (const omitted of [undefined, { count: 1, active: 0 }, { count: 0, active: 0 }]) {
@@ -400,7 +400,7 @@ describe('createHandleSession', () => {
     expect(await verbs({ back: async () => undefined, openApp: async () => undefined })).toEqual(['back']);
     expect(await verbs({ openApp: async () => undefined, reset: async () => undefined })).toEqual([]);
     expect(await verbs({ resize: async () => undefined })).toEqual(['resize']);
-    expect(await verbs({ screens: { list: async () => [], focus: async () => undefined, close: async () => undefined } })).toEqual(['closeTab', 'switchTab']);
+    expect(await verbs({ screens: { list: async () => ({ screens: [] }), focus: async () => undefined, close: async () => undefined } })).toEqual(['closeTab', 'switchTab']);
   });
 
   it('rejects a superseded located ref but lets observation refs through to the engine', async () => {
@@ -449,7 +449,7 @@ describe('createHandleSession', () => {
   it('disposes the handle exactly once on close, under the close call\'s signal', async () => {
     const disposals: EngineDisposeOptions[] = [];
     const handle: EngineSessionHandle = { ...observingHandle(), dispose: async (options) => void disposals.push(options) };
-    const session = await openEngineSession(defineEngine(bareEngine({ start: async () => ({ open: async () => handle, dispose: async () => undefined }) })));
+    const session = await openEngineSession(defineEngine(bareEngine({ start: async () => ({ launch: async () => handle, dispose: async () => undefined }) })));
     await session.close({ ...OP, timeoutMs: 7_000 });
     await session.close({ ...OP, timeoutMs: 7_000 });
     expect(disposals).toHaveLength(1);

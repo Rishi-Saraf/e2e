@@ -10,10 +10,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launch } from '@e2e-dev/core';
-import { web } from '../../src/engine.ts';
+import { launch, prepare } from '@e2e-dev/core';
+import { surfaceOf, web } from '../../src/engine.ts';
 
-const TIMEOUT_MS = 150;
+const TIMEOUT_MS = 1_500;
 
 describe('a web context launch() opened', { timeout: 60_000 }, () => {
   let server: Server;
@@ -41,6 +41,67 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   const open = (timeout?: number) => launch(web(), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
 
+  it('shares a browser while keeping viewport, locale and time zone local to each launch', async () => {
+    const defaults = { locale: 'en-US', timezoneId: 'UTC', viewport: { width: 1024, height: 768 } };
+    const options = { locale: 'pl-PL', timezoneId: 'Europe/Warsaw', viewport: { width: 390, height: 844 } };
+    const engine = web(defaults);
+    await using prepared = prepare(engine, { app: { url } });
+    await using alice = await launch(prepared, { name: 'alice', overrides: options });
+    await expect(launch(prepared, { overrides: { locale: '!!' } })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT', message: expect.stringContaining('web launch overrides'),
+    });
+    await using bob = await launch(prepared, { name: 'bob' });
+    await Promise.all([alice.app.open(), bob.app.open()]);
+    const profile = () => ({
+      viewport: { width: innerWidth, height: innerHeight },
+      locale: navigator.language,
+      timezoneId: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    expect(await alice.screen.evaluate(profile)).toEqual(options);
+    expect(() => surfaceOf(engine)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('surfaceOf(context)') }));
+    expect(surfaceOf({ ...engine, name: 'mobile' })).toBeUndefined();
+    expect(surfaceOf(prepared)).toBeUndefined();
+    const aliceSurface = surfaceOf(alice)!;
+    const browser = aliceSurface.context().browser();
+    await alice.dispose();
+    expect(() => aliceSurface.context()).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+    expect(() => surfaceOf(alice)!.page()).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+    expect(surfaceOf(bob)!.context().browser()).toBe(browser);
+    expect(await bob.screen.evaluate(profile)).toEqual(defaults);
+  });
+
+  it('redacts configured secrets in override validation errors', async () => {
+    const token = 'not_a_locale_12345';
+    const client = launch(web(), { app: { url }, secrets: { TOKEN: token }, overrides: { locale: token } });
+    await expect(client).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.not.stringContaining(token) });
+  });
+
+  it.each([true, false])('closes only the dedicated browser with its client (dedicatedProcess default %s)', async (dedicatedProcess) => {
+    await using prepared = prepare(web({ dedicatedProcess }), { app: { url } });
+    await using first = await launch(prepared);
+    await using second = await launch(prepared, { overrides: { dedicatedProcess: !dedicatedProcess } });
+    const [privateClient, sharedClient] = dedicatedProcess ? [first, second] : [second, first];
+    const browser = surfaceOf(privateClient)!.context().browser()!;
+    const shared = surfaceOf(sharedClient)!.context().browser()!;
+    expect(browser).not.toBe(shared);
+    await privateClient.dispose();
+    expect(browser.isConnected()).toBe(false);
+    await sharedClient.dispose();
+    expect(shared.isConnected()).toBe(true);
+  });
+
+  it('distinguishes a closed app from a closed popup when reading the title or URL', async () => {
+    await using context = await open();
+    await context.app.open();
+    const popup = await context.newScreen();
+    await context.app.close();
+    await expect(popup.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+    await expect(popup.url()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+    await context.app.open();
+    await expect(popup.title()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(popup.url()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+  });
+
   it('retries the app URL after a failed first navigation and respects an explicit blank page', async () => {
     const context = await open();
     try {
@@ -57,7 +118,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
       await context.app.open();
       expect(await context.screen.url()).toBe('about:blank');
     } finally {
-      await context.close();
+      await context.dispose();
     }
   });
 
@@ -72,10 +133,40 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     await expect(failure).rejects.not.toHaveProperty('cause');
   });
 
+  it('keeps the original screen extension pointed at the new first tab after restart', async () => {
+    await using context = await open();
+    const { screen } = context;
+    await screen.navigate('/before');
+    const [original] = await context.screens();
+    expect(await screen.url()).toBe(`${url}/before`);
+    await context.app.open({ restart: true });
+    expect(await original!.isClosed()).toBe(true);
+    expect(await screen.isClosed()).toBe(false);
+    expect(await screen.url()).toBe(`${url}/`);
+    expect(await screen.evaluate(() => location.pathname)).toBe('/');
+  });
+
+  it('waits for the requested load event and leaves the first screen on its own tab', async () => {
+    await using context = await open();
+    const { screen } = context;
+    await screen.navigate('/stalled', { waitUntil: 'domcontentloaded' });
+    await expect(screen.navigate('/stalled', { waitUntil: 'load', timeout: 500 })).rejects.toMatchObject({ category: 'test' });
+    await screen.navigate('/', { waitUntil: 'networkidle' });
+    const popup = await context.waitForScreen(async () => { await screen.evaluate(() => { window.open('/popup'); return null; }); });
+    expect(await popup.isActive()).toBe(false);
+    await popup.activate();
+    expect(await popup.isActive()).toBe(true);
+    expect(await screen.url()).toBe(`${url}/`);
+    await popup.close();
+    expect(await screen.isActive()).toBe(true);
+    await expect(context.waitForScreen(async () => {}, { timeout: 100 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+  });
+
   it('fails screen.navigate() and the history steps at the launch timeout', async () => {
     const context = await open(TIMEOUT_MS);
     try {
-      await expect(context.screen.navigate('/other', { waitUntil: 'domcontentloaded' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await context.screen.navigate('/other', { waitUntil: 'load' });
+      await expect(context.screen.navigate('/other', { waitUntil: 'invalid' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
       const started = Date.now();
       await expect(context.screen.navigate('/hangs')).rejects.toMatchObject({ category: 'test' });
       expect(Date.now() - started).toBeLessThan(TIMEOUT_MS + 2_000);
@@ -84,7 +175,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
       await expect(context.screen.reload()).rejects.toBeInstanceOf(Error);
       expect(Date.now() - reloading).toBeLessThan(TIMEOUT_MS + 2_000);
     } finally {
-      await context.close();
+      await context.dispose();
     }
   });
 
@@ -98,7 +189,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
       await context.screen.keyboard.press('Shift+KeyA');
       expect(await context.screen.evaluate(() => document.querySelector('input')!.value)).toBe('ł5A');
     } finally {
-      await context.close();
+      await context.dispose();
     }
   });
 });

@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { launch } from '@e2e-dev/core';
+import { launch, prepare, type LaunchOptions } from '@e2e-dev/core';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { scripted, shop } from '../helpers/core-shop.ts';
 import { gate } from '../helpers/gate.ts';
@@ -10,12 +10,20 @@ import { gate } from '../helpers/gate.ts';
 const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
 
 describe('dispose() with a stalled cache flush', { timeout: 60_000 }, () => {
-  it('cancels the running calls before it waits on the flush', async () => {
-    const fake = createFakeEngine({ scene: shop, onNavigate: (url) => (url.endsWith('/slow') ? new Promise(() => undefined) : undefined) });
+  it.each(['context', 'runtime'])('cancels running calls before %s.close() waits on the flush', async (owner) => {
+    const navigating = gate();
+    const fake = createFakeEngine({
+      scene: shop,
+      onNavigate: (url) => {
+        if (!url.endsWith('/slow')) return;
+        navigating.open();
+        return new Promise<void>(() => undefined);
+      },
+    });
     mkdirSync(PROJECTS, { recursive: true });
     const release = gate();
     let flushing = false;
-    const context = await launch(fake.engine, {
+    const options = {
       cwd: mkdtempSync(path.join(PROJECTS, 'dispose-flush-')),
       app: FAKE_APP,
       agents: { default: { executor: scripted() } },
@@ -28,13 +36,16 @@ describe('dispose() with a stalled cache flush', { timeout: 60_000 }, () => {
           return { bytes: 1 };
         },
       } },
-    });
+    } satisfies LaunchOptions;
+    const runtime = owner === 'runtime' ? prepare(fake.engine, options) : undefined;
+    const context = runtime ? await launch(runtime) : await launch(fake.engine, options);
     await context.screen.navigate('/');
     await context.agent.act('checkout with the coupon');
     await context.screen.getByRole('status', 'Paid').waitFor();
     const running = context.screen.navigate('/slow').then(() => undefined, (cause: unknown) => cause);
+    await navigating.promise;
     let settled = false;
-    const disposed = context.close().finally(() => {
+    const disposed = (runtime ?? context).dispose().finally(() => {
       settled = true;
     });
     const timer = new Promise((resolve) => setTimeout(() => resolve('still running'), 5_000).unref());

@@ -23,7 +23,7 @@ interface RunNavigateOptions {
   readonly resolve?: (url: string) => string;
 }
 
-/** A browser engine's rule, as `web()` and `bidi()` apply it: `resolveNavigationUrl` against the app's URL. */
+/** A browser engine's rule, as `web()` applies it: `resolveNavigationUrl` against the app's URL. */
 function browserResolver(appUrl: string | undefined): (url: string) => string {
   const base = appUrl === undefined ? undefined : normalizeBaseUrl(appUrl);
   return (url) => resolveNavigationUrl(url, base).url;

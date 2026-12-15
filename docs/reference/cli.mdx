@@ -779,7 +779,7 @@ Test files, directories, or globs relative to the project root:
 | Option | Description |
 | --- | --- |
 | `--headed` | Visible UI when the engine supports it. |
-| `--device <name>` | The simulator, emulator, or phone mobile targets run on for this run, in place of their `device` option: a device name, a simulator UDID, or an emulator serial (`emulator-5554`). It sets [`E2E_DEVICE`](/reference/environment#engines), which every `mobile()` target reads; other targets (`web()`, or a target whose devices a provider leases) run as configured. Every selected mobile target reads it, iOS and Android alike, so pick one target with `--target` when several mobile targets are selected: an Android target given a simulator name finds no such device and fails the run. A `launch(mobile())` inside a test reads it too, but drives under sessions of its own, which agent-device keeps off the device the run holds: with `--device` it fails with no free device, and without it it takes another free device. `context.create()` takes another free device from the target's own `device` option or the booted devices. `e2e login --device` is a different flag. |
+| `--device <name>` | Sets [`E2E_DEVICE`](/reference/environment#engines) to a device name, simulator UDID or emulator serial (`emulator-5554`). This overrides `device` for every selected local mobile target. Use `--target` to avoid passing an iOS name to Android or vice versa. Other targets, including leased devices, run as configured. Standalone `launch(mobile(...))` also reads `E2E_DEVICE` and fails if another session holds the device. On the same target, the [`launch` fixture](/reference/mobile#device-option) takes another free configured or booted device. Pass `overrides: { device }` to choose one. `e2e login --device` is a different flag. |
 | `--agent <names>` | Runs unpinned tests once per selected agent, comma-separated or repeated. Default: `default`. For a test with `{ agent }`, it selects the shared names when they overlap, otherwise keeps the test's own. An unknown name is `INVALID_CONFIG`. |
 | `--retries <n>` | Replaces `config.retries`; an integer 0-10. Default: the config. |
 | `--workers <n>` | Replaces `config.workers`; an integer 1-1024. Default: the config. |
@@ -945,7 +945,7 @@ $ npx e2e run --debug
   scheduler               1   11.8s   11.8s   11.8s
   test.body               6   10.1s   1.7s    3.9s
   session.launch          6    1.1s   183ms   410ms
-  engine.prepare          1   612ms   612ms   612ms
+  engine.start            1   612ms   612ms   612ms
   collect                 1   420ms   420ms   420ms
   config.load             1   118ms   118ms   118ms
   realm.import            1    96ms    96ms    96ms
@@ -1260,7 +1260,7 @@ Signals escalate.
    `run interrupted before execution`. So the report lists every planned
    test, and `--last-failed` reruns the interrupted and the unstarted ones.
    The runner writes the report and exits 130. An interrupt before any test
-   starts (during collection, an engine's `prepare`, or app startup) writes
+   starts (during collection, an engine's `start`, or app startup) writes
    no report and leaves the previous one in place.
 2. A second signal forces. Workers dispose their engines at once and are
    killed when the cleanup budget is spent. The report is still written,

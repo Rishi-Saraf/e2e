@@ -38,7 +38,7 @@ process.stdout.write(\`config split: \${token.slice(0, 9)}\`);
 process.stdout.write(\`\${token.slice(9)}\\n\`);
 ${AFTER_RUN}
 export default {
-  targets: [{ name: 'headless', engine: defineEngine({ name: 'noop', version: '1', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }), platform: 'test' }) }],
+  targets: [{ name: 'headless', engine: defineEngine({ name: 'noop', version: '1', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }), platform: 'test' }) }],
   workers: 1,
   secrets: { apiToken: token },
   reporters: ['list', {
@@ -177,7 +177,8 @@ describe('e2e run redacts what user code prints outside a test', () => {
     const cli = runCli({ 'e2e.config.ts': mirrored, 'tests/print.e2e.ts': TEST }, ['--reporter', 'json']);
     expect(cli.status, cli.stdout + cli.stderr).toBe(0);
     expect(JSON.parse(cli.stdout)).toMatchObject({ schemaVersion: 'report-1' });
-    expect(cli.stderr.split('\n')).toEqual(expect.arrayContaining(['test file top level: <secret:apiToken>', 'reporter onEvent: <secret:apiToken>', 'test body: <secret:apiToken>']));
+    expect(cli.stderr.split('\n')).toEqual(expect.arrayContaining(['config console.log: <secret:apiToken>', 'test file top level: <secret:apiToken>', 'reporter onEvent: <secret:apiToken>', 'test body: <secret:apiToken>']));
+    expect(cli.stderr).not.toContain(TOKEN);
     // Each test write reaches the mirror once, naming its test.
     const project = projects.at(-1)!;
     const mirror = readFileSync(path.join(project.dir, 'mirror.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -210,17 +211,6 @@ describe('e2e run redacts what user code prints outside a test', () => {
     expect(`${cli.stdout}\n${cli.stderr}`).not.toContain(TOKEN);
   });
 
-  it('keeps stdout for the json report and prints user output on stderr', () => {
-    const cli = runCli({ 'e2e.config.ts': CONFIG, 'tests/print.e2e.ts': TEST }, ['--reporter', 'json']);
-    expect(cli.status, cli.stdout + cli.stderr).toBe(0);
-    expect(JSON.parse(cli.stdout)).toMatchObject({ schemaVersion: 'report-1' });
-    const lines = cli.stderr.split('\n');
-    for (const line of ['config console.log: <secret:apiToken>', 'test file top level: <secret:apiToken>', 'test body: <secret:apiToken>']) {
-      expect(lines).toContain(line);
-    }
-    expect(cli.stderr).not.toContain(TOKEN);
-  });
-
   it('keeps stdout for the json report beside list, whatever the config, a reporter, or a timer prints', () => {
     const cli = runCli({ 'e2e.config.ts': CONFIG, 'tests/print.e2e.ts': TEST }, ['--reporter', 'list,json']);
     expect(cli.status, cli.stdout + cli.stderr).toBe(0);
@@ -245,7 +235,7 @@ describe('e2e run redacts what user code prints outside a test', () => {
     onEvent(event) { if (event.type === 'test-finished') process.stdout.write('VIEW LINE\\n'); },
     onSummary() { console.log('VIEW SUMMARY'); },
   }, { name: 'sum', onSummary() { console.log(\`SUMMARY LINE: \${token}\`); } }`;
-    const config = CONFIG.replace("reporters: ['list', {", `reporters: ['json', ${view}, {`);
+    const config = `import { json } from 'e2e/reporters';\n${CONFIG.replace("reporters: ['list', {", `reporters: ['json', json(), json(), ${view}, {`)}`;
     const cli = runCli({ 'e2e.config.ts': config, 'tests/print.e2e.ts': TEST });
     expect(cli.status, cli.stdout + cli.stderr).toBe(0);
     expect(JSON.parse(cli.stdout)).toMatchObject({ schemaVersion: 'report-1' });
@@ -271,13 +261,6 @@ describe('e2e run redacts what user code prints outside a test', () => {
     expect(Date.now() - printedAt!).toBeGreaterThan(2000);
   }, 30_000);
 
-  it('prints one json report however often the config names the reporter', () => {
-    const config = `import { json } from 'e2e/reporters';\n${CONFIG.replace("reporters: ['list', {", "reporters: ['json', json(), json(), {")}`;
-    const cli = runCli({ 'e2e.config.ts': config, 'tests/print.e2e.ts': TEST });
-    expect(cli.status, cli.stdout + cli.stderr).toBe(0);
-    expect(JSON.parse(cli.stdout)).toMatchObject({ schemaVersion: 'report-1' });
-  });
-
   it('keeps stdout for the json report in an embedded run, and leaves it to user code without one', () => {
     // Once `run` returns, the embedding program's streams are its own again.
     const config = CONFIG.replace(AFTER_RUN, '');
@@ -301,7 +284,7 @@ describe('e2e run redacts what user code prints outside a test', () => {
 process.stdout.write('${hex('config hex\n')}', 'hex');
 
 export default {
-  targets: [{ name: 'headless', engine: defineEngine({ name: 'noop', version: '1', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }), platform: 'test' }) }],
+  targets: [{ name: 'headless', engine: defineEngine({ name: 'noop', version: '1', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }), platform: 'test' }) }],
   workers: 1,
   secrets: { apiToken: '${TOKEN}' },
 };

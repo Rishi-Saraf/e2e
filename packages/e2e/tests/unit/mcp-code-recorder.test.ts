@@ -57,14 +57,6 @@ function fakeScreen(seen: unknown[] = []) {
 }
 
 describe('run_code recorder', () => {
-  it('spells a member under the receiver its key names, as an alias whose own members keep its name', async () => {
-    const recorder = recording();
-    const browser = recorder.wrap({ reload: () => Promise.resolve(), newTab: () => Promise.resolve() }, 'context', false, (key) => (key === 'reload' ? 'context' : 'browser'));
-    await browser.reload();
-    await browser.newTab();
-    expect(sources(recorder.outcomes)).toEqual(['await context.reload();', 'await browser.newTab();']);
-  });
-
   it('spells each line as a test writes it, and tells a read from an action', async () => {
     const recorder = recording();
     const screen = recorder.wrap(fakeScreen(), 'screen', true);
@@ -151,6 +143,22 @@ describe('run_code recorder', () => {
     await new Promise((resolve) => setImmediate(resolve));
     report('after the call');
     expect(seen).toEqual([]);
+  });
+
+  it('keeps WebMCP calls that return data and treats tool discovery as a read', async () => {
+    const recorder = recording();
+    const screen = recorder.wrap({
+      webMcp: {
+        listTools: async () => ['pay'],
+        callTool: async (name: string) => ({ name, ok: true }),
+      },
+    }, 'screen', true);
+    await screen.webMcp.listTools();
+    await screen.webMcp.callTool('pay');
+    expect(sources(recorder.outcomes)).toEqual([
+      'read: await screen.webMcp.listTools();',
+      "await screen.webMcp.callTool('pay');",
+    ]);
   });
 
   it('keeps a locator screenshot as an action, though it answers with a path', async () => {

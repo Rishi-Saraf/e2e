@@ -188,9 +188,9 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(docs).not.toHaveAttribute('hidden');
     await expect(docs).toHaveAccessibleName('Documentation');
     await expect(docs).toHaveText('Docs');
-    await expect(screen).toHaveClass(docs, 'link primary');
-    await expect(screen).toHaveClass(docs, /primary/);
-    await expect(screen).not.toHaveClass(docs, /secondary/);
+    await expect(docs).toHaveClass('link primary');
+    await expect(docs).toHaveClass(/primary/);
+    await expect(docs).not.toHaveClass(/secondary/);
 
     expect(await docs.getAttribute('data-kind')).toBe('external');
     expect(await docs.getAttribute('data-missing')).toBeNull();

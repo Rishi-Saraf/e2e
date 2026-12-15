@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { displayPath } from '@e2e-dev/core/lib/internal/paths';
-import { resultSegment } from '@e2e-dev/core/lib/run/artifacts';
+import { resultSegment } from '../run/result-paths.ts';
 import type { Report1Document, ReportExplore, ReportResult } from './build.ts';
 import { renderTracePage } from './failure-text.ts';
 import { outcome, type Outcome } from './outcome.ts';

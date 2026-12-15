@@ -202,8 +202,8 @@ test('names screen and context', async ({ screen, context }) => {
 test('names context only', async ({ context }) => {
   log('context:' + typeof context.screen);
 });
-test('makes a context', async ({ context }) => {
-  const other = await context.create({ name: 'other' });
+test('makes a context', async ({ context, launch }) => {
+  const other = await launch({ name: 'other' });
   log('made:' + (other.screen === context.screen));
 });
 extending('extends screen through context', ({ screen, context }) => log('body:' + (context.screen === screen)));
@@ -222,7 +222,7 @@ extending('extends screen through context', ({ screen, context }) => log('body:'
         }
         expect(log.lines()).toEqual([
           'setup:screen',
-          'same:true:true',
+          'same:true:false',
           // Naming context sets the override of screen up, as naming screen does.
           'setup:screen',
           'context:object',

@@ -49,14 +49,14 @@ describe('Windows', () => {
       if (window.serial === main.serial) popup.page.close();
       return `window ${window.serial}`;
     });
-    expect(await listing).toEqual([{ id: String(main.serial), title: `window ${main.serial}`, location: 'file:///app/index.html', focused: true, first: true }]);
+    expect(await listing).toEqual({ screens: [{ id: String(main.serial), title: `window ${main.serial}`, location: 'file:///app/index.html' }], primaryId: String(main.serial), activeId: String(main.serial) });
 
     const next = open(windows);
     const closing = windows.screens(async (window) => {
       if (window.serial === next.serial) main.page.close();
       return '';
     });
-    expect((await closing).map(({ id, focused, first }) => [id, focused, first])).toEqual([[String(next.serial), true, false]]);
+    expect(await closing).toMatchObject({ screens: [{ id: String(next.serial) }], activeId: String(next.serial), primaryId: undefined });
   });
 
   it('shows the first window the app opened, and one a later window does not take over', () => {

@@ -15,8 +15,8 @@ function engine(startDaemon: () => Promise<void>) {
 describe('agent-device daemon start', () => {
   it('starts no daemon for a target with no workers', async () => {
     const startDaemon = vi.fn(async () => undefined);
-    const prepared = await engine(startDaemon).prepare!({ ...common, runId: 'run-1', targetName: 'ios', maxWorkers: 0, signal: new AbortController().signal });
-    expect(prepared.workers ?? []).toEqual([]);
+    const prepared = await engine(startDaemon).provision!({ ...common, runId: 'run-1', targetName: 'ios', demand: 0, signal: new AbortController().signal });
+    expect(prepared.resources ?? []).toEqual([]);
     expect(startDaemon).not.toHaveBeenCalled();
   });
 
@@ -28,13 +28,13 @@ describe('agent-device daemon start', () => {
     expect(startDaemon).not.toHaveBeenCalled();
   });
 
-  it.each(['prepare', 'doctor', 'start'] as const)('%s settles as cancelled when interrupted during the daemon start', async (step) => {
+  it.each(['provision', 'doctor', 'prepare'] as const)('%s settles as cancelled when interrupted during the daemon start', async (step) => {
     const startDaemon = vi.fn(() => new Promise<void>(() => undefined));
     const handle = engine(startDaemon);
     const controller = new AbortController();
     const { signal } = controller;
     const pending =
-      step === 'prepare' ? handle.prepare!({ ...common, runId: 'run-1', targetName: 'ios', maxWorkers: 1, signal })
+      step === 'provision' ? handle.provision!({ ...common, runId: 'run-1', targetName: 'ios', demand: 1, signal })
       : step === 'doctor' ? handle.doctor!({ ...common, signal })
       : handle.start!({ ...common, signal });
     await vi.waitFor(() => expect(startDaemon).toHaveBeenCalledOnce());

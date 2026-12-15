@@ -9,7 +9,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
 import { Deadline, EngineError, OperationQueue, raceAbort, TestError, type EngineCall, type EngineEvent, type LogLocation } from '@e2e-dev/core/engine';
-import { holdNewWindows, startWithReaderScripts } from './devtools.ts';
+import { holdNewWindows, startWindow } from './devtools.ts';
 import { answerWithin, Budget } from './budget.ts';
 import type { Connection, Session } from './cdp/connection.ts';
 import { HeldInput } from './cdp/input.ts';
@@ -528,14 +528,11 @@ export class AppProcess {
       navigatedTo(url);
     });
     followOtherRenderers(page, session, browser);
-    // The window was held for the scripts (`watch`).
-    startWithReaderScripts(session);
-    const enabled = session.send('Page.enable');
+    const enabled = startWindow(session);
     for (const start of [
       session.send('Page.getFrameTree').then(({ frameTree }) => {
         mainFrame ??= frameTree.frame.id;
       }),
-      session.send('Runtime.enable'),
       session.send('Log.enable'),
       // A hidden or background window still takes focus, as the window a user works in does.
       session.send('Emulation.setFocusEmulationEnabled', { enabled: true }),

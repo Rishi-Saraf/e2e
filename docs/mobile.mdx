@@ -693,8 +693,9 @@ an interrupt `signal`, and a `log` that reaches the reporter.
 - To install the request's `appPath` through the lease's daemon, return
   `installLeasedApp(request, lease)` from `@e2e-dev/mobile/lease`.
 
-**`release`** runs after the last worker exits, within `cleanupTimeout`, on
-every exit path: a failure, an interrupt, or a `prepare` that threw. It gets
+**`release`** runs within `cleanupTimeout` after the last worker exits or
+when a dedicated client is disposed. It also runs on failure or interruption,
+including when `provision()` throws. It gets
 the object `acquire` returned, so a provider can keep its own fields on it,
 and `context` carrying `timeoutMs`, the remaining cleanup budget, in
 milliseconds, when `release` starts. Only the `DeviceLease` fields reach the

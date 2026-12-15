@@ -144,12 +144,12 @@ export interface EngineHandle<
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#extensions) | ファクトリー |
 | [`members`](#context-and-screen-members) | ファクトリー |
-| [`sibling`](#open) | メソッド |
+| [`sibling`](#launch) | メソッド |
 | [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | メソッド |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | フック |
 
@@ -394,11 +394,11 @@ export interface EngineKeyboard {
 
 | フック | 実行タイミング |
 | --- | --- |
-| [`prepare(info)`](#prepare) | ターゲットごとに 1 回、全ワーカーの開始前 |
+| [`prepare(info)`](#provision) | ターゲットごとに 1 回、全ワーカーの開始前 |
 | [`finish(info)`](#dispose) | ターゲットの最後のワーカーが終了した後 |
 | [`doctor(info)`](#doctor) | `e2e doctor` でターゲットごとに 1 回。通常の実行では呼ばない |
 | [`init(info)`](#start) | ワーカーごとに 1 回、最初のステップ前 |
-| [`startAttempt(context)`](#open) | 各試行の前 |
+| [`startAttempt(context)`](#launch) | 各試行の前 |
 | [`settleAttempt(context)`](#flush) | テスト本体の後と後処理の後 |
 | [`endAttempt(context)`](#dispose) | 各試行の後 |
 | [`dispose(context)`](#dispose) | ワーカー終了時 |

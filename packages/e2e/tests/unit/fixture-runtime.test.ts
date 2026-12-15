@@ -3,19 +3,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { ConfigurationError, customLocator, defineEngine, EngineError, expectable, LOCATOR_ACTION_KINDS, TestError, type Engine, type EngineSessionHandle, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
+import { ConfigurationError, customLocator, defineEngine, EngineError, LOCATOR_ACTION_KINDS, TestError, type Engine, type EngineSessionHandle, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { credentials, secrets, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
-import { expect as expectFixture } from '../../src/expect/index.ts';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createFixtures } from '../../src/run/fixtures.ts';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
+import { ModelAdapters } from '@e2e-dev/core/lib/run/model-adapters';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { defineTool, getToolContext } from '@e2e-dev/core/lib/agent/tool';
-import type { TargetApp } from '@e2e-dev/core/lib/types';
+import type { TargetApp } from '../../src/types/project.ts';
 import type { E2EConfig } from '../../src/run-types.ts';
 import { installFakeLoopModel } from '../helpers/fake-loop-model.ts';
 import { extracted, fakeCalls, installFakeModel, judgment, notFound } from '../helpers/fake-model.ts';
@@ -51,7 +50,7 @@ async function runtime(engine: Engine, overrides: Partial<E2EConfig> = {}, app?:
     attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
     artifacts: { dir: ARTIFACTS, register: registerArtifact, link: () => 'artifact' }, priorSteps: () => steps.completed(),
     agentContext: undefined, saveSession: undefined,
-    models: new WorkerModels(() => {}), contextOwner: { kind: 'none' },
+    models: new ModelAdapters(() => {}),
   });
   return { fixtures, steps, config, registerArtifact };
 }
@@ -233,22 +232,23 @@ describe('engine extension members', () => {
   const extended = (members: (step: EngineStepFactory) => Record<string, unknown>) =>
     engineOf({ observe: async () => snapshot([]), extend: (step) => ({ context: members(step) }) });
 
-  it('records a step per member call, keeps plain members as they are, and verifies an expectable assertion', async () => {
+  it('records a step per member call, keeps plain members as they are, and verifies an assertion step', async () => {
     const accessor = () => ({ direct: true });
     const engine = extended((step) => ({
-      gadget: expectable({
+      gadget: {
         accessor,
         attach: step({ name: 'gadget.attach' }, async () => undefined),
         fail: step({ name: 'gadget.fail' }, async () => { throw new Error('synchronous failure'); }),
-      }, () => ({ toBeReady: step({ name: 'expect.toBeReady', kind: 'assertion' }, async () => undefined) })),
+        checkReady: step({ name: 'gadget.checkReady', kind: 'assertion' }, async () => undefined),
+      },
     }));
     const { fixtures, steps } = await runtime(engine);
-    const { gadget } = fixtures.context as unknown as { gadget: { accessor: typeof accessor; attach(): Promise<void>; fail(): Promise<void> } };
+    const { gadget } = fixtures.context as unknown as { gadget: { accessor: typeof accessor; attach(): Promise<void>; fail(): Promise<void>; checkReady(): Promise<void> } };
     expect(gadget.accessor).toBe(accessor);
     await gadget.attach();
     expect(steps.all()[0]).toMatchObject({ api: 'gadget.attach', status: 'passed' });
     await expect(gadget.fail()).rejects.toThrow('synchronous failure');
-    await (expectFixture(gadget) as unknown as { toBeReady(): Promise<void> }).toBeReady();
+    await gadget.checkReady();
     expect(steps.lastVerifiedStepIndex).toBe(2);
     expect(steps.all().map((step) => step.status)).toEqual(['passed', 'failed', 'passed']);
   });
@@ -351,9 +351,15 @@ describe('engine extension members', () => {
     }));
     const { fixtures } = await runtime(engine, { actionTimeout: 2_000, assertionTimeout: 3_000 });
     const { gadget } = fixtures.context as unknown as { gadget: { expect(options?: { timeout?: number }): Promise<void> } };
-    await gadget.expect();
-    await gadget.expect({ timeout: 500 });
-    expect(budgets).toEqual([3_000, 500]);
+    // A millisecond between creating the deadline and reading its remaining budget changes the value.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await gadget.expect();
+      await gadget.expect({ timeout: 500 });
+      expect(budgets).toEqual([3_000, 500]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses a step named other than as a dotted lower-camel API', async () => {

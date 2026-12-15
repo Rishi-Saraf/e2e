@@ -51,6 +51,7 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | --- | --- | --- |
 | [`browser`](#browser) | `BrowserName \| BrowserProvider` | `'chromium'` |
 | [`chromiumSandbox`](#chromiumsandbox) | `boolean` | `true`, `false` on Linux |
+| [`dedicatedProcess`](#dedicatedprocess) | `boolean` | `false` |
 | [`viewport`](#viewport) | `ViewportSize \| null` | 1280 by 720 |
 | [`deviceScaleFactor`](#devicescalefactor) | `number` | `1` |
 | [`screencast`](#screencast) | `WebScreencastOptions` | the viewport's size |
@@ -64,7 +65,7 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`colorScheme`](#media-emulation) | `'light' \| 'dark' \| 'no-preference'` | the browser's own |
 | [`reducedMotion`](#media-emulation) | `'reduce' \| 'no-preference'` | the browser's own |
 | [`initScripts`](#init-scripts) | `WebInitScript[]` | - |
-| [`webmcp`](#webmcp) | `boolean` | `false` |
+| [`webMcp`](#webmcp) | `boolean` | `false` |
 
 - A `web()` target needs `app.url` and refuses the device keys (`bundleId`,
   `appPath`, `launchArguments`). Its `app.permissions` takes `'grant'` only,
@@ -77,6 +78,32 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | `INVALID_CONFIG` | An option `web()` does not take (`url`, `basicAuth`, or any other app key included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
 | `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `app.basicAuth` on a target whose [`app.url` is a file](/reference/config#a-file-as-the-app). |
 | `INVALID_CONFIG` | `headers`, `app.basicAuth`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
+
+#### Per-context options
+
+Pass `overrides` to the [`launch` fixture](/reference/context#launch) or
+[standalone `launch`](/reference/core#launch) to set `viewport`, `locale`,
+`timezoneId` or [`dedicatedProcess`](#dedicatedprocess) for one client.
+Omitted settings come from `web()`. To restore a signed-in session, pass
+[`storage`](/reference/core#storage). In this example, Alice and Bob share a
+browser process and keep separate settings.
+
+```ts
+import { launch, prepare } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const app = { url: 'https://example.com' };
+await using browser = prepare(web({ locale: 'en-US' }), { app });
+await using alice = await launch(browser, { name: 'alice' });
+await using bob = await launch(browser, {
+  name: 'bob',
+  overrides: { locale: 'pl-PL', timezoneId: 'Europe/Warsaw', viewport: { width: 390, height: 844 } },
+});
+```
+
+The same restrictions apply as in `web()`. A persistent context rejects
+`locale` and `timezoneId`. A configured `deviceScaleFactor` needs a non-null
+viewport, and a configured `accept-language` header conflicts with `locale`.
 
 #### `browser`
 
@@ -127,6 +154,22 @@ web({ chromiumSandbox: true }); // default: true on macOS and Windows, false on 
 | --- | --- |
 | `INVALID_CONFIG` | Any value that is not a boolean, at config load. |
 | `ENGINE_FAILURE` | The sandbox is on and cannot start on this host. |
+
+#### `dedicatedProcess`
+
+Set `web({ dedicatedProcess: true })` to give each client a separate local
+browser process. By default, clients on the same runtime share a browser
+and keep separate cookies and storage. To request a separate process for
+one client, use the [`launch` fixture](/reference/context#launch).
+
+```ts
+const buyer = await launch({ name: 'buyer', overrides: { dedicatedProcess: true } });
+```
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | `web()` gets a non-boolean value or enables `dedicatedProcess` with `connect` or a browser provider. |
+| `INVALID_ARGUMENT` | A launch override breaks the same rules. |
 
 #### `viewport`
 
@@ -263,7 +306,7 @@ What survives:
 - `screen.mouse` and `screen.keyboard` stay available without an agent
   observation. Read current geometry and focus with `screen.evaluate`
   before acting.
-- Code that uses [`surfaceOf(engine)`](#surfaceof) must read its accessors
+- Code that uses [`surfaceOf(context)`](#surfaceof) must read its accessors
   again after recovery.
 - [`app.logs`](/reference/app#logs), [`app.errors`](/reference/app#errors),
   and each screen's `logs` and `errors` keep entries recorded before the
@@ -284,7 +327,7 @@ A persistent context does not support `headers`, `basicAuth`, `userAgent`,
 `locale`, `timezoneId`, `deviceScaleFactor` (see [Options](#options)),
 `context.storage`, or session state capture and restore.
 `context.storage.clear()` fails with `UNSUPPORTED_CAPABILITY`. With
-`reconnectEndpoint`, [`context.create()`](/reference/context#create) does
+`reconnectEndpoint`, [`launch({ name })`](/reference/context#launch) does
 too; a provider with `scope: 'attempt'` leases a fresh browser for each
 context instead. `app.open({ restart: true })` remains available.
 </Note>
@@ -469,7 +512,7 @@ await screen.navigate('/raffle');
 - A script added after the page opened runs from the next navigation or
   reload.
 - `context.addInitScript` takes the same three forms, or a function with its
-  JSON `arg`. Its overloads are on [`Browser`](#browser-interface).
+  JSON `arg`. Its overloads are on [`BrowserMembers`](#browser-interface).
 
 ```ts
 export type WebInitScript = string | { readonly path: string } | (() => unknown);
@@ -509,8 +552,9 @@ and `frameLocator` build a locator on that screen without touching the page:
 the action or assertion on it is the step. Every tab's screen has
 [`navigate` and `back`](/reference/screen) too; a `frameLocator` screen has
 neither. `expect(screen)` takes the
-[browser matchers](/reference/expect#browser-matchers) `toHaveURL`,
-`toHaveTitle`, and `toHaveClass`, on that tab.
+[browser matchers](/reference/expect#browser-matchers) `toHaveURL` and
+`toHaveTitle` on that tab, and `expect(locator)` takes
+[`toHaveClass`](/reference/expect#tohaveclass).
 
 | Member | Returns |
 | --- | --- |
@@ -524,6 +568,7 @@ neither. `expect(screen)` takes the
 | [`navigate`](#navigate) | `Promise<void>` |
 | [`keyboard`](#keyboard) | `{ type, press, down, up, insertText }` |
 | [`mouse`](#mouse) | `{ move, wheel, down, up }` |
+| [`webMcp`](#webmcp) | `{ listTools, callTool }` |
 
 #### `locator`
 
@@ -583,8 +628,10 @@ const payment = screen.frameLocator('#payment-frame');
 await payment.getByLabel('Card number').fill('4242424242424242');
 ```
 
-It returns a `FrameScreen`, a `Screen` whose queries answer from inside the
-frame, without `navigate`, `back`, and `screenshot`. In a frame, `locator` takes a CSS or XPath selector and no options,
+It returns a `FrameScreen`: the `getBy*` queries, answered from inside the
+frame. It has no `tapAt`, `swipe`, `scrollTo`, `scrollUntilVisible`, `tree`,
+`debug`, `pause`, `keyboard`, or `mouse`, which act on the tab around the
+frame. Act through a locator made in the frame. In a frame, `locator` takes a CSS or XPath selector and no options,
 and `frameLocator` enters a nested frame. To scope a selector inside a locator
 in the frame, pass that locator to `screen.locator` as `within`. Use the frame's `locator` only when the
 control has no accessible name, label, placeholder, or test id.
@@ -607,7 +654,7 @@ for its steps:
   [replay](/cache#when-a-recording-is-written).
 
 ```ts
-export interface FrameScreen extends ScreenScope {
+export interface FrameScreen extends ScreenQueries {
   locator(selector: string): Locator;
   frameLocator(selector: string): FrameScreen;
 }
@@ -622,22 +669,33 @@ The errors are the same at the page and inside a frame:
 | `LOCATOR_NOT_FOUND` | No frame matches. |
 | `LOCATOR_AMBIGUOUS` | Several frames match. |
 
+<a id="goto" />
+
 #### `navigate`
 
 [`screen.navigate()`](/reference/screen#screen-navigate) opens a URL in
-this tab. Both `screen.navigate()` and the first navigation in `app.open()`
-wait for `DOMContentLoaded` (`'domcontentloaded'`). Images can still be
-loading. Use a locator or assertion to wait for the content you need.
+this tab. By default, it waits for `DOMContentLoaded`, as does the first
+navigation in `app.open()`. Images can still be loading. Use a locator or
+assertion to wait for the content you need.
+
+Pass `waitUntil` to select the event
+that completes the navigation.
+
+| `waitUntil` | Completes when |
+| --- | --- |
+| `'domcontentloaded'` (default) | The document fires `DOMContentLoaded`. |
+| `'load'` | The page fires `load`. Use this to keep the default wait of the removed `browser.goto()`. |
+| `'networkidle'` | The page has no network connections for at least 500 ms. Background requests can keep this wait open until the timeout. |
 
 ```ts
-await screen.navigate('/dashboard', { timeout: 10_000 });
+await screen.navigate('/dashboard', { waitUntil: 'load', timeout: 10_000 });
 ```
 
 | Throws | When |
 | --- | --- |
 | `POLICY_DENIED` | A URL whose scheme is not `http:` or `https:`. `about:blank` is admitted. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. |
 | `APP_URL_REQUIRED` | A relative URL, on a target that declares no `app.url`. |
-| `INVALID_ARGUMENT` | An option other than `timeout`. |
+| `INVALID_ARGUMENT` | An unknown `waitUntil` event or an option other than `timeout` and `waitUntil`. |
 | `ACTION_FAILED` | The navigation failed. |
 
 <a id="url-title" />
@@ -715,8 +773,9 @@ const title = await screen.evaluate<string>('document.title');
 #### `reload`, `forward`
 
 `reload` reloads the tab's document, and `forward` navigates its history
-forward once. Both wait for the document load, as
-[`screen.back()`](/reference/screen) does. A back/forward-cache restore can
+forward once. Both wait for `load`, as [`screen.back()`](/reference/screen)
+does. Only `screen.navigate()` accepts `waitUntil` and defaults to
+`domcontentloaded`. A back/forward-cache restore can
 reuse an already-loaded document. Use locators and assertions to wait for
 app content.
 
@@ -777,20 +836,107 @@ await screen.mouse.up();
 `move(x, y)` moves the pointer, `wheel(deltaX, deltaY)` scrolls, and `down`
 and `up` press and release the primary button.
 
+#### WebMCP
+
+[WebMCP](https://github.com/webmachinelearning/webmcp) is an experimental
+browser API a page registers tools through, on `document.modelContext`
+(`navigator.modelContext` in Firefox). `screen.webMcp` lists the tools
+registered by this tab's page and calls them from test code, with no model
+involved, even when the tab is in the background.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{ engine: web({ webMcp: true }), app: { url: 'http://localhost:3000' } }],
+} satisfies E2EConfig;
+```
+
+```ts
+const tools = await screen.webMcp.listTools();
+expect(tools.map((tool) => tool.name)).toContain('add');
+
+const result = await screen.webMcp.callTool('add', { a: 2, b: 40 });
+expect(result).toEqual({ content: [{ type: 'text', text: '42' }] });
+```
+
+- `web({ webMcp: true })` launches Chromium with `--enable-features=WebMCP`,
+  or Firefox with its `dom.modelcontext` preferences. WebKit has no WebMCP.
+  The option is only for a browser the engine launches: start
+  a browser reached through [`connect`](#connect) or a provider with that
+  argument yourself.
+- The page has to be a secure context, `https:` or `localhost`, or it has no
+  `document.modelContext` and both calls fail with `UNSUPPORTED_CAPABILITY`.
+  A browser reached through `connect` or a provider that was started
+  without WebMCP fails the same way.
+- `listTools()` returns the tools registered now, each with its `name`,
+  `description`, `inputSchema`, and `annotations` when the page gave them. A
+  page that registers none gives an empty list. The order is the browser's
+  own and differs between Chromium and Firefox.
+- `callTool(name, input)` resolves with what the tool's `execute` resolved
+  to, usually an object with a `content` array. `input` is a JSON object; left out or
+  `null`, the tool gets an empty object. A result with `isError: true` comes back as it is, and
+  a tool that resolves with nothing gives `null`.
+- An object or array comes back as its JSON, the same in Chromium and
+  Firefox: a property left `undefined` is not in it, and a `Date` inside is
+  a string. A tool that resolves with any other value gives its text, parsed
+  when the text is JSON: `'42'` and `42` both give `42`, and a number past
+  2^53 loses digits. An empty string gives `'Operation succeeded'` in
+  Chromium. Resolve with an object to keep the value as it is.
+- A tool that sends the page to another URL ends the call before it answers.
+  The call fails with `ACTION_FAILED` once the new page has loaded, and the
+  message says the tool may have run. A tool still running when the time runs
+  out fails the same way.
+- A listing cut off because the page loaded another document on its own,
+  such as after a tool that answered and then reloaded the page, is read
+  again once the new document has loaded. That covers `listTools()` and the
+  listing `callTool` runs before it calls a tool. A listing that ends before
+  the new document arrives gives the old document's tools, and one that
+  starts after it arrives gives the tools it has registered so far, loaded or
+  not. To wait for the ones you need, poll:
+  `await expect.poll(async () => (await screen.webMcp.listTools()).map((tool) => tool.name)).toContain('add_to_cart')`.
+- Both cover the main frame of this tab without activating it, not the frames
+  inside it.
+- Names, descriptions, schemas, and results come from the page, so treat
+  them as untrusted input.
+
+```ts
+export interface WebMcpTool {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema?: JsonValue;
+  readonly annotations?: {
+    readonly readOnly?: boolean;
+    readonly untrustedContent?: boolean;
+    readonly consequential?: boolean;
+  };
+}
+```
+
+| Annotation | Description |
+| --- | --- |
+| `readOnly` | The tool changes no state. |
+| `untrustedContent` | The tool's output may carry third-party content. |
+| `consequential` | The tool takes a consequential action, such as placing an order. |
+
+`inputSchema` is the JSON Schema of the tool's input.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The page has no WebMCP: the browser runs without it, or the page is not a secure context. The message says which, and how to fix it. |
+| `ACTION_FAILED` | `callTool`: the page registers no tool of that name (the message lists the ones it does), the tool threw or resolved with something JSON cannot hold (a `BigInt` inside, a cycle), or the call ended before the tool answered, because the page navigated or the time ran out. Both calls: the tab has closed, or the time ran out while the page was still loading a document it went to on its own. |
+| `INVALID_ARGUMENT` | `callTool`: `name` is not a non-empty string, or `input` is not a JSON object. |
+| `INVALID_CONFIG` | `web({ webMcp: true })` with `connect`, a browser provider, or WebKit. |
+
 ### The browser
 
-A web target's `context` is the whole browser, showing one active tab. Its
-members hold the browser-only work: routes, dialogs, downloads, cookies,
-and init scripts. For navigation, the page's URL and code, keys, the mouse,
-and checks, use [`screen`](#screen-members) and `expect(screen)`. The
-deprecated `browser` fixture keeps the same members plus `name` and `version`.
+A web target's `context` holds the operations shared by its tabs. Use
+[`screen`](#screen-members) and `expect(screen)` for a specific tab.
 
-- The deprecated `expect(browser)` matchers act on the active tab. Use
-  `expect(screen)`.
 - `waitForResponse`, `waitForRequest`, and `waitForDownload` hear every tab
   of the browser.
-- `screen` does not follow the active tab. They stay on the first
-  tab, and every other tab is a [screen of its own](#tabs).
+- `screen` stays on the first tab, and every other tab is a [screen of its own](#tabs).
 - What belongs to the browser covers every tab: `cookies`, `setCookies`,
   `clearCookies`, `route`, `unroute`, `unrouteAll`, `onDialog`,
   `addInitScript`, and [`clock`](#clock).
@@ -824,7 +970,6 @@ deprecated `browser` fixture keeps the same members plus `name` and `version`.
 | [`onDialog`](#ondialog) | `Promise<() => Promise<void>>` |
 | [`waitForDownload`](#waitfordownload) | `Promise<{ path, suggestedFilename }>` |
 | [`waitForDownloads`](#waitfordownloads) | `Promise<{ path, suggestedFilename }[]>` |
-| [`webmcp`](#webmcp) | `{ tools, callTool }` |
 | [`clock`](#clock) | `BrowserClock` |
 
 The [config](/reference/config) sets each member's budget:
@@ -834,14 +979,6 @@ page and takes none.
 A `{ timeout }` option overrides the budget on `waitForResponse`, `waitForRequest`, `waitForDownload`, and `waitForDownloads`, capped
 by the test deadline (`cleanupTimeout` in `afterEach`); `0` waits until it.
 No other member takes an override.
-
-#### `goto`
-
-On the deprecated `browser` fixture only: `browser.goto(url, { waitUntil })`
-navigates the active tab. It takes `timeout` and `waitUntil` (`'load'` by
-default, `'domcontentloaded'`, or `'networkidle'`). For new tests use
-[`screen.navigate()`](#navigate) and assert on the page. The fixture's `url`, `title`, `waitForURL`, and
-`evaluate` act on the active tab too: use them on a screen.
 
 #### `metadata`
 
@@ -856,8 +993,7 @@ test('exports a PDF', async ({ screen, context }) => {
 ```
 
 - `metadata.browser` is `'chromium'`, `'firefox'`, or `'webkit'`, the value
-  of the [`browser`](#browser) option. The deprecated `browser` fixture has
-  the same values as `browser.name` and `browser.version`.
+  of the [`browser`](#browser) option.
 - A browser attached with [`connect`](#connect) or leased from a provider is
   always `'chromium'`: Chrome, Edge, and a CDP server that isn't Chromium,
   such as [Lightpanda](/integrations/lightpanda).
@@ -1323,65 +1459,18 @@ the active tab as it is, unless it closes that tab.
 [`context.newScreen(url?)`](/reference/context#newscreen) opens one, blank
 or at `url`.
 
-The agent and the deprecated `expect(browser)` act on the active tab
-instead. A tab the app opens stays in the background, and the
-active tab stays where it was. When the active tab closes, the tab that
-opened it is active again, or the open tab that was active most recently
-when the opener is gone too.
+The agent acts on the active tab. A tab the app opens stays in the
+background. Call `await popup.activate()` to bring it to the front.
+Closing the active tab returns focus to its opener, or to the most
+recently active tab if the opener is gone.
 
-`tabs()`, `waitForPopup()`, `newTab()`, and `BrowserTab` are on the
-deprecated `browser` fixture only, not on `context`:
-use [`context.screens()`](/reference/context#screens),
-[`context.waitForScreen()`](/reference/context#waitforscreen), and
-[`context.newScreen()`](/reference/context#newscreen), and `activate()` on a
-screen to make it the active tab. They will be removed no earlier than
-June 7, 2027. They change the active tab:
-
-```ts
-const popup = await browser.waitForPopup(() =>
-  screen.getByRole('button', 'Open verification tab').tap(),
-);
-expect(await popup.title()).toBe('Verification'); // the popup is active
-await popup.close(); // the opener is active again
-```
-
-- `waitForPopup(trigger)` runs the trigger and resolves with the tab it
-  opens once that tab is active. `screen` still reads the first tab: take
-  the popup from `context.waitForScreen()` to read it. It takes the first tab the app opens
-  after the wait starts, which can be one an earlier action opened whose
-  page loaded only now.
-- `tabs()` returns the open tabs in the order they opened, the same
-  `BrowserTab` for a tab the whole attempt. A tab joins once its first page
-  loads, so two tabs one action opens are listed in the order their pages
-  load. A tab that never gets a page is never listed: a `target="_blank"`
-  link to a download, to a `mailto:` address, or to a response with no
-  content.
-- `tab.activate()` makes a tab active without closing the others. It does
-  not move `screen`.
-  `tab.close()` closes it, and when it was active, waits until the next one
-  is.
-- `newTab()` opens a blank tab in the same browser context, with the same
-  cookies and storage, and makes it active. Navigate it with `goto`.
-- A tab whose opener closed before the tab loaded is listed too, on
-  Chromium. A page a test opens through `surfaceOf(engine)` is not.
-- The screencast records the active tab, one video segment per change. A tab
-  that closes itself keeps no segment. A provider's own recording covers
+- A tab joins the list when its first page loads. A link to a download,
+  a `mailto:` address, or a response with no content never adds a tab.
+- On Chromium, a tab whose opener closed before it loaded still joins the
+  list. A page opened through `surfaceOf(context)` stays out of the list.
+- The screencast records the active tab, one video segment per change.
+  A tab that closes itself keeps no segment. A provider's recording covers
   every tab.
-
-```ts
-export interface BrowserTab {
-  url(): Promise<string>;
-  title(): Promise<string>;
-  isActive(): boolean;
-  isClosed(): boolean;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-```
-
-| Throws | When |
-| --- | --- |
-| `ACTION_FAILED` | `waitForPopup`: no tab opened in time. A trigger that resolved in time fails with `no tab opened within <n>ms; the trigger resolved after <m>ms`, or with `the tab the app opened did not load <url> within <n>ms` when a tab was still loading its first page. `activate`: the tab has closed. |
 
 #### `waitForDownload`
 
@@ -1421,97 +1510,6 @@ throws fails with its own error.
 `waitForDownloads(trigger, { count })` calls the trigger once and returns
 `count` files in start order, each its own artifact, under the same timeout.
 When fewer start in time, the error names both counts; extra downloads are ignored.
-
-#### WebMCP
-
-[WebMCP](https://github.com/webmachinelearning/webmcp) is an experimental
-browser API a page registers tools through, on `document.modelContext`
-(`navigator.modelContext` in Firefox). `context.webmcp` lists the tools the page in the active tab registered and
-calls them from test code, with no model involved.
-
-```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
-import { web } from '@e2e-dev/web';
-
-export default {
-  targets: [{ engine: web({ webmcp: true }), app: { url: 'http://localhost:3000' } }],
-} satisfies E2EConfig;
-```
-
-```ts
-const tools = await context.webmcp.tools();
-expect(tools.map((tool) => tool.name)).toContain('add');
-
-const result = await context.webmcp.callTool('add', { a: 2, b: 40 });
-expect(result).toEqual({ content: [{ type: 'text', text: '42' }] });
-```
-
-- `web({ webmcp: true })` launches Chromium with `--enable-features=WebMCP`,
-  or Firefox with its `dom.modelcontext` preferences. WebKit has no WebMCP.
-  The option is only for a browser the engine launches: start
-  a browser reached through [`connect`](#connect) or a provider with that
-  argument yourself.
-- The page has to be a secure context, `https:` or `localhost`, or it has no
-  `document.modelContext` and both calls fail with `UNSUPPORTED_CAPABILITY`.
-  A browser reached through `connect` or a provider that was started
-  without WebMCP fails the same way.
-- `tools()` returns the tools registered now, each with its `name`,
-  `description`, `inputSchema`, and `annotations` when the page gave them. A
-  page that registers none gives an empty list. The order is the browser's
-  own and differs between Chromium and Firefox.
-- `callTool(name, input)` resolves with what the tool's `execute` resolved
-  to, usually an object with a `content` array. `input` is a JSON object; left out or
-  `null`, the tool gets an empty object. A result with `isError: true` comes back as it is, and
-  a tool that resolves with nothing gives `null`.
-- An object or array comes back as its JSON, the same in Chromium and
-  Firefox: a property left `undefined` is not in it, and a `Date` inside is
-  a string. A tool that resolves with any other value gives its text, parsed
-  when the text is JSON: `'42'` and `42` both give `42`, and a number past
-  2^53 loses digits. An empty string gives `'Operation succeeded'` in
-  Chromium. Resolve with an object to keep the value as it is.
-- A tool that sends the page to another URL ends the call before it answers.
-  The call fails with `ACTION_FAILED` once the new page has loaded, and the
-  message says the tool may have run. A tool still running when the time runs
-  out fails the same way.
-- A listing cut off because the page loaded another document on its own,
-  such as after a tool that answered and then reloaded the page, is read
-  again once the new document has loaded. That covers `tools()` and the
-  listing `callTool` runs before it calls a tool. A listing that ends before
-  the new document arrives gives the old document's tools, and one that
-  starts after it arrives gives the tools it has registered so far, loaded or
-  not. To wait for the ones you need, poll:
-  `await expect.poll(async () => (await context.webmcp.tools()).map((tool) => tool.name)).toContain('add_to_cart')`.
-- Both cover the main frame of the active tab, not the frames inside it.
-- Names, descriptions, schemas, and results come from the page, so treat
-  them as untrusted input.
-
-```ts
-export interface WebMcpTool {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema?: JsonValue;
-  readonly annotations?: {
-    readonly readOnly?: boolean;
-    readonly untrustedContent?: boolean;
-    readonly consequential?: boolean;
-  };
-}
-```
-
-| Annotation | Description |
-| --- | --- |
-| `readOnly` | The tool changes no state. |
-| `untrustedContent` | The tool's output may carry third-party content. |
-| `consequential` | The tool takes a consequential action, such as placing an order. |
-
-`inputSchema` is the JSON Schema of the tool's input.
-
-| Throws | When |
-| --- | --- |
-| `UNSUPPORTED_CAPABILITY` | The page has no WebMCP: the browser runs without it, or the page is not a secure context. The message says which, and how to fix it. |
-| `ACTION_FAILED` | `callTool`: the page registers no tool of that name (the message lists the ones it does), the tool threw or resolved with something JSON cannot hold (a `BigInt` inside, a cycle), or the call ended before the tool answered, because the page navigated or the time ran out. Both calls: the time ran out while the page was still loading a document it went to on its own. |
-| `INVALID_ARGUMENT` | `callTool`: `name` is not a non-empty string, or `input` is not a JSON object. |
-| `INVALID_CONFIG` | `web({ webmcp: true })` with `connect`, a browser provider, or WebKit. |
 
 #### `clock`
 
@@ -2000,42 +1998,43 @@ fresh viewport screenshot.
 
 ## surfaceOf
 
-Returns the live Playwright surface of a `web()` handle, for a
-[custom executor](/executors#driving-the-page-yourself) that drives the page
-itself.
+Returns the live Playwright surface bound to a `web()` context, whether
+it's the test's own `context` or one opened with `launch()`.
 
 ```ts
-import { web, surfaceOf } from '@e2e-dev/web';
+import { surfaceOf } from '@e2e-dev/web';
 
-const engine = web();
-const live = surfaceOf(engine);   // PlaywrightLiveSurface | undefined
-live!.page();                     // the Page of the current attempt
-live!.context();                  // its BrowserContext
+const live = surfaceOf(context);   // PlaywrightLiveSurface | undefined
+live!.page();                      // the active Page of this context
+live!.context();                   // its BrowserContext
 ```
 
-- It returns `undefined` for a handle from another package.
-- Direct Playwright calls are not recorded as steps.
+- It returns `undefined` for contexts from other engines and unbound values.
+- Each surface stays bound to its own client. Closing that context never
+  switches `live.page()` or `live.context()` to another open client.
+- Direct Playwright calls are not recorded as steps, redacted, or masked.
 - After [CDP recovery](#recovering-a-cdp-transport), read the accessors
   again.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_STATE` | An accessor called outside an active attempt, or on a handle that has not started in this process, such as a second `web()`. |
+| `INVALID_CONFIG` | You passed a `web()` engine. Pass the context instead. An engine can serve several clients at once. |
+| `INVALID_STATE` | An accessor called after the context has closed, or `page()` before a page is open. |
 
 ## Types
 
 The package exports these types for typing config helpers and fixtures:
-`WebEngine`, `WebOptions`, `WebMedia`, `WebScreencastOptions`, `WebConnectOptions`,
+`WebEngine`, `WebOptions`, `WebLaunchOptions`, `WebMedia`, `WebScreencastOptions`, `WebConnectOptions`,
 `WebInitScript`, `BrowserName`, `BrowserProvider`,
 `BrowserProviderScope`, `BrowserRequest`, `BrowserLease`,
 `BrowserReleaseContext`, `BrowserProviderDownloads`,
 `BrowserDownloadContext`, `ProviderRecordContext`, `ProviderRecording`,
 `ProviderRecordingResult`, `ProviderRecordingStopContext`,
-`PlaywrightLiveSurface`, `Browser`, `FrameScreen`,
-`BrowserExpectation`, `BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`, `RouteFulfillResponse`,
+`PlaywrightLiveSurface`, `BrowserMembers`, `NavigationEvent`, `FrameScreen`,
+`BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`, `RouteFulfillResponse`,
 `RouteContinueOverrides`, `RouteMatcher`, `WebRequest`, `WebResponse`,
 `PageResponse`, `Cookie`, `CookieFields`,
-`CookieFilter`, `Dialog`, `DialogHandler`, `WebContext`, `WebContextMembers`, `WebKeyboard`, `WebMouse`, `WebTypeOptions`,
+`CookieFilter`, `Dialog`, `DialogHandler`, `WebContext`, `WebContextMembers`, `WebKeyboard`, `WebMouse`, `WebMcp`, `WebMcpTool`, `WebTypeOptions`,
 `WebMetadata`, `WebScreen`, and `WebScreenMembers`.
 
 The runtime exports are `web`, [`surfaceOf`](#surfaceof), and `test`,
@@ -2046,7 +2045,10 @@ with `context` and `screen` as
 ### `WebOptions`
 
 ```ts
+export type WebLaunchOptions = Pick<WebOptions, 'dedicatedProcess' | 'viewport' | 'locale' | 'timezoneId'>;
+
 export interface WebOptions {
+  readonly dedicatedProcess?: boolean;
   readonly browser?: BrowserName | BrowserProvider;
   readonly chromiumSandbox?: boolean;
   readonly viewport?: ViewportSize | null;
@@ -2062,17 +2064,17 @@ export interface WebOptions {
   readonly colorScheme?: WebMedia['colorScheme'];
   readonly reducedMotion?: WebMedia['reducedMotion'];
   readonly initScripts?: readonly WebInitScript[];
-  readonly webmcp?: boolean;
+  readonly webMcp?: boolean;
 }
 ```
 
-### `Browser` interface
+<a id="browser-interface" />
 
-A web target's `context` has every member of `Browser` but `name` and
-`version` (`WebContextMembers`), which it reads from `metadata`, the
-deprecated tab calls, which screens replace, and the navigation, page
-reads, `evaluate`, `keyboard`, and `mouse`, which are on `screen`. The deprecated `browser` fixture is the
-whole `Browser`. Use `expect(screen)` for browser matchers.
+### Web context types
+
+`WebContextMembers` lists the methods and properties that web adds to
+`context`. Read browser identity from `context.metadata`. Page operations,
+keyboard and mouse input belong to each [screen](#screen-members).
 
 ```ts
 export type WebContextMembers = BrowserMembers;
@@ -2086,27 +2088,7 @@ export interface WebMetadata {
   readonly version: string;
 }
 
-export interface Browser extends Expectable<BrowserExpectation> {
-  readonly name: BrowserName;
-  readonly version: string;
-  goto(
-    url: string,
-    options?: {
-      waitUntil?: 'load' | 'domcontentloaded' | 'networkidle';
-      timeout?: number;
-    },
-  ): Promise<void>;
-  reload(options?: ActionOptions): Promise<void>;
-  back(options?: ActionOptions): Promise<void>;
-  forward(options?: ActionOptions): Promise<void>;
-  url(): Promise<string>;
-  title(): Promise<string>;
-  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
-  evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
-  evaluate<T extends JsonValue, Arg extends JsonValue>(
-    fn: string | ((arg: Arg) => T | Promise<T>),
-    arg: Arg,
-  ): Promise<T>;
+export interface BrowserMembers {
   addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
   addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
   route(
@@ -2130,9 +2112,6 @@ export interface Browser extends Expectable<BrowserExpectation> {
   emulateMedia(media: WebMedia): Promise<void>;
   setNetwork(state: 'online' | 'offline'): Promise<void>;
   onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
-  tabs(): readonly BrowserTab[];
-  waitForPopup(trigger: () => Promise<void>, options?: { timeout?: number }): Promise<BrowserTab>;
-  newTab(): Promise<BrowserTab>;
   waitForDownload(
     trigger: () => Promise<void>,
     options?: { timeout?: number },
@@ -2141,22 +2120,6 @@ export interface Browser extends Expectable<BrowserExpectation> {
     trigger: () => Promise<void>,
     options: { count: number; timeout?: number },
   ): Promise<readonly { path: string; suggestedFilename: string }[]>;
-  readonly keyboard: {
-    press(key: string): Promise<void>;
-    down(key: string): Promise<void>;
-    up(key: string): Promise<void>;
-    type(text: string): Promise<void>;
-  };
-  readonly mouse: {
-    move(x: number, y: number): Promise<void>;
-    wheel(deltaX: number, deltaY: number): Promise<void>;
-    down(): Promise<void>;
-    up(): Promise<void>;
-  };
-  readonly webmcp: {
-    tools(): Promise<readonly WebMcpTool[]>;
-    callTool(name: string, input?: { readonly [key: string]: JsonValue } | null): Promise<JsonValue>;
-  };
   readonly clock: BrowserClock;
 }
 ```

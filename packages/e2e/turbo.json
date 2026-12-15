@@ -3,7 +3,7 @@
   "extends": ["//"],
   "tasks": {
     "build": {
-      "dependsOn": ["@e2e-dev/core#build"],
+      "dependsOn": ["@e2e-dev/core#build", "@e2e-dev/dom#build"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/scripts/stamp-dist.ts",

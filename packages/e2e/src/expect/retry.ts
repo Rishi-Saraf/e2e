@@ -4,8 +4,9 @@ import { checkIntervals } from '@e2e-dev/core/lib/config/validate';
 import { ConfigurationError, errorMessage, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import { abortError, cancelledError, Deadline, MAX_TIMER_MS, sleep, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
-import type { PublishedAttempt } from '@e2e-dev/core/lib/expect/attempt';
-import { currentPollScope, pollRead, pollReadSignal } from '@e2e-dev/core/lib/expect/poll-scope';
+import type { PublishedAttempt } from './attempt.ts';
+import { readSignal as pollReadSignal } from '@e2e-dev/core/lib/run/operation-scope';
+import { currentPollScope, pollRead } from './poll-scope.ts';
 import { isRuntimeSkip } from '../internal/skip.ts';
 
 /** Frames kept for the line a poll was called on; the user's line is a few frames up. */

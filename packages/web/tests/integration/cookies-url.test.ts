@@ -10,9 +10,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { firefox, webkit } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Browser } from '../../src/browser.ts';
 import type { BrowserName } from '../../src/index.ts';
-import { appAt, browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import { appAt, driverOf, openHandle, startWorker, type OpenedHandle, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 const BASE = 'http://app.example/';
@@ -27,14 +26,14 @@ describe.each(browsers)('context.cookies(urls) in $name', ({ name, installed }) 
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-cookies-url-'));
   let worker: WebWorker;
   let opened: OpenedHandle;
-  let browser: Browser;
+  let browser: Driver;
 
   beforeAll(async () => {
     if (!installed) return;
     ({ worker } = await startWorker({ browser: name }, { projectRoot, app: appAt(BASE) }));
     opened = await openHandle(worker);
     await opened.handle.ensurePage();
-    browser = browserOf(opened.handle);
+    browser = driverOf(opened.handle);
     await browser.setCookies([
       { name: 'host', value: '1', domain: 'app.example', path: '/' },
       { name: 'site', value: '1', domain: '.app.example', path: '/' },

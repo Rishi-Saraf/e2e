@@ -3,12 +3,12 @@
 import { types } from 'node:util';
 import { arrayBufferEquality, equals, iterableEquality, sparseArrayEquality, subsetEquality, typeEquality } from '@vitest/expect';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
-import { currentAttempt } from '@e2e-dev/core/lib/expect/attempt';
+import { currentAttempt } from './attempt.ts';
 import { errorMessage, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { abortError, cancelledError, withAbort } from '@e2e-dev/core/lib/internal/time';
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
 import { describeIssue, requireStandardSchema } from '@e2e-dev/core/lib/internal/standard-schema';
-import { runningSuiteHook } from '@e2e-dev/core/lib/internal/test-timeout';
+import { runningSuiteHook } from '../internal/test-timeout.ts';
 import { toTextPattern } from '@e2e-dev/core/lib/internal/text';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import type { PassOptions, StandardSchemaV1, WebResponse } from '@e2e-dev/core/lib/types';

@@ -9,13 +9,13 @@ import { asEngineError, ConfigurationError, TestError, translateEngineError } fr
 import { stepTimeout, withAbort, withTimeout } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import type { ResolvedConfig } from '../config/resolve.ts';
-import type { AttemptEnvironment } from './fixtures.ts';
+import type { ClientEnvironment } from './client.ts';
 
 /** Step names: a dotted path of lower-camel identifiers, such as `screen.navigate`. */
 const STEP_NAME_PATTERN = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/;
 
 /** What a step builder runs its steps in; `config.timeout` bounds a lifecycle step no program default bounds. */
-export type StepEnvironment = Pick<AttemptEnvironment, 'steps' | 'budget'> & { readonly config: Pick<ResolvedConfig, 'timeout'> };
+export type StepEnvironment = Pick<ClientEnvironment, 'steps' | 'budget'> & { readonly config: Pick<ResolvedConfig, 'timeout'> };
 
 /**
  * The step builder over one locator engine: the attempt's own, or one

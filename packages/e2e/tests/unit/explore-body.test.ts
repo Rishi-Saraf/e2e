@@ -4,11 +4,14 @@ import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { isSecret } from '@e2e-dev/core/lib/secrets';
 import { CONSECUTIVE_FAILURE_LIMIT, createExploreBody } from '../../src/explore/body.ts';
 import { ExploreState } from '../../src/explore/state.ts';
-import type { Agent, App, LogStream, TestFixtures } from '@e2e-dev/core/lib/types';
+import type { TestFixtures } from '../../src/types/fixtures.ts';
+import type { Agent, App, LogStream } from '@e2e-dev/core/lib/types';
 import type { ZodType } from 'zod';
 
 /** A log stream that never holds an entry, for an app whose logs the explore body never reads. */
 const noLogs = <T>(): LogStream<T> => ({ snapshot: async () => [], watch: () => noLogs<T>(), subscribe: () => () => undefined });
+
+const launch = async (): Promise<never> => { throw new Error('unexpected launch'); };
 
 type PlanAnswer = { decision: 'step'; title: string; instruction: string } | { decision: 'finish' | 'skip'; summary: string };
 type ActOutcome = { summary: string } | { throws: AgentError };
@@ -51,7 +54,7 @@ function fixtures(script: Script, state: ExploreState, change?: { readonly skipp
   const app: App = { open: async () => void opened.push('/'), close: async () => undefined, logs: noLogs(), errors: noLogs() };
   const body = createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => true, ...(change === undefined ? {} : { change }) });
   return {
-    run: () => body({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never } as TestFixtures),
+    run: () => body({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never, launch } as TestFixtures),
     planInstructions,
     skipOffered,
     actCalls,
@@ -197,7 +200,7 @@ describe('the exploration body', () => {
     } as unknown as Agent;
     const app: App = { open: async () => undefined, close: async () => undefined, logs: noLogs(), errors: noLogs() };
     const body = createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => true, now: () => clock });
-    await body({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never } as TestFixtures);
+    await body({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never, launch } as TestFixtures);
     // 300 s left minus the 60 s finish reserve.
     expect(timeouts).toEqual([240_000]);
     expect(planInstructions).toHaveLength(2);
@@ -225,7 +228,7 @@ describe('the exploration body', () => {
     const app: App = { open: async () => void opened.push('/'), close: async () => undefined, logs: noLogs(), errors: noLogs() };
     // Nothing ran and nothing was found, so the body concludes blocked; the clock is what this test is about.
     await expect(
-      Promise.resolve().then(() => createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => false, now: () => clock })({ agent, app, screen: {} as never, platform: 'ios', request: {} as never, services: {}, context: {} as never } as TestFixtures)),
+      Promise.resolve().then(() => createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => false, now: () => clock })({ agent, app, screen: {} as never, platform: 'ios', request: {} as never, services: {}, context: {} as never, launch } as TestFixtures)),
     ).rejects.toMatchObject({ code: 'AUTOMATION_UNSUPPORTED' });
     expect(opened).toEqual([]);
     expect(acts).toEqual([]);
@@ -256,7 +259,7 @@ describe('the exploration body', () => {
         },
       } as unknown as Agent;
       const app: App = { open: async () => undefined, close: async () => undefined, logs: noLogs(), errors: noLogs() };
-      await createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => true, accounts: [{ name: 'ada', username: 'ada@example.test' }] })({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never } as TestFixtures);
+      await createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => true, accounts: [{ name: 'ada', username: 'ada@example.test' }] })({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never, launch } as TestFixtures);
       expect(planInstructions[0]).toContain('- ada (username: ada@example.test)');
       expect(planInstructions[0]).not.toContain('bookworm');
       const params = actParams[0] as { credentials: { ada: { username: string; password: unknown } } };
@@ -404,7 +407,7 @@ describe('the exploration body', () => {
     const invalid = () => new AgentError('MODEL_OUTPUT_INVALID', 'extracted data failed schema validation');
     const app: App = { open: async () => undefined, close: async () => undefined, logs: noLogs(), errors: noLogs() };
     const run = (state: ExploreState, agent: Agent) =>
-      createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => true })({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never } as TestFixtures);
+      createExploreBody({ state, stepTimeoutMs: 240_000, openApp: () => true })({ agent, app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never, launch } as TestFixtures);
 
     const first = new ExploreState('goal', budgets);
     let plans = 0;
@@ -479,7 +482,7 @@ describe('the exploration body', () => {
         },
         act: async () => ({ summary: 'toured', modelCalls: 1, actions: 3 }),
       } as unknown as Agent,
-      app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never,
+      app, screen: {} as never, platform: 'web', request: {} as never, services: {}, context: {} as never, launch,
     } as TestFixtures);
     expect(state.steps.map((step) => step.title)).toEqual(['Survey the app']);
     expect(state.ended).toBe('finished');

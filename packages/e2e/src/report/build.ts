@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isFileApp } from '@e2e-dev/core/lib/config/app';
 import { BLOCKABLE_CODES } from '@e2e-dev/core/lib/agent/executor';
 import { DEFAULT_LIMITS } from '@e2e-dev/core/lib/config/agent';
-import type { ResolvedConfig, ResolvedLimits, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig, ResolvedLimits, ResolvedTarget } from '../config/project.ts';
 import type { AgentErrorCode } from '@e2e-dev/core/lib/types';
 import type { ErrorCategory, ErrorDetails, ErrorPhase, HookScope, SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { resultId, timestamp } from '@e2e-dev/core/lib/internal/ids';
@@ -14,8 +14,8 @@ import type { CiInfo } from '../internal/ci.ts';
 import type { GitInfo } from '../internal/git-info.ts';
 import { machineInfo, runnerInfo, type RunnerInfo } from './run-context.ts';
 import { summarizeResults } from './summary.ts';
-import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
-import { expectedFailureOf, someSkippedAfterFailure } from '@e2e-dev/core/lib/run/records';
+import type { SkipInfo } from '../run/records.ts';
+import { expectedFailureOf, someSkippedAfterFailure } from '../run/records.ts';
 import type {
   ArtifactRecord,
   AttemptRecord,
@@ -25,7 +25,7 @@ import type {
   SerialAttemptRecord,
   SerialGroupRecord,
   SerialMemberRecord,
-} from '@e2e-dev/core/lib/run/records';
+} from '../run/records.ts';
 import type {
   AppLogRecord,
   StepCacheRecord,
@@ -259,7 +259,7 @@ export interface ReportStep {
   kind: StepRecord['kind'];
   api: string;
   label: string;
-  /** The context the step ran on when it is not the test's own: one the test made with `context.create()`. */
+  /** The context the step ran on when it is not the test's own: one the test made with `launch()`. */
   actor?: string | undefined;
   /** The index of the `test.step` the step ran inside; absent for a step outside one. */
   parent?: number | undefined;

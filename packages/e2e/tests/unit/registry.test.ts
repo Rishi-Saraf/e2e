@@ -879,10 +879,10 @@ describe('test.extend', () => {
     // A fixture that names itself extends one of its name: a built-in, or one earlier in the chain.
     expect(() => test.extend({ app: needs('app') } as never)).not.toThrow();
     expect(() => test.extend({ a: fixture }).extend({ a: needs('a') } as never)).not.toThrow();
-    // A name neither the chain nor the built-ins have is a typo; a deprecated context alias is a built-in.
+    // A name neither the chain nor the built-ins have is a typo.
     expect(() => test.extend({ a: needs('a') } as never)).toThrow(/fixture "a" names "a": no fixture is called "a"/);
-    expect(() => test.extend({ device: needs('device') } as never)).not.toThrow();
-    expect(() => test.extend({ cache: [needs('device'), { scope: 'worker' }] } as never)).toThrow(/worker fixture "cache" names "device", a test fixture/);
+    expect(() => test.extend({ device: needs('device') } as never)).toThrow(/no fixture is called "device"/);
+    expect(() => test.extend({ cache: [needs('device'), { scope: 'worker' }] } as never)).toThrow(/no fixture is called "device"/);
     const withPage = test.extend<{ page: string }>({ page: [fixture, { scope: 'test' }] });
     expect(() => withPage.extend({ cache: [needs('page'), { scope: 'worker' }] } as never)).toThrow(/worker fixture "cache" names "page", a test fixture/);
     // A plain function is a test fixture.

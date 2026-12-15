@@ -57,7 +57,7 @@ export default {
 `;
 
 const TIMEOUT_MS = 800;
-const HOLD_MS = 1_500;
+const HOLD_MS = 1_200;
 
 const HELD_SUITE = `import { test, expect } from 'e2e';
 
@@ -466,7 +466,7 @@ test('fails in a fixture teardown', async ({ paused }) => { void paused; });
     ]);
   }, 60_000);
 
-  it('refuses a pause inside an expect.poll read, on a locator, or on a frame, without asking the hook', async () => {
+  it('refuses a pause inside an expect.poll read, without asking the hook', async () => {
     const held: HeldStep[] = [];
     const { outcome, project } = await runProjectWithConfigFile(
       {
@@ -478,23 +478,10 @@ test('pauses in a poll read', async ({ screen }) => {
     return 1;
   }, { timeout: 300 }).toBe(1);
 });
-
-test('pauses on a locator', async ({ screen }) => {
-  const locator = screen.getByRole('button', { name: 'Submit' }) as unknown as { pause(): Promise<void> };
-  await locator.pause();
-});
-
-test('pauses on a frame', async ({ screen }) => {
-  await (screen as unknown as { frame(): typeof screen }).frame().pause();
-});
 `,
       },
       {
-        configSource: workerFakeConfigSource(1).replace(
-          'createFakeEngine({ storage: true })',
-          // Screen members such as `frame()` need an engine that declares screens.
-          'createFakeEngine({ storage: true, gadget: true, screens: {} })',
-        ),
+        configSource: workerFakeConfigSource(1),
         runOptions: { hold: { ask: async (step) => void held.push(step), steps: false } },
       },
     );
@@ -503,16 +490,6 @@ test('pauses on a frame', async ({ screen }) => {
     expect(resultByTitle(outcome, 'pauses in a poll read').attempts[0]?.error).toMatchObject({
       code: 'ASSERTION_FAILED',
       message: expect.stringContaining('last: screen.pause() was called inside another step (an onAction hook or a project tool), an expect.poll read, or a toPass block'),
-    });
-    expect(resultByTitle(outcome, 'pauses on a locator').attempts[0]?.error).toMatchObject({
-      code: 'INVALID_ARGUMENT',
-      message: "you can't call pause() on a locator or a frame, since a pause stops the whole test; call screen.pause()",
-      source: { file: 'tests/refused.e2e.ts', line: 12 },
-    });
-    expect(resultByTitle(outcome, 'pauses on a frame').attempts[0]?.error).toMatchObject({
-      code: 'INVALID_ARGUMENT',
-      message: "you can't call pause() on a locator or a frame, since a pause stops the whole test; call screen.pause()",
-      source: { file: 'tests/refused.e2e.ts', line: 16 },
     });
     expect(held).toEqual([]);
   }, 60_000);
@@ -685,12 +662,12 @@ describe('holding steps and the run limits', () => {
   it('kills a worker that blocks its event loop after a hold on the budget it had left, not counting the hold', async () => {
     // The watchdog pings once the timeout is spent and kills a worker that
     // has not answered after at least 5 s. Counting from the release, that
-    // is no sooner than hold + timeout + 5 s; counting the hold, 3 s sooner.
-    const hold = 3_000;
-    const timeout = 6_000;
+    // is no sooner than hold + timeout + 5 s; counting the hold, 1.5 s sooner.
+    const hold = 1_500;
+    const timeout = 2_500;
     const { beforeStep } = holder(hold);
     const { outcome, project } = await runProjectWithConfigFile(
-      { 'tests/block.e2e.ts': `import { test } from 'e2e';\ntest('blocks after a hold', async ({ screen }) => { await screen.navigate('/slow'); const end = Date.now() + 60_000; while (Date.now() < end) {} });\n` },
+      { 'tests/block.e2e.ts': `import { test } from 'e2e';\ntest('blocks after a hold', async ({ screen }) => { await screen.navigate('/slow'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000); });\n` },
       { configSource: workerFakeConfigSource(1, `\n  timeout: ${timeout},\n  cleanupTimeout: 500,`), runOptions: { hold: { ask: beforeStep, steps: true } } },
     );
     project.cleanup();

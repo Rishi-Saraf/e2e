@@ -1,5 +1,6 @@
 /** The web engine's intake: Playwright carries the reader into Chromium. */
 
+import { prefersBase64Transfer } from '@e2e-dev/dom';
 import { chromium, type Frame } from 'playwright-core';
 import { captureDocument } from '../../../packages/web/src/observation.ts';
 import { installReaderScripts } from '../../../packages/web/src/document-scripts.ts';
@@ -7,24 +8,6 @@ import { interceptDocumentReads } from '../../../packages/web/tests/helpers/docu
 import { appAt, call, openHandle, startWorker } from '../../../packages/web/tests/helpers/harness.ts';
 import { Published } from '../../../packages/web/tests/helpers/published.ts';
 import { NODE_BUDGET, READ_TIMEOUT_MS, TEST_ID_ATTRIBUTE, VIEWPORT, type Intake, type RawNode } from './intake.ts';
-
-/**
- * The Chromium build Playwright launches headless, asked of a browser it
- * launched: Playwright has no public name for its headless shell's path, and
- * Chromium tells its command line only to a client that launched it for
- * automation. The bidi intake runs on this build, so the two differ in the
- * engine, never in the browser.
- */
-export async function playwrightChromiumExecutable(): Promise<string> {
-  const browser = await chromium.launch({ args: ['--enable-automation'] });
-  try {
-    const session = await browser.newBrowserCDPSession();
-    const { arguments: commandLine } = await session.send('Browser.getBrowserCommandLine');
-    return commandLine[0]!;
-  } finally {
-    await browser.close();
-  }
-}
 
 export const webIntake: Intake = {
   name: 'web',
@@ -73,7 +56,7 @@ export const webIntake: Intake = {
           const { tree } = await captureDocument(
             {
               testIdAttribute: TEST_ID_ATTRIBUTE,
-              base64Transfer: true,
+              base64Transfer: prefersBase64Transfer('chromium'),
               site,
               reserveIds: (count) => {
                 const first = nextId;

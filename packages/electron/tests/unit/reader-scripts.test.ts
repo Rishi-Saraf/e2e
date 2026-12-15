@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { READER_INIT_SCRIPTS } from '@e2e-dev/dom';
 import { Connection, type Transport } from '../../src/cdp/connection.ts';
-import { startWithReaderScripts } from '../../src/devtools.ts';
+import { startWindow } from '../../src/devtools.ts';
 
 interface Sent {
   readonly method: string;
@@ -23,9 +23,13 @@ function connect(): { readonly connection: Connection; readonly sent: Sent[] } {
 describe('the scripts the reader depends on', () => {
   it('are registered before the held window is let go, with no answer waited for in between', () => {
     const { connection, sent } = connect();
-    startWithReaderScripts(connection.session('S1'));
+    void startWindow(connection.session('S1'));
     // No command was answered, and the release is out already: a held window answers nothing until it runs.
-    expect(sent.map(({ method, sessionId }) => [sessionId, method])).toEqual([...READER_INIT_SCRIPTS.map(() => ['S1', 'Page.addScriptToEvaluateOnNewDocument']), ['S1', 'Runtime.runIfWaitingForDebugger']]);
-    expect(sent.slice(0, -1).map(({ params }) => params)).toEqual(READER_INIT_SCRIPTS.map((source) => ({ source, runImmediately: true })));
+    expect(sent.map(({ method, sessionId }) => [sessionId, method])).toEqual([
+      ['S1', 'Page.enable'], ['S1', 'Runtime.enable'],
+      ...READER_INIT_SCRIPTS.map(() => ['S1', 'Page.addScriptToEvaluateOnNewDocument']),
+      ['S1', 'Runtime.runIfWaitingForDebugger'],
+    ]);
+    expect(sent.slice(2, -1).map(({ params }) => params)).toEqual(READER_INIT_SCRIPTS.map((source) => ({ source, runImmediately: true })));
   });
 });

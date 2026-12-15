@@ -9,7 +9,7 @@ import { storageOf } from '../../src/storage-state.ts';
 import { screensOf } from '../../src/screens.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { createBrowser } from '../../src/browser.ts';
-import { appAt, call, openHandle, startWorker, testStep, type OpenedHandle, type RecordedStep } from '../helpers/harness.ts';
+import { driverOf, appAt, call, openHandle, startWorker, testStep, type OpenedHandle, type RecordedStep } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 const acquire = vi.hoisted(() => vi.fn());
@@ -83,14 +83,14 @@ it('keeps the close in turn through video finalization even when the caller time
   using closing = vi.spyOn(VideoRecorder.prototype, 'pageClosing').mockReturnValueOnce(held);
   await expect(surface.closeApp(call({ timeoutMs: 10 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   expect(closing).toHaveBeenCalledOnce();
-  expect(surface.tabs()).toEqual([]);
+  expect(surface.requireSession().openTabs()).toEqual([]);
   const reopened = surface.openApp(undefined, operation());
   await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(surface.tabs()).toEqual([]);
+  expect(surface.requireSession().openTabs()).toEqual([]);
   resolveHeld();
   await reopened;
-  expect(surface.tabs()).toHaveLength(1);
-  expect(surface.shownTab()).toBe(surface.tabs()[0]);
+  expect(surface.requireSession().openTabs()).toHaveLength(1);
+  expect(surface.requireSession().shownTab()).toBe(surface.requireSession().openTabs()[0]);
 });
 
 it('holds the lifecycle queue while storage.set reads its blob', async () => {
@@ -102,11 +102,11 @@ it('holds the lifecycle queue while storage.set reads its blob', async () => {
   const restoring = expect(storageOf(surface).set({ data }, operation())).rejects.toMatchObject({ code: 'SESSION_INVALID' });
   const closing = surface.closeApp(operation());
   await new Promise<void>((resolve) => setImmediate(resolve));
-  expect(surface.tabs()).toHaveLength(1);
+  expect(surface.requireSession().openTabs()).toHaveLength(1);
   release('invalid');
   await restoring;
   await closing;
-  expect(surface.tabs()).toEqual([]);
+  expect(surface.requireSession().openTabs()).toEqual([]);
 });
 
 it.each(['first timeout', 'background timeout', 'background close'])('retires a late page after %s', async (scenario) => {
@@ -128,17 +128,17 @@ it.each(['first timeout', 'background timeout', 'background close'])('retires a 
   resolveHeld(late);
   await rejected;
   await vi.waitFor(() => expect(close).toHaveBeenCalled());
-  expect(surface.tabs()).toHaveLength(scenario === 'background timeout' ? 1 : 0);
+  expect(surface.requireSession().openTabs()).toHaveLength(scenario === 'background timeout' ? 1 : 0);
   await surface.openApp(undefined, operation());
-  expect(surface.tabs()).toHaveLength(1);
+  expect(surface.requireSession().openTabs()).toHaveLength(1);
 });
 
-it('guards deprecated keyboard input and removes credentials from browser.goto labels', async () => {
+it('guards keyboard input and removes credentials from screen.navigate labels', async () => {
   const steps: RecordedStep[] = [];
-  const { browser: fixture } = createBrowser(surface, testStep(steps), (url) => url);
-  await expect(fixture.keyboard.type(secrets.get('token') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
-  await fixture.goto('https://user:pw@example.test/verify?token=private#test');
-  await fixture.goto('/@oskar');
+  const { shown } = driverOf(surface, steps);
+  await expect(shown.keyboard.type(secrets.get('token') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  await shown.navigate('https://user:pw@example.test/verify?token=private#test');
+  await shown.navigate('/@oskar');
   expect(steps.map((step) => step.label)).toEqual(['https://example.test/verify', '/@oskar']);
 });
 
@@ -155,7 +155,7 @@ it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle tha
     surface.dialogs.add(async () => { await waiting; throw new Error('old handler failed'); });
     pending = surface.dialogs.dispatch({ type: () => 'confirm', message: () => 'old', dismiss: async () => undefined } as unknown as Dialog);
   } else {
-    const fixture = createBrowser(surface, testStep(), (url) => url).browser;
+    const fixture = createBrowser(surface, testStep(), (url) => url).members;
     await fixture.route('**/*', async () => { await waiting; throw new Error('old handler failed'); });
     pending = registered!({
       request: () => ({ postData: () => null, url: () => 'https://example.test/', method: () => 'GET', headers: () => ({}) }),

@@ -322,11 +322,20 @@ export class ObservationFeed {
     return observation;
   }
 
+  /** Keep the session's evidence and node history when a new command starts recording. */
+  resetReport(): void {
+    this.observationTruncated = false;
+    this.visionDegraded = undefined;
+    this.pixelsDecided = undefined;
+    this.accounting.metrics.observationBytes = 0;
+    delete this.accounting.metrics.pixelBytes;
+  }
+
   /** The step's observation and pixel record for the report. */
   reportDetails(): Pick<StepAgentDetails, 'observationTruncated' | 'visionInput' | 'visionDegraded'> {
     return {
       ...(this.observationTruncated ? { observationTruncated: true } : {}),
-      ...(this.pixelsSent ? { visionInput: true } : {}),
+      ...(this.accounting.metrics.pixelBytes === undefined ? {} : { visionInput: true }),
       ...(this.visionDegraded === undefined ? {} : { visionDegraded: this.visionDegraded }),
     };
   }

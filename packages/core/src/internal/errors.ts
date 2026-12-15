@@ -338,7 +338,7 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
 }
 
 /**
- * Classifies a failure of an engine's `prepare` hook. Provisioning runs before
+ * Classifies a failure of an engine's `provision` hook. Provisioning runs before
  * any test exists, so nothing thrown there can be a test failure: a harness-
  * classified error keeps the category its author chose (a `ConfigurationError`
  * for an option the engine cannot honour), an engine cancellation stays a
@@ -348,7 +348,7 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
 export function translateProvisioningError(cause: unknown, suffix = ''): E2EError {
   if (isE2EError(cause)) return classifyError(cause);
   const engineError = asEngineError(cause);
-  // Its message, not `translateEngineError`'s generic one: an interrupted `prepare` names there the leases its rollback could not release.
+  // Its message, not `translateEngineError`'s generic one: an interrupted `provision` names there the leases its rollback could not release.
   if (engineError?.code === 'CANCELLED') return new InfrastructureError('CANCELLED', engineError.message || 'operation cancelled', { cause });
   return new InfrastructureError('ENGINE_FAILURE', `${errorMessage(cause)}${suffix}`, { cause });
 }

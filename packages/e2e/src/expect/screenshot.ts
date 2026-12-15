@@ -15,8 +15,8 @@ import { pollReads, type Deadline, type ReadWindow } from '@e2e-dev/core/lib/int
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { writeNumberedArtifact } from '@e2e-dev/core/lib/run/artifacts';
-import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
-import type { ScreenExpectation, ScreenScreenshotOptions } from '../types/expect.ts';
+import type { ScreenshotContext, TestArtifacts } from '../run/screenshots.ts';
+import type { ScreenExpectation, ScreenshotAssertionOptions } from '../types/expect.ts';
 import { parseScreenshotCall, type ScreenshotCall } from './screenshot-call.ts';
 import { screenshotCapturer, type Capture, type CapturedImage } from './screenshot-capture.ts';
 import { labelAmbiguous, withMessage } from './heading.ts';
@@ -39,24 +39,17 @@ interface Run {
   readonly capture: () => Promise<Capture>;
 }
 
-/** The `expect(screen, message?)` surface; a scoped screen (a frame) refuses, since its box is not known. */
+/** The `expect(screen, message?)` surface. */
 export function createScreenExpectation(
   context: ScreenContext,
-  scoped: boolean,
   message: string | undefined,
   negated = false,
 ): ScreenExpectation {
   return {
     get not() {
-      return createScreenExpectation(context, scoped, message, !negated);
+      return createScreenExpectation(context, message, !negated);
     },
-    toHaveScreenshot: (nameOrOptions?: string | ScreenScreenshotOptions, options?: ScreenScreenshotOptions) => {
-      if (scoped) {
-        return Promise.reject(new TestError(
-          'INVALID_ARGUMENT',
-          'toHaveScreenshot compares the whole screen or one locator; call it on screen, or on a locator inside the frame',
-        ));
-      }
+    toHaveScreenshot: (nameOrOptions?: string | ScreenshotAssertionOptions, options?: ScreenshotAssertionOptions) => {
       return expectScreenshot(context, undefined, negated, message, nameOrOptions, options);
     },
   };
@@ -72,12 +65,12 @@ export async function expectScreenshot(
   subject: LocatorExpression | undefined,
   negated: boolean,
   message: string | undefined,
-  nameOrOptions: string | ScreenScreenshotOptions | undefined,
-  maybeOptions: ScreenScreenshotOptions | undefined,
+  nameOrOptions: string | ScreenshotAssertionOptions | undefined,
+  maybeOptions: ScreenshotAssertionOptions | undefined,
 ): Promise<void> {
   const api = `expect.${negated ? 'not.' : ''}toHaveScreenshot`;
   const heading = withMessage(message, `${api} failed`);
-  const store = context.screenshots;
+  const { screenshots: store }: TestArtifacts = context.artifacts;
   if (store === undefined) {
     throw new TestError('UNSUPPORTED_CAPABILITY', `${api} keeps screenshots beside a test file, so it runs only inside a test`);
   }
@@ -302,7 +295,7 @@ async function attach(run: Run, name: string, image: CapturedImage): Promise<str
 
 async function attachPng(run: Run, name: string, png: Uint8Array): Promise<string> {
   run.context.engine.signal.throwIfAborted();
-  const { artifacts } = run.store;
+  const { artifacts } = run.context;
   const relative = await writeNumberedArtifact(artifacts.dir, name.endsWith('.png') ? name : path.join('screenshots', `${name}.png`), png);
   // The write awaits, so a cancelled step can end meanwhile; it registers nothing then.
   run.context.engine.signal.throwIfAborted();

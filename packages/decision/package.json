@@ -31,7 +31,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@swc/anyfiles-image": "0.3.1",
+    "@swc/anyfiles-image": "0.4.0",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -39,11 +39,11 @@
     "e2e": ">=0.23.1 <1"
   },
   "devDependencies": {
-    "@ai-sdk/openai": "4.0.133",
-    "@ai-sdk/typesafe-ai": "3.0.50",
+    "@ai-sdk/openai": "4.0.134",
+    "@ai-sdk/typesafe-ai": "3.0.51",
     "@e2e-dev/web": "workspace:*",
     "@types/node": "26.6.12",
-    "ai": "7.1.4",
+    "ai": "7.1.5",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "e2e": "workspace:*",

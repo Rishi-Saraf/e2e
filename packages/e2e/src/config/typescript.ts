@@ -105,7 +105,13 @@ function transformOptions(options: CompilerOptions): TransformOptions {
     },
     assumptions: { setPublicClassFields: assignsFields },
     ...(options.experimentalDecorators === true
-      ? { decorator: { legacy: true, emitDecoratorMetadata: options.emitDecoratorMetadata === true } }
+      ? {
+          decorator: {
+            legacy: true,
+            emitDecoratorMetadata: options.emitDecoratorMetadata === true,
+            strictNullChecks: options.strictNullChecks ?? options.strict ?? true,
+          },
+        }
       : {}),
   };
 }
@@ -124,21 +130,57 @@ function position(text: string): string {
 }
 
 /**
- * Syntax oxc 0.154 passes through unchanged that Node.js cannot run, found
- * before compiling so the error names the line and the fix instead of a
- * bare `SyntaxError` from Node.js with no location. Each check only parses
- * a file whose text could hold the construct.
+ * A decorator can start with an identifier, an escape, a parenthesis or a
+ * comment. Skip quoted package imports and email-like `word@word` literals.
+ */
+const CANDIDATE_DECORATOR =
+  /(?:^|[\s(,;{}[\]=?:!&|+\-/*%^~<>]|\.\.\.|\b(?:export|default|extends|return|yield|await|static|async|readonly|public|private|protected|abstract|override|declare|new|case|throw|else|do|in|of|typeof|void|delete|instanceof))@\s*[\p{ID_Start}$_(/\\]/u;
+
+let syntaxVisitor: InstanceType<typeof OxcParser.Visitor> | undefined;
+let activeProblems: { start: number; message: string }[] = [];
+let checkStandardDecorators = false;
+
+/** Returns the shared visitor that finds auto-accessors and standard decorators. */
+function unsupportedSyntaxVisitor(): InstanceType<typeof OxcParser.Visitor> {
+  if (syntaxVisitor !== undefined) return syntaxVisitor;
+  const { Visitor } = oxcParser();
+  syntaxVisitor = new Visitor({
+    AccessorProperty(node) {
+      activeProblems.push({
+        start: node.start,
+        message: '`accessor` class fields (auto-accessors) are not supported: oxc, which compiles e2e\'s TypeScript, does not lower them yet; write a getter and setter over a private field',
+      });
+    },
+    Decorator(node) {
+      if (checkStandardDecorators) {
+        activeProblems.push({
+          start: node.start,
+          message: 'decorators need `"experimentalDecorators": true` in tsconfig.json: e2e compiles TypeScript\'s legacy decorators, and Node.js does not run standard decorators yet',
+        });
+      }
+    },
+  });
+  return syntaxVisitor;
+}
+
+/**
+ * Syntax oxc passes through unchanged that Node.js cannot run, found so the
+ * error names the line and the fix instead of a bare `SyntaxError` from
+ * Node.js with no location. Each check only parses a file whose text could
+ * hold the construct, and only deserializes the AST when a class could hold
+ * an auto-accessor or a standard decorator.
  */
 function rejectUnsupportedSyntax(file: string, source: string, kind: CompiledExtension, options: CompilerOptions): void {
   const legacyDecorators = options.experimentalDecorators === true;
   const commonJs = kind.format === 'commonjs';
-  // A decorator's `@` starts a line or follows whitespace or punctuation, which rules out a package import ('@scope/pkg').
-  const mayHold =
-    (commonJs && /\b(?:import|export)\b/.test(source)) || /\baccessor\b/.test(source) || (!legacyDecorators && /(?:^|[\s(,;{}])@[A-Za-z_$]/m.test(source));
-  if (!mayHold) return;
+  const hasClass = /\bclass\b/.test(source);
+  const mayHoldCjsModule = commonJs && /\b(?:import|export)\b/.test(source);
+  const mayHoldAccessor = hasClass && /\baccessor\b/.test(source);
+  const mayHoldDecorator = !legacyDecorators && hasClass && CANDIDATE_DECORATOR.test(source);
+  if (!mayHoldCjsModule && !mayHoldAccessor && !mayHoldDecorator) return;
   const parsed = oxcParser().parseSync(file, source, { lang: kind.lang, sourceType: kind.format });
   const problems: { start: number; message: string }[] = [];
-  if (commonJs) {
+  if (mayHoldCjsModule) {
     for (const declaration of parsed.module.staticImports) {
       if (declaration.entries.length === 0 || declaration.entries.some((entry) => !entry.isType)) {
         problems.push({ start: declaration.start, message: 'a .cts file is CommonJS, and e2e does not turn an import declaration into require(): write `import name = require(...)`, or `import type` for types' });
@@ -149,18 +191,31 @@ function rejectUnsupportedSyntax(file: string, source: string, kind: CompiledExt
       if (declaration.entries.every((entry) => entry.isType)) continue;
       problems.push({ start: declaration.start, message: 'a .cts file is CommonJS, and e2e does not turn an export declaration into module.exports: write `export = ...`' });
     }
-  }
-  const { Visitor } = oxcParser();
-  new Visitor({
-    AccessorProperty(node) {
-      problems.push({ start: node.start, message: '`accessor` class fields (auto-accessors) are not supported: oxc, which compiles e2e\'s TypeScript, does not lower them yet; write a getter and setter over a private field' });
-    },
-    Decorator(node) {
-      if (!legacyDecorators) {
-        problems.push({ start: node.start, message: 'decorators need `"experimentalDecorators": true` in tsconfig.json: e2e compiles TypeScript\'s legacy decorators, and Node.js does not run standard decorators yet' });
+    // `export {} from './x'` has no export entries, so oxc-parser omits it from `staticExports`.
+    if (parsed.module.hasModuleSyntax) {
+      for (const statement of parsed.program.body) {
+        if (
+          statement.type === 'ExportNamedDeclaration' &&
+          statement.exportKind !== 'type' &&
+          statement.declaration === null &&
+          statement.specifiers.length === 0 &&
+          statement.source !== null
+        ) {
+          problems.push({ start: statement.start, message: 'a .cts file is CommonJS, and e2e does not turn an export declaration into module.exports: write `export = ...`' });
+        }
       }
-    },
-  }).visit(parsed.program);
+    }
+  }
+  if (mayHoldAccessor || mayHoldDecorator) {
+    activeProblems = problems;
+    checkStandardDecorators = !legacyDecorators;
+    try {
+      unsupportedSyntaxVisitor().visit(parsed.program);
+    } finally {
+      activeProblems = [];
+      checkStandardDecorators = false;
+    }
+  }
   if (problems.length > 0) {
     throw new SyntaxError(problems.map(({ start, message }) => `${file}:${position(source.slice(0, start))}: ${message}`).join('\n'));
   }
@@ -179,65 +234,157 @@ function rejectUnsupportedSyntax(file: string, source: string, kind: CompiledExt
  */
 const HOOKED_REQUIRE = `require = globalThis[Symbol.for(${JSON.stringify(HOOKED_REQUIRE_KEY)})](__filename);`;
 
-/**
- * Compiled CommonJS as Node.js can run it, read from oxc's own parse of
- * the output:
- * - Oxc keeps a file whose only imports were type-only a module by printing
- *   `export {};`, even for CommonJS, where that statement is a syntax error
- *   and TypeScript emits nothing. It is an oxc bug, not yet reported
- *   upstream (oxc 0.154.0, `crates/oxc_transformer/src/typescript/
- *   annotations.rs`, the `no_modules_remaining && some_modules_deleted`
- *   branch). The statement is blanked out, so nothing after it moves.
- * - `HOOKED_REQUIRE` follows the last directive on
- *   its line, so the prologue stays first and no mapped position moves; with
- *   no directive it takes a line of its own at the top (after a hashbang),
- *   and the source map gains an unmapped line there.
- */
-function runnableCommonJs(file: string, code: string, mappings: string): { code: string; mappings: string } {
-  const { program } = oxcParser().parseSync(file, code, { lang: 'js', sourceType: 'commonjs' });
-  let runnable = code;
-  for (const statement of program.body) {
-    if (statement.type === 'ExportNamedDeclaration' && statement.declaration === null && statement.source === null && statement.specifiers.length === 0) {
-      runnable = `${runnable.slice(0, statement.start)}${' '.repeat(statement.end - statement.start)}${runnable.slice(statement.end)}`;
-    }
-  }
-  const directives = program.body.filter((statement) => statement.type === 'ExpressionStatement' && typeof statement.directive === 'string');
-  const last = directives.at(-1);
-  if (last !== undefined) return { code: `${runnable.slice(0, last.end)} ${HOOKED_REQUIRE}${runnable.slice(last.end)}`, mappings };
-  const line = program.hashbang === null ? 0 : 1;
-  const lines = runnable.split('\n');
-  lines.splice(line, 0, HOOKED_REQUIRE);
-  const mappedLines = mappings.split(';');
-  mappedLines.splice(line, 0, '');
-  return { code: lines.join('\n'), mappings: mappedLines.join(';') };
-}
-
 /** Each helper's file in e2e's copy of `@oxc-project/runtime`, resolved once. */
 const helperFiles = new Map<string, string>();
 
-/**
- * The compiled code with each runtime helper it imports or requires taken
- * from e2e's own copy: by URL for `import`, by path for `require`. Oxc 0.154
- * has no option to name the helper source, so the import and require
- * specifiers it printed (`helpersUsed`) are rewritten; a redirect of the
- * package name in the resolver would also catch a project's own
- * `@oxc-project/runtime` imports.
- */
-function withOwnHelpers(code: string, helpers: Readonly<Record<string, string>>, format: CompiledExtension['format']): string {
-  let rewritten = code;
-  for (const specifier of new Set(Object.values(helpers))) {
-    let file = helperFiles.get(specifier);
-    if (file === undefined) {
-      file = ownRequire.resolve(specifier);
-      helperFiles.set(specifier, file);
-    }
-    const written = JSON.stringify(specifier);
-    rewritten =
-      format === 'module'
-        ? rewritten.replaceAll(` from ${written};`, ` from ${JSON.stringify(pathToFileURL(file).href)};`)
-        : rewritten.replaceAll(`require(${written})`, `require(${JSON.stringify(file)})`);
+/** Resolves one `@oxc-project/runtime` helper specifier from e2e's own install. */
+function resolveHelperFile(specifier: string): string {
+  let file = helperFiles.get(specifier);
+  if (file === undefined) {
+    file = ownRequire.resolve(specifier);
+    helperFiles.set(specifier, file);
   }
-  return rewritten;
+  return file;
+}
+
+/** A non-overlapping source span replacement. */
+interface TextEdit {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+/** Applies disjoint `edits` to `code` from back to front so earlier offsets stay valid. */
+function applyEdits(code: string, edits: readonly TextEdit[]): string {
+  if (edits.length === 0) return code;
+  const sorted = edits.toSorted((a, b) => b.start - a.start || b.end - a.end);
+  let out = code;
+  for (const edit of sorted) {
+    out = `${out.slice(0, edit.start)}${edit.text}${out.slice(edit.end)}`;
+  }
+  return out;
+}
+
+/** 0-based line index of UTF-16 offset `offset` in `code`. */
+function lineIndexAt(code: string, offset: number): number {
+  let line = 0;
+  for (let index = code.indexOf('\n'); index !== -1 && index < offset; index = code.indexOf('\n', index + 1)) {
+    line += 1;
+  }
+  return line;
+}
+
+/** Whether `statement` is a directive prologue string literal such as `'use strict';`. */
+function isDirective(statement: OxcParser.Program['body'][number]): boolean {
+  return statement.type === 'ExpressionStatement' && typeof statement.directive === 'string';
+}
+
+/**
+ * Rewrites only the top-level helper imports oxc synthesized for ES modules to
+ * point at e2e's own copy of `@oxc-project/runtime`, leaving string literals,
+ * comments, and any `@oxc-project/runtime` imports the project wrote intact.
+ * Oxc can emit prologue declarations (such as `var _jsxFileName` under
+ * `react-jsxdev`) before its helper imports, and every synthesized helper line
+ * has an empty source-map line while project-authored imports carry a mapping.
+ */
+function withOwnEsmHelpers(file: string, code: string, mappings: string, helpers: Readonly<Record<string, string>>): string {
+  const needed = new Set(Object.values(helpers));
+  if (needed.size === 0) return code;
+  const { program } = oxcParser().parseSync(file, code, { lang: 'js', sourceType: 'module' });
+  const mappedLines = mappings.split(';');
+  const edits: TextEdit[] = [];
+  for (const statement of program.body) {
+    if (needed.size === 0) break;
+    if (
+      statement.type === 'ImportDeclaration' &&
+      needed.has(statement.source.value) &&
+      statement.specifiers.length === 1 &&
+      statement.specifiers[0]?.type === 'ImportDefaultSpecifier' &&
+      (mappedLines[lineIndexAt(code, statement.start)] ?? '') === ''
+    ) {
+      needed.delete(statement.source.value);
+      edits.push({
+        start: statement.source.start,
+        end: statement.source.end,
+        text: JSON.stringify(pathToFileURL(resolveHelperFile(statement.source.value)).href),
+      });
+    }
+  }
+  return applyEdits(code, edits);
+}
+
+/**
+ * Compiled CommonJS as Node.js can run it, read from a single parse of oxc's
+ * output:
+ * - Rewrites only the synthesized `var _h = require("@oxc-project/runtime/...")`
+ *   helper declarations oxc emitted (identified by their empty source-map line,
+ *   even when other generated declarations such as `var _computedKey = Symbol()`
+ *   precede them), leaving string literals, comments, and user requires intact.
+ * - Oxc keeps a file whose only imports were type-only a module by printing
+ *   `export {};`, even for CommonJS, where that statement is a syntax error
+ *   and TypeScript emits nothing (still present in oxc 0.162.0,
+ *   `crates/oxc_transformer/src/typescript/annotations.rs`, the
+ *   `no_modules_remaining && some_modules_deleted` branch). The statement is
+ *   blanked out, so nothing after it moves.
+ * - `HOOKED_REQUIRE` follows the last directive on its line, so the prologue
+ *   stays first and no mapped position moves; with no directive it takes a
+ *   line of its own at the top (after a hashbang), and the source map gains an
+ *   unmapped line there.
+ */
+function runnableCommonJs(
+  file: string,
+  code: string,
+  mappings: string,
+  helpers: Readonly<Record<string, string>>,
+): { code: string; mappings: string } {
+  const { program } = oxcParser().parseSync(file, code, { lang: 'js', sourceType: 'commonjs' });
+  const needed = new Set(Object.values(helpers));
+  const mappedLines = mappings.split(';');
+  const edits: TextEdit[] = [];
+  let lastDirectiveEnd: number | undefined;
+  for (const statement of program.body) {
+    if (isDirective(statement)) {
+      lastDirectiveEnd = statement.end;
+      continue;
+    }
+    if (needed.size > 0) {
+      const declarator =
+        statement.type === 'VariableDeclaration' && statement.kind === 'var' && statement.declarations.length === 1
+          ? statement.declarations[0]
+          : undefined;
+      const init = declarator?.id.type === 'Identifier' ? declarator.init : undefined;
+      const arg =
+        init?.type === 'CallExpression' &&
+        init.callee.type === 'Identifier' &&
+        init.callee.name === 'require' &&
+        init.arguments.length === 1
+          ? init.arguments[0]
+          : undefined;
+      if (
+        arg?.type === 'Literal' &&
+        typeof arg.value === 'string' &&
+        needed.has(arg.value) &&
+        (mappedLines[lineIndexAt(code, statement.start)] ?? '') === ''
+      ) {
+        needed.delete(arg.value);
+        edits.push({ start: arg.start, end: arg.end, text: JSON.stringify(resolveHelperFile(arg.value)) });
+        continue;
+      }
+    }
+    if (statement.type === 'ExportNamedDeclaration' && statement.declaration === null && statement.source === null && statement.specifiers.length === 0) {
+      edits.push({ start: statement.start, end: statement.end, text: ' '.repeat(statement.end - statement.start) });
+    }
+  }
+  if (lastDirectiveEnd !== undefined) {
+    edits.push({ start: lastDirectiveEnd, end: lastDirectiveEnd, text: ` ${HOOKED_REQUIRE}` });
+    return { code: applyEdits(code, edits), mappings };
+  }
+  const runnable = applyEdits(code, edits);
+  const line = program.hashbang === null ? 0 : 1;
+  const lines = runnable.split('\n');
+  lines.splice(line, 0, HOOKED_REQUIRE);
+  mappedLines.splice(line, 0, '');
+  return { code: lines.join('\n'), mappings: mappedLines.join(';') };
 }
 
 /** An inline source map at the end of `source`, as another loader earlier in the chain leaves one. */
@@ -303,7 +450,6 @@ function inlineSourceMap(base64: string): EncodedSourceMap | undefined {
  * the file on disk.
  */
 export function compileTypeScript(file: string, source: string, kind: CompiledExtension, compilerOptions: CompilerOptions): string {
-  rejectUnsupportedSyntax(file, source, kind, compilerOptions);
   const result = oxcTransform().transformSync(file, source, {
     ...transformOptions(compilerOptions),
     lang: kind.lang,
@@ -316,9 +462,14 @@ export function compileTypeScript(file: string, source: string, kind: CompiledEx
     const bytes = Buffer.from(source, 'utf8');
     throw new SyntaxError(errors.map((error) => describeError(file, bytes, error)).join('\n'));
   }
-  let code = withOwnHelpers(result.code, result.helpersUsed, kind.format);
+  rejectUnsupportedSyntax(file, source, kind, compilerOptions);
+  let code = result.code;
   let mappings = result.map?.mappings ?? '';
-  if (kind.format === 'commonjs') ({ code, mappings } = runnableCommonJs(file, code, mappings));
+  if (kind.format === 'commonjs') {
+    ({ code, mappings } = runnableCommonJs(file, code, mappings, result.helpersUsed));
+  } else {
+    code = withOwnEsmHelpers(file, code, mappings, result.helpersUsed);
+  }
   // Absolute, so a frame names the file without the loader's query, whatever characters its name holds.
   const own = { version: 3 as const, mappings, names: result.map?.names ?? [], sources: [pathToFileURL(file).href] };
   const encoded = INLINE_MAP.exec(source)?.[1];

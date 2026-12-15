@@ -15,7 +15,7 @@ import picocolors from 'picocolors';
 import { discoverConfig } from '../config/load.ts';
 import { compileGlob, compileGlobList, GLOB_SYNTAX, literalPrefix, matchesGlob, type CompiledGlobList } from '@e2e-dev/core/lib/internal/globs';
 import { targetGlobLists } from '../collect/collect.ts';
-import { sameTests } from '@e2e-dev/core/lib/config/targets';
+import { sameTests } from '../config/targets.ts';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import type { RunOptions, RunOutcome } from '../run/runner.ts';
 import { Keyboard, type Keypress } from './keyboard.ts';

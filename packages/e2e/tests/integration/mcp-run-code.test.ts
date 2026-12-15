@@ -255,17 +255,12 @@ return (await screen.reload()) === undefined;`);
     expect(drafted.text).toContain('async ({ screen, context }) => { ... }');
   });
 
-  it('gives the code the deprecated browser alias too, written down as a context call, and as itself for a screen member', async () => {
-    const result = await runCode("await browser.reload();\nawait browser.cookies();\nreturn [typeof context.reload, typeof screen.reload, typeof context.browser, context.platform, typeof context.metadata.browser].join(' ');");
+  it('exposes only the context and screen names for platform methods', async () => {
+    const result = await runCode("await screen.reload();\nawait context.cookies();\nreturn [typeof browser, typeof device, context.platform, typeof context.metadata.browser].join(' ');");
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toMatch(/^Returned: "undefined function undefined web string"\n/);
-    // The alias goes to the shown tab, which the code may change on any line, so a screen member keeps it.
-    expect(result.text).toContain('await browser.reload();\n');
-    expect(result.text).not.toContain('await screen.reload();');
+    expect(result.text).toMatch(/^Returned: "undefined undefined web string"\n/);
+    expect(result.text).toContain('await screen.reload();\n');
     expect(result.text).toContain('await context.cookies(); -> ');
-    const drafted = await runCode('await expect(screen).toHaveURL(/./); await expect(browser).toHaveTitle(/.*/);');
-    expect(drafted.isError, drafted.text).toBe(false);
-    expect(drafted.text).toContain('await expect(browser).toHaveTitle(/.*/);');
   });
 
   it("gives the code's screen the window members a test's screen has, on the first tab", async () => {
@@ -274,22 +269,20 @@ return (await screen.reload()) === undefined;`);
     expect(result.text).toMatch(/^Returned: "Run code title true false function"\n/);
   });
 
-  it('keeps the alias for a screen member while another tab is in front, where screen. would reach the first tab', async () => {
+  it('keeps screen bound to the first tab across calls', async () => {
     const opened = await runCode("await screen.navigate('/');\nconst tab = await context.newScreen();\nawait tab.activate();");
     expect(opened.isError, opened.text).toBe(false);
-    const result = await runCode('await browser.reload();');
+    const result = await runCode('await screen.reload();');
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('await browser.reload();\n');
-    expect(result.text).not.toContain('await screen.reload();');
+    expect(result.text).toContain('await screen.reload();\n');
     const closed = await runCode('const [, tab] = await context.screens();\nawait tab.close();');
     expect(closed.isError, closed.text).toBe(false);
   });
 
-  it('keeps the alias for a screen member after the code itself brings another tab to the front', async () => {
-    const result = await runCode("await screen.navigate('/');\nconst tab = await context.newScreen();\nawait tab.activate();\nawait browser.reload();\nawait tab.close();");
+  it('keeps screen bound to the first tab after activating another tab', async () => {
+    const result = await runCode("await screen.navigate('/');\nconst tab = await context.newScreen();\nawait tab.activate();\nawait screen.reload();\nawait tab.close();");
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toContain('await browser.reload();\n');
-    expect(result.text).not.toContain('await screen.reload();');
+    expect(result.text).toContain('await screen.reload();\n');
   });
 
   it("bounds screen.navigate() by the call's timeout, and a line's own timeout over it", async () => {
@@ -316,11 +309,11 @@ return [code, elapsed];`;
     expect(ownElapsed).toBeLessThan(4_500);
   });
 
-  it('keeps the alias for a member only the alias has, where context. would name nothing', async () => {
-    const result = await runCode('const tab = await browser.newTab();\nawait tab.close();\nreturn typeof context.newTab;');
+  it('records a tab through the context that created it', async () => {
+    const result = await runCode('const tab = await context.newScreen();\nawait tab.close();\nreturn typeof context.newTab;');
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toMatch(/^Returned: "undefined"\n/);
-    expect(result.text).toMatch(/const (newTab\d+) = await browser\.newTab\(\);\n(?:\d+\. )?await \1\.close\(\);\n/);
+    expect(result.text).toMatch(/const (newScreen\d+) = await context\.newScreen\(\);\n(?:\d+\. )?await \1\.close\(\);\n/);
     expect(result.text).not.toContain('context.newTab');
   });
 
@@ -575,7 +568,7 @@ await expect(screen.getByTestId('plain')).toHaveText('nothing yet');`, 300);
 console.log(key);
 console.log('key:', key);
 for (const line of key.split('\\n')) console.log(line);
-await browser.evaluate((text) => { throw new Error(text); }, key);`);
+await screen.evaluate((text) => { throw new Error(text); }, key);`);
       expect(logged.isError).toBe(true);
       expect(logged.text).toContain('console:\n   <secret:deployKey>\n   key: <secret:deployKey>\n   <secret:deployKey>\n');
       expect(logged.text).toMatch(/\n1\. failed: .*\n   [A-Z_]+: <secret:deployKey>\n/);

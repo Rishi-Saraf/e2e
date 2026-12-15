@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIRST_SCREEN, type EngineCall, type EngineSessionHandle, type EngineWorker } from '@e2e-dev/core/engine';
+import { FIRST_SCREEN, type EngineCall, type EngineSessionHandle, type EngineRuntime } from '@e2e-dev/core/engine';
 import { createHandleSession } from '@e2e-dev/core/lib/engine/session';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { surfaceOf } from '../../src/index.ts';
@@ -63,9 +63,9 @@ describe('observation tabs', () => {
     let listed = 0;
     let hook: (() => Promise<void>) | undefined;
     let opened: PlaywrightSurface | undefined;
-    const watched: EngineWorker = {
-      open: async (options) => {
-        const handle = await worker.open(options);
+    const watched: EngineRuntime = {
+      launch: async (options) => {
+        const handle = await worker.launch(options);
         opened = handle;
         const screens = handle.screens;
         return new Proxy(handle, {

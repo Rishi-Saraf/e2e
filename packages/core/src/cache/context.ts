@@ -1,14 +1,4 @@
-/**
- * Per-attempt cache context.
- *
- * Built by the runner once per attempt and handed to the agent tier: the
- * resolved store, key derivation over the attempt's fixed identity, and the
- * staging ground for trace writes. Replay is eligible only on a first attempt
- * — a retry exists because something already went wrong, so it runs fresh and
- * re-records — unless `cache.strict` is on. A strict run treats the store as
- * the reviewed source of truth: every attempt replays, and nothing is written
- * or evicted, whatever the configured mode.
- */
+/** Replay keys and staged writes for one caller. Strict caches always replay and never write. */
 
 import type { CacheStrictSource, ResolvedCacheConfig } from '../config/resolve.ts';
 import { canonicalJson } from '../internal/ids.ts';
@@ -207,32 +197,25 @@ export interface SurvivedFailure {
  * so the same rule evicts it when nothing confirmed it; when something did,
  * it is left exactly as it was found, but for what `completeProvenance`
  * writes in.
- *
- * `place` says where a staged step stands in the record `settlement` counts
- * by, for a cache that staged by the indexes of another record (the one of
- * a context `context.create()` made, whose steps are told in the test's):
- * the outcomes are keyed by that place. A step with none there was
- * confirmed by nothing, and has no outcome to tell.
  */
 export async function settleStagedTraces(
   context: AgentCacheContext,
   settlement: AttemptSettlement | undefined,
-  place: (stepIndex: number) => number | undefined = (stepIndex) => stepIndex,
 ): Promise<ReadonlyMap<number, CacheWrite>> {
   const outcomes = new Map<number, CacheWrite>();
   const staged = context.staged.splice(0);
   for (const entry of staged) {
-    const at = place(entry.stepIndex);
+    const at = entry.stepIndex;
     const tell = (write: CacheWrite): void => {
-      if (at !== undefined) outcomes.set(at, write);
+      outcomes.set(at, write);
     };
     if (entry.kind === 'decided') {
       tell(entry.outcome);
       continue;
     }
     if (settlement === undefined || context.mode !== 'read-write') continue;
-    const failure = at === undefined ? undefined : settlement.survived?.find((survived) => at >= survived.from && at <= survived.through);
-    const confirmed = at !== undefined && failure === undefined && at < settlement.lastVerifiedStepIndex;
+    const failure = settlement.survived?.find((survived) => at >= survived.from && at <= survived.through);
+    const confirmed = failure === undefined && at < settlement.lastVerifiedStepIndex;
     try {
       if (!confirmed) {
         // A kept entry existed for certain, so deleting it is an eviction; a
@@ -274,12 +257,12 @@ export function createAgentCacheContext(options: {
   readonly projectId: string;
   readonly testId: string;
   readonly target: CacheTargetIdentity;
-  readonly attemptIndex: number;
-  /** The file store's listing under `cache.strict`, shared by the attempts of one worker and target (`storedRecordingsFor`). */
+  readonly replay?: boolean;
+  /** Shared file listing for strict replay. */
   readonly recordings?: StoredRecordings | undefined;
   /**
    * The name of the context whose agent steps these are, for one
-   * `context.create()` made beside the test's own (`StepRecord.actor`). It
+   * `launch()` made beside the test's own (`StepRecord.actor`). It
    * joins each key and each entry's step, so two contexts given the same
    * instruction record and replay apart, each counting its own occurrences.
    */
@@ -309,7 +292,7 @@ export function createAgentCacheContext(options: {
   return {
     mode,
     store,
-    replayEligible: strict || options.attemptIndex === 0,
+    replayEligible: strict || options.replay !== false,
     strict:
       options.cache.strict === false
         ? false

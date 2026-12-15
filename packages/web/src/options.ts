@@ -4,12 +4,14 @@
  * target's `app`.
  */
 
-import { ConfigurationError, type ViewportSize } from '@e2e-dev/core/engine';
+import { ConfigurationError, rejectUnknownOptions, TestError, type ViewportSize } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 import type { CdpEndpointResolver } from './cdp-recovery.ts';
 import type { WebInitScript } from './init-scripts.ts';
 import type { WebMedia } from './media.ts';
+import { obj } from './objects.ts';
 import type { BrowserProvider } from './provider.ts';
+import type { WebSettings } from './worker.ts';
 
 /**
  * Attach to a remote browser over CDP instead of launching a local one. The
@@ -54,9 +56,11 @@ export interface WebScreencastOptions {
 
 /** Options of the browser engine. */
 export interface WebOptions {
+  /** Give each context its own local browser process. By default contexts share the worker's browser. */
+  readonly dedicatedProcess?: boolean;
   /**
    * Browser to launch, `chromium` by default. A `BrowserProvider` leases
-   * hosted browsers instead: one per worker slot at `prepare`, or one per
+   * hosted browsers instead: one per worker slot at `provision`, or one per
    * attempt, each attached to over CDP and released when its scope ends. A
    * provider implies chromium and excludes `connect`.
    */
@@ -176,14 +180,17 @@ export interface WebOptions {
   /**
    * Launches the browser with WebMCP, the experimental browser API a page
    * registers tools through (`document.modelContext`, `navigator.modelContext`
-   * on Firefox), so `context.webmcp` can list and call them. Off by default:
+   * on Firefox), so `screen.webMcp` can list and call them. Off by default:
    * with it the page sees an API most browsers do not have yet. Chromium and
    * Firefox, and only for a browser the engine launches; one reached through
    * `connect` or a provider has to be started with `--enable-features=WebMCP`
    * itself.
    */
-  readonly webmcp?: boolean;
+  readonly webMcp?: boolean;
 }
+
+/** Per-context overrides accepted by launch(). */
+export type WebLaunchOptions = Pick<WebOptions, 'dedicatedProcess' | 'viewport' | 'locale' | 'timezoneId'>;
 
 type PersistentSettings = {
   readonly connect?: WebConnectOptions | undefined;
@@ -209,4 +216,110 @@ export function persistentContextLimit(settings: PersistentSettings): Configurat
     'UNSUPPORTED_CAPABILITY',
     `context.storage.clear() is unavailable with ${persistentMode(settings) ?? 'a persistent context'}: it replaces the browser context, and the context rides one persistent context${leased ? '; every context already starts on a fresh browser, and scope "worker" can clear one mid-test' : ''}`,
   );
+}
+
+/** The options applied when the engine creates a browser context, which a persistent context never is. */
+const CREATION_OPTION_KEYS = ['headers', 'userAgent', 'locale', 'timezoneId', 'deviceScaleFactor'] as const satisfies readonly (keyof WebOptions)[];
+
+/** Validate the final context settings before provisioning a remote browser. */
+export function validateContextOptions(options: WebSettings, launch = false): void {
+  const invalid = (key: string, message: string) => launch
+    ? new TestError('INVALID_ARGUMENT', `web launch overrides.${key} ${message}`)
+    : new ConfigurationError('INVALID_CONFIG', `web({ ${key} }) ${message}`);
+  const { dedicatedProcess, locale, timezoneId, viewport, headers } = options;
+  if (typeof dedicatedProcess !== 'boolean') throw invalid('dedicatedProcess', 'must be a boolean');
+  if (dedicatedProcess && (options.connect !== undefined || options.provider !== undefined)) {
+    throw invalid('dedicatedProcess', 'requires a local browser');
+  }
+  if (locale !== undefined) {
+    if (typeof locale !== 'string' || !isLanguageTag(locale)) {
+      throw invalid('locale', `must be a BCP 47 language tag such as "de-DE", got ${JSON.stringify(locale)}`);
+    }
+    if (headers && Object.keys(headers).some((name) => name.toLowerCase() === 'accept-language')) {
+      throw invalid('locale', 'and an accept-language header in web({ headers }) conflict; set locale only');
+    }
+  }
+  if (timezoneId !== undefined && (typeof timezoneId !== 'string' || !isTimeZone(timezoneId))) {
+    throw invalid('timezoneId', `must be an IANA time zone such as "Europe/Berlin", got ${JSON.stringify(timezoneId)}`);
+  }
+  if (viewport !== undefined && viewport !== null) {
+    const problem = pixelSizeProblem(viewport);
+    if (problem) throw invalid('viewport', problem);
+  }
+  if (options.deviceScaleFactor !== undefined && viewport === null) {
+    if (launch) throw invalid('viewport', 'cannot be null when web({ deviceScaleFactor }) is set');
+    throw invalid('deviceScaleFactor', 'needs a viewport size; viewport: null leaves the window at its own scale');
+  }
+  const mode = persistentMode(options);
+  const creationOptions = CREATION_OPTION_KEYS.filter((key) => options[key] !== undefined);
+  if (mode !== undefined && creationOptions.length > 0) {
+    const message = `${mode} uses a persistent context; ${creationOptions.join(', ')} ${creationOptions.length === 1 ? 'requires' : 'require'} a newly created context`;
+    if (launch) throw new TestError('INVALID_ARGUMENT', `web launch overrides: ${message}`);
+    throw new ConfigurationError('INVALID_CONFIG', message);
+  }
+}
+
+/** Resolve a launch against the engine defaults. */
+export function contextSettings(settings: WebSettings, overrides?: WebLaunchOptions): WebSettings {
+  if (overrides === undefined) return settings;
+  rejectUnknownOptions('web launch overrides', overrides, ['dedicatedProcess', 'viewport', 'locale', 'timezoneId']);
+  const resolved = { ...settings, ...obj(overrides) };
+  validateContextOptions(resolved, true);
+  return resolved;
+}
+
+/**
+ * True when `tag` names a language the browser can run in: a Unicode locale
+ * `Intl.Locale` parses, other than the undetermined `und`, which Chromium
+ * refuses at context creation as it does a private-use-only tag.
+ */
+function isLanguageTag(tag: string): boolean {
+  try {
+    const { language } = new Intl.Locale(tag);
+    return language !== undefined && language !== 'und';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when `timeZone` is an IANA name `Intl` resolves, spelled with its own
+ * case. Node also takes an offset (`+01:00`) and any casing (`europe/berlin`),
+ * both of which Chromium refuses; an alias resolving to another name
+ * (`US/Eastern`) is fine.
+ */
+function isTimeZone(timeZone: string): boolean {
+  if (/^[+-]/.test(timeZone)) return false;
+  try {
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
+    return resolved === timeZone || resolved.toLowerCase() !== timeZone.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/** A `{ width, height }` size in whole pixels, each at least 1, with no other key; `option` names it in the message. */
+export function validatePixelSize(option: string, size: unknown): void {
+  const problem = pixelSizeProblem(size);
+  if (problem) throw new ConfigurationError('INVALID_CONFIG', `${option} ${problem}`);
+}
+
+function pixelSizeProblem(size: unknown): string | undefined {
+  const fields = isPlainObject(size) ? size : {};
+  const { width, height } = fields as { width?: unknown; height?: unknown };
+  const unknownKey = Object.keys(fields).find((key) => key !== 'width' && key !== 'height');
+  if (unknownKey !== undefined) {
+    return `has unknown key "${unknownKey}"; it is { width, height }`;
+  }
+  if (!Number.isInteger(width) || !Number.isInteger(height) || (width as number) < 1 || (height as number) < 1) {
+    return 'must be { width, height } in whole pixels, each at least 1';
+  }
+  return undefined;
+}
+
+/** An object literal (or `Object.create(null)`): not an array, a class instance, or a primitive. */
+export function isPlainObject(value: unknown): value is object {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }

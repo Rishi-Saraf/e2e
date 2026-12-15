@@ -4,7 +4,7 @@
  * the header, failures, and summary stay the ones `list` prints.
  */
 
-import type { ResultStatus } from '@e2e-dev/core/lib/run/records';
+import type { ResultStatus } from '../run/records.ts';
 import type { OutputStream } from '../run/process-output.ts';
 
 export interface TerminalProgress {

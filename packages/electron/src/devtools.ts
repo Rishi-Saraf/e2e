@@ -82,7 +82,7 @@ const PAGE_READ = `(options, selectors, screen) => {
 
 /**
  * Attaches to every window the app opens from here on, each held before its
- * first document runs a script until `startWithReaderScripts` lets it go. A
+ * first document runs a script until `startWindow` lets it go. A
  * window already running when this is sent is attached and not held.
  */
 export async function holdNewWindows(root: Session): Promise<void> {
@@ -90,16 +90,16 @@ export async function holdNewWindows(root: Session): Promise<void> {
 }
 
 /**
- * Registers the scripts the reader depends on, before the app's own scripts
- * in every document the window loads from here on and at once in the one it
- * already shows, then lets a held window run. A held window answers nothing
- * until it runs, so the release goes out behind the scripts without waiting
- * for their answers: the session takes its commands in order. A window that
- * was not held is not waiting, and the release does nothing.
+ * An inline script can open a blocking dialog as soon as the window runs.
+ * Queue the event subscriptions and reader scripts before releasing it.
+ * A held window may only answer Page.enable once released.
  */
-export function startWithReaderScripts(session: Session): void {
+export function startWindow(session: Session): Promise<void> {
+  const enabled = session.send('Page.enable');
+  session.send('Runtime.enable').catch(() => undefined);
   for (const source of READER_INIT_SCRIPTS) session.send('Page.addScriptToEvaluateOnNewDocument', { source, runImmediately: true }).catch(() => undefined);
   session.send('Runtime.runIfWaitingForDebugger').catch(() => undefined);
+  return enabled;
 }
 
 let objectGroups = 0;

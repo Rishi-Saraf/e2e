@@ -12,7 +12,7 @@ import type { ExploreBudgets, ExploreProgress, OpenedStep } from '../explore/pro
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import type { ReportExplore, ReportExploreFinding, ReportExploreStep } from '../report/build.ts';
-import type { ArtifactRecord } from '@e2e-dev/core/lib/run/records';
+import type { ArtifactRecord } from '../run/records.ts';
 import { ENDED_TEXT, orderFindings, SEVERITY_WORDS, stepCountParts } from './explore-text.ts';
 import type { StepEvent } from '@e2e-dev/core/lib/run/steps';
 import {

@@ -126,7 +126,6 @@ test.describe('screen.keyboard and a window\'s page', () => {
 
   test('carries held keys and mouse buttons across windows, and releases them on up or window close', async ({ context, screen }) => {
     const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
-    await expect(expect(settings).toHaveClass(screen.locator('body'), 'home')).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
     const watchPointer = (window: typeof screen): Promise<void> =>
       window.evaluate(() => {
         const win = globalThis as unknown as {
@@ -424,7 +423,7 @@ test.describe('expect(screen) and the fixture\'s waits', () => {
     expect(await failure(expect(screen).toHaveTitle('Sign In', { timeout: 20_000 }))).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('renderer crashed') });
     expect(Date.now() - started).toBeLessThan(10_000);
     // A class read goes through the same wait, and ends the same way.
-    expect(await failure(expect(screen).toHaveClass(screen.locator('body'), 'x', { timeout: 20_000 }))).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('renderer crashed') });
+    expect(await failure(expect(screen.locator('body')).toHaveClass('x', { timeout: 20_000 }))).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('renderer crashed') });
     // Reloaded, as the error says to: the wait goes on to the page that loads.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.reload());
     await expect(screen).toHaveTitle('Sign In', { timeout: 5000 });
@@ -476,11 +475,11 @@ test.describe('expect(screen) and the fixture\'s waits', () => {
     await app.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
     await expect(screen.getByRole('heading', 'Controls')).toBeVisible();
     const scan = screen.getByTestId('glyph-button');
-    await expect(screen).toHaveClass(screen.locator('i.glyph'), 'glyph');
-    await expect(screen).toHaveClass(screen.locator('i.glyph'), /^gly/);
-    await expect(screen).not.toHaveClass(scan, 'glyph');
+    await expect(screen.locator('i.glyph')).toHaveClass('glyph');
+    await expect(screen.locator('i.glyph')).toHaveClass(/^gly/);
+    await expect(scan).not.toHaveClass('glyph');
     // An element with no class attribute has no class list, which the empty one does not match.
-    expect(await failure(expect(screen).toHaveClass(scan, '', { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('observed: no class attribute') });
+    expect(await failure(expect(scan).toHaveClass('', { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('observed: no class attribute') });
     // It polls: the page sets the class a moment later.
     await screen.evaluate(() => {
       const page = globalThis as unknown as { document: { querySelector(selector: string): { className: string } } };
@@ -488,11 +487,11 @@ test.describe('expect(screen) and the fixture\'s waits', () => {
         page.document.querySelector('[data-testid="glyph-button"]').className = 'dimmed  busy';
       }, 200);
     });
-    await expect(screen).toHaveClass(scan, 'dimmed busy');
+    await expect(scan).toHaveClass('dimmed busy');
     // A string is the whole class list, not one of its classes.
-    await expect(screen).not.toHaveClass(scan, 'dimmed');
+    await expect(scan).not.toHaveClass('dimmed');
     // A node that never comes is the assertion's failure; several are the locator's.
-    expect(await failure(expect(screen).toHaveClass(screen.locator('.no-such'), 'x', { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('observed: no node') });
-    expect(await failure(expect(screen).toHaveClass(screen.locator('button'), 'x'))).toMatchObject({ code: 'LOCATOR_AMBIGUOUS' });
+    expect(await failure(expect(screen.locator('.no-such')).toHaveClass('x', { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('observed: no node') });
+    expect(await failure(expect(screen.locator('button')).toHaveClass('x'))).toMatchObject({ code: 'LOCATOR_AMBIGUOUS' });
   });
 });

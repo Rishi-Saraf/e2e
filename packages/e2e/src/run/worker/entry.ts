@@ -8,9 +8,8 @@
 import { collectFromRegistration, type CollectedTest } from '../../collect/collect.ts';
 import { collectFile } from '../../collect/collect-file.ts';
 import type { ModuleRegistration } from '../../collect/registry.ts';
-import type { TestTargetPair } from '../../collect/select.ts';
 import { loadConfigModule } from '../../config/load.ts';
-import { assignPorts, resolveProjectConfig } from '@e2e-dev/core/lib/config/resolve';
+import { assignPorts, resolveProjectConfig } from '../../config/project.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { AiTraceRecorder, registerAiTraceRecorder } from '@e2e-dev/core/lib/internal/ai-trace';
@@ -19,19 +18,19 @@ import { classifyError, ConfigurationError, serializeError } from '@e2e-dev/core
 import { StreamRedactor } from '@e2e-dev/core/lib/internal/redact';
 import { ConfigLoadHold, writtenChunk } from '../process-output.ts';
 import { processSecrets, registerStaticSecrets, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
-import { SessionStore } from '@e2e-dev/core/lib/run/sessions';
+import type { HostAvailability, ReserveHost } from '@e2e-dev/core/lib/run/reservations';
+import { SessionStore } from '../sessions.ts';
 import { copyServiceValues, type ServiceReply } from '../services.ts';
 import type {
   ChildProcessInbound,
   ChildProcessOutbound,
   OutputMessage,
   RunUnitMessage,
-  WirePair,
   WorkerBootstrap,
   WorkerToMain,
 } from './protocol.ts';
 import { inHeldTestToolCall } from './held-test-tool-scope.ts';
-import { TargetWorker, type ResolveUnitPairs, type TargetWorkerDeps } from './session.ts';
+import { TargetWorker, type TargetWorkerDeps } from './session.ts';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { claimRunCodeStray } from '../../session-tools/code-strays.ts';
 
@@ -151,6 +150,24 @@ function captureOutput(pairInFlight: () => OutputMessage['pair']): () => void {
 const serviceCalls = new Map<string, (reply: ServiceReply) => void>();
 let serviceCallCount = 0;
 
+const waiting = new Map<number, (held: HostAvailability) => void>();
+let nextHost = 0;
+
+/** Resource descriptors and cleanup stay local. Only IDs and capacity cross the channel. */
+const reserveHost: ReserveHost = (engine, target) => {
+  const id = ++nextHost;
+  const ready = new Promise<HostAvailability>((resolve) => waiting.set(id, resolve));
+  void send({ type: 'reserve-host', id, engine, target });
+  return {
+    ready,
+    commit: (allocation) => void send({ type: 'commit-host', id, allocation }),
+    release: () => {
+      waiting.delete(id);
+      void send({ type: 'release-host', id });
+    },
+  };
+};
+
 function fatal(cause: unknown): void {
   send({ type: 'fatal', error: serializeError(classifyError(cause)) });
   exitAfterFlush(1);
@@ -205,24 +222,14 @@ async function bootstrap(
   };
   // A registration serves every unit of its file this worker runs, so its tests are collected one time.
   const testsById = new WeakMap<ModuleRegistration, ReadonlyMap<string, CollectedTest>>();
-  const resolvePairs: ResolveUnitPairs = async (unit, reusable) => {
+  const loadTests: TargetWorkerDeps['loadTests'] = async (unit, reusable) => {
     const registration = reusable ?? (await importUnit(unit));
     let byId = testsById.get(registration);
     if (byId === undefined) {
       const collected = collectFromRegistration(config.projectRoot, unit.absolutePath, registration);
       testsById.set(registration, (byId = new Map(collected.tests.map((test) => [test.id, test]))));
     }
-    const pairs: TestTargetPair[] = [];
-    const missing: WirePair[] = [];
-    for (const wire of unit.pairs) {
-      const test = byId.get(wire.test.id);
-      if (test === undefined) {
-        missing.push(wire);
-        continue;
-      }
-      pairs.push({ test, target, agent: wire.agent, repeat: wire.repeat, options: wire.options, disposition: 'run', skip: undefined });
-    }
-    return { pairs, missing, registration };
+    return { tests: byId, registration };
   };
 
   return {
@@ -238,9 +245,10 @@ async function bootstrap(
     rerunDir: message.rerunDir,
     headed: message.headed,
     workerSlot: message.workerSlot,
-    ...(message.worker === undefined ? {} : { worker: message.worker }),
+    resource: message.resource,
+    reserveHost,
     isolated: true,
-    resolvePairs,
+    loadTests,
     debug,
     holdSteps: message.holdSteps,
     services: copyServiceValues(message.services, (call, args) => {
@@ -329,6 +337,12 @@ function main(): void {
         () => bootstrap(message.bootstrap, debug, aiTrace),
       );
       worker.start();
+      return;
+    }
+
+    if (message.type === 'host-ready') {
+      waiting.get(message.id)?.(message.held);
+      waiting.delete(message.id);
       return;
     }
 

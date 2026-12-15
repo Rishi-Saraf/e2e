@@ -170,9 +170,8 @@ Behavior:
   arrival, after the first redaction, so that it ends in
   `…[cut: <n> more characters]` and is 65,536 characters long at most.
   Secrets learned later only match if they appear in full before the cut.
-- Each attempt, retry, serial group member, and
-  [`context.create()`](/reference/context#create) context starts with an
-  empty stream.
+- Each attempt, retry, serial group member and context opened by the
+  [`launch` fixture](/reference/context#launch) starts with an empty stream.
 - Entries arrive asynchronously. Wait for the expected UI change, or use
   [`expect.poll`](/reference/expect#polling-a-value), before calling
   `snapshot()`.

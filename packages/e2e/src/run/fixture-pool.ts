@@ -14,9 +14,9 @@
 
 import { planAttempt, type FixtureInputs, type FixturePlan, type FixtureUser, type PlannedFixture } from '../collect/fixture-plan.ts';
 import type { FixtureDefinition, RegisteredTest, TestBody, TestHook } from '../collect/registry.ts';
-import { HELD_FIXTURES, withHeldOverrides, type HeldOverrides } from '@e2e-dev/core/lib/run/context';
-import { builtInFixtures, type BuiltInFixtures, type BuiltInTarget } from '@e2e-dev/core/lib/run/fixtures';
-import { pollLineage, type PollLineage } from '@e2e-dev/core/lib/expect/poll-scope';
+import { HELD_FIXTURES, withHeldOverrides, type HeldOverrides } from './test-context.ts';
+import type { BuiltInTarget } from '../collect/built-ins.ts';
+import { pollLineage, type PollLineage } from '../expect/poll-scope.ts';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 
 /** Reads one built-in fixture by name, off whatever attempt runs the code. */
@@ -34,10 +34,10 @@ export function attemptBuiltIns(fixtures: object): BuiltInReader {
  * returned by `unavailable`.
  */
 export function attemptlessBuiltIns(target: BuiltInTarget, services: Readonly<Record<string, unknown>>, unavailable: (name: string) => Error): BuiltInReader {
-  const builtIns = builtInFixtures(target, services);
   return (name) => {
-    if (builtIns.needsAttempt(name)) throw unavailable(name);
-    return builtIns.attemptless(name);
+    if (name === 'platform') return target.platform;
+    if (name === 'services') return services;
+    throw unavailable(name);
   };
 }
 
@@ -155,11 +155,11 @@ export class WorkerFixturePool {
   private readonly active: FixtureTeardown[] = [];
   private closed = false;
 
-  private readonly builtInFixtures: BuiltInFixtures;
+  readonly builtIn: BuiltInReader;
 
   /** `services` holds the service values started by the worker's entry point for the `services` fixture. */
   constructor(target: BuiltInTarget, services: Readonly<Record<string, unknown>> = {}) {
-    this.builtInFixtures = builtInFixtures(target, services);
+    this.builtIn = attemptlessBuiltIns(target, services, (name) => new Error(`a worker fixture reached the test fixture "${name}"`));
   }
 
   /**
@@ -206,16 +206,6 @@ export class WorkerFixturePool {
     this.closed = true;
     this.instances.clear();
     return this.active.splice(0).toReversed();
-  }
-
-  /**
-   * Returns built-in fixture `name` for a worker fixture: one derived from
-   * the target or worker. The plan refuses a worker fixture that names a
-   * test fixture, so any other name is a runner bug.
-   */
-  builtIn(name: string): unknown {
-    if (this.builtInFixtures.needsAttempt(name)) throw new Error(`a worker fixture reached the test fixture "${name}"`);
-    return this.builtInFixtures.attemptless(name);
   }
 }
 

@@ -4,11 +4,11 @@
   "description": "The e2e documentation pages and their checks",
   "type": "module",
   "scripts": {
-    "check": "node ../scripts/check-docs-browser.ts && node ../scripts/check-docs-examples.ts && node ../scripts/check-docs-package-managers.ts && node ../scripts/check-docs-anchors.ts && node ../scripts/check-docs-logos.ts && node ../scripts/check-docs-mdx.ts && node ../scripts/check-docs-versions.ts && node ../scripts/check-docs-translations.ts",
+    "check": "node ../scripts/check-docs-examples.ts && node ../scripts/check-docs-package-managers.ts && node ../scripts/check-docs-anchors.ts && node ../scripts/check-docs-logos.ts && node ../scripts/check-docs-mdx.ts && node ../scripts/check-docs-versions.ts && node ../scripts/check-docs-translations.ts",
     "typecheck": "tsc --noEmit --project examples/tsconfig.json"
   },
   "devDependencies": {
-    "@ai-sdk/typesafe-ai": "3.0.50",
+    "@ai-sdk/typesafe-ai": "3.0.51",
     "@e2e-dev/argent-cloud": "workspace:*",
     "@e2e-dev/browser-run": "workspace:*",
     "@e2e-dev/browserstack": "workspace:*",
@@ -25,12 +25,12 @@
     "@openrouter/ai-sdk-provider": "3.1.0",
     "@playwright/test": "1.65.2",
     "@types/node": "26.6.12",
-    "agentmail": "0.5.57",
-    "ai": "7.1.4",
-    "e2b": "2.67.1",
+    "agentmail": "0.5.59",
+    "ai": "7.1.5",
+    "e2b": "2.68.0",
     "e2e": "workspace:*",
     "emulate": "0.15.0",
-    "resend": "6.43.1",
+    "resend": "6.45.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "zod": "4.6.7"

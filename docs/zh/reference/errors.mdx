@@ -175,7 +175,6 @@ export class AgentError extends Error {
 | `SERVICE_START_FAILED` | [服务](/services)的 `start` 函数抛出异常、未 `yield` 就结束、不是异步生成器，或未在 `startupTimeout` 内 `yield`。所有已启动的服务会被停止 | infrastructure | 3 |
 | `SERVICE_STOP_FAILED` | [服务](/services)在 `yield` 之后的代码抛出异常、第二次 `yield`，或未在服务的 `shutdownTimeout` 内完成。记录为清理错误 | infrastructure | 3 |
 | `BROWSER_INSTALL_FAILED` | 浏览器准备失败 | infrastructure | 3 |
-| `BROWSER_LAUNCH_FAILED` | 浏览器无法启动或创建会话。请查看消息中失败的步骤、浏览器输出（如有）和原始错误 | infrastructure | 3 |
 | `ELECTRON_INSTALL_FAILED` | `@e2e-dev/electron` 无法下载项目 `electron` 包对应的 Electron 二进制文件，或工作进程在缺少该文件时启动（跳过了引擎 prepare 步骤的宿主）；或无法下载录制视频所需的 ffmpeg | infrastructure | 3 |
 | `WORKER_INIT_FAILED` | 自上一个工作进程就绪以来，某测试目标的工作进程连续两次启动失败。工作进程在就绪前退出，或报告未捕获异常或未处理的拒绝，均算作启动失败。该测试目标剩余的测试会被跳过 | infrastructure | 3 |
 | `WORKER_EXIT` | 工作进程运行文件时意外退出。正在执行的测试因 `WORKER_CRASH` 失败，该文件中的其他测试被跳过。退出前已完成的尝试保留在报告中。如果未处理的拒绝导致工作进程结束（参阅 `UNHANDLED_REJECTION`），运行错误是该拒绝，而非此错误 | infrastructure | 3 |

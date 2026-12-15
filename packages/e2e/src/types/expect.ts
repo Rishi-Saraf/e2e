@@ -3,7 +3,7 @@
  * matchers. Re-exported from the package entry.
  */
 
-import type { AppScreenshotOptions, Expectable, Locator, PassOptions, Role, RoleAlias, Screen, ScreenshotOptions, StandardSchemaV1, TextMatch, WebResponse } from '@e2e-dev/core/lib/types';
+import type { ScreenScreenshotOptions, Locator, PassOptions, Role, RoleAlias, Screen, ScreenshotOptions, StandardSchemaV1, TextMatch, WebResponse, WindowScreen } from '@e2e-dev/core/lib/types';
 
 /**
  * The locator matchers. An option a matcher does not take, or a flag that is
@@ -62,6 +62,8 @@ export interface AsyncExpectation {
   /** Waits for the attribute to be present; with `value`, for it to match. */
   toHaveAttribute(name: string, options?: { timeout?: number }): Promise<void>;
   toHaveAttribute(name: string, value: TextMatch, options?: TextMatcherOptions): Promise<void>;
+  /** Waits for the element's `class` attribute to match: a string is the whole normalized class list, a RegExp is tested against it. */
+  toHaveClass(expected: TextMatch, options?: { readonly timeout?: number }): Promise<void>;
   /** Waits for an exact match count. */
   toHaveCount(expected: number, options?: { timeout?: number }): Promise<void>;
   /** Waits for an accessible name. */
@@ -86,12 +88,28 @@ export interface ScreenExpectation {
    * named after the test. A missing one is written and the matcher fails;
    * `--update-snapshots` rewrites one that differs.
    */
-  toHaveScreenshot(name: string, options?: ScreenScreenshotOptions): Promise<void>;
-  toHaveScreenshot(options?: ScreenScreenshotOptions): Promise<void>;
+  toHaveScreenshot(name: string, options?: ScreenshotAssertionOptions): Promise<void>;
+  toHaveScreenshot(options?: ScreenshotAssertionOptions): Promise<void>;
+}
+
+/** The `expect(screen)` matchers on a windowed screen (browser tab, Electron window, or desktop window). */
+export interface WindowScreenExpectation extends ScreenExpectation {
+  /** Inverts the matcher. */
+  readonly not: WindowScreenExpectation;
+  /** Waits for the current title to match. */
+  toHaveTitle(expected: TextMatch, options?: { readonly timeout?: number }): Promise<void>;
+}
+
+/** The `expect(screen)` matchers on a screen backed by a web document (browser tab or Electron window). */
+export interface BrowserScreenExpectation extends WindowScreenExpectation {
+  /** Inverts the matcher. */
+  readonly not: BrowserScreenExpectation;
+  /** Waits for the current URL to match; `ignoreCase` compares a string case-insensitively and adds the `i` flag to a RegExp, `false` removes it. */
+  toHaveURL(expected: string | RegExp, options?: { readonly ignoreCase?: boolean; readonly timeout?: number }): Promise<void>;
 }
 
 /** Options of `expect(screen).toHaveScreenshot`: those of a locator's, and the part of the screen `screen.screenshot` takes. */
-export interface ScreenScreenshotOptions extends ScreenshotOptions, AppScreenshotOptions {}
+export interface ScreenshotAssertionOptions extends ScreenshotOptions, ScreenScreenshotOptions {}
 
 /** Options of a locator matcher that compares text. */
 export interface TextMatcherOptions {
@@ -289,7 +307,7 @@ export type NegatedPollExpectation<T> = NegatedPromisedValueExpectation<T>;
 type NotAny<T> = 0 extends 1 & T ? never : T;
 
 /**
- * The `expect(actual)` call: a locator, `screen`, an engine fixture, or a
+ * The `expect(actual)` call: a locator, `screen`, a context, or a
  * value, told apart by the argument. The locator and screen overloads are
  * generic so a return-only generic such as `response.json<T>()` infers
  * nothing from them, and refuse `any` (a DOM `Response.json()`), so both
@@ -298,11 +316,12 @@ type NotAny<T> = 0 extends 1 & T ? never : T;
 export interface ExpectCall {
   /** `message` opens each assertion failure and an ambiguous locator's error, before the matcher and the locator it names. */
   <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
-  /** Engine matchers, such as a browser tab's `toHaveURL`, alongside the screen's own. */
-  <E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
+  /** `message` opens each assertion failure, before the matcher. */
+  <S extends WindowScreen & { url(): Promise<string> }>(actual: NotAny<S>, message?: string): BrowserScreenExpectation;
+  /** `message` opens each assertion failure, before the matcher. */
+  <S extends WindowScreen>(actual: NotAny<S>, message?: string): WindowScreenExpectation;
   /** `message` opens each assertion failure, before the matcher. */
   <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
-  <E extends object>(actual: Expectable<E>): E;
   <F extends () => unknown>(actual: NotAny<F>, message?: string): PassExpectation<F>;
   /** `message` opens the failure text, so a bare `expected false to be true` says which check it was. */
   <T>(actual: T, message?: string): ValueExpectation<T>;
@@ -312,11 +331,12 @@ export interface ExpectCall {
 export interface SoftExpectCall {
   /** `message` opens each assertion failure and an ambiguous locator's error, before the matcher and the locator it names. */
   <L extends Locator>(actual: NotAny<L>, message?: string): AsyncExpectation;
-  /** Engine matchers, such as a browser tab's `toHaveURL`, alongside the screen's own. */
-  <E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
+  /** `message` opens each assertion failure, before the matcher. */
+  <S extends WindowScreen & { url(): Promise<string> }>(actual: NotAny<S>, message?: string): BrowserScreenExpectation;
+  /** `message` opens each assertion failure, before the matcher. */
+  <S extends WindowScreen>(actual: NotAny<S>, message?: string): WindowScreenExpectation;
   /** `message` opens each assertion failure, before the matcher. */
   <S extends Screen>(actual: NotAny<S>, message?: string): ScreenExpectation;
-  <E extends object>(actual: Expectable<E>): E;
   <F extends () => unknown>(actual: NotAny<F>, message?: string): PassExpectation<F, SoftValueExpectation<F>, undefined>;
   /** `message` opens the failure text, so a bare `expected false to be true` says which check it was. */
   <T>(actual: T, message?: string): SoftValueExpectation<T>;

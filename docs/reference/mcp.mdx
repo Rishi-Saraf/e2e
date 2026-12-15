@@ -281,7 +281,7 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. Only web and mobile keep the deprecated `browser` and `device` names. |
+| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members flat on it (`context.cookies()`, `context.setLocale()`) are in scope, in a session attached to a held test too. |
 | `timeout` | Optional. How long each action, matcher, `screen.navigate()`, and `screen.back()` waits by default, in ms, 1 through 120000. |
 
 ```txt
@@ -300,8 +300,10 @@ Test lines: 2, 1 failed.
    LOCATOR_NOT_FOUND: locator matched no nodes within getByRole("button", name: "Save")
 ```
 
-- The code runs in the server's Node process with the objects a test body
-  gets. A call waits, matches, and fails as it does in a test, and a
+- The code runs in the server's Node process. The [`launch` fixture](/reference/context#launch)
+  is available to [a test run by MCP](#running-a-test) only. Interactive
+  `run_code` has no `launch` binding.
+- A call waits, matches, and fails as it does in a test, and a
   function you pass, such as a `context.route` handler, is called like a
   test's.
 - `return` a JSON value to get it back. `console.log` lines come back too.
@@ -365,8 +367,11 @@ name with the line it was thrown on.
 #### `test_lines`
 
 Returns, in order, the test lines from session actions and passing
-[`run_code`](#run_code) statements. Takes no arguments. A callback's local
-variables don't hide fixtures used outside it in the draft test body.
+[`run_code`](#run_code) statements. Takes no arguments.
+
+For a new test, the suggested signature lists `screen` first, followed by
+the other fixtures the draft uses. Names in comments don't count. A
+callback's local variables don't hide fixtures used outside it.
 
 After `open_session {test}`, the lines continue that test from where it
 stopped. After `open_session {attach}`, they belong at the held test's
@@ -796,6 +801,10 @@ On screen, closest to what the locator asked for:
   `expect`, `timeout`, `actionTimeout`, and `expect.timeout` as in a run.
   The session does not open the app URL or launch the pinned app first; the
   test opens the app itself.
+- **Multiple users.** The test can
+  [launch additional users](/reference/context#launch). MCP stays on the
+  default user's screen. `close_session` closes all remaining clients.
+  Run tests that need saved sessions with `e2e run`.
 - **Where it stops.** At the first failure, or at the end of the body. Nothing
   is torn down. The opening text leads with the outcome, as above, with the
   last 15 steps of a failed test. The session summary, the catalog, and the
@@ -828,7 +837,7 @@ On screen, closest to what the locator asked for:
 | --- | --- |
 | `NO_TESTS` | `test` selects no runnable test. The message names the cause, as for `e2e run`. |
 | `TEST_AMBIGUOUS` | `test` selects several tests. The message lists them as `file:line`. |
-| `SESSION_TEST_UNSUPPORTED` | The test is in a serial group, starts from a setup test's `session`, or runs as several agents. |
+| `SESSION_TEST_UNSUPPORTED` | The test is in a serial group, needs a setup test through `session` or `sessions`, or runs as several agents. |
 | `COLLECTION_ERROR` | A test file fails to collect, as for `e2e run`. |
 
 ## Running tests beside a session

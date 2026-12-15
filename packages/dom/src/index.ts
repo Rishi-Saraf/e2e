@@ -8,5 +8,5 @@ export type { FrameChild, LocatedFrame } from './project.ts';
 export { placeMasks, removeMasks } from './in-page/masks.ts';
 export type { MaskState } from './in-page/masks.ts';
 export { CLOSED_SHADOW_ROOTS_INIT_SCRIPT, CLOSED_SHADOW_ROOTS_KEY, MODAL_ORDER_INIT_SCRIPT, READER_INIT_SCRIPTS } from './document-scripts.ts';
-export { describeExpectedUrl, urlPattern } from './url-glob.ts';
+export { urlPattern } from './url-glob.ts';
 export { unreachableReason } from './unreachable.ts';

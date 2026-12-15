@@ -14,25 +14,25 @@
 
 import { z } from 'zod';
 import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { openInteractiveStep, type InteractiveStep } from '../agent/interactive-step.ts';
+import { openInteractiveSession } from '../agent/interactive-session.ts';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { isAgentError } from '@e2e-dev/core/lib/agent/error';
-import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { openInitialApp } from '@e2e-dev/core/lib/run/app';
-import { checkAgentTools, resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
-import { NEVER_ABORTS, abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
+import { resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
+import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { hasResidualSensitiveUrl, navigationLabel, redactUrlsInText } from '@e2e-dev/core/lib/internal/urls';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { allocateTargetPorts } from '../run/app-ports.ts';
 import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wire.ts';
-import { SharedProcesses } from '@e2e-dev/core/lib/run/process-pool';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { SharedProcesses } from '../run/process-pool.ts';
+import { outputLayout } from '../run/output.ts';
 import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import { openStandaloneAttempt, type OneShotAttempt } from './attempt.ts';
-import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from '../run/services.ts';
+import { openStandaloneSession, type StandaloneSession } from './standalone.ts';
+import type { RunServices } from '../run/services.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
-import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
+import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { selectStandaloneTest, testLocation } from '../run/standalone-test.ts';
 import { createSessionCatalog, isGrammarVerb, type SessionCatalog } from '../session-tools/catalog.ts';
 import { sessionFills, sessionSecretLines, sessionSecretParams } from '../session-tools/secrets.ts';
@@ -51,9 +51,8 @@ import { actionResult, catalogLine, catalogTool, toolSignature, defineMcpTool, d
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 /** A session nobody has touched for this long is closed, so no browser is left behind. */
 const SESSION_IDLE_MS = 30 * 60 * 1000;
-/** How long the attempt outlives its step, so a step that hit the TTL is still closed in order. */
+/** Time for cleanup after the session deadline. */
 const CLOSE_GRACE_MS = 60 * 1000;
-const SESSION_INSTRUCTION = 'Interactive session: a coding agent drives the app over MCP.';
 /** The `session` argument of every tool that takes one. */
 const SESSION_ARGUMENT = 'Session ID from open_session; optional while one session is open';
 /** Where an agent reads how to write a test, said in the server's instructions and every session's opening. */
@@ -66,8 +65,8 @@ interface LiveSession {
   /** Where the session's config came from, as the opening summary says it. */
   readonly origin: string;
   readonly headed: boolean;
-  readonly attempt: StandaloneAttempt;
-  readonly step: InteractiveStep;
+  readonly owner: StandaloneSession;
+  readonly commands: ReturnType<typeof openInteractiveSession>;
   readonly screen: ScreenPresenter;
   readonly catalog: SessionCatalog;
   /** The session's recordings, when the engine records video. */
@@ -76,10 +75,6 @@ interface LiveSession {
   readonly opened: readonly string[];
   /** Whether the session opened a pinned app via app.open() on startup. */
   openedApp: boolean;
-  /** Cancels the attempt wherever it is. */
-  readonly abort: AbortController;
-  /** The session's hold on its config's services, released after the attempt closes. */
-  readonly services: RunServices;
   idleTimer: NodeJS.Timeout | undefined;
   actions: number;
   readonly usage: SessionUsage;
@@ -241,22 +236,22 @@ export class SessionHost {
 
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
 
-    const { value, cleanupErrors } = await this.closeAttempt(live.attempt, live.services, live.abort, async () => {
-      await live.step.end({ status: 'passed', summary: `session closed: ${reason}` });
-
-      const outcome = await live.step.done;
-
-      // The recorder runs this after a start or stop still in flight, even one the step's deadline abandoned.
-      const saved = await live.recorder?.saveOnClose().catch((cause: unknown) =>
+    let saved: string | undefined;
+    let ended: unknown;
+    let cleanupErrors;
+    try {
+      await live.commands.close();
+      // A recording may still be saving when the session deadline interrupts a call.
+      saved = await live.recorder?.saveOnClose().catch((cause: unknown) =>
         `The running recording could not be saved: ${errorMessage(cause)}`,
       );
-
-      return { outcome, saved };
-    }).finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
-
+      ended = live.commands.signal.reason;
+    } finally {
+      cleanupErrors = await live.owner.close().finally(() => this.options.onSessionEnd?.(live.usage.closed(endedBy)));
+    }
     const lines = [`Session ${live.id} closed (${reason}); ${live.actions} tool calls ran.`];
-    if (value.saved !== undefined) lines.push(value.saved);
-    if (value.outcome.error !== undefined) lines.push(`The session step ended with: ${errorMessage(value.outcome.error)}`);
+    if (saved !== undefined) lines.push(saved);
+    if (ended !== undefined) lines.push(`The session ended with: ${errorMessage(ended)}`);
     for (const error of cleanupErrors) {
       // The teardown a test left (`afterEach`, `afterAll`) says where it failed.
       const hook = error.phase === 'afterEach' || error.phase === 'afterAll' ? ` (${error.phase})` : '';
@@ -264,39 +259,6 @@ export class SessionHost {
     }
     // Redacted here, not only at the tool boundary: closeAll writes it to stderr.
     return processSecrets.redact(lines.join('\n'));
-  }
-
-  /**
-   * Runs `settle` (ending the step, saving a recording), then closes the
-   * attempt, releases its hold on `services`, and cancels anything still
-   * running in it, whether or not `settle` failed. An engine, app process, or
-   * service left behind would block the next session. Services are released
-   * after the attempt, so they stop after the app processes that use them.
-   */
-  private async closeAttempt<T>(
-    attempt: StandaloneAttempt | undefined,
-    services: RunServices,
-    abort: AbortController,
-    settle: () => Promise<T>,
-  ): Promise<{ readonly value: T; readonly cleanupErrors: readonly SerializedError[] }> {
-    const settled = await settle().then(
-      (value) => ({ value }),
-      (cause: unknown) => ({ cause }),
-    );
-
-    const cleanupErrors = attempt === undefined ? [] : [...await attempt.close()];
-
-    await services.stop((cause) => {
-      cleanupErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', redact: processSecrets.redact }));
-    });
-
-    abort.abort();
-
-    if ('cause' in settled) {
-      throw settled.cause;
-    }
-
-    return { value: settled.value, cleanupErrors };
   }
 
   /** The session's catalog, or one tool's full contract. */
@@ -325,7 +287,7 @@ export class SessionHost {
     return describeToolDetail(tool, found, live.catalog.readOnly.has(tool));
   }
 
-  /** Runs one catalog tool inside the live session's step; what comes back, a result or a failure, passes the attempt's secret ledger. */
+  /** Runs a tool and redacts its result or failure. */
   call(session: string | undefined, name: string, args: Record<string, unknown>, extra: McpToolCallExtra): Promise<McpToolResult> {
     const live = this.sessions.resolve(session);
     if (live.kind === 'attached') {
@@ -353,8 +315,8 @@ export class SessionHost {
       live.usage.failed(error.code);
       throw error;
     }
-    const redact = live.attempt.agentRuntime.redact;
-    return this.run(live, () => invokeTool(name, tool, args, extra)).then(
+    const redact = live.owner.automation.agentRuntime.redact;
+    return this.run(live, name, () => invokeTool(name, tool, args, extra)).then(
       (result) => {
         if (!isGrammarVerb(name)) {
           // A grammar action's failure, and run_code's, was counted with its code as it happened; a project tool's result carries none.
@@ -461,38 +423,14 @@ export class SessionHost {
     const cancel = (): void => abort.abort();
     if (opening.aborted) cancel();
     else opening.addEventListener('abort', cancel, { once: true });
-    let attemptToClose: OneShotAttempt | undefined;
-    let services: RunServices = NO_SERVICES;
-    let step: InteractiveStep | undefined;
+    let owner: StandaloneSession | undefined;
+    let commands: LiveSession['commands'] | undefined;
     // The lines the target's worker logs while the pinned app opens: how it opened, which only the engine knows.
     const opened: string[] = [];
     let openingApp = false;
 
     try {
-      // Start or join the services before the app command runs, since its
-      // `env` function reads them. Editing the config while its services are
-      // running keeps the services that the first session started, even when
-      // the edit removes every service: this session may share an app
-      // process with a session that uses them.
-      if ('file' in source) {
-        // The `force` signal never aborts. The server handles one Ctrl+C or
-        // SIGTERM and stops every session. A second signal ends the process,
-        // so there's no later signal to pass on.
-        services = await this.services.acquire(
-          source.file,
-          (scope) =>
-            startServices(config.services, scope, NEVER_ABORTS, {
-              starting: () => undefined,
-              ready: (name, durationMs) => this.log('info', `service "${name}" started in ${durationMs} ms`),
-              stopFailed: (cause) => this.log('warning', `cleanup after a failed start: ${errorMessage(cause)}`),
-            }, config),
-          abort.signal,
-        );
-      }
-      const serviceValues = copyServiceValues(services.wire, services.call);
-      checkAgentTools(config.agents, serviceValues);
-
-      const attempt = await openStandaloneAttempt({
+      owner = await openStandaloneSession({
         // A session records video only between start_recording and
         // stop_recording: the configured video mode is for runs, and would
         // record everything.
@@ -503,14 +441,14 @@ export class SessionHost {
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
         processes: this.apps,
-        services: serviceValues,
+        ...('file' in source && { services: { file: source.file, pool: this.services } }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
           this.log(level, `${scope}: ${message}`);
         },
-        ...(test === undefined ? {} : { test, agent: test.pair.agent }),
+        test,
       });
-      attemptToClose = attempt;
+      const { automation: attempt } = owner;
       // When opening a path on a target without app.url (e.g. a mobile deep link), launch any pinned app first.
       let openedApp = false;
       if (test === undefined && target.app.base === undefined && options.path !== undefined) {
@@ -519,29 +457,20 @@ export class SessionHost {
         }
         openingApp = true;
         try {
-          openedApp = await openInitialApp(attempt.fixtures.app);
+          openedApp = await openInitialApp(attempt.client.app);
         } finally {
           openingApp = false;
         }
       }
-      // The test runs before the step opens, so its steps are its own, and
-      // the session takes over wherever it stopped.
-      const ran = await attempt.test?.run();
-      // The coding agent is the brain: the step is driven from here, and the
-      // configured model stays out of the way.
-      const params = sessionSecretParams(config);
-      step = await openInteractiveStep(attempt.agentRuntime, {
-        instruction: SESSION_INSTRUCTION,
-        ...(params === undefined ? {} : { params }),
-        timeout: ttlMs,
-      });
+      const ran = await owner.test?.run();
+      commands = openInteractiveSession(attempt.agentRuntime, sessionSecretParams(config), ttlMs);
       const screen = sessionScreen();
       const recorder = this.recorder(id, config, attempt);
       const catalog = createSessionCatalog({
-        context: step.context,
+        context: commands.context,
         screen,
         session: attempt.session,
-        tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, serviceValues, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
+        tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, attempt.client.services, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
         redaction: { redact: attempt.agentRuntime.redact, redactCut: attempt.agentRuntime.redactCut },
         projectRoot: config.projectRoot,
         attemptDir: attempt.artifactsDir,
@@ -572,15 +501,13 @@ export class SessionHost {
             ? `config ${source.file}, read with the e2e mcp server's environment, not your shell's.`
             : `no config file: one target on ${source.engine.package}, every other setting at its default. e2e run and open_session {test} need an e2e.config.ts (npx e2e init writes one).`,
         headed,
-        attempt,
-        step,
+        owner,
+        commands,
         screen,
         catalog,
         recorder,
         opened,
         openedApp,
-        abort,
-        services,
         idleTimer: undefined,
         actions: 0,
         usage,
@@ -594,20 +521,18 @@ export class SessionHost {
       const text = this.openingText(live, config, screenLine, outcome);
       // A first screen that came back despite the cancel must not become a live session nobody asked for.
       if (abort.signal.aborted) throw new InfrastructureError('CANCELLED', `opening session ${id} was cancelled`);
+      commands.signal.throwIfAborted();
       opening.removeEventListener('abort', cancel);
       this.sessions.activate(live);
-      // A step that ends on its own (the TTL, a hard stop) ends the session.
-      void step.done.then((ended) => this.endOnItsOwn(live, ended.error === undefined ? 'the session step concluded' : errorMessage(ended.error), 'step'));
+      const { signal } = commands;
+      signal.addEventListener('abort', () => this.endOnItsOwn(live, errorMessage(signal.reason), 'step'), { once: true });
       this.touch(live);
       return text;
     } catch (cause) {
       opening.removeEventListener('abort', cancel);
 
-      const closed = await this.closeAttempt(attemptToClose, services, abort, async () => {
-        await step?.end({ status: 'failed', summary: 'opening the session failed' });
-      }).catch(() => undefined);
-
-      for (const error of closed?.cleanupErrors ?? []) {
+      await commands?.close().catch((error: unknown) => this.log('warning', errorMessage(error)));
+      for (const error of await owner?.close() ?? []) {
         this.log('warning', `cleanup after a failed open: ${error.code}: ${error.message}`);
       }
 
@@ -633,7 +558,7 @@ export class SessionHost {
     return { engine: { ...(typeof engine === 'string' ? { package: engine } : engine), ...(app === undefined ? {} : { app }) } };
   }
 
-  /** Closes a live session that ended without a close_session: its step concluded, or it sat idle. */
+  /** Closes a live session that ended without a close_session: its deadline expired, or it sat idle. */
   private endOnItsOwn(live: Session, why: string, endedBy: SessionEndedBy): void {
     if (!this.sessions.isLive(live.id)) return;
     this.log('warning', `session ${live.id} ended: ${why}`);
@@ -641,7 +566,7 @@ export class SessionHost {
   }
 
   /** A recorder writing to `<output>/videos/<session>/`, when the engine records video. */
-  private recorder(id: string, config: ResolvedConfig, attempt: StandaloneAttempt): SessionRecorder | undefined {
+  private recorder(id: string, config: ResolvedConfig, attempt: AutomationSession): SessionRecorder | undefined {
     const { startVideo, stopVideo } = attempt.session.artifacts;
     if (startVideo === undefined || stopVideo === undefined) return undefined;
     return new SessionRecorder({
@@ -663,7 +588,7 @@ export class SessionHost {
 
   /**
    * Opens the app URL when `open` asks and the engine can navigate, then
-   * observes; a device's pinned app launched before the step opened. Either
+   * observes; a device's pinned app launched before the session opened. Either
    * opening is the test's `app.open()`, the session's first test line.
    * Without `open` the screen is the one a test left, and a test that failed
    * before it opened the app left none. The test's own lines are in its
@@ -681,19 +606,19 @@ export class SessionHost {
   ): Promise<string> {
     if (!open) {
       try {
-        return firstScreenLine(live.screen, await live.step.run(() => live.catalog.context.observe()));
+        return firstScreenLine(live.screen, await live.commands.run('observe', () => live.catalog.context.observe()));
       } catch (cause) {
         return `No screen to show: ${errorMessage(cause)}`;
       }
     }
     const base = live.target.app.base?.href;
     if (path !== undefined) {
-      if (!live.step.context.target.verbs.has('navigate')) {
+      if (!live.commands.context.target.verbs.has('navigate')) {
         throw new ConfigurationError('INVALID_ARGUMENT', `open_session: path opens a page by navigating, and target "${live.target.name}"'s engine has no navigate`);
       }
       try {
         // The engine's navigate resolves a path against app.url, or a device's app.linkBase.
-        await live.step.run((context) => context.actions.navigate(path));
+        await live.commands.run('navigate', () => live.commands.context.actions.navigate(path));
       } catch (cause) {
         // With no app.url a path the engine cannot resolve (no app.linkBase on a device) is the call's mistake, APP_URL_REQUIRED: no later navigate fixes it.
         // The action reports the engine's refusal as its own failure, with what the engine threw as its cause.
@@ -736,9 +661,9 @@ export class SessionHost {
     } else {
       let opened: boolean;
       setOpening(true);
-      const canNavigate = live.step.context.target.verbs.has('navigate');
+      const canNavigate = live.commands.context.target.verbs.has('navigate');
       try {
-        opened = await openInitialApp(live.attempt.fixtures.app);
+        opened = await openInitialApp(live.owner.automation.client.app);
       } catch (cause) {
         if (base === undefined || !canNavigate) throw cause;
         const shownBase = navigationLabel(base, base) || 'the app';
@@ -754,7 +679,7 @@ export class SessionHost {
       live.openedApp = true;
       live.catalog.lines.opened(canNavigate ? base : undefined);
     }
-    const observation = await live.step.run(() => live.catalog.context.observe());
+    const observation = await live.commands.run('observe', () => live.catalog.context.observe());
     return firstScreenLine(live.screen, observation);
   }
 
@@ -765,7 +690,7 @@ export class SessionHost {
       ...(outcome === undefined ? [] : [outcome, '']),
       `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
     ];
-    lines.push(...appLines(live.target, live.attempt.session, outcome !== undefined, Object.keys(live.attempt.fixtures.services), live.opened, live.openedApp));
+    lines.push(...appLines(live.target, live.owner.automation.session, outcome !== undefined, Object.keys(live.owner.automation.client.services), live.opened, live.openedApp));
     lines.push(...sessionSecretLines(config));
     lines.push(
       `Pass session "${live.id}" to tools, call, and close_session.`,
@@ -781,7 +706,7 @@ export class SessionHost {
     );
     const runCode = live.catalog.tools['run_code'];
     if (runCode !== undefined) {
-      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.attempt }).map((line) => `  ${line}`));
+      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.owner.automation }).map((line) => `  ${line}`));
     }
     lines.push(
       'Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. Call close_session when you are done.',
@@ -801,11 +726,11 @@ export class SessionHost {
     live.idleTimer.unref();
   }
 
-  /** Runs one tool body inside the live session's step. */
-  private run<T>(live: LiveSession, body: () => Promise<T>): Promise<T> {
+  /** Counts a tool request when received, including one cancelled before execution. */
+  private run<T>(live: LiveSession, name: string, body: () => Promise<T>): Promise<T> {
     this.touch(live);
     live.actions += 1;
-    return live.step.run(body);
+    return live.commands.run(name, body);
   }
 
   // --- the fixed tools ---

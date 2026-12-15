@@ -19,10 +19,10 @@ describe('context.waitForResponse and context.waitForRequest budget', () => {
         return Promise.reject(new TestError('ACTION_FAILED', 'stopped'));
       },
     } as unknown as PlaywrightSurface;
-    const { browser } = createBrowser(surface, step, () => 'http://localhost:3000/');
+    const { members } = createBrowser(surface, step, () => 'http://localhost:3000/');
 
-    await expect(browser.waitForResponse('**/never', { timeout: 1_000 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-    await expect(browser.waitForRequest('**/never', { timeout: 1_000 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(members.waitForResponse('**/never', { timeout: 1_000 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(members.waitForRequest('**/never', { timeout: 1_000 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     expect(budgets).toEqual([1_000, 1_000]);
   });
 });

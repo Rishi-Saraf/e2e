@@ -377,7 +377,7 @@ describe('agent semantic fallback through the engine contract', () => {
     const engine = defineEngine({
       name: 'masked-fixture', version: '1', platform: 'fixture',
       start: async () => ({
-        open: async () => {
+        launch: async () => {
           filled = false;
           return {
             actions: { kinds: ['fill'] },

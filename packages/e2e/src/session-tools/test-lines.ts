@@ -25,7 +25,7 @@ import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
-import type { ExecutorNode, ExecutorObservation, ExecutorObserveOptions, PointHit, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
+import type { ExecutorNode, ExecutorObservation, ExecutorObserveOptions, PointHit, ActionContext } from '@e2e-dev/core/lib/agent/executor';
 import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
 import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
 import { SAMPLE_PREFIX } from '@e2e-dev/core/lib/agent/sample-files';
@@ -36,7 +36,7 @@ import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { filterExpression, indexExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import { relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
-import { DECLARED_BUILT_INS } from '@e2e-dev/core/lib/run/fixtures';
+import { BUILT_IN_NAMES } from '../collect/built-ins.ts';
 import type { Role } from '@e2e-dev/core/lib/types';
 import { oxcParser, oxcTransform } from '../config/typescript.ts';
 
@@ -102,8 +102,6 @@ export interface TestLineOptions {
   readonly appBase?: { readonly href: string; readonly origin: string } | undefined;
   /** The configured credentials and secrets a fill is written with. */
   readonly fills?: TestLineFills | undefined;
-  /** The names `run_code` binds for the engine (`context`), which a line of its may use anywhere in it. */
-  readonly engineNames?: readonly string[] | undefined;
   /** The test the session ran before it went live, as `file:line`: the lines carry on from where it stopped. */
   readonly testRan?: string | undefined;
   /** Whether the session is attached to a held running test (`screen.pause()` or `--step`). */
@@ -197,7 +195,7 @@ export class SessionTestLines {
   /** The tab the newest observation showed, numbered as `switch_tab` counts them; undefined with one tab open. */
   private tab: number | undefined;
   /** The step context `watch` wrapped, whose hit test places a point tool's target. */
-  private context: StepExecutorContext | undefined;
+  private context: ActionContext | undefined;
 
   constructor(private readonly options: TestLineOptions) {}
 
@@ -206,7 +204,7 @@ export class SessionTestLines {
    * each asks for the tree, which is indexed and then dropped again unless
    * the caller asked for it, so what the caller reads does not change.
    */
-  watch(context: StepExecutorContext): StepExecutorContext {
+  watch<C extends ActionContext>(context: C): C {
     this.context = context;
     const observe = async (options: ExecutorObserveOptions = {}): Promise<ExecutorObservation> => {
       const observation = await context.observe({ ...options, tree: true });
@@ -215,7 +213,7 @@ export class SessionTestLines {
       const { tree: _tree, ...rest } = observation;
       return rest;
     };
-    // A proxy, not a copy: the context's getters (`model` among them) must stay live.
+    // Keep the live context and its redactor when intercepting observe.
     return new Proxy(context, {
       get: (target, key) => (key === 'observe' ? observe : Reflect.get(target, key, target)),
     });
@@ -284,7 +282,7 @@ export class SessionTestLines {
             ]
           : [
               `Draft test body from this session's actions, ${count}:`,
-              `Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ ${fixturesIn(body, this.options.engineNames ?? []).join(', ')} }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice.${agentGuidance} See e2e://guide.`,
+              `Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ ${fixturesIn(body).join(', ')} }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice.${agentGuidance} See e2e://guide.`,
             ];
     return [
       lead,
@@ -438,7 +436,7 @@ export class SessionTestLines {
         if (!this.context?.target.verbs.has('back')) return { reason: 'this engine does not support screen.back() in a test' };
         return { line: 'await screen.back();' };
       case 'resize_viewport':
-        return { reason: `set ${String(input['width'])}x${String(input['height'])} with the engine fixture's viewport call` };
+        return { reason: `set ${String(input['width'])}x${String(input['height'])} with the context's viewport method` };
       case 'switch_tab':
         return { reason: `a test's screen stays on the first tab; take tab ${String(input['tab'])} from context.screens() and act on that screen` };
       case 'close_tab':
@@ -892,22 +890,49 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
+const FIXTURE_INJECT_MODULE = '\0e2e-fixtures';
+const fixtureImports = Object.fromEntries(BUILT_IN_NAMES.map((name) => [name, FIXTURE_INJECT_MODULE]));
+
+/** Skip comments, quoted text and member names when a draft cannot be parsed. */
+const NON_REFERENCE_TEXT = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\.\s*[\w$]+/g;
+
 /**
- * Oxc injects imports only for unbound references. It handles local bindings,
- * destructuring and nested scopes without treating strings or property names
- * as fixtures. Keep screen first, then the names in draft order.
+ * Oxc injects imports only for unbound references. An async arrow lets it
+ * parse `await` and `return` as it would in a test body. Keep `screen` first,
+ * then the remaining names in draft order.
  */
-function fixturesIn(body: readonly string[], engine: readonly string[]): readonly string[] {
+function fixturesIn(body: readonly string[]): readonly string[] {
   const source = body.join('\n');
-  const names = [...DECLARED_BUILT_INS.names, ...engine];
-  const inject = Object.fromEntries(names.map((name) => [name, 'fixtures']));
-  const { code, errors } = oxcTransform().transformSync('draft.ts', `${source}\n;void screen;`, { inject });
-  // Duplicate bindings across calls can leave a draft unparseable. Skip quoted text and member names then.
-  const candidates = errors.length === 0 ? source : source.replace(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\.\s*[\w$]+/g, ' ');
-  const ordered = [...new Set(['screen', ...(candidates.match(/[\w$]+/g) ?? [])])];
-  if (errors.length > 0) return ordered.filter((name) => names.includes(name));
-  const { staticImports } = oxcParser().parseSync('draft.js', code).module;
-  const used = new Set(staticImports.filter((entry) => entry.moduleRequest.value === 'fixtures').flatMap((entry) => entry.entries.map(({ localName }) => localName.value)));
-  // Injection order is unspecified. Only use the source for ordering, never for deciding which names are free.
-  return ordered.filter((name) => used.has(name));
+  const { code, errors } = oxcTransform().transformSync('draft.ts', `void (async () => {\n${source}\n});`, { inject: fixtureImports });
+  if (errors.some((error) => error.severity === 'Error')) {
+    const words = source.replace(NON_REFERENCE_TEXT, ' ').match(/[\w$]+/g) ?? [];
+    return [...new Set(['screen', ...words.filter((name) => BUILT_IN_NAMES.includes(name))])];
+  }
+  const { parseSync, Visitor } = oxcParser();
+  const parsed = parseSync('draft.js', code);
+  const remaining = new Set(
+    parsed.module.staticImports
+      .filter((entry) => entry.moduleRequest.value === FIXTURE_INJECT_MODULE)
+      .flatMap((entry) => entry.entries.map(({ localName }) => localName.value)),
+  );
+  remaining.delete('screen');
+  if (remaining.size < 2) return ['screen', ...remaining];
+
+  // Imports give us the free names in unspecified order. Visit the body to
+  // order them without counting text in comments, strings or regex literals.
+  const ordered = ['screen'];
+  const keys = new Set<number>();
+  const { program } = parsed;
+  new Visitor({
+    MemberExpression(node) {
+      if (!node.computed) keys.add(node.property.start);
+    },
+    Property(node) {
+      if (!node.computed && !node.shorthand) keys.add(node.key.start);
+    },
+    Identifier(node) {
+      if (!keys.has(node.start) && remaining.delete(node.name)) ordered.push(node.name);
+    },
+  }).visit({ ...program, body: program.body.filter((statement) => statement.type !== 'ImportDeclaration') });
+  return [...ordered, ...remaining];
 }

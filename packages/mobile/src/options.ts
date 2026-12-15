@@ -64,18 +64,18 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * emulator serial (`emulator-5554`), or a connected phone by name, by its
    * UDID on iOS or its adb serial on Android, the id
    * `agent-device devices --platform <platform>` lists it under. A list
-   * is a pool: `prepare` hands the run at most one worker per entry, so
+   * is a pool: `provision` hands the run at most one worker per entry, so
    * `workers` at or above the pool size runs the target's files across every
    * device at once. `E2E_DEVICE` in the environment (`e2e run --device`)
    * names one local device in place of this option. Omitted, the pool is every booted device
-   * of the platform at `prepare` that no other agent-device session holds, as
+   * of the platform at `provision` that no other agent-device session holds, as
    * many as the run has slots. A paired iPhone or iPad that is reachable (USB or network) counts as booted and
    * joins the pool. With none booted, agent-device boots a shut-down one: on
    * iOS an iPhone over an iPad over an Apple TV, on Android a phone or tablet
    * over a TV, then the newest OS, then name order (a stopped Android emulator
    * reports no OS version, so the name decides). With every booted one held,
-   * `prepare` fails. A `DeviceProvider` leases hosted devices
-   * instead: one per worker slot at `prepare`, each driven through the daemon
+   * `provision` fails. A `DeviceProvider` leases hosted devices
+   * instead: one per worker slot at `provision`, each driven through the daemon
    * and client configuration the lease names. A replacement worker resumes a
    * healthy agent-device session on the same lease. Forced worker shutdown
    * can close the session. `app.close()` ends the agent-device session,

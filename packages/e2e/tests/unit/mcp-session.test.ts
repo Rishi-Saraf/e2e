@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
+import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { openInteractiveSession } from '../../src/agent/interactive-session.ts';
 import { describeLocate, locateQuery } from '../../src/session-tools/catalog.ts';
 
 function node(role: string, name: string, extra: Partial<SemanticNode> = {}): SemanticNode {
@@ -80,4 +83,34 @@ describe('describeLocate', () => {
     expect(text).toContain('- textbox "API key" value "<secret:apiKey>"');
     expect(text).toContain('- status "Saved key" text "Saved <secret:apiKey>"');
   });
+});
+
+it('reports withheld pixels only on the command that requested them', async () => {
+  const { fixtures, agentRuntime, steps } = await attemptFixtures(createFakeEngine().engine, { app: FAKE_APP });
+  await fixtures.app.open();
+  const commands = openInteractiveSession(agentRuntime, undefined, 5_000);
+  try {
+    await commands.run('screenshot', () => commands.context.observe({ pixels: true }));
+    await commands.run('observe', () => commands.context.observe());
+    const [first, second] = steps.completed().filter((step) => step.api === 'session');
+    expect(first?.visionDegraded).toBe('UNSUPPORTED_CAPABILITY');
+    expect(second).toBeDefined();
+    expect(second).not.toHaveProperty('visionDegraded');
+  } finally {
+    await commands.close();
+  }
+});
+
+it('bounds command history while a session stays open', async () => {
+  const { agentRuntime, steps } = await attemptFixtures(createFakeEngine().engine, { app: FAKE_APP });
+  const commands = openInteractiveSession(agentRuntime, undefined, 5_000);
+  try {
+    for (let i = 0; i < 510; i++) await commands.run('observe', async () => i);
+    const history = steps.completed();
+    expect(history).toHaveLength(500);
+    expect(history[0]?.index).toBe(10);
+    expect(history.at(-1)?.index).toBe(509);
+  } finally {
+    await commands.close();
+  }
 });

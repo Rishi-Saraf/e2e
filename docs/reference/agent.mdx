@@ -78,7 +78,7 @@ const { summary, cache } = await agent.act('Sign in', {
 | `onBeforeAction` | [`BeforeActionHook`](#types) | none |
 
 The same options apply to [launched contexts](/core#replay-recorded-steps).
-Use `context.create({ name })` to separate their recordings by flow.
+Pass `name` to `launch` to separate recordings by flow.
 
 `params` values come from your code, never from the model. They are
 JSON-safe, at most 64 KiB and 32 levels deep. Wrap a value that

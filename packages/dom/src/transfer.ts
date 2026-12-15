@@ -1,5 +1,5 @@
 /**
- * How a read's JSON data crosses a JSON protocol (DevTools, WebDriver BiDi).
+ * How a read's JSON data crosses a JSON protocol (DevTools).
  * Chromium passes a string answer with any non-ASCII character in it about
  * twice as slow as one in pure ASCII, so the page sends such JSON as base64
  * of its UTF-8 bytes, which is ASCII, and the engine decodes them; WebKit

@@ -1,12 +1,11 @@
-/** Held keyboard input through the actual browser fixture and native DOM events. */
+/** Held keyboard input through web screen hooks and native DOM events. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { Browser } from '../../src/browser.ts';
-import { browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import { driverOf, openHandle, startWorker, type OpenedHandle, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 describe('held keyboard input', () => {
   let worker: WebWorker;
   let opened: OpenedHandle;
-  let browser: Browser;
+  let browser: Driver;
   beforeAll(async () => {
     ({ worker } = await startWorker());
   });
@@ -14,8 +13,8 @@ describe('held keyboard input', () => {
     opened = await openHandle(worker);
     const page = await opened.handle.ensurePage();
     await page.setContent('<h1 id="events"></h1>');
-    browser = browserOf(opened.handle);
-    await browser.evaluate(() => {
+    browser = driverOf(opened.handle);
+    await browser.shown.evaluate(() => {
       for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
         if (!(event instanceof KeyboardEvent)) return;
         const output = document.querySelector('#events');
@@ -29,22 +28,22 @@ describe('held keyboard input', () => {
     await worker.dispose({ signal: AbortSignal.timeout(5000) });
   });
   it('keeps a modifier held across another key and releases it for later input', async () => {
-    await browser.keyboard.down('Shift');
-    await browser.keyboard.press('KeyB');
-    await browser.keyboard.up('Shift');
-    await browser.keyboard.press('KeyB');
-    const events = await browser.evaluate(() => document.querySelector('#events')?.textContent ?? '');
+    await browser.shown.keyboard.down('Shift');
+    await browser.shown.keyboard.press('KeyB');
+    await browser.shown.keyboard.up('Shift');
+    await browser.shown.keyboard.press('KeyB');
+    const events = await browser.shown.evaluate(() => document.querySelector('#events')?.textContent ?? '');
     expect(events).toContain('keydown|B|true|false;');
     expect(events).toContain('keyup|Shift|false|false;');
     expect(events).toContain('keydown|b|false|false;');
   });
   it('marks a second down as repeat and a later release ends the held sequence', async () => {
-    await browser.keyboard.down('a');
-    await browser.keyboard.down('a');
-    await browser.keyboard.up('a');
-    await browser.keyboard.down('a');
-    await browser.keyboard.up('a');
-    const events = await browser.evaluate(() => document.querySelector('#events')?.textContent ?? '');
+    await browser.shown.keyboard.down('a');
+    await browser.shown.keyboard.down('a');
+    await browser.shown.keyboard.up('a');
+    await browser.shown.keyboard.down('a');
+    await browser.shown.keyboard.up('a');
+    const events = await browser.shown.evaluate(() => document.querySelector('#events')?.textContent ?? '');
     expect(events).toBe('keydown|a|false|false;keydown|a|false|true;keyup|a|false|false;keydown|a|false|false;keyup|a|false|false;');
   });
 });

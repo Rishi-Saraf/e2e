@@ -1,4 +1,4 @@
-import { currentAttempt } from '@e2e-dev/core/lib/expect/attempt';
+import { currentAttempt } from '../expect/attempt.ts';
 import { ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 import { onBun } from '../internal/runtime.ts';

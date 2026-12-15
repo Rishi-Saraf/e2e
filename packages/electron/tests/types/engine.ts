@@ -47,6 +47,8 @@ test('the app is on app, its windows on screens, dialogs and downloads on contex
   void context.keyboard;
   void (context.platform satisfies 'electron');
   void (context.metadata.version satisfies string | undefined);
+  await expect(screen.locator('body')).toHaveClass('home');
+  // @ts-expect-error toHaveClass moved to expect(locator)
   await expect(screen).toHaveClass(screen.locator('body'), 'home');
   // @ts-expect-error window assertions belong to a screen
   await expect(context).toHaveTitle('Home');
@@ -68,13 +70,13 @@ electronConfigTest('reads the electron context', async ({ context }) => { await 
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 electronConfigTest.beforeAll(({ context }) => void context);
 
-// createTest preserves the electron context type on context.create().
+// createTest preserves the electron context type on launch().
 const createdElectronTest = createTest(defineConfig({ targets: [{ engine: electron() }] }));
-createdElectronTest('preserves electron context on create()', async ({ context }) => {
-  const second = await context.create({ name: 'second' });
+createdElectronTest('preserves electron context on launch()', async ({ launch: launchClient }) => {
+  const second = await launchClient({ name: 'second' });
   await second.waitForScreen({ title: 'Updates' });
   await second.app.open({ launchArguments: ['--lang=de'] });
-  await second.close();
+  await second.dispose();
 });
 
 // A context `launch()` opens opens the app with Electron's launch options too, and only those.
@@ -86,5 +88,5 @@ export async function launchedApp(): Promise<void> {
   void (context.app.userDataDir satisfies string);
   // @ts-expect-error open takes Electron's launch options
   await context.app.open({ bogus: true });
-  await context.close();
+  await context.dispose();
 }

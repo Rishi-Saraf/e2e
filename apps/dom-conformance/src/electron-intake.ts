@@ -1,6 +1,6 @@
 /** The electron engine's intake: `Runtime.evaluate` carries its reader into a window of the Electron it pins. */
 
-import { DevTools, startWithReaderScripts, type PageRead, type PageReadOptions } from '../../../packages/electron/src/devtools.ts';
+import { DevTools, startWindow, type PageRead, type PageReadOptions } from '../../../packages/electron/src/devtools.ts';
 import { locateIn, readWindow } from '../../../packages/electron/src/locate.ts';
 import type { PageTarget } from '../../../packages/electron/src/page.ts';
 import ensureElectron from '../../../packages/electron/tests/integration/electron-binary.ts';
@@ -30,7 +30,7 @@ export const electronIntake: Intake = {
     const window = { page, serial: 1 };
     try {
       // As the engine follows a window (`AppProcess.follow`), and the size every intake reads at.
-      startWithReaderScripts(session);
+      await startWindow(session);
       await session.send('Emulation.setDeviceMetricsOverride', { width: VIEWPORT.width, height: VIEWPORT.height, deviceScaleFactor: 1, mobile: false });
     } catch (cause) {
       await opened.close();

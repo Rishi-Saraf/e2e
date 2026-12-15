@@ -11,7 +11,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine, type Engine, type EngineDisposeOptions } from '@e2e-dev/core/lib/engine/index';
-import { SessionStore } from '@e2e-dev/core/lib/run/sessions';
+import { HostReservations } from '@e2e-dev/core/lib/run/reservations';
+import { SessionStore } from '../../src/run/sessions.ts';
 import type { CollectedTest } from '../../src/collect/collect.ts';
 import { TargetWorker, type TargetWorkerHost } from '../../src/run/worker/session.ts';
 import { childProcessSpawner } from '../../src/run/worker/handle.ts';
@@ -76,7 +77,8 @@ describe('ChildProcessRunner', () => {
         services: NO_SERVICES.wire,
         callService: NO_SERVICES.call,
         env: { ...process.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` },
-        workerFor: () => undefined,
+        resourceFor: () => undefined,
+        reserveHost: new HostReservations().reserve,
       });
       let exit: string | undefined;
       const runner = spawn('web', 0, {
@@ -143,7 +145,7 @@ async function bootedWorker(engine: Engine, host: Omit<TargetWorkerHost, 'emit'>
   const config = resolveConfig({ targets: [{ name: 'fake', engine }], cache: 'off' }, { projectRoot: PACKAGE_ROOT, env: {} });
   const target = config.targets[0]!;
   const pair = {
-    test: BOOT_TEST, target, agent: 'default', repeat: 0, disposition: 'run', skip: undefined,
+    test: BOOT_TEST, agent: 'default', repeat: 0,
     options: {
       timeout: 30_000, retries: 0, platforms: undefined, targets: undefined, session: undefined, sessions: [],
       agents: ['default'], agentContext: undefined, skipReason: undefined, expectedFailure: undefined,
@@ -160,14 +162,14 @@ async function bootedWorker(engine: Engine, host: Omit<TargetWorkerHost, 'emit'>
   }, async () => ({
     config, target, sessionStore: SessionStore.create('run', tmpdir()),
     runId: 'run', artifactsRoot: ARTIFACTS_ROOT, rerunDir: undefined, headed: false, workerSlot: 0,
-    isolated: true, holdSteps: false, services: {},
-    resolvePairs: async () => ({ pairs: [pair], missing: [], registration: { tests: [BOOT_TEST], hooks: [] } }),
+    isolated: true, holdSteps: false, services: {}, reserveHost: new HostReservations().reserve,
+    loadTests: async () => ({ tests: new Map([[BOOT_TEST.id, BOOT_TEST]]), registration: { tests: [BOOT_TEST], hooks: [] } }),
   }));
   worker.start();
   await ready.promise;
   worker.handle({
     type: 'run-unit', unitId: 'boot', kind: 'file', file: BOOT_TEST.file,
-    absolutePath: path.join(PACKAGE_ROOT, BOOT_TEST.file), pairs: [],
+    absolutePath: path.join(PACKAGE_ROOT, BOOT_TEST.file), pairs: [pair],
   });
   await unitDone.promise;
   return worker;
@@ -178,7 +180,7 @@ function disposingEngine(dispose: (options: EngineDisposeOptions) => Promise<voi
   return defineEngine({
     platform: 'ios',
     name: 'cleanup', version: '1.0.0',
-    start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose }),
+    start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: dispose }),
   });
 }
 

@@ -172,9 +172,9 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ag
   actions wait for their target, and `expect` retries until its timeout.
 - **A separate session for each user, and no secrets in the test.** A
   [setup test](/authentication) signs in with `credentials.user(name)` and
-  saves that user's session. A flow like chat adds the second user with
-  [`context.create()`](/reference/context#create), starting from that
-  user's saved session.
+  saves that user's session. A chat test lists `sessions: ['reviewer']`
+  in its options and restores the second user's session with
+  [`launch({ name: 'reviewer', session: 'reviewer' })`](/reference/context#launch).
 
 While iterating, the agent runs only the test it's editing, by line number,
 as in `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`, so a

@@ -295,17 +295,16 @@ session. When the personas don't need separate sessions,
 
 ## Two users in one test
 
-`context.create()` adds a second user to a test: another browser context
-in the same browser, with its own cookies, `screen`, and `agent`. Name the
-saved session it starts from, and list that session in the test's
-`sessions` option so its setup test runs first.
+Use the `launch` fixture to add a second user with separate cookies,
+`screen`, and `agent`. List the second user's saved session in `sessions`
+so its setup test runs first. Pass that session to `launch`.
 
 ```ts title="tests/review.e2e.ts"
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ screen, context }) => {
-  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ screen, launch }) => {
+  const reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
   await screen.navigate('/documents/42');
   await reviewer.screen.navigate('/documents/42');
 
@@ -316,17 +315,9 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 });
 ```
 
-- Without `session`, the new context starts signed out on browser and Electron targets.
-- The report lists its steps and video under `name`, and it closes with the
-  test.
-- It works on web, Electron, and mobile targets. Electron and mobile
-  save no sessions, so `session` does not apply there: Electron's second
-  process starts on empty data, and mobile takes another free device from
-  the target's pool with whatever app data that device holds. Desktop
-  targets don't support it.
-
-See [`context.create`](/reference/context#create) for the name rules and
-errors.
+The report lists the reviewer's steps and video under `reviewer`. The
+test closes both contexts automatically. See the [`launch` reference](/reference/context#launch)
+for name rules, supported engines and how to launch on another target.
 
 ## Next
 

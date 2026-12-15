@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
-import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
+import { publishAttempt } from '../../src/expect/attempt.ts';
+import { SoftFailures } from '../../src/expect/soft.ts';
 import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { serializeError, TestError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
-import { expectedFailureOption, markRunningTestExpectedToFail, type ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
+import { expectedFailureOption, markRunningTestExpectedToFail, type ExpectedFailureInfo } from '../../src/internal/expected-failure.ts';
 import { settleExpectedFailure } from '../../src/run/expected-failure.ts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';

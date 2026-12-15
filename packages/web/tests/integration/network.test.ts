@@ -4,17 +4,17 @@
  * worker, so a cached document still loads, and holds for the rest of the
  * handle, through `app.open({ restart: true })` and `context.storage.clear()`, until the test
  * goes back online. The next handle starts online. Driven through the engine
- * and the `browser` fixture, as core drives them.
+ * and the context, as core drives them.
  * Firefox and WebKit run where Playwright's builds are installed.
  */
 
 import { existsSync } from 'node:fs';
 import { firefox, webkit } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { surfaceOf, type Browser, type BrowserName } from '../../src/index.ts';
+import { surfaceOf, type BrowserName } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 const operation = () => call({ timeoutMs: 30_000 });
@@ -43,11 +43,11 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
   });
 
   /** Runs `body` on a handle of its own on the worker's one browser, as the runner runs each test. */
-  async function attempt(body: (browser: Browser) => Promise<void>): Promise<void> {
+  async function attempt(body: (browser: Driver) => Promise<void>): Promise<void> {
     const opened = await openHandle(worker);
     handle = opened.handle;
     try {
-      await body(browserOf(handle, [], { action: 30_000, test: 30_000 }));
+      await body(driverOf(handle, [], { action: 30_000, test: 30_000 }));
     } finally {
       await opened.close();
     }
@@ -70,7 +70,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
 
   it.skipIf(!installed)('fails requests and navigations offline, on the open page at once, and restores them online', async () => {
     await attempt(async (browser) => {
-      await browser.goto('/');
+      await browser.shown.navigate('/');
       expect(await reading()).toEqual(ONLINE);
       const page = surfaceOf(handle)!.page();
       await page.evaluate(() => {
@@ -85,20 +85,20 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
       await browser.route('**/mocked', (route) => route.fulfill({ body: 'mocked' }));
       const mocked = await page.evaluate(() => fetch('/mocked').then((response) => response.text(), () => 'failed'));
       expect(mocked).toBe(name === 'firefox' ? 'failed' : 'mocked');
-      await expect(browser.goto('/form')).rejects.toMatchObject({
+      await expect(browser.shown.navigate('/form')).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         message: expect.stringContaining("navigation failed: the browser is offline (context.setNetwork('offline'))"),
       });
       await browser.setNetwork('online');
-      await browser.goto('/form');
-      expect(await browser.title()).toBe('Fixture Form');
+      await browser.shown.navigate('/form');
+      expect(await browser.shown.title()).toBe('Fixture Form');
       expect(await reading()).toEqual(ONLINE);
     });
   });
 
   it.skipIf(!installed)('leaves the HTTP cache to the browser: Chromium answers from a fresh entry, Firefox from any, WebKit from none', async () => {
     await attempt(async (browser) => {
-      await browser.goto('/');
+      await browser.shown.navigate('/');
       const page = surfaceOf(handle)!.page();
       const answered = (url: string) => page.evaluate((target) => fetch(target).then((response) => response.ok, () => false), url);
       expect(await answered('/fresh')).toBe(true);
@@ -112,7 +112,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
 
   it.skipIf(!installed)('leaves a connection that is already open alone: an event stream keeps delivering', async () => {
     await attempt(async (browser) => {
-      await browser.goto('/');
+      await browser.shown.navigate('/');
       const page = surfaceOf(handle)!.page();
       await page.evaluate(() => new Promise<void>((resolve) => {
         const ticks = { count: 0 };
@@ -128,11 +128,11 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
 
   it.skipIf(!installed)('loads a document its service worker cached, where the worker\'s own request fails too', async () => {
     await attempt(async (browser) => {
-      await browser.goto('/pwa');
+      await browser.shown.navigate('/pwa');
       await surfaceOf(handle)!.page().evaluate(() => (window as unknown as { controlled: Promise<boolean> }).controlled);
       await browser.setNetwork('offline');
-      await browser.reload();
-      expect(await browser.title()).toBe('Fixture PWA');
+      await browser.shown.reload();
+      expect(await browser.shown.title()).toBe('Fixture PWA');
       expect(await reading()).toEqual(OFFLINE);
     });
   });
@@ -141,28 +141,29 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
     await attempt(async (browser) => {
       // Before the first page: the page that opens next is offline from its first request.
       await browser.setNetwork('offline');
-      await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      await expect(browser.shown.navigate('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await expect(handle.openApp({ restart: true }, operation())).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-      await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      await expect(browser.shown.navigate('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await handle.reset(operation());
-      await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-      await browser.newTab();
-      await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      await expect(browser.shown.navigate('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      await browser.shown.navigate('about:blank');
+      await handle.screens.focus(await handle.screens.open!(operation()), operation());
+      await expect(browser.shown.navigate('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await browser.setNetwork('online');
-      await browser.goto('/');
+      await browser.shown.navigate('/');
       expect(await reading()).toEqual(ONLINE);
       await browser.setNetwork('offline');
     });
     // The handle above closed offline; the next one starts online.
     await attempt(async (browser) => {
-      await browser.goto('/');
+      await browser.shown.navigate('/');
       expect(await reading()).toEqual(ONLINE);
     });
   });
 
   it.skipIf(!installed)('refuses a state other than online and offline, changing nothing', async () => {
     await attempt(async (browser) => {
-      await browser.goto('/');
+      await browser.shown.navigate('/');
       for (const state of ['slow-3g', true, undefined]) {
         await expect(browser.setNetwork(state as 'offline')).rejects.toThrow(expect.objectContaining({
           code: 'INVALID_ARGUMENT',

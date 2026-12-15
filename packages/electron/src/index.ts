@@ -6,8 +6,11 @@
  * when used.
  */
 
-import type { ElectronFixtures } from './fixtures.ts';
+import type { ContextFixtures } from 'e2e';
+import type { ElectronContext } from './fixtures.ts';
 import { runnerTest } from './runner-test.ts';
+
+export type ElectronFixtures = ContextFixtures<ElectronContext>;
 
 export * from './engine-entry.ts';
 /** The engine factory as the default export: what `e2e mcp` calls when `open_session` names this package as its `engine`. */

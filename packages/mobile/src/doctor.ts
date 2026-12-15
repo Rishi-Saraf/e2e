@@ -76,7 +76,7 @@ export async function mobileDoctor(options: MobileOptions, createClient: ClientF
 
 /**
  * The binding each configured device is checked under, resolved the way
- * `prepare` resolves it, so a phone's UDID or adb serial reaches agent-device
+ * `provision` resolves it, so a phone's UDID or adb serial reaches agent-device
  * as an id and not as a name. A listing that fails leaves every entry a
  * name: agent-device's doctor then reports the toolchain or device it could
  * not reach, which is the finding, instead of the run ending on the error.

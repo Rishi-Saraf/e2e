@@ -1,19 +1,13 @@
-/**
- * The device members on `context`: deterministic device management this engine adds to a
- * test's context (`extend`). Not an agent tool; a test calls these directly
- * to arrange or assert device state, and the harness records each call as a
- * `context.<method>` step bounded by the action timeout.
- */
+/** Device management methods on a mobile context. */
 
 import type { AgentDeviceClient as DeviceSessionClient } from 'agent-device';
-import { customLocator, guardKeyboard, parseKey, TestError, type EngineCall, type EngineStepFactory, type Locator, type RevocableHandle, type ScreenScope, type ViewportSize } from '@e2e-dev/core/engine';
-import { appLabel } from './links.ts';
+import { TestError, type EngineCall, type EngineStepFactory, type RevocableHandle } from '@e2e-dev/core/engine';
 import { pressRemote, requireRemoteKey, type RemoteKey } from './remote.ts';
 import { pressButton, requireHardwareButton, type HardwareButton } from './buttons.ts';
 import type { DevicePermission, MobilePlatform, PermissionState } from './options.ts';
 import type { DeviceSelection } from './bindings.ts';
 import { unsupported } from './support.ts';
-import type { AgentDeviceSurface, FoldPose, InstallAppOptions, InstalledApp, OpenAppOptions } from './surface.ts';
+import type { AgentDeviceSurface, FoldPose } from './surface.ts';
 
 /**
  * Why iOS refuses to take the device offline, before any device command:
@@ -25,12 +19,6 @@ import type { AgentDeviceSurface, FoldPose, InstallAppOptions, InstalledApp, Ope
  */
 const IOS_OFFLINE =
   "on iOS agent-device can only repaint a simulator's status bar, since the simulator shares the Mac's network, and cannot switch an iPhone's radios, so the app would stay online";
-
-/** The `Device` members `screen` holds on `context`: its selector queries, its keyboard, and `back`. */
-export type DeviceScreenMember = 'locator' | 'keyboard' | 'dismissKeyboard' | 'isKeyboardShown' | 'back';
-
-/** The `Device` members `app` holds on `context`: closing the app, and installing it. */
-export type DeviceAppMember = 'openApp' | 'closeApp' | 'installApp' | 'uninstallApp' | 'isAppInstalled';
 
 /** Orientations `setOrientation` accepts. */
 export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
@@ -45,7 +33,7 @@ export interface ForegroundApp {
 /** The raw driver client. Unstable: its operations can change in any release. */
 export type { DeviceSessionClient };
 
-/** The raw driver session behind `device`; see `Device.unstable_raw`. */
+/** The driver session accessed through `context.unstable_raw`. */
 export interface DeviceSession {
   readonly platform: MobilePlatform;
   /** The raw driver session name: `e2e-<run id>-<worker>`, or `<session>-<worker>` under the `session` option. */
@@ -59,8 +47,8 @@ export interface DeviceSession {
   readonly client: DeviceSessionClient;
 }
 
-/** Deterministic device management exposed to tests as `device`. */
-export interface Device {
+/** Device operations on a mobile context. */
+export interface MobileContextMembers {
   /**
    * The raw driver session this test drives, for what the methods here do
    * not cover. Calls through `client` bypass e2e: they are not steps, so the
@@ -70,13 +58,6 @@ export interface Device {
    * release.
    */
   readonly unstable_raw: DeviceSession;
-  /**
-   * A locator from an agent-device selector (`'id=SW_VERSION_SPECIFIER'`,
-   * `'role=text label="26.2"'`), for nodes the closed `screen` query
-   * vocabulary cannot name. Same polling and strictness as any locator.
-   * @deprecated Use `screen.locator()`.
-   */
-  locator(selector: string): Locator;
   /**
    * Switches an Android device's Wi-Fi. Cellular data stays on, so an
    * emulator hands the app over to its cellular link; `setAirplaneMode(true)`
@@ -125,8 +106,6 @@ export interface Device {
   setLocale(locale: string): Promise<void>;
   /** Rotates the device. */
   setOrientation(orientation: DeviceOrientation): Promise<void>;
-  /** Reads the screen size in the coordinate space of screen taps. */
-  viewport(): Promise<ViewportSize>;
   /**
    * Puts a foldable simulator or emulator in a hinge pose. On the iPhone Duo
    * it resolves once agent-device reads the angle back from CoreDevice at
@@ -155,51 +134,6 @@ export interface Device {
    */
   enrollBiometrics(sensor: 'faceid' | 'touchid', enrolled: boolean): Promise<void>;
   /**
-   * Installs an iOS `.app` bundle or Android `.apk` on the device. Relative paths
-   * resolve against the project root. With no path, installs the target's
-   * `app.appPath`. With a remote agent-device daemon from a device provider,
-   * a path absolute on the runner can also name a build on that daemon. It
-   * reports the install error if the build is missing. The engine installs
-   * nothing on its own, so call this once per device in a fixture or test.
-   * `reinstall: true` removes the app first so it starts with no data; a
-   * plain install replaces the binary and keeps its data. Resolves to the
-   * identity to `openApp` it by, which becomes the app `app.open()` launches
-   * when the target's build is installed and no `app.bundleId` is pinned.
-   * @deprecated Use `app.install()`.
-   */
-  installApp(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
-  /**
-   * Removes an app, by bundle id or package, from the device; without one,
-   * the pinned app. Resolves to whether it was installed, so removing an app
-   * id that is not there passes. Without `app.bundleId` on the target,
-   * removing the build `installApp` pinned unpins it: `app.open()` then
-   * needs another install.
-   * @deprecated Use `app.uninstall()`.
-   */
-  uninstallApp(app?: string): Promise<boolean>;
-  /**
-   * Whether an app, by bundle id or package, is on the device, system apps
-   * included (Android: launchable apps only); without one, the pinned app.
-   * @deprecated Use `app.isInstalled()`.
-   */
-  isAppInstalled(app?: string): Promise<boolean>;
-  /**
-   * Brings an app to the foreground; `relaunch` restarts it fresh.
-   * `launchArguments` and `permissions` apply to this launch alone; the
-   * target's `app.launchArguments` and `app.permissions` apply to a
-   * `relaunch` of the pinned app, and to no foreground-only open. Open the
-   * pinned app with `app.open()`.
-   * @deprecated Use `app.open({ app })` for another app or `screen.navigate(url, { app })` for a link.
-   */
-  openApp(app: string, options?: OpenAppOptions): Promise<void>;
-  /**
-   * Terminates the session's app and ends the session, so the next
-   * `openApp` launches it fresh. Until then the screen is unobservable and
-   * `foregroundApp` is `APP_NOT_OPEN`.
-   * @deprecated Use `app.close()`.
-   */
-  closeApp(): Promise<void>;
-  /**
    * Resets the simulator's keychain, every app's, since simctl has no
    * per-app reset: what `context.storage.clear()` leaves behind (a session token, a
    * Firebase sign-in). iOS simulator only; Android is
@@ -210,16 +144,11 @@ export interface Device {
    * The app the session is on. iOS answers from the session, not the
    * device, so it names the app the session opened even after `home()`;
    * Android reads the device's foreground activity. `APP_NOT_OPEN` once
-   * `closeApp` ended the session.
+   * `app.close()` ended the session.
    */
   foregroundApp(): Promise<ForegroundApp>;
   /** Sends the device to its home screen. */
   home(): Promise<void>;
-  /**
-   * Navigates back once (in-app back).
-   * @deprecated Use `screen.back()`.
-   */
-  back(): Promise<void>;
   /**
    * Presses one TV remote button: the D-pad's `'up'`, `'down'`, `'left'`,
    * `'right'`, and `'select'`, `'back'`, `'menu'`, `'home'`, and the media
@@ -283,48 +212,6 @@ export interface Device {
   unlock(): Promise<void>;
   /** Accepts or dismisses the visible system alert. */
   alert(action: 'accept' | 'dismiss'): Promise<void>;
-  /**
-   * Dismisses the soft keyboard. Android hides it directly. iOS has no such
-   * call, on an iPhone or an iPad, so there it goes the way a user sends it
-   * away: a short drag that a scroll view turns into a dismissal, horizontal
-   * first and vertical second, stopping as soon as the keyboard is gone. Each
-   * drag starts at the point nearest the centre of the screen that no control
-   * in the captured accessibility tree covers, inside a scroll view when the
-   * screen has one, to avoid pressing a button or toggling a checkbox. A
-   * control the tree leaves out, such as pressable text, can still be hit. The
-   * simulator's "Speed up your typing" tip goes through its Continue button
-   * first. A screen with no clear point above the keyboard, a keyboard reported
-   * up with no frame and no keyboard element on screen (so no point is known
-   * to be above it), or a keyboard that outlives both drags, fails with
-   * `UNSUPPORTED_CAPABILITY`; the message names the alternatives (the app's
-   * own Done or close control, or pressing Enter on the field).
-   * @deprecated Use `screen.keyboard.dismiss()`.
-   */
-  dismissKeyboard(): Promise<void>;
-  /**
-   * Whether the soft keyboard is on screen.
-   * @deprecated Use `screen.keyboard.isShown()`.
-   */
-  isKeyboardShown(): Promise<boolean>;
-  /**
-   * Input to whatever field holds focus, with no locator, as a person types
-   * on the soft keyboard once a field has it. Prefer `fill` and `press` on
-   * the field's locator when the tree lists it; these are for a field it
-   * leaves out, or for input after the app moved focus on its own.
-   * @deprecated Use `screen.keyboard`.
-   */
-  readonly keyboard: {
-    /** Types plain text into the focused field through the device's text input, never a `Secret`. */
-    type(text: string): Promise<void>;
-    /**
-     * Presses one key on the focused field: `Enter` presses the soft
-     * keyboard's return key, `Backspace` deletes the character before the cursor, and
-     * `Space` or one character is typed. Any other named key and any
-     * modifier is `UNSUPPORTED_CAPABILITY`, since agent-device sends no other
-     * key event; a string outside the key grammar is `INVALID_ARGUMENT`.
-     */
-    press(key: string): Promise<void>;
-  };
   /** Reads the clipboard. */
   clipboard(): Promise<string>;
   /** Writes the clipboard. */
@@ -389,29 +276,19 @@ export function deviceMetadata(held: RevocableHandle<AgentDeviceSurface>): Mobil
   };
 }
 
-/**
- * Builds what a mobile handle adds to `context`, flat, and the deprecated
- * `device` fixture, one object. Every method but `locator` is a
- * `context.<method>` step `step` records and bounds by the action timeout;
- * `screen` is the context's screen (`extend` gives it), which `locator` queries.
- * Each call reads the handle's surface, so a `device` kept past its handle's
- * dispose fails with `INVALID_STATE` rather than driving the next handle.
- */
-export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: EngineStepFactory, screen: ScreenScope): Device {
-  const stepsFor = (owner: 'device' | 'context') => <Args extends unknown[], Result>(
+/** Read the surface on each call so a closed context cannot drive a reused device. */
+export function contextMembers(held: RevocableHandle<AgentDeviceSurface>, step: EngineStepFactory): MobileContextMembers {
+  const resource = <Args extends unknown[], Result>(
     name: string,
     run: (call: EngineCall, ...args: Args) => Promise<Result>,
     label?: (...args: Args) => string,
-  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `${owner}.${name}`, ...(label === undefined ? {} : { label }) }, run);
-  const resource = stepsFor('context');
-  const legacy = stepsFor('device');
+  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, run);
   const setting = (call: EngineCall, label: string, update: (client: DeviceSessionClient) => Promise<unknown>): Promise<unknown> =>
     held.value.command(label, update, call.signal);
   return {
     get unstable_raw() {
       return rawSession(held.value);
     },
-    locator: (selector) => customLocator(screen, { kind: 'custom', type: 'selector', value: selector }),
     setNetwork: resource('setNetwork', async (call, state: 'online' | 'offline') => {
       if (held.value.options.platform === 'ios') {
         if (state === 'offline') throw unsupported(`context.setNetwork('offline') turns off an Android device's Wi-Fi; ${IOS_OFFLINE}`);
@@ -452,7 +329,6 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     setOrientation: resource('setOrientation', async (call, orientation: DeviceOrientation) => {
       await held.value.screenCommand('context.setOrientation', (client) => client.command.orientation({ ...held.value.selection(), orientation }), call.signal);
     }, (orientation) => orientation),
-    viewport: resource('viewport', (call) => held.value.viewport(call, held.value.inputBudget('context.viewport', call))),
     fold: resource('fold', async (call, pose: FoldPose) => {
       await held.value.fold(pose, call.signal);
     }, (pose) => pose),
@@ -465,18 +341,6 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     enrollBiometrics: resource('enrollBiometrics', async (call, sensor: 'faceid' | 'touchid', enrolled: boolean) => {
       await setting(call, 'context.enrollBiometrics', (client) => client.settings.update({ ...held.value.selection(), setting: sensor, state: enrolled ? 'enroll' : 'unenroll' }));
     }),
-    installApp: resource(
-      'installApp',
-      (call, appPath?: string, options?: InstallAppOptions) => held.value.installApp(appPath, options ?? {}, call.signal),
-      (appPath) => appPath ?? held.current?.appPath ?? 'appPath',
-    ),
-    uninstallApp: resource('uninstallApp', (call, app?: string) => held.value.uninstallApp(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
-    isAppInstalled: resource('isAppInstalled', (call, app?: string) => held.value.isAppInstalled(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
-    // Opens an app in the session, so screen reads and actions run on it after.
-    openApp: step({ name: 'device.openApp', label: (app: string) => appLabel(app) }, async (call, app: string, options?: OpenAppOptions) => {
-      await held.value.openApp(app, options ?? {}, call.signal, 'device.openApp');
-    }),
-    closeApp: step({ name: 'device.closeApp' }, (call) => held.value.closeApp(call.signal, true)),
     clearKeychain: resource('clearKeychain', (call) => held.value.clearKeychain(call.signal)),
     foregroundApp: resource('foregroundApp', async (call): Promise<ForegroundApp> => {
       const state = await held.value.command('context.foregroundApp', (client) => client.command.appState({}), call.signal);
@@ -488,9 +352,6 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     }),
     home: resource('home', async (call) => {
       await held.value.screenCommand('context.home', (client) => client.command.home(held.value.selection()), call.signal);
-    }),
-    back: legacy('back', async (call) => {
-      await held.value.screenCommand('device.back', (client) => client.command.back({ ...held.value.settleOptions }), call.signal);
     }),
     pressRemote: resource('pressRemote', async (call, key: RemoteKey) => {
       requireRemoteKey(key);
@@ -515,23 +376,6 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     alert: resource('alert', async (call, action: 'accept' | 'dismiss') => {
       await held.value.screenCommand('context.alert', (client) => client.command.alert({ ...held.value.selection(), action }), call.signal);
     }, (action) => action),
-    dismissKeyboard: legacy('dismissKeyboard', (call) => held.value.dismissKeyboard(call.signal, held.value.inputBudget('device.dismissKeyboard', call))),
-    isKeyboardShown: legacy('isKeyboardShown', (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('device.isKeyboardShown', call))),
-    keyboard: guardKeyboard({
-      type: legacy('keyboard.type', async (call, text: string) => {
-        if (typeof text !== 'string') throw new TestError('INVALID_ARGUMENT', 'device.keyboard.type(text): text must be a string; fill a Secret into its field with locator.fill');
-        await held.value.typeText(text, { replace: false }, call, held.value.inputBudget('device.keyboard.type', call));
-      }, (text) => (typeof text === 'string' ? `${text.length} chars` : typeof text)),
-      press: legacy('keyboard.press', async (call, key: string) => {
-        if (typeof key !== 'string' || parseKey(key) === undefined) {
-          throw new TestError(
-            'INVALID_ARGUMENT',
-            `device.keyboard.press(${typeof key === 'string' ? `a string of ${key.length} chars` : typeof key}): not a key; press Enter, Space, Backspace, or one character`,
-          );
-        }
-        await held.value.pressFocusedKey(key, call, held.value.inputBudget('device.keyboard.press', call));
-      }, pressLabel),
-    }, 'device'),
     clipboard: resource('clipboard', async (call) => {
       const result = await held.value.command('context.clipboard', (client) => client.command.clipboard({ ...held.value.selection(), action: 'read' }), call.signal);
       return result.action === 'read' ? result.text : '';
@@ -540,16 +384,4 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
       await held.value.command('context.setClipboard', (client) => client.command.clipboard({ ...held.value.selection(), action: 'write', text }), call.signal);
     }, (text) => `${text.length} chars`),
   };
-}
-
-/**
- * The step label of `device.keyboard.press`: a named key as written, since
- * it says nothing of what was typed; a character, or a string that is no
- * key, by its length only, like `keyboard.type`, so a run of single presses
- * never spells a value into the report. The recorder labels a step before
- * the call validates its argument, so a non-string shows its type.
- */
-function pressLabel(key: string): string {
-  if (typeof key !== 'string') return typeof key;
-  return parseKey(key)?.key.kind === 'named' ? key : `${key.length} chars`;
 }

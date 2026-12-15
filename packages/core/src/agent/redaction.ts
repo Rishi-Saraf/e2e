@@ -1,7 +1,7 @@
 /** Live attempt redaction for executor helpers without exposing secret values. */
 import { realmSlot } from '../internal/realm-slot.ts';
 import { isPlainObject } from '../internal/options.ts';
-import type { StepExecutorContext } from './executor.ts';
+import type { ActionContext } from './executor.ts';
 
 export const executorRedactors = realmSlot<(text: string) => string>('e2e.executor-redactor.v1');
 
@@ -11,7 +11,7 @@ export const executorRedactors = realmSlot<(text: string) => string>('e2e.execut
  * `toModelOutput` reads the result as the tool returned it, and the model
  * request redacts its numbers after the conversion.
  */
-export function redactToolResult<T>(context: StepExecutorContext, value: T, { numbers = true }: { readonly numbers?: boolean } = {}): T {
+export function redactToolResult<T>(context: ActionContext, value: T, { numbers = true }: { readonly numbers?: boolean } = {}): T {
   const redact = executorRedactors.get(context);
   if (redact === undefined) return value;
   const visit = (entry: unknown): unknown => {

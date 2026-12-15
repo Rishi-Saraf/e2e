@@ -12,7 +12,7 @@ file, no report, no `expect`. The test runner, `e2e`, is built on it.
 | Write tests and run them locally and in CI, with reports | [`e2e`](https://www.npmjs.com/package/e2e): `npx e2e init` |
 | Give a coding agent a live session on your app | The MCP server: `npx e2e mcp` |
 | Drive an app from your own program: a script, a scraper, a bot, test data setup | `@e2e-dev/core` |
-| Open a second browser or device inside an `e2e` test | `@e2e-dev/core`, from the test |
+| Include a second user's actions in an `e2e` test report | The [`launch` fixture](https://e2e.com/docs/reference/context#launch) |
 
 ## Install
 
@@ -42,11 +42,9 @@ console.log(await context.screen.getByTestId('sale-price').textContent());
 node prices.ts
 ```
 
-`launch` prepares an engine and returns the first context: one isolated
-client of the app, with `screen`, `agent`, `storage`, and the engine's
-members flat on it (`context.cookies()` on a browser). `context.create()`
-opens another beside it, a second user. Use `await using` for each context
-to close it at the end of its block. On Node.js 22, call `close()` in a
+`launch()` returns a context with `screen`, `agent`, `storage` and the
+engine's methods, such as `context.cookies()` on a browser. Use
+`await using` on Node.js 24 or Bun. On Node.js 22, call `dispose()` in a
 `finally` block.
 
 TypeScript infers the engine from `launch(web())`. For a helper that uses
@@ -56,6 +54,25 @@ a helper that works with every engine.
 
 Import engines from their `/engine` entry, as above. That entry needs no
 `e2e`.
+
+## Share a browser
+
+`prepare()` returns immediately. The first `launch()` starts the browser.
+Each launch gets its own cookies and local storage.
+
+```ts
+import { launch, prepare } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const app = { url: 'https://shop.example.com' };
+await using browser = prepare(web(), { app });
+await using alice = await launch(browser, { name: 'alice' });
+await using bob = await launch(browser, { name: 'bob', overrides: { locale: 'de-DE' } });
+```
+
+Pass shared settings to `prepare()`. Each `launch()` accepts `name`, `storage`,
+`signal` and `overrides`. Closing a context leaves the browser available.
+Closing the prepared engine closes all remaining contexts.
 
 ## Drive an app on a device
 
@@ -83,10 +100,10 @@ await using context = await launch(web(), {
 });
 await context.screen.navigate('/login');
 await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
-// A Blob: restore it with launch's `storage` or create({ storage }). The same Blob object, in this
-// process, carries the secrets to redact, the engine and app that read it, and its expiry; bytes
-// reloaded from disk carry none of them.
-const signedIn = await context.storage.get();
+await context.screen.getByRole('button', 'Sign in').tap();
+await context.screen.getByRole('button', 'Sign out').waitFor();
+const storage = await context.storage.get();
+await using next = await launch(web(), { app: { url: 'https://shop.example.com' }, storage });
 ```
 
 ## Let the agent act
@@ -94,12 +111,12 @@ const signedIn = await context.storage.get();
 ```ts
 import { gateway } from 'ai';
 
-await using root = await launch(web(), {
+await using context = await launch(web(), {
+  name: 'add-to-cart',
   app: { url: 'https://shop.example.com' },
   agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
   cache: { dir: '.shop-bot/cache' },
 });
-await using context = await root.create({ name: 'add-to-cart' });
 await context.screen.navigate('/products/A-1001');
 await context.agent.act('Add the item to the cart');
 await context.screen.getByText('View cart').waitFor();
@@ -113,33 +130,35 @@ keep its recordings separate. Closing the context saves verified steps.
 
 | Entry | Exports |
 | --- | --- |
-| `@e2e-dev/core` | `launch`, `secrets`, `isE2EError`, and the types of a context, `screen`, and locators |
+| `@e2e-dev/core` | `launch`, `prepare`, `secrets`, `isE2EError`, and the types of a context, `screen`, and locators |
 | `@e2e-dev/core/agent` | `defineTool`, `defineExecutor`, `builtInAgent`, and agent, executor and cache types |
 | `@e2e-dev/core/engine` | `defineEngine` and the contract an engine implements |
 
 Everything under `@e2e-dev/core/lib/*` is internal to `e2e` and the engines,
 and may change in any release.
 
-`launch(engine, options)` takes:
+A direct `launch(engine, options)` takes all of these options. For a shared
+engine, pass `name`, `storage`, `signal` and `overrides` to each launch and the
+rest to `prepare(engine, options)`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
+| `name` | unnamed | Separates replay recordings by flow |
+| `overrides` | engine defaults | Per-client settings. Web accepts `viewport`, `locale`, `timezoneId` and local `dedicatedProcess`. Local mobile targets accept `device` |
 | `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()`, and `linkBase` for `screen.navigate(path)` |
 | `secrets` | - | Values by name, read with `secrets.get(name)` and redacted from errors and the agent |
-| `storage` | - | A `Blob` from `context.storage.get()`, restored into the first context. The same `Blob` object carries its secrets, engine and app, and expiry in-process; bytes reloaded from disk carry none |
+| `storage` | - | A `Blob` from `context.storage.get()`, restored into the new context. The same `Blob` object carries its secrets, engine and app, and expiry in-process; bytes reloaded from disk carry none |
 | `agents` | - | The agents `context.agent` runs: `{ default: { model } }` |
 | `cache` | `'off'` | The replay cache of `agent.act` |
 | `headed` | `false` | Show the browser window |
 | `timeout` | 30000 ms per action, 120000 ms per navigation or restart | One timeout for every operation |
-| `signal` | - | Cancels opening and operations on every context. Close each open context even after aborting. |
+| `signal` | - | Cancels opening and operations on this context. Close it even after aborting. |
 | `artifactsDir` | a temp directory | Where screenshots, downloads, and recordings go |
 | `cwd` | `process.cwd()` | What paths resolve from |
 | `onEvent` | - | What happened outside operations: `notice` progress, such as a browser download, the app's `console`, `pageError`, `network`, `system`, and `navigation` events, and background `error`s |
 
-After you close a context, the others stay open and can call `create()`.
-For parallel `create()` calls, use `Promise.allSettled` so you can close every
-context that opened even if another failed.
-The last close releases the worker and removes the temporary directory.
+A direct launch releases the engine when its context closes. A prepared
+engine keeps its temporary directory until you close the engine itself.
 Pass `artifactsDir` to keep your files.
 
 Check errors with `isE2EError(error)` to read their `code`.

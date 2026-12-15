@@ -7,7 +7,7 @@
  */
 
 import { leftWorkBehind } from '@e2e-dev/core/lib/internal/abandoned';
-import { killManagedProcessGroups, stopsSettled } from '@e2e-dev/core/lib/run/managed-process';
+import { killManagedProcessGroups, stopsSettled } from '../run/managed-process.ts';
 import { claimProcessOutput, type RunnerOutput } from '../run/process-output.ts';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 

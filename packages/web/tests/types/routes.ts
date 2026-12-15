@@ -1,6 +1,6 @@
 /** Compile-time assertions for route decisions: the options each one takes, and the ones it refuses at runtime too. */
 import type { WebResponse as CoreWebResponse } from '@e2e-dev/core/engine';
-import type { Browser, Dialog, PageResponse, RouteContinueOverrides, RouteFulfillResponse, RouteMatcher, WebRequest, WebResponse, WebRoute } from '../../src/index.ts';
+import type { WebContext, Dialog, PageResponse, RouteContinueOverrides, RouteFulfillResponse, RouteMatcher, WebRequest, WebResponse, WebRoute } from '../../src/index.ts';
 
 ({ json: { ok: true }, contentType: 'application/vnd.quote+json' }) satisfies RouteFulfillResponse;
 ({ path: 'fixtures/quote.json', status: 201 }) satisfies RouteFulfillResponse;
@@ -30,40 +30,40 @@ import type { Browser, Dialog, PageResponse, RouteContinueOverrides, RouteFulfil
 // @ts-expect-error a route pattern takes no extra matchers
 ({ method: 'POST', url: '**/api/orders', times: 1 }) satisfies RouteMatcher;
 
-declare const browser: Browser;
-void (browser.waitForDownload(async () => {}).then(file => file.path) satisfies Promise<string>);
-void (browser.unrouteAll() satisfies Promise<void>);
-void (browser.route({ method: 'POST', url: '**/api/orders' }, () => {}) satisfies Promise<void>);
-void (browser.unroute({ method: 'POST', url: '**/api/orders' }) satisfies Promise<void>);
-void (browser.waitForResponse({ method: 'POST', url: '**/api/orders' }) satisfies Promise<WebResponse>);
+declare const context: WebContext;
+void (context.waitForDownload(async () => {}).then(file => file.path) satisfies Promise<string>);
+void (context.unrouteAll() satisfies Promise<void>);
+void (context.route({ method: 'POST', url: '**/api/orders' }, () => {}) satisfies Promise<void>);
+void (context.unroute({ method: 'POST', url: '**/api/orders' }) satisfies Promise<void>);
+void (context.waitForResponse({ method: 'POST', url: '**/api/orders' }) satisfies Promise<WebResponse>);
 // The web engine's response type is core's, the one the request fixture returns.
 declare const fromWeb: WebResponse;
 declare const fromCore: CoreWebResponse;
 void (fromWeb satisfies CoreWebResponse);
 void (fromCore satisfies WebResponse);
 // A wait takes a predicate over what it returns, sync or async, Playwright's `(response) => boolean | Promise<boolean>`.
-void (browser.waitForResponse((response) => response.request.method === 'POST' && response.status === 201) satisfies Promise<PageResponse>);
-void (browser.waitForResponse(async (response) => (await response.json<{ ready: boolean }>()).ready, { timeout: 0 }) satisfies Promise<PageResponse>);
-void (browser.waitForRequest('**/api/orders') satisfies Promise<WebRequest>);
-void (browser.waitForRequest({ method: 'POST', url: '**/api/orders' }) satisfies Promise<WebRequest>);
-void (browser.waitForRequest((request) => request.postData?.includes('sku') === true) satisfies Promise<WebRequest>);
+void (context.waitForResponse((response) => response.request.method === 'POST' && response.status === 201) satisfies Promise<PageResponse>);
+void (context.waitForResponse(async (response) => (await response.json<{ ready: boolean }>()).ready, { timeout: 0 }) satisfies Promise<PageResponse>);
+void (context.waitForRequest('**/api/orders') satisfies Promise<WebRequest>);
+void (context.waitForRequest({ method: 'POST', url: '**/api/orders' }) satisfies Promise<WebRequest>);
+void (context.waitForRequest((request) => request.postData?.includes('sku') === true) satisfies Promise<WebRequest>);
 // What `waitForResponse` returns is still a `WebResponse`, so `toBeOK` and helpers typed with it take it.
 declare const pageResponse: PageResponse;
 void (pageResponse satisfies CoreWebResponse);
 // A route handler reads the same request type `waitForRequest` returns.
 void (({} as WebRoute['request']) satisfies WebRequest);
 // @ts-expect-error a predicate returns a boolean, not the response
-void browser.waitForResponse((response) => response);
+void context.waitForResponse((response) => response);
 // @ts-expect-error the response's request is a property, not Playwright's `request()`
-void browser.waitForResponse((response) => response.request().method() === 'POST');
+void context.waitForResponse((response) => response.request().method() === 'POST');
 // @ts-expect-error `route` takes no predicate
-void browser.route((url: URL) => url.pathname === '/api', () => {});
+void context.route((url: URL) => url.pathname === '/api', () => {});
 // @ts-expect-error a wait takes `timeout` only, not Playwright's `signal`
-void browser.waitForRequest('**/api', { signal: AbortSignal.timeout(1) });
+void context.waitForRequest('**/api', { signal: AbortSignal.timeout(1) });
 // @ts-expect-error a method-narrowed pattern needs its url
-void browser.route({ method: 'POST' }, () => {});
+void context.route({ method: 'POST' }, () => {});
 // @ts-expect-error clearing routes takes no options
-void browser.unrouteAll({ behavior: 'ignoreErrors' });
+void context.unrouteAll({ behavior: 'ignoreErrors' });
 
 declare const route: WebRoute;
 void (route.fetch().then(response => response.text()) satisfies Promise<string>);
@@ -77,7 +77,7 @@ void route.abort('failed');
 // @ts-expect-error `fallback` takes no overrides.
 void route.fallback({ url: '/api/other' });
 
-/** Dialog handlers expose only native browser kinds. */
+/** Dialog handlers expose only native context kinds. */
 declare const dialog: Dialog;
 void (dialog.type satisfies 'alert' | 'confirm' | 'prompt' | 'beforeunload');
 // @ts-expect-error the kind is read-only

@@ -25,7 +25,7 @@ describe('serial session secrecy', () => {
       platform: 'custom',
       name: 'fake', version: '1',
       start: async () => ({
-        open: async () => {
+        launch: async () => {
           echo = '';
           launches += 1;
           return {

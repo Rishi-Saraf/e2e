@@ -28,6 +28,8 @@ export interface FixtureApp {
   setVariant(variant: string | null): void;
   /** Lets the `/moves?key=<key>` page move its URL, at the moment a test chooses. */
   releaseMove(key: string): void;
+  /** How many requests `/hang` has received. */
+  hangRequests(): number;
   close(): Promise<void>;
 }
 
@@ -133,7 +135,9 @@ const RESPONDERS: Record<string, Responder> = {
   },
   // Never responds: exercises operation timeouts on a page that never
   // settles. The socket stays open until the client gives up.
-  '/hang': () => undefined,
+  '/hang': (_request, _response, state) => {
+    state.hangRequests += 1;
+  },
 };
 
 function notFound(response: ServerResponse): void {
@@ -177,7 +181,7 @@ function serve(request: IncomingMessage, response: ServerResponse, state: Fixtur
 
 /** Starts the fixture app on an ephemeral loopback port. */
 export async function startFixtureApp(): Promise<FixtureApp> {
-  const state: FixtureState = { searches: 0, feedRequests: 0, todos: new Set(), variant: null, movesReleased: new Set() };
+  const state: FixtureState = { searches: 0, feedRequests: 0, hangRequests: 0, todos: new Set(), variant: null, movesReleased: new Set() };
   const server: Server = createServer((request, response) => serve(request, response, state));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -189,6 +193,7 @@ export async function startFixtureApp(): Promise<FixtureApp> {
     releaseMove: (key) => {
       state.movesReleased.add(key);
     },
+    hangRequests: () => state.hangRequests,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

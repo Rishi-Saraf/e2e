@@ -52,7 +52,6 @@ jobs:
       packages: ${{ steps.plan.outputs.packages }}
       packages-browser: ${{ steps.plan.outputs.packages-browser }}
       testbed: ${{ steps.plan.outputs.testbed }}
-      bidi-testbed: ${{ steps.plan.outputs.bidi-testbed }}
       bun: ${{ steps.plan.outputs.bun }}
       install: ${{ steps.plan.outputs.install }}
       crates: ${{ steps.plan.outputs.crates }}
@@ -197,44 +196,6 @@ jobs:
         if: ${{ matrix.part == 1 }}
         run: pnpm --filter @e2e-dev/testbed test:scroll
 
-  # The BiDi engine on its standalone testbed app, in real Chromium and Firefox
-  # builds that @e2e-dev/bidi pins and downloads into ~/.cache/e2e-bidi.
-  bidi-testbed:
-    name: bidi-testbed (${{ matrix.browser }})
-    needs: changes
-    if: ${{ needs.changes.outputs.bidi-testbed == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, firefox]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
-      - uses: ./.github/actions/node
-        with:
-          node-version: 26
-          cache: pnpm
-      - uses: ./.github/actions/workspace-install
-        with:
-          agent-device-version: ${{ inputs.agent-device-version }}
-      # Both pinned builds need the Linux browser shared libraries Playwright's
-      # installer fetches, and each brings its own browser binary.
-      - name: Install browser system packages
-        uses: ./.github/actions/chromium
-        with:
-          deps-only: true
-      - name: Restore the bidi engine's ${{ matrix.browser }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/e2e-bidi
-          key: bidi-${{ matrix.browser }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/bidi/src/install/builds.ts') }}
-      - name: Build
-        run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter e2e --filter @e2e-dev/bidi run build
-      - name: BiDi testbed (${{ matrix.browser }})
-        run: pnpm --filter @e2e-dev/bidi-testbed run test:${{ matrix.browser }}
-
   test:
     needs: changes
     if: ${{ needs.changes.outputs.suites != '[]' }}
@@ -275,14 +236,6 @@ jobs:
         uses: ./.github/actions/chromium
         with:
           only-shell: ${{ matrix.suite == 'packages' }}
-      # The golden observations read every page on Firefox too, on the build
-      # the bidi engine pins and downloads into its cache directory.
-      - name: Restore the bidi engine's Firefox
-        if: ${{ matrix.suite == 'web' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/e2e-bidi
-          key: bidi-firefox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/bidi/src/install/builds.ts') }}
       - name: Build
         run: pnpm run build
         env:
@@ -349,7 +302,7 @@ jobs:
       - uses: ./.github/actions/workspace-install
         with:
           agent-device-version: ${{ inputs.agent-device-version }}
-      - run: pnpm --filter @e2e-dev/core run build && pnpm --filter e2e run build
+      - run: pnpm exec turbo run build --filter=e2e
       - name: The CLI on Bun
         run: pnpm --filter e2e exec vitest run tests/integration/bun-runtime.test.ts
         env:
@@ -483,7 +436,7 @@ jobs:
       - uses: ./.github/actions/workspace-install
       - run: node scripts/native/build-native.ts desktop --target x86_64-pc-windows-msvc
       - name: Build
-        run: pnpm --filter @e2e-dev/core --filter e2e --filter @e2e-dev/desktop run build
+        run: pnpm exec turbo run build --filter=e2e --filter=@e2e-dev/desktop
       - name: Load the addon through the engine
         env:
           REQUIRE_DESKTOP_NATIVE: '1'
@@ -575,7 +528,7 @@ jobs:
   # passes (the change cannot reach it); a failed or cancelled one fails it.
   gate:
     name: spec gate
-    needs: [changes, check, testbed, bidi-testbed, test, bun, install, crates, native, native-windows, electron, electron-windows]
+    needs: [changes, check, testbed, test, bun, install, crates, native, native-windows, electron, electron-windows]
     if: ${{ always() }}
     runs-on: ubuntu-slim
     timeout-minutes: 5

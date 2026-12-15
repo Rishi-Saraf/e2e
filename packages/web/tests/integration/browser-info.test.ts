@@ -1,5 +1,5 @@
 /**
- * `browser.name` and `browser.version` against real browsers: the name is
+ * `context.metadata.browser` and `context.metadata.version` against real browsers: the name is
  * the engine the target drives, and the version is the one the running
  * browser reports, checked against what its own page says, for a launched
  * browser and for one attached over CDP. Firefox and WebKit run where
@@ -9,16 +9,16 @@
 import { existsSync } from 'node:fs';
 import { firefox, webkit } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Browser, BrowserName, WebEngine, WebOptions } from '../../src/index.ts';
+import type { BrowserName, WebEngine, WebOptions } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { appAt, browserOf, call, openHandle, startWorker, testStep, type OpenedHandle } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker, testStep, type OpenedHandle, type Driver } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
 
 /** What the page itself knows of its browser's version: the full one on Chromium, the user agent's elsewhere. */
-function pageVersion(browser: Browser): Promise<string> {
-  return browser.evaluate(async () => {
+function pageVersion(browser: Driver): Promise<string> {
+  return browser.shown.evaluate(async () => {
     const data = (navigator as Navigator & {
       userAgentData?: { getHighEntropyValues(hints: string[]): Promise<{ fullVersionList: { brand: string; version: string }[] }> };
     }).userAgentData;
@@ -45,13 +45,13 @@ interface Running {
   readonly opened: OpenedHandle;
 }
 
-/** `context.browser` over `handle`. */
-function fixtureOf(handle: PlaywrightSurface): Browser {
-  return browserOf(handle, [], { action: 30_000, test: 30_000 });
+/** The web operations and metadata for `handle`. */
+function fixtureOf(handle: PlaywrightSurface): Driver {
+  return driverOf(handle, [], { action: 30_000, test: 30_000 });
 }
 
 /** Runs `body` on one handle of a worker of an engine built from `options`, then disposes the worker. */
-async function withBrowser(options: WebOptions, body: (browser: Browser, running: Running) => Promise<void>): Promise<void> {
+async function withBrowser(options: WebOptions, body: (browser: Driver, running: Running) => Promise<void>): Promise<void> {
   const { engine, worker } = await startWorker(options, { app: appAt(`${app.url}/`) });
   try {
     const opened = await openHandle(worker);
@@ -75,21 +75,21 @@ describe.each(browsers)('browser identity in $name', ({ name, installed, inPage 
   it.skipIf(!installed)('names the engine and reports the version the page itself reports', async () => {
     await withBrowser({ browser: name }, async (browser) => {
       // Before any page opens: a test skips on the browser first.
-      expect(browser.name).toBe(name);
-      expect(browser.version).toMatch(/^\d+(\.\d+)+$/);
-      await browser.goto('/');
-      expect(await pageVersion(browser)).toContain(inPage(browser.version));
+      expect(browser.metadata.browser).toBe(name);
+      expect(browser.metadata.version).toMatch(/^\d+(\.\d+)+$/);
+      await browser.shown.navigate('/');
+      expect(await pageVersion(browser)).toContain(inPage(browser.metadata.version));
     });
   }, 60_000);
 
   it.skipIf(!installed)('keeps the real version when the target overrides the user agent', async () => {
     let real = '';
-    await withBrowser({ browser: name }, async (browser) => { real = browser.version; });
+    await withBrowser({ browser: name }, async (browser) => { real = browser.metadata.version; });
     await withBrowser({ browser: name, userAgent: 'Custom/1.0' }, async (browser, { opened }) => {
-      await browser.goto('/');
-      expect(await browser.evaluate(() => navigator.userAgent)).toBe('Custom/1.0');
-      expect(browser.version).toBe(real);
-      expect(browser.name).toBe(name);
+      await browser.shown.navigate('/');
+      expect(await browser.shown.evaluate(() => navigator.userAgent)).toBe('Custom/1.0');
+      expect(browser.metadata.version).toBe(real);
+      expect(browser.metadata.browser).toBe(name);
       await expect(opened.handle.info(call())).resolves.toEqual({ browser: `${name} ${real}`, 'user agent': 'Custom/1.0' });
     });
   }, 60_000);
@@ -110,28 +110,26 @@ describe('browser identity over CDP', () => {
     const { port } = new URL(chrome.endpoint);
     const reported = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json() as { Browser: string };
     await withBrowser({ connect: { cdpEndpoint: () => chrome.endpoint } }, async (browser) => {
-      expect(browser.name).toBe('chromium');
-      expect(reported.Browser.split('/')[1]).toBe(browser.version);
+      expect(browser.metadata.browser).toBe('chromium');
+      expect(reported.Browser.split('/')[1]).toBe(browser.metadata.version);
     });
   }, 60_000);
 });
 
 describe('what a handle adds to context', () => {
-  it('puts the browser members on context flat, names the browser in metadata, and keeps browser as the deprecated alias', async () => {
+  it('puts the browser members on context flat, names the browser in metadata', async () => {
     await withBrowser({}, async (browser, { opened }) => {
       const extension = opened.handle.extend(testStep());
+      expect(extension).not.toHaveProperty('aliases');
       const members: Record<string, unknown> = { ...extension.context };
       expect(typeof members['cookies']).toBe('function');
-      // Navigation and input are the screen's now; the deprecated alias keeps them.
       for (const member of ['goto', 'reload', 'back', 'forward', 'keyboard', 'mouse']) expect(members).not.toHaveProperty(member);
-      expect(typeof extension.aliases?.browser.goto).toBe('function');
       expect(members).not.toHaveProperty('name');
       expect(members).not.toHaveProperty('version');
-      expect({ ...extension.metadata }).toEqual({ browser: browser.name, version: browser.version });
-      expect(extension.aliases?.browser.name).toBe('chromium');
-      const brand = Symbol.for('e2e.expectation.v1');
-      expect(Reflect.has(extension.context!, brand)).toBe(false);
-      expect(Reflect.has(browser, brand)).toBe(true);
+      expect({ ...extension.metadata }).toEqual({ browser: browser.metadata.browser, version: browser.metadata.version });
+      expect(typeof opened.handle.screens.url).toBe('function');
+      expect(typeof opened.handle.screens.title).toBe('function');
+      expect(opened.handle).not.toHaveProperty('page');
     });
   }, 60_000);
 });
@@ -139,10 +137,10 @@ describe('what a handle adds to context', () => {
 describe('browser identity outside its handle', () => {
   it('is INVALID_STATE once the handle closed, not a stale answer', async () => {
     await withBrowser({}, async (browser, { opened }) => {
-      expect(browser.version).not.toBe('');
+      expect(browser.metadata.version).not.toBe('');
       await opened.close();
-      expect(() => browser.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-      expect(() => browser.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+      expect(() => browser.metadata.browser).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+      expect(() => browser.metadata.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
     });
   }, 60_000);
 
@@ -151,9 +149,9 @@ describe('browser identity outside its handle', () => {
       await opened.close();
       const next = await openHandle(worker);
       try {
-        expect(() => browser.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-        expect(() => browser.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-        expect(fixtureOf(next.handle).version).toMatch(/^\d+(\.\d+)+$/);
+        expect(() => browser.metadata.browser).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+        expect(() => browser.metadata.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+        expect(fixtureOf(next.handle).metadata.version).toMatch(/^\d+(\.\d+)+$/);
       } finally {
         await next.close();
       }
@@ -166,8 +164,8 @@ describe('browser identity outside its handle', () => {
       const next = await openHandle(worker);
       try {
         const late = fixtureOf(opened.handle);
-        expect(() => late.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-        expect(() => late.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+        expect(() => late.metadata.browser).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+        expect(() => late.metadata.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
       } finally {
         await next.close();
       }

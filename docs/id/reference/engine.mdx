@@ -181,12 +181,12 @@ Isi dari satu target. Setiap anggota selain `name`, `version`, `spiVersion`, dan
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#extensions) | pabrik |
 | [`members`](#context-and-screen-members) | pabrik |
-| [`sibling`](#open) | metode |
+| [`sibling`](#launch) | metode |
 | [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | metode |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | hook |
 
@@ -467,11 +467,11 @@ bersifat opsional. Entri tiap hook di bawah menyatakan kontraknya.
 
 | Hook | Berjalan |
 | --- | --- |
-| [`prepare(info)`](#prepare) | Sekali per target, sebelum worker mana pun |
+| [`prepare(info)`](#provision) | Sekali per target, sebelum worker mana pun |
 | [`finish(info)`](#dispose) | Setelah worker terakhir target selesai |
 | [`doctor(info)`](#doctor) | Sekali per target di `e2e doctor`, tidak pernah dalam eksekusi |
 | [`init(info)`](#start) | Sekali per worker, sebelum langkah pertamanya |
-| [`startAttempt(context)`](#open) | Sebelum setiap percobaan |
+| [`startAttempt(context)`](#launch) | Sebelum setiap percobaan |
 | [`settleAttempt(context)`](#flush) | Setelah isi tes dan setelah teardown |
 | [`endAttempt(context)`](#dispose) | Setelah setiap percobaan |
 | [`dispose(context)`](#dispose) | Saat worker berhenti |

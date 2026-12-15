@@ -24,7 +24,7 @@ describe('masked fallback after a stalled semantic reader', () => {
       opened = await openHandle(worker);
       handle = opened.handle;
       await handle.navigate({ url: 'about:blank' }, operation);
-      const page = surfaceOf(engine)!.page();
+      const page = surfaceOf(handle)!.page();
       await page.setContent('<style>input{position:absolute;left:20px;top:20px;width:100px;height:30px;border:0;padding:0;background:red}</style><input data-testid="password" type="password" value="private-value">');
       let stalled = false;
       interceptDocumentReads(page, (read) => stalled ? new Promise(() => undefined) : read());
@@ -65,7 +65,7 @@ describe('masked fallback after a stalled semantic reader', () => {
       opened = await openHandle(worker);
       handle = opened.handle;
       await handle.navigate({ url: 'about:blank' }, operation);
-      const page = surfaceOf(engine)!.page();
+      const page = surfaceOf(handle)!.page();
       await page.setContent('<button data-testid="a" onclick="document.body.dataset.clicked=\'A\'">Button A</button>');
       let pending: Promise<void> | undefined;
       interceptDocumentReads(page, async (read) => {

@@ -9,11 +9,12 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConfigurationError, type EngineDisposeOptions, type EnginePrepareOptions, type EnginePrepareResult } from '@e2e-dev/core/engine';
+import { launch, prepare } from '@e2e-dev/core';
+import { ConfigurationError, type EngineDisposeOptions, type EngineProvisionOptions, type EngineProvisionResult } from '@e2e-dev/core/engine';
 import type { ProviderRecordContext, ProviderRecording } from '../../src/provider-recording.ts';
 import { connectCdp } from '../../src/browser-connection.ts';
 import { web, type WebEngine } from '../../src/index.ts';
-import { WorkerLeases, type BrowserLease, type BrowserProvider, type BrowserReleaseContext, type BrowserRequest, type WebWorkerData } from '../../src/provider.ts';
+import { WorkerLeases, type BrowserLease, type BrowserProvider, type BrowserReleaseContext, type BrowserRequest, type WebResource } from '../../src/provider.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { appAt, call, openHandle, startWorker } from '../helpers/harness.ts';
 import type { WebWorker } from '../../src/worker.ts';
@@ -103,13 +104,13 @@ function provider(options: { scope?: 'worker' | 'attempt'; failSlot?: number; fa
   return { impl, acquired, released, swept };
 }
 
-const prepareOptions = (maxWorkers: number, onNotice: (line: string) => void = () => undefined): EnginePrepareOptions => ({
+const prepareOptions = (demand: number, onNotice: (line: string) => void = () => undefined): EngineProvisionOptions => ({
   runId: 'run-1',
   targetName: 'web',
   app: appAt(undefined),
   projectRoot: process.cwd(),
   headed: false,
-  maxWorkers,
+  demand,
   signal: new AbortController().signal,
   onEvent: (event) => onNotice(event.message),
 });
@@ -118,22 +119,22 @@ const cleanup = (): EngineDisposeOptions => ({ signal: new AbortController().sig
 /** What `prepare` provisioned for `cloud`, with the engine that prepared it and every line it reported. */
 interface Prepared {
   readonly engine: WebEngine;
-  readonly result: EnginePrepareResult<WebWorkerData>;
+  readonly result: EngineProvisionResult<WebResource>;
   readonly lines: string[];
 }
 
-/** Runs `prepare` for `maxWorkers` workers, as core does in the runner. */
-async function prepared(cloud: BrowserProvider, maxWorkers: number): Promise<Prepared> {
+/** Requests `demand` browser slots from the provider. */
+async function prepared(cloud: BrowserProvider, demand: number): Promise<Prepared> {
   const engine = web({ browser: cloud });
   const lines: string[] = [];
-  const result = await engine.prepare!(prepareOptions(maxWorkers, (line) => lines.push(line)));
+  const result = await engine.provision!(prepareOptions(demand, (line) => lines.push(line)));
   return { engine, result, lines };
 }
 
 /** Starts the worker `prepare` handed slot `slot`, as core does in that worker's process. */
 async function started({ engine, result }: Prepared, slot = 0, onNotice?: (line: string) => void): Promise<WebWorker> {
-  const data = result.workers?.[slot];
-  const { worker } = await startWorker(engine, { ...(data === undefined ? {} : { worker: data }), ...(onNotice === undefined ? {} : { onEvent: (event) => onNotice(event.message) }) });
+  const data = result.resources?.[slot];
+  const { worker } = await startWorker(engine, { ...(data === undefined ? {} : { resource: data }), ...(onNotice === undefined ? {} : { onEvent: (event) => onNotice(event.message) }) });
   return worker;
 }
 
@@ -187,6 +188,16 @@ describe('web({ browser: provider })', () => {
     expect(() => web({ browser: provider().impl, connect: { cdpEndpoint: () => 'ws://x' } })).toThrow(/two browser sources/);
   });
 
+  it('requires a local browser for a dedicated process', async () => {
+    const cloud = provider();
+    await expect(web({ browser: cloud.impl }).provision!({ ...prepareOptions(1), overrides: { dedicatedProcess: true } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await using shared = prepare(web({ browser: cloud.impl }), { app: { url: 'https://app.example' } });
+    await expect(launch(shared, { overrides: { dedicatedProcess: true } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(cloud.acquired).toHaveLength(0);
+    expect(() => web({ browser: provider().impl, dedicatedProcess: true })).toThrow(/requires a local browser/);
+    expect(() => web({ connect: { cdpEndpoint: () => 'ws://x' }, dedicatedProcess: true })).toThrow(/requires a local browser/);
+  });
+
   it('rejects creation-time headers, credentials, user agent, locale, and time zone with an attempt-scoped provider, as persistent connect does', () => {
     const cloud = provider({ scope: 'attempt' }).impl;
     expect(() => web({ browser: cloud, headers: { 'x-preview': 'synthetic' } })).toThrow(/persistent context/);
@@ -204,7 +215,7 @@ describe('web({ browser: provider })', () => {
   it('opens handles with context replacement for worker scope and not for attempt scope, and declares a prepare for both', async () => {
     for (const scope of ['worker', 'attempt'] as const) {
       const preparation = await prepared(provider({ scope }).impl, 1);
-      expect(preparation.engine.prepare).toBeTypeOf('function');
+      expect(preparation.engine.provision).toBeTypeOf('function');
       const worker = await started(preparation);
       const handle = await opened(worker);
       expect(handle.openApp).toBeTypeOf('function');
@@ -235,7 +246,7 @@ describe('worker scope', () => {
     ]);
     expect(cloud.acquired[0]!.env['BROWSER_TOKEN']).toBe('t');
     expect(lines).toContain('toy-cloud (2 of 2): starting');
-    expect(result.workers).toEqual([
+    expect(result.resources).toEqual([
       { runId: 'run-1', targetName: 'web', slot: 0, slots: 2, lease: { id: 'lease-0', cdpEndpoint: 'wss://0.example' } },
       { runId: 'run-1', targetName: 'web', slot: 1, slots: 2, lease: { id: 'lease-1', cdpEndpoint: 'wss://1.example' } },
     ]);
@@ -306,7 +317,7 @@ describe('worker scope', () => {
     const cloud = provider({ failSlot: 1, failRelease: true });
     const notice = vi.fn();
     const detail = 'browser provider "toy-cloud" could not release browser lease-0: stop failed';
-    await expect(web({ browser: cloud.impl }).prepare!(prepareOptions(2, notice))).rejects.toMatchObject({
+    await expect(web({ browser: cloud.impl }).provision!(prepareOptions(2, notice))).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       cause: expect.objectContaining({ message: 'browser provider "toy-cloud" could not lease a browser: no capacity for slot 1' }),
       message: `browser provider "toy-cloud" could not lease a browser: no capacity for slot 1\n${detail}`,
@@ -320,7 +331,7 @@ describe('worker scope', () => {
     const release = vi.fn<BrowserProvider['release']>()
       .mockRejectedValueOnce(new Error('access denied'))
       .mockRejectedValueOnce(new Error('service unavailable'));
-    await expect(web({ browser: { ...cloud.impl, release } }).prepare!(prepareOptions(3))).rejects.toThrow(
+    await expect(web({ browser: { ...cloud.impl, release } }).provision!(prepareOptions(3))).rejects.toThrow(
       'no capacity for slot 2\nbrowser provider "toy-cloud" could not release browser lease-0: access denied; could not release browser lease-1: service unavailable',
     );
   });
@@ -331,7 +342,7 @@ describe('worker scope', () => {
     const notice = vi.fn();
     vi.useFakeTimers();
     try {
-      const preparing = web({ browser: { ...cloud.impl, release } }).prepare!(prepareOptions(2, notice)).catch((cause: unknown) => cause);
+      const preparing = web({ browser: { ...cloud.impl, release } }).provision!(prepareOptions(2, notice)).catch((cause: unknown) => cause);
       await vi.advanceTimersByTimeAsync(29_999);
       const [lease, context] = release.mock.calls[0]!;
       expect(lease.id).toBe('lease-0');
@@ -351,7 +362,7 @@ describe('worker scope', () => {
     const release = vi.fn<BrowserProvider['release']>((lease, context) => (lease.id === 'lease-0' ? cloud.impl.release(lease, context) : new Promise(() => undefined)));
     vi.useFakeTimers();
     try {
-      const preparing = web({ browser: { ...cloud.impl, release } }).prepare!(prepareOptions(3)).catch((cause: unknown) => cause);
+      const preparing = web({ browser: { ...cloud.impl, release } }).provision!(prepareOptions(3)).catch((cause: unknown) => cause);
       await vi.advanceTimersByTimeAsync(30_000);
       expect(await preparing).toHaveProperty(
         'message',
@@ -422,12 +433,12 @@ describe('worker scope', () => {
       { runId: 'run-1', targetName: 'web', slot: 0, slots: 1, lease: { id: 'x' } },
     ];
     for (const data of malformed) {
-      await expect(startWorker(engine, { worker: data as WebWorkerData })).rejects.toMatchObject({
+      await expect(startWorker(engine, { resource: data as WebResource })).rejects.toMatchObject({
         code: 'ENGINE_FAILURE',
         message: expect.stringContaining('browser provider "toy-cloud" prepared nothing for this worker'),
       });
     }
-    await expect(startWorker(engine, { worker: { runId: 'run-1', targetName: 'web', slot: 0, slots: 1 } })).rejects.toMatchObject({
+    await expect(startWorker(engine, { resource: { runId: 'run-1', targetName: 'web', slot: 0, slots: 1 } })).rejects.toMatchObject({
       message: expect.stringContaining('worker slot 0 has no browser "toy-cloud" leased'),
     });
     expect(connectCdp).not.toHaveBeenCalled();
@@ -564,7 +575,7 @@ describe('attempt scope', () => {
   it('leases nothing at prepare, hands the workers their slots alone, and attaches nothing at start', async () => {
     const cloud = provider({ scope: 'attempt' });
     const preparation = await prepared(cloud.impl, 2);
-    expect(preparation.result.workers).toEqual([
+    expect(preparation.result.resources).toEqual([
       { runId: 'run-1', targetName: 'web', slot: 0, slots: 2 },
       { runId: 'run-1', targetName: 'web', slot: 1, slots: 2 },
     ]);
@@ -581,12 +592,12 @@ describe('attempt scope', () => {
     const cloud = provider({ scope: 'attempt' });
     const lines: string[] = [];
     const worker = await started(await prepared(cloud.impl, 2), 1, (line) => lines.push(line));
-    const first = await opened(worker);
+    const { handle: first, events } = await openHandle(worker);
     expect(cloud.acquired.map((request) => [request.slot, request.slots, request.env['BROWSER_TOKEN']])).toEqual([[1, 2, 't']]);
     const firstId = cloud.acquired[0]!.attemptId;
     expect(firstId).toEqual(expect.any(String));
-    // Its progress reaches the reporter through the worker, as a lease from prepare does through the runner.
-    expect(lines).toEqual(['toy-cloud: starting']);
+    expect(events).toContainEqual({ type: 'notice', message: 'toy-cloud: starting' });
+    expect(lines).toEqual([]);
     expect(vi.mocked(connectCdp).mock.calls.map(([target]) => target.endpoint)).toEqual(['wss://0.example']);
     await first.dispose(cleanup());
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
@@ -602,10 +613,10 @@ describe('attempt scope', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
   });
 
-  it('leases the browser under the attempt id the open hands it', async () => {
+  it('leases the browser under the id passed to open', async () => {
     const cloud = provider({ scope: 'attempt' });
     const worker = await started(await prepared(cloud.impl, 1));
-    const { handle } = await openHandle(worker, { attemptId: 'attempt-1' });
+    const { handle } = await openHandle(worker, { id: 'attempt-1' });
     expect(cloud.acquired.map((request) => request.attemptId)).toEqual(['attempt-1']);
     await handle.dispose(cleanup());
     await worker.dispose(cleanup());
@@ -851,10 +862,10 @@ describe('recording', () => {
     await worker.dispose(cleanup());
   });
 
-  it('names the recording by the attempt id the open hands it', async () => {
+  it('names the recording by the id passed to open', async () => {
     const cloud = recordingProvider();
     const worker = await started(await prepared(cloud.impl, 1));
-    const { handle } = await openHandle(worker, { attemptId: 'attempt-1' });
+    const { handle } = await openHandle(worker, { id: 'attempt-1' });
     await handle.artifacts.startVideo!(call());
     await handle.artifacts.stopVideo!(call());
     expect(cloud.recorded.map(({ context }) => context.attemptId)).toEqual(['attempt-1']);
@@ -941,8 +952,8 @@ describe('recording', () => {
       },
     };
     const { result } = await prepared(cancelling, 1);
-    const leases = new WorkerLeases(cancelling, result.workers?.[0], () => undefined);
-    const lease = (): BrowserLease | undefined => result.workers?.[0]?.lease;
+    const leases = new WorkerLeases(cancelling, result.resources?.[0], () => undefined);
+    const lease = (): BrowserLease | undefined => result.resources?.[0]?.lease;
     const controller = new AbortController();
     controller.abort();
     await expect(leases.recorder('a1', lease)!(controller.signal)).rejects.toMatchObject({ code: 'CANCELLED' });
@@ -1042,7 +1053,7 @@ it.each(['worker', 'attempt'] as const)('resolves CDP credentials from the worke
   expect(cdpHeaders).not.toHaveBeenCalled();
   // The worker's process holds the token; the data prepare hands over never carries it.
   vi.stubEnv('WORKER_TOKEN', 'worker-secret');
-  expect(JSON.stringify(preparation.result.workers)).not.toContain('worker-secret');
+  expect(JSON.stringify(preparation.result.resources)).not.toContain('worker-secret');
   const worker = await started(preparation);
   await opened(worker);
   expect(connectCdp).toHaveBeenCalledWith({ endpoint: 'wss://0.example', headers: { Authorization: 'worker-secret' } }, expect.any(Number));

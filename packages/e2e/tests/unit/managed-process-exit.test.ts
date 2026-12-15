@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
-import { ManagedProcess } from '@e2e-dev/core/lib/run/managed-process';
+import { ManagedProcess } from '../../src/run/managed-process.ts';
 
 /** Whether the operating system still sees the managed child. */
 function processRunning(pid: number): boolean {

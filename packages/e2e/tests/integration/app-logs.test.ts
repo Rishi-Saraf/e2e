@@ -1,6 +1,6 @@
 /**
  * `app.logs` and `app.errors` through the runner: each retry, serial group
- * member, and context `context.create()` makes reads only its own entries,
+ * member, and named client reads only its own entries,
  * while the report's app log keeps the trace's.
  */
 
@@ -38,9 +38,9 @@ test.describe('members', { serial: true }, () => {
   });
 });
 
-test('reads its own context only', async ({ app, screen, context }) => {
+test('reads its own context only', async ({ app, screen, launch }) => {
   await screen.navigate('/own');
-  const made = await context.create({ name: 'made' });
+  const made = await launch({ name: 'made' });
   await made.screen.navigate('/made');
   facts.own = await read(app);
   facts.made = await read(made.app);
@@ -54,7 +54,7 @@ function loggingEngine(): Engine {
     version: '1.0.0',
     platform: 'custom',
     start: async () => ({
-      open: async ({ onEvent }) => {
+      launch: async ({ onEvent }) => {
         onEvent?.({ type: 'console', level: 'debug', text: 'started' });
         onEvent?.({ type: 'system', level: 'warning', text: '[engine] handle ready' });
         return {

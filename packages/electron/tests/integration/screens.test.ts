@@ -79,15 +79,15 @@ async function launchApp(): Promise<Running> {
   const traced: EngineSnapshot[] = [];
   const worker = await engine.start!({ app: { declared: { appPath: '.' } }, projectRoot: directory, headed: false, signal, onEvent: () => undefined });
   disposables.push(() => worker.dispose({ signal }));
-  const handle = await worker.open({ signal, traced: true, onEvent: (event) => void (event.type === 'snapshot' && traced.push(event.snapshot)) });
+  const handle = await worker.launch({ signal, traced: true, onEvent: (event) => void (event.type === 'snapshot' && traced.push(event.snapshot)) });
   await handle.openApp!({ restart: true }, { ...callOf(), timeoutMs: 20_000 });
   const screens = async (count: number): Promise<readonly EngineScreen[]> => {
-    await expect.poll(async () => (await handle.screens!.list(callOf())).length, { timeout: 10_000 }).toBe(count);
-    return await handle.screens!.list(callOf());
+    await expect.poll(async () => (await handle.screens!.list(callOf())).screens.length, { timeout: 10_000 }).toBe(count);
+    return (await handle.screens!.list(callOf())).screens;
   };
   // What the harness copies onto a screen: the handle's extension, its step bound to the window the screen names.
   const members = (screen: string): ElectronScreenMembers =>
-    handle.extend!(testSteps(10_000), {} as Screen).screen!({} as Screen, {} as EngineScreen, testSteps(10_000, { screenId: screen })) as ElectronScreenMembers;
+    handle.extend!(testSteps(10_000), {} as Screen).screen!({} as Screen, testSteps(10_000, { screenId: screen })) as ElectronScreenMembers;
   const find = async (value: string, screen?: string): Promise<SemanticNode> => {
     const [node] = await handle.locate!(role(value), callOf(screen));
     if (node === undefined) throw new Error(`no ${value} in the window`);
@@ -118,20 +118,17 @@ describe('screens', () => {
   it('lists the open windows in the order they opened, with the first and the focused one', async () => {
     const { handle, call, screens } = await launchApp();
     const listed = await screens(3);
-    expect(listed.map(({ title, focused, first }) => ({ title, focused, first }))).toEqual([
-      { title: 'First', focused: true, first: true },
-      { title: 'Second', focused: false, first: false },
-      { title: 'Third', focused: false, first: false },
-    ]);
+    expect(listed.map(({ title }) => title)).toEqual(['First', 'Second', 'Third']);
+    expect(await handle.screens!.list(call())).toMatchObject({ primaryId: listed[0]!.id, activeId: listed[0]!.id });
     expect(new Set(listed.map(({ id }) => id)).size).toBe(3);
     expect(listed.every(({ id }) => id !== FIRST_SCREEN && id !== '')).toBe(true);
     expect(listed[1]!.location).toMatch(/^data:text\/html,/);
 
     await handle.screens!.focus({ id: listed[2]!.id }, call());
-    expect((await screens(3)).map(({ focused, first }) => [focused, first])).toEqual([[false, true], [false, false], [true, false]]);
+    expect(await handle.screens!.list(call())).toMatchObject({ primaryId: listed[0]!.id, activeId: listed[2]!.id });
     // FIRST_SCREEN is an id too.
     await handle.screens!.focus({ id: FIRST_SCREEN }, call());
-    expect((await screens(3)).map(({ focused }) => focused)).toEqual([true, false, false]);
+    expect((await handle.screens!.list(call())).activeId).toBe(listed[0]!.id);
 
     await handle.screens!.close({ id: listed[1]!.id }, call());
     const left = await screens(2);
@@ -195,7 +192,7 @@ describe('screens', () => {
     expect(await inFirst.evaluate(() => scrollY)).toBe(0);
     expect(await inSecond.evaluate(() => scrollY)).toBe(0);
 
-    expect((await screens(3)).map(({ focused }) => focused)).toEqual([true, false, false]);
+    expect((await handle.screens!.list(call())).activeId).toBe(first!.id);
   });
 
   it('refuses a ref of one window in a call that names another', async () => {
@@ -230,7 +227,8 @@ describe('screens', () => {
     // The first window closes while the third stays open: the name stays closed, and the shown window moves on.
     await handle.screens!.close({ id: first!.id }, call());
     const [left] = await screens(1);
-    expect(left).toMatchObject({ title: 'Third', focused: true, first: false });
+    expect(left!.title).toBe('Third');
+    expect(await handle.screens!.list(call())).toMatchObject({ primaryId: undefined, activeId: left!.id });
     await expect(handle.locate!(role('heading'), call(FIRST_SCREEN))).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones' });
     expect((await find('heading')).name).toBe('Third');
 
@@ -289,8 +287,8 @@ describe('screens', () => {
     const { handle, call, screens, members } = await launchApp();
     const [first, second] = await screens(3);
     const inSecond = members(second!.id);
-    expect(await inSecond.url()).toBe(second!.location);
-    expect(await members(FIRST_SCREEN).url()).toBe(first!.location);
+    expect(await handle.screens.url(call(second!.id))).toBe(second!.location);
+    expect(await handle.screens.url(call(FIRST_SCREEN))).toBe(first!.location);
     expect(await inSecond.evaluate((suffix: string) => document.title + suffix, '!')).toBe('Second!');
     // A window's page, not the main process.
     expect(await inSecond.evaluate(() => typeof document)).toBe('object');
@@ -303,9 +301,9 @@ describe('screens', () => {
 
     await handle.screens!.close({ id: second!.id }, call());
     await screens(2);
-    await expect(inSecond.url()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(handle.screens.url(call(second!.id))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(inSecond.evaluate(() => 1)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-    expect((await screens(2)).map(({ focused }) => focused)).toEqual([true, false]);
+    expect((await handle.screens!.list(call())).activeId).toBe(first!.id);
   });
 
   it('hands over a screenshot and a video as blobs, and removes the video file with the handle', async () => {
@@ -313,9 +311,8 @@ describe('screens', () => {
     await screens(3);
     const shot = await handle.artifacts!.screenshot({}, call());
     expect(shot.type).toBe('image/png');
-    // Match the window's content width (Windows subtracts frame chrome from BrowserWindow width).
-    const contentWidth = await members(FIRST_SCREEN).evaluate(() => window.innerWidth);
-    expect(decodeSync(Buffer.from(await shot.arrayBuffer())).width).toBe(contentWidth);
+    const pixelWidth = await members(FIRST_SCREEN).evaluate(() => Math.round(window.innerWidth * window.devicePixelRatio));
+    expect(decodeSync(Buffer.from(await shot.arrayBuffer())).width).toBe(pixelWidth);
 
     await handle.artifacts!.startVideo!(call());
     await new Promise((resolve) => setTimeout(resolve, 500));

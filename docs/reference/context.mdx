@@ -1,6 +1,6 @@
 ---
 title: context
-description: "API reference for the context fixture in e2e: the test's own client of the app, its tabs and windows as screens, and context.create() for a second user."
+description: "API reference for the context fixture in e2e: the test's own client of the app, its tabs and windows as screens, and the launch fixture for additional users."
 ---
 
 The `context` fixture is one isolated client of the app: a browser context
@@ -40,8 +40,7 @@ with what that engine adds.
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>` |
-| [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`dispose`](#dispose) | `Promise<void>` |
 
 `screens`, `waitForScreen`, and `newScreen` exist only where
 [the engine has them](#what-each-engine-has).
@@ -111,13 +110,9 @@ test('exports a report', async ({ screen, context }) => {
 ```
 
 A member is `undefined` on a target whose engine doesn't add it. A context
-that [`create`](#create) made has its own. In a config with targets of
+opened by [`launch`](#launch) has its own. In a config with targets of
 several engines, check [`platform`](#platform) to narrow `context` to one
 engine's members.
-
-Web and mobile keep the deprecated `browser` and `device` fixtures.
-The runner warns on first use per target.
-Electron and desktop use `app`, `context`, and `screen` directly.
 
 #### `platform`
 
@@ -148,9 +143,9 @@ An engine that reports none leaves it empty.
 
 #### `name`, `target`
 
-`name` is `default` for the test's own context, and the explicit or generated
-name for one [`create`](#create) made. `target` is the name of the config
-target the context runs on.
+The test's own context has the name `default`. Each additional context has
+the name you pass to [`launch`](#launch). `target` names the configured
+target that runs the context.
 
 <a id="screen-agent" />
 
@@ -163,8 +158,8 @@ of the same names, including an
 that names `context` sets up their overrides, as if it named them,
 except an override that needs that code: a fixture that wraps a member of
 `context` and a `screen` override that names that fixture are no cycle, and
-the fixture's context holds the built-in `screen`. A context made by
-[`create`](#create) holds its own and gets no override. The built-in `app` and
+the fixture's context holds the built-in `screen`. A context opened by
+[`launch`](#launch) has its own built-in fixtures. The built-in `app` and
 `context.app` share the same [lifecycle methods](/reference/app).
 
 ```ts
@@ -179,8 +174,10 @@ the whole test.
 
 #### `screens`
 
-Returns the open screens: `screen` first, then the others in the order they
-opened. It does not wait for a screen to open. A listing the engine could
+Returns physical windows, starting with the primary window if it is open,
+then the others in opening order. A listed window keeps
+its identity after a restart. The old window stays closed while
+`context.screen` follows the replacement. It does not wait for a screen to open. A listing the engine could
 not make is retried until the call times out, as it is for `waitForScreen`,
 `screen.title`, and `screen.isClosed`.
 
@@ -246,82 +243,118 @@ or at `url`. It opens in the background. Call `app.open()` or
 const second = await context.newScreen('/settings');
 ```
 
-#### `create`
-
-Makes another context of the test on the same target: a second user, with
-cookies, storage, and app data of its own.
-
-```ts
-test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
-  await using reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
-  await reviewer.screen.navigate('/inbox');
-  await reviewer.screen.getByRole('link', 'Drafts').tap();
-});
-```
-
-| Option | Type | Default |
-| --- | --- | --- |
-| `name` | `string` | `context-1`, `context-2`, ... |
-| `session` | `string` | - |
-| `storage` | `Blob` | - |
-| `signal` | `AbortSignal` | - |
-
-- `name` is what the report calls the context. It is 1 to 64 ASCII letters,
-  digits, `_`, `.`, or `-`, and unique among the test's open contexts.
-  Names are compared without case: `Reviewer` and `reviewer` are one name,
-  and `default` and `video` are refused.
-  Without `name`, `create()` picks `context-1`, `context-2`, and so on, skipping
-  names already used in this test.
-- `session` is a session a setup test saved. The test must list it in its
-  [`sessions`](/reference/test#sessions) or `session` option, so the setup
-  test runs first. Without `session` or `storage`, browser and Electron
-  contexts start signed out; mobile takes another free device from the pool
-  with whatever app data that device holds (mobile and Electron save no
-  sessions).
-- `storage` restores a [storage Blob](/reference/core#storage)
-  from the same engine and app. Passing both `storage` and `session` throws
-  `INVALID_ARGUMENT`. Use `signal` to cancel opening and subsequent operations.
-- On the web engine the new context is a second browser context in the
-  test's own browser: no second browser starts, and a browser provider in
-  `'worker'` scope leases none. One in `'attempt'` scope leases a fresh
-  browser for it, and one that runs the app beside each browser, such as
-  [smol](/integrations/smol) with `app`, gives it a copy of the app of its
-  own. Electron starts a second app process. Mobile uses another free
-  device from the target's pool. The new context uses the configured app
-  without starting another app command.
-- It has its own `app`, `screen`, `agent`, `storage`, and engine members,
-  and the same screen members as the test's context. Its app is not open:
-  call `app.open()` or `screen.navigate()` on it first.
-- The report lists its steps under `name`. When the test records video, its
-  video is kept as `video/<name>.webm`, with later parts as
-  `video/<name>~part<n>.webm`. Its agent steps have recordings of their own.
-- A name used again after its context closed keeps its files apart, under
-  `<name>~2`, then `<name>~3`.
-- It is closed with the test, or earlier with [`close`](#close).
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | A `name` that breaks the rules above or that an open context has, an unknown option, or a `session` that is not a name. |
-| `INVALID_CONFIG` | `session` names a session the test lists in neither `sessions` nor `session`. |
-| `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile with no other free device in the pool or with a leased pool, and a web target on `connect.reconnectEndpoint`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` session, where no test would close the context. |
-
 <a id="dispose" />
 
-#### `close`
+#### `dispose`
 
-Ends a context that `create` made and cancels the calls still running on
-it, which fail with `CANCELLED`. Closing it twice does nothing.
+Permanently releases a context opened by [`launch`](#launch) and cancels pending calls on
+it, which fail with `CANCELLED`. Repeated calls return the same promise.
 `await using` closes it at the end of the block. To close the app and keep
 the context, call [`app.close()`](/reference/app#close).
 
 ```ts
-await using reviewer = await context.create({ name: 'reviewer' });
-await reviewer.close(); // or let await using do it
+await using reviewer = await launch({ name: 'reviewer' });
+await reviewer.dispose(); // or let await using do it
 ```
 
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | Called on the test's own context, which ends with the test. |
+
+<a id="create" />
+
+### `launch`
+
+Request the `launch` fixture to add another user to a test. The test's
+`context` is the first user. To open a tab with the same cookies, use
+[`context.newScreen()`](#newscreen).
+
+```ts
+test('two users', { sessions: ['reviewer'] }, async ({ context: author, launch }) => {
+  const reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
+  await author.screen.navigate('/drafts');
+  await reviewer.screen.navigate('/inbox');
+});
+```
+
+Pass a configured target name to drive another app in the same test.
+With [`createTest(config)`](/reference/test#createtest), TypeScript infers
+the context methods and allowed `overrides` from the named target.
+
+```ts
+test('approve login', { targets: ['web'] }, async ({ screen, launch }) => {
+  const phone = await launch({ name: 'buyer', target: 'ios' });
+  await screen.navigate('/login');
+  await phone.app.open();
+  await phone.screen.getByRole('button', 'Approve').tap();
+  await expect(screen.getByText('Welcome')).toBeVisible();
+});
+```
+
+| Option | Type | Default |
+| --- | --- | --- |
+| `name` | `string` | Required |
+| `target` | `string` | The test's target |
+| `overrides` | Engine-specific object | Engine defaults |
+| `signal` | `AbortSignal` | - |
+| `session` | `string` | - |
+| `storage` | `Blob` | - |
+
+- Use 1 to 64 ASCII letters, digits, `_`, `.` or `-` for `name`. Names made
+  entirely of dots, `default` and `video` are reserved. Names are
+  case-insensitive and unique across all targets in a test attempt, even
+  after [`dispose()`](#dispose). You can retry with the same name only if
+  the engine failed before opening the session. An open session can leave
+  a recording even if client setup fails.
+  Keep secrets out of names. The runner rejects a name containing a known secret.
+- On the same target, clients share the engine runtime. By default, local
+  web clients share a browser with separate cookies and storage. A provider
+  with `scope: 'attempt'` leases a browser per client. A provider such as
+  [smol](/integrations/smol) with `app` also runs a copy of the app per
+  browser. Electron starts another app process. Mobile uses another free
+  device and keeps its app data.
+- A different target gets its own runtime. Allow for startup in the test
+  timeout. The launch skips that target's setup tests and rejects a target
+  with `app.command`. Start the server separately for that target.
+- Pass a plain JSON object in `overrides` for this client only.
+  [Web](/reference/web#per-context-options) accepts `viewport`, `locale`, `timezoneId` and, for a local browser,
+  `dedicatedProcess`. On a [local mobile target](/reference/mobile#device-option),
+  pass `device` to choose a free device.
+- Use `signal` to cancel opening and later operations on this client.
+- On the test's own target, `session` restores a saved session listed in the
+  test's [`sessions`](/reference/test#sessions) or `session` option. Alternatively,
+  pass a [storage Blob](/reference/core#storage) from the same engine and app
+  as `storage`. Without either option, a fresh browser context starts signed out.
+
+Each client has its own `app`, `screen`, `agent`, `storage` and engine members.
+Open the app or navigate before interacting. In `e2e run`, the test closes
+all its clients, even on timeout. If the runner disconnects, the worker
+waits up to `cleanupTimeout` for client cleanup before exiting.
+In [MCP](/reference/mcp#running-a-test),
+`open_session {test}` runs the test with `launch` and `close_session` closes
+any remaining clients. Interactive `run_code` has no `launch` fixture.
+The standalone [`launch` import](/reference/core#launch) has its own lifetime
+and doesn't contribute to the test report.
+
+The CLI report labels each client's steps with its name. Screenshots, downloads
+and manual recordings go under `contexts/<name>/` in the attempt directory.
+The test's video policy also applies to each client's video, saved as
+`video/<name>.webm` with later parts named `video/<name>~part<n>.webm`.
+Read paths from the report because the runner escapes names such as `CON`
+and trailing dots on disk. Replay uses the name, both targets and the
+engine's replay settings, so skipping a launch leaves other clients'
+recordings in place.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | A missing, invalid or reused name, an unknown option, invalid `signal`, `storage`, `session` or `overrides`, or both `session` and `storage`. |
+| `UNKNOWN_TARGET` | No configured target has that name. |
+| `INVALID_CONFIG` | The test didn't list that session. |
+| `UNSUPPORTED_CAPABILITY` | The engine can't open another client, the resource is already reserved, or a different target declares `app.command` or is asked to restore a saved session. |
+| `ENGINE_FAILURE` | Another client temporarily holds the last runtime slot or a cancelled reservation is still being released. The test can retry if configured. |
+| `POLICY_DENIED` | `overrides` contains a `Secret`. |
+| `CANCELLED` | The signal aborted or the test phase ended during launch. |
+| `SESSION_MISMATCH`, `SESSION_EXPIRED`, `SESSION_INVALID` | The [storage Blob](/reference/core#storage) belongs to a different app or engine, has expired or holds invalid data. |
 
 ### Screens
 
@@ -359,7 +392,9 @@ await popup.close();
 
 #### `screen.title`
 
-The document title or window title. If the app isn't open, `title()` fails
+The document title or window title. On web and Electron, the read
+targets only this screen. A renderer that misses the action timeout causes
+`ACTION_FAILED`. If the app isn't open, `title()` fails
 with `APP_NOT_OPEN`. If the app is open but this screen has closed, it
 fails with `ACTION_FAILED`.
 
@@ -476,8 +511,7 @@ await screen.keyboard.up('Shift');
   reads and acts on itself, whichever screen is active.
 - [Video recording](/reference/screen#screen-startrecording) follows the
   active screen, even when you start it from a background tab.
-- The agent acts on the active screen. On web, the deprecated
-  `expect(browser)` matchers also check the active tab.
+- The agent acts on the active screen. Assertions check the screen you pass to `expect()`.
 - When the first screen closes while another is open, `screen` calls fail
   with `ACTION_FAILED`. They never read another screen in its place.
   On web, `app.open()` or `screen.navigate(url)` opens a new
@@ -485,11 +519,13 @@ await screen.keyboard.up('Shift');
 - A locator belongs to the screen that made it. Passing it to a method of
   another screen is `INVALID_LOCATOR`. The same applies when combining
   locators from different screens with `filter({ has })` or `or()`.
+  Build both locators from the same screen object. Even when `context.screen`
+  and the first listed screen point to the same tab, only `context.screen`
+  follows the app across restarts.
 
-Web's tab methods are deprecated and will be removed no
-earlier than June 7, 2027.
+Use a screen for each tab.
 
-| Deprecated | Use |
+| Removed | Use |
 | --- | --- |
 | `browser.tabs()` | `context.screens()` |
 | `browser.waitForPopup()` | `context.waitForScreen(trigger)`, then `activate()` to switch tabs |
@@ -521,17 +557,17 @@ await agent.act('Pay with the saved card');
 | `logs`, `errors` on a screen | yes | yes | - | - |
 | [`keyboard.dismiss`, `keyboard.isShown`](/reference/mobile#screen) on a screen | - | - | - | yes |
 | `context.storage.get`, `context.storage.set` | yes | - | - | - |
-| `context.create` | yes | yes | - | yes |
-| `context.create({ session })` | yes | - | - | - |
+| [`launch({ name })`](#launch) on the same target | yes | yes | - | yes |
+| `launch({ name, session })` | yes | - | - | - |
 
 A dash usually means a type error with the engine's `test` or
 [`createTest`](/reference/test#createtest). A few calls compile and fail at runtime.
 
 - `screen.navigate()` throws `UNSUPPORTED_CAPABILITY` on Electron and desktop. On desktop, `screen.back()` does too.
 - `context.storage.get()` and `context.storage.set()` throw `UNSUPPORTED_CAPABILITY` on Electron, desktop, and mobile.
-- `context.create({ session })` fails on Electron and mobile, where setup tests cannot save sessions.
-- `context.create()` fails on a web target without a fresh browser context.
-- `close()` fails on the test's own context.
+- `launch({ name, session })` fails on Electron and mobile, where setup tests cannot save sessions.
+- `launch({ name })` fails on a web target without a fresh browser context.
+- `dispose()` fails on the test's own context.
 - `logs` and `errors` on a screen throw `UNSUPPORTED_CAPABILITY` on desktop.
 
 A mobile target has one screen. Electron and the desktop engine save no
@@ -539,8 +575,8 @@ sessions.
 
 ## Types
 
-Import `Context` from `e2e` for the test fixture. The runner also exports
-it as `TestContext`. For a context returned by [`launch()`](/reference/core#context),
+Import `Context`, `LaunchFixture` and `TestLaunchOptions` from `e2e` for
+tests. For a context returned by [standalone `launch()`](/reference/core#context),
 import `Context` from `@e2e-dev/core`.
 
 ```ts
@@ -553,8 +589,7 @@ export interface Context<Platform extends string = string, Metadata = object> {
   readonly agent: Agent;
   readonly screen: Screen;
   readonly storage: ContextStorage;
-  create(options?: ContextOptions): Promise<this>;
-  close(): Promise<void>;
+  dispose(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -564,12 +599,12 @@ export interface ContextStorage {
   clear(): Promise<void>;
 }
 
-export interface ContextOptions {
-  readonly name?: string;
-  readonly storage?: Blob;
-  readonly signal?: AbortSignal;
-  session?: string;
-}
+export type TestLaunchOptions<Overrides extends object = object> = {
+  readonly name: string;
+  readonly target?: string;
+  readonly overrides?: Overrides | undefined;
+  readonly signal?: AbortSignal | undefined;
+} & ({ readonly session?: string; readonly storage?: never } | { readonly storage?: Blob; readonly session?: never });
 
 export interface WindowContext<
   S extends WindowScreen = WindowScreen,
@@ -601,8 +636,11 @@ export interface ScreenMatcher {
 `@e2e-dev/web` exports `WebContext` and `WebScreen`, and `@e2e-dev/electron` exports
 `ElectronContext` and `ElectronScreen`. `@e2e-dev/desktop` exports `DesktopContext`.
 `@e2e-dev/mobile` exports `MobileContext`, `MobileScreen`, and `MobileKeyboard`.
-Each context type extends `Context` with its platform label, `metadata`,
-and engine members. For example, `WebContext` adds `WebContextMembers`.
+These types extend `ContextBase` with the platform, metadata and engine
+members. The runner adds `name` and `target` to each context. For the test
+fixture type, use
+`WebFixtures['context']` from `@e2e-dev/web` or the corresponding fixture
+type from your engine's main package entry.
 
 ## Related
 

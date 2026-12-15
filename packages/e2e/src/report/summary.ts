@@ -4,7 +4,7 @@
  * rerun into the runs before it, so the two can never disagree.
  */
 
-import { memberRan } from '@e2e-dev/core/lib/run/records';
+import { memberRan } from '../run/records.ts';
 import type { ReportResult, ReportSerialGroup, ReportSummary } from './build.ts';
 
 /**

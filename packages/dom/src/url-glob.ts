@@ -1,5 +1,5 @@
 /**
- * Web and BiDi share Playwright's URL pattern grammar. `screen.waitForURL`,
+ * Web uses Playwright's URL pattern grammar. `screen.waitForURL`,
  * `route`, `unroute`, `waitForResponse`, and `waitForRequest` read every string as a URL glob,
  * so one with no wildcard matches that URL exactly, and a RegExp against the
  * full URL. `expect(screen).toHaveURL` compares a string exactly
@@ -48,20 +48,6 @@ export function urlPattern(expected: TextPattern, base: () => string): UrlPatter
   const glob = resolveUrlGlob(expected.value, base);
   const pattern = new RegExp(urlGlobSource(glob));
   return { matches: (url) => pattern.test(serialized(url)), label: glob };
-}
-
-/**
- * The expected URL as `toHaveURL` compares it: a string resolved against the
- * base, the way `urlMatches` resolves it, so it reads beside the absolute
- * observed URL. A string that does not parse, and a RegExp, print as written.
- */
-export function describeExpectedUrl(expected: string | RegExp, baseHref: string): string {
-  if (typeof expected !== 'string') return String(expected);
-  try {
-    return new URL(expected, baseHref).href;
-  } catch {
-    return expected;
-  }
 }
 
 /**

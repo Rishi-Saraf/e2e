@@ -12,7 +12,7 @@ const WORKSPACE = readWorkspace(ROOT);
 const plan = (...files: string[]): Plan => planPullRequest(files, WORKSPACE);
 
 const RUNNER = ['runner 1/4', 'runner 2/4', 'runner 3/4', 'runner 4/4'];
-const NOTHING = { testbed: false, bidiTestbed: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
+const NOTHING = { testbed: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
 
 /** The plan's jobs, without the packages it reached. */
 function jobs(planned: Plan): Omit<Plan, 'affected'> {
@@ -126,13 +126,13 @@ test("runs the web engine's legs, the testbed, and the packages built on it for 
   });
 });
 
-test('runs every engine on the DOM package for the DOM package', () => {
-  const planned = plan('packages/dom/src/aria.ts');
-  assert.deepEqual(planned.suites, [...RUNNER, 'web', 'packages']);
-  assert.ok(planned.packages !== 'all');
-  for (const name of ['@e2e-dev/dom', '@e2e-dev/bidi', '@e2e-dev/electron', '@e2e-dev/kernel']) assert.ok(planned.packages.includes(name), name);
-  assert.ok(!planned.packages.includes('@e2e-dev/eas'));
-  assert.deepEqual({ ...jobs(planned), suites: [], packages: [] }, { suites: [], packages: [], ...NOTHING, testbed: true, bidiTestbed: true, install: true, electron: true });
+test('runs the DOM package and every runner job when the DOM matchers change', () => {
+  const runner = jobs(plan('packages/e2e/src/run/runner.ts'));
+  assert.ok(runner.packages !== 'all');
+  assert.deepEqual(jobs(plan('packages/dom/src/testing.ts')), {
+    ...runner,
+    packages: [...runner.packages, '@e2e-dev/dom'].toSorted(),
+  });
 });
 
 test('runs the desktop legs and the native jobs for the desktop engine, and no Rust-only job', () => {
@@ -167,14 +167,9 @@ test('runs the Electron jobs and the DOM conformance for the Electron engine and
   assert.deepEqual(jobs(plan('apps/electron-testbed/tests/window.e2e.ts')), { suites: [], packages: [], ...NOTHING, electron: true });
 });
 
-test('runs the DOM conformance, its package, the testbed, and the bidi testbed for the bidi engine', () => {
-  assert.deepEqual(jobs(plan('packages/bidi/src/read.ts')), { suites: ['web', 'packages'], packages: ['@e2e-dev/bidi'], ...NOTHING, testbed: true, bidiTestbed: true });
-});
-
-test('runs the web leg alone for the DOM conformance app, the testbed job alone for the testbed, and the bidi testbed job alone for the bidi testbed', () => {
+test('runs the web leg alone for the DOM conformance app and the testbed job alone for the testbed', () => {
   assert.deepEqual(jobs(plan('apps/dom-conformance/src/compare.ts')), { suites: ['web'], packages: [], ...NOTHING });
   assert.deepEqual(jobs(plan('apps/testbed/tests/login.e2e.ts')), { suites: [], packages: [], ...NOTHING, testbed: true });
-  assert.deepEqual(jobs(plan('apps/bidi-testbed/tests/home.e2e.ts')), { suites: [], packages: [], ...NOTHING, bidiTestbed: true });
 });
 
 test('runs no spec job for the apps only other workflows run', () => {
@@ -197,7 +192,6 @@ test('runs everything but the Rust and native jobs for the runner', () => {
     suites: [],
     packages: [],
     testbed: true,
-    bidiTestbed: true,
     bun: true,
     install: true,
     crates: false,
@@ -212,7 +206,6 @@ test('runs everything but the Rust-only job for core', () => {
     suites: SUITES,
     packages: 'all',
     testbed: true,
-    bidiTestbed: true,
     bun: true,
     install: true,
     crates: false,

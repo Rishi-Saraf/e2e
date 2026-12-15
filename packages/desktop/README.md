@@ -109,9 +109,10 @@ test('signs in', async ({ app, screen }) => {
   and an app with no Dock icon opens on them alone.
 - Not supported yet: the app's own menus (File, Edit), and web content (a browser window, an
   Electron app, a web view).
-- One worker per target: its workers would share one screen. Two desktop
-  targets run at the same time. With `physicalInput: true` they would share the
-  pointer and keyboard too, so set the run's `workers: 1`.
+- The engine limits each target to one runtime. The runner schedules one worker per
+  desktop target, and each runtime opens one context at a time. Different
+  targets can run together. If they use `physicalInput: true`, set
+  `workers: 1` so they take turns using the pointer and keyboard.
 
 ## Building the driver
 

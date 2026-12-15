@@ -10,8 +10,8 @@
 
 import { testIdentity } from '../collect/collect.ts';
 import { consumedSessions, type TestTargetPair } from '../collect/select.ts';
-import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
-import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { SkipInfo } from './records.ts';
+import type { ResolvedTarget } from '../config/project.ts';
 import type { AiTraceSnapshot } from '@e2e-dev/core/lib/internal/ai-trace';
 import type { DebugSnapshot } from '@e2e-dev/core/lib/internal/debug';
 import {
@@ -24,12 +24,12 @@ import {
 } from '@e2e-dev/core/lib/internal/errors';
 import { timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { MAX_TIMER_MS } from '@e2e-dev/core/lib/internal/time';
-import type { AttemptRecord, ResultRecord, RunError, SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, ResultRecord, RunError, SerialGroupRecord } from './records.ts';
 import { retryVerdict } from './retry.ts';
 import { SerialGroupProgress, serialGroupId } from './serial.ts';
 import type { HeldStep, HoldReads, StepHold, StepHoldContext } from './step-hold.ts';
 import { StepAttachmentRelay } from './step-attachment-relay.ts';
-import type { StepProgress } from '@e2e-dev/core/lib/run/steps';
+import type { StepProgress } from './records.ts';
 import type { SpawnUnitRunner, UnitRunner } from './unit-runner.ts';
 import {
   INTERRUPTED_BEFORE_START,
@@ -185,7 +185,7 @@ interface TargetUnavailable {
 
 interface TargetState {
   readonly target: ResolvedTarget;
-  /** Worker cap `prepare` reported for this run, when it did. */
+  /** Worker cap `provision` reported for this run, when it did. */
   readonly workers: number | undefined;
   readonly setupQueue: WorkUnit[];
   readonly fileQueue: WorkUnit[];
@@ -931,7 +931,7 @@ class Scheduler {
 
   /**
    * Whether the target may start another worker: fewer of its workers exist
-   * than its engine's `prepare` handed entries for, the run cap when it
+   * than its engine's `provision` handed entries for, the run cap when it
    * handed none.
    * Derived from the live worker list, like setup gating: a retired worker
    * counts until its exit is observed, because its surface is in use until

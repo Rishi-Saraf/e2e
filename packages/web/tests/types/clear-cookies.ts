@@ -2,22 +2,22 @@
  * Compile-time assertions for `context.clearCookies`, the filters it takes,
  * each a string or RegExp, and for the URLs `context.cookies` takes.
  */
-import type { Browser, Cookie, CookieFilter } from '../../src/index.ts';
+import type { WebContext, Cookie, CookieFilter } from '../../src/index.ts';
 
-declare const browser: Browser;
+declare const context: WebContext;
 const filter: CookieFilter = { name: /session/, domain: 'localhost', path: '/' };
-void (browser.clearCookies(filter) satisfies Promise<void>);
-void browser.clearCookies();
+void (context.clearCookies(filter) satisfies Promise<void>);
+void context.clearCookies();
 // @ts-expect-error filter values are strings or RegExps.
-void browser.clearCookies({ name: 1 });
+void context.clearCookies({ name: 1 });
 // @ts-expect-error `url` is not a filter.
-void browser.clearCookies({ url: 'http://localhost' });
+void context.clearCookies({ url: 'http://localhost' });
 
-void (browser.cookies() satisfies Promise<Cookie[]>);
-void browser.cookies('/account');
+void (context.cookies() satisfies Promise<Cookie[]>);
+void context.cookies('/account');
 const urls: readonly string[] = ['https://example.com', '/account'];
-void browser.cookies(urls);
+void context.cookies(urls);
 // @ts-expect-error a URL is a string.
-void browser.cookies(new URL('https://example.com'));
+void context.cookies(new URL('https://example.com'));
 // @ts-expect-error cookies are filtered by URL, not by fields.
-void browser.cookies({ name: 'session' });
+void context.cookies({ name: 'session' });

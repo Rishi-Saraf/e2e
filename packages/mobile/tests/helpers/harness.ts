@@ -10,12 +10,12 @@ import type {
   EngineCall,
   EngineNoticeEvent,
   EngineEvent,
-  EngineOpenOptions,
-  EnginePrepareOptions,
-  EnginePrepareResult,
+  EngineLaunchOptions,
+  EngineProvisionOptions,
+  EngineProvisionResult,
   EngineStepFactory,
   EngineStepOptions,
-  EngineWorker,
+  EngineRuntime,
   Screen,
 } from '@e2e-dev/core/engine';
 import { createHash } from 'node:crypto';
@@ -23,12 +23,12 @@ import { hostname } from 'node:os';
 import { afterEach } from 'vitest';
 import { buildEngine, mobileRuntime, type MobileExtension, type MobileEngine } from '../../src/engine.ts';
 import type { LaunchPermissions, MobileOptions, MobilePlatform } from '../../src/options.ts';
-import type { DeviceConnection, MobileWorkerData, SlotBinding } from '../../src/bindings.ts';
-import type { Device } from '../../src/device.ts';
+import type { DeviceConnection, MobileResource, SlotBinding } from '../../src/bindings.ts';
+import type { MobileContextMembers } from '../../src/device.ts';
 import type { AgentDeviceSurface } from '../../src/surface.ts';
 import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
 import { obj } from '../../src/objects.ts';
-import type { MobileNavigateOptions } from '../../src/fixtures.ts';
+import type { MobileKeyboard, MobileNavigateOptions } from '../../src/fixtures.ts';
 import { surfaceOf, type MobileHandle } from '../../src/handle.ts';
 import { MobileWorkerScope, type MobileRuntime } from '../../src/worker.ts';
 
@@ -62,8 +62,9 @@ export function cleanup(reuse?: boolean | AbortSignal): { readonly signal: Abort
 }
 
 export interface StartOptions {
-  /** The worker data `prepare` handed this worker; the default binds what the `device` option names first, as `prepare` would. */
-  readonly worker?: MobileWorkerData | null;
+  readonly getReservedResources?: () => Promise<readonly string[]>;
+  /** The prepared resource. By default, bind the first device named in `device`. */
+  readonly resource?: MobileResource | null;
   readonly signal?: AbortSignal;
   readonly onEvent?: (event: EngineNoticeEvent) => void;
 }
@@ -80,17 +81,17 @@ export interface Harness {
   /** Every event the open handles reported. */
   readonly events: EngineEvent[];
   /** The worker `start` returned last. */
-  readonly worker: EngineWorker<MobileExtension>;
+  readonly worker: EngineRuntime<MobileExtension>;
   /** The handle `open` returned last. */
   readonly handle: MobileHandle;
   /** The surface the open handle drives, else the one the worker started with. */
   readonly surface: AgentDeviceSurface;
   /** Runs the engine's `prepare` with the target's app. */
-  prepare(options?: Partial<EnginePrepareOptions>): Promise<EnginePrepareResult<MobileWorkerData>>;
+  prepare(options?: Partial<EngineProvisionOptions>): Promise<EngineProvisionResult<MobileResource>>;
   /** Runs the engine's `start` for one worker. */
-  start(options?: StartOptions): Promise<EngineWorker<MobileExtension>>;
+  start(options?: StartOptions): Promise<EngineRuntime<MobileExtension>>;
   /** Opens a handle on the worker `start` returned, recording its events. */
-  open(options?: Partial<EngineOpenOptions>): Promise<MobileHandle>;
+  open(options?: Partial<EngineLaunchOptions>): Promise<MobileHandle>;
 }
 
 /** The engine's options and its target's app, in one literal: what a test varies. */
@@ -152,7 +153,7 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
   });
   const engine = buildEngine(runtime);
   const app: EngineApp = { declared: obj({ bundleId: bundleId ?? (pinned ? 'Settings' : undefined), appPath, launchArguments, permissions, linkBase }) };
-  let worker: EngineWorker<MobileExtension> | undefined;
+  let worker: EngineRuntime<MobileExtension> | undefined;
   let handle: MobileHandle | undefined;
   const h: Harness = {
     engine,
@@ -177,13 +178,13 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
       return worker.primary;
     },
     prepare: async (overrides = {}) => {
-      const prepared = await engine.prepare!({
+      const prepared = await engine.provision!({
         runId: 'run-1',
         targetName: 'ios',
         app,
         projectRoot: PROJECT_ROOT,
         headed: false,
-        maxWorkers: 1,
+        demand: 1,
         signal: new AbortController().signal,
         onEvent: () => undefined,
         ...overrides,
@@ -191,14 +192,14 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
       if (prepared.dispose !== undefined) track(prepared as Required<Pick<typeof prepared, 'dispose'>>);
       return prepared;
     },
-    start: async ({ worker: data, signal = new AbortController().signal, onEvent = () => undefined } = {}) => {
+    start: async ({ resource: data, getReservedResources = async () => [], signal = new AbortController().signal, onEvent = () => undefined } = {}) => {
       const binding = firstBinding(engineOptions.device);
       const own = data === null ? undefined : (data ?? { binding, session: runtime.pool.sessionFor('run-1', 0, 'ios'), runId: 'run-1', targetName: 'ios' });
-      worker = track(await engine.start!({ app, projectRoot: PROJECT_ROOT, headed: false, signal, onEvent, ...(own === undefined ? {} : { worker: own }) }));
+      worker = track(await engine.start!({ app, getReservedResources, projectRoot: PROJECT_ROOT, headed: false, signal, onEvent, ...(own === undefined ? {} : { resource: own }) }));
       return worker;
     },
     open: async (overrides = {}) => {
-      handle = await h.worker.open({ signal: new AbortController().signal, onEvent: (event) => events.push(event), ...overrides });
+      handle = await h.worker.launch({ signal: new AbortController().signal, onEvent: (event) => events.push(event), ...overrides });
       return handle;
     },
   };
@@ -210,40 +211,53 @@ export function stepFactory(signal = new AbortController().signal, timeoutMs = 3
   return (_options, run) => (...args) => run({ signal, timeoutMs, origin: 'test' }, ...args);
 }
 
-/** The deprecated `device` alias a handle adds, as a test reads it: the context's members with the screen's keyboard and locator. */
-export function deviceOn(handle: MobileHandle, step: EngineStepFactory = stepFactory(), screen: Screen = UNREAD_SCREEN): Device {
-  return handle.extend!(step, screen).aliases!.device;
+/** The device operations the handle contributes to a context. */
+export function contextOn(handle: MobileHandle, step: EngineStepFactory = stepFactory()): MobileContextMembers {
+  return handle.extend!(step, UNREAD_SCREEN).context;
+}
+
+/** The keyboard extension over the same handle the screen drives. */
+export function keyboardOn(handle: MobileHandle): MobileKeyboard {
+  const step = stepFactory();
+  const core = {
+    type: (text: string) => handle.keyboard!.type!({ text }, testCall()),
+    press: (key: string) => handle.keyboard!.press!({ key }, testCall()),
+    dismiss: () => handle.keyboard!.dismiss!(testCall()),
+  };
+  return handle.extend!(step, UNREAD_SCREEN).keyboard!(core, step) as MobileKeyboard;
 }
 
 /** The screen `extend` gets in a test that builds no locator: never read, so no core screen is needed. */
 export const UNREAD_SCREEN = {} as Screen;
 
-/** What the harness's open handle adds to `context`. */
-function deviceOf(h: Pick<Harness, 'handle'>, step?: EngineStepFactory): Device {
-  return deviceOn(h.handle, step);
-}
-
-/** `context.device` whose steps are kept by name, so a test reads the options and label each one declared. */
-export interface RecordedDevices {
+/** `context` whose steps are kept by name, so a test reads the options and label each one declared. */
+export interface RecordedExtensions {
   /** The options of every step a device built here declared, by name. */
   readonly steps: ReadonlyMap<string, EngineStepOptions<never[]>>;
   /** The label the step `name` would record for these arguments. */
   labelOf(name: string, ...args: unknown[]): string | undefined;
-  /** `context.device` on the harness's open handle, each step run under `callFor()`. */
-  deviceFor(h: Pick<Harness, 'handle'>, callFor?: () => EngineCall): Device;
+  /** `context` on the harness's open handle, each step run under `callFor()`. */
+  contextFor(h: Pick<Harness, 'handle'>, callFor?: () => EngineCall): MobileContextMembers;
+  screenFor(h: Pick<Harness, 'handle'>, callFor?: () => EngineCall): ReturnType<MobileExtension['screen']>;
+  appFor(h: Pick<Harness, 'handle'>): MobileExtension['app'];
 }
 
-/** Builds devices that record the steps they declare, for tests of step names and labels. */
-export function recordedDevices(): RecordedDevices {
+/** Records the steps declared by the mobile extension. */
+export function recordedExtensions(): RecordedExtensions {
   const steps = new Map<string, EngineStepOptions<never[]>>();
+  const recorder = (callFor = () => testCall(undefined, 5_000)): EngineStepFactory => (options, run) => {
+    steps.set(options.name, options as unknown as EngineStepOptions<never[]>);
+    return (...args) => run(callFor(), ...args);
+  };
   return {
     steps,
     labelOf: (name, ...args) => (steps.get(name)?.label as ((...values: unknown[]) => string) | undefined)?.(...args),
-    deviceFor: (h, callFor = () => testCall(undefined, 5_000)) =>
-      deviceOf(h, (options, run) => {
-        steps.set(options.name, options as unknown as EngineStepOptions<never[]>);
-        return (...args) => run(callFor(), ...args);
-      }),
+    contextFor: (h, callFor) => contextOn(h.handle, recorder(callFor)),
+    screenFor: (h, callFor) => {
+      const step = recorder(callFor);
+      return h.handle.extend!(step, UNREAD_SCREEN).screen(UNREAD_SCREEN, step) as ReturnType<MobileExtension['screen']>;
+    },
+    appFor: (h) => h.handle.extend!(recorder(), UNREAD_SCREEN).app,
   };
 }
 

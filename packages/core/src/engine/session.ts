@@ -31,14 +31,15 @@ import type {
   Engine,
   EngineDisposeOptions,
   EngineEvent,
-  EngineOpenOptions,
+  EngineLaunchOptions,
   EngineScreen,
+  EngineScreenList,
   EngineScreenshotOptions,
   EngineSessionHandle,
   EngineSnapshot,
   EngineStepFactory,
   EngineStorageData,
-  EngineWorker,
+  EngineRuntime,
   VideoSegment,
 } from './index.ts';
 import { FIRST_SCREEN, type EngineCall, type LocatorAction } from './contract.ts';
@@ -69,7 +70,7 @@ export interface HandleSessionOptions {
   /** Whether the attempt keeps a trace; without one, no screen is taken for it, from the engine or an observation. */
   readonly traced?: boolean;
   /** The runner's phase collector, only when debugging. */
-  readonly onTiming?: EngineOpenOptions['onTiming'];
+  readonly onTiming?: EngineLaunchOptions['onTiming'];
   /**
    * A program's own ear on the handle (`launch({ onEvent })`), besides the
    * session's routes. A download is the attempt's artifact and a snapshot
@@ -88,10 +89,11 @@ export interface HandleSessionOptions {
  */
 export type SessionEvent = Extract<EngineEvent, { readonly type: 'notice' | 'network' | 'system' | 'navigation' | 'error' }> | LogEvent;
 
-/** What `HandleSession.open` hands `EngineWorker.open` besides the session's own callbacks. */
+/** What `HandleSession.open` hands `EngineRuntime.launch` besides the session's own callbacks. */
 export interface HandleSessionOpenOptions {
-  /** See `EngineOpenOptions.attemptId`. */
-  readonly attemptId?: string;
+  readonly overrides?: object;
+  /** See `EngineLaunchOptions.id`. */
+  readonly id?: string;
   readonly basicAuth?: { readonly username: string; readonly password: string };
   readonly signal: AbortSignal;
 }
@@ -99,13 +101,13 @@ export interface HandleSessionOpenOptions {
 /**
  * One session and the handle under it. `session` exists before the handle
  * does, so what must be in its ledger before the engine sees anything (basic
- * auth credentials) is registered first; `open` then opens the handle on a
- * worker with the session's routes as its callbacks.
+ * auth credentials) is registered first; `open` then launches the handle on a
+ * runtime with the session's routes as its callbacks.
  */
 export interface HandleSession {
   readonly session: TargetSession;
   /** Opens the handle. Once only; a session whose open failed holds no handle and needs no close. */
-  open(worker: EngineWorker, options: HandleSessionOpenOptions): Promise<void>;
+  open(runtime: EngineRuntime, options: HandleSessionOpenOptions): Promise<void>;
 }
 
 /** Whether an engine handed over a snapshot of the contract's shape, as far as the trace reads it. */
@@ -208,7 +210,7 @@ function leftSince(operation: EngineCall, startedMs: number): EngineCall {
  * operation's budget lasts. Here, so every caller of every engine gets one
  * contract: `context.screens()`, `waitForScreen`, and each screen's own reads.
  */
-async function retryListing(list: (operation: EngineCall) => Promise<readonly EngineScreen[]>, operation: EngineCall): Promise<readonly EngineScreen[]> {
+async function retryListing(list: (operation: EngineCall) => Promise<EngineScreenList>, operation: EngineCall): Promise<EngineScreenList> {
   const startedMs = Date.now();
   let spentMs = 0;
   for (;;) {
@@ -268,7 +270,7 @@ function fileLabel(label: string | undefined, fallback: string): string {
 const ACTIVE_SCREEN = '';
 
 /**
- * Builds one session over a handle the engine opens on a worker. One adapter
+ * Builds one session over a handle the engine opens on a runtime. One adapter
  * per handle; revisions are minted per adapter, so refs can never leak
  * across handles.
  */
@@ -298,9 +300,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** Drops what is remembered of the screens `listed` no longer holds; the calls that name no screen keep theirs. */
-  const forgetClosedScreens = (listed: readonly EngineScreen[]): void => {
+  const forgetClosedScreens = ({ screens: listed, primaryId }: EngineScreenList): void => {
     const open = new Set(listed.map((screen) => screen.id));
-    if (listed.some((screen) => screen.first)) open.add(FIRST_SCREEN);
+    if (primaryId !== undefined && open.has(primaryId)) open.add(FIRST_SCREEN);
     for (const key of memories.keys()) {
       if (key !== ACTIVE_SCREEN && !open.has(key)) memories.delete(key);
     }
@@ -393,10 +395,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const onHandle = (current: EngineSessionHandle) => current;
-  const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list);
+  const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list, { bound: true });
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
   const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
+  const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title, { bound: true });
   const locateRaw = guard('locators (screen)', onHandle, (h) => h.locate);
   const observeRaw = guard('observation', onHandle, (h) => h.observe);
   const viewportIntersectionRaw = guard('viewport geometry (toBeInViewport)', onHandle, (h) => h.measureViewportIntersection);
@@ -431,7 +434,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 
   /** The open screen at a zero-based index, in the order the screens opened, as the agent counts tabs. */
   const screenAt = async (index: number, operation: EngineCall): Promise<EngineScreen> => {
-    const listed = await listScreensRaw(operation);
+    const { screens: listed } = await listScreensRaw(operation);
     const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
     if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} ${listed.length === 1 ? 'is' : 'are'} open`);
     return checkScreen(screen);
@@ -455,7 +458,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       } finally {
         done();
       }
-      const listed = await listScreensRaw(leftSince(operation, startedMs));
+      const { screens: listed } = await listScreensRaw(leftSince(operation, startedMs));
       if (listed.length <= 1) throw new TestError('ACTION_FAILED', 'the last open tab cannot be closed');
       const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
       if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
@@ -671,11 +674,12 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** The open screens with the first one at the front, the rest in the engine's order. */
-  const listWindows = async (operation: SessionCall): Promise<readonly EngineScreen[]> => {
-    const listed = (await retryListing(listScreensRaw, operation)).map(checkScreen);
-    forgetClosedScreens(listed);
-    const first = listed.findIndex((screen) => screen.first);
-    return first <= 0 ? listed : [listed[first]!, ...listed.slice(0, first), ...listed.slice(first + 1)];
+  const listWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
+    const list = await retryListing(listScreensRaw, operation);
+    const listed = list.screens.map(checkScreen);
+    forgetClosedScreens(list);
+    const first = listed.findIndex((screen) => screen.id === list.primaryId);
+    return first <= 0 ? list : { ...list, screens: [listed[first]!, ...listed.slice(0, first), ...listed.slice(first + 1)] };
   };
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
@@ -693,6 +697,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     get tapModifiers() {
       return handle?.actions?.modifiers === true;
+    },
+    get domClasses() {
+      return handle?.domClasses === true;
     },
     get reportsLogs() {
       return handle?.logs === true;
@@ -716,6 +723,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     environment,
     downloads,
     throwPending: () => pending.throwFirst(),
+    verify: (operation, run) => pending.step(operation, run, true),
     // Present only while the open handle declares storage.
     get captureState() {
       return handle?.storage === undefined ? undefined : captureState;
@@ -857,6 +865,19 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         memories.delete(id);
       },
       open: async (operation) => checkScreen(await openScreenRaw(operation)),
+      get hasUrl() {
+        return handle?.screens?.url !== undefined;
+      },
+      url: guard('screen URL', (h) => h.screens, (screens) => screens.url, { bound: true }),
+      async title(operation) {
+        if (handle?.screens?.title !== undefined) return screenTitle(operation);
+        const listed = await listWindows(operation);
+        const { screenId } = operation;
+        const id = screenId === undefined ? listed.activeId : screenId === FIRST_SCREEN ? listed.primaryId : screenId;
+        const found = listed.screens.find((each) => each.id === id);
+        if (found === undefined) throw new TestError('ACTION_FAILED', 'the screen has closed; context.screens() lists the open ones');
+        return found.title;
+      },
     },
     keyboard: {
       type: (text, typeOptions, operation) => typeRaw(operation, { text, ...(typeOptions.replace ? { replace: true } : {}) }),
@@ -893,8 +914,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const extension = checkExtension(current.extend(pendingFirst(step), screen), engine.name);
       return withScreenSteps(extension, pendingFirst);
     },
-    // Only this handle ends here, exactly once; the worker belongs to the
-    // worker's owner. A close while one runs waits for that one.
+    // Only this handle ends here, exactly once; the runtime belongs to the
+    // runtime's owner. A close while one runs waits for that one.
     close(operation) {
       // Latched before a handle exists too: an open that settles after the close disposes what it opened.
       ended = true;
@@ -905,13 +926,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 
   return {
     session,
-    async open(worker, openOptions) {
+    async open(runtime, openOptions) {
       if (ended) throw new EngineError('INVALID_STATE', `the session on target "${targetName}" is already closed`, { retryable: false });
       if (handle !== undefined) throw new EngineError('INVALID_STATE', `the session on target "${targetName}" is already open`, { retryable: false });
       let opened: unknown;
       try {
-        opened = await worker.open({
-          ...(openOptions.attemptId === undefined ? {} : { attemptId: openOptions.attemptId }),
+        opened = await runtime.launch({
+          ...(openOptions.overrides === undefined ? {} : { overrides: openOptions.overrides }),
+          ...(openOptions.id === undefined ? {} : { id: openOptions.id }),
           ...(openOptions.basicAuth === undefined ? {} : { basicAuth: openOptions.basicAuth }),
           ...(traced ? { traced: true } : {}),
           ...(options.onTiming === undefined ? {} : { onTiming: options.onTiming }),
@@ -923,27 +945,25 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       }
       // Without dispose() the handle could never be closed, so it is refused before anything holds it.
       if (typeof opened !== 'object' || opened === null || typeof (opened as { dispose?: unknown }).dispose !== 'function') {
-        throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} opened a handle without dispose()`, { retryable: false });
+        throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} launched a handle without dispose()`, { retryable: false });
       }
       const opening = opened as EngineSessionHandle;
-      let problem: string | undefined;
-      try {
-        problem = handleShapeProblem(opening);
-      } catch (cause) {
-        // A getter on the handle that throws: it is refused, and disposed, like any other malformed handle.
-        problem = `could not be read: ${errorMessage(cause)}`;
-      }
-      if (problem !== undefined) {
-        await disposeLate(opening);
-        throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} opened a handle that ${problem}`, { retryable: false });
-      }
       // An open that outlived the session's close: no one will dispose it but this. One that outlived
-      // its signal alone is the caller's to close, so a dispose that fails there retires the worker.
+      // its signal alone is the caller's to close, so a dispose that fails there retires the runtime.
       if (ended) {
         await disposeLate(opening);
         throw new EngineError('INVALID_STATE', `the session on target "${targetName}" closed while its handle was opening`, { retryable: false });
       }
       handle = opening;
+      let problem: string | undefined;
+      try {
+        problem = handleShapeProblem(opening);
+      } catch (cause) {
+        problem = `could not be read: ${errorMessage(cause)}`;
+      }
+      if (problem !== undefined) {
+        throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} opened a handle that ${problem}`, { retryable: false });
+      }
       declared = declaredOf(opening);
       await readFacts(openOptions.signal);
       if (ended) {
@@ -979,16 +999,9 @@ async function inMemory(state: EngineStorageData): Promise<EngineStorageData> {
   return { ...state, data: new Blob([bytes], { type: state.data.type }) };
 }
 
-/** Disposes a handle no one else will, within `LATE_HANDLE_DISPOSE_MS`, ignoring its failure. */
-async function disposeLate(handle: unknown): Promise<void> {
-  const dispose = typeof handle === 'object' && handle !== null ? (handle as { dispose?: unknown }).dispose : undefined;
-  if (typeof dispose !== 'function') return;
+async function disposeLate(handle: EngineSessionHandle): Promise<void> {
   const options: EngineDisposeOptions = { signal: AbortSignal.timeout(LATE_HANDLE_DISPOSE_MS), timeoutMs: LATE_HANDLE_DISPOSE_MS };
-  try {
-    await Reflect.apply(dispose, handle, [options]);
-  } catch {
-    // The open already failed; a dispose that fails too adds nothing to report.
-  }
+  await handle.dispose(options).catch(() => undefined);
 }
 
 /** How long a handle that opened after its session closed gets to dispose. */

@@ -151,7 +151,10 @@ describe('the TypeScript loader', () => {
 
   it('loads the separate oxc parser only for files that need it', async () => {
     createProject({ type: 'module' });
-    write({ 'tests/plain.e2e.ts': "import { expect, test } from 'e2e';\ntest('plain', () => expect(1 as number).toBe(1));\n" });
+    write({
+      'tests/plain.e2e.ts':
+        "/** @param note Mention @e1 and @e2e-dev/web without triggering oxc-parser. */\nimport { expect, test } from 'e2e';\ntest('plain', () => expect('tap @e1' as string).toContain('@e1'));\n",
+    });
     const env = withoutBinding('oxc-parser');
     const plain = await runCli(['tests/plain.e2e.ts'], env);
     expect(plain.code, plain.stdout).toBe(0);
@@ -207,7 +210,7 @@ describe('the TypeScript loader', () => {
   it('reloads an edited config graph and tsconfig.json on a graph load, and only the config file otherwise', async () => {
     createProject({ type: 'module' });
     write({
-      'e2e.config.ts': "import { defineEngine } from 'e2e/engine';\nimport { targetName } from '@lib/config-helper';\nexport default { targets: [{ name: targetName, engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n",
+      'e2e.config.ts': "import { defineEngine } from 'e2e/engine';\nimport { targetName } from '@lib/config-helper';\nexport default { targets: [{ name: targetName, engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n",
       'lib/other.ts': "export const targetName = 'other';\n",
     });
     const configPath = path.join(dir, 'e2e.config.ts');
@@ -231,7 +234,7 @@ describe('nested TypeScript solution loading', () => {
       'tsconfig.json': JSON.stringify({ files: [], references: [{ path: 'configs/solution.json' }] }),
       'configs/solution.json': JSON.stringify({ files: [], references: [{ path: 'app.json' }] }),
       'configs/app.json': JSON.stringify({ compilerOptions: { baseUrl: '..', paths: { '@nested/*': ['lib/*'] } }, include: ['../*.ts', '../lib/*.ts'] }),
-      'e2e.config.ts': "import { defineEngine } from 'e2e/engine'; import { targetName } from '@nested/config-helper'; export default { targets: [{ name: targetName, engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n",
+      'e2e.config.ts': "import { defineEngine } from 'e2e/engine'; import { targetName } from '@nested/config-helper'; export default { targets: [{ name: targetName, engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n",
     });
     const loaded = await loadConfigModule(path.join(dir, 'e2e.config.ts'), { graph: 'solution-load' });
     expect(loaded.targets?.[0]?.name).toBe('local');

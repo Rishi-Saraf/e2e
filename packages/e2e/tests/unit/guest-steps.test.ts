@@ -1,43 +1,38 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
 import { InfrastructureError, TestError } from '@e2e-dev/core/lib/internal/errors';
-import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
-import { mirrorGuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
-import { StepRecorder, type StepProgress, type StepRecord } from '@e2e-dev/core/lib/run/steps';
-import { AttemptGuestSessions } from '../../src/run/guests.ts';
+import { createAttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import { reportProgress, type StepProgress } from '../../src/run/records.ts';
+import { gate } from '../helpers/gate.ts';
+import { AttemptGuestSessions, type AttemptGuestOptions } from '../../src/run/guests.ts';
 
 const ROOT = path.resolve('/projects/shop');
 
-/** A test's recorder, and a second session's recorder whose steps are mirrored into it as `actor`. */
-function pair(actor = 'reviewer', options: { sessionRoot?: string; redact?: (text: string) => string } = {}) {
+/** A test's recorder, and the recorder of a context it made, which files its steps in the test's record as `actor`. */
+function pair(actor = 'reviewer', options: { redact?: (text: string) => string; signal?: AbortSignal } = {}) {
   const told: StepProgress[] = [];
-  const test = new StepRecorder('test-attempt', { projectRoot: ROOT, onProgress: (progress) => told.push(progress), ...(options.redact === undefined ? {} : { redact: options.redact }) });
-  const mirror = mirrorGuestSteps(test, actor, options.sessionRoot ?? ROOT);
-  const session = new StepRecorder('session-attempt', { mirror: mirror.progress });
-  return { test, session, mirror, told };
+  const test = new StepRecorder('test-attempt', { projectRoot: ROOT, onProgress: reportProgress('test-attempt', 0, (progress) => told.push(progress)), ...(options.redact === undefined ? {} : { redact: options.redact }) });
+  const session = test.forContext(actor, options.signal === undefined ? {} : { signal: options.signal });
+  return { test, session, told };
 }
 
-describe('the steps of a session a test drives beside its own', () => {
-  it('records each under the session\'s name, at the index its start takes', async () => {
+describe('the steps of a context a test drives beside its own', () => {
+  it('records concurrent steps in start order with events from the right context', async () => {
     const { test, session } = pair();
-    await test.run('app', 'app.open', '/', async () => undefined);
-    await session.run('locator', 'locator.tap', 'Confirm', async () => {
-      session.recordEvent({ kind: 'engine', startedAt: new Date().toISOString(), durationMs: 3, status: 'passed', detail: 'tap button "Confirm"' });
-    });
-    await test.run('locator', 'locator.tap', 'Send', async () => undefined);
-    expect(test.all().map((step) => [step.index, step.id, step.actor, step.api, step.label])).toEqual([
-      [0, 'test-attempt:0', undefined, 'app.open', '/'],
-      [1, 'test-attempt:1', 'reviewer', 'locator.tap', 'Confirm'],
-      [2, 'test-attempt:2', undefined, 'locator.tap', 'Send'],
-    ]);
-    expect(test.all()[1]!.events.map((event) => event.detail)).toEqual(['tap button "Confirm"']);
-    expect(test.all()[1]!.artifacts).toEqual([]);
+    const event = (detail: string) => ({ kind: 'engine' as const, startedAt: new Date().toISOString(), durationMs: 1, status: 'passed' as const, detail });
+    const pending = gate();
+    const own = test.run('locator', 'locator.tap', 'Send', async () => { await pending.promise; test.recordEvent(event('own')); });
+    const theirs = session.run('locator', 'locator.tap', 'Confirm', async () => { await pending.promise; session.recordEvent(event('theirs')); });
+    pending.open();
+    await Promise.all([own, theirs]);
+    expect(test.all().map((step) => [step.index, step.actor, step.events.map((each) => each.detail)])).toEqual([[0, undefined, ['own']], [1, 'reviewer', ['theirs']]]);
   });
 
-  it('tells reporters of the step under the test\'s own identity, with the session\'s name', async () => {
+  it('tells reporters of the step once, under the test\'s own identity, with the context\'s name', async () => {
     const { session, told } = pair('guest');
     await session.run('app', 'app.open', '/b', async () => undefined);
     expect(told.map((progress) => [progress.phase, progress.identity])).toEqual([
@@ -52,19 +47,7 @@ describe('the steps of a session a test drives beside its own', () => {
     expect(test.all()[0]).toMatchObject({ actor: 'reviewer', status: 'failed', error: { message: 'no such button' } });
   });
 
-  it('takes what an agent step spent, as a copy the session cannot change afterwards', async () => {
-    const { test, session } = pair();
-    const model = { provider: 'gateway', model: 'm', endpoint: 'e', adapterVersion: '1', policyVersion: '1', calls: 2, tokenAccounting: 'provider' as const, peakTokensPerCall: 10, inputTokens: 30, outputTokens: 5 };
-    const turns = [{ index: 1, calls: ['tap({"target":"n1"})'], outcome: 'tapped' }];
-    await session.run('agent', 'agent.act', 'Confirm the order', async () => {
-      session.attachAgentDetails({ metrics: { modelCalls: 2, actionSteps: 1, observationBytes: 9, contextBytes: 9, ledgerBytes: 0 }, model, turns });
-    });
-    expect(test.all()[0]).toMatchObject({ kind: 'agent', actor: 'reviewer', metrics: { modelCalls: 2 }, model: { inputTokens: 30 }, turns });
-    turns[0]!.outcome = 'changed by the session later';
-    expect(test.all()[0]!.turns![0]!.outcome).toBe('tapped');
-  });
-
-  it('redacts the prose the session reports with the test\'s own redactor, whatever the session knew', async () => {
+  it('redacts the prose the context reports with the test\'s own redactor, whatever the context knew', async () => {
     const value = 'known-to-the-test-only-7719';
     const { test, session } = pair('reviewer', { redact: (text) => text.replaceAll(value, '<secret:otp>') });
     await expect(
@@ -89,7 +72,7 @@ describe('the steps of a session a test drives beside its own', () => {
     expect(test.all()[0]!.events[0]).toMatchObject({ detail: 'typed <secret:otp>', reasoning: 'I read <secret:otp>' });
   });
 
-  it('hands the test a long label whole, so the test redacts a value it alone knows past the report\'s cut', async () => {
+  it('redacts a long label whole, so a value the test alone knows goes past the report\'s cut', async () => {
     const value = 'known-to-the-test-only-7719';
     const { test, session } = pair('reviewer', { redact: (text) => text.replaceAll(value, '<secret:otp>') });
     const long = `${'x'.repeat(8185)}${value}`;
@@ -97,146 +80,182 @@ describe('the steps of a session a test drives beside its own', () => {
     expect(test.all()[0]!.label).toBe(`${'x'.repeat(8185)}<secret:otp>`);
   });
 
-  it('reads the session\'s test lines against the test\'s project, when the session\'s root is another directory', () => {
-    const { test, mirror } = pair('reviewer', { sessionRoot: path.join(ROOT, 'packages', 'bot') });
-    const theirs = (id: string, file: string): StepRecord => ({
-      id, index: 0, kind: 'app', api: 'app.open', label: '/', source: { file, line: 12, column: 3 }, status: 'failed', startedAt: new Date().toISOString(), durationMs: 4, events: [], artifacts: [],
-      error: { category: 'test', code: 'LOCATOR_NOT_FOUND', message: 'nothing matched', retryable: false, source: { file, line: 12, column: 9 } },
-    });
-    for (const record of [theirs('inside', '../../tests/shop.e2e.ts'), theirs('outside', '../../../elsewhere/run.ts')]) {
-      mirror.progress({ phase: 'start', kind: 'app', api: 'app.open', label: '/' }, record);
-      mirror.progress({ phase: 'end', kind: 'app', api: 'app.open', label: '/', status: 'failed', durationMs: 4, modelCalls: 0 }, record);
-    }
-    expect(test.all().map((step) => [step.source, step.error?.source])).toEqual([
-      [{ file: 'tests/shop.e2e.ts', line: 12, column: 3 }, { file: 'tests/shop.e2e.ts', line: 12, column: 9 }],
-      [undefined, undefined],
-    ]);
-  });
-
-  it('leaves the session\'s steps out of what an agent of the test reads as the steps before its own, and files no event of the test under them', async () => {
+  it('keeps each context\'s history its own: what an agent reads as the steps before its own, and where an event with no running step goes', async () => {
     const { test, session } = pair();
     await test.run('app', 'app.open', '/', async () => undefined);
     await session.run('app', 'app.open', '/other', async () => undefined);
     expect(test.completed().map((step) => step.label)).toEqual(['/']);
-    // The app navigated on its own after the session's step: that belongs to the test's last own step.
+    expect(session.completed().map((step) => step.label)).toEqual(['/other']);
+    // The app navigated on its own after the context's step: that belongs to the test's last own step.
     test.recordAppEvent({ kind: 'navigation', line: 'navigated to /done' });
     expect(test.all().map((step) => step.events.length)).toEqual([1, 0]);
+    session.recordAppEvent({ kind: 'navigation', line: 'navigated to /other/done' });
+    expect(test.all().map((step) => step.events.length)).toEqual([1, 1]);
   });
 
-  it('tells a step the attempt ended under as cancelled with what it did so far, and drops what the session reports afterwards', async () => {
-    const { test, session, mirror, told } = pair();
+  it('starts a context made again under a closed one\'s name with no history of the first', async () => {
+    const { test, session } = pair('guest');
+    await session.run('app', 'app.open', '/first', async () => undefined);
+    const again = test.forContext('guest', {});
+    await again.run('app', 'app.open', '/second', async () => undefined);
+    expect([session, again].map((each) => each.completed().map((step) => step.label))).toEqual([['/first'], ['/second']]);
+    expect(test.all().map((step) => [step.index, step.actor, step.label])).toEqual([[0, 'guest', '/first'], [1, 'guest', '/second']]);
+  });
+
+  it('attaches a file that lands after its step ended to that step, under the id the step always had', async () => {
+    const { test, session } = pair();
+    let late = (_id: string): void => undefined;
+    await session.run('locator', 'locator.tap', 'Export', async () => { late = session.captureAttachment().attach; });
+    await test.run('locator', 'locator.tap', 'Send', async () => undefined);
+    await session.run('locator', 'locator.tap', 'Next', async () => undefined);
+    late('test-attempt:artifact:0');
+    expect(test.all().map((step) => [step.id, step.artifacts])).toEqual([['test-attempt:0', ['test-attempt:artifact:0']], ['test-attempt:1', []], ['test-attempt:2', []]]);
+  });
+
+  it('lets a check on any context confirm what every context did before it', async () => {
+    const { test, session } = pair();
+    await test.run('app', 'app.open', '/', async () => undefined);
+    await session.run('agent', 'agent.act', 'post a note', async () => undefined);
+    await test.run('locator', 'locator.tap', 'Send', async () => undefined);
+    expect(test.lastVerifiedStepIndex).toBe(-1);
+    await session.run('assertion', 'expect.toBeVisible', 'note', async () => undefined, { verifies: true });
+    // The check is the context's second step and the attempt's fourth: everything before it is confirmed.
+    expect([test.lastVerifiedStepIndex, session.lastVerifiedStepIndex]).toEqual([3, 3]);
+    // Inside one of the test's own calls, it confirms what came before that call, never the call.
+    await test.run('agent', 'agent.act', 'ask the reviewer', () => session.run('assertion', 'expect.toBeVisible', 'reply', async () => undefined, { verifies: true }));
+    expect(test.lastVerifiedStepIndex).toBe(4);
+  });
+
+  it('cuts only its own steps when its context closes', async () => {
+    const closed = new AbortController();
+    const { test, session } = pair('reviewer', { signal: closed.signal });
+    let finish = (): void => undefined;
+    const own = test.run('locator', 'locator.waitFor', 'Mine', () => new Promise<void>((resolve) => { finish = resolve; }));
+    const theirs = session.run('locator', 'locator.waitFor', 'Theirs', () => new Promise<void>(() => undefined)).catch((error: unknown) => error);
+    closed.abort(new TestError('CANCELLED', 'context "reviewer" is closed'));
+    expect(await theirs).toMatchObject({ code: 'CANCELLED' });
+    expect([test.busy, session.busy]).toEqual([true, false]);
+    finish();
+    await own;
+    expect(test.all().map((step) => [step.label, step.status])).toEqual([['Mine', 'passed'], ['Theirs', 'cancelled']]);
+  });
+
+  it('tells a step the attempt ended under as cancelled with what it did so far, and files nothing the context does afterwards', async () => {
+    const { test, session, told } = pair();
+    const { logs } = session.appLogs.streams({ owner: 'app', steps: session, session: { reportsLogs: true, reportsErrors: true } });
+    const seen: string[] = [];
+    logs.subscribe((entry) => seen.push(entry.text));
+    await new Promise((resolve) => setImmediate(resolve));
+    session.appLogs.push({ source: 'console', level: 'info', text: 'before' }, new Date().toISOString());
     let finish = (): void => undefined;
     const running = session.run('locator', 'locator.waitFor', 'Slow', () => {
       session.recordEvent({ kind: 'engine', startedAt: new Date().toISOString(), durationMs: 1, status: 'passed', detail: 'looked once' });
       return new Promise<void>((resolve) => { finish = resolve; });
     });
-    mirror.cut();
+    session.cutOff();
+    session.appLogs.push({ source: 'console', level: 'info', text: 'late' }, new Date().toISOString());
+    expect(seen).toEqual(['before']);
     expect(test.all()[0]).toMatchObject({ actor: 'reviewer', status: 'cancelled' });
     expect(test.all()[0]!.events.map((event) => event.detail)).toEqual(['looked once']);
     expect(told.at(-1)).toMatchObject({ phase: 'end', status: 'cancelled' });
+    const ends = told.filter((progress) => progress.phase === 'end').length;
     finish();
     await running;
     expect(test.all()[0]!.status).toBe('cancelled');
-    await session.run('app', 'app.open', '/late', async () => undefined);
+    await expect(session.run('app', 'app.open', '/late', async () => undefined)).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(test.all()).toHaveLength(1);
+    expect(told.filter((progress) => progress.phase === 'end')).toHaveLength(ends);
   });
 });
 
 describe('what an attempt offers the contexts a test makes', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'e2e-guests-'));
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  let attempts = 0;
 
-  function attempt(cleanupTimeout = 1_000) {
+  function attempt(options: Partial<AttemptGuestOptions> = {}) {
     const steps = new StepRecorder('test-attempt', { projectRoot: ROOT });
-    const sink: ArtifactSink = { dir, register: () => 'artifact', link: () => 'artifact' };
-    return { steps, guests: new AttemptGuestSessions(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout }) };
+    attempts += 1;
+    const artifacts = createAttemptArtifacts({ artifactsRoot: dir, segments: [`attempt-${attempts}`], attemptId: 'test-attempt', currentStepId: () => steps.currentStepId });
+    return { steps, artifacts, guests: new AttemptGuestSessions(steps, artifacts, { keep: undefined, videoPrefix: '', cleanupTimeout: 1_000, ...options }) };
   }
   /** A context's session, and what the attempt did to it. */
   function session(busy = false) {
-    const seen = { closed: 0, abandoned: 0, released: 0 };
+    const seen = { closed: 0, abandoned: 0 };
     return {
       seen,
       session: {
-        root: ROOT,
         busy: () => busy && seen.closed === 0,
         abandonRunning: () => { seen.abandoned += 1; return undefined; },
         close: async () => { seen.closed += 1; },
-        release: () => { seen.released += 1; },
       },
     };
   }
   const made = (name: string, key = name) => ({ name, key });
+  /** A context the attempt took, with the record it files into as its session does. */
+  function context(guests: AttemptGuestSessions, name: string, key = name) {
+    const seat = guests.session(made(name, key));
+    const steps = seat.report.steps({ redact: (text) => text, signal: seat.signal });
+    const artifacts = seat.report.artifacts({ currentStepId: () => steps.currentStepId, ledger: () => undefined });
+    seat.take(session().session);
+    const write = (relative: string, body: string): string => {
+      mkdirSync(path.dirname(path.join(artifacts.dir, relative)), { recursive: true });
+      writeFileSync(path.join(artifacts.dir, relative), body);
+      return relative;
+    };
+    return { steps, artifacts, write };
+  }
 
-  it('says where a session\'s step stands in the test\'s record, and lets its checks confirm what came before', async () => {
-    const { steps, guests } = attempt();
-    const guest = guests.offer.session({ name: 'reviewer', key: 'reviewer' }).take(session().session)!;
-    const theirs = new StepRecorder('reviewer-attempt', { mirror: guest.progress });
-    await steps.run('app', 'app.open', '/', async () => undefined);
-    await theirs.run('agent', 'agent.act', 'post a note', async () => undefined);
-    await steps.run('locator', 'locator.tap', 'Send', async () => undefined);
-    await theirs.run('assertion', 'expect.toBeVisible', 'note', async () => undefined, { verifies: true });
-    expect([guest.placed!(0), guest.placed!(1), guest.placed!(2)]).toEqual([1, 3, undefined]);
-    expect(steps.lastVerifiedStepIndex).toBe(-1);
-    guest.verified!(theirs.lastVerifiedStepIndex);
-    // The check is the session's second step and the test's fourth: everything before it is confirmed.
-    expect(steps.lastVerifiedStepIndex).toBe(3);
-    guest.verified!(7);
-    expect(steps.lastVerifiedStepIndex).toBe(3);
-  });
-
-  it('closes the contexts the test made, once each, and releases their secrets only at the attempt\'s own end', async () => {
+  it('closes each context once', async () => {
     const { guests } = attempt();
     const idle = session();
     const running = session(true);
-    guests.offer.session(made('idle')).take(idle.session);
-    guests.offer.session(made('running')).take(running.session);
+    guests.session(made('idle')).take(idle.session);
+    guests.session(made('running')).take(running.session);
 
     // The body is over: only the context a step still runs on is closed before teardown.
     await guests.quiesce();
     expect([idle.seen.closed, running.seen.closed]).toEqual([0, 1]);
 
     expect(await guests.settle('passed')).toEqual([]);
-    expect([idle.seen.closed, running.seen.closed, idle.seen.released, running.seen.released]).toEqual([1, 1, 0, 0]);
-    // The contexts' secrets stay shared until the attempt's artifacts have settled.
-    guests.release();
-    expect([idle.seen.released, running.seen.released]).toEqual([1, 1]);
+    expect([idle.seen.closed, running.seen.closed]).toEqual([1, 1]);
   });
 
   it('fails the test for an opening the body left in flight, and expects the rejection of the opening it cancels', async () => {
     const { guests } = attempt();
-    const opening = guests.offer.session(made('guest'));
+    const opening = guests.session(made('guest'));
     const errors = await guests.abandonRunning();
-    expect(errors.map((error) => [error.code, error.message])).toEqual([['STEP_NOT_AWAITED', expect.stringContaining('context.create()')]]);
+    expect(errors.map((error) => [error.code, error.message])).toEqual([['STEP_NOT_AWAITED', expect.stringContaining('launch()')]]);
     expect(opening.signal.aborted).toBe(true);
     const cancelled = new Error('opening the e2e session was cancelled');
-    guests.offer.gaveUp(cancelled);
+    opening.failed(cancelled);
     expect(isAbandonedRejection(cancelled)).toBe(true);
   });
 
   it('cancels an opening still in flight when the body ends, and takes nothing once the attempt settles', async () => {
     const { guests } = attempt();
-    const inFlight = guests.offer.session(made('guest'));
+    const inFlight = guests.session(made('guest'));
     expect(inFlight.signal.aborted).toBe(false);
     await guests.quiesce();
     expect(inFlight.signal.aborted).toBe(true);
     // Opened in the end after all: nobody takes it, so it is its opener's to close.
-    expect(inFlight.take(session().session)).toBeUndefined();
+    expect(inFlight.take(session().session)).toBe(false);
 
     // A teardown hook may still open one, until the attempt settles.
     const inTeardown = session();
-    expect(guests.offer.session(made('teardown')).take(inTeardown.session)).toBeDefined();
+    expect(guests.session(made('teardown')).take(inTeardown.session)).toBe(true);
     await guests.settle('passed');
     expect(inTeardown.seen.closed).toBe(1);
-    const late = guests.offer.session(made('late'));
+    const late = guests.session(made('late'));
     expect(late.signal.aborted).toBe(true);
-    expect(late.take(session().session)).toBeUndefined();
+    expect(late.take(session().session)).toBe(false);
   });
 
   it('waits for an opening it cancelled until that has closed what it opened', async () => {
     const { guests } = attempt();
-    const seat = guests.offer.session({ name: 'late', key: 'late' });
+    const seat = guests.session({ name: 'late', key: 'late' });
     let cancel = (_cause: Error): void => undefined;
-    seat.wait!(new Promise<never>((_resolve, reject) => { cancel = reject; }));
+    seat.wait(new Promise<never>((_resolve, reject) => { cancel = reject; }));
     let settled = false;
     const settling = guests.settle('passed').finally(() => { settled = true; });
     await new Promise((resolve) => setTimeout(resolve, 30));
@@ -247,90 +266,77 @@ describe('what an attempt offers the contexts a test makes', () => {
   });
 
   it('gives a cancelled opening the cleanup budget, and names the call that outlasts it', async () => {
-    const { guests } = attempt(20);
-    guests.offer.session(made('late')).wait(new Promise<never>(() => undefined));
+    const { guests } = attempt({ cleanupTimeout: 20 });
+    const retired: string[] = [];
+    const late = guests.session(made('late'), () => retired.push('late'));
+    late.wait(new Promise<never>(() => undefined));
     // An opening that ended in time is not waited for again.
-    guests.offer.session(made('done')).wait(Promise.resolve());
+    guests.session(made('done'), () => retired.push('done')).wait(Promise.resolve());
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
-      ['CLEANUP_TIMEOUT', 'context.create() was cancelled when the test ended, and did not finish closing what it had opened'],
+      ['CLEANUP_TIMEOUT', 'launch() was cancelled when the test ended, and did not finish closing what it had opened'],
     ]);
+    expect(late.pending()).toBe(false);
+    expect(retired).toEqual(['late']);
   });
 
-  it('names a context that did not close in time by its name', async () => {
-    const { guests } = attempt(20);
-    const stuck = (): Promise<void> => new Promise<void>(() => undefined);
-    guests.offer.session(made('guest', 'guest~2')).take({ ...session().session, close: stuck });
-    expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
-      ['CLEANUP_TIMEOUT', 'the context "guest" the test made with context.create() did not close'],
+  it('holds a context\'s video until the attempt ends, then keeps it beside the test\'s own under the context\'s key', async () => {
+    const { artifacts, guests } = attempt({ keep: 'always', videoPrefix: 'member-' });
+    const first = context(guests, 'guest');
+    const again = context(guests, 'guest', 'guest~2');
+    // A name a part's file had before parts were told apart by `~`.
+    const other = context(guests, 'guest-part2');
+    for (const each of [first, again, other]) each.artifacts.sink.register('video', each.write('video/video.webm', 'video'), { startedAt: '2026-01-01T00:00:00.000Z' });
+    first.artifacts.sink.register('video', first.write('video/video-part2.webm', 'video'));
+    first.artifacts.sink.link('https://videos.test/1', { mediaType: 'video/mp4', startedAt: '2026-01-01T00:00:00.000Z' });
+    // Nothing is in the record while the outcome is open.
+    expect(artifacts.records).toEqual([]);
+    expect(await guests.settle('passed')).toEqual([]);
+    await artifacts.settle();
+    expect(artifacts.records.map((record) => [record.url ?? record.path?.split('/').slice(1).join('/'), record.actor])).toEqual([
+      ['video/member-guest.webm', 'guest'],
+      ['video/member-guest~2.webm', 'guest'],
+      ['video/member-guest-part2.webm', 'guest-part2'],
+      ['video/member-guest~part2.webm', 'guest'],
+      ['https://videos.test/1', 'guest'],
     ]);
+    // Moved, not copied: each file is on disk once, and a context that kept nothing else leaves no folder.
+    expect(existsSync(path.join(artifacts.dir, 'contexts'))).toBe(false);
+    expect(artifacts.records.filter((record) => record.path !== undefined).every((record) => record.sha256 !== undefined && existsSync(path.join(dir, record.path!)))).toBe(true);
   });
 
-  it('names a video after its context\'s key, so one made again under a closed one\'s name is no later part of it', async () => {
-    const out = mkdtempSync(path.join(tmpdir(), 'e2e-guest-videos-'));
-    try {
-      const recorded = path.join(out, 'recorded.webm');
-      writeFileSync(recorded, 'video');
-      const registered: [string, string | undefined][] = [];
-      const sink: ArtifactSink = { dir: out, register: (_kind, file, options) => { registered.push([file, options?.actor]); return 'artifact'; }, link: () => 'artifact' };
-      const guests = new AttemptGuestSessions(new StepRecorder('test-attempt', { projectRoot: ROOT }), sink, { keep: 'always', videoPrefix: '', cleanupTimeout: 1_000 });
-      const first = guests.offer.session({ name: 'guest', key: 'guest' }).take(session().session)!;
-      const again = guests.offer.session({ name: 'guest', key: 'guest~2' }).take(session().session)!;
-      // A name a part's file had before parts were told apart by `~`.
-      const other = guests.offer.session({ name: 'guest-part2', key: 'guest-part2' }).take(session().session)!;
-      const video = { path: recorded, startedAt: undefined };
-      await first.video(video);
-      await again.video(video);
-      await other.video(video);
-      await first.video(video);
-      expect(await guests.settle('passed')).toEqual([]);
-      expect(registered).toEqual([['video/guest.webm', 'guest'], ['video/guest~2.webm', 'guest'], ['video/guest-part2.webm', 'guest-part2'], ['video/guest~part2.webm', 'guest']]);
-      expect(registered.every(([file]) => existsSync(path.join(out, file)))).toBe(true);
-    } finally {
-      rmSync(out, { recursive: true, force: true });
-    }
+  it('drops a context\'s video the attempt\'s outcome does not keep, and keeps a recording the test asked for by name', async () => {
+    const { artifacts, guests } = attempt({ keep: 'on-failure' });
+    const guest = context(guests, 'guest');
+    guest.artifacts.sink.register('video', guest.write('video/video.webm', 'video'));
+    guest.artifacts.sink.link('https://videos.test/1', { mediaType: 'video/mp4', startedAt: '2026-01-01T00:00:00.000Z' });
+    guest.artifacts.sink.register('video', guest.write('recordings/001-checkout.webm', 'span'), { recording: true });
+    expect(await guests.settle('passed')).toEqual([]);
+    await artifacts.settle();
+    expect(artifacts.records.map((record) => [record.path?.split('/').slice(1).join('/'), record.actor])).toEqual([['contexts/guest/recordings/001-checkout.webm', 'guest']]);
+    expect(existsSync(path.join(guest.artifacts.dir, 'video/video.webm'))).toBe(false);
   });
 
-  it('copies a guest session screenshot into the attempt, registers it under the actor and mirrored step, and deduplicates repeated filenames', async () => {
-    const srcDir = mkdtempSync(path.join(tmpdir(), 'e2e-guest-src-'));
-    try {
-      const steps = new StepRecorder('test-attempt', { projectRoot: ROOT });
-      const registered: { kind: string; relativePath: string; actor?: string; stepId?: string }[] = [];
-      const sink: ArtifactSink = {
-        dir: mkdtempSync(path.join(tmpdir(), 'e2e-guest-dst-')),
-        register: (kind, relativePath, options) => {
-          registered.push({ kind, relativePath, ...(options?.actor === undefined ? {} : { actor: options.actor }), ...(options?.stepId === undefined ? {} : { stepId: options.stepId }) });
-          return `test-attempt:artifact:${registered.length - 1}`;
-        },
-        link: () => 'artifact',
-      };
-      try {
-        const guests = new AttemptGuestSessions(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout: 1_000 });
-        const guest = guests.offer.session(made('guest')).take(session().session)!;
-        const firstPng = path.join(srcDir, 'fake.png');
-        writeFileSync(firstPng, Buffer.from('png-one'));
-        const theirs = new StepRecorder('guest-attempt', { mirror: guest.progress });
-        await theirs.run('app', 'screen.screenshot', 'first', async () => {
-          await guest.screenshot!({ path: firstPng, relativePath: 'screenshots/fake.png', stepId: theirs.currentStepId });
-        });
-        writeFileSync(firstPng, Buffer.from('png-two'));
-        await theirs.run('app', 'screen.screenshot', 'second', async () => {
-          await guest.screenshot!({ path: firstPng, relativePath: 'screenshots/fake.png', stepId: theirs.currentStepId });
-        });
-        expect(await guests.settle('passed')).toEqual([]);
-        expect(registered).toEqual([
-          { kind: 'screenshot', relativePath: 'screenshots/guest-fake.png', actor: 'guest', stepId: 'test-attempt:0' },
-          { kind: 'screenshot', relativePath: 'screenshots/guest-fake-2.png', actor: 'guest', stepId: 'test-attempt:1' },
-        ]);
-        expect(steps.all().map((step) => step.artifacts)).toEqual([['test-attempt:artifact:0'], ['test-attempt:artifact:1']]);
-        expect(readFileSync(path.join(sink.dir, 'screenshots/guest-fake.png'), 'utf8')).toBe('png-one');
-        expect(readFileSync(path.join(sink.dir, 'screenshots/guest-fake-2.png'), 'utf8')).toBe('png-two');
-        expect(existsSync(path.join(sink.dir, 'screenshots/guest-fake.png'))).toBe(true);
-      } finally {
-        rmSync(sink.dir, { recursive: true, force: true });
-      }
-    } finally {
-      rmSync(srcDir, { recursive: true, force: true });
+  it('files a context\'s screenshot once, where the context wrote it, under its name and the step that took it', async () => {
+    const { steps, artifacts, guests } = attempt();
+    const guest = context(guests, 'guest');
+    const again = context(guests, 'guest', 'guest~2');
+    await steps.run('app', 'app.open', '/', async () => undefined);
+    for (const each of [guest, again]) {
+      await each.steps.run('screen', 'screen.screenshot', 'cart', async () => {
+        each.steps.attachArtifact(each.artifacts.sink.register('screenshot', each.write('screenshots/001-cart.png', `png of ${each.artifacts.dir}`)));
+      });
     }
+    expect(await guests.settle('passed')).toEqual([]);
+    await artifacts.settle();
+    expect(artifacts.records.map((record) => [record.id, record.path?.split('/').slice(1).join('/'), record.actor, record.producer, record.size !== undefined])).toEqual([
+      ['test-attempt:artifact:0', 'contexts/guest/screenshots/001-cart.png', 'guest', { kind: 'step', stepId: 'test-attempt:1' }, true],
+      ['test-attempt:artifact:1', 'contexts/guest~2/screenshots/001-cart.png', 'guest', { kind: 'step', stepId: 'test-attempt:2' }, true],
+    ]);
+    expect(artifacts.records[0]!.sha256).not.toBe(artifacts.records[1]!.sha256);
+    expect(steps.all().map((step) => step.artifacts)).toEqual([[], ['test-attempt:artifact:0'], ['test-attempt:artifact:1']]);
+    // The attempt settled without it: what a context still closing produces is in no record.
+    expect(() => guest.artifacts.sink.register('screenshot', guest.write('screenshots/002-late.png', 'late'))).toThrow(expect.objectContaining({ code: 'CANCELLED' }));
+    expect(artifacts.records).toHaveLength(2);
   });
 
   it('keeps each failure a close found, with its own code, when the close throws them as one AggregateError', async () => {
@@ -338,8 +344,8 @@ describe('what an attempt offers the contexts a test makes', () => {
     const stuck = new InfrastructureError('CLEANUP_TIMEOUT', 'the browser did not close');
     const lost = new TestError('ACTION_FAILED', 'the video was not written');
     const closing = { ...session().session, close: () => Promise.reject(new AggregateError([stuck, lost], 'closing the session failed')) };
-    guests.offer.session(made('guest')).take(closing);
-    guests.offer.session(made('other')).take({ ...session().session, close: () => Promise.reject(new Error('the engine crashed')) });
+    guests.session(made('guest')).take(closing);
+    guests.session(made('other')).take({ ...session().session, close: () => Promise.reject(new Error('the engine crashed')) });
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
       ['CLEANUP_TIMEOUT', 'the browser did not close'],
       ['ACTION_FAILED', 'the video was not written'],

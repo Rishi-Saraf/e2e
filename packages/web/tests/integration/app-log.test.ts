@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineEvent, EngineSnapshot } from '@e2e-dev/core/engine';
-import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 
 const PAGE = `<!doctype html><html><body><h1>Todos</h1><script>
   console.log('ready');
@@ -86,8 +86,8 @@ describe('app log', () => {
     try {
       const opened = await openHandle(worker);
       try {
-        const browser = browserOf(opened.handle, [], { action: 30_000, test: 30_000 });
-        await browser.goto('/');
+        const browser = driverOf(opened.handle, [], { action: 30_000, test: 30_000 });
+        await browser.shown.navigate('/');
         await expect.poll(() => logOf(opened.events).length, { timeout: 5_000 }).toBeGreaterThanOrEqual(7);
         const entries = logOf(opened.events);
         const page = { screenId: 'tab-1', firstScreen: true };

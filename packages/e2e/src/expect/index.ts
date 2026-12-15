@@ -1,84 +1,43 @@
 /** Public expect() dispatcher (spec api/e2e.d.ts). */
 
 import { Any, Anything, ArrayContaining, ObjectContaining, StringContaining, StringMatching } from '@vitest/expect';
-import type { Expectable, Locator, Screen } from '@e2e-dev/core/lib/types';
-import type { AsymmetricMatcher, AsyncExpectation, Class, Expect, PassExpectation, ScreenExpectation, SoftValueExpectation, ValueExpectation } from '../types/expect.ts';
-import { expectationBrand } from '@e2e-dev/core/lib/internal/brands';
-import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
+import type { Locator, Screen, WindowScreen } from '@e2e-dev/core/lib/types';
+import type { AsymmetricMatcher, AsyncExpectation, Class, Expect, BrowserScreenExpectation, PassExpectation, ScreenExpectation, SoftValueExpectation, ValueExpectation, WindowScreenExpectation } from '../types/expect.ts';
 import { locatorInternals, screenInternals } from '@e2e-dev/core/lib/locator/screen';
-import { classifyError, E2EError } from '@e2e-dev/core/lib/internal/errors';
-import { withMessage } from './heading.ts';
 import { createAsyncExpectation } from './async.ts';
 import { CloseTo } from './close-to.ts';
+import { createBrowserScreenExpectation, createWindowScreenExpectation } from './browser-screen.ts';
 import { createPollExpectation } from './poll.ts';
 import { createScreenExpectation } from './screenshot.ts';
-import { soften } from '@e2e-dev/core/lib/expect/soft';
+import { soften } from './soft.ts';
 import { createValueExpectation } from './values.ts';
 
-/**
- * A fixture's attached expectation surface hangs off the fixture object under
- * a global symbol (`EngineFixtureContext.expectable`), so an expect()
- * imported in an isolated test-module realm can still reach it. Core routes
- * to the surface and never knows which matchers a platform contributed.
- */
-const expectationSlot = realmSlot<object>(expectationBrand);
-
 function dispatch(actual: Locator, message?: string): AsyncExpectation;
-function dispatch<E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
+function dispatch(actual: WindowScreen & { url(): Promise<string> }, message?: string): BrowserScreenExpectation;
+function dispatch(actual: WindowScreen, message?: string): WindowScreenExpectation;
 function dispatch(actual: Screen, message?: string): ScreenExpectation;
-function dispatch<E extends object>(actual: Expectable<E>): E;
 function dispatch<F extends () => unknown>(actual: F, message?: string): PassExpectation<F>;
 function dispatch<T>(actual: T, message?: string): ValueExpectation<T>;
-function dispatch(actual: unknown, message?: string): AsyncExpectation | ScreenExpectation | object | ValueExpectation<unknown> {
+function dispatch(actual: unknown, message?: string): AsyncExpectation | ScreenExpectation | ValueExpectation<unknown> {
   const internals = locatorInternals(actual);
   if (internals !== undefined) return createAsyncExpectation(internals, message);
-  const attached = expectationSlot.get(actual);
   const screen = screenInternals(actual);
-  if (screen !== undefined) {
-    const own = createScreenExpectation(screen.context, screen.scoped, message);
-    // A screen an engine attached matchers to, as a browser tab's `toHaveURL`, has both.
-    return attached === undefined ? own : joined(own, attached, message);
+  if (screen !== undefined && !screen.scoped) {
+    const { windows } = screen.context.engine.session;
+    if (windows.hasUrl) return createBrowserScreenExpectation(screen.context, message);
+    if (windows.addressable) return createWindowScreenExpectation(screen.context, message);
+    return createScreenExpectation(screen.context, message);
   }
-  if (attached !== undefined) return attached;
   return createValueExpectation(actual, message);
 }
 
-/** The matchers of `first` and of `second` on one object, `not` of both included; a name both have is `first`'s. */
-function joined(first: object, second: object, message: string | undefined): object {
-  const from = (key: PropertyKey): object | undefined => (Reflect.has(first, key) ? first : Reflect.has(second, key) ? second : undefined);
-  return new Proxy(first, {
-    get(_target, key) {
-      if (key === 'not') return joined(Reflect.get(first, 'not') as object, Reflect.get(second, 'not') as object, message);
-      const source = from(key);
-      if (source === undefined) return undefined;
-      const value: unknown = Reflect.get(source, key, source);
-      if (typeof value !== 'function') return value;
-      const matcher = (value as (...args: unknown[]) => unknown).bind(source);
-      if (source === first || message === undefined) return matcher;
-      return async (...args: unknown[]) => {
-        try {
-          return await matcher(...args);
-        } catch (cause) {
-          const error = classifyError(cause);
-          throw new E2EError(error.category, error.code, withMessage(message, error.message), {
-            retryable: error.retryable,
-            ...(error.details === undefined ? {} : { details: error.details }),
-            cause,
-          });
-        }
-      };
-    },
-    has: (_target, key) => from(key) !== undefined,
-  });
-}
-
 function soft(actual: Locator, message?: string): AsyncExpectation;
-function soft<E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
+function soft(actual: WindowScreen & { url(): Promise<string> }, message?: string): BrowserScreenExpectation;
+function soft(actual: WindowScreen, message?: string): WindowScreenExpectation;
 function soft(actual: Screen, message?: string): ScreenExpectation;
-function soft<E extends object>(actual: Expectable<E>): E;
-function soft<F extends () => unknown>(actual: F, message?: string): PassExpectation<F, SoftValueExpectation<F>>;
+function soft<F extends () => unknown>(actual: F, message?: string): PassExpectation<F, SoftValueExpectation<F>, undefined>;
 function soft<T>(actual: T, message?: string): SoftValueExpectation<T>;
-function soft(actual: unknown, message?: string): AsyncExpectation | ScreenExpectation | object | SoftValueExpectation<unknown> {
+function soft(actual: unknown, message?: string): AsyncExpectation | ScreenExpectation | SoftValueExpectation<unknown> {
   return soften(dispatch(actual, message));
 }
 

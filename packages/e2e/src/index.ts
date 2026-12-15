@@ -14,11 +14,17 @@ export { foldLastRun } from './report/fold.ts';
 export type { MarkdownReportOptions } from './report/markdown.ts';
 
 export type * from '@e2e-dev/core/lib/types';
-export type { TestContext as Context, TestContextOptions as ContextOptions, TestWindowContext as WindowContext } from '@e2e-dev/core/lib/types';
+export type { RecordingMode, CommandConfig, TargetApp, ExpectConfig, Target, ProjectConfig } from './types/project.ts';
+export type { LaunchFixture, TestContext as Context, TestLaunchOptions, TestWindowContext as WindowContext } from './types/context.ts';
 export type * from './types/test.ts';
 export type * from './types/expect.ts';
 export type * from './types/services.ts';
 export type {
+  ConfigLaunch,
+  ContextFixtures,
+  FixtureScope,
+  SetupSession,
+  TestFixtures,
   FixtureDefinitions,
   FixtureFn,
   FixtureOverride,

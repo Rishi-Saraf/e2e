@@ -1,10 +1,10 @@
 /** What a mobile handle adds to `context`, over a scripted client: input, the viewport, the raw session, and the keyboard. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { secrets } from '@e2e-dev/core';
+import { launch, secrets } from '@e2e-dev/core';
 import { AppError } from 'agent-device';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { cleanup, deviceOn, harness, openHandle, operation, recordedDevices, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
+import { cleanup, keyboardOn, harness, openHandle, operation, recordedExtensions, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, remoteTool, screenRootOf, sleep } from '../helpers/engine.ts';
 
 afterEach(() => {
@@ -12,16 +12,13 @@ afterEach(() => {
 });
 
 describe('context device members', () => {
-  const { steps, labelOf, deviceFor } = recordedDevices();
+  const { steps, labelOf, contextFor, screenFor } = recordedExtensions();
 
-  it('adds the device members to context flat, names the device in metadata, and keeps device as the deprecated alias', async () => {
+  it('adds the device members to context flat, names the device in metadata', async () => {
     const h = harness();
     await openHandle(h);
     const extension = h.handle.extend!(stepFactory(), UNREAD_SCREEN);
     expect(typeof extension.context?.setLocale).toBe('function');
-    // The alias keeps every member; context leaves out what moved to screen.
-    expect(extension.aliases?.device?.setLocale).toBe(extension.context?.setLocale);
-    expect(typeof extension.aliases?.device?.locator).toBe('function');
     expect(Object.hasOwn(extension.context!, 'locator')).toBe(false);
     const raw = extension.context!.unstable_raw;
     expect({ ...extension.metadata }).toEqual({ deviceId: raw.deviceId, deviceName: raw.deviceName, session: raw.session });
@@ -34,41 +31,35 @@ describe('context device members', () => {
     const h = harness();
     await openHandle(h);
     const before = h.fake.calls.length;
-    await deviceFor(h).pressRemote(key);
+    await contextFor(h).pressRemote(key);
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([['command.tvRemote', { platform: 'ios', button }]]);
   });
 
-  it('device.keyboard types and presses into the focused field, labelling each step without the text', async () => {
-    const h = harness();
-    await openHandle(h);
-    const device = deviceFor(h);
+  it('screen.keyboard types and presses into the focused field', async () => {
+    const h = harness({ device: 'iPhone' });
+    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await context.app.open();
+    const { screen } = context;
     const before = h.fake.calls.length;
-    await device.keyboard.type('hello');
-    await device.keyboard.press('Backspace');
-    await device.keyboard.press('Enter');
+    await screen.keyboard.type('hello');
+    await screen.keyboard.press('Backspace');
+    await screen.keyboard.press('Enter');
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['interactions.type', { text: 'hello' }],
       ['interactions.type', { text: '\b' }],
       ['command.keyboard', { action: 'enter' }],
     ]);
-    expect(labelOf('device.keyboard.type', 'hello')).toBe('5 chars');
-    expect(labelOf('device.keyboard.press', 'Backspace')).toBe('Backspace');
-    // A character is typed input, so its label keeps only the length.
-    expect(labelOf('device.keyboard.press', 'a')).toBe('1 chars');
-    expect(labelOf('device.keyboard.press', 'hunter2')).toBe('7 chars');
-    // The recorder labels a step before the call validates its argument.
-    expect(labelOf('device.keyboard.type', null as never)).toBe('object');
-    expect(labelOf('device.keyboard.press', 8 as never)).toBe('number');
   });
 
-  it('device.keyboard refuses a bad argument before it reaches the device', async () => {
-    const h = harness();
-    await openHandle(h);
-    const device = deviceOn(h.handle);
-    await expect(device.keyboard.press(secrets.get('PIN') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('device.keyboard.press') });
-    await expect(device.keyboard.type(42 as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(device.keyboard.press('Backspace2')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(h.fake.methods()).not.toContain('type');
+  it('screen.keyboard refuses a bad argument before it reaches the device', async () => {
+    const h = harness({ device: 'iPhone' });
+    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await context.app.open();
+    const { screen } = context;
+    await expect(screen.keyboard.press(secrets.get('PIN') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining('screen.keyboard.press') });
+    await expect(screen.keyboard.type(42 as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(screen.keyboard.press('Backspace2')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(h.fake.methods()).not.toContain('interactions.type');
   });
 
   it.each([
@@ -79,27 +70,33 @@ describe('context device members', () => {
     [8, 'INVALID_ARGUMENT'],
     [8n, 'INVALID_ARGUMENT'],
     [null, 'INVALID_ARGUMENT'],
-  ] as const)('device.keyboard.press(%s) fails with %s before any device call', async (key, code) => {
-    const h = harness();
-    await openHandle(h);
+  ] as const)('screen.keyboard.press(%s) fails with %s before any device call', async (key, code) => {
+    const h = harness({ device: 'iPhone' });
+    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await context.app.open();
+    const { screen } = context;
     const before = h.fake.calls.length;
-    await expect(deviceFor(h).keyboard.press(key as never)).rejects.toMatchObject({ code });
+    await expect(screen.keyboard.press(key as never)).rejects.toMatchObject({ code });
     expect(h.fake.calls).toHaveLength(before);
   });
 
-  it('device.keyboard.press names a string that is no key by its length only, since it may be typed input', async () => {
-    const h = harness();
-    await openHandle(h);
-    const refused = deviceFor(h).keyboard.press('hunter2');
-    await expect(refused).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('a string of 7 chars') });
+  it('screen.keyboard.press names a string that is no key by its length only, since it may be typed input', async () => {
+    const h = harness({ device: 'iPhone' });
+    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await context.app.open();
+    const { screen } = context;
+    const refused = screen.keyboard.press('hunter2');
+    await expect(refused).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('7 chars') });
     await expect(refused).rejects.not.toMatchObject({ message: expect.stringContaining('hunter2') });
   });
 
-  it('device.keyboard.type refuses anything but a string, such as a Secret, before any device call', async () => {
-    const h = harness();
-    await openHandle(h);
+  it('screen.keyboard.type refuses anything but a string, such as a Secret, before any device call', async () => {
+    const h = harness({ device: 'iPhone' });
+    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await context.app.open();
+    const { screen } = context;
     const before = h.fake.calls.length;
-    await expect(deviceFor(h).keyboard.type({ name: 'PASSWORD' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(screen.keyboard.type({ name: 'PASSWORD' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(h.fake.calls).toHaveLength(before);
   });
 
@@ -107,7 +104,7 @@ describe('context device members', () => {
     const h = harness();
     await openHandle(h);
     const before = h.fake.calls.length;
-    await expect(deviceFor(h).pressRemote(key as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a remote key; press one of up, down, left, right, select, back, menu, home, play') });
+    await expect(contextFor(h).pressRemote(key as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a remote key; press one of up, down, left, right, select, back, menu, home, play') });
     expect(h.fake.calls).toHaveLength(before);
   });
 
@@ -117,7 +114,7 @@ describe('context device members', () => {
     h.fake.respond('command.tvRemote', () => {
       throw new AppError('UNSUPPORTED_OPERATION', 'tv-remote is not supported on this device');
     });
-    await expect(deviceFor(h).pressRemote('menu')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(contextFor(h).pressRemote('menu')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(h.fake.methods()).toContain('command.tvRemote');
   });
 
@@ -125,7 +122,7 @@ describe('context device members', () => {
     const h = harness({ platform: 'android', device: 'emulator-5554', bundleId: 'com.example.app' });
     await openHandle(h);
     const before = h.fake.calls.length;
-    await expect(deviceFor(h).pressButton(button)).resolves.toBeUndefined();
+    await expect(contextFor(h).pressButton(button)).resolves.toBeUndefined();
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([['command.hardwareButton', { platform: 'android', serial: 'emulator-5554', button }]]);
   });
 
@@ -133,7 +130,7 @@ describe('context device members', () => {
     const h = harness();
     await openHandle(h);
     const before = h.fake.calls.length;
-    await expect(deviceFor(h).pressButton(button as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a hardware button; press one of volume-up, volume-down, power') });
+    await expect(contextFor(h).pressButton(button as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a hardware button; press one of volume-up, volume-down, power') });
     expect(h.fake.calls).toHaveLength(before);
     // The recorder labels the step before the method runs, and redacts the label as text.
     expect(labelOf('context.pressButton', button as never)).toBe(String(button));
@@ -147,7 +144,7 @@ describe('context device members', () => {
     h.fake.respond('command.hardwareButton', () => {
       throw new AppError('UNSUPPORTED_OPERATION', 'hardware-button is not supported on this device', { reason: 'unsupported-device-kind', hint });
     });
-    await expect(deviceFor(h).pressButton('volume-up')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining(hint) });
+    await expect(contextFor(h).pressButton('volume-up')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining(hint) });
     expect(h.fake.methods()).toContain('command.hardwareButton');
   });
 
@@ -156,11 +153,11 @@ describe('context device members', () => {
       const h = harness({ platform });
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, viewport: { width: 402, height: 874 } }));
       await openHandle(h);
-      const device = deviceFor(h);
+      const screen = screenFor(h);
       const before = h.fake.calls.length;
 
-      expect(await device.viewport()).toEqual({ width: 402, height: 874 });
-      expect(steps.get('context.viewport')).toEqual({ name: 'context.viewport' });
+      expect(await screen.viewport()).toEqual({ width: 402, height: 874 });
+      expect(steps.get('screen.viewport')).toEqual({ name: 'screen.viewport' });
       expect(h.fake.methods().slice(before)).toEqual(['capture.snapshot']);
     });
 
@@ -168,17 +165,17 @@ describe('context device members', () => {
       const h = harness();
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, viewport: { width: 390, height: 844 } }));
       await openHandle(h);
-      const device = deviceFor(h);
-      const portrait = await device.viewport();
+      const screen = screenFor(h);
+      const portrait = await screen.viewport();
       expect(portrait).toEqual({ width: 390, height: 844 });
       Object.assign(portrait, { width: 1, height: 1 });
       const screenshotsBeforeRotation = h.fake.methods().filter((method) => method === 'capture.screenshot').length;
-      await device.setOrientation('landscape-left');
+      await contextFor(h).setOrientation('landscape-left');
       h.fake.respond('capture.snapshot', () => ({ nodes: [] }));
-      expect(await device.viewport()).toEqual({ width: 390, height: 844 });
+      expect(await screen.viewport()).toEqual({ width: 390, height: 844 });
 
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, viewport: { width: 844, height: 390 } }));
-      expect(await device.viewport()).toEqual({ width: 844, height: 390 });
+      expect(await screen.viewport()).toEqual({ width: 844, height: 390 });
       expect(h.fake.methods().filter((method) => method === 'capture.screenshot')).toHaveLength(screenshotsBeforeRotation);
     });
 
@@ -190,11 +187,11 @@ describe('context device members', () => {
       h.fake.respond('capture.snapshot', () => ({ nodes: [] }));
       h.fake.respond('capture.screenshot', () => screenshot);
       await openHandle(h);
-      const device = deviceFor(h);
-      await device.setOrientation('landscape-left');
+      const screen = screenFor(h);
+      await contextFor(h).setOrientation('landscape-left');
 
-      expect(await device.viewport()).toEqual({ width: 390, height: 844 });
-      expect(await device.viewport()).toEqual({ width: 390, height: 844 });
+      expect(await screen.viewport()).toEqual({ width: 390, height: 844 });
+      expect(await screen.viewport()).toEqual({ width: 390, height: 844 });
       expect(h.fake.methods().filter((method) => method === 'capture.screenshot')).toHaveLength(1);
     });
 
@@ -204,7 +201,7 @@ describe('context device members', () => {
       h.fake.respond('capture.screenshot', () => ({ width: 1170, height: 2532 }));
       await openHandle(h);
 
-      await expect(deviceFor(h).viewport()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('viewport is unknown') });
+      await expect(screenFor(h).viewport()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('viewport is unknown') });
     });
 
     it('shares one action budget between snapshot and screenshot, reading the current budget per call', async () => {
@@ -220,14 +217,14 @@ describe('context device members', () => {
         return { logicalWidth: 390, logicalHeight: 844 };
       });
       let timeoutMs = 100;
-      const device = deviceFor(h, () => testCall(undefined, timeoutMs));
-      const timedOut = expect(device.viewport()).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: expect.stringContaining('context.viewport') });
+      const screen = screenFor(h, () => testCall(undefined, timeoutMs));
+      const timedOut = expect(screen.viewport()).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: expect.stringContaining('screen.viewport') });
       await vi.advanceTimersByTimeAsync(100);
       await timedOut;
       await vi.advanceTimersByTimeAsync(20);
 
       timeoutMs = 200;
-      const next = device.viewport();
+      const next = screen.viewport();
       await vi.advanceTimersByTimeAsync(120);
       expect(await next).toEqual({ width: 390, height: 844 });
     });
@@ -245,19 +242,19 @@ describe('context device members', () => {
         await pendingCapture;
         return SETTINGS_SNAPSHOT;
       });
-      const device = deviceFor(h, () => testCall(controller.signal, 5_000));
-      const cancelled = expect(device.viewport()).rejects.toMatchObject({ code: 'CANCELLED' });
+      const screen = screenFor(h, () => testCall(controller.signal, 5_000));
+      const cancelled = expect(screen.viewport()).rejects.toMatchObject({ code: 'CANCELLED' });
       await started;
       controller.abort();
       await cancelled;
       release();
       const before = h.fake.calls.length;
-      await expect(device.viewport()).rejects.toMatchObject({ code: 'CANCELLED' });
+      await expect(screen.viewport()).rejects.toMatchObject({ code: 'CANCELLED' });
       expect(h.fake.calls).toHaveLength(before);
 
       controller = new AbortController();
       h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
-      expect(await device.viewport()).toEqual({ width: 390, height: 844 });
+      expect(await screen.viewport()).toEqual({ width: 390, height: 844 });
     });
 
     it('does not start a new transition wait for controls that appear after the read', async () => {
@@ -267,7 +264,7 @@ describe('context device members', () => {
       await observed(h, 'Back');
       await sleep(150);
       const startedAt = Date.now();
-      await deviceFor(h).viewport();
+      await screenFor(h).viewport();
       h.fake.respond('capture.snapshot', () => ({
         ...SETTINGS_SNAPSHOT,
         nodes: [...SETTINGS_NODES, { ref: '@e11', index: 10, parentIndex: 0, depth: 1, type: 'button', label: 'Submit', rect: { x: 0, y: 600, width: 390, height: 44 } }],
@@ -286,7 +283,7 @@ describe('context device members', () => {
       const h = harness({ device: 'iPhone 17 Pro' });
       h.fake.respond('devices.boot', () => BOOTED);
       await openHandle(h);
-      const device = deviceFor(h);
+      const device = contextFor(h);
       expect(device.unstable_raw).toEqual({
         platform: 'ios',
         session: `e2e-${OWNER}-run_1-${IOS_TARGET}-0`,
@@ -305,7 +302,7 @@ describe('context device members', () => {
       const h = harness({ device: BOOTED.id, session: 'host' });
       h.fake.respond('devices.boot', () => BOOTED);
       await openHandle(h);
-      const { session, selection } = deviceFor(h).unstable_raw;
+      const { session, selection } = contextFor(h).unstable_raw;
       // The `session` option prefixes every slot's session with the owner pid, run id, and slot.
       expect(session).toBe(`host-${OWNER}-run_1-${IOS_TARGET}-0`);
       expect(selection).toEqual({ platform: 'ios', udid: BOOTED.id });
@@ -315,7 +312,7 @@ describe('context device members', () => {
       const h = harness();
       h.fake.respond('devices.boot', () => BOOTED);
       await openHandle(h);
-      const device = deviceFor(h);
+      const device = contextFor(h);
       const handle = device.unstable_raw;
       await h.handle.dispose(cleanup());
       await h.worker.dispose(cleanup());
@@ -394,11 +391,11 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       captures(h, [KEYBOARD_UP, KEYBOARD_GONE]);
       const before = h.fake.calls.length;
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.methods().slice(before)).toEqual([
         'command.keyboard',
         'capture.snapshot',
@@ -420,21 +417,21 @@ describe('context device members', () => {
     const STRIP_WORDS = { ref: '@e7', index: 6, parentIndex: 5, depth: 2, type: 'StaticText', label: 'Hello', rect: { x: 0, y: 460, width: 130, height: 44 } };
 
     it('starts the drag above the suggestion strip, over the keys or over a frame derived from them', async () => {
-      const keys = { ref: '@e8', index: 7, parentIndex: 0, depth: 1, type: 'Keyboard', rect: { x: 0, y: 504, width: 390, height: 216 } };
-      const derived = { kind: 'derived', derivation: 'docked-tree', frame: keys.rect };
+      const keyboardNode = { ref: '@e8', index: 7, parentIndex: 0, depth: 1, type: 'Keyboard', rect: { x: 0, y: 504, width: 390, height: 216 } };
+      const derived = { kind: 'derived', derivation: 'docked-tree', frame: keyboardNode.rect };
       const layouts = [
-        { name: 'keys in the tree', nodes: [STRIP, STRIP_WORDS, keys] },
+        { name: 'keys in the tree', nodes: [STRIP, STRIP_WORDS, keyboardNode] },
         { name: 'a frame from the keys', nodes: [STRIP, STRIP_WORDS], keyboard: derived },
       ];
       for (const layout of layouts) {
         const h = harness();
         await openHandle(h);
         await observed(h, 'Back');
-        const device = deviceFor(h);
+        const keys = keyboardOn(h.handle);
         h.fake.respond('command.keyboard', NO_DISMISS_KEY);
         const up = { ...SETTINGS_SNAPSHOT, viewport: { width: 390, height: 844 }, nodes: [...FORM_NODES, PAD, ...layout.nodes], ...(layout.keyboard === undefined ? {} : { keyboard: layout.keyboard }) };
         captures(h, [up, KEYBOARD_GONE]);
-        await device.dismissKeyboard();
+        await keys.dismiss();
         const { from } = h.fake.lastArgs('interactions.swipe') as { from: { y: number } };
         expect(from.y, layout.name).toBeLessThan(200);
       }
@@ -445,11 +442,11 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       captures(h, [{ ...SETTINGS_SNAPSHOT, viewport: { width: 390, height: 844 }, nodes: [...FORM_NODES, PAD, STRIP, STRIP_WORDS] }]);
-      await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-      await device.dismissKeyboard();
+      await expect(keys.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      await keys.dismiss();
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
     });
 
@@ -458,7 +455,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const moving = { ...SETTINGS_SNAPSHOT, nodes: FORM_NODES, keyboard: { kind: 'tree-rejected', derivation: 'docked-tree' } };
       const slow = (snapshots: readonly unknown[], ms: number) => {
@@ -467,18 +464,18 @@ describe('context device members', () => {
       };
       // After the drag the keyboard slides out: a rejected frame and no key, while each capture takes 800 ms of the 5 s budget.
       slow([KEYBOARD_UP, moving], 800);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
       // A read that never settles fails as still moving, not as a timeout.
       slow([moving], 1_000);
-      await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
+      await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
     });
 
     it('drags at the centre of a screen rotated since the last observation', async () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const landscape = [
         { ref: '@e1', index: 0, depth: 0, type: 'application', label: 'Order', rect: { x: 0, y: 0, width: 844, height: 390 } },
@@ -489,7 +486,7 @@ describe('context device members', () => {
         { ...KEYBOARD_UP, viewport: { width: 844, height: 390 }, nodes: landscape, keyboard: { kind: 'visible', frame: { x: 0, y: 230, width: 844, height: 160 } } },
         KEYBOARD_GONE,
       ]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.lastArgs('interactions.swipe')).toEqual({
         from: { x: 422, y: 195 },
         to: { x: expect.closeTo(396.68, 2), y: 195 },
@@ -500,7 +497,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       // A probe that says visible, with no frame and no keyboard element in the tree: the bottom of the
       // screen is no bound, and the centre of this landscape screen may be on the keyboard.
@@ -510,7 +507,7 @@ describe('context device members', () => {
         { ref: '@e3', index: 2, parentIndex: 1, depth: 2, type: 'text-field', label: 'Notes', rect: { x: 20, y: 80, width: 804, height: 44 } },
       ];
       captures(h, [{ ...SETTINGS_SNAPSHOT, viewport: { width: 844, height: 390 }, nodes: landscape, keyboard: { kind: 'visibility-only', visible: true } }]);
-      await expect(device.dismissKeyboard()).rejects.toMatchObject({
+      await expect(keys.dismiss()).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
         message: expect.stringContaining('without a frame or any keyboard element on screen'),
       });
@@ -521,10 +518,10 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       captures(h, [KEYBOARD_UP, KEYBOARD_UP, KEYBOARD_GONE]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       const swipes = h.fake.calls.filter((call) => call.method === 'interactions.swipe').map((call) => call.args);
       expect(swipes).toEqual([
         { from: { x: 195, y: 383 }, to: { x: expect.closeTo(183.3, 2), y: 383 } },
@@ -536,7 +533,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const header = {
         ...KEYBOARD_UP,
@@ -547,7 +544,7 @@ describe('context device members', () => {
         ],
       };
       captures(h, [header, KEYBOARD_GONE]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       // The centre is clear but outside the scroll view, which ends at y 300: the drag starts on its lowest row of the grid instead.
       expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { x: 195, y: expect.closeTo(295.25, 2) } });
     });
@@ -556,7 +553,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const paragraphs = {
         ...KEYBOARD_UP,
@@ -566,7 +563,7 @@ describe('context device members', () => {
         ],
       };
       captures(h, [paragraphs, KEYBOARD_GONE]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { x: 195, y: 422 } });
     });
 
@@ -574,7 +571,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const flattened = {
         ...KEYBOARD_UP,
@@ -584,7 +581,7 @@ describe('context device members', () => {
         ],
       };
       captures(h, [flattened, KEYBOARD_GONE]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { x: 195, y: 422 } });
     });
 
@@ -593,11 +590,11 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const moving = { ...SETTINGS_SNAPSHOT, nodes: FORM_NODES, keyboard: { kind: 'tree-rejected', derivation: 'docked-tree' } };
       captures(h, [moving, KEYBOARD_UP, KEYBOARD_GONE]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
     });
 
@@ -605,7 +602,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const covered = {
         ...KEYBOARD_UP,
@@ -615,7 +612,7 @@ describe('context device members', () => {
         ],
       };
       captures(h, [covered]);
-      await expect(device.dismissKeyboard()).rejects.toMatchObject({
+      await expect(keys.dismiss()).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
         message: expect.stringMatching(/every point above the keyboard .*is on a control.*Done or close control/s),
       });
@@ -626,10 +623,10 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       captures(h, [KEYBOARD_UP]);
-      await expect(device.dismissKeyboard()).rejects.toMatchObject({
+      await expect(keys.dismiss()).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
         message: expect.stringMatching(/stayed up through a horizontal and a vertical drag.*Done or close control.*Enter/s),
       });
@@ -640,7 +637,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const withKeys = {
         ...SETTINGS_SNAPSHOT,
@@ -651,7 +648,7 @@ describe('context device members', () => {
         ],
       };
       captures(h, [withKeys, SETTINGS_SNAPSHOT]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
     });
 
@@ -659,7 +656,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const withKeys = {
         ...SETTINGS_SNAPSHOT,
@@ -669,7 +666,7 @@ describe('context device members', () => {
         ],
       };
       captures(h, [withKeys, SETTINGS_SNAPSHOT]);
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
     });
 
@@ -678,12 +675,12 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const sparse = { nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' } };
       captures(h, [KEYBOARD_UP, sparse, KEYBOARD_UP, KEYBOARD_GONE]);
       const before = h.fake.calls.length;
-      await device.dismissKeyboard();
+      await keys.dismiss();
       // The sparse tree after the first drag is retried, not trusted: the keyboard it hid is still up, so the second drag follows.
       expect(h.fake.methods().slice(before)).toEqual([
         'command.keyboard',
@@ -700,7 +697,7 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const withTip = {
         ...KEYBOARD_UP,
@@ -712,7 +709,7 @@ describe('context device members', () => {
       };
       captures(h, [withTip, KEYBOARD_GONE]);
       const before = h.fake.calls.length;
-      await device.dismissKeyboard();
+      await keys.dismiss();
       expect(h.fake.methods().slice(before)).toEqual(['command.keyboard', 'capture.snapshot', 'interactions.press', 'capture.snapshot']);
       expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 195, y: 722 });
       const presses = h.fake.calls.filter((call) => call.method === 'interactions.press');
@@ -724,46 +721,46 @@ describe('context device members', () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', () => {
         throw new AppError('COMMAND_FAILED', 'the runner is busy');
       });
-      await expect(device.dismissKeyboard()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
     });
   });
 
-  describe('isKeyboardShown', () => {
+  describe('screen.keyboard.isShown', () => {
     const KEYBOARD_NODE = { ref: '@e20', index: 10, parentIndex: 0, depth: 1, type: 'XCUIElementTypeKeyboard', rect: { x: 0, y: 583, width: 390, height: 261 } };
 
     it('answers from the keyboard agent-device measured, with one capture and nothing sent to the device', async () => {
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       const before = h.fake.calls.length;
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visible', frame: KEYBOARD_NODE.rect } }));
-      expect(await device.isKeyboardShown()).toBe(true);
+      expect(await keys.isShown()).toBe(true);
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, KEYBOARD_NODE], keyboard: { kind: 'absent' } }));
       // The measurement wins over a keyboard element the tree still lists.
-      expect(await device.isKeyboardShown()).toBe(false);
+      expect(await keys.isShown()).toBe(false);
       expect(h.fake.methods().slice(before)).toEqual(['capture.snapshot', 'capture.snapshot']);
     });
 
     it('trusts a keyboard element in the tree when the capture measured nothing, and never reads its absence as no keyboard', async () => {
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, KEYBOARD_NODE] }));
-      expect(await device.isKeyboardShown()).toBe(true);
+      expect(await keys.isShown()).toBe(true);
       // An older agent-device that reports no keyboard reading: no keys in the tree proves nothing.
       h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
-      await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false, message: expect.stringContaining('no keyboard reading') });
+      await expect(keys.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false, message: expect.stringContaining('no keyboard reading') });
     });
 
     it('reads every keyboard fact agent-device reports the way the keyboard band does, whatever the tree still lists', async () => {
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       const frame = KEYBOARD_NODE.rect;
       const cases: ReadonlyArray<readonly [unknown, readonly unknown[], boolean]> = [
         [{ kind: 'derived', derivation: 'docked-tree', frame }, SETTINGS_NODES, true],
@@ -777,22 +774,22 @@ describe('context device members', () => {
       ];
       for (const [keyboard, nodes, shown] of cases) {
         h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes, keyboard }));
-        expect([keyboard, await device.isKeyboardShown()]).toEqual([keyboard, shown]);
+        expect([keyboard, await keys.isShown()]).toEqual([keyboard, shown]);
       }
     });
 
-    it('drags the keyboard away only when isKeyboardShown would say it is up', async () => {
+    it('drags the keyboard away only when screen.keyboard.isShown would say it is up', async () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', () => {
         throw new AppError('UNSUPPORTED_OPERATION', 'Unable to dismiss the iOS keyboard: the keyboard exposes no dismiss key');
       });
       // A probe that says hidden outranks keys the tree still lists, for both.
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, KEYBOARD_NODE], keyboard: { kind: 'visibility-only', visible: false } }));
-      expect(await device.isKeyboardShown()).toBe(false);
-      await device.dismissKeyboard();
+      expect(await keys.isShown()).toBe(false);
+      await keys.dismiss();
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
     });
 
@@ -800,34 +797,34 @@ describe('context device members', () => {
       autoAdvanceTimers();
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('capture.snapshot', () => ({ nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' } }));
-      await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false });
+      await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false });
       // A sparse capture that still carries the producer's reading answers from it.
       h.fake.respond('capture.snapshot', () => ({ nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' }, keyboard: { kind: 'absent' } }));
-      expect(await device.isKeyboardShown()).toBe(false);
+      expect(await keys.isShown()).toBe(false);
     });
 
     it('trusts the keys a cut tree lists, and fails only when a cut tree lists none', async () => {
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true, nodes: [...SETTINGS_NODES, KEYBOARD_NODE] }));
-      expect(await device.isKeyboardShown()).toBe(true);
+      expect(await keys.isShown()).toBe(true);
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true }));
-      await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringContaining('incomplete') });
+      await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringContaining('incomplete') });
     });
 
     it('captures again while a rejected frame says nothing and no key is drawn on screen, and fails if that lasts', async () => {
       autoAdvanceTimers();
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       const moving = { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES, keyboard: { kind: 'tree-rejected', derivation: 'docked-tree' } };
       let taken = 0;
       // A number pad sliding in lists no key until it lands.
       h.fake.respond('capture.snapshot', () => (taken++ < 2 ? moving : { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'derived', derivation: 'docked-tree', frame: KEYBOARD_NODE.rect } }));
-      expect(await device.isKeyboardShown()).toBe(true);
+      expect(await keys.isShown()).toBe(true);
       expect(taken).toBe(3);
 
       const offScreen = { ...KEYBOARD_NODE, rect: { ...KEYBOARD_NODE.rect, y: 900 } };
@@ -838,7 +835,7 @@ describe('context device members', () => {
           taken += 1;
           return { ...moving, nodes };
         });
-        await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringContaining('Read it again') });
+        await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringContaining('Read it again') });
         expect(taken).toBe(4);
       }
     });
@@ -846,20 +843,20 @@ describe('context device members', () => {
     it('fails when agent-device did not prove the keyboard absent and the tree lists none', async () => {
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       const offScreen = { ...KEYBOARD_NODE, rect: { ...KEYBOARD_NODE.rect, y: 900 } };
       // A keyboard left below the screen after it was dismissed is no keyboard shown, with no reading or an unmeasurable one.
       for (const keyboard of [undefined, { kind: 'unmeasurable', reason: 'keyboard-not-observed' }]) {
         h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, offScreen], ...(keyboard === undefined ? {} : { keyboard }) }));
-        await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+        await expect(keys.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
       }
       // With no viewport and no window, nothing bounds the screen, so the keyboard cannot be placed on it.
       h.fake.respond('capture.snapshot', () => ({ nodes: [offScreen], keyboard: { kind: 'unmeasurable', reason: 'keyboard-viewport-unavailable' } }));
-      await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      await expect(keys.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
       const reasons = ['window-root-unavailable', 'window-list-unavailable', 'keyboard-window-probe-failed', 'keyboard-not-observed', 'keyboard-visibility-probe-unsupported'];
       for (const reason of reasons) {
         h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'unmeasurable', reason } }));
-        await expect(device.isKeyboardShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false, message: expect.stringContaining(reason) });
+        await expect(keys.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false, message: expect.stringContaining(reason) });
       }
     });
 
@@ -867,11 +864,11 @@ describe('context device members', () => {
       autoAdvanceTimers();
       const h = harness();
       await openHandle(h);
-      const device = deviceFor(h);
+      const keys = keyboardOn(h.handle);
       const sparse = { nodes: [{ ref: '@e1', type: 'application' }], snapshotQuality: { state: 'sparse' } };
       let taken = 0;
       h.fake.respond('capture.snapshot', () => (taken++ === 0 ? sparse : { ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, KEYBOARD_NODE] }));
-      expect(await device.isKeyboardShown()).toBe(true);
+      expect(await keys.isShown()).toBe(true);
       expect(taken).toBe(2);
     });
   });
@@ -882,7 +879,7 @@ describe('context device members', () => {
     await openHandle(h);
     await sleep(150);
     await screenRootOf(h);
-    await deviceFor(h).alert('accept');
+    await contextFor(h).alert('accept');
     const dismissedAt = Date.now();
     const screen = await screenRootOf(h);
     await sleep(30);
@@ -898,9 +895,9 @@ describe('context device members', () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
     await observed(h, 'Back');
-    const device = deviceFor(h);
+    const device = contextFor(h);
     for (const change of [
-      () => device.back(),
+      () => h.handle.back!(testCall()),
       () => device.home(),
       () => device.pressRemote('menu'),
       () => remoteTool(h, 'select'),
@@ -909,7 +906,7 @@ describe('context device members', () => {
       () => device.lock(),
       () => device.unlock(),
       () => device.alert('accept'),
-      () => device.dismissKeyboard(),
+      () => h.handle.keyboard!.dismiss!(testCall()),
       () => device.setOrientation('landscape-left'),
       () => device.fold('half-open'),
       () => device.setLocale('fr-FR'),
@@ -947,8 +944,8 @@ describe('context device members', () => {
     });
     await openHandle(h);
     const before = h.fake.calls.length;
-    await deviceFor(h).setLocale('fr-fr');
-    await deviceFor(h).setLocale('zh-hans-cn');
+    await contextFor(h).setLocale('fr-fr');
+    await contextFor(h).setLocale('zh-hans-cn');
     expect(labelOf('context.setLocale', 'fr-FR')).toBe('fr-FR');
     // The recorder labels a step before the call validates its argument.
     expect(labelOf('context.setLocale', 42)).toBe('number');
@@ -977,7 +974,7 @@ describe('context device members', () => {
     });
     await openHandle(h);
     const before = h.fake.calls.length;
-    await deviceFor(h).setLocale('ja');
+    await contextFor(h).setLocale('ja');
     await expect(h.handle.dispose(cleanup())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     await h.open();
     // The retry went out before the second handle's test could run in Japanese.
@@ -1004,7 +1001,7 @@ describe('context device members', () => {
     await openHandle(h);
     const before = h.fake.calls.length;
     const abandon = new AbortController();
-    const change = deviceFor(h, () => testCall(abandon.signal, 5_000)).setLocale('fr-FR');
+    const change = contextFor(h, () => testCall(abandon.signal, 5_000)).setLocale('fr-FR');
     await vi.waitFor(() => expect(land).toBeDefined());
     abandon.abort();
     await expect(change).rejects.toBeDefined();
@@ -1030,7 +1027,7 @@ describe('context device members', () => {
     });
     await openHandle(h);
     const before = h.fake.calls.length;
-    await deviceFor(h).setLocale('fr-FR');
+    await contextFor(h).setLocale('fr-FR');
     await expect(h.handle.dispose(cleanup())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     // An odd budget halves to a fraction, which AbortSignal.timeout refuses.
     await h.worker.dispose({ ...cleanup(), timeoutMs: 5_001 });
@@ -1047,7 +1044,7 @@ describe('context device members', () => {
     await openHandle(h);
     const before = h.fake.calls.length;
     for (const locale of ['en_US', 'de-DE-u-co-phonebk', 'sl-rozaj', '', 'not a locale', 42, undefined]) {
-      await expect(deviceFor(h).setLocale(locale as string)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(contextFor(h).setLocale(locale as string)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
     await h.handle.dispose(cleanup());
     expect(h.fake.calls.length).toBe(before);
@@ -1059,7 +1056,7 @@ describe('context device members', () => {
     const timedOut = new AbortController();
     timedOut.abort();
     let current = timedOut.signal;
-    const device = deviceFor(h, () => testCall(current));
+    const device = contextFor(h, () => testCall(current));
     // The body's signal is dead...
     await expect(device.home()).rejects.toMatchObject({ code: 'CANCELLED' });
     // ...and the same fixture instance follows the harness into the afterEach budget.

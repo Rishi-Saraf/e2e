@@ -176,12 +176,12 @@ O corpo de um alvo. Todo membro exceto `name`, `version`, `spiVersion` e
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#extensions) | factories |
 | [`members`](#context-and-screen-members) | factories |
-| [`sibling`](#open) | método |
+| [`sibling`](#launch) | método |
 | [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
 | [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | método |
-| [`secrets`](#open) | `Secret[]` |
+| [`secrets`](#launch) | `Secret[]` |
 | [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | hooks |
 
@@ -461,11 +461,11 @@ opcional. A entrada de cada hook abaixo define o contrato dele.
 
 | Hook | Roda |
 | --- | --- |
-| [`prepare(info)`](#prepare) | Uma vez por alvo, antes de qualquer worker |
+| [`prepare(info)`](#provision) | Uma vez por alvo, antes de qualquer worker |
 | [`finish(info)`](#dispose) | Depois que o último worker do alvo se encerra |
 | [`doctor(info)`](#doctor) | Uma vez por alvo em `e2e doctor`, nunca em uma execução |
 | [`init(info)`](#start) | Uma vez por worker, antes do primeiro passo desse worker |
-| [`startAttempt(context)`](#open) | Antes de cada tentativa |
+| [`startAttempt(context)`](#launch) | Antes de cada tentativa |
 | [`settleAttempt(context)`](#flush) | Depois do corpo e depois da desmontagem |
 | [`endAttempt(context)`](#dispose) | Depois de cada tentativa |
 | [`dispose(context)`](#dispose) | No encerramento do worker |

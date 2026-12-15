@@ -186,14 +186,10 @@ describe('scrollTo', () => {
     expect(received).toEqual([]);
   });
 
-  it('refuses a frame\'s screen, whose root is the screen around the frame', async () => {
-    const { screen, received } = await feedScreen();
+  it('is not on a frame scope, whose root is the screen around the frame', async () => {
+    const { screen } = await feedScreen();
     const frame = createScopedScreen(screenInternals(screen)!.context, (expression) => expression);
-    await expect(Promise.resolve().then(() => frame.scrollTo('bottom'))).rejects.toMatchObject({
-      code: 'INVALID_ARGUMENT',
-      message: expect.stringContaining('call it on a locator inside the frame'),
-    });
-    expect(received).toEqual([]);
+    expect('scrollTo' in frame).toBe(false);
   });
 
   it('keeps an engine failure that is not the deadline as the engine reported it', async () => {

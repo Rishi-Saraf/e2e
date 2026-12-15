@@ -10,33 +10,40 @@
  */
 
 import { isModelUnreachable } from '@e2e-dev/core/lib/agent/error';
-import { settleStagedTraces, type AgentCacheContext } from '@e2e-dev/core/lib/cache/context';
+import type { AttemptGuestSessions } from './guests.ts';
+import { ContextRecordings } from './context-recordings.ts';
 import { inLoadOf } from '../collect/collect-file.ts';
 import { collect, type CollectedFile } from '../collect/collect.ts';
-import type { TestIdentity } from '@e2e-dev/core/lib/run/records';
+import type { TestIdentity } from './records.ts';
 import { consumedSessions, select, type TestTargetPair } from '../collect/select.ts';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import type { EngineCall, TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
-import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
-import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
+import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
+import type { EngineCall } from '@e2e-dev/core/lib/engine/surface';
+import { publishAttempt } from '../expect/attempt.ts';
+import { PollScope, runInPollScope } from '../expect/poll-scope.ts';
+import { SoftFailures } from '../expect/soft.ts';
 import {
   classifyError, ConfigurationError, E2EError, InfrastructureError, serializeError, TestError, TestTimeoutError, type ErrorPhase, type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
-import { lateExpectedFailureError, type ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
+import { lateExpectedFailureError, type ExpectedFailureInfo } from '../internal/expected-failure.ts';
 import { attemptStep, isRuntimeSkip, type CaughtRuntimeSkip } from '../internal/skip.ts';
 import { settleExpectedFailure } from './expected-failure.ts';
-import { withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { AttemptTimeout, type AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import type { TargetExecutor } from './execute.ts';
-import { classifyAttemptStatus } from '@e2e-dev/core/lib/run/worker-engine';
+import { Deadline, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
+import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
+import { AttemptTimeout } from './attempt-timeout.ts';
+import { classifyAttemptStatus, createTestScopes } from './execute.ts';
 import { planAttemptFixtures, type AttemptCleanup, type TestAttemptFixtures } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
-import type { ArtifactSink, AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
+import type { EngineHost } from '@e2e-dev/core/lib/run/engine-host';
+import { storedRecordingsFor } from '@e2e-dev/core/lib/cache/rekeyed';
+import { replayIdentity } from '@e2e-dev/core/lib/run/sessions';
+import { createFixtures } from './fixtures.ts';
+import { testArtifacts, WrittenScreenshots } from './screenshots.ts';
+import { createLaunch } from './test-launch.ts';
 import { findRegistered, runHook, type Realm } from './realm.ts';
-import type { FailureEvidence } from '@e2e-dev/core/lib/run/records';
+import type { FailureEvidence, RunError } from './records.ts';
 import { sessionLedger } from '@e2e-dev/core/lib/run/secrecy';
-import type { StepRecord, StepRecorder } from '@e2e-dev/core/lib/run/steps';
+import { isOwnStep, type StepRecord } from '@e2e-dev/core/lib/run/steps';
 
 /** A queue: each piece of work starts once every piece queued before it has settled. */
 function oneAtATime(): <T>(work: () => Promise<T>) => Promise<T> {
@@ -125,25 +132,6 @@ function unsupported(message: string): ConfigurationError {
   return new ConfigurationError('SESSION_TEST_UNSUPPORTED', message);
 }
 
-/** What a standalone test run reads of the attempt it runs on. */
-interface StandaloneTestEnvironment {
-  readonly config: ResolvedConfig;
-  readonly target: ResolvedTarget;
-  readonly executor: TargetExecutor;
-  readonly runId: string;
-  readonly attemptId: string;
-  readonly session: TargetSession;
-  readonly steps: StepRecorder;
-  /** The test's own budget, which only `fixtures` read; the session's tools have another. */
-  readonly budget: AttemptBudget;
-  readonly fixtures: AttemptFixtures['fixtures'];
-  readonly artifacts: ArtifactSink;
-  readonly cache: AgentCacheContext | undefined;
-  /** The attempt's cancellation: the body's budget and every teardown hook's follow it. */
-  readonly signal: AbortSignal;
-  readonly redact: (text: string) => string;
-}
-
 /** How the test's hooks and body ended. */
 export interface StandaloneTestOutcome {
   readonly status: 'passed' | 'failed' | 'timed-out' | 'skipped' | 'interrupted';
@@ -214,8 +202,36 @@ export function claimStrayRejection(cause: unknown, warn: (message: string) => v
 }
 
 /** Binds one test to an attempt; nothing runs until `run`. */
-export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: StandaloneTest): StandaloneTestRun {
-  const { config, executor, steps, budget, attemptId } = env;
+export function createStandaloneTestRun(env: AutomationSession, test: StandaloneTest, hosting: {
+  readonly config: ResolvedConfig;
+  readonly target: ResolvedTarget;
+  readonly engine: EngineHost;
+  readonly headed: boolean;
+  readonly guests: AttemptGuestSessions;
+  onLaunchCleanup(error: SerializedError): void;
+  notice(message: string): void;
+}): StandaloneTestRun {
+  const { config, target, guests } = hosting;
+  const { steps, attemptId } = env;
+  // Timing out the test must leave the inspector usable on the same screen.
+  const budget = new AttemptBudget(env.signal, new Deadline(test.pair.options.timeout));
+  const recordings = config.cache.mode === 'off' ? undefined : new ContextRecordings({
+    cache: config.cache, projectRoot: config.projectRoot, projectId: config.projectId, testId: test.pair.test.id,
+    target: replayIdentity(target), recordings: storedRecordingsFor(config.cache),
+  });
+  const cache = recordings?.cache();
+  const environment = {
+    ...env.environment,
+    attempt: { ...env.environment.attempt, titlePath: test.pair.test.titlePath },
+    budget, agentContext: test.pair.options.agentContext,
+    ...(cache === undefined ? {} : { cache }),
+    artifacts: testArtifacts(config, test.pair, new WrittenScreenshots(env.artifactsDir), env.artifacts.sink),
+  };
+  const { fixtures: builtIns } = createFixtures({ ...environment, launch: createLaunch(environment, { ...hosting, recordings }) });
+  const runErrors: RunError[] = [];
+  const { realms, workerFixtures, suiteHooks } = createTestScopes({
+    config, target, services: env.client.services, interruptSignal: env.signal, runErrors,
+  });
   let ran: Promise<Started | undefined> | undefined;
   /** Whether the run's turn came; a teardown before then leaves nothing to tear down. */
   let begun = false;
@@ -239,7 +255,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
   const execute = async (): Promise<{ started: Started; outcome: StandaloneTestOutcome }> => {
     const startedMs = Date.now();
     const { pair } = test;
-    const realm = executor.realms.adopt(test.file.registration, test.file);
+    const realm = realms.adopt(test.file.registration, test.file);
     // The realm adopts the registration collection made the test from.
     const registered = findRegistered(realm, pair.test)!;
     const secondaryErrors: SerializedError[] = [];
@@ -271,7 +287,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
     // A rejection nobody handled is charged to this turn, as a run's worker charges the attempt in flight.
     strayInTurn = (cause) => (cutBody === undefined ? fail(cause, phase) : cutBody(cause));
 
-    const hookFailure = await executor.realms.enterScopes(realm, registered);
+    const hookFailure = await realms.enterScopes(realm, registered);
     let fixtures: TestAttemptFixtures | undefined;
     if (hookFailure !== undefined) {
       fail(new E2EError('test', hookFailure.code, hookFailure.message), 'beforeAll');
@@ -280,10 +296,10 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       const bodyAbort = budget.enter(env.signal, pair.options.timeout);
       const timeout = new AttemptTimeout(budget, pair.options.timeout, steps);
       // Planned and bound before the attempt is published: a fixture rule broken here leaves nothing to undo.
-      const attemptFixtures = planAttemptFixtures(env.target, registered, {
-        beforeEach: executor.realms.hooksFor(realm, registered, 'beforeEach'),
-        afterEach: executor.realms.hooksFor(realm, registered, 'afterEach'),
-      }).open({ builtIns: env.fixtures, pool: executor.workerFixtures, signal: budget.signal });
+      const attemptFixtures = planAttemptFixtures(target, registered, {
+        beforeEach: realms.hooksFor(realm, registered, 'beforeEach'),
+        afterEach: realms.hooksFor(realm, registered, 'afterEach'),
+      }).open({ builtIns, pool: workerFixtures, signal: budget.signal });
       fixtures = attemptFixtures;
       const soft = new SoftFailures();
       const polls = new PollScope('the test body');
@@ -322,11 +338,12 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
           if (bodyOver) return [];
           const pollsNotAwaited = polls.close();
           const stepsNotAwaited = steps.abandonRunning();
+          const guestsAbandoned = guests.abandonRunning();
           if (stepsNotAwaited !== undefined) {
             bodyAbort.abort();
             await withTimeout(steps.settleAbandoned(), config.cleanupTimeout, () => new Error('abandoned steps did not settle')).catch(() => undefined);
           }
-          return [stepsNotAwaited, pollsNotAwaited].filter((error) => error !== undefined);
+          return [stepsNotAwaited, ...(await guestsAbandoned), pollsNotAwaited].filter((error) => error !== undefined);
         };
         const mainWork = async (): Promise<void> => {
           try {
@@ -372,16 +389,13 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         // fails on its aborted budget; it gets the cleanup budget to get there
         // while the turn is still its own.
         await withTimeout(work, config.cleanupTimeout, () => new Error('the test body did not stop')).catch(() => undefined);
+        await guests.quiesce();
         // A rejection the body left unawaited lands once the microtasks drain.
         await new Promise<void>((resolve) => setImmediate(resolve));
         const lateSoft = soft.close(env.redact);
         if (lateSoft !== undefined) fail(lateSoft, 'body');
         // A callback the engine ran for the body (a route handler) fails on a path no step awaits.
-        try {
-          await executor.settleAttempt(env.session);
-        } catch (cause) {
-          fail(cause, 'body');
-        }
+        for (const cause of await guests.settlePhase(env.settle())) fail(cause, 'body');
       } finally {
         steps.phase = undefined;
         steps.owner = sessionOwner;
@@ -399,20 +413,18 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       evidence = await captureFailureEvidence({
         session: env.session,
         error: failure,
-        // An e2e mcp test attempt takes in no session beside its own.
-        ownStep: true,
+        ownStep: isOwnStep(steps.all().findLast((step) => step.status !== 'passed') ?? {}),
         ledger: sessionLedger(env.session, config.allSecrets),
         config,
-        appOrigin: env.target.app.base?.origin,
-        appBase: env.target.app.base,
-        artifacts: env.artifacts,
+        appOrigin: target.app.base?.origin,
+        appBase: target.app.base,
+        artifacts: env.artifacts.sink,
         operation,
         interrupt: env.signal,
       }).catch(() => undefined);
     }
-    if (env.cache !== undefined) {
-      await settleStagedTraces(
-        env.cache,
+    if (recordings !== undefined) {
+      await recordings.settle(
         status === 'interrupted'
           ? undefined
           : {
@@ -461,50 +473,57 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
     return withAbort(executed.then((result) => result.outcome), env.signal, () => new InfrastructureError('CANCELLED', 'the session was cancelled while its test ran'));
   };
 
+  const tearDownTest = async (): Promise<readonly SerializedError[]> => {
+    if (!begun) return [];
+    const started = await ran;
+    if (started === undefined) return lateErrors;
+    return takeTurn(async () => {
+      const errors: SerializedError[] = [];
+      const retryErrors: SerializedError[] = [];
+      strayInTurn = (cause) => errors.push(serialize(cause, 'afterEach'));
+      const soft = new SoftFailures();
+      // As after a run's body: a soft matcher in a teardown hook finds the collection closed.
+      soft.close(env.redact);
+      const publication = new AbortController();
+      try {
+        publishAttempt({
+          attemptId, testKind: 'test', assertionTimeout: config.assertionTimeout, toPass: config.toPass,
+          budget, soft, setTimeout: () => 'teardown',
+          expectFailure: () => { throw lateExpectedFailureError(); },
+          step: attemptStep(steps, budget),
+          recordSecondaryError: (error) => { retryErrors.push(serialize(error, 'afterEach')); },
+        }, publication.signal);
+        steps.phase = 'afterEach';
+        // Each teardown gets its own cleanup budget, as in a run's attempt.
+        for (const hook of started.teardowns) {
+          const hookAbort = budget.enter(env.signal, config.cleanupTimeout);
+          try {
+            await runHook(hook.label, hook.run, new AttemptTimeout(budget, config.cleanupTimeout, steps), () => hookAbort.abort());
+          } catch (cause) {
+            errors.push(serialize(cause, 'afterEach'));
+          }
+        }
+        for (const cause of await guests.settlePhase(env.settle())) errors.push(serialize(cause, 'afterEach'));
+        publication.abort();
+        await realms.leave(started.realm).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
+      } finally {
+        budget.end();
+        steps.phase = undefined;
+        publication.abort();
+        strayInTurn = undefined;
+        const live = liveRuns.indexOf(self);
+        if (live !== -1) liveRuns.splice(live, 1);
+      }
+      return [...lateErrors, ...errors, ...retryErrors];
+    }).catch((cause: unknown) => [...lateErrors, serialize(cause, 'cleanup')]);
+  };
+
   const teardown = (): Promise<readonly SerializedError[]> => {
     tearingDown ??= (async () => {
-      if (!begun) return [];
-      const started = await ran;
-      if (started === undefined) return lateErrors;
-      return takeTurn(async () => {
-        const errors: SerializedError[] = [];
-        const retryErrors: SerializedError[] = [];
-        strayInTurn = (cause) => errors.push(serialize(cause, 'afterEach'));
-        const soft = new SoftFailures();
-        // As after a run's body: a soft matcher in a teardown hook finds the collection closed.
-        soft.close(env.redact);
-        const publication = new AbortController();
-        try {
-          publishAttempt({
-            attemptId, testKind: 'test', assertionTimeout: config.assertionTimeout, toPass: config.toPass,
-            budget, soft, setTimeout: () => 'teardown',
-            expectFailure: () => { throw lateExpectedFailureError(); },
-            step: attemptStep(steps, budget),
-            recordSecondaryError: (error) => { retryErrors.push(serialize(error, 'afterEach')); },
-          }, publication.signal);
-          steps.phase = 'afterEach';
-          // Each teardown gets its own cleanup budget, as in a run's attempt.
-          for (const hook of started.teardowns) {
-            const hookAbort = budget.enter(env.signal, config.cleanupTimeout);
-            try {
-              await runHook(hook.label, hook.run, new AttemptTimeout(budget, config.cleanupTimeout, steps), () => hookAbort.abort());
-            } catch (cause) {
-              errors.push(serialize(cause, 'afterEach'));
-            }
-          }
-          await executor.settleAttempt(env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
-          publication.abort();
-          await executor.realms.leave(started.realm).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
-        } finally {
-          budget.end();
-          steps.phase = undefined;
-          publication.abort();
-          strayInTurn = undefined;
-          const live = liveRuns.indexOf(self);
-          if (live !== -1) liveRuns.splice(live, 1);
-        }
-        return [...lateErrors, ...errors, ...retryErrors];
-      }).catch((cause: unknown) => [...lateErrors, serialize(cause, 'cleanup')]);
+      const errors = await tearDownTest();
+      await suiteHooks.tearDownWorkerFixtures();
+      // A beforeAll failure was already reported as the test's outcome.
+      return [...errors, ...runErrors.map(({ error }) => error).filter((error) => error.phase !== 'beforeAll')];
     })();
     return tearingDown;
   };

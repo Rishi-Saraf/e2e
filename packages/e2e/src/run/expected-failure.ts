@@ -10,9 +10,9 @@
 
 import { BLOCKABLE_CODES } from '@e2e-dev/core/lib/agent/executor';
 import { recordedText, TestError, type ErrorPhase, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
-import type { ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
+import type { ExpectedFailureInfo } from '../internal/expected-failure.ts';
 import type { AgentErrorCode } from '@e2e-dev/core/lib/types';
-import type { AttemptStatus } from '@e2e-dev/core/lib/run/records';
+import type { AttemptStatus } from './records.ts';
 
 /** The report schema's bound on a reason. */
 const MAX_REASON_BYTES = 8192;

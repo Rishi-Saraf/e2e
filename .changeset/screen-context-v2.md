@@ -7,6 +7,10 @@
 
 The `app` fixture and `context.app` now share one `App` type. Passing a string to `app.open()` throws `INVALID_ARGUMENT`.
 
+Screenshots, downloads and manual recordings from the `launch` fixture now live under `contexts/<name>/` in the attempt directory. Read the path from the report. Closing the context keeps these files available.
+
+Import `Context` and `WindowContext` from `e2e` for test contexts. Use `LaunchFixture` and `TestLaunchOptions` for the test fixture. Standalone `ContextOptions` comes from `@e2e-dev/core`.
+
 #### Migration
 
 | Removed from `App` | Use instead |
@@ -30,7 +34,6 @@ Reports use the new method names. Electron and desktop reject `screen.navigate()
   });
 ```
 
-- **Contexts**: `context.create()` takes an optional `name`; an unnamed one is reported as `context-1`, `context-2`, and so on, skipping names already used in the test.
 - **Storage**: a test's `context` has `storage` too. `context.storage.set()` and `clear()` close the app and leave it closed: call `app.open()` after them.
 - **Keyboard**: `screen.keyboard.type()` and `press()` refuse a `Secret` with `POLICY_DENIED` on every engine.
 - **Downloads**: a download from `context.waitForDownload()` has no `absolutePath`; `path` is absolute.
@@ -44,3 +47,9 @@ After `launch()`, open the app with `context.app.open()` or navigate on its scre
 - await context.app.open('/login');
 + await context.screen.navigate('/login');
 ```
+
+Use `screen.tapAt(point)` for absolute coordinates. For a tap inside a container, use `locator.tap({ position: point })`. Locators no longer have `tapAt` or `doubleTapAt`. Use the parent screen for viewport operations outside a frame.
+
+`context.screens()` returns a stable object for each physical window. After an app restart the old window stays closed and `context.screen` follows the new one. Compare two listed windows by identity and use `context.screen` for calls that should follow restarts. Build combined locators from the same screen object.
+
+Use `ScreenScreenshotOptions` for `screen.screenshot()` and `ScreenshotAssertionOptions` for `expect(screen).toHaveScreenshot()`.

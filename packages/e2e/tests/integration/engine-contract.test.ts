@@ -17,7 +17,7 @@ import { assertValidReport } from '../helpers/report-schema.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { contentsUnder, resultByTitle, runProject } from '../helpers/run-project.ts';
 import type { E2EConfig } from '../../src/index.ts';
-import { TestError, type EngineOpenOptions } from '@e2e-dev/core/lib/engine/index';
+import { TestError, type EngineLaunchOptions } from '@e2e-dev/core/lib/engine/index';
 import { secrets } from '@e2e-dev/core/lib/secrets';
 
 const APP_URL = FAKE_APP_URL;
@@ -64,7 +64,7 @@ describe('runner <-> engine contract', () => {
       expect((info as { testIdAttribute?: unknown }).testIdAttribute).toBeUndefined();
       expect(info.headed).toBe(false);
       // An engine without prepare hands its workers nothing.
-      expect(info.worker).toBeUndefined();
+      expect(info.resource).toBeUndefined();
 
       expect(fake.opens).toHaveLength(1);
       expect(fake.opens[0]!.basicAuth).toBeUndefined();
@@ -188,8 +188,8 @@ test('flaky against engine', { retries: 1 }, async ({ screen }) => {
       expect(fake.events.filter((event) => /^(open|close):/.test(event))).toEqual(['open:0', 'close:0', 'open:1', 'close:1']);
       expect(fake.stats().maxConcurrentHandles).toBe(1);
       // Each open names the attempt the report records, so a provider's lease and recording are found by it.
-      expect(fake.opens.map((open) => open.attemptId)).toEqual(result.attempts.map((attempt) => attempt.id));
-      expect(new Set(fake.opens.map((open) => open.attemptId)).size).toBe(2);
+      expect(fake.opens.map((open) => open.id)).toEqual(result.attempts.map((attempt) => attempt.id));
+      expect(new Set(fake.opens.map((open) => open.id)).size).toBe(2);
       project.cleanup();
     },
     60_000,
@@ -321,7 +321,7 @@ test.describe('wizard', { serial: true, retries: 2 }, () => {
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
       expect(group.attempts).toHaveLength(3);
-      expect(fake.opens.map((open) => open.attemptId)).toEqual(group.attempts.map((attempt) => attempt.id));
+      expect(fake.opens.map((open) => open.id)).toEqual(group.attempts.map((attempt) => attempt.id));
       const attempt = group.attempts[0]!;
       expect(attempt.error?.phase).toBe('launch');
       expect(attempt.error?.category).toBe('infrastructure');
@@ -635,7 +635,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
   it(
     'fails the attempt with an error event the handle reported while the body ran, on an engine without flush',
     async () => {
-      const opens: EngineOpenOptions[] = [];
+      const opens: EngineLaunchOptions[] = [];
       const fake = createFakeEngine({
         onOpen(options) {
           opens.push(options);
@@ -750,23 +750,20 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
   );
 
   it(
-    'reads a deprecated alias the engine does not keep as undefined, as a config\'s types have it on other targets',
+    'rejects an undeclared browser fixture at collection',
     async () => {
       const fake = createFakeEngine();
       const file = `import { test } from 'e2e';
 
-test('reads browser', async ({ screen, browser }) => {
-  if (browser !== undefined) throw new Error('expected no browser on the fake target');
-  await screen.navigate('/');
-});
+test('reads browser', async ({ browser }) => { void browser; });
 `;
       const { outcome, project } = await runProject(
         { 'tests/no-browser.e2e.ts': file },
         { appUrl: APP_URL, config: engineConfig(fake.engine) },
       );
-      // A deprecated alias is a built-in name, so it passes collection on every target.
-      expect(outcome.report.run.errors).toEqual([]);
-      expect(resultByTitle(outcome, 'reads browser').status).toBe('passed');
+      expect(outcome.report.run.errors).toMatchObject([
+        { code: 'COLLECTION_ERROR', message: expect.stringContaining('has no "browser" fixture') },
+      ]);
       project.cleanup();
     },
     60_000,
@@ -1129,7 +1126,7 @@ test('drives the gadget', async ({ context }) => {
     throw new Error('a synchronous throw must stay a synchronous throw');
   }
   await gadget.slow({ timeout: 20 });
-  await expect(gadget).toBePoked(1);
+  await gadget.checkPoked(1);
 });
 
 test('bounds a hanging member call', async ({ context }) => {
@@ -1153,14 +1150,14 @@ test('refuses a negative timeout', async ({ context }) => {
       const steps = drives.attempts[0]!.steps;
       const apis = steps.map((step) => step.api);
       expect(apis).toEqual(
-        expect.arrayContaining(['gadget.poke', 'gadget.knobs.turn', 'gadget.slow', 'expect.toBePoked']),
+        expect.arrayContaining(['gadget.poke', 'gadget.knobs.turn', 'gadget.slow', 'gadget.checkPoked']),
       );
       // Undeclared synchronous accessors keep their identity and are never steps.
       expect(apis).not.toContain('gadget.describe');
       expect(apis).not.toContain('gadget.broken');
       expect(steps.find((step) => step.api === 'gadget.poke')?.label).toBe('once');
       expect(steps.find((step) => step.api === 'gadget.poke')?.kind).toBe('resource');
-      expect(steps.find((step) => step.api === 'expect.toBePoked')?.kind).toBe('assertion');
+      expect(steps.find((step) => step.api === 'gadget.checkPoked')?.kind).toBe('assertion');
       expect(fake.extensionCalls).toEqual(['poke:once', 'turn:volume', 'slow']);
 
       const hangs = resultByTitle(outcome, 'bounds a hanging member call');

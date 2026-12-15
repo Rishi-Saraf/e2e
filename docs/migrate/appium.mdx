@@ -209,7 +209,7 @@ declares `platforms: ['ios', 'android']` on those tests.
 | `driver.lock()`, `driver.unlock()`, `mobile: lock`, `mobile: unlock` | [`context.lock()`](/reference/mobile#lock), [`context.unlock()`](/reference/mobile#unlock); Android 11 or newer, or an iOS simulator. For `lock(seconds)`, wait between the two |
 | `driver.isKeyboardShown()` | `screen.keyboard.isShown()`. It reads the screen as it is now: after an action that opens or closes the keyboard, poll it with `expect.poll` |
 | `driver.getPageSource()` | `screen.tree()`, or `screen.debug()` to print it |
-| `driver.getWindowSize()` | [`context.viewport()`](/reference/mobile#viewport), `{ width, height }` in CSS pixels |
+| `driver.getWindowSize()` | [`screen.viewport()`](/reference/mobile#viewport), `{ width, height }` in CSS pixels |
 | `driver.takeScreenshot()`, `element.takeScreenshot()` | `screen.screenshot('label')`, `locator.screenshot('label')`, secure fields masked |
 | `startRecordingScreen()`, `stopRecordingScreen()` | `screen.startRecording()`, `screen.stopRecording()`, or `npx e2e run --video` |
 | `mobile: setPermission`, `mobile: changePermissions` | `context.setPermission('camera', 'grant')`, one per call, before the app launches |
@@ -320,7 +320,7 @@ is not a step, so it skips the report and secret redaction.
 | --- | --- |
 | `.isSelected()` | `toBeSelected` for the selected state |
 | `pressKeyCode(code)` for a code other than 66 and 67, `longPressKeyCode()`, `mobile: pressKey` for any other key, such as Tab, DPAD, or SEARCH | `.press()` takes `Enter`, `Space`, `Backspace`, or one character. On a TV, `context.pressRemote()` sends the D-pad |
-| `driver.getWindowRect()`, `mobile: deviceInfo` | `context.viewport()` returns size only. Window position and full device information have no equivalent |
+| `driver.getWindowRect()`, `mobile: deviceInfo` | `screen.viewport()` returns size only. Window position and full device information have no equivalent |
 | `mobile: selectPickerWheelValue`, date and time pickers, slider values | Swipe the wheel and read `.inputValue()`, or use an `agent.act` goal |
 | `mobile: pinchOpenGesture`, `mobile: pinch`, `mobile: dragGesture` to coordinates, `mobile: dragFromToForDuration` | `client.interactions.pinch` or `.drag` through [`unstable_raw`](/reference/mobile#unstable_raw) |
 

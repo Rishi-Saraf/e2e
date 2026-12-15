@@ -1,7 +1,12 @@
 /** Contexts shared by programs and the test runner. */
-import type { AnyEngineExtension, Engine } from '../engine/index.ts';
+import type { Engine, EngineLaunchOptions } from '../engine/index.ts';
 import type { ActionOptions, Agent, App, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
-import type { EngineContextOf } from './fixtures.ts';
+import type { engineSurfaceTypes } from '../internal/brands.ts';
+
+/** Per-context overrides supported by the engine. */
+export type EngineOverridesOf<E> = RuntimeOf<E> extends { launch(options: EngineLaunchOptions<infer Overrides>): unknown }
+  ? keyof Overrides extends never ? never : Overrides
+  : never;
 
 /** One isolated client of the app, with its own screen, agent, and lifecycle. */
 export interface ContextBase<Platform extends string = string, Metadata = object> extends AsyncDisposable {
@@ -24,11 +29,11 @@ export interface ContextBase<Platform extends string = string, Metadata = object
   readonly screen: Screen;
   /**
    * Cancels outstanding calls on this context and closes it. Other contexts
-   * stay open. The last context of a launch releases the shared worker.
+   * stay open. A one-off launch also releases its engine.
    * Repeated calls return the same promise, including any rejection.
    * Cleanup failures are reported together in an `AggregateError`.
    */
-  close(): Promise<void>;
+  dispose(): Promise<void>;
   /** Called by `await using` to close the context at the end of its scope. */
   [Symbol.asyncDispose](): Promise<void>;
 }
@@ -43,14 +48,11 @@ export interface ContextStorage {
   clear(): Promise<void>;
 }
 
-/** What `context.create()` takes. */
-export interface ContextOptions {
-  /**
-   * What scopes the context's replay recordings: 1 through 64 ASCII
-   * letters, numbers, "_", "-", or "."; never `default` or `video`. Left
-   * out, a test assigns context-1, context-2, and so on. A standalone
-   * context shares the first context's recordings.
-   */
+/** Inputs that vary between clients of a prepared engine. */
+export interface ContextOptions<Overrides extends object = object> {
+  /** Engine-specific settings for this client. */
+  readonly overrides?: Overrides | undefined;
+  /** Distinguishes replay recordings for different clients. */
   readonly name?: string | undefined;
   /** Storage `context.storage.get()` read on a context of the same engine and app, restored into the new context. */
   readonly storage?: Blob | undefined;
@@ -58,25 +60,48 @@ export interface ContextOptions {
   readonly signal?: AbortSignal | undefined;
 }
 
+type RuntimeOf<E> = E extends { start?(...args: never[]): Promise<infer R> } ? R : {};
+type OpenedHandle<E> = RuntimeOf<E> extends { launch(...args: never[]): Promise<infer H> } ? H : {};
+type ExtensionOf<E> = OpenedHandle<E> extends { extend?(...args: never[]): infer X } ? NonNullable<X> : {};
+type Member<X, K extends string> = X extends Record<K, infer V extends object> ? V : {};
+type FromHooks<X> = Member<X, 'context'> & {
+  readonly metadata: Member<X, 'metadata'>;
+  readonly app: App & Member<X, 'app'>;
+  readonly screen: Screen
+    & (X extends { screen(...args: never[]): infer S } ? S : {})
+    & (X extends { keyboard(...args: never[]): infer K } ? { readonly keyboard: K } : {});
+};
+
+type Windows<H, S extends WindowScreen> = H extends { observe: unknown; screens: infer W }
+  ? WindowMembers<W, S & (W extends { url: unknown } ? { url(): Promise<string> } : {})>
+  : {};
+
+type WindowMembers<W, S extends WindowScreen> =
+  WindowScreens<S> & { readonly screen: S } & (W extends { open: unknown } ? { newScreen(url?: string): Promise<S> } : {});
+
+type Surface<E> = typeof engineSurfaceTypes extends keyof ExtensionOf<E> ? NonNullable<ExtensionOf<E>[typeof engineSurfaceTypes]> : never;
+
+export type EnginePlatformOf<E> = E extends { readonly platform: infer P extends string } ? P : string;
+export type SupportsMultipleContexts<E> = [Surface<E>] extends [never] ? true : Surface<E> extends { multiContext: false } ? false : true;
+
+/** Explicit context for a typed engine, otherwise infer the members returned by extend(). */
+export type EngineContextOf<E> = E extends unknown
+  ? { readonly platform: EnginePlatformOf<E> } & ([Surface<E>] extends [never]
+    ? ContextBase & FromHooks<ExtensionOf<E>> & Windows<OpenedHandle<E>, WindowScreen & FromHooks<ExtensionOf<E>>['screen']>
+    : Surface<E> extends { context: infer C extends ContextBase } ? C : ContextBase)
+  : never;
+
 /** An engine with or without typed extensions. */
-export type LaunchEngine = Engine<unknown, string, AnyEngineExtension>;
+export type LaunchEngine = Engine<unknown, string>;
 
 /**
- * The context returned by `launch()`. Pass the engine type to keep its
- * platform, metadata, app, screens, and engine-specific methods on siblings.
+ * A single isolated client returned by launch().
  */
-export type Context<E extends LaunchEngine = LaunchEngine> = E extends LaunchEngine ? ContextBase & EngineContextOf<E> & {
-  /**
-   * Opens another context on the same worker with storage of its own.
-   * For parallel calls, use `Promise.allSettled` and close each context
-   * that opened, even if another call failed.
-   */
-  create(options?: ContextOptions): Promise<Context<E>>;
-} : never;
+export type Context<E extends LaunchEngine = LaunchEngine> = EngineContextOf<E>;
 
 /** Screen operations shared by launched and test contexts on windowed engines. */
 export interface WindowScreens<S extends WindowScreen> {
-  /** The open screens: `screen` first while it is open, then the others in the order they opened; with `match`, only the ones it picks. */
+  /** The open screens: the primary window first while it is open, then the others in the order they opened; with `match`, only the ones it picks. */
   screens(match?: ScreenMatcher): Promise<readonly S[]>;
   /**
    * Runs `trigger` and resolves with the screen it opened: a popup, a new
@@ -98,5 +123,4 @@ export interface WindowScreens<S extends WindowScreen> {
 /** A launched context whose engine addresses individual tabs or windows. */
 export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context, WindowScreens<S> {
   readonly screen: S;
-  create(options?: ContextOptions): Promise<this>;
 }

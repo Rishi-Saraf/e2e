@@ -20,7 +20,7 @@ import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
 import { isPlainObject } from '../internal/options.ts';
 import type { AgentErrorCode } from '../types.ts';
 import { READ_ONLY_GRAMMAR, RECORDED_BY_HARNESS } from './action-names.ts';
-import { isRuntimeHardStop, BLOCKABLE_CODES, type PointDragResult, type StepExecutorContext, type StepVerdict } from './executor.ts';
+import { isRuntimeHardStop, BLOCKABLE_CODES, type ActionContext, type PointDragResult, type StepExecutorContext, type StepVerdict } from './executor.ts';
 import { cacheTokenFields, readCost } from './model/sdk.ts';
 import { markWaitingTool } from './loop-guards.ts';
 import { OperationQueue } from '../internal/operation-queue.ts';
@@ -352,7 +352,7 @@ export const createGrammarTools: (context: StepExecutorContext, options?: Gramma
 
 /** `createGrammarTools` for the package's own callers, which may share a screen presenter and hear of failed actions. */
 export function grammarTools(
-  context: StepExecutorContext,
+  context: ActionContext,
   options: GrammarToolSetup = {},
 ): ToolSet {
   const { guard, screen, verbs, inOrder, present, perform, acting } = verbKit(context, options);
@@ -719,7 +719,7 @@ export function grammarTools(
  * otherwise read as the typing having failed.
  */
 async function typeIntoNode(
-  context: StepExecutorContext,
+  context: ActionContext,
   target: { readonly id: string },
   value: string,
   label: string,
@@ -773,7 +773,7 @@ function isNotFillable(cause: unknown): boolean {
  * nothing: they answer with the line that says to take one.
  */
 function createPointTools(
-  context: StepExecutorContext,
+  context: ActionContext,
   kit: Pick<ReturnType<typeof verbKit>, 'screen' | 'inOrder' | 'perform'>,
 ): ToolSet {
   const { screen, inOrder, perform } = kit;
@@ -966,7 +966,7 @@ function createPointTools(
  * time. An action may return its own lead line, for a result only it can
  * describe, and with it whether the tree is expected to show a change.
  */
-function verbKit(context: StepExecutorContext, options: GrammarToolSetup) {
+function verbKit(context: ActionContext, options: GrammarToolSetup) {
   const guard = options.guard ?? (<T>(body: () => Promise<T>) => body());
   const screen: ScreenPresenter = options.screen ?? new ScreenPresenter();
   const queue = new OperationQueue();

@@ -1,5 +1,4 @@
 import type { Keyboard } from '@e2e-dev/core';
-import type { EngineScreen } from '@e2e-dev/core/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { electronExtension } from '../../src/electron.ts';
 import type { ElectronApp, ElectronKeyboard } from '../../src/fixtures.ts';
@@ -10,7 +9,7 @@ import { testSteps } from './helpers/steps.ts';
 function members() {
   const surface = { pressKey: vi.fn((_key: string) => Promise.resolve()), pressNativeKey: vi.fn((_key: string) => Promise.resolve()), clickMenu: vi.fn(() => Promise.resolve()) };
   const extension = electronExtension(surface as unknown as ElectronSurface, testSteps(5_000));
-  const keyboard = extension.keyboard!({} as Keyboard, {} as EngineScreen, testSteps(5_000)) as ElectronKeyboard;
+  const keyboard = extension.keyboard!({} as Keyboard, testSteps(5_000)) as ElectronKeyboard;
   return { surface, app: extension.app as ElectronApp, keyboard };
 }
 

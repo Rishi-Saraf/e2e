@@ -272,38 +272,13 @@ changing an agent's executor keeps its entries.
 
 ## Driving the page yourself
 
-On the web engine, `surfaceOf(handle)` from `@e2e-dev/web` gives you the
-current attempt's `Page` and `BrowserContext`. Both accessors throw
-`INVALID_STATE` outside an active attempt or on a handle no target runs on,
-and `page()` also when no page is open.
+Use `ctx.actions` in a custom executor. Its `ctx` describes the agent step
+and does not expose a Playwright page.
 
-```ts
-import type { E2EConfig, StepExecutor } from 'e2e';
-import { web, surfaceOf } from '@e2e-dev/web';
-
-const engine = web();
-const own: StepExecutor = {
-  name: 'own-tools',
-  version: '1',
-  cache: 'off',
-  async runStep(ctx) {
-    const page = surfaceOf(engine)!.page();   // the page screen.navigate() opened
-    await ctx.budgets.runTool({ name: 'click', mutates: true }, () =>
-      page.getByRole('button', { name: 'Save' }).click(),
-    );
-    return { status: 'passed', summary: 'saved' };
-  },
-};
-
-export default {
-  targets: [{ engine, app: { url: 'http://localhost:3000' } }],
-  agents: { default: { executor: own } },
-} satisfies E2EConfig;
-```
-
-Direct Playwright calls skip action authorization and the replay cache,
-and leave no artifacts. The step deadline and the verdict record still
-apply.
+For direct Playwright access in a test, pass the test's `context` to
+[`surfaceOf(context)`](/reference/web#surfaceof). An engine can serve several
+contexts at once, so the engine alone cannot identify the right page.
+Direct Playwright calls bypass action authorization and replay.
 
 ## Provider keys
 

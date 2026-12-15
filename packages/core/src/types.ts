@@ -5,23 +5,20 @@
  * and services) live in the `e2e` package under `src/types/`.
  */
 
-import type { expectationBrand, targetAnnotation } from './internal/brands.ts';
-import type { CredentialConfig, Secret, SecretConfig } from './config/secrets.ts';
+import type { Secret, SecretConfig } from './config/secrets.ts';
 import type { Unique } from './params.ts';
 import type { RecordedAction } from './cache/trace.ts';
 import type { PROJECT_TOOL_EVENT_PREFIX } from './agent/action-names.ts';
 import type { StepCacheInfo } from './run/steps.ts';
-import type { Engine, EngineBasicAuth } from './engine/index.ts';
+import type { EngineBasicAuth } from './engine/index.ts';
 import type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption, ViewportPoint } from './engine/contract.ts';
 import type { CacheStore } from './cache/store.ts';
 import type { AgentConfig as CoreAgentConfig, AgentsConfig as CoreAgentsConfig } from './types/agent-config.ts';
-import type { ContextBase, ContextOptions, WindowScreens } from './types/context.ts';
 
 export type { KeyModifier, Momentum, ScrollDirection, ScrollEdge, SelectOption } from './engine/contract.ts';
 export type { CacheReadResult, CacheStore } from './cache/store.ts';
 export type { DerivedReason } from './cache/trace.ts';
 export type { StepCacheInfo } from './run/steps.ts';
-export type { FixtureScope } from './types/fixtures.ts';
 export type {
   Credential,
   CredentialConfig,
@@ -544,20 +541,11 @@ export interface SwipePathOptions {
 }
 
 /**
- * The queries and input of a screen, without what drives the whole screen
- * (`ScreenLifecycleMember`): what a frame scope (`scopeScreen`) is, and what
- * an engine's `extend` builds its members over.
+ * The lazy queries a screen, a locator, and a scope inside a screen
+ * (`scopeScreen`, a frame) share. Nothing here acts on the whole screen, so
+ * a locator or a frame built on it has no member that could.
  */
-export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
-
-/** The members of a screen that drive the whole screen, which a locator and a frame scope leave out. */
-export type ScreenLifecycleMember = 'screenshot' | 'startRecording' | 'stopRecording' | 'navigate' | 'back';
-
-export interface Screen {
-  /** Opens a URL or path on this screen, or a deep link on mobile. Rejects with UNSUPPORTED_CAPABILITY on engines without navigation. */
-  navigate(url: string, options?: ActionOptions): Promise<void>;
-  /** Goes back once, using the action timeout. Rejects with UNSUPPORTED_CAPABILITY where unavailable. */
-  back(options?: ActionOptions): Promise<void>;
+export interface ScreenQueries {
   /** Creates a lazy role query. An alias such as `img` is rewritten to its role. */
   getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
   /** Creates a lazy role query narrowed to an accessible name: `getByRole('button', 'Sign in')`. */
@@ -572,6 +560,22 @@ export interface Screen {
   getByDisplayValue(value: TextMatch, options?: TextMatchOptions): Locator;
   /** Creates a lazy test-id query: a string matches the whole id, case-sensitive; a RegExp tests it. An engine may also match an id without its platform's namespacing. */
   getByTestId(id: TextMatch, options?: { visible?: boolean }): Locator;
+}
+
+/**
+ * The queries and input of a screen, without what drives the whole screen
+ * (`ScreenLifecycleMember`): what an engine's `extend` builds its members over.
+ */
+export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
+
+/** The members of a screen that drive the whole screen, which `ScreenScope` leaves out. */
+export type ScreenLifecycleMember = 'screenshot' | 'startRecording' | 'stopRecording' | 'navigate' | 'back';
+
+export interface Screen extends ScreenQueries {
+  /** Opens a URL or path on this screen, or a deep link on mobile. Rejects with UNSUPPORTED_CAPABILITY on engines without navigation. */
+  navigate(url: string, options?: ActionOptions): Promise<void>;
+  /** Goes back once, using the action timeout. Rejects with UNSUPPORTED_CAPABILITY where unavailable. */
+  back(options?: ActionOptions): Promise<void>;
   /** Taps a viewport point, in pixels or percentages, with no node behind it. */
   tapAt(point: ScreenPoint, options?: ActionOptions): Promise<void>;
   /** Double-taps a viewport point, in pixels or percentages, with no node behind it. */
@@ -579,22 +583,17 @@ export interface Screen {
   /** Performs a viewport-level swipe: in a direction, or along a path from one point to another. */
   swipe(options: SwipeOptions | SwipePathOptions): Promise<void>;
   /**
-   * Scrolls until a locator resolves visibly or times out: the viewport on
-   * `screen`, the node itself on a locator. `momentum` is the stride of each
-   * step, `slow` unless told otherwise.
+   * Scrolls the viewport until a locator resolves visibly or times out.
+   * `momentum` is the stride of each step, `slow` unless told otherwise.
    */
   scrollUntilVisible(
     target: Locator,
     options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
   ): Promise<void>;
   /**
-   * Scrolls a container to an edge, as far as it goes: on `screen` the
-   * screen's main scrolling content, else the content under its center; on
-   * a locator the node, or its nearest ancestor that scrolls along that axis
-   * (on a device, whatever scrolls under a drag inside the node's box, so
-   * locate the list, not a row). Resolves at
-   * once when it is there already or nothing scrolls. `timeout` bounds the
-   * whole scroll.
+   * Scrolls the screen's main scrolling content to an edge, as far as it
+   * goes, else the content under its center. Resolves at once when it is
+   * there already or nothing scrolls. `timeout` bounds the whole scroll.
    */
   scrollTo(edge: ScrollEdge, options?: ActionOptions): Promise<void>;
   /**
@@ -621,8 +620,8 @@ export interface Screen {
    * Captures a redacted evidence screenshot and returns its absolute path:
    * the viewport, the whole page with `fullPage`, or the part `clip` keeps.
    */
-  screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
-  screenshot(options: AppScreenshotOptions): Promise<string>;
+  screenshot(label?: string, options?: ScreenScreenshotOptions): Promise<string>;
+  screenshot(options: ScreenScreenshotOptions): Promise<string>;
   /**
    * Records the active tab or window until `stopRecording`. All screens in a
    * context share one recorder. Set `{ video: 'off' }` on the test to use it.
@@ -650,9 +649,9 @@ export interface WindowScreen extends Screen {
   title(): Promise<string>;
   /** Whether the screen has closed. */
   isClosed(): Promise<boolean>;
-  /** Whether this is the active screen, the one an engine fixture and the agent act on. `false` once it has closed. */
+  /** Whether this is the active screen, the one the agent acts on. `false` once it has closed. */
   isActive(): Promise<boolean>;
-  /** Makes this the active screen, the one an engine fixture and the agent act on. Whether it also comes to the front is the engine's: bidi and Electron bring it there. */
+  /** Makes this the active screen, the one the agent acts on. Whether it also comes to the front is the engine's: Electron brings it there. */
   activate(): Promise<void>;
   /** Closes the screen. Idempotent: a screen that has closed stays as it is. */
   close(): Promise<void>;
@@ -731,46 +730,7 @@ export interface ScreenMatcher {
   url?: string | RegExp;
 }
 
-/**
- * The runner's context fixture. Each test has its own context and can
- * create siblings on the same target, optionally from saved sessions.
- */
-export interface TestContext<Platform extends string = string, Metadata = object> extends ContextBase<Platform, Metadata> {
-  /** `default` for the test's own context. */
-  readonly name: string;
-  /** The name of the config target the context runs on. */
-  readonly target: string;
-  /**
-   * Makes another context of the test on the same target: a second user,
-   * with cookies, storage, and app data of its own, and its own `app`,
-   * `screen`, and `agent`. It gets the target's app as configured, and does
-   * not run the target's `app.command`. It is closed with the test, or
-   * earlier through its `close()`. Rejects with `UNSUPPORTED_CAPABILITY` on
-   * an engine that cannot host a second one, and outside a test.
-   */
-  create(options?: TestContextOptions): Promise<this>;
-  /** Closes a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context closes with the test, and throws here. */
-  close(): Promise<void>;
-  /** `close()` on a context `create()` made; nothing on the test's own context, which closes with the test. */
-  [Symbol.asyncDispose](): Promise<void>;
-}
-
-/** What `context.create()` takes. */
-export interface TestContextOptions extends ContextOptions {
-  /**
-   * A session a setup test saved, which the context starts from. The test
-   * lists it in its `sessions` option, so that setup runs first. Use either
-   * `session` or `storage` to restore a context.
-   */
-  session?: string;
-}
-
-/** The context of an engine with more than one screen: the web, Electron, and the desktop. `S` is the engine's screen. */
-export interface TestWindowContext<S extends WindowScreen = WindowScreen, Platform extends string = string, Metadata = object> extends TestContext<Platform, Metadata>, WindowScreens<S> {
-  readonly screen: S;
-}
-
-export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyboard' | ScreenLifecycleMember> {
+export interface Locator extends ScreenQueries {
   /** Taps exactly one matching actionable node, `count` times in a row; with `position`, taps that point of its box once it is in view, with no other actionability check. */
   tap(options?: TapOptions): Promise<void>;
   /** Alias of tap. */
@@ -815,6 +775,22 @@ export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyb
   scrollIntoView(options?: ActionOptions): Promise<void>;
   /** Performs a swipe scoped to exactly one node. */
   swipe(options: SwipeOptions & ActionOptions): Promise<void>;
+  /**
+   * Swipes this node until `target` resolves visibly or times out, so a
+   * scroll container pages without the pointer hovering it first.
+   * `momentum` is the stride of each step, `slow` unless told otherwise.
+   */
+  scrollUntilVisible(
+    target: Locator,
+    options?: { direction?: ScrollDirection; momentum?: Momentum; timeout?: number },
+  ): Promise<void>;
+  /**
+   * Scrolls this node to an edge, as far as it goes, or its nearest ancestor
+   * that scrolls along that axis (on a device, whatever scrolls under a drag
+   * inside the node's box, so locate the list, not a row). Resolves at once
+   * when it is there already or nothing scrolls. `timeout` bounds the whole scroll.
+   */
+  scrollTo(edge: ScrollEdge, options?: ActionOptions): Promise<void>;
   /** Reads normalized text once a match exists, without retrying for a particular value. */
   textContent(): Promise<string | null>;
   /** Reads the current input value; throws `ACTION_FAILED` on a node with no value, such as a heading. */
@@ -866,7 +842,7 @@ export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyb
 /** What `app.open()` takes on every engine; an engine may take options of its own beside them. */
 export interface AppOpenOptions {
   /**
-   * Starts the app fresh. Web and BiDi replace all tabs in the same
+   * Starts the app fresh. Web replaces all tabs in the same
    * browser context, keeping storage. A device or desktop app quits and launches again
    * with its data kept.
    */
@@ -916,10 +892,10 @@ export interface ScreenshotClip {
 }
 
 /** The part of the screen `screen.screenshot` and `expect(screen).toHaveScreenshot` take. */
-export interface AppScreenshotOptions {
+export interface ScreenScreenshotOptions {
   /**
    * The whole scrollable page rather than the viewport. Needs an engine that
-   * can capture beyond the viewport, as the web, BiDi, and Electron engines
+   * can capture beyond the viewport, as the web and Electron engines
    * can; any other fails with `UNSUPPORTED_CAPABILITY`.
    */
   fullPage?: boolean;
@@ -1039,33 +1015,6 @@ export interface WebResponse {
   text(): Promise<string>;
 }
 
-export interface SetupSession {
-  /** Saves state under a setup-declared name. */
-  save(name: string): Promise<void>;
-}
-
-export interface TestFixtures {
-  /** Agent steps. Acquiring the built-in agent without a configured model is `MODEL_UNAVAILABLE`. */
-  readonly agent: Agent;
-  /** The app under test: `app.open()` and `app.close()`; `context.app` is the same object. */
-  readonly app: App;
-  /** Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. */
-  readonly screen: Screen;
-  /** The test's own context: its `app`, `screen`, and `agent`, and on an engine with tabs or windows, its other screens. */
-  readonly context: TestContext;
-  /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
-  readonly platform: string;
-  /** HTTP calls, each one a step; a path resolves against the app URL. */
-  readonly request: APIRequest;
-  /**
-   * Values yielded by the config's `services`, keyed by name. Each worker and
-   * each `e2e mcp` session receives a copy of the data. Each function becomes
-   * an async
-   * function called in the process that started the services.
-   */
-  readonly services: Readonly<Record<string, unknown>>;
-}
-
 export type PassOptions = {
   /**
    * Timeout in milliseconds. In `config.expect.toPass` it defaults to 0: only the test or hook deadline applies.
@@ -1081,20 +1030,6 @@ export type PassOptions = {
   intervals?: readonly number[];
 };
 
-/** The `expect` config key: defaults of the matchers. */
-export interface ExpectConfig {
-  /** Default `expect` deadline in milliseconds; default 5000. */
-  timeout?: number;
-  /** Default timeout and pauses for `expect(fn).toPass()`. */
-  toPass?: PassOptions;
-  /**
-   * Default tolerance of every `toHaveScreenshot` call. A call's `threshold`
-   * replaces the config's, and a call that sets `maxDiffPixels` or
-   * `maxDiffPixelRatio` uses neither of the config's.
-   */
-  toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
-}
-
 /** Options of `toHaveScreenshot`. */
 export interface ScreenshotOptions {
   /** How far one pixel's color may drift and still count as the same, from 0 (exact) to 1. Default `config.expect.toHaveScreenshot.threshold`, else `0.2`. */
@@ -1109,73 +1044,6 @@ export interface ScreenshotOptions {
   maskColor?: string;
   /** Assertion budget in milliseconds. */
   timeout?: number;
-}
-
-/**
- * An object that carries its own expectation surface, so `expect(object)`
- * returns `E`. Engine-contributed fixtures attach one through
- * `EngineFixtureContext.expectable`; core never declares a platform's
- * matchers, it only routes to them.
- */
-export interface Expectable<E> {
-  readonly [expectationBrand]: E;
-}
-
-/**
- * The function form of `CommandConfig.env`.
- *
- * TypeScript compares the parameters of a function type one way, so a
- * config from `defineConfig`, whose `env` reads its own services, wouldn't be
- * an `E2EConfig`. It compares a method's parameters both ways, so the
- * function is declared as a method and read back by name.
- */
-type CommandEnvFunction<Services> = {
-  env(context: { readonly services: Services }): Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>;
-}['env'];
-
-/**
- * Configuration for an app command. `Services` is the type of `services`
- * passed to an `env` function.
- */
-export interface CommandConfig<Services = Readonly<Record<string, unknown>>> {
-  /** Resolved with `PATH`; never shell-interpreted. */
-  executable: string;
-  /** Passed verbatim; `{port}` expands to the app's port. */
-  args?: readonly string[];
-  /** Working directory, resolved from the project root. */
-  cwd?: string;
-  /**
-   * Added to the inherited set, with `{port}` expanded in values. An `env`
-   * function is called after services start and before any app commands start.
-   * The call happens one time per run in `e2e run` and `e2e explore`, and one
-   * time per session in `e2e mcp`. The function
-   * still runs when `reuseExisting` is set and a process is already running.
-   * The running process doesn't get the returned variables, and a notice is
-   * printed. The function receives the same `services` object tests get. The
-   * returned variables are validated the same way as an `env` object. Targets
-   * with the same command and the same variables share one process.
-   */
-  env?: Readonly<Record<string, string>> | CommandEnvFunction<Services>;
-  /**
-   * Variables copied from the runner's environment when set: exact names, or
-   * prefixes ending in `*` (`'STRIPE_*'`). `env` wins over an inherited value.
-   * A bare `'*'` is `INVALID_CONFIG`.
-   */
-  inheritEnv?: readonly string[];
-  /** Milliseconds the `env` function gets to return, and then the ready probe gets; default 60000 each. Expiry is `APP_UNREACHABLE`. */
-  startupTimeout?: number;
-  /** Grace period before force-kill in milliseconds; default 10000. */
-  shutdownTimeout?: number;
-  /** File that receives the process's stdout and stderr, appended, resolved from the project root. Omitted discards output. */
-  log?: string;
-  /**
-   * When the readiness URL already answers before the command starts, use that
-   * process instead of spawning: nothing is started and nothing is stopped.
-   * Off by default; CI ignores it and always starts the command. A URL on a
-   * free port (port 0) can never already answer, so the two together are
-   * `INVALID_CONFIG`.
-   */
-  reuseExisting?: boolean;
 }
 
 /** A permission's state when the app launches: held, refused, or not asked for yet, so the OS asks again. */
@@ -1268,94 +1136,6 @@ export interface AppConfig {
   /** Request headers for engines that accept them on the app. */
   headers?: Readonly<Record<string, string>> | undefined;
 }
-
-/** A test target can label the app and start its server with the project's services. */
-export interface TargetApp<Services = Readonly<Record<string, unknown>>> extends AppConfig {
-  /**
-   * Labels the target in the report and joins the cache and session identity
-   * digest; never gates a run. Defaults to `test` for loopback, `.localhost`,
-   * and `.test` hosts and for an app without a URL, `production` otherwise.
-   */
-  environment?: 'test' | 'staging' | 'production' | undefined;
-  /**
-   * Process the runner starts before the first test and stops at the end of
-   * the run (a dev server, Metro for a debug build). Structured, never
-   * shell-interpreted; the child inherits only `PATH`, `HOME`, the
-   * temp-directory variables, `command.inheritEnv`, and `command.env`.
-   * `{port}` in it is the port of `url`, fixed or free. Targets declaring the
-   * same command share one process, probed at the first declaring target's
-   * `readyUrl`. A release build has no command.
-   */
-  command?: CommandConfig<Services> | undefined;
-  /**
-   * URL polled until `command` is ready (a 200-499 status); defaults to
-   * `url`, and is required without one. `{port}` in it is the port of `url`.
-   */
-  readyUrl?: string | undefined;
-}
-
-/**
- * One target: a named surface on the platform its engine drives.
- * What the target can do is what the handle its engine opens declares.
- * The app under test is the target's `app`; the engine only drives it.
- * `Services` is the type of `services` passed to an `app.command.env`
- * function.
- */
-export interface Target<Services = Readonly<Record<string, unknown>>> {
-  /**
-   * Never set. The `Target` type alone declares it, so a target typed by an
-   * annotation, and one spread from such a target, keep it, while a target
-   * written in the config has no such key: `test.extend` refuses the first.
-   */
-  readonly [targetAnnotation]?: never;
-  /** Label in reports and for `--target`; defaults to the engine's platform. */
-  name?: string;
-  /** The engine driving the surface: `web(...)`, `mobile(...)`, or any `Engine`. Its `platform` is the target's. */
-  engine: Engine;
-  /** The app under test: what it is, where it is served, and the command that starts it. */
-  app?: TargetApp<Services>;
-  /**
-   * Which attempts on this target keep a trace, in place of the config's
-   * `trace`; `--trace` and a test's own `trace` win over it.
-   */
-  trace?: RecordingMode;
-  /**
-   * Which attempts on this target record a video, in place of the config's
-   * `video`; `--video` and a test's own `video` win over it. A mode set here
-   * is required of the engine: one that cannot record fails the attempt with
-   * `UNSUPPORTED_CAPABILITY`.
-   */
-  video?: RecordingMode;
-  /** Whether this target runs the tests of one file in parallel, in place of the config's `fullyParallel`; `--fully-parallel` wins over it. */
-  fullyParallel?: boolean;
-  /**
-   * The test files this target runs, in place of the config's `tests`: globs
-   * relative to the project root in the same grammar, a leading `!`
-   * excluding. A test whose file they do not match has no result on this
-   * target. A setup test a selected test's session needs must be in a file
-   * they match.
-   */
-  tests?: string | readonly string[];
-  /**
-   * Patterns a test's title path (its `describe` titles and its own, joined
-   * by spaces, as `--grep` reads it) must match, any of them, for the test
-   * to run on this target. A test that matches none has no result here.
-   * Setup tests are not filtered. `--grep` filters further.
-   */
-  grep?: RegExp | readonly RegExp[];
-  /** Patterns that keep a test off this target when its title path matches any of them; see `grep`. */
-  grepInvert?: RegExp | readonly RegExp[];
-}
-
-/**
- * Which attempts keep a trace or record a video, and which are kept.
- * `off`: none. `on`: every attempt, every recording kept.
- * `retain-on-failure`: every attempt records, only the recordings of attempts
- * that did not pass are kept. `on-first-retry`: only the first retry records,
- * so a test that passes first time costs nothing and a flaky one leaves a
- * recording of the retry. `on-all-retries`: every attempt after the first.
- */
-export type RecordingMode = 'off' | 'on' | 'retain-on-failure' | 'on-first-retry' | 'on-all-retries';
 
 /**
  * A live AI SDK language model instance: `gateway('openai/gpt-6-luna-fast')`
@@ -1531,7 +1311,7 @@ export interface AgentTool {
 /**
  * A function that returns a `defineTool` value synchronously from the
  * `services` object tests get, possibly called more than once. Declared as a
- * method for the reason `CommandEnvFunction` gives.
+ * method so parameter types are bivariant.
  */
 export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = {
   tool(context: { readonly services: Services }): AgentTool;
@@ -1593,133 +1373,3 @@ export type AgentsConfig<Services = Readonly<Record<string, unknown>>> = CoreAge
 
 /** Secrets by name. An undefined entry takes its value from the environment. */
 export type SecretsConfig = Readonly<Record<string, SecretConfig | undefined>>;
-
-/**
- * The project half of `E2EConfig`: targets, agents, the replay cache,
- * secrets, budgets, and output. The test runner and `@e2e-dev/core` both resolve
- * it; `E2EConfig` adds the runner's reporters, test filters, and services.
- * `Services` is the type of `services` passed to a target's
- * `app.command.env` function and to an agent's tool factories.
- */
-export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
-  /** Stable project id, 1 through 256 characters; defaults to the root `package.json` name. */
-  projectId?: string;
-  /** The surfaces tests run on; required, at least one, each naming its engine. */
-  targets: readonly Target<Services>[];
-  /** Test file globs relative to the project root (`*`, `?`, and a whole `**` segment; a leading `!` excludes); default every `*.e2e.ts` under `tests/`. */
-  tests?: string | readonly string[];
-  /** Test attempt deadline in milliseconds; default 120000. */
-  timeout?: number;
-  /** Engine init and attempt start budget in milliseconds; default 60000. */
-  launchTimeout?: number;
-  /** Budget of every engine operation in milliseconds; default 30000. */
-  actionTimeout?: number;
-  /**
-   * The older spelling of `expect.timeout`. Setting both is `INVALID_CONFIG`.
-   * @deprecated Use `expect.timeout`.
-   */
-  assertionTimeout?: number;
-  /**
-   * The older spelling of `expect.toPass`. Setting both is `INVALID_CONFIG`.
-   * @deprecated Use `expect.toPass`.
-   */
-  toPass?: PassOptions;
-  /** Defaults of the `expect` matchers. */
-  expect?: ExpectConfig;
-  /** Budget of each `afterEach` hook, fixture teardown, and engine cleanup in milliseconds; default 30000. */
-  cleanupTimeout?: number;
-  /** Retries per test, 0 through 10; default 1 in CI, else 0. */
-  retries?: number;
-  /** Fail the run when a test skips a retry after an earlier failed attempt; default false. */
-  failOnSkippedFailure?: boolean;
-  /**
-   * Wall-clock budget for running the tests, in milliseconds; default none.
-   * Once spent, the running tests end as `interrupted`, the rest are skipped,
-   * and the run fails with `RUN_TIMEOUT`. `--max-duration` overrides it;
-   * `e2e explore` keeps its own `--timeout`.
-   */
-  maxDuration?: number;
-  /** Parallel workers, 1 through 1024; default 1 in CI, else half the cores. An engine may cap it lower. */
-  workers?: number;
-  /**
-   * Runs the tests of one file at the same time on separate workers, as if
-   * every file had `parallel: true`; default false, where files run in
-   * parallel and a file's tests in order. A target's `fullyParallel` wins
-   * over it, and `--fully-parallel` over both. A serial group still runs as
-   * one unit, and `parallel: false` keeps a group or a file in order.
-   */
-  fullyParallel?: boolean;
-  /** `{ store }` hands every artifact to a host store as it is produced. */
-  artifacts?: ArtifactsConfig;
-  /**
-   * Which attempts keep a trace, a `trace.md` page in the test's directory
-   * under `<output>/results/` telling every step, the cache's decisions, what
-   * the app logged, and the screen at failure; default `retain-on-failure`. A target's `trace` wins
-   * over it, `--trace [mode]` over both, and a test's own `trace` over all.
-   */
-  trace?: RecordingMode;
-  /**
-   * Which attempts record a video; default `off`. A target's `video` wins
-   * over it, `--video [mode]` over both, and a test's own `video` over all.
-   * Applies to the targets whose engine can record.
-   */
-  video?: RecordingMode;
-  /**
-   * The directory a run writes its results to, relative to the project root;
-   * default `.e2e`. It holds `report.json`, `junit.xml`, `summary.md`, `ctrf.json`,
-   * `ai-trace.json`, `results/` (cleared once the run's tests start, except on a `--last-failed` rerun),
-   * `sessions/`, and the `e2e mcp` session videos under `videos/`.
-   * `--output <dir>` overrides it for one run. It must be inside the project
-   * root and not the root itself, may not hold a test glob's directory, and
-   * is independent of `cache.dir`, which may sit inside it but not under a
-   * directory the run clears.
-   */
-  output?: string;
-  /**
-   * Where `toHaveScreenshot` keeps a stored screenshot, relative to the
-   * project root; default `{testFilePath}-snapshots/{arg}-{target}-{platform}{ext}`.
-   * Tokens: `{testFilePath}`, `{testFileDir}`, `{testFileName}`, `{arg}` (the
-   * screenshot's name), `{target}`, `{platform}` (`process.platform`), and `{ext}` (`.png`).
-   */
-  snapshotPathTemplate?: string;
-  /**
-   * The agents by name, each one plain object: the built-in agent's options,
-   * or `{ executor }` for a custom brain. `default` is the one tests run
-   * with; `e2e run --agent <name>` runs them with another. Every agent starts
-   * from the built-in defaults: none inherits another's values. Agents never
-   * cross a process boundary: workers re-resolve the config module and
-   * construct their own, exactly like model instances. An `undefined` entry
-   * is the agent left out.
-   */
-  agents?: AgentsConfig<Services>;
-  /**
-   * The adaptive replay cache. Opt-out: unset means
-   * `read-write`, and `'off'` disables it, as does the `--no-cache` flag,
-   * which wins over the config. A string is shorthand for `{ mode }`. In CI an
-   * unset mode is demoted to `read-only`: a committed cache is untrusted
-   * input. An explicit `read-write` is honored as the project's own statement
-   * of trust in the cache it restores.
-   */
-  cache?: CacheMode | CacheConfig;
-  /**
-   * Every `toHaveScreenshot` passes without reading the screen or a stored
-   * screenshot; default false. `--ignore-snapshots` turns it on for one run.
-   */
-  ignoreSnapshots?: boolean;
-  /**
-   * Named accounts. `credentials.user(name).password` is the handle of a
-   * credential's password, a secret named `<name>.password`; `secrets.get()`
-   * never returns it, so a credential and a secret may share a name.
-   * An `undefined` entry takes its username and password from
-   * `E2E_USER_<NAME>_USERNAME` and `E2E_USER_<NAME>_PASSWORD`.
-   */
-  credentials?: Readonly<Record<string, CredentialConfig | undefined>>;
-  /**
-   * Named values the model must never see: API keys, tokens, anything sourced
-   * from the environment. `secrets.get(name)` hands a test the opaque handle;
-   * the value is filled by the runner, masked in every observation, and
-   * redacted from logs and the report. An `undefined` entry takes its value
-   * from `E2E_SECRET_<NAME>`.
-   */
-  secrets?: SecretsConfig;
-}

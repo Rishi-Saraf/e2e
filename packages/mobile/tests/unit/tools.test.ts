@@ -15,7 +15,7 @@ const foreign = defineEngine({
   name: 'other',
   version: '1',
   platform: 'other',
-  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+  start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
 });
 
 describe('agent tool pack', () => {

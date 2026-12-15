@@ -1,6 +1,6 @@
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { defineEngine, type EngineOpenOptions, type EngineSessionHandle } from '@e2e-dev/core/lib/engine/index';
+import { defineEngine, type EngineLaunchOptions, type EngineSessionHandle } from '@e2e-dev/core/lib/engine/index';
 import { createHandleSession } from '@e2e-dev/core/lib/engine/session';
 
 const call = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' } as const;
@@ -16,7 +16,7 @@ async function heldOpen() {
     platform: 'fake',
     async start() {
       return {
-        async open(_options: EngineOpenOptions): Promise<EngineSessionHandle> {
+        async launch(_options: EngineLaunchOptions): Promise<EngineSessionHandle> {
           await released;
           return { dispose: async ({ timeoutMs }) => void budgets.push(timeoutMs) };
         },

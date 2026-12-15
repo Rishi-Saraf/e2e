@@ -21,7 +21,7 @@ const listeners = () => [process.listenerCount('unhandledRejection'), process.li
 const before = listeners();
 const engine = defineEngine({
   name: 'noop', version: '1', platform: 'test',
-  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: ${workerDispose} }),
+  start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: ${workerDispose} }),
 });
 const outcome = await run({
   cwd: process.cwd(),

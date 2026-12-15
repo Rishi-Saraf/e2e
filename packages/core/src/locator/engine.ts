@@ -24,7 +24,7 @@ import {
   withHint,
   type ErrorDetails,
 } from '../internal/errors.ts';
-import { requireKey } from '../internal/keys.ts';
+import { keyLabel, requireKey } from '../internal/keys.ts';
 import { isPixelPoint, resolveScreenPoint } from '../internal/geometry.ts';
 import { describeExpression, expressionHints, filterSpine } from './expression.ts';
 import { pinnedScreenHint } from './pinned-hint.ts';
@@ -334,13 +334,14 @@ export class LocatorEngine {
     reads: ReadWindow,
     missingFrame: MissingFrame = 'wait',
     diagnostic = false,
+    signal: AbortSignal = this.signal,
   ): Promise<readonly SemanticNode[]> {
     let retried: unknown;
     const startedMs = Date.now();
     for (;;) {
       try {
         return await reads.read((timeoutMs) => {
-          const operation = this.readOperation(timeoutMs);
+          const operation = { ...this.readOperation(timeoutMs), signal };
           return this.session.locateNodes(expression, diagnostic ? diagnosticCall(operation) : operation);
         });
       } catch (cause) {
@@ -352,7 +353,7 @@ export class LocatorEngine {
           if (!reads.deadline.expired()) {
             retried = cause;
             const now = Date.now();
-            await sleep(Math.min(pollDelay(now - startedMs), reads.deadline.remaining(now)), this.signal);
+            await sleep(Math.min(pollDelay(now - startedMs), reads.deadline.remaining(now)), signal);
             continue;
           }
         }
@@ -460,8 +461,9 @@ export class LocatorEngine {
   async readAllNow(
     expression: LocatorExpression,
     reads: ReadWindow = new ReadWindow(this.deadline(this.options.actionTimeout)),
+    signal?: AbortSignal,
   ): Promise<readonly SemanticNode[]> {
-    return this.resolveOnce(expression, reads, 'empty');
+    return this.resolveOnce(expression, reads, 'empty', false, signal);
   }
 
   /**
@@ -474,8 +476,9 @@ export class LocatorEngine {
     expression: LocatorExpression,
     reads: ReadWindow,
     missingFrame: MissingFrame = 'wait',
+    signal?: AbortSignal,
   ): Promise<{ node: SemanticNode | null; count: number }> {
-    return this.readOne(expression, reads, missingFrame);
+    return this.readOne(expression, reads, missingFrame, signal);
   }
 
   /**
@@ -490,6 +493,7 @@ export class LocatorEngine {
   async readViewport(
     expression: LocatorExpression,
     reads: ReadWindow,
+    signal: AbortSignal = this.signal,
   ): Promise<{ node: SemanticNode | null; count: number; stale: boolean; intersection?: ViewportIntersection }> {
     if (!this.session.measuresViewport) {
       throw new ConfigurationError(
@@ -497,11 +501,11 @@ export class LocatorEngine {
         'toBeInViewport is not available on this target: its engine does not implement measureViewportIntersection',
       );
     }
-    const { node, count } = await this.readOne(expression, reads, 'empty');
+    const { node, count } = await this.readOne(expression, reads, 'empty', signal);
     if (node === null) return { node, count, stale: false };
     try {
       const intersection = await reads.read((timeoutMs) =>
-        this.session.viewportIntersection(node.ref, this.readOperation(timeoutMs)),
+        this.session.viewportIntersection(node.ref, { ...this.readOperation(timeoutMs), signal }),
       );
       return { node, count, stale: false, intersection };
     } catch (cause) {
@@ -526,8 +530,9 @@ export class LocatorEngine {
     expression: LocatorExpression,
     reads: ReadWindow,
     missingFrame: MissingFrame,
+    signal?: AbortSignal,
   ): Promise<{ node: SemanticNode | null; count: number }> {
-    const node = await this.singleOf(await this.resolveOnce(expression, reads, missingFrame), expression);
+    const node = await this.singleOf(await this.resolveOnce(expression, reads, missingFrame, false, signal), expression);
     return { node, count: node === null ? 0 : 1 };
   }
 
@@ -753,7 +758,7 @@ export class LocatorEngine {
   /** Sends one key to whatever holds focus on this engine's screen, for `screen.keyboard.press`. */
   async pressKey(key: string, timeoutMs?: number): Promise<void> {
     this.requireKeyboard('keyboard.press');
-    requireKey(key);
+    requireKey(key, keyLabel(key));
     await this.session.keyboard.press(key, this.operationWithin(this.deadline(timeoutMs)));
   }
 

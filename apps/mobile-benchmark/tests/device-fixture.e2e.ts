@@ -35,7 +35,7 @@ test.describe('device fixture', () => {
   test('setOrientation rotates the window and viewport dimensions', async ({ context, screen }) => {
     const orientation = screen.getByTestId('orientation');
     await expect(orientation).toHaveText('orientation: portrait');
-    const portrait = await context.viewport();
+    const portrait = await screen.viewport();
     expect(Number.isFinite(portrait.width)).toBe(true);
     expect(Number.isFinite(portrait.height)).toBe(true);
     expect(portrait.width).toBeGreaterThan(0);
@@ -43,12 +43,12 @@ test.describe('device fixture', () => {
     try {
       await context.setOrientation('landscape-left');
       await expect(orientation).toHaveText('orientation: landscape');
-      expect(await context.viewport()).toEqual({ width: portrait.height, height: portrait.width });
+      expect(await screen.viewport()).toEqual({ width: portrait.height, height: portrait.width });
     } finally {
       await context.setOrientation('portrait');
     }
     await expect(orientation).toHaveText('orientation: portrait');
-    expect(await context.viewport()).toEqual(portrait);
+    expect(await screen.viewport()).toEqual(portrait);
   });
 
   // Android 14 and later ship no shell command for the clipboard service, so

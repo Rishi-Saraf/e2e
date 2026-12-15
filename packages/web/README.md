@@ -52,10 +52,16 @@ app options are `INVALID_CONFIG`. Browser options:
 such as `de-DE` and `Europe/Berlin`), `colorScheme` and `reducedMotion` (the
 `prefers-color-scheme` and `prefers-reduced-motion` every page reports, from
 first paint; `context.emulateMedia` changes them in a test), `initScripts` (scripts every document
-runs before the page's own), `webmcp` (`true` launches Chromium or Firefox with
-WebMCP on, for `context.webmcp`), and
+runs before the page's own), `webMcp` (`true` launches Chromium or Firefox with
+WebMCP on, for `screen.webMcp`), and
 `connect` — attach to a remote browser over CDP instead of launching a local
 one.
+
+Local contexts share one browser process by default. Set
+`web({ dedicatedProcess: true })` to give each context its own process, or
+pass `launch({ name: 'alice', overrides: { dedicatedProcess: true } })`
+to the test's `launch` fixture for one context. Closing that context closes
+its browser. The option requires a local browser.
 
 ### Attaching to a remote browser (`connect`)
 
@@ -118,13 +124,14 @@ engine: web({
 
 The engine adds browser members to `context`, flat: routes, cookies, dialogs,
 downloads, the page clock (`context.clock`), plus
-`expect(screen).toHaveURL()` and `toHaveTitle()` and `toHaveClass()`.
+`expect(screen).toHaveURL()`, `expect(screen).toHaveTitle()`, and
+`expect(locator).toHaveClass()`.
 Navigation (`navigate`, `reload`, `back`, `forward`), the keyboard and mouse,
 CSS and XPath selectors, and frames are on the screen: `screen.keyboard`,
 `screen.mouse`, `screen.locator()`, and `screen.frameLocator()`. Import `test` from this package to have it typed; it is
 the same runtime `test` as `e2e`'s. `context.metadata` names the browser and
-its version. The `browser` fixture still works, deprecated, with the same
-members.
+its version. `screen.navigate(url)` waits for `DOMContentLoaded`. Pass
+`{ waitUntil: 'load' }` or `{ waitUntil: 'networkidle' }` to wait longer.
 
 ```ts
 import { test } from '@e2e-dev/web';

@@ -8,7 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestError, TestTimeoutError } from '@e2e-dev/core/lib/internal/errors';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
+import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
+import { AttemptTimeout } from '../../src/run/attempt-timeout.ts';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 
 /** A step whose engine call timed out, raced against a timeout of `timeoutMs`. */

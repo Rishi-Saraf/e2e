@@ -4,7 +4,7 @@
  */
 
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { resultId } from '@e2e-dev/core/lib/internal/ids';
 import { compileGlobList, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
 import { excludingEntry, nearMissPrefixes, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type TargetGlobList } from './collect.ts';

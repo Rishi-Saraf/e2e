@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { secrets as appSecrets } from '@e2e-dev/core';
-import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig } from '../../src/config/project.ts';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { serializeError, TestError } from '@e2e-dev/core/lib/internal/errors';

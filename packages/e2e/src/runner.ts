@@ -41,4 +41,4 @@ export function explore(options: ExplorationOptions = {}): Promise<ExplorationRe
   return redactOpening(() => runExploration(options));
 }
 export type { RunEventSink } from './run/events.ts';
-export type { StepProgress } from '@e2e-dev/core/lib/run/steps';
+export type { StepProgress } from './run/records.ts';

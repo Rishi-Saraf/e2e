@@ -3,7 +3,7 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
-import { isCiMode, type CliOverrides, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, type CliOverrides, type ResolvedTarget } from '../config/project.ts';
 import { resolveConfig, type ResolvedRunConfig, type RunCliOverrides } from '../config/resolve-run.ts';
 import { collect, collectInMemory, collectSetups, targetsOfFiles, type Collection } from '../collect/collect.ts';
 import type { ModuleRegistration } from '../collect/registry.ts';
@@ -47,34 +47,38 @@ import { foldLastRun } from '../report/fold.ts';
 import { writeJsonReport } from '../report/write.ts';
 import { toEventAttempt, toEventResult, type CollectedTestInfo, type RunEventSink, type RunExitCode, type RunStatus, type RunEventFact, type SetupOutcome, type SetupStep } from './events.ts';
 import { allocateAppPorts } from './app-ports.ts';
-import { cleanupErrorsOf, someSkippedAfterFailure, tracedResultIds, type ResultRecord, type RunError, type SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
+import { cleanupErrorsOf, someSkippedAfterFailure, tracedResultIds, type ResultRecord, type RunError, type SerialGroupRecord } from './records.ts';
 import { runUnits, type TargetFailure } from './scheduler.ts';
 import { applyLoadWarning, ranUnstable, startSystemLoadMonitor } from './system-load.ts';
 import { pauseEvents, type BeforeStep } from './step-hold.ts';
 import { hostReporters } from './reporter-host.ts';
 import { buildWorkPlans, nonRunResult, orderWorkPlans, plannedSlots, withWorkerCap, type TargetWorkPlan, type TimeLimit, type WorkOrder } from './units.ts';
-import { SessionStore } from '@e2e-dev/core/lib/run/sessions';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
+import { SessionStore } from './sessions.ts';
+import { outputLayout } from './output.ts';
 import type { RunnerOutput } from './process-output.ts';
 import { refuseBun } from './public-ownership.ts';
 import { processSecrets, redactProviderKeys, registerProviderKeys, registerStaticSecrets, staticOutputLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { warnOfNodeDebug } from './node-debug.ts';
-import { nextRerunDir, pruneArtifacts } from '@e2e-dev/core/lib/run/artifacts';
+import { nextRerunDir, pruneArtifacts } from './result-paths.ts';
 import { failedSkipIds, recordSinceLastRun, type SinceLastRun } from './since-last-run.ts';
 import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReruns, reportArtifactPaths, rerunPairKey, retainCollectedHistory, type RerunCollection } from './last-run.ts';
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
 import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from './services.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
-import type { RecordingMode } from '@e2e-dev/core/lib/types';
+import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
 import { checkAgentTools, modelLabel } from '@e2e-dev/core/lib/config/agent';
 import { boundedInt, describeValue, positiveInt, timerMs } from '@e2e-dev/core/lib/config/validate';
 import { detectGit, redactGit, type GitInfo } from '../internal/git-info.ts';
 import { detectCi, redactCi, type CiInfo } from '../internal/ci.ts';
 import { machineInfo, runnerInfo } from '../report/run-context.ts';
-import type { AppProcesses } from '@e2e-dev/core/lib/run/managed-process';
-import { PreparedEngines, recordingNotices, startDeclaredProcesses, type PrepareScope } from '@e2e-dev/core/lib/run/provision';
+import type { AppProcesses } from './managed-process.ts';
+import { recordingNotices } from './recording-notices.ts';
+import { provisionResources, type TargetAllocation } from './resources.ts';
+import { startDeclaredProcesses } from './app-processes.ts';
+import { HostReservations } from '@e2e-dev/core/lib/run/reservations';
+import { EngineResources, type ProvisionScope } from '@e2e-dev/core/lib/run/provision';
 import { changeBase, filterSelection, rankingNotice } from './test-filters.ts';
 
 /** Options for holding a run at steps and pauses. */
@@ -505,8 +509,8 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   /** The config's services, once started. */
   let services: RunServices = NO_SERVICES;
   let sessionStore: SessionStore | undefined;
-  /** The engines' prepare/finish pairing: every prepared target is finished at teardown. */
-  const engines = new PreparedEngines();
+  const engines = new EngineResources();
+  const allocations = new Map<string, TargetAllocation>();
   const notice = (target: string, message: string): void => emit({ type: 'notice', target, message });
 
   // Hoisted: workers re-resolve the same project config and need these
@@ -1038,7 +1042,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
 
     // The filters decide before any engine prepares or app starts, so a run
     // they leave empty boots nothing. An interrupt records nothing: the run
-    // ends interrupted, like one cut short in `prepare`.
+    // ends interrupted, like one cut short in `provision`.
     let relevance: ReadonlyMap<string, number> = new Map();
     const since = changeBase(options);
     if (since !== undefined) {
@@ -1082,7 +1086,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     const workerConfigPath = options.rawConfig === undefined && options.tests === undefined ? config.configPath : undefined;
     const inProcess = workerConfigPath === undefined;
     const runWorkers = inProcess ? 1 : config.workers;
-    // The work units, built once: the same plans tell each engine's `prepare`
+    // The work units, built once: the same plans tell each engine's `provision`
     // how many worker slots to provision and the scheduler what to dispatch.
     let plans = buildWorkPlans(selection, collection, config.projectRoot, runWorkers, options.tests?.file);
     // A run with nothing to run (the filters left nothing, or
@@ -1111,16 +1115,17 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // of a worker's stderr fighting the live status block.
     if (hasWork) {
       try {
-        plans = await debug.time('engine.prepare', () =>
-          prepareEngines(
+        plans = await debug.time('engine.provision', () =>
+          provisionEngines(
             plans,
             runWorkers,
             engines,
+            allocations,
             { runId, projectRoot: config.projectRoot, signal: interrupted, headed: options.headed ?? false, notice },
             emit,
           ),
         );
-        // A target `prepare` gave fewer workers had its files cut again; the order is theirs to take anew.
+        // A target `provision` gave fewer workers had its files cut again; the order is theirs to take anew.
         plans = orderWorkPlans(plans, order);
       } catch (cause) {
         if (!interrupted.aborted) recordFailure(cause, 'launch');
@@ -1247,42 +1252,35 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       aiTraceRecorder = new AiTraceRecorder(processSecrets.redact);
       await registerAiTraceRecorder(aiTraceRecorder, loadAiSdk);
     }
-    const holdSteps = options.hold?.steps === true;
+    // A replacement inherits the slot's resource. Other targets and dedicated clients cannot take it.
+    const reservations = new HostReservations((engine, target) => {
+      const allocation = allocations.get(target);
+      return { reservedResources: engines.reservedResources(engine), count: allocation?.workers ?? 0, limit: allocation?.limit };
+    });
+    const workerOptions = {
+      runId, artifactsRoot, rerunDir, headed: options.headed ?? false, holdSteps: options.hold?.steps === true,
+      reserveHost: reservations.reserve,
+      resourceFor: (target: string, slot: number) => allocations.get(target)?.resources?.[slot],
+    };
     const spawn =
       workerConfigPath === undefined
         ? (await import('./in-process.ts')).inProcessSpawner({
-            config,
-            selection,
-            inMemory: options.tests,
-            runId,
-            artifactsRoot,
-            rerunDir,
-            sessionStore: store,
-            headed: options.headed ?? false,
-            debug,
-            holdSteps,
-            services,
-            workerFor: preparedWorkerFor(plans),
+            ...workerOptions, config, selection, inMemory: options.tests, sessionStore: store, debug, services,
           })
         : childProcessSpawner({
+            ...workerOptions,
             configPath: workerConfigPath,
             projectRoot: config.projectRoot,
             configDigest: config.configDigest,
             cli,
             ports: config.ports,
-            runId,
-            artifactsRoot,
-            rerunDir,
-            headed: options.headed ?? false,
             sessionsRoot: layout.sessions,
             sessionKeyBase64: store.exportKeyForWorker(),
             debug: debug.enabled,
             aiTrace: aiTrace !== undefined,
-            holdSteps,
             services: services.wire,
             callService: services.call,
             env,
-            workerFor: preparedWorkerFor(plans),
           });
 
     const hold = options.hold;
@@ -1389,13 +1387,13 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       recordFailure(cause);
     }
     for (const result of pendingNonRun) recordResult(result);
-    // Engines finish first: every worker is gone, and what `prepare` leased
+    // Engines finish first: every worker is gone, and what `provision` leased
     // (a cloud device billed by the minute) should not wait on the app's
     // shutdown. Services go down after the apps that depended on them; a
     // service that fails to stop is a cleanup error of the run, not a
     // crash.
     for (const teardown of [
-      () => engines.dispose({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
+      () => engines.close({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
       () => sessionStore?.cleanup(),
       () => processes?.stop((cause) => recordFailure(cause, 'cleanup')),
       () => services.stop((cause) => recordFailure(cause, 'cleanup')),
@@ -1418,24 +1416,25 @@ function rerunPairKeys(config: ResolvedRunConfig, collection: Collection): Reado
 }
 
 /**
- * Runs each target's `prepare` hook in turn, before `collected` is emitted and the
+ * Runs each target's `provision` hook in turn, before `collected` is emitted and the
  * run's clock starts, each as one `setup` step with the hook's progress lines
  * streaming as `notice` events under it. Sequential on purpose: two engines
  * provisioning the same toolchain would race, and the notices of one download
  * read better than two interleaved.
  */
-async function prepareEngines(
+async function provisionEngines(
   plans: readonly TargetWorkPlan[],
   runWorkers: number,
-  engines: PreparedEngines,
-  scope: PrepareScope,
+  engines: EngineResources,
+  allocations: Map<string, TargetAllocation>,
+  scope: ProvisionScope,
   emit: (fact: RunEventFact) => void,
 ): Promise<TargetWorkPlan[]> {
   const prepared: TargetWorkPlan[] = [];
   for (const plan of plans) {
     const { target } = plan;
     const engine = target.engine;
-    if (engine.prepare === undefined || scope.signal.aborted) {
+    if (engine.provision === undefined || scope.signal.aborted) {
       prepared.push(plan);
       continue;
     }
@@ -1443,34 +1442,16 @@ async function prepareEngines(
     emit({ type: 'setup', step, state: 'started' });
     const startedMs = Date.now();
     const slots = plannedSlots(plan, runWorkers);
-    const workers = await engines.prepare(target, slots, scope);
-    prepared.push(withPreparedWorkers(plan, slots, workers));
+    const allocation = await provisionResources(engines, target, slots, scope);
+    if (allocation.workers > 0) allocations.set(target.name, allocation);
+    const { workers } = allocation;
+    const capped = workers < slots ? withWorkerCap(plan, workers) : plan;
+    prepared.push(allocation.resources === undefined ? capped : { ...capped, workers });
     if (!scope.signal.aborted) {
       emit({ type: 'setup', step, state: 'finished', durationMs: Date.now() - startedMs });
     }
   }
   return prepared;
-}
-
-/**
- * Applies what `prepare` handed over to the plan: one worker per entry, at
- * most the slots it was asked for (`PreparedEngines.prepare` trims the rest).
- */
-function withPreparedWorkers(plan: TargetWorkPlan, slots: number, prepared: readonly unknown[] | undefined): TargetWorkPlan {
-  if (prepared === undefined) return plan;
-  // Fewer workers than the files were cut for: cut them again, so no test pays for parallelism the target lacks.
-  const capped = prepared.length < slots ? withWorkerCap(plan, prepared.length) : { ...plan, workers: prepared.length };
-  return { ...capped, prepared };
-}
-
-/**
- * The entry of what a target's engine prepared that the worker in a slot
- * starts with: worker `n` gets entry `n`, and a replacement the entry of the
- * worker it replaces. Other targets' entries never reach it.
- */
-function preparedWorkerFor(plans: readonly TargetWorkPlan[]): (targetName: string, workerSlot: number) => unknown {
-  const prepared = new Map(plans.map((plan) => [plan.target.name, plan.prepared]));
-  return (targetName, workerSlot) => prepared.get(targetName)?.[workerSlot];
 }
 
 /** The selection filters the options ask for, and the report `--last-failed` read them from. */

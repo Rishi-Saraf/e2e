@@ -5,15 +5,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { testCaseBrand } from '@e2e-dev/core/lib/internal/brands';
 import { describeValue } from '@e2e-dev/core/lib/config/validate';
-import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES } from '@e2e-dev/core/lib/internal/recording-modes';
+import { isRecordingMode, legacyTraceSpelling, RECORDING_MODES } from '../run/recording-modes.ts';
 import { CollectionError } from '@e2e-dev/core/lib/internal/errors';
 import { MAX_TIMER_MS } from '@e2e-dev/core/lib/internal/time';
 import { validateTitle } from '@e2e-dev/core/lib/internal/ids';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 import { registrarModuleSlot } from '../internal/registrar-modules.ts';
-import { expectedFailureOption, markRunningTestExpectedToFail } from '@e2e-dev/core/lib/internal/expected-failure';
-import { setRunningTestTimeout, slowRunningTest } from '@e2e-dev/core/lib/internal/test-timeout';
-import { runTestStep } from '@e2e-dev/core/lib/internal/test-step';
+import { expectedFailureOption, markRunningTestExpectedToFail } from '../internal/expected-failure.ts';
+import { setRunningTestTimeout, slowRunningTest } from '../internal/test-timeout.ts';
+import { runTestStep } from '../internal/test-step.ts';
 import { fixmeReason, parseModifierCall, skipRunningTest } from '../internal/skip.ts';
 import { formatEachTitle, readRows } from './each.ts';
 import { unknownKeyMessage } from '@e2e-dev/core/lib/internal/options';
@@ -24,7 +24,7 @@ import { evaluatingModule } from './evaluating-module.ts';
 import { fixtureIdentities } from './fixture-identity.ts';
 import { checkParallel, checkParallelNesting, configuredParallel } from './parallel.ts';
 import type { Engine } from '@e2e-dev/core/lib/engine/index';
-import type { FixtureScope, TestFixtures } from '@e2e-dev/core/lib/types';
+import type { FixtureScope, TestFixtures } from '../types/fixtures.ts';
 import type { ConfigBase, ConfigFixtures, FixtureFn, InferredConfig, WorkerFixtures } from '../types/fixtures.ts';
 import { displayPath } from '@e2e-dev/core/lib/internal/paths';
 import { configSourceOf, type ActiveConfigContext } from '../config/config-identity.ts';
@@ -548,7 +548,7 @@ function validateTargetsOption(targets: unknown, label: string): void {
 
 /**
  * `sessions` lists the saved sessions the test starts more contexts from
- * (`context.create({ session })`), by the names setup tests declare.
+ * (`launch({ session })`), by the names setup tests declare.
  */
 function validateSessionsOption(sessions: unknown, label: string): void {
   if (!Array.isArray(sessions)) {

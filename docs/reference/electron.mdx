@@ -253,7 +253,7 @@ Neither layer can set `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS`.
 | `perform` | `tap`, `doubleTap`, `multiTap`, `secondaryTap`, `longPress`, `fill`, `clear`, `press`, `check`, `uncheck`, `focus`, `blur`, `hover`, `scrollIntoView`, `selectOption`, `setInputFiles` with paths or in-memory files, `dragTo`, and `swipe`, with tap `modifiers`. `scrollTo` is `UNSUPPORTED_CAPABILITY`. `press` takes the named keys and the characters of a US keyboard; any other character is `UNSUPPORTED_CAPABILITY`. |
 | `performAt` | `tap`, `doubleTap`, `secondaryTap`, `longPress`, `hover`, `dragTo`, `swipe`, and `swipeTo` at a point of the window. |
 | `keyboard` | `type` and `press` into whatever has focus in a window: [`screen.keyboard`](#keyboard) on that screen's window, the agent on the active one. |
-| `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `url`, `locator`, `evaluate`, `isClosed`, `activate`, and `close`. No `newScreen`: only the app opens a window. `context.create()` starts a second app process on a user-data directory of its own. |
+| `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `url`, `locator`, `evaluate`, `isClosed`, `activate`, and `close`. No `newScreen`: only the app opens a window. `launch({ name })` starts a second app process on a user-data directory of its own. |
 | `locate` | Every `screen` query, and CSS selectors through [`screen.locator()`](/reference/context#screen-locator). |
 | `measureViewportIntersection` | [`toBeInViewport`](/reference/expect#tobeinviewport). |
 | `validate` | See [The app under test](#the-app-under-test). |
@@ -582,7 +582,7 @@ Each screen of an Electron target, `screen` and every window from
 | [`mouse`](#mouse) | `ElectronMouse` |
 | [`waitForURL`](#waitforurl) | `Promise<void>` |
 | `url`, `evaluate`, `reload` | see [Windows](#windows-and-the-active-window) |
-| [`expect(screen)`](#window-matchers) | `ElectronExpectation` |
+| [`expect(screen)`](#window-matchers) | [Browser matchers](/reference/expect#browser-matchers) |
 
 #### `locator`
 
@@ -745,15 +745,15 @@ window becomes active during the wait.
 ```ts
 await expect(screen).toHaveURL(/\/settings$/);
 await expect(screen).toHaveTitle('Settings');
-await expect(screen).toHaveClass(screen.getByRole('row', 'Draft'), /selected/);
+await expect(screen.getByRole('row', 'Draft')).toHaveClass(/selected/);
 await expect(screen).not.toHaveTitle('Sign in');
 ```
 
 | Matcher | Asserts |
 | --- | --- |
-| `toHaveURL(expected, { ignoreCase, timeout }?)` | The window's URL, by the rules of [`waitForURL`](#waitforurl). `ignoreCase` compares without regard to case |
-| `toHaveTitle(expected, { timeout }?)` | The window's title: the document's, or the OS window's when the document has none |
-| `toHaveClass(target, expected, { timeout }?)` | The `class` attribute of the one node `target` matches |
+| `expect(screen).toHaveURL(expected, { ignoreCase, timeout }?)` | The window's URL, by the rules of [`waitForURL`](#waitforurl). `ignoreCase` compares without regard to case |
+| `expect(screen).toHaveTitle(expected, { timeout }?)` | The window's title: the document's, or the OS window's when the document has none |
+| `expect(locator).toHaveClass(expected, { timeout }?)` | The `class` attribute of the one node the locator matches |
 | `not` | The same matchers, negated |
 
 - Each matcher is a recorded `expect.<matcher>` step that polls until the
@@ -761,12 +761,12 @@ await expect(screen).not.toHaveTitle('Sign in');
 - For `toHaveClass`, a string is the whole class list with its white space
   collapsed, and a `RegExp` is tested against that list. An element with no
   `class` attribute matches no string, `''` included.
-- A `target` that matches nothing yet is one more poll.
+- A locator that matches nothing yet is one more poll.
 
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | `expected` is neither a string nor a `RegExp`, a URL string that is not absolute, or an option the matcher does not take. |
-| `LOCATOR_AMBIGUOUS` | `target` matches several nodes. |
+| `LOCATOR_AMBIGUOUS` | The `toHaveClass` locator matches several nodes. |
 | `APP_NOT_OPEN` | The app is not running or quit under the wait, the step follows a dialog no handler answered, or `toHaveTitle` or `toHaveClass` reads a window whose renderer crashed. |
 | `ACTION_FAILED` | A read of the window did not answer in time. |
 | `ASSERTION_FAILED` | The condition did not hold in time. The error has the last value read. |
@@ -801,8 +801,13 @@ await settings.reload();
 | `reload(options?: ActionOptions)` | `Promise<void>` |
 | `close()` | `Promise<void>` |
 
-- `title()` returns the document's title, or the OS window's when the
-  document has none or does not answer.
+- `title()` returns the document title. If it is empty, the engine reads
+  the OS window title. If the renderer does not answer before the action
+  timeout, the read fails with `ACTION_FAILED`. A local file outside the
+  app directory fails with `POLICY_DENIED`.
+- After a renderer crash, `context.screens({ title })` can still find the
+  window by its OS title. Both `screen.title()` and `toHaveTitle()` fail
+  with `APP_NOT_OPEN` until the renderer reloads.
 - `evaluate()` runs `fn` in the window's page, where the app's own globals
   are. It follows the rules of [`app.evaluate`](#evaluate): `fn` is sent
   as text, and `arg` and the result are plain JSON.
@@ -918,14 +923,14 @@ through [`app.logs`](/reference/app#logs) and
 `ElectronEngine`, `ElectronOptions`, `ElectronApp`, `ElectronAppOpenOptions`,
 `ElectronFixtures`, `ElectronContext`, `ElectronContextMembers`,
 `ElectronMetadata`, `ElectronScreen`, `ElectronKeyboard`, `ElectronPressOptions`,
-`ElectronTypeOptions`, `ElectronMouse`, `ElectronMenu`, `ElectronMenuItem`, `ElectronExpectation`, `ElectronMainModule`, `Dialog`, and
+`ElectronTypeOptions`, `ElectronMouse`, `ElectronMenu`, `ElectronMenuItem`, `ElectronMainModule`, `Dialog`, and
 `DialogHandler` are exported from `@e2e-dev/electron`. The runtime exports
 are `electron`, also the default export, and `test`, `describe`,
 `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed with
 `context` and `screen` as
 [`ElectronContext` and `ElectronScreen`](/reference/context#types).
 
-`@e2e-dev/electron/engine` exports `electron` and the types without `test`,
+`@e2e-dev/electron/engine` exports `electron` and the automation types without `test` or `ElectronFixtures`,
 for a program that drives an Electron app with
 [`@e2e-dev/core`](/reference/core). Without `e2e` installed, `electron()`
 still loads, and `test` from the main entry throws `RUNNER_NOT_INSTALLED`

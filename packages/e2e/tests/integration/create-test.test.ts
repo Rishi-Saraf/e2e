@@ -5,6 +5,7 @@
  * `tsc --noEmit` verification of generated multi-engine scaffolds.
  */
 
+import { builtExplore as explore } from '../helpers/built-explore.ts';
 import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -27,8 +28,6 @@ const resolveModule = '../../dist/config/resolve-run.js';
 const { resolveConfig } = (await import(resolveModule)) as typeof import('../../src/config/resolve-run.ts');
 const runnerModule = '../../dist/runner.js';
 const { list, run } = (await import(runnerModule)) as typeof import('../../src/runner.ts');
-const exploreModule = '../../dist/explore/index.js';
-const { explore } = (await import(exploreModule)) as typeof import('../../src/explore/index.ts');
 const mcpConfigModule = '../../dist/mcp/config.js';
 const { loadProjectConfig } = (await import(mcpConfigModule)) as typeof import('../../src/mcp/config.ts');
 const collectModule = '../../dist/collect/collect.js';
@@ -55,7 +54,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const STUB_START = 'async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined })';
+const STUB_START = 'async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined })';
 
 describe('createTest', () => {
   it('returns a test API tied to the config with chaining helpers', () => {
@@ -63,7 +62,7 @@ describe('createTest', () => {
       name: 'local',
       version: '1.0.0',
       platform: 'test',
-      start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+      start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
     });
     const config = defineConfig({ targets: [{ name: 'local', engine }] });
     const created = createTest(config);
@@ -686,8 +685,8 @@ export const test = base.extend<{}, {}, typeof config>();
       write({
         'consumer.ts': `import { test } from './dist/tests/${fixture}.js';
 
-test('guest', async ({ context }) => {
-  const guest = await context.create({ name: 'guest' });
+test('guest', async ({ launch }) => {
+  const guest = await launch({ name: 'guest' });
   await guest.cookies();
   // @ts-expect-error a web context has no mobile device controls
   await guest.setLocale('fr');

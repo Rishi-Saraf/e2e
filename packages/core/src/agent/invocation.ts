@@ -18,7 +18,7 @@ import { Deadline } from '../internal/time.ts';
 import { checkObservedLocation } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import type { SecretResolver } from '../locator/screen.ts';
-import type { ArtifactSink } from '../run/fixtures.ts';
+import type { ArtifactSink } from '../run/client.ts';
 import type {
   StepEvent,
   StepMetrics,

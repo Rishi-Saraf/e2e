@@ -25,8 +25,8 @@ import type { FilterOutcome, ReportSystemLoad } from '../report/build.ts';
 import type { MachineInfo, RunnerInfo } from '../report/run-context.ts';
 import type { CiInfo } from '../internal/ci.ts';
 import type { GitInfo } from '../internal/git-info.ts';
-import { encodeResult, type AttemptRecord, type ResultRecord, type SerialGroupRecord, type WireResultRecord } from '@e2e-dev/core/lib/run/records';
-import type { StepProgress } from '@e2e-dev/core/lib/run/steps';
+import { encodeResult, type AttemptRecord, type ResultRecord, type SerialGroupRecord, type WireResultRecord } from './records.ts';
+import type { StepProgress } from './records.ts';
 import type { SourceLocation } from '@e2e-dev/core/lib/internal/source';
 
 /** The closed set of process exit codes a run can end with. */
@@ -170,7 +170,7 @@ export type RunEventFact =
   | {
       /**
        * What the run will execute, emitted once collection, selection, and
-       * every target's `prepare` are done: from here the run executes, so
+       * every target's `provision` are done: from here the run executes, so
        * this event's `at` is the run's start (the report's `startedAt`, the
        * list reporter's `Start at`), and a first-run download narrated
        * before it is not on the clock. `total` counts every test-target
@@ -236,7 +236,7 @@ export type RunEventFact =
       /**
        * One step of the run's setup, before any test: `started` as it begins,
        * `finished` once it is done, with how long it took. Collection and each
-       * target's engine `prepare` come before `collected`; the services and app
+       * target's engine `provision` come before `collected`; the services and app
        * commands start after it. A step that fails ends as a `run-error`
        * instead, and a step the interrupt cuts short reports nothing more.
        */

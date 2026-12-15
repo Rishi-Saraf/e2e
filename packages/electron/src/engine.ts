@@ -17,14 +17,16 @@ import {
   LOCATOR_ACTION_KINDS,
   POINTER_ACTION_KINDS,
   rejectUnknownKeys,
+  rejectUnknownOptions,
   type Engine,
   type EngineAppDeclaration,
   type EngineSessionHandle,
   type EngineValidateOptions,
   type EngineValidateResult,
-  type EngineWorker,
+  type EngineRuntime,
 } from '@e2e-dev/core/engine';
 import { electronExtension } from './electron.ts';
+import { readWindow } from './page-reads.ts';
 import { appPathProblem, describeExecutable, ensureElectronBinary, installedVersion, resolveExecutable } from './executable.ts';
 import type { ElectronExtension } from './fixtures.ts';
 import { checkCwd, checkLaunchArguments, electronApp, resolveOptions, type ElectronOptions, type ResolvedElectronOptions } from './options.ts';
@@ -38,12 +40,10 @@ import { ElectronSurface } from './surface.ts';
 export interface ElectronEngine extends Engine<undefined, 'electron', ElectronExtension> {}
 
 /**
- * Each Electron context starts with an empty user-data directory.
- * `app.open({ restart: true })` preserves it. `context.storage.clear()`
- * quits the app and empties the directory. Each `context.create()` opens another app
- * process on a user-data directory of its own. Its windows are the screens
- * of a context, which the agent and a screen's `activate()` switch between:
- * `screen` stays on the first, whichever one is active.
+ * Each Electron context gets a separate app process and user-data directory.
+ * `app.open({ restart: true })` preserves that directory. `context.storage.clear()`
+ * quits the app and empties it. Windows are screens, and `screen` always
+ * refers to the first window.
  */
 export function electron(options: ElectronOptions = {}): ElectronEngine {
   const resolved = resolveOptions(options);
@@ -60,20 +60,19 @@ export function electron(options: ElectronOptions = {}): ElectronEngine {
       if (problem !== undefined) checks.push({ id: 'electron-app', status: 'fail', message: problem });
       return Promise.resolve(checks);
     },
-    async prepare({ projectRoot, signal, onEvent }) {
+    async provision({ projectRoot, signal, onEvent }) {
       await ensureElectronBinary(projectRoot, resolved.executablePath, process.env, (message) => onEvent({ type: 'notice', message }), signal);
       return {};
     },
-    start: ({ app, projectRoot }) => Promise.resolve(startWorker(resolved, electronApp(app.declared), projectRoot)),
+    start: ({ app, projectRoot }) => Promise.resolve(startRuntime(resolved, electronApp(app.declared), projectRoot)),
   });
 }
 
 /**
- * One worker: the binary resolved and the app checked once, so a wrong path
- * is one error rather than every test's launch failing. Every handle it opens
- * launches an app process of its own, on a user-data directory of its own.
+ * Resolve the executable and check the app once per runtime. Each context
+ * can then open its own app process.
  */
-function startWorker(options: ResolvedElectronOptions, app: ReturnType<typeof electronApp>, projectRoot: string): EngineWorker<ElectronExtension> {
+function startRuntime(options: ResolvedElectronOptions, app: ReturnType<typeof electronApp>, projectRoot: string): EngineRuntime<ElectronExtension> {
   const executable = resolveExecutable(projectRoot, options.executablePath, process.env);
   const problem = app.appPath === undefined ? undefined : appPathProblem(projectRoot, app.appPath);
   if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', problem);
@@ -81,12 +80,13 @@ function startWorker(options: ResolvedElectronOptions, app: ReturnType<typeof el
   checkCwd('electron({ cwd })', projectRoot, options.cwd, 'INVALID_CONFIG');
   const installed = installedVersion(projectRoot, options.executablePath, process.env);
   const open = new Set<ElectronSurface>();
-  // Set before the first teardown await, so an open that arrives while the worker ends launches nothing it would leave behind.
+  // Block new opens before teardown starts waiting for the apps to quit.
   let disposed = false;
   return {
-    open({ traced, onEvent, signal }) {
-      if (disposed) return Promise.reject(new EngineError('INVALID_STATE', 'this Electron worker is disposed, so it opens no more contexts', { retryable: false }));
-      if (signal.aborted) return Promise.reject(new EngineError('CANCELLED', 'opening the Electron handle was cancelled', { retryable: false }));
+    async launch({ overrides, traced, onEvent, signal }) {
+      rejectUnknownOptions('electron launch', overrides, []);
+      if (disposed) throw new EngineError('INVALID_STATE', 'cannot open a context on a disposed Electron runtime', { retryable: false });
+      if (signal.aborted) throw new EngineError('CANCELLED', 'opening the Electron handle was cancelled', { retryable: false });
       const surface = new ElectronSurface(options, {
         projectRoot,
         app,
@@ -98,7 +98,7 @@ function startWorker(options: ResolvedElectronOptions, app: ReturnType<typeof el
         released: () => open.delete(surface),
       });
       open.add(surface);
-      return Promise.resolve(electronHandle(surface));
+      return electronHandle(surface);
     },
     async dispose(disposeOptions) {
       disposed = true;
@@ -118,6 +118,7 @@ const ACTIONS = { kinds: [...LOCATOR_ACTION_KINDS, 'blur', 'multiTap', 'setInput
  */
 export function electronHandle(surface: ElectronSurface): EngineSessionHandle<ElectronExtension> {
   return {
+    domClasses: true,
     observe: (observeOptions, call) => surface.observe(observeOptions, call),
     locate: (expression, call) => surface.locate(expression, call),
     perform: (ref, action, call) => surface.perform(ref, action, call),
@@ -141,6 +142,8 @@ export function electronHandle(surface: ElectronSurface): EngineSessionHandle<El
     // No `open`: only the app opens a window.
     screens: {
       list: (call) => surface.screens(call),
+      url: (call) => readWindow(surface, call, (window) => window.page.url()),
+      title: (call) => readWindow(surface, call, (window) => surface.currentTitle(window, call)),
       focus: async ({ id }, call) => surface.activateWindow(surface.screenWindow(id), call),
       close: async ({ id }, call) => surface.closeWindow(surface.screenWindow(id), call),
     },

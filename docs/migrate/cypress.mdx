@@ -127,7 +127,7 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 | --- | --- |
 | `.filter('css')`, `.not('css')` | Write one selector: `screen.locator('li.active')`, `screen.locator('li:not(.disabled)')` |
 | `.invoke()`, `.its()`, `.then($el => ...)` | `getAttribute()`, `textContent()`, `inputValue()`, or `screen.evaluate`; wrap in `expect.poll` to retry |
-| `have.class`, `have.css`, `have.prop`, `be.empty` | `expect(screen).toHaveClass(locator, /regexp/)`, `expect(locator).toBeEmpty()` for an empty field or node with no text (Cypress's `be.empty` means no child nodes), or `expect.poll(() => screen.evaluate(...))` |
+| `have.class`, `have.css`, `have.prop`, `be.empty` | `expect(locator).toHaveClass(/regexp/)`, `expect(locator).toBeEmpty()` for an empty field or node with no text (Cypress's `be.empty` means no child nodes), or `expect.poll(() => screen.evaluate(...))` |
 | `.trigger()` | `hover()`, `dragTo()`; for other synthetic events use `screen.evaluate` |
 | `cy.intercept({ headers })` and other header matchers | Check `route.request.headers` in the handler, otherwise call `route.fallback()` |
 | `cy.wait('@alias')`, `.its('request.body')`, `@alias.all` | Start `context.waitForResponse` or `context.waitForRequest` before the action with a pattern or predicate, then parse the raw `postData` string on `response.request` or the returned `WebRequest`. For `@alias.all`, record each request in a `context.route` handler |

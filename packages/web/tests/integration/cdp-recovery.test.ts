@@ -5,13 +5,13 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chromium, type Page } from 'playwright-core';
 import { FIRST_SCREEN, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
-import { web, type WebConnectOptions, type WebEngine, type WebOptions, type Browser } from '../../src/index.ts';
+import { web, type WebConnectOptions, type WebEngine, type WebOptions } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { interceptDocumentReads } from '../helpers/document-reads.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { decodePng } from '../helpers/png.ts';
-import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { appAt, driverOf, call, openHandle, startWorker, testStep, type Driver } from '../helpers/harness.ts';
 
 /** One operation's budget, independent of model calls or the runner's test timeout. */
 function operation(timeoutMs = 10_000, signal = new AbortController().signal): EngineCall {
@@ -60,9 +60,9 @@ describe('CDP session recovery', () => {
     return remote;
   }
 
-  /** `context.browser` with the same operation budget as its caller. */
-  function fixtureOf(handle: PlaywrightSurface, timeoutMs = 10_000): Browser {
-    return browserOf(handle, [], { action: timeoutMs, assertion: timeoutMs, test: timeoutMs });
+  /** The browser with the same operation budget as its caller. */
+  function fixtureOf(handle: PlaywrightSurface, timeoutMs = 10_000): Driver {
+    return driverOf(handle, [], { action: timeoutMs, assertion: timeoutMs, test: timeoutMs });
   }
 
   /** Starts a worker against a host-provisioned browser and opens one context on the app's login page. */
@@ -147,7 +147,7 @@ describe('CDP session recovery', () => {
     };
     const { handle } = await start({ cdpEndpoint, reconnectEndpoint: () => current.endpoint });
     const { worker } = handle;
-    // Two at once, as `context.create()` asks: `reconnectEndpoint(signal)` could not tell which browser dropped.
+    // Two at once, as two calls to `launch()` ask: `reconnectEndpoint(signal)` could not tell which browser dropped.
     await expect(openHandle(worker)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('reconnectEndpoint') });
     await handle.dispose(cleanup());
     activeHandles.delete(handle);
@@ -164,8 +164,8 @@ describe('CDP session recovery', () => {
     const reported = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json() as { Browser: string };
     const { handle } = await start({ cdpEndpoint: () => remote.endpoint, reconnectEndpoint: () => remote.endpoint });
     // One fixture, as a test body keeps it across the reconnect.
-    const fixture = fixtureOf(handle);
-    const identity = () => ({ name: fixture.name, version: fixture.version });
+    const metadata = handle.extend(testStep()).metadata!;
+    const identity = () => ({ name: metadata.browser, version: metadata.version });
     try {
       expect(identity()).toEqual({ name: 'chromium', version: reported.Browser.split('/')[1] });
       const dropped = handle.requireContext().browser()!;
@@ -274,14 +274,14 @@ describe('CDP session recovery', () => {
     try {
       const fixture = fixtureOf(handle);
       await handle.navigate({ url: `${app.url}/page-errors` }, operation());
-      await fixture.evaluate(() => {
+      await fixture.shown.evaluate(() => {
         console.log('before');
         return null;
       });
       await expect.poll(texts).toEqual(['before', 'rejected', 'thrown']);
 
       await handle.requireContext().browser()!.close();
-      await fixture.evaluate(() => {
+      await fixture.shown.evaluate(() => {
         console.log('after');
         return null;
       });
@@ -374,15 +374,19 @@ describe('CDP session recovery', () => {
     const remote = await host();
     const { handle } = await start({ cdpEndpoint: () => remote.endpoint, reconnectEndpoint: () => remote.endpoint });
     const browser = fixtureOf(handle);
-    await browser.evaluate(`void window.open(${JSON.stringify(`${app.url}/login`)}, '_blank')`);
-    await expect.poll(() => browser.tabs().length).toBe(2);
-    const [own, background] = browser.tabs();
+    const listed = async () => {
+      const { screens, activeId } = await handle.screens.list(operation());
+      return screens.map(({ id }) => ({ id, focused: id === activeId }));
+    };
+    await browser.shown.evaluate(`void window.open(${JSON.stringify(`${app.url}/login`)}, '_blank')`);
+    await expect.poll(async () => (await listed()).length).toBe(2);
+    const before = await listed();
+    expect(before.map(({ focused }) => focused)).toEqual([true, false]);
     await handle.requireContext().browser()!.close();
     await handle.observe({}, operation());
-    expect(browser.tabs()).toEqual([own, background]);
-    expect(own!.isActive()).toBe(true);
-    await background!.activate();
-    expect(await browser.url()).toBe(`${app.url}/login`);
+    expect(await listed()).toEqual(before);
+    await handle.screens.focus({ id: before[1]!.id }, operation());
+    expect(await browser.shown.url()).toBe(`${app.url}/login`);
   }, 60_000);
 
   it('keeps each screen, its id, and the first one across a reconnect, and asks each tab for new evidence', async () => {
@@ -390,14 +394,14 @@ describe('CDP session recovery', () => {
     const { handle } = await start({ cdpEndpoint: () => remote.endpoint, reconnectEndpoint: () => remote.endpoint });
     const browser = fixtureOf(handle);
     const on = (screenId: string): EngineCall => call({ screenId });
-    await browser.evaluate(`void window.open(${JSON.stringify(`${app.url}/login`)}, '_blank')`);
-    await expect.poll(async () => (await handle.screens.list(operation())).length).toBe(2);
+    await browser.shown.evaluate(`void window.open(${JSON.stringify(`${app.url}/login`)}, '_blank')`);
+    await expect.poll(async () => (await handle.screens.list(operation())).screens.length).toBe(2);
     const blank = await handle.screens.open!(operation());
     const before = await handle.screens.list(operation());
-    expect(before.map(({ focused, first }) => ({ focused, first }))).toEqual([
-      { focused: true, first: true }, { focused: false, first: false }, { focused: false, first: false },
-    ]);
-    const popup = before[1]!;
+    expect(before.screens).toHaveLength(3);
+    expect(before.primaryId).toBe(before.screens[0]!.id);
+    expect(before.activeId).toBe(before.primaryId);
+    const popup = before.screens[1]!;
     const [onFirst] = await handle.locate(heading, on(FIRST_SCREEN));
     const [onPopup] = await handle.locate(heading, on(popup.id));
     await handle.observe({}, on(popup.id));
@@ -414,7 +418,7 @@ describe('CDP session recovery', () => {
     await handle.keyboard.press({ key: 'Tab' }, on(popup.id));
     expect((await handle.locate(heading, on(popup.id))).length).toBeGreaterThan(0);
     expect((await handle.observe({}, on(blank.id))).location).toBe('about:blank');
-    expect((await handle.screens.list(operation())).map((screen) => screen.focused)).toEqual([true, false, false]);
+    expect((await handle.screens.list(operation())).activeId).toBe(before.primaryId);
   }, 60_000);
 
   it('bounds a hung reconnect resolver and propagates cancellation to it', async () => {
@@ -501,7 +505,7 @@ describe('CDP session recovery', () => {
       },
     });
     await handle.requireContext().browser()!.close();
-    await expect(fixtureOf(handle, 1_000).evaluate(async () => {
+    await expect(fixtureOf(handle, 1_000).shown.evaluate(async () => {
       document.body.dataset['started'] = 'true';
       await new Promise((resolve) => setTimeout(resolve, 800));
       return 'too late';
@@ -578,23 +582,23 @@ describe('CDP session recovery', () => {
     await original.context().browser()!.close();
 
     const fixture = fixtureOf(handle);
-    const point = await fixture.evaluate(() => {
+    const point = await fixture.shown.evaluate(() => {
       const bounds = document.querySelector('#pointer-target')!.getBoundingClientRect();
       return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
     });
     expect(point.x).toBe(320);
     expect(reconnected).toBe(1);
-    await fixture.mouse.move(point.x, point.y);
-    await fixture.mouse.down();
-    await fixture.mouse.up();
-    await fixture.mouse.wheel(0, 25);
-    await expect.poll(() => fixture.evaluate(() => document.body.dataset['wheel'] ?? null)).toBe('25');
-    expect(await fixture.evaluate(() => document.body.dataset['clicks'] ?? null)).toBe('1');
+    await fixture.shown.mouse.move(point.x, point.y);
+    await fixture.shown.mouse.down();
+    await fixture.shown.mouse.up();
+    await fixture.shown.mouse.wheel(0, 25);
+    await expect.poll(() => fixture.shown.evaluate(() => document.body.dataset['wheel'] ?? null)).toBe('25');
+    expect(await fixture.shown.evaluate(() => document.body.dataset['clicks'] ?? null)).toBe('1');
 
     await expect(handle.performAt(point, { kind: 'tap' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
     await handle.observe({}, operation());
     await handle.performAt(point, { kind: 'tap' }, operation());
-    expect(await fixture.evaluate(() => document.body.dataset['clicks'] ?? null)).toBe('2');
+    expect(await fixture.shown.evaluate(() => document.body.dataset['clicks'] ?? null)).toBe('2');
   });
 
   it('requires new evidence for focused engine keyboard input after recovery while direct test input remains available', async () => {
@@ -617,19 +621,19 @@ describe('CDP session recovery', () => {
     await expect(handle.keyboard.type({ text: 'replacement', replace: true }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
     await expect(handle.keyboard.press({ key: 'Enter' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
     const fixture = fixtureOf(handle);
-    const value = () => fixture.evaluate(() => (document.querySelector('#keyboard-target') as HTMLInputElement).value);
+    const value = () => fixture.shown.evaluate(() => (document.querySelector('#keyboard-target') as HTMLInputElement).value);
     expect(await value()).toBe('original');
-    expect(await fixture.evaluate(() => document.body.dataset['enters'] ?? '0')).toBe('0');
-    await fixture.keyboard.type(' direct');
-    await fixture.keyboard.press('Enter');
+    expect(await fixture.shown.evaluate(() => document.body.dataset['enters'] ?? '0')).toBe('0');
+    await fixture.shown.keyboard.type(' direct');
+    await fixture.shown.keyboard.press('Enter');
     expect(await value()).toBe('original direct');
-    expect(await fixture.evaluate(() => document.body.dataset['enters'] ?? '0')).toBe('1');
+    expect(await fixture.shown.evaluate(() => document.body.dataset['enters'] ?? '0')).toBe('1');
     await expect(handle.keyboard.press({ key: 'Enter' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
     await handle.observe({}, operation());
     await handle.keyboard.type({ text: 'replacement', replace: true }, operation());
     await handle.keyboard.press({ key: 'Enter' }, operation());
     expect(await value()).toBe('replacement');
-    expect(await fixture.evaluate(() => document.body.dataset['enters'] ?? '0')).toBe('2');
+    expect(await fixture.shown.evaluate(() => document.body.dataset['enters'] ?? '0')).toBe('2');
   });
 
   it('rejects an observation that finishes during recovery and still requires new evidence', async () => {

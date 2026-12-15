@@ -12,9 +12,9 @@ import { stepTimeout } from '../internal/time.ts';
 import { containsSensitiveUrl, hasResidualSensitiveUrl, navigationLabel, printableUrl, redactUrlsInText } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { ActionOptions, App, AppScreenshotOptions, CommandConfig, RecordedVideo, RecordingOptions } from '../types.ts';
+import type { ActionOptions, App, ScreenScreenshotOptions, RecordedVideo, RecordingOptions } from '../types.ts';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from './app-screenshot.ts';
-import type { AttemptEnvironment } from './fixtures.ts';
+import type { ClientEnvironment } from './client.ts';
 import { sessionRecordings } from './recordings.ts';
 import { adoptSecrets, sessionLedger } from './secrecy.ts';
 import { rememberStorage, restorableStorage } from './storage-blob.ts';
@@ -28,7 +28,7 @@ export interface AppLifecycle extends App {
   /** Closes the app when it runs and clears persisted storage; the app stays closed. */
   clear(): Promise<void>;
   back(options?: ActionOptions): Promise<void>;
-  screenshot(labelOrOptions?: string | AppScreenshotOptions, options?: AppScreenshotOptions): Promise<string>;
+  screenshot(labelOrOptions?: string | ScreenScreenshotOptions, options?: ScreenScreenshotOptions): Promise<string>;
   startRecording(options?: RecordingOptions): Promise<void>;
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
   /** Reads the persisted storage as one opaque blob. */
@@ -37,13 +37,7 @@ export interface AppLifecycle extends App {
   writeStorage(storage: unknown): Promise<void>;
 }
 
-/**
- * Adds a recovery hint to an engine's `APP_UNREACHABLE` failure using the
- * target's command configuration. A `reuseExisting` command may have attached
- * to a process the runner did not start, whose output `app.command.log` never
- * holds, so its hint does not promise that output.
- */
-function unreachableApp(cause: unknown, url: string, command: CommandConfig | undefined): InfrastructureError | undefined {
+function unreachableApp(cause: unknown, url: string, hint = 'check that the app is running at this URL'): InfrastructureError | undefined {
   const engineUnreachable = asEngineError(cause);
   const reason =
     isE2EError(cause) && cause.code === 'APP_UNREACHABLE'
@@ -52,12 +46,6 @@ function unreachableApp(cause: unknown, url: string, command: CommandConfig | un
         ? engineUnreachable.message
         : undefined;
   if (reason === undefined) return undefined;
-  const hint =
-    command === undefined
-      ? "start the app there, point the target's app.url at where it runs, or give the target an app.command so the runner starts it"
-      : command.reuseExisting === true
-        ? "check that the process serving the target's app.url still runs. With reuseExisting the runner may use a process it did not start, and app.command.log captures only a command the runner started"
-        : "check the target's app.command output and app.url. Set app.command.log if output is not captured";
   const trimmed = reason.trim();
   // Only echo a bare network error token (never free-form messages or relative paths that could carry query tokens).
   const detail = /^[A-Za-z0-9_.-]{1,64}$/.test(trimmed) ? trimmed : '';
@@ -105,7 +93,7 @@ function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unk
   const { base } = target.app;
   const resolved = URL.parse(url, base?.href);
   if (resolved !== null && ['http:', 'https:'].includes(resolved.protocol)) {
-    const unreachable = unreachableApp(cause, printableUrl(resolved.href), target.app.command);
+    const unreachable = unreachableApp(cause, printableUrl(resolved.href), target.app.unreachableHint);
     if (unreachable !== undefined) return unreachable;
   }
   const label = navigationLabel(url, labelBaseOf(target.app));
@@ -135,7 +123,7 @@ function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unk
 }
 
 /** What the app lifecycle of a session is built from. */
-export type LifecycleEnvironment = Pick<AttemptEnvironment, 'config' | 'steps' | 'target' | 'session' | 'artifacts'>;
+export type LifecycleEnvironment = Pick<ClientEnvironment, 'config' | 'steps' | 'target' | 'session' | 'artifacts'>;
 
 /** Builds the app lifecycle of `environment`'s session over the screen `engine` names. */
 export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorEngine): AppLifecycle {

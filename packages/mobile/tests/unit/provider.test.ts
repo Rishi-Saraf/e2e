@@ -1,6 +1,6 @@
 /**
  * The device provider seam through the engine contract, with a scripted
- * provider and client: leases per slot, the worker data each worker starts
+ * provider and client: leases per slot, the resource each worker starts
  * with, the daemon each worker drives, the install skip, and release on
  * every path.
  */
@@ -8,8 +8,8 @@
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
-import { ConfigurationError, type EngineCall, type EnginePrepareResult } from '@e2e-dev/core/engine';
-import type { MobileWorkerData } from '../../src/bindings.ts';
+import { ConfigurationError, type EngineCall, type EngineProvisionResult } from '@e2e-dev/core/engine';
+import type { MobileResource } from '../../src/bindings.ts';
 import type { DeviceLease, DeviceProvider, DeviceReleaseContext, DeviceRequest } from '../../src/provider.ts';
 import { installedPackage } from '../../src/lease/package.ts';
 import { cleanup, harness, PROJECT_ROOT, type Harness, type HarnessOptions, IOS_TARGET, OWNER } from '../helpers/harness.ts';
@@ -47,26 +47,26 @@ const foreignError = (category: string, code: string, text: string) =>
   Object.assign(new Error(text), { [Symbol.for('e2e.error.v1')]: true, category, code, retryable: false });
 
 /** Runs `prepare` for `slots` workers, its notices into `log`. */
-function prepare(h: Harness, slots: number, log: (line: string) => void = () => undefined): Promise<EnginePrepareResult<MobileWorkerData>> {
-  return h.prepare({ maxWorkers: slots, onEvent: (event) => log(event.message) });
+function prepare(h: Harness, slots: number, log: (line: string) => void = () => undefined): Promise<EngineProvisionResult<MobileResource>> {
+  return h.prepare({ demand: slots, onEvent: (event) => log(event.message) });
 }
 
 /** Disposes what `prepare` provisioned: closes the sessions it warmed and releases its leases. */
-function release(prepared: EnginePrepareResult<MobileWorkerData>): Promise<void> {
+function release(prepared: EngineProvisionResult<MobileResource>): Promise<void> {
   return prepared.dispose!({ signal: new AbortController().signal, timeoutMs: 5_000 });
 }
 
-/** The worker data `prepare` handed slot `slot`. */
-function workerData(prepared: EnginePrepareResult<MobileWorkerData>, slot: number): MobileWorkerData {
-  const data = prepared.workers?.[slot];
-  if (data === undefined) throw new Error(`prepare handed no worker for slot ${slot}`);
+/** The device resource for slot `slot`. */
+function resourceAt(prepared: EngineProvisionResult<MobileResource>, slot: number): MobileResource {
+  const data = prepared.resources?.[slot];
+  if (data === undefined) throw new Error(`no prepared resource for slot ${slot}`);
   return data;
 }
 
 /** A worker in a harness of its own, as a worker process starts it from the data `prepare` handed it. */
-async function startedWorker(options: HarnessOptions, prepared: EnginePrepareResult<MobileWorkerData>, slot = 0): Promise<Harness> {
+async function startedWorker(options: HarnessOptions, prepared: EngineProvisionResult<MobileResource>, slot = 0): Promise<Harness> {
   const worker = harness(options);
-  await worker.start({ worker: workerData(prepared, slot) });
+  await worker.start({ resource: resourceAt(prepared, slot) });
   return worker;
 }
 
@@ -89,7 +89,7 @@ describe('device provider', () => {
     const h = harness({ device: cloud.impl });
     const prepared = await prepare(h, 1);
     expect(cloud.acquired.map((request) => request.slot)).toEqual([0]);
-    expect(workerData(prepared, 0).binding.leaseId).toBe('lease-0');
+    expect(resourceAt(prepared, 0).binding.leaseId).toBe('lease-0');
   });
 
   it('leases one device per slot at prepare, warms each through its own daemon, and hands each worker its lease', async () => {
@@ -132,13 +132,13 @@ describe('device provider', () => {
     expect(h.fake.methods()).toEqual(['devices.boot', 'devices.boot', 'command.prepare', 'command.prepare']);
     expect(h.fake.calls[3]!.args).toEqual({ action: 'ios-runner', platform: 'ios', device: 'sim-0' });
     // Each worker's data is the lease it rides, under a session named after the lease; it survives a trip to a worker process.
-    expect(prepared.workers).toEqual([0, 1].map((slot) => ({
+    expect(prepared.resources).toEqual([0, 1].map((slot) => ({
       binding: { leaseId: `lease-${slot}`, device: `sim-${slot}`, daemon: { baseUrl: `https://${slot}.example`, authToken: `token-${slot}` }, session: `e2e-${OWNER}-run_1-${IOS_TARGET}-${slot}` },
       session: `e2e-${OWNER}-run_1-${IOS_TARGET}-${slot}`,
       runId: 'run-1',
       targetName: 'ios',
     })));
-    expect(JSON.parse(JSON.stringify(prepared.workers))).toEqual(prepared.workers);
+    expect(JSON.parse(JSON.stringify(prepared.resources))).toEqual(prepared.resources);
 
     // A worker in another process drives the daemon and device of the lease it was handed, resuming the warmed session.
     const worker = await startedWorker({ device: cloud.impl }, prepared, 1);
@@ -147,7 +147,7 @@ describe('device provider', () => {
     expect(worker.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', device: 'sim-1' });
 
     // A worker in this process does the same, and the prepared run releases the leases when disposed.
-    await h.start({ worker: workerData(prepared, 0) });
+    await h.start({ resource: resourceAt(prepared, 0) });
     expect(h.connections.at(-1)?.daemon).toEqual({ baseUrl: 'https://0.example', authToken: 'token-0' });
     await release(prepared);
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
@@ -173,7 +173,7 @@ describe('device provider', () => {
     const h = harness({ device: impl });
     const first = await prepare(h, 1);
     const second = await prepare(h, 1);
-    expect([workerData(first, 0).binding.leaseId, workerData(second, 0).binding.leaseId]).toEqual(['lease-0', 'lease-1']);
+    expect([resourceAt(first, 0).binding.leaseId, resourceAt(second, 0).binding.leaseId]).toEqual(['lease-0', 'lease-1']);
     await release(first);
     expect(released).toEqual(['lease-0']);
     await release(second);
@@ -253,7 +253,7 @@ describe('device provider', () => {
       if (state === 'en-GB') throw new AppError('COMMAND_FAILED', 'simctl spawn failed');
       return { locale: state, previousLocale: 'en-GB' };
     });
-    await worker.start({ worker: workerData(prepared, 0) });
+    await worker.start({ resource: resourceAt(prepared, 0) });
     await worker.open();
     await worker.surface.setLocale('fr-FR', new AbortController().signal);
     await expect(worker.handle.dispose(cleanup())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
@@ -289,7 +289,7 @@ describe('device provider', () => {
     const h = harness({ device: cloud.impl, appPath: 'build/App.app' }, false);
     const prepared = await prepare(h, 1);
     expect(h.fake.methods()).toEqual(['devices.boot', 'command.prepare']);
-    await h.start({ worker: workerData(prepared, 0) });
+    await h.start({ resource: resourceAt(prepared, 0) });
     expect(h.fake.methods().filter((method) => method === 'apps.install')).toEqual([]);
     await h.open();
     await h.handle.openApp!({ restart: true }, { signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' });
@@ -342,7 +342,7 @@ describe('device provider', () => {
     };
     const h = harness({ device: bookkeeping });
     const prepared = await prepare(h, 1);
-    expect(workerData(prepared, 0).binding).toEqual({ leaseId: 'l-0', daemon: { baseUrl: 'https://d.example' }, session: `e2e-${OWNER}-run_1-${IOS_TARGET}-0` });
+    expect(resourceAt(prepared, 0).binding).toEqual({ leaseId: 'l-0', daemon: { baseUrl: 'https://d.example' }, session: `e2e-${OWNER}-run_1-${IOS_TARGET}-0` });
     await release(prepared);
     expect(releasedLeases).toEqual(acquiredLeases);
   });
@@ -365,7 +365,7 @@ describe('device provider', () => {
       { leaseId: 'l-0', client: scope },
       { leaseId: 'l-1', daemon: { baseUrl: 'https://1.example' }, client: { providerOsVersion: '18.0' } },
     ]);
-    expect(prepared.workers?.map((data) => data.binding)).toEqual([
+    expect(prepared.resources?.map((data) => data.binding)).toEqual([
       { leaseId: 'l-0', client: scope, session: `e2e-${OWNER}-run_1-${IOS_TARGET}-0` },
       { leaseId: 'l-1', daemon: { baseUrl: 'https://1.example' }, client: { providerOsVersion: '18.0' }, session: `e2e-${OWNER}-run_1-${IOS_TARGET}-1` },
     ]);
@@ -389,7 +389,7 @@ describe('device provider', () => {
     };
     const h = harness({ platform, device: cloud });
     const prepared = await h.prepare({ targetName: platform });
-    await h.start({ worker: workerData(prepared, 0) });
+    await h.start({ resource: resourceAt(prepared, 0) });
     await h.open();
     const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' };
     await h.handle.openApp!(undefined, operation);
@@ -494,7 +494,7 @@ describe('device provider', () => {
     vi.useFakeTimers();
     try {
       const preparing = h.prepare({
-        maxWorkers: 3,
+        demand: 3,
         signal: abort.signal,
         onEvent: ({ message }) => {
           // The run is cancelled while the abandoned sibling unwinds.
@@ -523,7 +523,7 @@ describe('device provider', () => {
     const h = harness({ device: cloud.impl });
     const abort = new AbortController();
     const preparing = h.prepare({
-      maxWorkers: 2,
+      demand: 2,
       signal: abort.signal,
       onEvent: ({ message }) => {
         if (message.startsWith('booting ')) {
@@ -622,7 +622,7 @@ describe('device provider', () => {
     const timedOut = 'device provider "toy-cloud" did not release device lease-0 before cleanup was cancelled';
     await expect(disposing).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
-      message: closePending ? `${timedOut}\nagent-device could not close session "${workerData(prepared, 0).session}" (the close did not finish in time)` : timedOut,
+      message: closePending ? `${timedOut}\nagent-device could not close session "${resourceAt(prepared, 0).session}" (the close did not finish in time)` : timedOut,
     });
   });
 
@@ -763,7 +763,7 @@ describe('device provider', () => {
     const error = await disposing;
     expect(error).toMatchObject({
       code: 'ENGINE_FAILURE',
-      message: expect.stringContaining(`"${workerData(prepared, 0).session}" (close refused)`),
+      message: expect.stringContaining(`"${resourceAt(prepared, 0).session}" (close refused)`),
       cause: expect.objectContaining({ message: expect.stringContaining('stop failed') }),
     });
     expect(error).toHaveProperty('message', expect.stringContaining('could not release device lease-0: stop failed'));
@@ -783,7 +783,7 @@ describe('device provider', () => {
   it('refuses to start a worker without the lease prepare hands it, since a provider leases only there', async () => {
     const cloud = provider();
     const h = harness({ device: cloud.impl });
-    await expect(h.start({ worker: null })).rejects.toMatchObject({
+    await expect(h.start({ resource: null })).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining('a device provider leases only when the run prepares the target'),
     });

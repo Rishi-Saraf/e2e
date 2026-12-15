@@ -4,7 +4,8 @@
  * defines a single service.
  */
 
-import type { AgentTool, Target } from '@e2e-dev/core/lib/types';
+import type { AgentTool } from '@e2e-dev/core/lib/types';
+import type { Target } from '../types/project.ts';
 import type { CopyableServiceValue, Service, ServiceMap, ServiceStartContext, ServiceValues } from '../types/services.ts';
 import type { AgentsConfig } from '@e2e-dev/core';
 import type { E2EConfig } from '../run-types.ts';

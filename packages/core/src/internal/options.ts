@@ -42,7 +42,7 @@ export function rejectUnknownOptions(
   });
   throw new TestError(
     code,
-    `${api} options has no ${unknown.length === 1 ? 'key' : 'keys'} ${described.join(', ')}; it takes ${known.join(', ')}`,
+    `${api} options has no ${unknown.length === 1 ? 'key' : 'keys'} ${described.join(', ')}; it takes ${known.length ? known.join(', ') : 'no options'}`,
   );
 }
 

@@ -2,8 +2,7 @@
  * The tabs of one attempt, in the order they opened: which one is first
  * (`FIRST_SCREEN`, where the test's `screen` goes), and the id each has as a
  * screen of the engine contract. Which one is shown is the session binding's
- * page, so `AttemptSession` keeps it. `@e2e-dev/bidi` keeps the same rules
- * in its own `tab-set.ts`.
+ * page, so `AttemptSession` keeps it.
  */
 
 import { FIRST_SCREEN, TestError } from '@e2e-dev/core/engine';

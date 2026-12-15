@@ -3,7 +3,7 @@
  * Copyright Microsoft Corporation. Licensed under the Apache License 2.0 (see ../app/playwright/LICENSE).
  * Rewritten against the e2e public API: `locator(css, { hasText, has })` is
  * a locator `filter`, a nested `.locator(css)` `screen.locator(css, { within })`,
- * `toHaveClass` the browser matcher, and `evaluate(e => e.outerHTML)` a text read.
+ * `toHaveClass` the locator matcher, and `evaluate(e => e.outerHTML)` a text read.
  *
  * Not ported:
  * - should throw on capture w/ nth(): Playwright `*css=` capture selector.
@@ -111,12 +111,12 @@ test.describe('locator query', { platforms: ['web'], tags: ['playwright'] }, () 
 
   test('should filter by case-insensitive regex in multiple children', async ({ screen }) => {
     await screen.navigate(content(`<div class="test"><h5>Title</h5> <h2><i>Text</i></h2></div>`));
-    await expect(screen).toHaveClass(screen.locator('div').filter({ hasText: /^title text$/i }), 'test');
+    await expect(screen.locator('div').filter({ hasText: /^title text$/i })).toHaveClass('test');
   });
 
   test('should filter by regex with special symbols', async ({ screen }) => {
     await screen.navigate(content(`<div class="test"><h5>First/"and"</h5><h2><i>Second\\</i></h2></div>`));
-    await expect(screen).toHaveClass(screen.locator('div').filter({ hasText: /^first\/".*"second\\$/si }), 'test');
+    await expect(screen.locator('div').filter({ hasText: /^first\/".*"second\\$/si })).toHaveClass('test');
   });
 
   test('should support has:locator', async ({ screen }) => {

@@ -41,7 +41,7 @@ describe('session secrecy across save and restore', () => {
         version: '1',
         platform: 'custom',
         start: async () => ({
-          open: async () => {
+          launch: async () => {
             echo = '';
             return {
               observe: async (options) =>

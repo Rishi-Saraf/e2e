@@ -1,6 +1,6 @@
 /** Compile-time assertions for `context` and `screen` on a web target: each screen is a tab with its own page calls. */
 import { expect, type Locator } from 'e2e';
-import { test, type WebContext, type WebScreen } from '../../src/index.ts';
+import { surfaceOf, test, type PlaywrightLiveSurface, type WebContext, type WebScreen } from '../../src/index.ts';
 
 test('a web test reads its tabs as screens', async ({ app, context, screen }) => {
   void (screen satisfies WebScreen);
@@ -8,9 +8,10 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
   void (context.screen satisfies WebScreen);
   void ((await screen.url()) satisfies string);
   await screen.navigate('/settings', { timeout: 5_000 });
-  // @ts-expect-error waitUntil is available only on the deprecated browser.goto
   await screen.navigate('/settings', { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  // @ts-expect-error goto is the deprecated browser's, not the screen's
+  // @ts-expect-error unsupported navigation event
+  await screen.navigate('/settings', { waitUntil: 'commit' });
+  // @ts-expect-error use screen.navigate
   void screen.goto;
   await screen.back();
   await screen.forward({ timeout: 1_000 });
@@ -36,6 +37,12 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
   void context.restart();
   await expect(screen).toHaveURL('/done');
   await expect(screen).not.toHaveTitle('Gone');
+  const frame = screen.frameLocator('iframe');
+  await expect(frame.locator('.card')).toHaveClass('card');
+  // @ts-expect-error tree reads the entire screen
+  void frame.tree();
+  // @ts-expect-error toHaveClass moved to expect(locator)
+  await expect(screen).toHaveClass(screen.locator('.card'), 'card');
   // @ts-expect-error URL assertions require a specific screen
   await expect(context).toHaveURL('/done');
   // @ts-expect-error reads are on the screen
@@ -60,6 +67,8 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
 
   const popup = await context.waitForScreen(() => screen.getByRole('link', 'Help').tap());
   void (popup satisfies WebScreen);
+  void (surfaceOf(context) satisfies PlaywrightLiveSurface | undefined);
+  void (await popup.webMcp.listTools());
   void ((await context.waitForScreen({ title: 'Receipt', url: /\/receipt/ })) satisfies WebScreen);
   void (popup.isActive() satisfies Promise<boolean>);
   await popup.reload();
@@ -73,16 +82,19 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
   await blank.activate();
 });
 
-test('a context a web test makes is a web context', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
-  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+test('a context a web test makes is a web context', { session: 'author', sessions: ['reviewer'] }, async ({ launch }) => {
+  const reviewer = await launch({ name: 'reviewer', session: 'reviewer' });
   void (reviewer satisfies WebContext);
+  void (surfaceOf(reviewer) satisfies PlaywrightLiveSurface | undefined);
   void (reviewer.screen satisfies WebScreen);
   void ((await reviewer.newScreen()) satisfies WebScreen);
-  void ((await reviewer.create({ name: 'third' })) satisfies WebContext);
-  await reviewer.close();
-  // @ts-expect-error close() replaced dispose()
+  // @ts-expect-error only the launch fixture can open another context
+  await reviewer.create({ name: 'third' });
   await reviewer.dispose();
-  void ((await context.create({ session: 'reviewer' })) satisfies WebContext);
+  // @ts-expect-error close belongs to apps and screens
+  await reviewer.close();
+  // @ts-expect-error each launch needs a name
+  await launch({ session: 'reviewer' });
   // @ts-expect-error sessions lists session names.
   test('lists sessions', { sessions: 'reviewer' }, async () => undefined);
 });

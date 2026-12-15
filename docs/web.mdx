@@ -330,7 +330,7 @@ and `evaluate()`, and `title()`, `url()`, and `close()`. It runs in the
 background: nothing switches tabs. `context.screens()` lists the open tabs,
 and `context.newScreen(url)` opens one, blank without a URL.
 
-Only the agent and the deprecated `browser` fixture act on the active tab.
+The agent acts on the active tab.
 Here that's still the first tab.
 Call `checkout.activate()` before an `agent.act` that should work in the
 popup. See the [`context` reference](/reference/context).

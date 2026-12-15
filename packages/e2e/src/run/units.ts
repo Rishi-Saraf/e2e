@@ -9,10 +9,10 @@ import path from 'node:path';
 import type { Collection } from '../collect/collect.ts';
 import { testIdentity } from '../collect/collect.ts';
 import type { Selection, TestTargetPair } from '../collect/select.ts';
-import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
-import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { SkipInfo } from './records.ts';
+import type { ResolvedTarget } from '../config/project.ts';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
-import type { AttemptRecord, ResultRecord, ResultStatus } from '@e2e-dev/core/lib/run/records';
+import type { AttemptRecord, ResultRecord, ResultStatus } from './records.ts';
 import type { WirePair } from './worker/protocol.ts';
 
 /**
@@ -43,14 +43,8 @@ export interface TargetWorkPlan {
   readonly fileUnits: readonly WorkUnit[];
   /** Non-run ordinary pairs the scheduler reports without dispatching. */
   readonly immediate: readonly TestTargetPair[];
-  /** Worker cap from what the engine's `prepare` handed over: one worker per entry of `prepared`. */
+  /** Worker cap from what the engine's `provision` handed over: one worker per entry of `resources`. */
   readonly workers?: number;
-  /**
-   * What the engine's `prepare` handed this target's workers, one entry per
-   * worker slot (`EnginePrepareResult.workers`); a worker starts its engine
-   * with its slot's entry.
-   */
-  readonly prepared?: readonly unknown[];
 }
 
 /**
@@ -133,7 +127,7 @@ function unitsOfFile(
 }
 
 /**
- * The plan for a target whose engine's `prepare` reported `workers`, fewer
+ * The plan for a target whose engine's `provision` reported `workers`, fewer
  * than the plan was cut for: each file is cut again for that many, so its
  * tests do not run its suite hooks more often than the workers there are
  * can use. The caller orders the plan again.
@@ -270,7 +264,7 @@ export function orderWorkPlans(plans: readonly TargetWorkPlan[], { relevanceOf, 
 /**
  * The worker slots the run will start for a plan, `0` to `slots - 1`: the
  * run's worker cap or the units to dispatch, whichever is smaller. The
- * engine's `prepare` learns it as `maxWorkers` and may hand over fewer. A
+ * engine's `provision` learns it as `demand` and may hand over fewer. A
  * strict bound: a worker retired after a failing unit holds its slot until
  * it exits, so its replacement may take a higher one, but never more slots
  * than there are units to fail on.

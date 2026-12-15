@@ -30,6 +30,19 @@ const expressionOf = (locator: Locator): LocatorExpression => {
 const role = (value: string): LocatorExpression => ({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value, exact: true } } });
 
 describe('frame screen', () => {
+  it('carries the queries and both selector scopes, and nothing that acts on the screen around it', () => {
+    const { screen, members } = webScreen();
+    const queries = ['getByDisplayValue', 'getByLabel', 'getByPlaceholder', 'getByRole', 'getByTestId', 'getByText'];
+    for (const frame of [members.frameLocator('#pay'), members.frameLocator('#pay').frameLocator('#inner')]) {
+      expect(Object.keys(frame).toSorted()).toEqual(['frameLocator', ...queries, 'locator'].toSorted());
+      for (const member of ['tapAt', 'doubleTapAt', 'swipe', 'scrollTo', 'scrollUntilVisible', 'tree', 'debug', 'pause', 'keyboard', 'mouse']) {
+        expect(member in frame, member).toBe(false);
+      }
+    }
+    // The screen keeps them.
+    for (const member of ['tapAt', 'doubleTapAt', 'pause', 'tree', 'keyboard']) expect(member in screen, member).toBe(true);
+  });
+
   it('rejects an empty selector at every level', () => {
     const { members } = webScreen();
     const frame = members.frameLocator('#result');

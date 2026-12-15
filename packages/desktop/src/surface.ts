@@ -1,5 +1,5 @@
 /**
- * One worker's desktop session: the macOS app the target declares, driven
+ * One runtime drives the declared macOS or Windows app
  * through the engine's native driver (`driver.ts`). The app is launched in
  * the background, and every action goes through the accessibility API or
  * into the app's own event queue, so the user's pointer, focus, and typing
@@ -23,8 +23,8 @@ import {
   type EngineEvent,
   type EngineObserveOptions,
   type EngineNoticeEvent,
-  type EngineOpenOptions,
-  type EngineScreen,
+  type EngineLaunchOptions,
+  type EngineScreenList,
   type EngineScreenshotOptions,
   type EngineSnapshot,
   type LocatorAction,
@@ -72,7 +72,7 @@ const STATUS_ITEMS = 'status-items';
 /** Codes a read fails with while the app has no window to read: not launched yet, still opening, or just closed. */
 const NO_WINDOW_CODES = new Set(['APP_NOT_FOUND', 'WINDOW_NOT_FOUND']);
 
-/** Bounds a quit at the end of a handle or a worker; the dispose signal, which core aborts on its cleanup timeout, usually ends it first. */
+/** A quit has a deadline even if the caller never aborts disposal. */
 const QUIT_CEILING_MS = 30_000;
 
 /** The handle open on this surface: it may emit `snapshot` events when traced. */
@@ -81,7 +81,7 @@ interface OpenHandle {
   readonly onEvent?: (event: EngineEvent) => void;
 }
 
-/** What `start` takes: the worker's options, and the run's environment, which the app is given only a few variables of. */
+/** The app receives only a subset of the environment passed to `start`. */
 export interface SurfaceStartOptions {
   readonly app: EngineApp;
   readonly projectRoot: string;
@@ -173,7 +173,7 @@ export class DesktopSurface {
   private opened = false;
   /** The app process the engine launched, its launch record, and the launches and quits of it. */
   private readonly appProcess = new AppProcess({ driver: () => this.driver, requireDriver: () => this.requireDriver(), onGone: () => this.forget() });
-  /** The one handle a desktop worker serves at a time: two would share one screen and one app. */
+  /** Two handles would share one screen and one app. */
   private handle: OpenHandle | undefined;
   /**
    * The text the handle last copied or cut from an app in the background, which the driver does through accessibility
@@ -194,7 +194,7 @@ export class DesktopSurface {
   private loadedDriverVersion = 'unknown';
   /** The run's environment cut to `INHERITED_ENV`: all the app is given of it. */
   private appEnv: Readonly<Record<string, string>> = {};
-  /** The worker's progress line, which tells a session it attached to the user's copy rather than launched one. */
+  /** Reports when the engine attaches to an app the user already had open. */
   private notice: (line: string) => void = () => undefined;
   /** Names this engine to the driver's clipboard keeper: a Copy or Cut it presses saves the user's clipboard, and `releaseClipboard` puts it back. */
   private clipboardHolder: number | undefined;
@@ -213,7 +213,7 @@ export class DesktopSurface {
 
   // --- lifecycle ---
 
-  /** Loads the driver and checks what the app needs, once per worker: the user's own copy is touched only on `app.open()`. */
+  /** Load the driver once per runtime. Only `app.open()` touches the user's app. */
   async start(options: SurfaceStartOptions): Promise<void> {
     // The Windows driver cannot yet tell a copy the user started from one another run launched, so it never attaches.
     if (this.options.attach && this.platform !== 'macos') {
@@ -222,16 +222,16 @@ export class DesktopSurface {
     this.projectRoot = options.projectRoot;
     this.app = desktopApp(options.app.declared);
     this.notice = (message) => options.onEvent({ type: 'notice', message });
-    // Cleared before anything below can throw, so a dispose after a failed start never quits another worker's app.
+    // Clear this before startup can fail so cleanup never quits another runtime's app.
     this.appProcess.clearLaunch();
     this.forget();
     this.foreground = this.options.physicalInput || options.headed;
     const driver = (this.driver = this.loadDriver());
     this.clipboardHolder = driver.inputId();
     this.appEnv = inheritedEnv(options.env, this.platform);
-    // A worker that was killed left its launch record behind, and maybe the app it launched.
+    // A killed process may have left an app running.
     await sweepStateDirectories(driver);
-    // A private state directory per worker, named for the process that owns it so a later sweep can tell it was left behind.
+    // The owner process ID lets a later sweep identify abandoned state directories.
     await this.appProcess.open(driver);
     const status = driver.status();
     this.loadedDriverVersion = driver.version;
@@ -262,12 +262,12 @@ export class DesktopSurface {
   }
 
   /**
-   * Opens the one handle this worker serves. A second while one is open is
+   * Opens the one handle this runtime serves. A second while one is open is
    * `UNSUPPORTED_CAPABILITY`: both would drive the one app on the one screen.
    */
-  open(options: Pick<EngineOpenOptions, 'traced' | 'onEvent'>): void {
+  open(options: Pick<EngineLaunchOptions, 'traced' | 'onEvent'>): void {
     if (this.handle !== undefined) {
-      throw unsupported('a desktop worker drives one app on one screen, so it serves one context at a time; close the open one first');
+      throw unsupported('the desktop runtime supports one context at a time on this screen. Close the open one first');
     }
     this.handle = { traced: options.traced === true, ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }) };
     this.copied = undefined;
@@ -517,17 +517,18 @@ export class DesktopSurface {
   }
 
   /** `screens.list`: the windows a test can name, the first one first and the rest in the order they were first listed. A listing that failed, or a locked screen's, is never none: it would pass for every window having closed. */
-  async screens(operation: Pick<EngineCall, 'signal' | 'timeoutMs' | 'screenId'>): Promise<readonly EngineScreen[]> {
+  async screens(operation: Pick<EngineCall, 'signal' | 'timeoutMs' | 'screenId'>): Promise<EngineScreenList> {
     if (operation.screenId !== undefined) this.requireApp();
     const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'whileRunning' : 'appMustRun');
     const listed = this.openWindows.inOrder(windows);
     const { pid } = this.appProcess;
     if (listed.length === 0 && pid !== undefined && (await this.appProcess.running(pid))) this.unlessLocked();
     const active = this.activeWindow(windows)?.id;
-    return listed.map((window) => {
+    const screens = listed.map((window) => {
       const location = this.locationOf(window.title);
-      return { id: window.id, title: window.title ?? '', ...(location === undefined ? {} : { location }), focused: window.id === active, first: window.id === this.openWindows.firstId };
+      return { id: window.id, title: window.title ?? '', ...(location === undefined ? {} : { location }) };
     });
+    return { screens, primaryId: this.openWindows.firstId, activeId: active };
   }
 
   /** `screens.activate`: `activateWindow` on the window a screen id names. */
@@ -1459,7 +1460,7 @@ export class DesktopSurface {
           : `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), or holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads, so a secure field may be missing from the read`,
       );
     }
-    // The capture lands unmasked on disk first: in the worker's private directory, removed below.
+    // Keep the unmasked capture in the private directory until cleanup below.
     const directory = await mkdtemp(path.join(this.appProcess.home ?? tmpdir(), 'shot-'));
     try {
       const file = path.join(directory, 'window.png');

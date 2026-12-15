@@ -7,9 +7,9 @@ import path from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InfrastructureError, serializeError } from '@e2e-dev/core/lib/internal/errors';
-import { ManagedProcess, stopsSettled } from '@e2e-dev/core/lib/run/managed-process';
+import { ManagedProcess, stopsSettled } from '../../src/run/managed-process.ts';
 import { shareLaunchSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import type { SpawnedCommand } from '@e2e-dev/core/lib/config/command';
+import type { SpawnedCommand } from '../../src/config/command.ts';
 import { freePort } from '../helpers/free-port.ts';
 
 describe('ManagedProcess', () => {
@@ -686,7 +686,7 @@ describe('ManagedProcess stall diagnostics', () => {
     // processSecrets keeps every value an earlier test shared, a key that spans lines among them, which would put the
     // quote on the branch for such values. A fresh copy of core holds none, so this read takes the one-line branch.
     vi.resetModules();
-    const fresh = await import('@e2e-dev/core/lib/run/managed-process');
+    const fresh = await import('../../src/run/managed-process.ts');
     const { InfrastructureError: FreshInfrastructureError } = await import('@e2e-dev/core/lib/internal/errors');
     const app = new fresh.ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
     const failure = await failureOf(app, 'fatal: done', FreshInfrastructureError);

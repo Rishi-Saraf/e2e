@@ -110,7 +110,7 @@ try {
 import { tool } from 'ai';
 import { z } from 'zod';
 import { defineTool } from 'e2e/agent';
-import { mobile, type Device, type DeviceSessionClient } from '@e2e-dev/mobile';
+import { mobile, type DeviceSessionClient, type MobileContext } from '@e2e-dev/mobile';
 import { unstable_deviceSession } from '@e2e-dev/mobile/tools';
 
 const iphone = mobile({ platform: 'ios' });
@@ -125,8 +125,8 @@ export const mobileData = defineTool(tool({
   },
 }), { mutates: true, platforms: ['android'] });
 
-export async function checkFixture(device: Device) {
-  const { client, selection } = device.unstable_raw;
+export async function checkContext(context: MobileContext) {
+  const { client, selection } = context.unstable_raw;
   const typed: DeviceSessionClient = client;
   await typed.apps.list(selection);
   const { nodes } = await typed.capture.snapshot(selection);
