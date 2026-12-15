@@ -146,7 +146,7 @@ interface TrackerSink {
 /**
  * Per-handle hub that binds Playwright `BrowserContext` network listeners
  * lazily once a tracker is active (including replacement contexts after
- * `app.clearState()` or `storage.set()`) and fans events out to active
+ * `context.storage.clear()` or `context.storage.set()`) and fans events out to active
  * `RequestTracker`s. Untracked tests bind no listeners at all.
  */
 export class RequestTrackerHub {

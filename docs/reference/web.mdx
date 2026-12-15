@@ -1184,8 +1184,9 @@ await expect(analytics).not.toHaveBeenCalled();
 - Ignores a service worker's own fetches, matching `waitForRequest` and
   `waitForResponse`. Unlike trace capture, keeps cancelled requests and static
   assets when they match the pattern.
-- Works before the first `context.goto` or `app.open`, covers every tab, and
-  survives `app.restart()`, `app.clearState()`, and session restore.
+- Works before the first `screen.navigate` or `app.open`, covers every tab, and
+  survives `app.close()`, `app.open({ restart: true })`,
+  `context.storage.clear()`, and session restore.
 - `tracker.waitFor(predicate?, options?)` advances an internal cursor. Without
   a predicate, it returns unconsumed requests in request-start order among
   those already ready for `stage` (or in settlement order as in-flight requests
