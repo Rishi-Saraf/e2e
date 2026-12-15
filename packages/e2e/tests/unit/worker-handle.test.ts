@@ -131,7 +131,6 @@ const BOOT_TEST: CollectedTest = {
   parallel: { declared: false, ordered: undefined, suiteHooks: false },
   serialId: undefined,
   selected: true,
-  focused: false,
 };
 
 /**
