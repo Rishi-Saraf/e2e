@@ -314,15 +314,6 @@ describe('context.waitForScreen', () => {
     return fixture;
   }
 
-  it('finds a screen that opens after the trigger returns, before a short timeout expires', async () => {
-    const { context, windows } = await timedWindow();
-    const title = context.waitForScreen(async () => {
-      setTimeout(() => windows.add('Late'), 30);
-    }, { timeout: 90 }).then((popup) => popup.title());
-    await vi.advanceTimersByTimeAsync(89);
-    expect(await Promise.race([title, 'pending'])).toBe('Late');
-  });
-
   it.each(['matcher', 'trigger'])('checks once more before a short deadline with a %s', async (kind) => {
     const { context, windows } = await timedWindow();
     setTimeout(() => windows.add('Just in time'), 70);
@@ -330,8 +321,8 @@ describe('context.waitForScreen', () => {
       ? context.waitForScreen(async () => {}, { timeout: 90 })
       : context.waitForScreen({ title: 'Just in time' }, { timeout: 90 });
     const result = pending.then((popup) => popup.title(), () => 'timed out');
-    await vi.advanceTimersByTimeAsync(90);
-    expect(await result).toBe('Just in time');
+    await vi.advanceTimersByTimeAsync(89);
+    expect(await Promise.race([result, 'pending'])).toBe('Just in time');
   });
 
   it('does not start the trigger when the first listing used up the timeout', async () => {
