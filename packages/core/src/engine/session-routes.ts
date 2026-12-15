@@ -340,12 +340,13 @@ export function networkUrlLabel(url: unknown): string {
   const labeled = navigationLabel(trimmed);
   if (labeled !== '') return labeled;
   const withoutQuery = trimmed.replace(/[?#].*$/s, '');
-  if (/^\/[^/?#]*:[^/?#]*@/.test(withoutQuery)) return '';
+  if (/^[/\\][^/?#\\]*:[^/?#\\]*@/.test(withoutQuery)) return '';
   const schemeEnd = withoutQuery.indexOf('://');
-  if (schemeEnd !== -1) {
-    const authorityStart = schemeEnd + 3;
-    const pathStart = withoutQuery.indexOf('/', authorityStart);
-    const authorityEnd = pathStart === -1 ? withoutQuery.length : pathStart;
+  const authorityStart = schemeEnd !== -1 ? schemeEnd + 3 : /^[/\\]{2}/.test(withoutQuery) ? 2 : -1;
+  if (authorityStart !== -1) {
+    const rest = withoutQuery.slice(authorityStart);
+    const sepIndex = rest.search(/[/\\]/);
+    const authorityEnd = sepIndex === -1 ? withoutQuery.length : authorityStart + sepIndex;
     const atIndex = withoutQuery.lastIndexOf('@', authorityEnd - 1);
     if (atIndex >= authorityStart) {
       return `${withoutQuery.slice(0, authorityStart)}${withoutQuery.slice(atIndex + 1)}`;
