@@ -177,6 +177,40 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     expect(result.status, JSON.stringify(result.attempts.at(-1)?.error)).toBe('passed');
   });
 
+  it('keeps test lines on the pinned screen when it closes and reopens behind a surviving tab', async () => {
+    const opened = await client.callTool({ name: 'open_session', arguments: {} });
+    expect(opened.isError).not.toBe(true);
+    const act = async (tool: string, args: Record<string, unknown> = {}): Promise<string> => {
+      const result = await call(tool, args);
+      expect(result.isError, result.text).toBe(false);
+      return result.text;
+    };
+    const tap = async (): Promise<string> => act('tap', { target: nodeId(await act('observe'), /button "Sign in"/) });
+    const line = 'await screen.getByRole("button", "Sign in").tap();';
+    try {
+      await act('run_code', { code: "await context.newScreen('/test-lines');" });
+      await act('switch_tab', { tab: 2 });
+      expect(await tap()).toContain('No test line: it ran on tab 2');
+
+      await act('close_tab', { tab: 1 });
+      expect.soft(await tap()).toMatch(/No test line: .*context\.screens\(\)/);
+      const draft = await act('test_lines');
+      expect.soft(draft).not.toContain(line);
+      expect.soft(draft).toContain('// tap: no test line: it ran on tab 1');
+
+      // The replacement is tab 2 in opening order. The surviving tab is now tab 1.
+      await act('run_code', { code: "await screen.navigate('/test-lines');" });
+      expect.soft(await tap()).toContain(`Test line: ${line}`);
+      await act('switch_tab', { tab: 1 });
+      expect.soft(await tap()).toContain('No test line: it ran on tab 1');
+      await act('run_code', { code: 'await screen.close();' });
+      expect.soft(await tap()).toContain('No test line: it ran on tab 1');
+      expect((await act('test_lines')).split('\n').filter((entry) => entry === line)).toEqual([line]);
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: {} });
+    }
+  });
+
   it('opens a file app at a path relative to its file, so the draft names no directory of this machine', async () => {
     const opened = (await client.callTool({ name: 'open_session', arguments: { config: 'file.config.ts' } })) as { content: { text?: string }[]; isError?: boolean };
     expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);

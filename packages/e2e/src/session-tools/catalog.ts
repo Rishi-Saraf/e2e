@@ -25,7 +25,7 @@ import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, SemanticNode, TargetSession } from '@e2e-dev/core/lib/engine/surface';
+import { diagnosticCall, type LocatorExpression, type SemanticNode, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { projectEntry } from '@e2e-dev/core/lib/internal/paths';
 import { artifactFile, requireScreenshot } from '@e2e-dev/core/lib/run/artifacts';
@@ -62,6 +62,7 @@ export interface CatalogOptions {
   readonly locator: Pick<LocatorEngine, 'readAllNow' | 'operation'>;
   readonly session: {
     readonly artifacts: Pick<TargetSession['artifacts'], 'screenshot'>;
+    readonly windows: Pick<TargetSession['windows'], 'addressable' | 'list'>;
   };
   /** The agent's project tools (`agents.<name>.tools`), served beside the built-in ones. */
   readonly tools: Readonly<Record<string, AgentTool>>;
@@ -98,6 +99,12 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const lines = new SessionTestLines({
     query: locateQuery,
     resolve: (expression) => locator.readAllNow(expression),
+    isPrimary: async () => {
+      const { windows } = options.session;
+      if (!windows.addressable) return undefined;
+      const { activeId, primaryId } = await windows.list(diagnosticCall(locator.operation()));
+      return primaryId !== undefined && primaryId === activeId;
+    },
     redact: options.redaction.redact,
     // The point tools read their points off the screenshot the presenter last sent.
     pointOf: (x, y) => {

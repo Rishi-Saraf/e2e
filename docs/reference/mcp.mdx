@@ -399,6 +399,10 @@ Test line: await screen.getByRole("button", "Sign in").tap();
   and why. A line that would fail is never printed.
 - A failed action prints and records no line. The draft shows an action
   without a line as a `//` comment.
+- A test's `screen` stays on the [first tab](/reference/context#which-screen-a-call-goes-to).
+  For an action on another tab, the draft points you to `context.screens()`,
+  even if that tab is the only one left. On web, `screen.navigate()` or
+  `app.open()` can reopen the first tab and its actions get lines again.
 
 | Action | Line |
 | --- | --- |
