@@ -227,10 +227,10 @@ describe('network tab data', () => {
       method: 'POST',
       url: 'https://example.test/api/orders',
       shortUrl: 'https://example.test/api/orders',
-      status: 200,
+      status: 422,
       durationMs: 42,
       count: 1,
-      severity: 'ok',
+      severity: 'warning',
     });
     expect(formatBytes(82)).toBe('82 B');
     expect(formatBytes(2048)).toBe('2.0 KB');

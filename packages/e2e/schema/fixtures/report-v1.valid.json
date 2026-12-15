@@ -276,15 +276,15 @@
                     "durationMs": 42,
                     "status": "passed",
                     "count": 1,
-                    "detail": "POST https://example.test/api/orders 200",
+                    "detail": "POST https://example.test/api/orders 422",
                     "network": {
                       "method": "POST",
                       "url": "https://example.test/api/orders",
-                      "status": 200,
+                      "status": 422,
                       "resourceType": "fetch",
                       "contentType": "application/json",
-                      "responseBytes": 17,
-                      "responseBody": "{\"orderId\":\"o-1\"}"
+                      "responseBytes": 24,
+                      "responseBody": "{\"error\":\"out of stock\"}"
                     }
                   }
                 ],
