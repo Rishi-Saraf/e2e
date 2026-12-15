@@ -172,6 +172,37 @@ function fakePage(documents: Readonly<Record<string, FakeDocument>>, urls: Reado
           queueMicrotask(() => receive(JSON.stringify({ type: 'error', id, ...document.fails })));
           return;
         }
+        const callName = params.arguments?.[0]?.value;
+        if (callName === 'queryScoped') {
+          const [scopeIds, selector] = JSON.parse(params.arguments?.[1]?.value ?? '[[],""]') as [string[], string];
+          const scopeSet = new Set(scopeIds);
+          const allMatches = document.selected?.[selector] ?? [];
+          const isInsideScope = (candidateId: string): boolean => {
+            let idx = document.ids.indexOf(candidateId);
+            while (idx >= 0) {
+              const parent = document.nodes[idx]?.parent ?? -1;
+              if (parent < 0) return false;
+              if (scopeSet.has(document.ids[parent]!)) return true;
+              idx = parent;
+            }
+            return false;
+          };
+          const ids = allMatches.filter(isInsideScope);
+          answer = { type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'string', value: JSON.stringify({ ids }) } } };
+          queueMicrotask(() => receive(JSON.stringify(answer)));
+          return;
+        }
+        if (callName === 'readWholeTexts') {
+          const [ids] = JSON.parse(params.arguments?.[1]?.value ?? '[[]]') as [string[]];
+          const out: Record<string, string> = {};
+          for (const nodeId of ids) {
+            const idx = document.ids.indexOf(nodeId);
+            if (idx >= 0) out[nodeId] = document.nodes[idx]?.text ?? document.nodes[idx]?.name ?? '';
+          }
+          answer = { type: 'success', id, result: { type: 'success', realm: 'r', result: { type: 'string', value: JSON.stringify(out) } } };
+          queueMicrotask(() => receive(JSON.stringify(answer)));
+          return;
+        }
         const meta = {
           nodes: document.nodes,
           ids: document.ids,
@@ -285,6 +316,15 @@ describe('locateInTab', () => {
     const expression: LocatorExpression = { kind: 'custom', type: 'selector', value: 'button', scope: { kind: 'custom', type: 'frame', value: '#f', source: { kind: 'custom', type: 'selector', value: 'form' } } };
     const { nodes } = await locateInTab(new Tab(new BidiConnection(framedPage()), 'top'), readContext(), expression, Date.now() + 5_000);
     expect(nodes.map((found) => found.name)).toEqual(['Pay']);
+  });
+
+  it('resolves same-frame filter({ has }) inside a frame document', async () => {
+    const formInFrame: LocatorExpression = { kind: 'custom', type: 'frame', value: '#f', source: { kind: 'custom', type: 'selector', value: 'form' } };
+    const buttonInFrame: LocatorExpression = { kind: 'custom', type: 'frame', value: '#f', source: { kind: 'custom', type: 'selector', value: 'button' } };
+    const expression: LocatorExpression = { kind: 'filter', source: formInFrame, has: buttonInFrame };
+    const { nodes } = await locateInTab(new Tab(new BidiConnection(framedPage()), 'top'), readContext(), expression, Date.now() + 5_000);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]?.role).toBe('form');
   });
 
   it('answers a query scoped to a frame locator in the frame document', async () => {

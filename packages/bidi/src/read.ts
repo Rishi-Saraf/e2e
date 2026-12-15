@@ -102,21 +102,34 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
   const filter = step === undefined ? walk.filter : step.filter;
   const enterFrames = step === undefined ? walk.enterFrames : step.enterFrames;
   const frameSelectors = step === undefined ? walk.frameSelectors : step.frameSelectors;
-  const reservedCount = walk.mode === 'tree' ? budget : LOCATE_ID_BATCH;
-  const idSeed = walk.context.reserveIds(reservedCount);
-  const options: ReadOptions = {
-    testIdAttribute: walk.context.testIdAttribute,
-    secureFieldSelector: SECURE_FIELD_SELECTOR,
-    mode:
-      walk.mode === 'tree'
-        ? { kind: 'tree', maxNodes: budget, idSeed, nameLimit: OBSERVED_NAME_LIMIT, textLimit: OBSERVED_TEXT_LIMIT }
-        : { kind: 'all', maxNodes: budget, idSeed, ...(filter === undefined ? {} : { filter }) },
-  };
-  const answer = await pageRead(walk.tab.connection, browsingContext, options, selectors, walk.context.base64Transfer);
+  let answer: ReadAnswer;
+  if (walk.mode === 'tree') {
+    const idSeed = walk.context.reserveIds(budget);
+    const options: ReadOptions = {
+      testIdAttribute: walk.context.testIdAttribute,
+      secureFieldSelector: SECURE_FIELD_SELECTOR,
+      mode: { kind: 'tree', maxNodes: budget, idSeed, nameLimit: OBSERVED_NAME_LIMIT, textLimit: OBSERVED_TEXT_LIMIT },
+    };
+    answer = await pageRead(walk.tab.connection, browsingContext, options, selectors, walk.context.base64Transfer);
+  } else {
+    // Always reserve the full `maxNodes` block before calling `pageRead` so the page can never stamp past the reserved range.
+    // On huge pages (> LOCATE_ID_BATCH elements), double the reserved block and re-read until the document fits untruncated.
+    let batch = Math.min(budget, LOCATE_ID_BATCH);
+    while (true) {
+      const idSeed = walk.context.reserveIds(batch);
+      const options: ReadOptions = {
+        testIdAttribute: walk.context.testIdAttribute,
+        secureFieldSelector: SECURE_FIELD_SELECTOR,
+        mode: { kind: 'all', maxNodes: batch, idSeed, ...(filter === undefined ? {} : { filter }) },
+      };
+      answer = await pageRead(walk.tab.connection, browsingContext, options, selectors, walk.context.base64Transfer);
+      if (!answer.truncated || batch >= budget) break;
+      batch = Math.min(budget, batch * 2);
+    }
+  }
   const invalid = Object.entries(answer.invalid)[0];
   if (invalid !== undefined) throw new TestError('INVALID_LOCATOR', `the selector ${JSON.stringify(invalid[0])} is not one the page can read: ${invalid[1]}`);
   const { nodes } = answer;
-  if (nodes.length > reservedCount) walk.context.reserveIds(nodes.length - reservedCount);
   const ids = [...answer.ids];
   if (!Array.isArray(ids) || ids.length !== nodes.length || nodes.length === 0) throw stale('the page had no document to read');
   walk.tab.remember(browsingContext, ids);
@@ -392,6 +405,11 @@ function directFilter(expression: LocatorExpression): AllCandidateFilter | undef
   const core = unwrapIndex(expression);
   if (core.kind === 'query' && core.scope === undefined) {
     switch (core.query.kind) {
+      case 'role':
+        // `visible: true` queries exclude 0x0 elements anyway, so the fast in-page role filter is exact for them.
+        return core.query.value.kind === 'string' && core.query.visible === true
+          ? { kind: 'role', role: core.query.value.value }
+          : undefined;
       case 'label':
         return { kind: 'label' };
       case 'testId':
@@ -598,6 +616,31 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
     }
   };
 
+  /** Strips `count` matching outer `frame` wrappers from an inner `has`/`hasNot` locator already validated to share the same frame chain. */
+  const stripOuterFrames = (expr: LocatorExpression, count: number): LocatorExpression => {
+    if (count === 0) return expr;
+    switch (expr.kind) {
+      case 'custom': {
+        const node = bidiNode(expr);
+        if (node.kind === 'frame') return stripOuterFrames(node.source, count - 1);
+        return node.scope === undefined ? expr : { ...expr, scope: stripOuterFrames(node.scope, count) };
+      }
+      case 'query':
+        return expr.scope === undefined ? expr : { ...expr, scope: stripOuterFrames(expr.scope, count) };
+      case 'filter':
+        return {
+          ...expr,
+          source: stripOuterFrames(expr.source, count),
+          ...(expr.has === undefined ? {} : { has: stripOuterFrames(expr.has, count) }),
+          ...(expr.hasNot === undefined ? {} : { hasNot: stripOuterFrames(expr.hasNot, count) }),
+        };
+      case 'index':
+        return { ...expr, source: stripOuterFrames(expr.source, count) };
+      case 'union':
+        return { ...expr, left: stripOuterFrames(expr.left, count), right: stripOuterFrames(expr.right, count) };
+    }
+  };
+
   const scopeRoots = new Map<string, readonly SemanticNode[]>([[tab.context, [read.tree]]]);
   /** Rewrites `frame`, scoped `selector` (`within`), `role` parity, and whole-text `filter` parts into marked selectors. */
   const rewrite = async (part: LocatorExpression, scope: string): Promise<LocatorExpression> => {
@@ -612,13 +655,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
           const document = documentIn(within) ?? scope;
           const scopeMatches = resolveExpression(within, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) });
           const scopePageIds = scopeMatches.map((m) => (m.ref.id === ROOT_ID ? (tab.rootPageId ?? m.ref.id) : m.ref.id));
-          const scopedRes = await pageCall(tab.connection, document, 'queryScoped', scopePageIds, node.selector).catch(() => null);
-          if (scopedRes === null || scopedRes === undefined) {
-            return markOf(
-              resolveExpression({ ...part, scope: within }, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, labels, custom: answerIn(document) }),
-              document,
-            );
-          }
+          const scopedRes = await pageCall(tab.connection, document, 'queryScoped', scopePageIds, node.selector);
           if (scopedRes.invalid !== undefined) {
             throw new TestError('INVALID_LOCATOR', `the selector ${JSON.stringify(node.selector)} is not one the page can read: ${scopedRes.invalid}`);
           }
@@ -645,7 +682,8 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
         const document = (within === undefined ? undefined : documentIn(within)) ?? scope;
         const query = within === undefined ? part : { ...part, scope: within };
         const roots = documentRoots(document, scopeRoots.get(document) ?? []);
-        const effectiveRoots = part.query.kind === 'role' ? adjustForRole(roots) : roots;
+        // Only exempt 0x0 ARIA-visible elements when the caller did not explicitly ask for layout `visible: true` or `visible: false`.
+        const effectiveRoots = part.query.kind === 'role' && part.query.visible === undefined ? adjustForRole(roots) : roots;
         let matched = resolveExpression(query, effectiveRoots, { textQuery: 'text', offTree, labels, custom: answerIn(document) });
         if (part.query.kind === 'role') {
           if (part.query.states?.checked !== undefined && read.mixedChecked.size > 0) {
@@ -662,8 +700,11 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
         const source = await rewrite(part.source, scope);
         if (part.has !== undefined || part.hasNot !== undefined) oneDocument(source, scope);
         const inside = documentIn(source) ?? scope;
-        const has = part.has === undefined ? undefined : await rewrite(part.has, inside);
-        const hasNot = part.hasNot === undefined ? undefined : await rewrite(part.hasNot, inside);
+        const sourceFrameDepth = framesAlong(part.source).length;
+        const innerHas = part.has === undefined ? undefined : hasFrame(part.has) ? stripOuterFrames(part.has, sourceFrameDepth) : part.has;
+        const innerHasNot = part.hasNot === undefined ? undefined : hasFrame(part.hasNot) ? stripOuterFrames(part.hasNot, sourceFrameDepth) : part.hasNot;
+        const has = innerHas === undefined ? undefined : await rewrite(innerHas, inside);
+        const hasNot = innerHasNot === undefined ? undefined : await rewrite(innerHasNot, inside);
         if (part.hasText === undefined && part.hasNotText === undefined) {
           return {
             ...part,
@@ -672,7 +713,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
             ...(hasNot === undefined ? {} : { hasNot }),
           };
         }
-        // Match `hasText` / `hasNotText` against each candidate's raw DOM `textContent` (fallback to semantic text in unit tests).
+        // Match `hasText` / `hasNotText` against each candidate's shadow-aware DOM text.
         const baseFilter: LocatorExpression =
           has === undefined && hasNot === undefined
             ? source
@@ -684,10 +725,9 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
           custom: answerIn(inside),
         });
         const pageIds = candidates.map((n) => (n.ref.id === ROOT_ID ? (tab.rootPageId ?? n.ref.id) : n.ref.id));
-        const rawTexts = pageIds.length === 0 ? {} : await pageCall(tab.connection, inside, 'readWholeTexts', pageIds).catch(() => ({} as Record<string, string>));
+        const rawTexts = pageIds.length === 0 ? {} : await pageCall(tab.connection, inside, 'readWholeTexts', pageIds);
         const kept = candidates.filter((node, idx) => {
-          const raw = rawTexts[pageIds[idx]!];
-          const text = raw !== undefined ? raw : (node.text ?? node.name ?? node.value ?? '');
+          const text = rawTexts[pageIds[idx]!] ?? '';
           if (part.hasText !== undefined && !matchesText(text, part.hasText)) return false;
           if (part.hasNotText !== undefined && matchesText(text, part.hasNotText)) return false;
           return true;

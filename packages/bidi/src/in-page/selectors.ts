@@ -167,7 +167,7 @@ export function createSelectorEngine() {
 
   /** Parses one part into `{ engine, body }`. */
   const parsePart = (part: string): { readonly engine: string; readonly body: string } => {
-    if (part.startsWith('//') || part.startsWith('..') || part.startsWith('/')) return { engine: 'xpath', body: part };
+    if (/^\(*\/\//.test(part) || part.startsWith('..') || part.startsWith('/')) return { engine: 'xpath', body: part };
     if (part.startsWith('"') || part.startsWith("'")) return { engine: 'text', body: part };
     const match = /^([A-Za-z][A-Za-z0-9_-]*)\s*=(.*)$/s.exec(part);
     if (match !== null) {
@@ -224,11 +224,43 @@ export function createSelectorEngine() {
     return (text) => normalizeText(text).toLowerCase().includes(needle);
   };
 
+  /** Shadow-aware element text (light DOM + open shadow roots, skipping script/style/noscript). */
   const elementText = (el: Element): string => {
     if (el instanceof HTMLInputElement && (el.type === 'button' || el.type === 'submit' || el.type === 'reset')) {
       return el.value;
     }
-    return el.textContent ?? '';
+    const collect = (node: Node): string => {
+      if (node.nodeType === 3) return node.nodeValue ?? '';
+      if (node instanceof Element) {
+        if (node.localName === 'script' || node.localName === 'style' || node.localName === 'noscript') return '';
+        if (node instanceof HTMLInputElement && (node.type === 'button' || node.type === 'submit' || node.type === 'reset')) {
+          return node.value;
+        }
+        let out = '';
+        if (node.shadowRoot !== null) {
+          for (let cur = node.shadowRoot.firstChild; cur !== null; cur = cur.nextSibling) out += collect(cur);
+        }
+        for (let cur = node.firstChild; cur !== null; cur = cur.nextSibling) out += collect(cur);
+        return out;
+      }
+      return '';
+    };
+    return collect(el);
+  };
+
+  /** True if any descendant (including inside open shadow roots) satisfies `pred`. */
+  const hasDescendantMatching = (el: Element, pred: (desc: Element) => boolean): boolean => {
+    const checkChildren = (parent: ParentNode): boolean => {
+      for (let child = parent.firstElementChild; child !== null; child = child.nextElementSibling) {
+        if (child.localName === 'script' || child.localName === 'style' || child.localName === 'noscript') continue;
+        if (pred(child)) return true;
+        if (child.shadowRoot !== null && checkChildren(child.shadowRoot)) return true;
+        if (checkChildren(child)) return true;
+      }
+      return false;
+    };
+    if (el.shadowRoot !== null && checkChildren(el.shadowRoot)) return true;
+    return checkChildren(el);
   };
 
   /** Splits a single complex CSS selector into `{ combinator, compound }[]`. */
@@ -438,15 +470,19 @@ export function createSelectorEngine() {
         if (!normalizeText(elementText(el)).toLowerCase().includes(needle)) return false;
       } else if (p.name === 'text') {
         const needle = normalizeText(parseQuotedString(p.arg ?? '', 'text')).toLowerCase();
-        if (!normalizeText(elementText(el)).toLowerCase().includes(needle)) return false;
+        const pred = (node: Element): boolean => normalizeText(elementText(node)).toLowerCase().includes(needle);
+        if (!pred(el) || hasDescendantMatching(el, pred)) return false;
       } else if (p.name === 'text-is') {
         const exact = normalizeText(parseQuotedString(p.arg ?? '', 'text-is'));
-        if (normalizeText(elementText(el)) !== exact) return false;
+        const pred = (node: Element): boolean => normalizeText(elementText(node)) === exact;
+        if (!pred(el) || hasDescendantMatching(el, pred)) return false;
       } else if (p.name === 'text-matches') {
         const args = splitTopLevel(p.arg ?? '', ',');
         const pat = parseQuotedString(args[0] ?? '', 'text-matches');
         const flags = args[1] !== undefined ? parseQuotedString(args[1], 'text-matches').replace(/[gy]/g, '') : '';
-        if (!new RegExp(pat, flags).test(normalizeText(elementText(el)))) return false;
+        const re = new RegExp(pat, flags);
+        const pred = (node: Element): boolean => re.test(normalizeText(elementText(node)));
+        if (!pred(el) || hasDescendantMatching(el, pred)) return false;
       } else if (p.name === 'is' || p.name === 'where') {
         // Forgiving selector list: invalid branches are dropped.
         const branches = splitTopLevel(p.arg ?? '', ',');
@@ -611,7 +647,9 @@ export function createSelectorEngine() {
         const out: Element[] = [];
         const seen = new Set<Element>();
         for (const root of roots) {
-          const result = document.evaluate(part.body, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+          // Scope leading `/` or `(//...` relative to `root` when `root` is an Element, matching Playwright.
+          const expr = root instanceof Element ? part.body.replace(/^(\(*)\//, '$1./') : part.body;
+          const result = document.evaluate(expr, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
           for (let i = 0; i < result.snapshotLength; i += 1) {
             const node = result.snapshotItem(i);
             if (node instanceof Element && !seen.has(node)) {
@@ -642,19 +680,37 @@ export function createSelectorEngine() {
       }
       case 'text': {
         const match = parseTextMatcher(part.body);
-        const matched: Element[] = [];
+        const out: Element[] = [];
         const seen = new Set<Element>();
-        for (const root of roots) {
-          for (const el of collectSubtree(root, false)) {
-            if (el.localName === 'script' || el.localName === 'style' || el.localName === 'noscript') continue;
-            if (match(elementText(el)) && !seen.has(el)) {
-              seen.add(el);
-              matched.push(el);
-            }
+        // O(n) single-pass post-order traversal: an element matches iff it matches and no descendant matches.
+        const visitChildren = (parent: ParentNode): boolean => {
+          let any = false;
+          for (let child = parent.firstElementChild; child !== null; child = child.nextElementSibling) {
+            if (visitElement(child)) any = true;
           }
+          return any;
+        };
+        const visitElement = (el: Element): boolean => {
+          if (el.localName === 'script' || el.localName === 'style' || el.localName === 'noscript') return false;
+          const selfMatches = match(elementText(el));
+          // Optimization: if a substring/exact matcher failed on `el`, check children only for regex/exact cases (exact/regex can match a child even when whole parent text doesn't!).
+          let childMatched = false;
+          if (el.shadowRoot !== null && visitChildren(el.shadowRoot)) childMatched = true;
+          if (visitChildren(el)) childMatched = true;
+          if (selfMatches && !childMatched) {
+            if (!seen.has(el)) {
+              seen.add(el);
+              out.push(el);
+            }
+            return true;
+          }
+          return selfMatches || childMatched;
+        };
+        for (const root of roots) {
+          if (root instanceof Element) visitElement(root);
+          else visitChildren(root);
         }
-        // Keep only innermost matches.
-        return matched.filter((el) => !matched.some((other) => other !== el && el.contains(other)));
+        return out;
       }
       case 'nth': {
         const n = Number(part.body);
@@ -681,8 +737,12 @@ export function createSelectorEngine() {
     for (const part of parts) {
       if (part.engine === 'css') {
         const cleaned = stripCssComments(part.body).trim();
+        if (cleaned === '') throw new Error(`Empty CSS selector in ${JSON.stringify(selector)}`);
         for (const branch of splitTopLevel(cleaned, ',')) {
-          for (const tok of splitComplex(branch)) parseCompound(tok.compound);
+          if (branch.trim() === '') throw new Error(`Empty CSS selector branch in ${JSON.stringify(selector)}`);
+          const toks = splitComplex(branch);
+          if (toks.length === 0) throw new Error(`Invalid CSS selector ${JSON.stringify(branch)}`);
+          for (const tok of toks) parseCompound(tok.compound);
         }
       } else if (part.engine === 'nth') {
         if (!Number.isInteger(Number(part.body))) throw new Error(`Invalid nth= index: ${JSON.stringify(part.body)}`);

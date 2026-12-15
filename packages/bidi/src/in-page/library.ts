@@ -43,21 +43,6 @@ export function createPageLibrary(deps: PageLibraryDeps) {
     return found;
   };
   const shadowOf = (el: Element): ShadowRoot | null => el.shadowRoot ?? closedRoots?.get(el) ?? null;
-  const collectRoots = (): (Document | ShadowRoot)[] => {
-    const roots: (Document | ShadowRoot)[] = [document];
-    const visit = (root: Document | ShadowRoot): void => {
-      const all = typeof (root as Document).getElementsByTagName === 'function' ? (root as Document).getElementsByTagName('*') : root.querySelectorAll('*');
-      for (let index = 0; index < all.length; index += 1) {
-        const shadow = shadowOf(all[index]!);
-        if (shadow !== null) {
-          roots.push(shadow);
-          visit(shadow);
-        }
-      }
-    };
-    visit(document);
-    return roots;
-  };
   /** Whether `el` is hidden by CSS/HTML/ARIA (`display: none`, `visibility: hidden`, `[hidden]`, closed `<details>`, or `aria-hidden="true"`), NOT merely 0x0 size (matching Playwright `getByRole`). */
   const isRoleHidden = (el: Element): boolean => {
     let cur: Element | null = el;
@@ -147,19 +132,6 @@ export function createPageLibrary(deps: PageLibraryDeps) {
           invalid[selector] = error instanceof Error ? error.message : String(error);
         }
       }
-      // Under a role candidate filter, keep 0x0 ARIA-visible elements (such as closed <select> <option>s and empty [role] elements) so Playwright's getByRole finds them.
-      if (options.mode.kind === 'all' && options.mode.filter?.kind === 'role') {
-        const wantedRole = options.mode.filter.role;
-        for (const root of collectRoots()) {
-          const all = typeof (root as Document).getElementsByTagName === 'function' ? (root as Document).getElementsByTagName('*') : root.querySelectorAll('*');
-          for (let index = 0; index < all.length; index += 1) {
-            const el = all[index]!;
-            if ((wantedRole === 'option' && el.localName === 'option') || el.getAttribute('role') === wantedRole) {
-              if (!isRoleHidden(el)) keep.add(el);
-            }
-          }
-        }
-      }
       const read = readSemantics(document.documentElement, { ...options, registry: registryKey, keep });
       const listed = new Set(read.ids);
       const selected: Record<string, string[]> = Object.create(null);
@@ -221,13 +193,25 @@ export function createPageLibrary(deps: PageLibraryDeps) {
       const registry = Reflect.get(globalThis, Symbol.for(registryKey)) as Map<string, WeakRef<Node>> | undefined;
       const out: Record<string, string> = Object.create(null);
       if (registry === undefined) return out;
+      const collectText = (node: Node): string => {
+        if (node.nodeType === 3) return node.nodeValue ?? '';
+        if (node instanceof Element) {
+          if (node.localName === 'script' || node.localName === 'style' || node.localName === 'noscript') return '';
+          if (node instanceof HTMLInputElement && (node.type === 'button' || node.type === 'submit' || node.type === 'reset')) {
+            return node.value;
+          }
+          let text = '';
+          if (node.shadowRoot !== null) {
+            for (let cur = node.shadowRoot.firstChild; cur !== null; cur = cur.nextSibling) text += collectText(cur);
+          }
+          for (let cur = node.firstChild; cur !== null; cur = cur.nextSibling) text += collectText(cur);
+          return text;
+        }
+        return '';
+      };
       for (const id of ids) {
         const node = registry.get(id)?.deref();
-        if (node instanceof Element) {
-          out[id] = node instanceof HTMLInputElement && (node.type === 'button' || node.type === 'submit' || node.type === 'reset')
-            ? node.value
-            : (node.textContent ?? '');
-        }
+        if (node instanceof Element) out[id] = collectText(node);
       }
       return out;
     },
