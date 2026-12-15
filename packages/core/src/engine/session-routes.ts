@@ -341,8 +341,8 @@ export function networkUrlLabel(url: unknown): string {
   if (labeled !== '') return labeled;
   const withoutQuery = trimmed.replace(/[?#].*$/s, '');
   if (/^[/\\][^/?#\\]*:[^/?#\\]*@/.test(withoutQuery)) return '';
-  const schemeEnd = withoutQuery.indexOf('://');
-  const authorityStart = schemeEnd !== -1 ? schemeEnd + 3 : /^[/\\]{2}/.test(withoutQuery) ? 2 : -1;
+  const scheme = /^[a-zA-Z][a-zA-Z\d+.-]*:[/\\]{2}/.exec(withoutQuery);
+  const authorityStart = scheme !== null ? scheme[0].length : /^[/\\]{2}/.test(withoutQuery) ? 2 : -1;
   if (authorityStart !== -1) {
     const rest = withoutQuery.slice(authorityStart);
     const sepIndex = rest.search(/[/\\]/);

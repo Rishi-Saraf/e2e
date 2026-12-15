@@ -199,9 +199,9 @@ describe('app log', () => {
     try {
       const opened = await openHandle(worker, { traced: true });
       try {
-        const browser = browserOf(opened.handle, [], { action: 30_000, test: 30_000 });
-        await browser.goto('/traced');
-        await browser.evaluate(() => (window as unknown as { tracedDone: Promise<boolean> }).tracedDone);
+        const browser = driverOf(opened.handle, [], { action: 30_000, test: 30_000 });
+        await browser.shown.navigate('/traced');
+        await browser.shown.evaluate(() => (window as unknown as { tracedDone: Promise<boolean> }).tracedDone);
         await opened.handle.flush(operation());
         const network = opened.events.filter((event): event is Extract<EngineEvent, { type: 'network' }> => event.type === 'network');
         // 2xx static subresource is skipped; 404 script is kept.
@@ -279,19 +279,19 @@ describe('app log', () => {
       try {
         const opened = await openHandle(httpApp.worker, { traced: true });
         try {
-          const browser = browserOf(opened.handle, [], { action: 30_000, test: 30_000 });
-          await browser.goto('/polling');
+          const browser = driverOf(opened.handle, [], { action: 30_000, test: 30_000 });
+          await browser.shown.navigate('/polling');
           // Continuous overlapping JSON polling with flushed headers must not hold flush past its short deadline,
           // and a stalled 503 with open body must still be emitted by flush().
           await expect.poll(
-            () => browser.evaluate(() => ({
+            () => browser.shown.evaluate(() => ({
               slow: (window as unknown as { slowHeaders?: number }).slowHeaders ?? 0,
               stalled: (window as unknown as { stalledHeaders?: number }).stalledHeaders ?? 0,
             })),
             { timeout: 5_000 },
           ).toEqual({ slow: expect.any(Number), stalled: 1 });
           await expect.poll(
-            () => browser.evaluate(() => (window as unknown as { slowHeaders?: number }).slowHeaders ?? 0),
+            () => browser.shown.evaluate(() => (window as unknown as { slowHeaders?: number }).slowHeaders ?? 0),
             { timeout: 5_000 },
           ).toBeGreaterThanOrEqual(2);
           const started = Date.now();

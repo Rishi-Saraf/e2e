@@ -1370,7 +1370,7 @@ export class StepRecorder {
     let fallback: StepRecord | undefined;
     for (let index = this.steps.length - 1; index >= 0; index -= 1) {
       const candidate = this.steps[index]!;
-      if (!isOwnStep(candidate) || candidate.kind === 'step') continue;
+      if (candidate.actor !== this.actor || candidate.kind === 'step') continue;
       const stepMs = Date.parse(candidate.startedAt);
       if (!Number.isFinite(stepMs) || stepMs > eventMs) continue;
       if (this.active.has(candidate.id) || eventMs <= stepMs + candidate.durationMs) {
@@ -1410,7 +1410,7 @@ export class StepRecorder {
       last.network.status === raw.status &&
       (last.network.error === undefined) === (raw.error === undefined);
     if (!mightFold) {
-      if (this.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
+      if (this.report.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
       if ((stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) && (!isError || oldestInfoIndex === -1)) {
         return;
       }
@@ -1439,7 +1439,7 @@ export class StepRecorder {
     let storedNetwork = redacted;
     let bodyCharsCharged = 0;
     if (redacted.responseBody !== undefined) {
-      if (this.networkBodyChars + redacted.responseBody.length <= NETWORK_LOG_LIMITS.errorBodyBudgetChars) {
+      if (this.report.networkBodyChars + redacted.responseBody.length <= NETWORK_LOG_LIMITS.errorBodyBudgetChars) {
         bodyCharsCharged = redacted.responseBody.length;
       } else {
         const { responseBody: _dropped, ...withoutBody } = redacted;
@@ -1451,18 +1451,18 @@ export class StepRecorder {
       return;
     }
 
-    if (this.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
+    if (this.report.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
 
     // Enforce per-step cap; an error/warning may evict the oldest 2xx/3xx request on the step and refund its count quota.
     if (stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) {
       if (!isError || oldestInfoIndex === -1) return;
       target.events.splice(oldestInfoIndex, 1);
-      this.networkCounts.info = Math.max(0, this.networkCounts.info - 1);
+      this.report.networkCounts.info = Math.max(0, this.report.networkCounts.info - 1);
     }
     if (target.events.length >= this.maxEventsPerStep) return;
 
-    this.networkBodyChars += bodyCharsCharged;
-    this.networkCounts[bucket] += 1;
+    this.report.networkBodyChars += bodyCharsCharged;
+    this.report.networkCounts[bucket] += 1;
     this.appendEvent(target, { kind: 'network', startedAt, durationMs, status, count: 1, detail, network: storedNetwork });
   }
 

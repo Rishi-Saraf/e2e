@@ -660,7 +660,8 @@ describe('network trace redaction policy', () => {
           resourceType: 'fetch',
           durationMs: 8,
         });
-        // Protocol-relative URL with raw userinfo and a redacted secret in the host must still strip userinfo and query.
+        // Protocol-relative URLs with raw userinfo and a redacted secret in the host must still strip userinfo and query,
+        // even when `://` appears later in the path.
         fake.emit(index, {
           type: 'network',
           method: 'GET',
@@ -668,6 +669,14 @@ describe('network trace redaction policy', () => {
           status: 200,
           resourceType: 'fetch',
           durationMs: 5,
+        });
+        fake.emit(index, {
+          type: 'network',
+          method: 'GET',
+          url: `//cbUser:rawCbPass@${tenant}.example.test/cb/https://other/api?token=unregistered-query#private-frag`,
+          status: 200,
+          resourceType: 'fetch',
+          durationMs: 6,
         });
         fake.emit(index, {
           type: 'network',
@@ -710,6 +719,7 @@ test('redacts network failure secrets', async ({ app, screen }) => {
         'https://<secret:tenant>.example.test/api/session',
         '<secret:webhook>',
         '//<secret:tenant>.example.test/api/proto',
+        '//<secret:tenant>.example.test/cb/https://other/api',
         'https://<secret:tenant>.example.test/api/orders/<secret:apiKey>',
       ]);
       expect(netEvents[0]!.network?.responseBody).toBeUndefined();
@@ -730,6 +740,8 @@ test('redacts network failure secrets', async ({ app, screen }) => {
         expect(output).not.toContain('x9secretWebhook');
         expect(output).not.toContain('protoUser');
         expect(output).not.toContain('rawProtoPass');
+        expect(output).not.toContain('cbUser');
+        expect(output).not.toContain('rawCbPass');
         expect(output).not.toContain('unregistered-query');
         expect(output).not.toContain('private-frag');
         expect(output).not.toContain('unregistered-2xx-body');
