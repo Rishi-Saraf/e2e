@@ -210,6 +210,16 @@ export interface SessionApp {
   reset(operation: EngineCall): Promise<void>;
 }
 
+/** An opaque identity shared by listings for as long as the session knows the window is open. */
+export interface SessionWindow extends EngineScreen {
+  readonly identity: object;
+}
+
+/** A listing with each window's session identity. */
+interface SessionWindowList extends EngineScreenList {
+  readonly screens: readonly SessionWindow[];
+}
+
 /**
  * The session's tabs or windows (`EngineScreens`). Named `windows` here,
  * since `TargetSession.screens` is the trace's route. Each member fails with
@@ -221,10 +231,10 @@ export interface SessionWindows {
   /** Whether the engine opens a blank screen on request (`EngineScreens.open`). */
   readonly opens: boolean;
   /** The open screens, the first one (`primaryId`) at the front, the rest in the engine's order. */
-  list(operation: SessionCall): Promise<EngineScreenList>;
+  list(operation: SessionCall): Promise<SessionWindowList>;
   focus(id: string, operation: EngineCall): Promise<void>;
   close(id: string, operation: EngineCall): Promise<void>;
-  open(operation: EngineCall): Promise<EngineScreen>;
+  open(operation: EngineCall): Promise<SessionWindow>;
   readonly hasUrl: boolean;
   url(operation: SessionCall): Promise<string>;
   title(operation: SessionCall): Promise<string>;

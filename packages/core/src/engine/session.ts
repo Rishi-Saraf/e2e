@@ -59,6 +59,8 @@ import {
   type SessionArtifacts,
   type SessionVideoSegment,
   type SessionCall,
+  type SessionWindow,
+  type SessionWindows,
   type TargetSession,
 } from './surface.ts';
 
@@ -283,28 +285,37 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   // What the session remembers of one screen. Each screen an operation names has
   // its own, and so do the calls that name none: a ref never crosses screens.
   interface ScreenMemory {
+    readonly identity: object;
     /** The root ref of the newest observation, the address of a viewport swipe; unset until the first observation. */
     root: NodeRef | undefined;
     /** Only the newest revision per id is needed to reject superseded actions. */
     readonly located: Map<string, string>;
   }
   const memories = new Map<string, ScreenMemory>();
-  const memory = (operation: EngineCall): ScreenMemory => {
-    const key = operation.screenId ?? ACTIVE_SCREEN;
+  const screenMemory = (key: string): ScreenMemory => {
     let held = memories.get(key);
     if (held === undefined) {
-      held = { root: undefined, located: new Map() };
+      held = { identity: {}, root: undefined, located: new Map() };
       memories.set(key, held);
     }
     return held;
   };
 
+  const memory = (operation: EngineCall): ScreenMemory => screenMemory(operation.screenId ?? ACTIVE_SCREEN);
+
+  /** A late listing must neither forget a newly opened window nor bring a closed one back. */
+  const windowOf = (screen: EngineScreen, before?: ReadonlyMap<string, ScreenMemory>): SessionWindow => {
+    const { id, title, location } = checkScreen(screen);
+    const { identity } = before?.get(id) ?? screenMemory(id);
+    return location === undefined ? { id, title, identity } : { id, title, location, identity };
+  };
+
   /** Drops what is remembered of the screens `listed` no longer holds; the calls that name no screen keep theirs. */
-  const forgetClosedScreens = ({ screens: listed, primaryId }: EngineScreenList): void => {
+  const forgetClosedScreens = ({ screens: listed, primaryId }: EngineScreenList, before: ReadonlyMap<string, ScreenMemory>): void => {
     const open = new Set(listed.map((screen) => screen.id));
     if (primaryId !== undefined && open.has(primaryId)) open.add(FIRST_SCREEN);
-    for (const key of memories.keys()) {
-      if (key !== ACTIVE_SCREEN && !open.has(key)) memories.delete(key);
+    for (const [key, previous] of before) {
+      if (key !== ACTIVE_SCREEN && !open.has(key) && memories.get(key) === previous) memories.delete(key);
     }
   };
   /** A screen the engine reported, refused when its id is the name of the first screen: a call naming it would go to another screen. */
@@ -674,12 +685,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** The open screens with the first one at the front, the rest in the engine's order. */
-  const listWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
+  const listWindows: SessionWindows['list'] = async (operation) => {
+    const before = new Map(memories);
     const list = await retryListing(listScreensRaw, operation);
-    const listed = list.screens.map(checkScreen);
-    forgetClosedScreens(list);
+    const listed = list.screens.map((screen) => windowOf(screen, before));
+    forgetClosedScreens(list, before);
     const first = listed.findIndex((screen) => screen.id === list.primaryId);
-    return first <= 0 ? list : { ...list, screens: [listed[first]!, ...listed.slice(0, first), ...listed.slice(first + 1)] };
+    if (first > 0) listed.unshift(...listed.splice(first, 1));
+    return { screens: listed, primaryId: list.primaryId, activeId: list.activeId };
   };
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
@@ -864,7 +877,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         await closeScreenRaw(operation, { id });
         memories.delete(id);
       },
-      open: async (operation) => checkScreen(await openScreenRaw(operation)),
+      open: async (operation) => windowOf(await openScreenRaw(operation)),
       get hasUrl() {
         return handle?.screens?.url !== undefined;
       },

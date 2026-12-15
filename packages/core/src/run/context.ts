@@ -2,7 +2,7 @@
 
 import { isRegExp } from 'node:util/types';
 import { FIRST_SCREEN } from '../engine/contract.ts';
-import type { EngineScreen } from '../engine/surface.ts';
+import type { EngineScreen, SessionWindow } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
@@ -80,7 +80,7 @@ export function addMembers<T extends object>(core: T, members: object, what: str
  * The window members of the screen `id` names over `context`, whose engine
  * addresses screens. `id` is an engine id, or `FIRST_SCREEN` for the pinned one.
  */
-function windowMembers(context: ScreenContext, id: string, onClosed?: () => void): Omit<WindowScreen, keyof Screen> {
+function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, keyof Screen> {
   const { engine, steps } = context;
   const { windows } = engine.session;
   const status = async (): Promise<'active' | 'background' | 'closed'> => {
@@ -88,10 +88,7 @@ function windowMembers(context: ScreenContext, id: string, onClosed?: () => void
     const { screenId: _screen, ...operation } = engine.operation();
     const { screens, primaryId, activeId } = await windows.list(operation);
     const target = id === FIRST_SCREEN ? primaryId : id;
-    if (!screens.some((screen) => screen.id === target)) {
-      onClosed?.();
-      return 'closed';
-    }
+    if (!screens.some((screen) => screen.id === target)) return 'closed';
     return target === activeId ? 'active' : 'background';
   };
   const read = async (key: 'url' | 'title'): Promise<string> => {
@@ -118,7 +115,6 @@ function windowMembers(context: ScreenContext, id: string, onClosed?: () => void
         if ((await status()) === 'closed') return;
         try {
           await windows.close(id, engine.operation());
-          onClosed?.();
         } catch (error) {
           // It closed between the listing and the call, by itself or through a second close().
           if ((await status()) !== 'closed') throw error;
@@ -263,57 +259,24 @@ function withEngineMembers<Built extends object>(context: Built, parts: ContextP
   return parts.members === undefined ? context : addMembers(context, parts.members(), 'context', [...CORE_CONTEXT_MEMBERS, Symbol.asyncDispose]);
 }
 
-/** One screen wrapper per window, retained while the window is open. */
-function trackedWindows(parts: ContextParts) {
-  const { base } = parts;
-  const { engine } = base;
-  const { windows } = engine.session;
-
-  // Build engine extensions once per open screen, even if the caller drops its reference.
-  const open = new Map<string, WindowScreen>();
-
-  // A late listing can still name a closed screen. Return the caller's object without keeping it alive again.
-  const retired = new Map<string, WeakRef<WindowScreen>>();
-  const collected = new FinalizationRegistry<string>((id) => {
-    if (retired.get(id)?.deref() === undefined) retired.delete(id);
-  });
-  /** Preserve identity only while a caller can still compare the screen. */
-  const retire = (id: string): void => {
-    const screen = open.get(id);
-    if (screen === undefined) return;
-    open.delete(id);
-    retired.set(id, new WeakRef(screen));
-    collected.register(screen, id);
-  };
-
-  /** Only retire screens known before the listing started. A new tab can open while it is pending. */
-  const list: typeof windows.list = async (operation) => {
-    const missing = new Set(open.keys());
-    const listed = await windows.list(operation);
-    for (const screen of listed.screens) missing.delete(screen.id);
-    for (const id of missing) retire(id);
-    return listed;
-  };
-
-  const screenOf = ({ id }: EngineScreen): WindowScreen => {
-    const known = open.get(id) ?? retired.get(id)?.deref();
-    if (known !== undefined) return known;
-    const screenContext: ScreenContext = { ...base, engine: engine.onScreen(id) };
-    const members = windowMembers(screenContext, id, () => retire(id));
-    const screen = buildScreen<WindowScreen>(screenContext, parts.screenExtension, parts.lifecycle, members);
-    open.set(id, screen);
-    return screen;
-  };
-
-  return { list, screenOf };
-}
-
 /** The members a context has where the engine addresses screens: `screens()`, `waitForScreen()`, and `newScreen()` where it opens them; none elsewhere. */
 function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen>> & { newScreen?: (url?: string) => Promise<WindowScreen> } {
   if (!parts.screen.windowed) return {};
-  const { engine, steps } = parts.base;
-  const windows = trackedWindows(parts);
-  const { screenOf } = windows;
+  const { base } = parts;
+  const { engine, steps } = base;
+  const { windows } = engine.session;
+
+  // The session releases the identity on close, including tabs closed by the agent.
+  const held = new WeakMap<object, WindowScreen>();
+  const screenOf = (listed: SessionWindow): WindowScreen => {
+    let screen = held.get(listed.identity);
+    if (screen === undefined) {
+      const screenContext: ScreenContext = { ...base, engine: engine.onScreen(listed.id) };
+      screen = buildScreen<WindowScreen>(screenContext, parts.screenExtension, parts.lifecycle, windowMembers(screenContext, listed.id));
+      held.set(listed.identity, screen);
+    }
+    return screen;
+  };
 
   return {
     async screens(match?: ScreenMatcher): Promise<readonly WindowScreen[]> {
@@ -365,11 +328,11 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         }
       });
     },
-    ...(engine.session.windows.opens
+    ...(windows.opens
       ? {
           newScreen: async (url?: string): Promise<WindowScreen> => {
             if (url !== undefined && typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.newScreen takes the URL to open, as a string, or nothing for a blank screen');
-            const opened = await steps.run('screen', 'context.newScreen', '', async () => screenOf(await engine.session.windows.open(engine.operation())));
+            const opened = await steps.run('screen', 'context.newScreen', '', async () => screenOf(await windows.open(engine.operation())));
             if (url === undefined) return opened;
             try {
               await opened.navigate(url);
