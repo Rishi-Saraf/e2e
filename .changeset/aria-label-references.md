@@ -5,4 +5,4 @@
 '@e2e-dev/electron': patch
 ---
 
-Fix `getByLabel()` matching both a control and a widget that references it through `aria-labelledby`. Queries now use the referenced text first and ignore labels it overrides, so a previously matching lower-priority label can stop matching.
+Fix `getByLabel()` matching both a control and a widget that references it through `aria-labelledby`. When a reference resolves, queries match its text and stop matching the widget's own `aria-label`. Exact queries still match associated native labels.

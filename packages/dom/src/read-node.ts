@@ -29,9 +29,9 @@ export interface RawNodeData {
   role: string | null;
   name: string | null;
   /**
-   * The label texts for getByLabel, in order of precedence: each resolved
-   * aria-labelledby target's text, otherwise aria-label, otherwise the
-   * associated labels. Null when there is no nonempty label.
+   * Each resolved aria-labelledby target's text (or aria-label when no
+   * reference resolves), plus each associated native label. Null when
+   * there is no nonempty label for getByLabel.
    */
   labels: string[] | null;
   text: string | null;

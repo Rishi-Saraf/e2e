@@ -194,7 +194,8 @@ await screen.getByLabel('Email').fill('ada@example.test');
 
 In a browser, `getByLabel` matches the text of each element that
 `aria-labelledby` points to. If none of the IDs resolve, it uses a nonempty
-`aria-label`, then falls back to associated `<label>` elements.
+`aria-label`. Exact string queries also match each associated `<label>`,
+even when the control has an ARIA label.
 
 For example, if a listbox points to a button that displays `Mono` and has
 `aria-label="Choose font"`, `getByLabel('Mono')` finds the listbox and

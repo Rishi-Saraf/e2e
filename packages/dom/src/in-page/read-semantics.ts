@@ -979,13 +979,15 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return labels === undefined || labels === null ? [] : Array.from(labels);
   };
 
-  /** A resolved reference takes precedence even when its target has no text. */
+  /** A resolved reference overrides aria-label. Each native label remains independently searchable. */
   const labelsOf = (el: Element): string[] | null => {
-    let labels = referencedNamesOf(el, nameWalk([], false));
-    if (labels === null) {
+    const referenced = referencedNamesOf(el, nameWalk([], false));
+    const labels = referenced ?? [];
+    if (referenced === null) {
       const ariaLabel = el.getAttribute('aria-label')?.trim();
-      labels = ariaLabel ? [ariaLabel] : associatedLabels(el).map((label) => nameTextOf(label, false));
+      if (ariaLabel) labels.push(ariaLabel);
     }
+    for (const label of associatedLabels(el)) labels.push(nameTextOf(label, false));
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
     return shown.length === 0 ? null : shown;
   };

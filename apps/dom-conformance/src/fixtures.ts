@@ -77,9 +77,4 @@ const LOCATOR_PAGES: readonly Page[] = [
   },
 ];
 
-export const PAGES: readonly Page[] = [
-  // The reference read omits the native label overridden by aria-label.
-  ...FIXTURE_PAGES.map((page) => page.name === 'names' ? { ...page, labels: ['Loses'] } : page),
-  ...FRAME_PAGES,
-  ...LOCATOR_PAGES,
-];
+export const PAGES: readonly Page[] = [...FIXTURE_PAGES, ...FRAME_PAGES, ...LOCATOR_PAGES];

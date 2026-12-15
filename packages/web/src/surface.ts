@@ -843,7 +843,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       );
     }
     const candidates = reads.flatMap((raw, index) => (projected.visible && raw.states.hidden ? [] : [{ raw, index }]));
-    // Check each label from the winning source separately, ignoring hidden required-field markers.
+    // Check native labels independently of the ARIA label, ignoring hidden required-field markers.
     const predicate =
       displayValue !== null
         ? (raw: RawNodeData) => matchesText(raw.value ?? '', displayValue)

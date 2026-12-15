@@ -301,8 +301,8 @@ export interface ProjectedLocator {
    * Non-null when the terminal query is an exact label query: `locator` holds
    * the controls the `e2e-label` engine found labelled with the pattern, and
    * the surface reads them and keeps those still labelled with it.
-   * The reader checks referenced text, then aria-label, then native labels,
-   * stopping at the first available source. Playwright's own
+   * The reader matches native labels alongside the referenced text or,
+   * when no reference resolves, the aria-label. Playwright's own
    * `getByLabel` reads a label's full text, aria-hidden included, so a
    * required-field marker made `getByLabel('Display name')` miss
    * `Display name*`; the engine's reader drops such text.

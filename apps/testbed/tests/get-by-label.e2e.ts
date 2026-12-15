@@ -31,16 +31,16 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
     await expect(screen.getByLabel('Terminal font')).toHaveCount(0);
   });
 
-  test('uses the first available label source even with missing and empty references', async ({ screen }) => {
+  test('preserves native labels and distinguishes missing references from empty targets', async ({ screen }) => {
     await screen.navigate(content(`
       <span id="empty"></span><span id="title">Title</span>
-      <label for="user">Lower priority</label><input id="user" aria-label="Account" aria-labelledby="missing">
+      <label for="user">User name</label><input id="user" aria-label="Account" aria-labelledby="missing">
       <input aria-label="Overridden" aria-labelledby="empty">
       <input id="doc" aria-labelledby="missing title">
       <div id="billing"><div>Billing</div><div>address <span aria-hidden="true">*</span></div></div>
       <input id="address" aria-labelledby="billing">
     `));
-    await expect(screen.getByLabel('Lower priority')).toHaveCount(0);
+    await expect(screen.getByLabel('User name')).toHaveAttribute('id', 'user');
     await expect(screen.getByLabel('Account')).toHaveAttribute('id', 'user');
     await expect(screen.getByLabel('Overridden')).toHaveCount(0);
     await expect(screen.getByLabel('Title')).toHaveAttribute('id', 'doc');
