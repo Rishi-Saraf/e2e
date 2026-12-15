@@ -81,9 +81,11 @@ fragments stripped), status, timing, and bounded uncompressed 4xx/5xx response
 bodies (never 2xx/3xx response bodies). Every captured field passes through the
 run's secret redactor before clipping, which matches registered `Secret` values
 and configured provider keys only: unregistered app-issued tokens, OAuth tokens,
-or PII returned in 4xx/5xx error bodies or URL paths are not scrubbed
-automatically. Register any sensitive value the app can echo as a `Secret`, or
-set `trace: 'off'`.
+or PII in URL paths or 4xx/5xx error bodies are not scrubbed automatically.
+Register any sensitive value that can appear in a URL path or error body as a
+`Secret`. Setting `trace: 'off'` disables response body capture and 2xx/3xx step
+network events; failed requests and 4xx/5xx responses still record their
+stripped URL path in `appLog` (`report.json`).
 
 A `Blob` from `@e2e-dev/core`'s `context.storage.get()` is plaintext, an
 accepted trade-off: a program holds its own storage. Its facts live

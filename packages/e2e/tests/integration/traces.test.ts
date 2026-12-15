@@ -92,7 +92,7 @@ describe('traces', () => {
   );
 
   it(
-    'renders per-step network logs with 2xx bodies, folded polls, failure bodies, and secret redaction',
+    'renders per-step network logs with 2xx metadata, folded polls, failure bodies, and secret redaction',
     async () => {
       const fake = createFakeEngine({
         platform: 'web',
@@ -126,7 +126,7 @@ describe('traces', () => {
             durationMs: 63,
             resourceType: 'fetch',
             contentType: 'application/json',
-            responseBody: '{"error":"coupon expired"}',
+            responseBody: '{"error":"coupon expired","secret":"super-secret-value"}',
           });
         },
       });
@@ -146,10 +146,11 @@ describe('traces', () => {
         const page = readTrace(project.dir, outcome.report.run.results[0]!.id)!;
         expect(page).not.toContain('super-secret-value');
         expect(page).not.toContain('unregistered-query');
-        expect(page).toContain('   - ⇄ `GET /api/cart/<secret:apiKey>` 200 (14ms) `{"items":[],"secret":"<secret:apiKey>"}`');
+        expect(page).not.toContain('"items":[]');
+        expect(page).toContain('   - ⇄ `GET /api/cart/<secret:apiKey>` 200 (14ms)');
         expect(page).toContain('   - ⇄ `GET /api/poll` 200 ×3 (9ms)');
         expect(page).toContain('   - ⚠ `POST /api/orders` 422 (63ms)');
-        expect(page).toContain('     - body: `{"error":"coupon expired"}`');
+        expect(page).toContain('     - body: `{"error":"coupon expired","secret":"<secret:apiKey>"}`');
         // No duplicated flat network line under the step itself, even when statusText is present.
         expect(page).not.toContain('   - ⚠ network warning:');
         const attempt = outcome.report.run.results[0]!.attempts[0]!;

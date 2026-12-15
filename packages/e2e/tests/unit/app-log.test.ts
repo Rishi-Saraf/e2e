@@ -79,7 +79,7 @@ describe('StepRecorder.recordAppEvent', () => {
     expect(steps.all()[0]!.events.map((event) => event.detail)).toEqual(['navigated to /0', 'navigated to /1', 'navigated to /2']);
   });
 
-  it('records 2xx network events only on the step, mirrors 4xx/5xx/errors to appLog, and folds consecutive identical calls', async () => {
+  it('records 2xx network events only on the step (without bodies), mirrors 4xx/5xx/errors to appLog, and folds consecutive identical calls', async () => {
     const steps = new StepRecorder('attempt');
     steps.recordAppEvent({ kind: 'network', network: { method: 'GET', url: 'http://127.0.0.1:4000/early', status: 200, durationMs: 4 } });
     await steps.run('app', 'app.open', '/', async () => {
@@ -91,11 +91,11 @@ describe('StepRecorder.recordAppEvent', () => {
       }
       steps.recordAppEvent({
         kind: 'network',
-        network: { method: 'GET', url: 'http://127.0.0.1:4000/api/poll', status: 200, durationMs: 15, responseBody: '{"ready":true}' },
+        network: { method: 'POST', url: 'http://127.0.0.1:4000/api/orders', status: 500, durationMs: 42, responseBody: '{"error":"boom"}' },
       });
       steps.recordAppEvent({
         kind: 'network',
-        network: { method: 'POST', url: 'http://127.0.0.1:4000/api/orders', status: 500, durationMs: 42, responseBody: '{"error":"boom"}' },
+        network: { method: 'POST', url: 'http://127.0.0.1:4000/api/orders', status: 500, durationMs: 44, responseBody: '{"error":"other"}' },
       });
       steps.recordAppEvent({
         kind: 'network',
@@ -105,25 +105,27 @@ describe('StepRecorder.recordAppEvent', () => {
     const events = steps.all()[0]!.events;
     expect(events).toHaveLength(5);
     expect(events[0]!.network).toMatchObject({ method: 'GET', url: 'http://127.0.0.1:4000/early', status: 200 });
-    expect(events[1]).toMatchObject({ kind: 'network', count: 4, durationMs: 13, status: 'passed', network: { url: 'http://127.0.0.1:4000/api/poll', responseBody: '{"ready":false}' } });
-    expect(events[2]).toMatchObject({ kind: 'network', count: 1, durationMs: 15, status: 'passed', network: { url: 'http://127.0.0.1:4000/api/poll', responseBody: '{"ready":true}' } });
-    expect(events[3]).toMatchObject({ kind: 'network', count: 1, durationMs: 42, status: 'failed', network: { method: 'POST', status: 500, responseBody: '{"error":"boom"}' } });
+    expect(events[1]).toMatchObject({ kind: 'network', count: 4, durationMs: 13, status: 'passed', network: { url: 'http://127.0.0.1:4000/api/poll' } });
+    expect(events[1]!.network?.responseBody).toBeUndefined();
+    expect(events[2]).toMatchObject({ kind: 'network', count: 1, durationMs: 42, status: 'failed', network: { method: 'POST', status: 500, responseBody: '{"error":"boom"}' } });
+    expect(events[3]).toMatchObject({ kind: 'network', count: 1, durationMs: 44, status: 'failed', network: { method: 'POST', status: 500, responseBody: '{"error":"other"}' } });
     expect(events[4]).toMatchObject({ kind: 'network', count: 1, durationMs: 2, status: 'failed', network: { error: 'net::ERR_CONNECTION_REFUSED' } });
     // Only errors/warnings mirror to appLog; 2xx requests never consume appLog info slots.
     expect(steps.appLog().map(({ source, level, text, step }) => ({ source, level, text, step }))).toEqual([
+      { source: 'network', level: 'error', text: 'POST http://127.0.0.1:4000/api/orders 500', step: 0 },
       { source: 'network', level: 'error', text: 'POST http://127.0.0.1:4000/api/orders 500', step: 0 },
       { source: 'network', level: 'error', text: 'GET http://127.0.0.1:4000/api/gone net::ERR_CONNECTION_REFUSED', step: 0 },
     ]);
   });
 
-  it('strips URL userinfo, query, and fragment and redacts network metadata, URLs, and response bodies before clipping', async () => {
+  it('strips URL userinfo, query, and fragment once and preserves secret-redacted hostnames and bodies before clipping', async () => {
     const steps = new StepRecorder('attempt', { redact: (text) => text.replaceAll('s3cr3t-token', '<secret:tok>') });
     await steps.run('app', 'app.open', '/', async () => {
       steps.recordAppEvent({
         kind: 'network',
         network: {
           method: 'x-s3cr3t-token',
-          url: 'https://alice:hunter2@app.test/api/login/s3cr3t-token?token=unregistered-query#private-frag',
+          url: 'https://alice:hunter2@s3cr3t-token.app.test/api/login/s3cr3t-token?token=unregistered-query#private-frag',
           status: 400,
           resourceType: 'fetch-s3cr3t-token',
           contentType: 'application/vnd.s3cr3t-token+json',
@@ -133,37 +135,22 @@ describe('StepRecorder.recordAppEvent', () => {
     });
     const net = steps.all()[0]!.events[0]!.network!;
     expect(net.method).toBe('x-<secret:tok>');
-    expect(net.url).toBe('https://app.test/api/login/<secret:tok>');
+    expect(net.url).toBe('https://<secret:tok>.app.test/api/login/<secret:tok>');
     expect(net.resourceType).toBe('fetch-<secret:tok>');
     expect(net.contentType).toBe('application/vnd.<secret:tok>+json');
     expect(net.responseBody).not.toContain('s3cr3t');
     expect(net.responseBody!.startsWith(`${'a'.repeat(1020)}<se`)).toBe(true);
-    expect(steps.appLog()[0]!.text).toBe('x-<secret:tok> https://app.test/api/login/<secret:tok> 400');
+    expect(steps.appLog()[0]!.text).toBe('x-<secret:tok> https://<secret:tok>.app.test/api/login/<secret:tok> 400');
   });
 
-  it('caps per-step network events while allowing errors to evict 2xx entries and reserves error body budget', async () => {
+  it('caps per-step network events while allowing errors to evict 2xx entries and enforces the error body budget', async () => {
     const steps = new StepRecorder('attempt');
-    // Fill the 32,768-char informational body budget across 3 steps (3 * 25 * 512 = 38,400 chars > 32,768).
-    for (let stepIndex = 0; stepIndex < 3; stepIndex += 1) {
-      await steps.run('app', 'app.open', `/page-${stepIndex}`, async () => {
-        for (let index = 0; index < 25; index += 1) {
-          steps.recordAppEvent({
-            kind: 'network',
-            network: { method: 'GET', url: `http://127.0.0.1:4000/api/step/${stepIndex}/item/${index}`, status: 200, responseBody: 'x'.repeat(512) },
-          });
-        }
-      });
-    }
-    // Informational body budget is now exhausted: a further 2xx response drops its body.
-    const thirdStepEvents = steps.all()[2]!.events;
-    expect(thirdStepEvents.at(-1)!.network?.responseBody).toBeUndefined();
-
-    // On a full 30-event step, a 500 evicts the oldest 2xx entry and still keeps its body from the reserved error budget.
+    // On a full 30-event step, a 500 evicts the oldest 2xx entry and keeps its body.
     await steps.run('app', 'app.open', '/full', async () => {
       for (let index = 0; index < 40; index += 1) {
         steps.recordAppEvent({
           kind: 'network',
-          network: { method: 'GET', url: `http://127.0.0.1:4000/api/full/${index}`, status: 200, responseBody: 'y'.repeat(512) },
+          network: { method: 'GET', url: `http://127.0.0.1:4000/api/full/${index}`, status: 200 },
         });
       }
       steps.recordAppEvent({
@@ -171,9 +158,22 @@ describe('StepRecorder.recordAppEvent', () => {
         network: { method: 'POST', url: 'http://127.0.0.1:4000/api/fail', status: 500, responseBody: '{"error":"preserved"}' },
       });
     });
-    const events = steps.all()[3]!.events;
+    const events = steps.all()[0]!.events;
     expect(events).toHaveLength(30);
     expect(events.at(-1)!.network).toMatchObject({ method: 'POST', status: 500, responseBody: '{"error":"preserved"}' });
+
+    // Exhaust the 32,768-char error body budget across 2 steps (40 * 1,024 = 40,960 chars > 32,768).
+    for (let stepIndex = 0; stepIndex < 2; stepIndex += 1) {
+      await steps.run('app', 'app.open', `/errors-${stepIndex}`, async () => {
+        for (let index = 0; index < 20; index += 1) {
+          steps.recordAppEvent({
+            kind: 'network',
+            network: { method: 'POST', url: `http://127.0.0.1:4000/api/err/${stepIndex}/${index}`, status: 500, responseBody: 'x'.repeat(1_024) },
+          });
+        }
+      });
+    }
+    expect(steps.all()[2]!.events.at(-1)!.network?.responseBody).toBeUndefined();
   });
 
   it('does not fold network events across an intervening event, preserves early errors past 2xx bursts, and skips quota charges when step events are full', async () => {
@@ -412,18 +412,17 @@ describe('the session app log route', () => {
     expect(steps.appLog()).toMatchObject([{ source: 'network', step: outerStep!.index }]);
   });
 
-  it('refunds info count and body budget when an error evicts an info event on a full step', async () => {
+  it('refunds info count quota when an error evicts an info event on a full step', async () => {
     const steps = new StepRecorder('attempt');
-    const body = 'x'.repeat(256);
     await steps.run('app', 'app.open', '/fill', async () => {
-      // Fill step 1 to its 30-request per-step cap with 2xx requests carrying bodies (7,680 chars).
+      // Fill step 1 to its 30-request per-step cap with 2xx requests.
       for (let i = 0; i < 30; i += 1) {
         steps.recordAppEvent({
           kind: 'network',
-          network: { method: 'GET', url: `https://app.test/api/fill/${i}`, status: 200, responseBody: body },
+          network: { method: 'GET', url: `https://app.test/api/fill/${i}`, status: 200 },
         });
       }
-      // 30 errors evict all 30 info events from step 1 and refund their count + body budget.
+      // 30 errors evict all 30 info events from step 1 and refund their count quota.
       for (let i = 0; i < 30; i += 1) {
         steps.recordAppEvent({
           kind: 'network',
@@ -431,14 +430,13 @@ describe('the session app log route', () => {
         });
       }
     });
-    // Now record 150 info events across 5 steps: all 150 must fit (NETWORK_LOG_LIMITS.info = 150)
-    // and 128 must keep their 256-char body (128 * 256 = 32,768 = NETWORK_LOG_LIMITS.bodyChars.info).
+    // Now record 150 info events across 5 steps: all 150 must fit (NETWORK_LOG_LIMITS.info = 150).
     for (let stepIdx = 0; stepIdx < 5; stepIdx += 1) {
       await steps.run('app', 'app.open', `/more/${stepIdx}`, async () => {
         for (let i = 0; i < 30; i += 1) {
           steps.recordAppEvent({
             kind: 'network',
-            network: { method: 'GET', url: `https://app.test/api/after/${stepIdx}/${i}`, status: 200, responseBody: body },
+            network: { method: 'GET', url: `https://app.test/api/after/${stepIdx}/${i}`, status: 200 },
           });
         }
       });
@@ -448,6 +446,5 @@ describe('the session app log route', () => {
       .flatMap((step) => step.events)
       .filter((event) => event.kind === 'network' && event.network?.status === 200);
     expect(keptInfo).toHaveLength(150);
-    expect(keptInfo.filter((event) => event.network?.responseBody === body)).toHaveLength(128);
   });
 });

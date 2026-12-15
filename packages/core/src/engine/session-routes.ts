@@ -21,16 +21,15 @@ export const APP_LOG_LIMITS = { errorsAndWarnings: 200, info: 100 } as const;
 /**
  * Network events one attempt keeps: errors/4xx/5xx and 2xx/3xx apart so
  * chatty polling never crowds out a failure. `perStep` caps one step's
- * folded list; `bodyChars` reserves half of the attempt's body budget for
- * error responses.
+ * folded list; `errorBodyChars` and `errorBodyBudgetChars` bound 4xx/5xx
+ * response bodies per event and across the attempt.
  */
 export const NETWORK_LOG_LIMITS = {
   errors: 100,
   info: 150,
   perStep: 30,
   errorBodyChars: 1_024,
-  infoBodyChars: 512,
-  bodyChars: { errors: 32_768, info: 32_768 },
+  errorBodyBudgetChars: 32_768,
 } as const;
 /**
  * What the session holds while no step recorder takes it, the launch's own,
@@ -329,11 +328,14 @@ const nonNegInt = (value: unknown): number | undefined => (typeof value === 'num
 /** Matches `report-1`'s `$defs.timestamp` (`YYYY-MM-DDTHH:MM:SS.mmmZ`). */
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** Validates one `network` engine event at the session seam; drops malformed ones and strips URL userinfo, query, and fragment. */
+/** Validates one `network` engine event at the session seam; strips URL userinfo/query/fragment and drops 2xx/3xx response bodies. */
 export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'network' }>): AppNetworkEvent | undefined {
   const method = nonEmpty(event.method);
   const url = nonEmpty(navigationLabel(event.url));
   if (method === undefined || url === undefined) return undefined;
+  const status = nonNegInt(event.status);
+  const error = nonEmpty(event.error);
+  const allowBody = isNetworkErrorOrWarning({ ...(status === undefined ? {} : { status }), ...(error === undefined ? {} : { error }) });
   const durationMs = typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs >= 0 ? Math.round(event.durationMs) : undefined;
   const parsedStartedAt = typeof event.startedAt === 'string' ? Date.parse(event.startedAt) : Number.NaN;
   const isoStartedAt = Number.isFinite(parsedStartedAt) ? new Date(parsedStartedAt).toISOString() : undefined;
@@ -342,15 +344,15 @@ export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'netwo
     // Keep original casing until StepRecorder redacts secrets; standard methods are uppercased there.
     method,
     url,
-    status: nonNegInt(event.status),
+    status,
     statusText: nonEmpty(event.statusText),
-    error: nonEmpty(event.error),
+    error,
     resourceType: nonEmpty(event.resourceType),
     durationMs,
     startedAt,
     contentType: nonEmpty(event.contentType),
     responseBytes: nonNegInt(event.responseBytes),
-    responseBody: typeof event.responseBody === 'string' && event.responseBody !== '' ? event.responseBody : undefined,
+    responseBody: allowBody && typeof event.responseBody === 'string' && event.responseBody !== '' ? event.responseBody : undefined,
   });
 }
 

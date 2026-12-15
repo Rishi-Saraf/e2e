@@ -590,9 +590,9 @@ export type EngineEvent =
       /** Response payload size in bytes, when known. */
       readonly responseBytes?: number;
       /**
-       * Raw response body text, only emitted when `traced` is true for failed
-       * responses or small JSON payloads. Core redacts through the secret
-       * ledger before clipping.
+       * Raw response body text for failed requests or 4xx/5xx error responses,
+       * only emitted when `traced` is true. Core drops `responseBody` on 2xx/3xx
+       * responses and redacts error bodies through the secret ledger before clipping.
        */
       readonly responseBody?: string;
     }

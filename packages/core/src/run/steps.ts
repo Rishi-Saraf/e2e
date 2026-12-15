@@ -592,8 +592,8 @@ export class StepRecorder {
   private readonly earlyNetwork: { network: AppNetworkEvent; at: string }[] = [];
   /** Folded network events kept so far in this attempt, split by error/warning vs info. */
   private readonly networkCounts = { errors: 0, info: 0 };
-  /** Redacted response body characters kept so far in this attempt, split by bucket. */
-  private readonly networkBodyChars = { errors: 0, info: 0 };
+  /** Redacted error response body characters kept so far in this attempt. */
+  private networkBodyChars = 0;
   private readonly maxEventsPerStep: number;
   private readonly onProgress: StepRecorderOptions['onProgress'];
   /** The root step sources are read against. */
@@ -1213,6 +1213,13 @@ export class StepRecorder {
   recordEvent(event: StepEvent): void {
     const current = this.current();
     if (current === undefined) return;
+    if (event.network !== undefined) {
+      const safeUrl = navigationLabel(event.network.url).trim();
+      if (safeUrl === '') return;
+      const normalized = safeUrl === event.network.url ? event : { ...event, network: { ...event.network, url: safeUrl } };
+      this.push(current, normalized);
+      return;
+    }
     this.push(current, event);
   }
 
@@ -1329,15 +1336,20 @@ export class StepRecorder {
     return bound(redacted === trimmed && /^[a-zA-Z]+$/.test(redacted) ? redacted.toUpperCase() : redacted, MAX_NETWORK_META_CHARS);
   }
 
+  /**
+   * Redacts and bounds a network event whose `url` was already normalized once
+   * with `navigationLabel`. Kept idempotent on already-redacted URLs (e.g. a
+   * `<secret:name>` placeholder in a hostname mirrored from a guest recorder).
+   */
   private redactNetwork(network: StepEventNetwork): StepEventNetwork {
-    const bodyLimit = isNetworkErrorOrWarning(network) ? NETWORK_LOG_LIMITS.errorBodyChars : NETWORK_LOG_LIMITS.infoBodyChars;
+    const allowBody = isNetworkErrorOrWarning(network);
     // Redacted before it is cut, so no cut leaves the head of a secret behind.
     const clean = (text: string, max: number): string => bound(this.redactText(text.replace(/\s+/g, ' ').trim()), max);
     const method = this.redactMethod(network.method);
-    const body = network.responseBody === undefined ? undefined : bound(this.redactText(network.responseBody).trim(), bodyLimit);
+    const body = allowBody && network.responseBody !== undefined ? bound(this.redactText(network.responseBody).trim(), NETWORK_LOG_LIMITS.errorBodyChars) : undefined;
     return obj({
       method,
-      url: clean(navigationLabel(network.url), MAX_NETWORK_URL_CHARS),
+      url: clean(network.url, MAX_NETWORK_URL_CHARS),
       status: network.status,
       error: network.error === undefined ? undefined : clean(network.error, MAX_EVENT_DETAIL_CHARS),
       resourceType: network.resourceType === undefined ? undefined : clean(network.resourceType, MAX_NETWORK_META_CHARS),
@@ -1375,7 +1387,7 @@ export class StepRecorder {
     const statusPart = network.status === undefined ? undefined : `${network.status}${reason}`;
     const outcome = [statusPart, network.error].filter((part) => part !== undefined && part !== '').join(' ');
     const method = this.redactMethod(network.method);
-    return `${method} ${navigationLabel(network.url)}${outcome === '' ? '' : ` ${outcome}`}`.replace(/\s+/g, ' ').trim();
+    return `${method} ${network.url}${outcome === '' ? '' : ` ${outcome}`}`.replace(/\s+/g, ' ').trim();
   }
 
   private fileNetwork(target: StepRecord, raw: AppNetworkEvent, at: string): void {
@@ -1424,11 +1436,11 @@ export class StepRecorder {
       return;
     }
 
-    // Check attempt-wide body char budget without charging yet; drop body if over budget.
+    // Check attempt-wide error body char budget without charging yet; drop body if over budget.
     let storedNetwork = redacted;
     let bodyCharsCharged = 0;
     if (redacted.responseBody !== undefined) {
-      if (this.networkBodyChars[bucket] + redacted.responseBody.length <= NETWORK_LOG_LIMITS.bodyChars[bucket]) {
+      if (this.networkBodyChars + redacted.responseBody.length <= NETWORK_LOG_LIMITS.errorBodyBudgetChars) {
         bodyCharsCharged = redacted.responseBody.length;
       } else {
         const { responseBody: _dropped, ...withoutBody } = redacted;
@@ -1442,21 +1454,17 @@ export class StepRecorder {
 
     if (this.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
 
-    // Enforce per-step cap; an error/warning may evict the oldest 2xx/3xx request on the step and refund its quotas.
+    // Enforce per-step cap; an error/warning may evict the oldest 2xx/3xx request on the step and refund its count quota.
     if (stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) {
       if (!isError || oldestInfoIndex === -1) return;
-      const [evicted] = target.events.splice(oldestInfoIndex, 1);
+      target.events.splice(oldestInfoIndex, 1);
       this.networkCounts.info = Math.max(0, this.networkCounts.info - 1);
-      const evictedBodyChars = evicted?.network?.responseBody?.length ?? 0;
-      if (evictedBodyChars > 0) {
-        this.networkBodyChars.info = Math.max(0, this.networkBodyChars.info - evictedBodyChars);
-      }
     }
     if (target.events.length >= this.maxEventsPerStep) return;
 
-    this.networkBodyChars[bucket] += bodyCharsCharged;
+    this.networkBodyChars += bodyCharsCharged;
     this.networkCounts[bucket] += 1;
-    this.push(target, { kind: 'network', startedAt, durationMs, status, count: 1, detail: rawLine, network: storedNetwork });
+    this.appendEvent(target, { kind: 'network', startedAt, durationMs, status, count: 1, detail, network: storedNetwork });
   }
 
   /** Appends an event to a step, its prose redacted, within the per-step cap. */
@@ -1471,6 +1479,11 @@ export class StepRecorder {
       ...(network === undefined ? {} : { network }),
       ...(reasoning === undefined ? {} : { reasoning }),
     };
+    this.appendEvent(step, redacted);
+  }
+
+  /** Appends an already-redacted event to a step within the per-step cap and notifies listeners. */
+  private appendEvent(step: StepRecord, redacted: StepEvent): void {
     if (step.events.length >= this.maxEventsPerStep) return;
     step.events.push(redacted);
     this.onProgress?.({ phase: 'event', api: step.api, event: redacted }, step);

@@ -19,6 +19,7 @@ import type { RunOutcome } from '../helpers/run-project.ts';
 import type { SdkLanguageModel } from '@e2e-dev/core/lib/agent/ai-sdk';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
+import { assertValidReport } from '../helpers/report-schema.ts';
 
 const SUITE = `import { test, credentials } from 'e2e';
 
@@ -626,7 +627,8 @@ describe('tool output sent to the model', () => {
 });
 
 describe('network trace redaction policy', () => {
-  it('redacts registered secrets across URLs, headers/statusText, errors, and 4xx/5xx response bodies before clipping in report.json and trace.md', async () => {
+  it('redacts registered secrets in hostnames, paths, statusText, and clipped 5xx bodies, strips queries, and drops 2xx bodies at the core seam', async () => {
+    const tenant = 'tenantSecretXyZ9876';
     const apiKey = 'netKeyQpZmWxNvLkJhGfDsAyTrEwUiOpMnBvCx';
     const cutBody = `${'x'.repeat(980)}${apiKey}`;
     const fake = createFakeEngine({
@@ -637,10 +639,21 @@ describe('network trace redaction policy', () => {
         children: [{ ref: { id: 'go', revision: '' }, role: 'button', name: 'Submit' }],
       },
       perform: (_ref, _action, _call, index) => {
+        // Core must drop 2xx/3xx response bodies even if an engine emits one.
+        fake.emit(index, {
+          type: 'network',
+          method: 'GET',
+          url: `https://${tenant}.example.test/api/session?token=unregistered-query`,
+          status: 200,
+          resourceType: 'fetch',
+          contentType: 'application/json',
+          durationMs: 12,
+          responseBody: '{"accessToken":"unregistered-2xx-body"}',
+        });
         fake.emit(index, {
           type: 'network',
           method: 'POST',
-          url: `${FAKE_APP_URL}/api/orders/${apiKey}?token=unregistered-query#private-frag`,
+          url: `https://${tenant}.example.test/api/orders/${apiKey}?token=unregistered-query#private-frag`,
           status: 500,
           statusText: `Upstream failed for ${apiKey}`,
           resourceType: 'fetch',
@@ -664,25 +677,35 @@ test('redacts network failure secrets', async ({ app, screen }) => {
         appUrl: FAKE_APP_URL,
         config: {
           targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
-          secrets: { apiKey },
+          secrets: { tenant, apiKey },
           actionTimeout: 300,
         },
       },
     );
     try {
+      assertValidReport(outcome.report);
       const result = resultByTitle(outcome, 'redacts network failure secrets');
       expect(result.status).toBe('failed');
+      const netEvents = result.attempts[0]!.steps.flatMap((step) => step.events).filter((event) => event.kind === 'network');
+      expect(netEvents.map((event) => event.network?.url)).toEqual([
+        'https://<secret:tenant>.example.test/api/session',
+        'https://<secret:tenant>.example.test/api/orders/<secret:apiKey>',
+      ]);
+      expect(netEvents[0]!.network?.responseBody).toBeUndefined();
       const reportJson = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
       const resultsDir = path.join(project.dir, '.e2e', 'results');
       const traceDir = readdirSync(resultsDir).find((entry) => entry.endsWith(`-${outcome.report.run.results[0]!.id.slice(0, 16)}`));
       expect(traceDir).toBeDefined();
       const traceMd = readFileSync(path.join(resultsDir, traceDir!, 'trace.md'), 'utf8');
       for (const output of [reportJson, traceMd]) {
+        expect(output).toContain('<secret:tenant>');
         expect(output).toContain('<secret:apiKey>');
+        expect(output).not.toContain(tenant);
         expect(output).not.toContain(apiKey);
         expect(output).not.toContain(apiKey.slice(0, 10));
         expect(output).not.toContain('unregistered-query');
         expect(output).not.toContain('private-frag');
+        expect(output).not.toContain('unregistered-2xx-body');
         // Documented boundary: redaction matches registered Secret values only.
         expect(output).toContain('app-note');
       }
