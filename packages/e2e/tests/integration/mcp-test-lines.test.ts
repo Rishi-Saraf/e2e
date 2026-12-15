@@ -177,6 +177,30 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     expect(result.status, JSON.stringify(result.attempts.at(-1)?.error)).toBe('passed');
   });
 
+  it('records a navigation that reopens the only tab', async () => {
+    const opened = await client.callTool({ name: 'open_session', arguments: {} });
+    expect(opened.isError).not.toBe(true);
+    try {
+      const closed = await call('run_code', { code: 'await screen.close();' });
+      expect(closed.isError, closed.text).toBe(false);
+      const denied = await call('navigate', { url: 'about:srcdoc' });
+      expect(denied.isError, denied.text).toBe(true);
+      expect(denied.text).not.toContain('Test line:');
+
+      const navigated = await call('navigate', { url: `${app.url}/test-lines` });
+      expect(navigated.isError, navigated.text).toBe(false);
+      const line = 'await screen.navigate("/test-lines");';
+      expect.soft(navigated.text).toContain(`Test line: ${line}`);
+      const tap = await call('tap', { target: nodeId((await call('observe')).text, /button "Sign in"/) });
+      expect(tap.text).toContain('Test line: await screen.getByRole("button", "Sign in").tap();');
+      const draft = await call('test_lines');
+      expect(draft.text).not.toContain('about:srcdoc');
+      expect(draft.text.split('\n')).toContain(line);
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: {} });
+    }
+  });
+
   it('keeps test lines on the pinned screen when it closes and reopens behind a surviving tab', async () => {
     const opened = await client.callTool({ name: 'open_session', arguments: {} });
     expect(opened.isError).not.toBe(true);
@@ -193,6 +217,7 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
       expect(await tap()).toContain('No test line: it ran on tab 2');
 
       await act('close_tab', { tab: 1 });
+      expect(await act('navigate', { url: `${app.url}/test-lines` })).toContain('No test line: it ran on tab 1');
       expect.soft(await tap()).toMatch(/No test line: .*context\.screens\(\)/);
       const draft = await act('test_lines');
       expect.soft(draft).not.toContain(line);

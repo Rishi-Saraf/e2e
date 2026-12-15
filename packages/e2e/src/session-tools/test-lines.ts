@@ -90,8 +90,8 @@ export interface TestLineOptions {
   readonly query: (query: LineQuery) => Located;
   /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.readAllNow`). */
   readonly resolve: (expression: LocatorExpression) => Promise<readonly SemanticNode[]>;
-  /** Whether the active screen is the test's pinned one, if the engine addresses screens. */
-  readonly isPrimary?: () => Promise<boolean | undefined>;
+  /** Whether the action targets the test's pinned screen, if the engine addresses screens. */
+  readonly isPrimary?: (action: string) => Promise<boolean | undefined>;
   /** The attempt's secret ledger, for what a read node says before it goes into a line. */
   readonly redact: (text: string) => string;
   /**
@@ -361,7 +361,7 @@ export class SessionTestLines {
         const planned = await this.plan(name, isRecord(input) ? input : {}).catch(
           (cause: unknown): Plan => ({ reason: `trying its locator failed: ${codedMessage(cause)}` }),
         );
-        const plan = await this.forActiveScreen(planned);
+        const plan = await this.forActiveScreen(name, planned);
         if (options.abortSignal?.aborted === true) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
         const output = (await execute(input, options)) as ScreenOutput;
         return this.annotate(name, output, plan);
@@ -370,11 +370,11 @@ export class SessionTestLines {
   }
 
   /** Check before the action can move focus. A surviving tab can be number one without being the pinned screen. */
-  private async forActiveScreen(planned: Plan): Promise<Plan> {
+  private async forActiveScreen(name: string, planned: Plan): Promise<Plan> {
     if (planned === undefined || 'reason' in planned) return planned;
     const tab = this.tab ?? 1;
     try {
-      const primary = await this.options.isPrimary?.();
+      const primary = await this.options.isPrimary?.(name);
       if (primary ?? tab === 1) return planned;
     } catch {
       return { reason: 'could not confirm which screen was active; check context.screens()' };
