@@ -305,19 +305,26 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         );
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
+          const initialTimeout = (cause?: unknown) =>
+            new TestError('ACTION_FAILED', 'context.waitForScreen: the initial screen listing timed out before the trigger ran', cause === undefined ? {} : { cause });
           const initial = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
-            if (deadline.expired()) throw timedOut(error);
+            if (deadline.expired()) throw initialTimeout(error);
             throw error;
           });
           const before = new Set(initial.screens.map((each) => each.id));
-          if (deadline.expired()) throw timedOut();
+          if (deadline.expired()) throw initialTimeout();
           // The trigger can outlive the wait. Release the abort listener even if it never settles.
-          await withScopedBudget(
-            deadline.remaining(),
-            engine.signal,
-            () => new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time'),
-            (signal) => withAbort(what, signal, cancelledError),
-          );
+          const triggerTimeout = (cause?: unknown) =>
+            new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time; give the action a shorter timeout to see its own error first', cause === undefined ? {} : { cause });
+          await withScopedBudget(deadline.remaining(), engine.signal, triggerTimeout, async (signal) => {
+            try {
+              await withAbort(what, signal, cancelledError);
+            } catch (cause) {
+              if (!signal.aborted && deadline.expired()) throw triggerTimeout(cause);
+              throw cause;
+            }
+          });
+          if (deadline.expired()) throw triggerTimeout();
           wanted = (each) => !before.has(each.id);
         } else {
           wanted = (each) => matches(each, what);

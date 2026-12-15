@@ -383,6 +383,38 @@ describe('context.waitForScreen', () => {
     expect(screensNamed(fake, 'screens.list')).toHaveLength(late === 'trigger' ? 1 : 2);
   });
 
+  it('cancels a stalled trigger as soon as the attempt ends', async () => {
+    const controller = new AbortController();
+    const fake = createFakeEngine({ screens: {} });
+    const { fixtures } = await attemptFixtures(fake.engine, { signal: controller.signal });
+    const context = fixtures.context as WindowContext;
+    const started = Promise.withResolvers<void>();
+    const blocked = Promise.withResolvers<void>();
+    const result = failure(() => context.waitForScreen(() => {
+      started.resolve();
+      return blocked.promise;
+    }, { timeout: 10_000 }));
+    await started.promise;
+    try {
+      controller.abort();
+      expect(await result).toMatchObject({ code: 'CANCELLED' });
+    } finally {
+      blocked.resolve();
+    }
+  });
+
+  it.each([40, 60, 80])('keeps trigger errors only before the wait expires (elapsed %i ms)', async (elapsed) => {
+    const { context } = await timedWindow();
+    const problem = new TestError('LOCATOR_NOT_FOUND', 'button missing');
+    const result = await failure(() => context.waitForScreen(async () => {
+      vi.setSystemTime(Date.now() + elapsed);
+      throw problem;
+    }, { timeout: 60 }));
+    if (elapsed < 60) expect(result).toBe(problem);
+    else expect(result).toMatchObject({ code: 'ACTION_FAILED', cause: problem, message: expect.stringContaining('give the action a shorter timeout') });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('fails with ACTION_FAILED when no screen opens in time', async () => {
     const { context, steps } = await windowed();
     expect(await failure(() => context.waitForScreen(async () => undefined, { timeout: 60 }))).toMatchObject({
