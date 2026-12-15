@@ -319,7 +319,9 @@ Test lines: 2, 1 failed.
   the server's log.
 - Code still running after the call returns, such as an async function the
   code started and didn't await, keeps acting on the app. Those actions are
-  not in the result or the draft.
+  not in the result or the draft. Await the entire chain, for example
+  `await request.get('/first').then(() => request.post('/second'))`.
+  Without `await`, the POST can reach the server without appearing in `test_lines`.
 - `expect.soft` keeps its failures for the end of the call, which then fails
   with them.
 - The result lists the lines that ran. A read shows its value there when the
