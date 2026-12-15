@@ -1,0 +1,140 @@
+---
+title: Norrix
+description: "Zbuduj aplikację NativeScript w Norrix i uruchom jej zestaw testów end-to-end e2e na symulatorze lub emulatorze Norrix."
+---
+
+import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
+
+export const setupPrompt = `Dodaj zestaw testów e2e do tej aplikacji NativeScript i uruchom go w Norrix. Dokumentacja: \`https://e2e.com/docs/ci/norrix.md\` i \`https://e2e.com/docs/mobile.md\`
+
+1. Przeczytaj obie strony.
+2. Utwórz \`e2e/\` z własnym \`package.json\`, \`e2e.config.ts\` i pierwszym testem. Ustaw \`bundleId\` na id z \`nativescript.config.ts\`.
+3. Dodaj \`testID\` do każdego elementu sprawdzanego przez test.
+4. Poproś mnie o zapisanie klucza do modelu poleceniem \`norrix env set\`, z zakresem ograniczonym do tego projektu.
+5. Poproś mnie o uruchomienie \`norrix build ios debug --simulator\` i o informację, gdy build się powiedzie. Potem uruchom \`norrix test ios --runner e2e --wait\` i poprawiaj błędy, aż zestaw testów przejdzie.`;
+
+[Norrix](https://norrix.net) buduje aplikacje NativeScript w chmurze.
+`norrix test` uruchamia zestaw testów e2e na maszynie Norrix, na buildzie
+przygotowanym dla symulatora lub emulatora. Norrix instaluje zależności
+zestawu testów, instaluje build na uruchomionym urządzeniu i wykonuje
+`e2e run` dla targetów przeznaczonych na platformę buildu. Testy E2E
+wymagają organizacji Norrix Enterprise.
+
+<Note>
+Przewodnik Norrix [E2E Testing](https://docs.norrix.net/guides/e2e-testing/)
+prowadzi od aplikacji NativeScript bez testów do zestawu testów, który działa
+lokalnie, w Norrix i w CI. [Dokumentacja `norrix test`](https://docs.norrix.net/cli/test/)
+opisuje każdą flagę.
+</Note>
+
+<SetupPrompt>
+
+<Prompt description={setupPrompt} children={setupPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+## Zestaw testów
+
+Trzymaj zestaw testów we własnym katalogu, zwykle `e2e/`, z własnym
+`package.json` i `e2e.config.ts`. Norrix instaluje go bez zależności twojej
+aplikacji:
+
+```text
+my-app/
+├── app/
+├── nativescript.config.ts
+└── e2e/
+    ├── package.json      # e2e, @e2e-dev/mobile, ai, and your provider package if not the gateway
+    ├── e2e.config.ts
+    └── tests/
+```
+
+```ts title="e2e/e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { gateway } from 'ai';
+import { mobile } from '@e2e-dev/mobile';
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [
+    { name: 'ios', engine: mobile({ platform: 'ios' }), app: { bundleId: 'org.example.myapp' } },
+    { name: 'android', engine: mobile({ platform: 'android' }), app: { bundleId: 'org.example.myapp' } },
+  ],
+  workers: 1,
+} satisfies E2EConfig;
+```
+
+- Norrix ustawia `app.appPath` każdego targetu na jego build. Pomiń `device`
+  w `mobile()`, aby używać symulatora lub emulatora uruchomionego przez
+  Norrix.
+- Nadaj `testID` elementom sprawdzanym przez twoje testy i wyszukuj je przez
+  `getByTestId`. Zobacz
+  [Test ID w poszczególnych frameworkach](/mobile#test-ids-by-framework).
+- Norrix przechowuje [cache odtwarzania](/cache) między przebiegami, osobno
+  dla każdej organizacji, projektu i platformy, i zapisuje do niego, choć CI
+  domyślnie tylko go odczytuje. Konfiguracja z `cache: 'off'` lub własnym
+  `store` zachowuje swoje ustawienia cache'u.
+
+## Uruchom w Norrix
+
+W katalogu aplikacji zrób build na symulator:
+
+```bash
+norrix build ios debug --simulator
+```
+
+`norrix build` kończy działanie, gdy tylko build się rozpocznie. Poczekaj,
+aż `norrix build-status <id>` zgłosi `success`, a potem uruchom zestaw
+testów:
+
+```bash
+norrix test ios --runner e2e --wait
+```
+
+Na Androida zrób build poleceniem `norrix build android debug --emulator` i
+uruchom `norrix test android --runner e2e --wait`. Z `--wait` polecenie
+kończy się niezerowym kodem wyjścia, gdy przebieg się nie powiedzie, zostanie
+anulowany lub przekroczy limit czasu.
+
+| Flaga | Co robi |
+| --- | --- |
+| `--suite-dir <path>` | Katalog zestawu testów, jeśli to nie `.` ani `./e2e` |
+| `--target <name>` | Jeden target z `e2e.config.ts`. Domyślnie: wszystkie targety dla platformy buildu |
+| `--tests`, `--grep`, `--tag` | Uruchamia wybrane pliki testów, testy o pasującym tytule lub testy z danym tagiem |
+| `--junit-output <dir>` | Pobiera `junit.xml` do katalogu. Włącza też `--wait` |
+| `--build <id>`, `-n` | Testuje jeden build bez żadnych pytań, na potrzeby CI |
+
+W dashboardzie **View Report** pokazuje raport i nagranie wideo każdej
+nieudanej próby. Workflow GitHub Actions, który czeka na build, znajdziesz w
+sekcji [Run in CI](https://docs.norrix.net/guides/e2e-testing/#run-in-ci)
+przewodnika Norrix.
+
+## Klucz do modelu
+
+Zapisz klucz swojego dostawcy, np. `AI_GATEWAY_API_KEY`, jako zmienną
+środowiskową Norrix. Testy, które nigdy nie używają `agent`, nie potrzebują
+żadnego klucza:
+
+```bash
+norrix env set AI_GATEWAY_API_KEY "$AI_GATEWAY_API_KEY" --project my-app
+```
+
+Każdy zestaw testów uruchomiony w zakresie zmiennej może ją odczytać, a bez
+`--project` jest to każdy zestaw testów, który uruchamia organizacja.
+Uruchamiaj tam tylko kod, któremu ufasz. Zobacz
+[Dane uwierzytelniające modelu](/ci#model-credentials).
+
+Zmienne środowiskowe Norrix wypełniają też
+[sekrety i dane logowania](/authentication) z konfiguracji, przez
+`E2E_SECRET_<NAME>` i `E2E_USER_<NAME>_PASSWORD`.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Mobile" icon="mobile-screen" href="/mobile">
+    Pisz testy na urządzenia i ustawiaj test ID w każdym frameworku UI.
+  </Card>
+  <Card title="Ciągła integracja" icon="rotate" href="/ci">
+    Domyślne ustawienia CI, sharding, ponowne uruchomienia i kody wyjścia.
+  </Card>
+</CardGroup>
