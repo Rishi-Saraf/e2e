@@ -6,6 +6,7 @@
  * methods core calls.
  */
 
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -72,6 +73,8 @@ function nodesOf(snapshot: EngineSnapshot): SemanticNode[] {
 describe('screens', () => {
   /** The answers to the requests for `/held`, each sent when it is called. */
   const held: (() => void)[] = [];
+  /** The answers to the requests for `/cue/<id>` and `/stall/<id>` a page `stallOnCue` readies, by path, each sent when it is called. */
+  const stalls = new Map<string, () => void>();
   let server: Server;
   let url: string;
   let projectRoot: string;
@@ -82,6 +85,10 @@ describe('screens', () => {
       if (request.url === '/export') {
         response.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="export.csv"' });
         response.end('a,b\n');
+        return;
+      }
+      if (request.url !== undefined && (request.url.startsWith('/cue/') || request.url.startsWith('/stall/'))) {
+        stalls.set(request.url, () => response.end());
         return;
       }
       if (request.url === '/held') {
@@ -151,6 +158,34 @@ describe('screens', () => {
     } finally {
       await handle.dispose({ signal: AbortSignal.timeout(10_000) });
     }
+  }
+
+  /**
+   * Readies the page of `screen` to stop answering on cue: `block` resolves
+   * once its script waits on a synchronous request the server holds, and
+   * `release` answers it. A cue in place of a timer keeps a slow machine from
+   * blocking the page before the calls meant to run first, or letting it go
+   * too soon. Its tab shares one thread with its opener, so that blocks the
+   * opener too.
+   */
+  async function stallOnCue(screen: Members): Promise<{ block(): Promise<void>; release(): void }> {
+    // Paths of its own keep a request that comes late, after a test failed, from answering another test's wait.
+    const id = randomUUID();
+    await screen.evaluate(`void fetch('/cue/${id}').then(() => {
+      const request = new XMLHttpRequest();
+      request.open('GET', '/stall/${id}', false);
+      request.send();
+    })`);
+    return {
+      async block() {
+        await expect.poll(() => stalls.has(`/cue/${id}`), { timeout: 10_000 }).toBe(true);
+        stalls.get(`/cue/${id}`)?.();
+        await expect.poll(() => stalls.has(`/stall/${id}`), { timeout: 10_000 }).toBe(true);
+      },
+      release() {
+        stalls.get(`/stall/${id}`)?.();
+      },
+    };
   }
 
   const list = async (handle: PlaywrightSurface): Promise<readonly EngineScreen[]> => (await handle.screens.list(at())).screens;
@@ -503,11 +538,15 @@ describe('screens', () => {
       const popup = await openPopup(handle);
       await tap(handle, NOTE, popup.id);
       await handle.observe({}, at(popup.id));
-      // The popup's page stops answering for a while, which holds the setup a new viewport asks of it.
-      await members(popup.id).evaluate('setTimeout(() => { for (const end = Date.now() + 1_500; Date.now() < end;); }, 50)');
+      // The popup's page stops answering until the key has failed, which holds the setup a new viewport asks of it.
+      const stall = await stallOnCue(members(popup.id));
       await browser.setViewport({ width: 640, height: 480 });
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await expect(handle.keyboard.press({ key: 'a' }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      try {
+        await stall.block();
+        await expect(handle.keyboard.press({ key: 'a' }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      } finally {
+        stall.release();
+      }
       // The setup ends once the page answers again: the key of the call that failed must not follow it.
       await expect.poll(() => members(popup.id).evaluate('window.innerWidth'), { timeout: 10_000 }).toBe(640);
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -518,10 +557,14 @@ describe('screens', () => {
   it('navigates no background tab whose setup outlasted the call', async () => {
     await withHandle(async ({ handle, browser, members }) => {
       const popup = await openPopup(handle);
-      await members(popup.id).evaluate('setTimeout(() => { for (const end = Date.now() + 1_500; Date.now() < end;); }, 50)');
+      const stall = await stallOnCue(members(popup.id));
       await browser.setViewport({ width: 640, height: 480 });
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await expect(handle.navigate({ url: `${url}/other` }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      try {
+        await stall.block();
+        await expect(handle.navigate({ url: `${url}/other` }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      } finally {
+        stall.release();
+      }
       await expect.poll(() => members(popup.id).evaluate('window.innerWidth'), { timeout: 10_000 }).toBe(640);
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(await members(popup.id).url()).toBe(`${url}/popup`);

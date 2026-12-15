@@ -1,7 +1,7 @@
 /** `e2e/core` (`@e2e-dev/core`): launched contexts, storage, secrets, timeouts, link bases, and the agent's cache. */
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, aroundEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import { createProjectTools, defineTool, getToolContext } from '@e2e-dev/core/agent';
 import { unique } from '@e2e-dev/core/lib/params';
@@ -20,6 +20,7 @@ import { gate } from '../helpers/gate.ts';
 import { installFakeLoopModel, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { scripted, shop } from '../helpers/core-shop.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 
 const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
 
@@ -497,6 +498,8 @@ test('needs db', async () => {});
 
   describe('context.agent', () => {
     describe('project tools on a cached run', () => {
+      aroundEach(withAcceleratedClock);
+
       type Tools = Record<string, ReturnType<typeof defineTool>>;
       /** One model turn of the checkout: add to cart, a tool call, or check the coupon and pay (two actions). */
       type Turn = 'add' | 'pay' | { readonly toolName: string; readonly input: Record<string, unknown> };

@@ -3,7 +3,6 @@
 '@e2e-dev/core': minor
 '@e2e-dev/web': minor
 '@e2e-dev/electron': minor
-'@e2e-dev/bidi': patch
 ---
 
 **Breaking:** Remove `ToolContext.read()`, `StepExecutorContext.read()`, and the optional `EngineSessionHandle.readStyle()` hook.

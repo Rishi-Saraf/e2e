@@ -68,7 +68,6 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
   });
 
   test('should send a character with insertText', async ({ screen }) => {
-    test.skip(!('insertText' in screen.keyboard), 'the bidi() keyboard has no insertText');
     await screen.navigate('/input/textarea.html');
     await screen.locator('textarea').focus();
     await screen.keyboard.insertText('嗨');
@@ -79,7 +78,6 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
   });
 
   test('insertText should only emit input event', async ({ screen }) => {
-    test.skip(!('insertText' in screen.keyboard), 'the bidi() keyboard has no insertText');
     await screen.navigate('/input/textarea.html');
     await screen.locator('textarea').focus();
     await screen.evaluate(`() => {

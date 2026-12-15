@@ -9,6 +9,8 @@ export interface FixtureState {
   searches: number;
   /** Feed requests so far; every one rotates the offers. */
   feedRequests: number;
+  /** Requests `/hang` has received and left unanswered. */
+  hangRequests: number;
   /** Todos added through `/api/todos`. */
   readonly todos: Set<string>;
   /** The variant every page renders when the request names none (`FixtureApp.setVariant`). */

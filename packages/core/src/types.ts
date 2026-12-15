@@ -651,7 +651,7 @@ export interface WindowScreen extends Screen {
   isClosed(): Promise<boolean>;
   /** Whether this is the active screen, the one the agent acts on. `false` once it has closed. */
   isActive(): Promise<boolean>;
-  /** Makes this the active screen, the one the agent acts on. Whether it also comes to the front is the engine's: bidi and Electron bring it there. */
+  /** Makes this the active screen, the one the agent acts on. Whether it also comes to the front is the engine's: Electron brings it there. */
   activate(): Promise<void>;
   /** Closes the screen. Idempotent: a screen that has closed stays as it is. */
   close(): Promise<void>;
@@ -842,7 +842,7 @@ export interface Locator extends ScreenQueries {
 /** What `app.open()` takes on every engine; an engine may take options of its own beside them. */
 export interface AppOpenOptions {
   /**
-   * Starts the app fresh. Web and BiDi replace all tabs in the same
+   * Starts the app fresh. Web replaces all tabs in the same
    * browser context, keeping storage. A device or desktop app quits and launches again
    * with its data kept.
    */
@@ -895,7 +895,7 @@ export interface ScreenshotClip {
 export interface ScreenScreenshotOptions {
   /**
    * The whole scrollable page rather than the viewport. Needs an engine that
-   * can capture beyond the viewport, as the web, BiDi, and Electron engines
+   * can capture beyond the viewport, as the web and Electron engines
    * can; any other fails with `UNSUPPORTED_CAPABILITY`.
    */
   fullPage?: boolean;

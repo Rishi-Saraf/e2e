@@ -12,7 +12,7 @@ const WORKSPACE = readWorkspace(ROOT);
 const plan = (...files: string[]): Plan => planPullRequest(files, WORKSPACE);
 
 const RUNNER = ['runner 1/4', 'runner 2/4', 'runner 3/4', 'runner 4/4'];
-const NOTHING = { testbed: false, bidiTestbed: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
+const NOTHING = { testbed: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
 
 /** The plan's jobs, without the packages it reached. */
 function jobs(planned: Plan): Omit<Plan, 'affected'> {
@@ -167,14 +167,9 @@ test('runs the Electron jobs and the DOM conformance for the Electron engine and
   assert.deepEqual(jobs(plan('apps/electron-testbed/tests/window.e2e.ts')), { suites: [], packages: [], ...NOTHING, electron: true });
 });
 
-test('runs the DOM conformance, its package, the testbed, and the bidi testbed for the bidi engine', () => {
-  assert.deepEqual(jobs(plan('packages/bidi/src/read.ts')), { suites: ['web', 'packages'], packages: ['@e2e-dev/bidi'], ...NOTHING, testbed: true, bidiTestbed: true });
-});
-
-test('runs the web leg alone for the DOM conformance app, the testbed job alone for the testbed, and the bidi testbed job alone for the bidi testbed', () => {
+test('runs the web leg alone for the DOM conformance app and the testbed job alone for the testbed', () => {
   assert.deepEqual(jobs(plan('apps/dom-conformance/src/compare.ts')), { suites: ['web'], packages: [], ...NOTHING });
   assert.deepEqual(jobs(plan('apps/testbed/tests/login.e2e.ts')), { suites: [], packages: [], ...NOTHING, testbed: true });
-  assert.deepEqual(jobs(plan('apps/bidi-testbed/tests/home.e2e.ts')), { suites: [], packages: [], ...NOTHING, bidiTestbed: true });
 });
 
 test('runs no spec job for the apps only other workflows run', () => {
@@ -197,7 +192,6 @@ test('runs everything but the Rust and native jobs for the runner', () => {
     suites: [],
     packages: [],
     testbed: true,
-    bidiTestbed: true,
     bun: true,
     install: true,
     crates: false,
@@ -212,7 +206,6 @@ test('runs everything but the Rust-only job for core', () => {
     suites: SUITES,
     packages: 'all',
     testbed: true,
-    bidiTestbed: true,
     bun: true,
     install: true,
     crates: false,

@@ -15,6 +15,6 @@ test.extend<{ api: (path: string) => Promise<Response> }>({
 });
 
 core('the generic app has no base URL', async ({ app }) => {
-  // @ts-expect-error only the web and BiDi app types declare baseUrl.
+  // @ts-expect-error only the web app type declares baseUrl.
   void new URL(app.baseUrl);
 });

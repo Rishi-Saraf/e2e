@@ -367,8 +367,11 @@ name with the line it was thrown on.
 #### `test_lines`
 
 Returns, in order, the test lines from session actions and passing
-[`run_code`](#run_code) statements. Takes no arguments. A callback's local
-variables don't hide fixtures used outside it in the draft test body.
+[`run_code`](#run_code) statements. Takes no arguments.
+
+For a new test, the suggested signature lists `screen` first, followed by
+the other fixtures the draft uses. Names in comments don't count. A
+callback's local variables don't hide fixtures used outside it.
 
 After `open_session {test}`, the lines continue that test from where it
 stopped. After `open_session {attach}`, they belong at the held test's

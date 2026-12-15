@@ -129,7 +129,7 @@ test('outlives its timeout', { timeout: 1_000 }, async ({ screen, launch }) => {
 test('lowers its timeout', { timeout: 30_000 }, async ({ screen }) => {
   await screen.navigate('/');
   test.setTimeout(500);
-  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
 });
 
 test('raises its timeout', { timeout: 300 }, async ({ screen }) => {

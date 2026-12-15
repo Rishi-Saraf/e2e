@@ -2,8 +2,7 @@
  * The lock a process holds while it publishes agent-device's runner into the
  * shared cache, so two processes never replace it at once. A file that names
  * its holder, kept fresh by a heartbeat and taken over when its holder has
- * exited or stopped touching it. Copied from `@e2e-dev/bidi`'s install lock,
- * which a provider cannot import.
+ * exited or stopped touching it.
  */
 
 import { randomUUID } from 'node:crypto';

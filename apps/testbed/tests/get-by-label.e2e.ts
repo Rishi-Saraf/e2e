@@ -1,7 +1,7 @@
 /**
  * Checks that `getByLabel` matches elements labelled by `aria-label`,
  * `aria-labelledby`, or `<label>`, and skips elements named only by their
- * own text. Runs on `web()` and, via `e2e.bidi.config.ts`, on `bidi()`.
+ * own text.
  */
 
 import { test } from '@e2e-dev/web';

@@ -22,11 +22,12 @@ import { installFakeLoopModel, loopCalls, nodeIdFor, type LoopCall, type LoopToo
 import { extracted, fakeCalls, installFakeModel, type FakeCall } from '../helpers/fake-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createFakeEngine, startWith, stubEngine } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP, startWith, stubEngine } from '../helpers/fake-engine.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
-import { createProject, type FixtureProject } from '../helpers/run-project.ts';
+import { counterTarget, createProject, webTarget, type FixtureProject } from '../helpers/run-project.ts';
+import type { Target } from '../../src/types/project.ts';
 import { web } from '@e2e-dev/web';
 import { z } from 'zod';
 
@@ -68,7 +69,7 @@ const COUNTER_FINDING = {
 
 async function runExplore(
   project: FixtureProject,
-  app: FixtureApp,
+  target: Target,
   model: ModelInstance,
   options: Partial<ExploreOptions> = {},
 ): Promise<ExploreOutcome & { readonly notices: readonly string[] }> {
@@ -76,7 +77,7 @@ async function runExplore(
   const outcome = await explore({
     cwd: project.dir,
     rawConfig: {
-      targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never,
+      targets: [target],
       agents: { default: { model } },
       // The scripted loop answers instantly; the deterministic engine budget is the one that matters.
       actionTimeout: 10_000,
@@ -122,7 +123,7 @@ describe('e2e explore', () => {
         return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'Looked' } }];
       },
     });
-    const outcome = await runExplore(project, app, model);
+    const outcome = await runExplore(project, webTarget('web', app.url), model);
     const record = outcome.report.run.explore!;
     expect(record.findings.map((finding) => finding.title).toSorted()).toEqual([COUNTER_FINDING.title, SECOND_FINDING.title].toSorted());
     const artifacts = outcome.report.run.results[0]!.attempts[0]!.artifacts;
@@ -137,9 +138,9 @@ describe('e2e explore', () => {
       plan: () => ({ decision: 'finish', summary: 'Nothing to report.' }),
       loop: () => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'Looked' } }],
     });
-    const outcome = await runExplore(project, app, model, {
+    const outcome = await runExplore(project, counterTarget('web'), model, {
       rawConfig: {
-        targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never,
+        targets: [counterTarget('web')],
         agents: { default: { model } },
         actionTimeout: 10_000,
         maxDuration: 1,
@@ -164,7 +165,7 @@ describe('e2e explore', () => {
         return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'Counter went to 1' } }];
       },
     });
-    const outcome = await runExplore(project, app, model);
+    const outcome = await runExplore(project, webTarget('web', app.url), model);
 
     expect(outcome.report.run.errors).toEqual([]);
     // The planner saw the goal each time, then the record of the step and its finding.
@@ -234,7 +235,7 @@ describe('e2e explore', () => {
       });
       // A merge request pipeline: the brief opens with the merge request. Set whole, so a GitHub Actions run's own event is not read.
       const env = { ...process.env, GITHUB_ACTIONS: undefined, GITLAB_CI: 'true', CI_MERGE_REQUEST_IID: '5', CI_MERGE_REQUEST_TITLE: 'Show the counter', CI_MERGE_REQUEST_DESCRIPTION: 'The home page shows the count.' };
-      const outcome = await runExplore(changed, app, model, { goal: undefined, changedSince: 'base', env });
+      const outcome = await runExplore(changed, counterTarget('web'), model, { goal: undefined, changedSince: 'base', env });
       expect(planCalls[0]!.system).toContain('<change>\nChanged since');
       expect(planCalls[0]!.system).toContain('files.\n\nPull request !5: Show the counter\n  The home page shows the count.\n\nCommit messages, newest first:\n- Show the counter value');
       expect(planCalls[0]!.instruction).toContain('Goal: Explore what this change affects and find bugs in it');
@@ -250,14 +251,14 @@ describe('e2e explore', () => {
       expect(labels.every((label) => !label.includes('<output>{count}</output>'))).toBe(true);
       assertValidReport(outcome.report);
       // No change since the ref: a notice, and the context says so.
-      const unchanged = await runExplore(changed, app, model, { goal: undefined, changedSince: 'HEAD' });
+      const unchanged = await runExplore(changed, counterTarget('web'), model, { goal: undefined, changedSince: 'HEAD' });
       expect(unchanged.notices).toContain('no files changed since HEAD');
       expect(unchanged.explore.goal).toBe('Explore what this change affects and find bugs in it');
       expect(unchanged.explore.change).toEqual({ base: runGit(changed.dir, 'rev-parse', 'HEAD'), files: 0 });
       expect(planCalls.at(-1)!.system).toContain(`<change>\nNo files changed since ${runGit(changed.dir, 'rev-parse', '--short=7', 'HEAD')}.\n</change>`);
-      await expect(runExplore(changed, app, model, { changedSince: 'no-such-ref' })).rejects.toMatchObject({ code: 'INVALID_CHANGED_SINCE' });
+      await expect(runExplore(changed, counterTarget('web'), model, { changedSince: 'no-such-ref' })).rejects.toMatchObject({ code: 'INVALID_CHANGED_SINCE' });
       // A ref that reads as a git option never reaches git.
-      await expect(runExplore(changed, app, model, { changedSince: '--output=/tmp/x' })).rejects.toMatchObject({
+      await expect(runExplore(changed, counterTarget('web'), model, { changedSince: '--output=/tmp/x' })).rejects.toMatchObject({
         code: 'INVALID_CHANGED_SINCE',
         message: '--changed-since must name a git ref, such as origin/main; got "--output=/tmp/x"',
       });
@@ -277,22 +278,22 @@ describe('e2e explore', () => {
         plan: () => ({ decision: 'skip', summary: 'Only README.md changed: documentation, nothing a user sees.' }),
         loop: () => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'Looked' } }],
       });
-      const skipped = await runExplore(changed, app, model, { goal: undefined, changedSince: 'base' });
+      const skipped = await runExplore(changed, counterTarget('web'), model, { goal: undefined, changedSince: 'base' });
       expect(skipped).toMatchObject({ status: 'passed', exitCode: 0 });
       expect(skipped.report.run.explore).toMatchObject({ ended: 'skipped', steps: [], findings: [], summary: 'Only README.md changed: documentation, nothing a user sees.' });
       assertValidReport(skipped.report);
       // No file changed and a clean working tree: the skip is offered too.
-      const empty = await runExplore(changed, app, model, { goal: undefined, changedSince: 'HEAD' });
+      const empty = await runExplore(changed, counterTarget('web'), model, { goal: undefined, changedSince: 'HEAD' });
       expect(empty.report.run.explore).toMatchObject({ ended: 'skipped', change: { files: 0 } });
       // Without a change, or with a goal someone wrote, the grammar has no skip: the answer is invalid, and the built-in survey runs instead.
       for (const options of [{}, { goal: 'Check the counter', changedSince: 'base' }]) {
-        const explored = await runExplore(changed, app, model, options);
+        const explored = await runExplore(changed, counterTarget('web'), model, options);
         expect(explored.report.run.explore!.ended).not.toBe('skipped');
         expect(explored.report.run.explore!.steps.map((step) => step.title)).toEqual(['Survey the app']);
       }
       // A working tree that differs from HEAD: the brief is not whole, so no skip.
       writeFileSync(path.join(changed.dir, 'README.md'), 'app, edited locally\n');
-      const dirty = await runExplore(changed, app, model, { goal: undefined, changedSince: 'base' });
+      const dirty = await runExplore(changed, counterTarget('web'), model, { goal: undefined, changedSince: 'base' });
       expect(dirty.report.run.explore!.ended).not.toBe('skipped');
     } finally {
       changed.cleanup();
@@ -313,7 +314,7 @@ describe('e2e explore', () => {
         return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'Menu toggles' } }];
       },
     });
-    const outcome = await runExplore(project, app, model);
+    const outcome = await runExplore(project, counterTarget('web'), model);
     expect(outcome.exitCode).toBe(0);
     expect(outcome.status).toBe('passed');
     expect(outcome.report.run.explore!.findings[0]).toMatchObject({ kind: 'warning', severity: 1 });
@@ -332,9 +333,9 @@ describe('e2e explore', () => {
       loop: () => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'unused' } }],
     });
 
-    const outcome = await runExplore(project, app, model, {
+    const outcome = await runExplore(project, counterTarget('web'), model, {
       rawConfig: {
-        targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never,
+        targets: [counterTarget('web')],
         agents: { default: { model } },
         services: {
           inbox: defineService({
@@ -367,9 +368,9 @@ describe('e2e explore', () => {
           : [{ toolName: 'complete_step', input: { status: 'passed', summary: 'read it' } }],
     });
 
-    const outcome = await runExplore(project, app, model, {
+    const outcome = await runExplore(project, counterTarget('web'), model, {
       rawConfig: {
-        targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never,
+        targets: [counterTarget('web')],
         services: {
           inbox: defineService({
             async *start() {
@@ -456,7 +457,7 @@ describe('e2e explore', () => {
       loop: () => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'unused' } }],
     });
     const runNotices: string[] = [];
-    await runExplore(project, app, model, {
+    await runExplore(project, counterTarget('web'), model, {
       video: 'on-first-retry',
       onEvent: (event) => {
         if (event.type === 'notice' && event.target === 'run') runNotices.push(event.message);
@@ -486,7 +487,7 @@ describe('e2e explore', () => {
           : { status: 'blocked', summary: 'Required service is unavailable', errorCode: 'ENVIRONMENT_UNAVAILABLE' },
       }],
     });
-    const outcome = await runExplore(project, app, model);
+    const outcome = await runExplore(project, counterTarget('web'), model);
     expect(outcome.status).toBe(expectedStatus);
     expect(outcome.exitCode).toBe(exitCode);
     expect(outcome.explore.steps.map((step) => step.status)).toEqual([firstStatus, 'blocked']);
@@ -511,7 +512,7 @@ describe('e2e explore', () => {
     const outcome = await explore({
       cwd: project.dir,
       rawConfig: {
-        targets: [{ engine: web(), app: { url: app.url } }, { name: 'second', engine: web(), app: { url: app.url } }] as never,
+        targets: [{ engine: createFakeEngine({ platform: 'web' }).engine, app: FAKE_APP }, counterTarget('second')],
         agents: { default: { model } },
       },
       goal: 'Look around',
@@ -586,7 +587,7 @@ describe('e2e explore', () => {
     const outcome = await explore({
       cwd: project.dir,
       rawConfig: {
-        targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never,
+        targets: [counterTarget('web')],
         agents: { default: { model }, ux: { model, tools: { ping } } },
       },
       goal: 'Look around',
@@ -634,7 +635,7 @@ describe('e2e explore', () => {
     const notices: string[] = [];
     const outcome = await explore({
       cwd: project.dir,
-      rawConfig: { targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never, agents: { default: { executor: custom } } },
+      rawConfig: { targets: [counterTarget('web')], agents: { default: { executor: custom } } },
       goal: 'Explore the home page and find bugs',
       maxSteps: 2,
       timeoutMs: 180_000,
@@ -671,7 +672,7 @@ describe('e2e explore', () => {
     const notices: string[] = [];
     const outcome = await explore({
       cwd: project.dir,
-      rawConfig: { targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never, agents: { default: { executor: brain(undefined) } } },
+      rawConfig: { targets: [counterTarget('web')], agents: { default: { executor: brain(undefined) } } },
       goal: 'Explore the home page and find bugs',
       maxSteps: 2,
       timeoutMs: 180_000,
@@ -942,22 +943,19 @@ test('never runs under explore', async () => {
 });
 
 describe('explore from e2e/runner', () => {
-  let app: FixtureApp;
   let project: FixtureProject;
 
-  beforeAll(async () => {
-    app = await startFixtureApp();
+  beforeAll(() => {
     project = createProject({});
   });
 
-  afterAll(async () => {
+  afterAll(() => {
     project?.cleanup();
-    await app?.close();
   });
 
-  /** A runtime config for the fixture app, explored with `model`. */
+  /** A runtime config for the counter scene, explored with `model`. */
   const config = (model: ModelInstance) => ({
-    targets: [{ name: 'web', engine: web(), app: { url: app.url } }] as never,
+    targets: [counterTarget('web')],
     agents: { default: { model } },
     actionTimeout: 10_000,
   });
@@ -1065,10 +1063,7 @@ describe('explore from e2e/runner', () => {
       cwd: project.dir,
       config: {
         ...config(warningModel()),
-        targets: [
-          { name: 'web', engine: web(), app: { url: app.url } },
-          { name: 'other', engine: web(), app: { url: app.url } },
-        ] as never,
+        targets: [counterTarget('web'), counterTarget('other')],
       },
       maxSteps: 1,
       timeoutMs: 180_000,

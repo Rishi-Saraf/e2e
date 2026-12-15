@@ -61,6 +61,7 @@ describe('tabs', () => {
   let worker: WebWorker;
   /** Requests for `/hang`, answered only when a test lets them go. */
   const hanging = new Set<ServerResponse>();
+  const loading = new Set<ServerResponse>();
 
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -80,10 +81,8 @@ describe('tabs', () => {
       }
       const page = PAGES[request.url ?? ''];
       if (request.url === '/slow') {
-        setTimeout(() => {
-          response.writeHead(200, { 'content-type': 'text/html' });
-          response.end(page);
-        }, 1_500);
+        loading.add(response);
+        response.once('close', () => loading.delete(response));
         return;
       }
       response.writeHead(page === undefined ? 404 : 200, { 'content-type': 'text/html' });
@@ -96,7 +95,7 @@ describe('tabs', () => {
   });
 
   afterAll(async () => {
-    for (const response of hanging) response.destroy();
+    for (const response of [...hanging, ...loading]) response.destroy();
     await worker.dispose({ signal: AbortSignal.timeout(10_000) });
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(projectRoot, { recursive: true, force: true });
@@ -110,6 +109,20 @@ describe('tabs', () => {
       await body(opened.handle, driverOf(opened.handle, [], { action: 30_000, test: 30_000 }));
     } finally {
       await opened.close();
+    }
+  }
+
+  /** Waits for the slow page's request, runs `whileLoading` while it hangs, then answers it. */
+  async function finishLoadingTab(whileLoading: () => Promise<void>): Promise<void> {
+    await expect.poll(() => loading.size, { timeout: 10_000 }).toBe(1);
+    for (const response of loading) {
+      try {
+        await whileLoading();
+      } finally {
+        loading.delete(response);
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(PAGES['/slow']);
+      }
     }
   }
 
@@ -171,9 +184,11 @@ describe('tabs', () => {
   it('a call after a tap that opens a slow tab runs on the opener at once', async () => {
     await withAttempt(async (handle) => {
       await tap(handle, 'Open slow');
-      const started = Date.now();
-      expect((await observe(handle)).location).toBe(`${url}/opener`);
-      expect(Date.now() - started).toBeLessThan(1_000);
+      await finishLoadingTab(async () => {
+        const started = Date.now();
+        expect((await observe(handle)).location).toBe(`${url}/opener`);
+        expect(Date.now() - started).toBeLessThan(1_000);
+      });
       // It joins in the background once its page loads.
       await withTabs(handle, 2);
       expect(await tabsOf(handle)).toEqual({ count: 2, focused: 0 });
@@ -195,6 +210,9 @@ describe('tabs', () => {
       await withTabs(handle, 2);
       await focus(handle, 1);
       await tap(handle, 'Hand off');
+      await finishLoadingTab(async () => {
+        await expect.poll(async () => (await tabsOf(handle)).count, { timeout: 10_000 }).toBe(1);
+      });
       // The opener closes itself, and the tab it opened joins once its page loads.
       await expect.poll(async () => (await handle.screens.list(shown())).screens.map(({ location }) => location), { timeout: 10_000 }).toEqual([`${url}/opener`, `${url}/slow`]);
       await focus(handle, 1);
@@ -232,9 +250,9 @@ describe('tabs', () => {
           return undefined;
         }
       };
-      const until = Date.now() + 1_500;
+      const until = Date.now() + 5_000;
       const locations = new Set<string>();
-      while (Date.now() < until) {
+      while (!locations.has(`${url}/opener`) && Date.now() < until) {
         const [snapshot] = await Promise.all([
           repeated(() => observe(handle)),
           repeated(() => handle.locate(HEADING, shown())),

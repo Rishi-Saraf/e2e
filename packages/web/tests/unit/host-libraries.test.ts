@@ -1,7 +1,8 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { missingHostLibraries, missingLibrariesMessage } from '../../src/host-libraries.ts';
 
 const LISTING = [
@@ -92,11 +93,11 @@ describe('missingHostLibraries', () => {
     });
 
     it.skipIf(process.platform === 'win32')('kills an ldd that outlives its time or the signal, with the loader it started, and reports nothing', async () => {
-      const loader = path.join(bin, 'loader.pid');
-      // As the real ldd does, the script waits on a child of its own.
-      const env = withLdd(`printf "\\tlibnss3.so => not found\\n"\n/bin/sleep 30 &\necho $! > ${loader}\nwait`);
+      // As the real ldd does, the script waits on a child of its own, and notes it in a file for the file it was asked about.
+      const env = withLdd(`printf "\\tlibnss3.so => not found\\n"\n/bin/sleep 30 &\necho $! > "${bin}/\${1##*/}.pid"\nwait`);
+      const loaders = ['chrome-headless-shell', 'libEGL.so', 'libvulkan.so.1'].map((name) => path.join(bin, `${name}.pid`));
       // A kill between the redirect and the echo leaves the file empty, and `Number('')` is pid 0: our own process group.
-      const alive = (): boolean => {
+      const alive = (loader: string): boolean => {
         try {
           const pid = Number(readFileSync(loader, 'utf8'));
           if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -106,19 +107,44 @@ describe('missingHostLibraries', () => {
           return false;
         }
       };
-      const stopped = async (probe: { timeoutMs?: number; signal?: AbortSignal }): Promise<void> => {
-        rmSync(loader, { force: true });
-        expect(await missingHostLibraries(executable, env, { platform: 'linux', ...probe })).toEqual([]);
-        if (probe.signal?.aborted !== true) expect(existsSync(loader)).toBe(true);
-        await expect.poll(alive).toBe(false);
+      /** Runs the probe, calls `stop` once every run's loader runs, and checks that the probe reports nothing soon after and leaves no loader. */
+      const stopped = async (probe: { timeoutMs?: number; signal?: AbortSignal }, stop: () => void): Promise<void> => {
+        for (const loader of loaders) rmSync(loader, { force: true });
+        const missing = missingHostLibraries(executable, env, { platform: 'linux', ...probe });
+        try {
+          // On macOS a kill of a process group can miss the child a member is forking at that moment,
+          // which then holds the run open for its 30 s, so the stop waits until every run has forked its loader.
+          // expect.poll advances fake timers while it waits, which would kill ldd before it starts the loader.
+          // Date is not faked, so the deadline runs on real time.
+          const deadline = Date.now() + 10_000;
+          while (!loaders.every(alive)) {
+            if (Date.now() > deadline) {
+              throw new Error('not every ldd run started its loader within 10 s');
+            }
+
+            await sleep(10);
+          }
+        } finally {
+          stop();
+        }
+
+        const killed = Date.now();
+        expect(await missing).toEqual([]);
+        expect(Date.now() - killed).toBeLessThan(4_000);
+        await expect.poll(() => loaders.some(alive)).toBe(false);
       };
-      const started = Date.now();
-      await stopped({ timeoutMs: 300 });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await stopped({ timeoutMs: 300 }, () => vi.advanceTimersByTime(300));
+      } finally {
+        vi.useRealTimers();
+      }
+
       const controller = new AbortController();
-      setTimeout(() => controller.abort(), 300);
-      await stopped({ signal: controller.signal });
-      await stopped({ signal: controller.signal });
-      expect(Date.now() - started).toBeLessThan(4_000);
+      await stopped({ signal: controller.signal }, () => controller.abort());
+      for (const loader of loaders) rmSync(loader, { force: true });
+      expect(await missingHostLibraries(executable, env, { platform: 'linux', signal: controller.signal })).toEqual([]);
+      await expect.poll(() => loaders.some(alive)).toBe(false);
     });
   });
 

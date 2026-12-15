@@ -1,5 +1,5 @@
 /**
- * Web and BiDi share Playwright's URL pattern grammar. `screen.waitForURL`,
+ * Web uses Playwright's URL pattern grammar. `screen.waitForURL`,
  * `route`, `unroute`, `waitForResponse`, and `waitForRequest` read every string as a URL glob,
  * so one with no wildcard matches that URL exactly, and a RegExp against the
  * full URL. `expect(screen).toHaveURL` compares a string exactly

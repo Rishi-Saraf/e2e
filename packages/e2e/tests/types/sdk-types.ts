@@ -1122,7 +1122,7 @@ void executorContext.actions.tapAt({ x: '50%', y: 0 });
 void screen.getByRole('image').swipe({ from: point, to: point });
 // @ts-expect-error a directional swipe takes no duration.
 void screen.swipe({ direction: 'up', duration: 300 });
-// @ts-expect-error only WebApp and BidiApp have a base URL
+// @ts-expect-error only WebApp has a base URL
 void appFixture.baseUrl;
 
 const actResult = await agent.act('open billing', { params: { plan: 'pro' }, timeout: 10_000 });

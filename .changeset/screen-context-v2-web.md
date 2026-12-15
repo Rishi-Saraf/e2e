@@ -1,6 +1,5 @@
 ---
 '@e2e-dev/web': minor
-'@e2e-dev/bidi': minor
 ---
 
 **Breaking:** Move tab navigation from `context` to `screen`. Open the first tab with `app.open()` or `screen.navigate(url)`. On web, read `app.baseUrl` from `WebApp`.

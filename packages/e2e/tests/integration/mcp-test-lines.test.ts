@@ -78,7 +78,11 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
 
   beforeAll(async () => {
     app = await startFixtureApp();
-    project = createProject({ 'e2e.config.ts': CONFIG });
+    project = createProject({
+      'e2e.config.ts': CONFIG,
+      'file.config.ts': "import { web } from '@e2e-dev/web';\n\nexport default { targets: [{ name: 'web', engine: web(), app: { url: new URL('./site/index.html', import.meta.url).href } }] };\n",
+      'site/index.html': '<!doctype html><title>Report</title><h1>Report</h1>',
+    });
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [CLI, 'mcp'],
@@ -174,22 +178,17 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
   });
 
   it('opens a file app at a path relative to its file, so the draft names no directory of this machine', async () => {
-    const files = createProject({
-      'e2e.config.ts': "import { web } from '@e2e-dev/web';\n\nexport default { targets: [{ name: 'web', engine: web(), app: { url: new URL('./site/index.html', import.meta.url).href } }] };\n",
-      'site/index.html': '<!doctype html><title>Report</title><h1>Report</h1>',
-    });
-    const fileClient = new Client({ name: 'e2e-mcp-test-lines-file', version: '0.0.0' });
+    const opened = (await client.callTool({ name: 'open_session', arguments: { config: 'file.config.ts' } })) as { content: { text?: string }[]; isError?: boolean };
+    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    const session = /^Session (\S+) open/.exec(opened.content[0]?.text ?? '')?.[1];
+    expect(session).toBeDefined();
     try {
-      await fileClient.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp'], cwd: files.dir, env: { ...(process.env as Record<string, string>), CI: '' }, stderr: 'pipe' }));
-      const opened = await fileClient.callTool({ name: 'open_session', arguments: {} });
-      expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-      const drafted = (await fileClient.callTool({ name: 'call', arguments: { tool: 'test_lines', args: {} } })) as { content: { text?: string }[] };
+      const drafted = (await client.callTool({ name: 'call', arguments: { tool: 'test_lines', args: {}, session } })) as { content: { text?: string }[] };
       const text = drafted.content.map((part) => part.text ?? '').join('\n');
       expect(text).toContain('\nawait screen.navigate("./index.html");');
-      expect(text).not.toContain(files.dir);
+      expect(text).not.toContain(project.dir);
     } finally {
-      await fileClient.close().catch(() => undefined);
-      files.cleanup();
+      await client.callTool({ name: 'close_session', arguments: { session } });
     }
   });
 });

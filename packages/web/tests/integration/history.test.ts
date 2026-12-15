@@ -74,11 +74,12 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
 
   /**
    * Has the page call `replaceState` on its current entry, at the same URL,
-   * on a 1 ms interval from now on. Browsers run the interval about every
-   * 4 ms, and WebKit ignores the calls past 100 in 10 seconds.
+   * on a 16 ms interval from now on. A 1 ms interval starves Firefox when the
+   * machine is busy, so it loses a move or never finishes loading the page,
+   * and WebKit ignores the calls past 100 in 10 seconds.
    */
   async function keepReplacingState(browser: Driver): Promise<void> {
-    await inPage(browser, "setInterval(() => history.replaceState(history.state, ''), 1)");
+    await inPage(browser, "setInterval(() => history.replaceState(history.state, ''), 16)");
   }
 
   describe('with no page to go to', () => {

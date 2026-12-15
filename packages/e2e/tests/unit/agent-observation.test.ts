@@ -724,29 +724,40 @@ describe('settleObservation', () => {
     };
   }
 
+  async function settle(capture: () => Promise<string>, options: () => Parameters<typeof settleObservation<string>>[3]): Promise<string> {
+    vi.useFakeTimers();
+    try {
+      const pending = settleObservation(capture, (value) => value, clock, options());
+      await vi.runAllTimersAsync();
+      return await pending;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
   it('waits for the screen to leave the pre-action shape before settling on it', async () => {
     const source = scripted(['old', 'old', 'old', 'new', 'new', 'new']);
-    const value = await settleObservation(source.capture, (v) => v, clock, { ...fast, changedFrom: leaving() });
+    const value = await settle(source.capture, () => ({ ...fast, changedFrom: leaving() }));
     expect(value).toBe('new');
   });
 
   it('returns a capture the caller vouches for without proving it holds still, and settles one it declines', async () => {
     const vouched = scripted(['a', 'b', 'b']);
-    expect(await settleObservation(vouched.capture, (v) => v, clock, { ...fast, settledWhen: () => true })).toBe('a');
+    expect(await settle(vouched.capture, () => ({ ...fast, settledWhen: () => true }))).toBe('a');
     expect(vouched.calls()).toBe(1);
     const declined = scripted(['a', 'b', 'b']);
-    expect(await settleObservation(declined.capture, (v) => v, clock, { ...fast, settledWhen: () => false })).toBe('b');
+    expect(await settle(declined.capture, () => ({ ...fast, settledWhen: () => false }))).toBe('b');
     expect(declined.calls()).toBe(3);
   });
 
   it('still waits out the change wait before asking whether a capture is settled', async () => {
     const source = scripted(['old', 'old', 'new', 'new']);
     const asked: string[] = [];
-    const value = await settleObservation(source.capture, (v) => v, clock, {
+    const value = await settle(source.capture, () => ({
       ...fast,
       changedFrom: leaving(),
       settledWhen: (v) => { asked.push(v); return true; },
-    });
+    }));
     expect(value).toBe('new');
     expect(asked).toEqual(['new']);
   });
@@ -767,27 +778,27 @@ describe('settleObservation', () => {
 
   it('never settles on a transitional capture while the change wait lasts', async () => {
     const source = scripted(['old', '', '', 'new', 'new']);
-    const value = await settleObservation(source.capture, (v) => v, clock, {
+    const value = await settle(source.capture, () => ({
       ...fast,
       changedFrom: leaving(),
       transitional: (v) => v === '',
-    });
+    }));
     expect(value).toBe('new');
   });
 
   it('settles on stability alone without a pre-action shape', async () => {
     const source = scripted(['a', 'b', 'b']);
-    const value = await settleObservation(source.capture, (v) => v, clock, fast);
+    const value = await settle(source.capture, () => fast);
     expect(value).toBe('b');
     expect(source.calls()).toBe(3);
   });
 
   it('accepts a stable empty screen when no action is pending', async () => {
     const source = scripted(['', '', 'new']);
-    const value = await settleObservation(source.capture, (v) => v, clock, {
+    const value = await settle(source.capture, () => ({
       ...fast,
       transitional: (v) => v === '',
-    });
+    }));
     expect(value).toBe('');
     expect(source.calls()).toBe(2);
   });

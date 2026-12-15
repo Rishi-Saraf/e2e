@@ -1,6 +1,6 @@
 /**
- * Testing-only DOM matcher semantics shared by browser-backed engines (web,
- * BiDi, and Electron) and consumed only by the `e2e` test runner. Kept out of
+ * Testing-only DOM matcher semantics shared by browser-backed engines (web
+ * and Electron) and consumed only by the `e2e` test runner. Kept out of
  * the main `@e2e-dev/dom` automation entry and out of `@e2e-dev/core`.
  */
 

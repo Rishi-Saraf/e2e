@@ -1993,6 +1993,9 @@ way TypeScript resolves it:
   `emitDecoratorMetadata`, `useDefineForClassFields` (and `target`, which
   sets its default), and `verbatimModuleSyntax`, once per process and again
   for each session `e2e mcp` opens.
+- With `emitDecoratorMetadata`, e2e uses `strictNullChecks` when emitting
+  types for nullable fields. It defaults to `strict`, or `true` if both
+  options are omitted.
 - A `tsconfig.json` e2e cannot read, such as one that `extends` a package that
   is not installed, is skipped with a warning.
 - TypeScript inside an installed package compiles without the project's

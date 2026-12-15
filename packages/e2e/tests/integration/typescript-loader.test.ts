@@ -151,7 +151,10 @@ describe('the TypeScript loader', () => {
 
   it('loads the separate oxc parser only for files that need it', async () => {
     createProject({ type: 'module' });
-    write({ 'tests/plain.e2e.ts': "import { expect, test } from 'e2e';\ntest('plain', () => expect(1 as number).toBe(1));\n" });
+    write({
+      'tests/plain.e2e.ts':
+        "/** @param note Mention @e1 and @e2e-dev/web without triggering oxc-parser. */\nimport { expect, test } from 'e2e';\ntest('plain', () => expect('tap @e1' as string).toContain('@e1'));\n",
+    });
     const env = withoutBinding('oxc-parser');
     const plain = await runCli(['tests/plain.e2e.ts'], env);
     expect(plain.code, plain.stdout).toBe(0);

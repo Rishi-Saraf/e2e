@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launch, prepare } from '@e2e-dev/core';
 import { surfaceOf, web } from '../../src/engine.ts';
 
-const TIMEOUT_MS = 150;
+const TIMEOUT_MS = 1_500;
 
 describe('a web context launch() opened', { timeout: 60_000 }, () => {
   let server: Server;
@@ -59,7 +59,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     });
     expect(await alice.screen.evaluate(profile)).toEqual(options);
     expect(() => surfaceOf(engine)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('surfaceOf(context)') }));
-    expect(surfaceOf({ ...engine, name: 'bidi' })).toBeUndefined();
+    expect(surfaceOf({ ...engine, name: 'mobile' })).toBeUndefined();
     expect(surfaceOf(prepared)).toBeUndefined();
     const aliceSurface = surfaceOf(alice)!;
     const browser = aliceSurface.context().browser();

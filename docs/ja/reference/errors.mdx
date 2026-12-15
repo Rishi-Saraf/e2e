@@ -175,7 +175,6 @@ export class AgentError extends Error {
 | `SERVICE_START_FAILED` | [サービス](/services)の `start` 関数が例外を投げた、yield せずに終了した、非同期ジェネレーターではない、または `startupTimeout` 以内に yield しなかった場合。すでに起動していたサービスはすべて停止します | infrastructure | 3 |
 | `SERVICE_STOP_FAILED` | [サービス](/services)の `yield` 以降のコードが例外を投げた、2 回目の yield を行った、またはサービスの `shutdownTimeout` 以内に完了しなかった場合。クリーンアップエラーとして記録します | infrastructure | 3 |
 | `BROWSER_INSTALL_FAILED` | ブラウザの準備に失敗した場合 | infrastructure | 3 |
-| `BROWSER_LAUNCH_FAILED` | ブラウザの起動またはセッションの開始に失敗しました。メッセージで失敗した段階、ブラウザの出力（あれば）、元のエラーを確認してください | infrastructure | 3 |
 | `ELECTRON_INSTALL_FAILED` | `@e2e-dev/electron` がプロジェクトの `electron` パッケージの Electron バイナリをダウンロードできなかった、ワーカーがそれなしで起動した（エンジンの prepare を省いたホストなど）、または動画録画に必要な ffmpeg をダウンロードできなかった場合 | infrastructure | 3 |
 | `WORKER_INIT_FAILED` | 最後に準備完了してから、あるターゲットのワーカーの起動が 2 回失敗した場合。準備完了前にワーカーが終了するか、未捕捉例外または未処理 reject を報告すると起動失敗になります。そのターゲットの残りのテストはスキップします | infrastructure | 3 |
 | `WORKER_EXIT` | ファイルの実行中にワーカーが予期せず終了した場合。実行中のテストは `WORKER_CRASH` で失敗し、そのファイルのほかのテストはスキップします。終了前に完了した試行はレポートに残します。未処理の reject によってワーカーが終了した場合（`UNHANDLED_REJECTION` を参照）、実行エラーはこのコードではなく、その reject です | infrastructure | 3 |

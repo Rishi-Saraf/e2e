@@ -13,10 +13,7 @@
  *    semantics and its numbers go to `boxes`. Whether a node has a box is the
  *    reader's decision. The numbers are the layout engine's: they follow the
  *    host's fonts (macOS and the Linux of CI lay text out differently), the
- *    browser (Firefox and Chromium disagree on nearly every text box), and the
- *    engine's launch (on one Chromium build Playwright's page falls back to
- *    `Times` and the bidi engine's to `Times New Roman`, which moves 116 of
- *    the 402 boxes by up to a few pixels).
+ *    browser, and the engine's launch.
  * 3. A tree node's `ref` is dropped. Its id is a number the read stamped from
  *    a seed the session counts up, or the root's minted id; the tree's shape
  *    is kept by each node's depth instead. Raw nodes carry no id: the reader

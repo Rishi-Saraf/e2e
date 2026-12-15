@@ -16,7 +16,7 @@
  *
  * `E2E_DOM_GOLDENS_UPDATE=1` rewrites all four from the run; a new line of
  * an expected file is marked `TODO` and fails until someone writes its
- * reason. `E2E_DOM_INTAKES=web,bidi-chromium` runs only the intakes named,
+ * reason. `E2E_DOM_INTAKES=web,electron` runs only the intakes named,
  * and the reference always.
  */
 

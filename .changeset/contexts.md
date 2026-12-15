@@ -2,7 +2,6 @@
 '@e2e-dev/core': minor
 'e2e': minor
 '@e2e-dev/web': minor
-'@e2e-dev/bidi': patch
 '@e2e-dev/electron': minor
 '@e2e-dev/desktop': minor
 '@e2e-dev/mobile': patch

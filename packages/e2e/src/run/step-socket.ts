@@ -11,6 +11,15 @@ import os from 'node:os';
 import path from 'node:path';
 import type { z } from 'zod';
 
+/** What `e2e run --step <action>` asks a stepped run without a terminal to do (`step-control.ts`). */
+export const STEP_ACTIONS = ['next', 'rest', 'stop'] as const;
+export type StepAction = (typeof STEP_ACTIONS)[number];
+
+/** Whether `e2e run --step <value>` drives a stepped run rather than naming a file. */
+export function isStepAction(value: string | undefined): value is StepAction {
+  return (STEP_ACTIONS as readonly (string | undefined)[]).includes(value);
+}
+
 /** Where a stepped run listens, the lock it holds while it claims that, and the file its output goes to (one per starting command). */
 export interface StepAddress {
   readonly socket: string;
