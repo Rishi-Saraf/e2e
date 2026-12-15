@@ -135,7 +135,7 @@ class InProcessRunner implements UnitRunner {
    * Reports an unrecoverable failure and ends the worker the way a process
    * dies: its unit is interrupted and nothing more it reports is passed on,
    * so on exit the scheduler fails the test in flight with `WORKER_CRASH`
-   * and skips the unit's others, as it does for a worker process.
+   * and handles unstarted tests as it does for a worker process.
    */
   private fail(cause: unknown): void {
     if (this.exited || this.crashed) return;

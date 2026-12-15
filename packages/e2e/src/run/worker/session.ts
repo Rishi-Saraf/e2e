@@ -364,11 +364,8 @@ export class TargetWorker {
     if (loadTests === undefined || executor === undefined) {
       throw new Error('received a work unit before the worker finished starting');
     }
-    // `unit-done` is sent only when the unit ran to completion. A throw here
-    // (a module that fails to re-import, a realm that cannot be created) is
-    // fatal for the worker; the scheduler still holds the unit and synthesizes
-    // failed results for every pair it never heard about. Reporting the unit
-    // done first would clear that bookkeeping and drop those tests silently.
+    // A throw here is fatal. Sending unit-done first would drop the scheduler's
+    // record of which pairs still need results.
     this.answersFailures = message.answersFailures === true;
     // A setup test owns its realm, so only a file unit runs in an instance an earlier one left.
     const reusable = message.kind === 'file' ? executor.realms.takeReusable(message.file) : undefined;
@@ -403,6 +400,7 @@ export class TargetWorker {
     this.host.emit({
       type: 'unit-done',
       unitId: message.unitId,
+      ...(executor.engine.startupFailed ? { startupFailed: true } : {}),
       runErrors: executor.runErrors.splice(0),
     });
   }

@@ -112,12 +112,12 @@ test('throws off the stack', async () => {
   await new Promise((resolve) => setTimeout(resolve, 2_000));
 });
 
-test('never starts', async () => {});
+test('runs after the crash', async () => {});
 `,
     });
     expect(outcome.results).toEqual({
       'throws off the stack': ['failed', 'WORKER_CRASH', expect.any(String)],
-      'never starts': ['skipped', 'infrastructure-unavailable', null],
+      'runs after the crash': ['passed', null, null],
     });
     expect(outcome.runErrors).toEqual([['ERROR', 'boom-uncaught']]);
     expect(outcome.exitCode).toBe(3);
@@ -184,9 +184,9 @@ test('follows in the same file', async () => {});
     });
     expect(outcome.results).toEqual({
       'is on its way when it surfaces': ['failed', 'WORKER_CRASH', expect.any(String)],
-      'follows in the same file': ['skipped', 'infrastructure-unavailable', null],
+      'follows in the same file': ['failed', 'WORKER_CRASH', expect.any(String)],
     });
-    expect(outcome.runErrors).toEqual([['ERROR', 'early']]);
+    expect(outcome.runErrors).toEqual([['ERROR', 'early'], ['ERROR', 'early']]);
     expect(outcome.exitCode).toBe(3);
   });
 });

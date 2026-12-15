@@ -408,6 +408,8 @@ export class TargetExecutor implements SerialHost {
       const serialUnitKey =
         pair.test.serialId === undefined ? undefined : pairKey(pair.test.serialId, pair.agent, pair.repeat);
       if (serialUnitKey !== undefined && executedSerialUnits.has(serialUnitKey)) continue;
+      // Startup failure is permanent for this host. Leave the remaining pairs to the scheduler.
+      if (this.engine.startupFailed) break;
       await this.options.beforePair?.();
       if (this.interruptSignal.aborted) {
         this.emit(unstartedResult(pair, interruptedSkip(this.interruptSignal)));

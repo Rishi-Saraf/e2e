@@ -168,11 +168,6 @@ const reserveHost: ReserveHost = (engine, target) => {
   };
 };
 
-function fatal(cause: unknown): void {
-  send({ type: 'fatal', error: serializeError(classifyError(cause)) });
-  exitAfterFlush(1);
-}
-
 /**
  * Loads the project config in this process and verifies it matches the
  * runner's, then assembles everything the worker core needs. Reporters,
@@ -266,6 +261,16 @@ async function bootstrap(
 
 /** Attaches worker IPC/lifecycle handlers and replays any events buffered while the module loaded. */
 export function startWorkerProcess(bufferedMessages: readonly ChildProcessInbound[]): void {
+  let worker: TargetWorker | undefined;
+  let crashed = false;
+  const fatal = (cause: unknown): void => {
+    if (crashed) return exitAfterFlush(1);
+    crashed = true;
+    send({ type: 'fatal', error: serializeError(classifyError(cause)) });
+    if (worker === undefined) return exitAfterFlush(1);
+    worker.handle({ type: 'terminate' });
+  };
+
   // Code an attached session runs on a held test is not the test: what it throws outside its call fails that call, not the attempt.
   // After its call ended there is nobody to fail: it is said on stderr, which is redacted like the test's output, and the test goes on.
   const fromRunCode = (cause: unknown): boolean => claimRunCodeStray(cause, (message) => void process.stderr.write(`e2e: [warning] ${message}\n`));
@@ -283,7 +288,6 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
     if (worker?.strayRejection(cause) !== true) fatal(cause);
   });
 
-  let worker: TargetWorker | undefined;
   const flushOutput = captureOutput(() => worker?.pairInFlight);
 
   // The channel closes when the runner is gone: killed, crashed, or exited
@@ -307,6 +311,8 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
       const emit = (outbound: WorkerToMain): void | Promise<void> => {
         // Once the runner is gone, a missing send callback must not hold up engine disposal.
         if (outbound.type === 'cleanup-error') return Promise.race([send(outbound), disconnected]);
+        // The scheduler settles the interrupted unit as a crash. Only disposal errors still count.
+        if (crashed && outbound.type !== 'shutdown-done') return;
         // Output written without a final newline is still held; it leaves
         // before the message that starts the next pair (a serial member's
         // line must not land on the member after it), ends the test, the
@@ -332,7 +338,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
         });
       };
       worker = new TargetWorker(
-        { emit, fatal, finished: () => exitAfterFlush(0) },
+        { emit, fatal, finished: () => exitAfterFlush(crashed ? 1 : 0) },
         () => bootstrap(message.bootstrap, debug, aiTrace),
       );
       worker.start();
@@ -352,6 +358,7 @@ export function startWorkerProcess(bufferedMessages: readonly ChildProcessInboun
       return;
     }
 
+    if (crashed && message.type === 'run-unit') return;
     worker?.handle(message);
   };
 

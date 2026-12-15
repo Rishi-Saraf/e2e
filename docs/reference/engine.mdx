@@ -648,8 +648,9 @@ async start({ resource, signal, onEvent }) {
 
 - It runs within the launch timeout and is never charged to a step budget.
   The shared worker runtime's startup signal aborts on interrupt or launch timeout.
-- A failure is memoized for the worker: every attempt on it fails with the
-  same cause, and none is retried.
+- If `start` fails, `e2e run` fails the current test without retrying it.
+  Tests still waiting in the same batch get one replacement worker.
+  If that worker also fails to start the engine or crashes, the remaining tests skip.
 - `start` never learns a URL to open; URLs arrive through
   [`navigate`](#navigation) only.
 - Read what `provision` provisioned from `resource`, never from `process.env`: an

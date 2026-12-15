@@ -19,11 +19,13 @@ import type { WirePair } from './worker/protocol.ts';
  * One schedulable unit: either a single setup pair, or runnable ordinary
  * pairs of one file for one target that run in order on one worker. That is
  * every such pair of the file, unless some are in a parallel scope; see
- * `splitFile`. Units execute on exactly one worker.
+ * `splitFile`. Only unstarted pairs can move to another worker.
  */
 export interface WorkUnit {
   readonly id: string;
   readonly kind: 'setup' | 'file';
+  /** A crash or failed engine start has already moved this unit to another worker. */
+  readonly restarted?: true;
   readonly targetName: string;
   /** Normalized project-root-relative file path. */
   readonly file: string;

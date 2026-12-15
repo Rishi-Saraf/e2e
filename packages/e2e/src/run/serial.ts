@@ -167,7 +167,7 @@ function newSerialGroup(members: readonly TestTargetPair[], target: ResolvedTarg
  * counts. A retry the run interrupted, or one that never reached its
  * members, keeps the verdict before it.
  */
-function memberResults(group: SerialGroupRecord, members: readonly TestTargetPair[]): ResultRecord[] {
+export function memberResults(group: SerialGroupRecord, members: readonly TestTargetPair[]): ResultRecord[] {
   const verdicts = new Map<string, SerialMemberRecord>();
   for (const attempt of group.attempts) {
     if (!attempt.cutRetry) for (const member of attempt.members) verdicts.set(member.testId, member);

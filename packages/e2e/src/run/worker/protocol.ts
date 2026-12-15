@@ -450,6 +450,8 @@ export interface SerialAttemptMessage {
 
 export interface UnitDoneMessage {
   readonly type: 'unit-done';
+  /** The worker stopped before the next pair because its engine could not start. */
+  readonly startupFailed?: boolean;
   readonly unitId: string;
   readonly runErrors: readonly RunError[];
   /** Phase timings drained from this worker since the previous unit. */

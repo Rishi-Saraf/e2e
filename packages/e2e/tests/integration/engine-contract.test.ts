@@ -138,6 +138,34 @@ test('third test', async ({ screen }) => {
     60_000,
   );
 
+  it.each([false, true])('restarts once for unstarted tests after engine startup fails (persistent: %s)', async (persistent) => {
+    let starts = 0;
+    const fake = createFakeEngine({
+      onStart: () => {
+        starts += 1;
+        if (persistent) throw new Error('no device');
+        if (starts === 1) return new Promise<void>(() => {});
+      },
+    });
+    const { outcome, project } = await runProject(
+      { 'tests/start.e2e.ts': PASSING_TEST + `
+test('second', async ({ app }) => { await app.open(); });
+test('third', async ({ app }) => { await app.open(); });
+` },
+      { config: engineConfig(fake.engine, { retries: 2, launchTimeout: 250, cleanupTimeout: 250 }) },
+    );
+    expect(starts).toBe(2);
+    expect(outcome.results[0]?.attempts[0]?.error?.code).toBe(persistent ? 'ENGINE_FAILURE' : 'LAUNCH_TIMEOUT');
+    expect(outcome.results.map((result) => [result.status, result.attempts.length])).toEqual([
+      ['failed', 1],
+      [persistent ? 'failed' : 'passed', 1],
+      persistent ? ['skipped', 0] : ['passed', 1],
+    ]);
+    expect(outcome.exitCode).toBe(3);
+    assertValidReport(outcome.report);
+    project.cleanup();
+  });
+
   it(
     'threads a live EngineCall through every engine call, all on the attempt\'s one handle',
     async () => {

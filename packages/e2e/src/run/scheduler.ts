@@ -26,7 +26,7 @@ import { timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { MAX_TIMER_MS } from '@e2e-dev/core/lib/internal/time';
 import type { AttemptRecord, ResultRecord, RunError, SerialGroupRecord } from './records.ts';
 import { retryVerdict } from './retry.ts';
-import { SerialGroupProgress, serialGroupId } from './serial.ts';
+import { memberResults, SerialGroupProgress, serialGroupId } from './serial.ts';
 import type { HeldStep, HoldReads, StepHold, StepHoldContext } from './step-hold.ts';
 import { StepAttachmentRelay } from './step-attachment-relay.ts';
 import type { StepProgress } from './records.ts';
@@ -243,6 +243,8 @@ class SchedulerWorker {
   readonly attempts = new Map<string, PairAttempts>();
   /** What was heard of `unit`'s serial groups still running, by group report id: what a crash keeps. */
   readonly serialGroups = new Map<string, SerialGroupProgress>();
+  /** A worker can exit between sending the group verdict and its individual results. */
+  lastSerialGroup: SerialGroupRecord | undefined;
   sawFailure = false;
   becameReady = false;
   /** Told to tear down at once by a forced interrupt; its exit is then the one asked for. */
@@ -283,6 +285,7 @@ class SchedulerWorker {
     this.reported.clear();
     this.attempts.clear();
     this.serialGroups.clear();
+    this.lastSerialGroup = undefined;
     this.inFlightPair = undefined;
     this.sawFailure = false;
     const pairs: WirePair[] = unit.pairs.map((pair) => ({
@@ -318,6 +321,15 @@ class SchedulerWorker {
     this.runner.send({ type: 'terminate' });
     this.clearKillTimer();
     this.killAfter(graceMs);
+  }
+
+  /** A fatal worker starts disposal itself. Bound it even if cleanup blocks the worker's event loop. */
+  fatal(graceMs: number): void {
+    this.killed = true;
+    this.unwatch();
+    this.clearKillTimer();
+    this.killAfter(graceMs);
+    if (this.state === 'idle' || this.state === 'starting') this.state = 'retired';
   }
 
   /**
@@ -825,7 +837,7 @@ class Scheduler {
       if (state === undefined) return;
       const unit = this.takeUnit(state);
       if (unit === undefined) continue;
-      const worker = this.acquireWorker(state);
+      const worker = this.acquireWorker(state, unit);
       if (worker === undefined) {
         // No capacity right now; put the unit back at the head of its queue.
         this.returnUnit(state, unit);
@@ -956,9 +968,15 @@ class Scheduler {
    * discards an idle worker bound to another target and returns nothing; its
    * exit wakes the loop and dispatch retries with the freed slot.
    */
-  private acquireWorker(state: TargetState): SchedulerWorker | undefined {
+  private acquireWorker(state: TargetState, unit: WorkUnit): SchedulerWorker | undefined {
     const available = this.findAvailable(state.target.name);
-    if (available !== undefined) return available;
+    if (available !== undefined) {
+      if (!unit.restarted || available.state === 'starting') return available;
+      // A replacement needs a clean process even when another worker has gone idle.
+      if (this.hasCapacity(state) && this.workers.length < this.options.workers) return this.spawn(state);
+      if (!this.workersOf(state.target.name).some((worker) => worker.state === 'retired')) this.retire(available, true);
+      return undefined;
+    }
     if (!this.hasCapacity(state)) return undefined;
     if (this.workers.length < this.options.workers) return this.spawn(state);
     const foreign = this.findRetirableForeignWorker(state.target.name);
@@ -1124,6 +1142,7 @@ class Scheduler {
       }
       case 'serial-group': {
         worker.serialGroups.delete(message.group.id);
+        worker.lastSerialGroup = message.group;
         this.options.events.onSerialGroup(message.group);
         break;
       }
@@ -1167,9 +1186,13 @@ class Scheduler {
             ),
           });
         }
+        if (unit !== undefined && message.startupFailed) {
+          const remaining = unit.pairs.filter((pair) => !worker.reported.has(pairKey(pair.test.id, pair.agent, pair.repeat)));
+          this.reschedule(this.targetState(worker), unit, remaining, 'startup');
+        }
         if (worker.state !== 'retired') {
           // Discard the worker after a failing unit.
-          if (worker.killed || this.targetState(worker).unavailable !== undefined) this.retire(worker, false);
+          if (message.startupFailed || worker.killed || this.targetState(worker).unavailable !== undefined) this.retire(worker, false);
           else if (worker.sawFailure) this.retire(worker, !this.interrupting);
           else worker.state = 'idle';
         }
@@ -1188,12 +1211,7 @@ class Scheduler {
       }
       case 'fatal': {
         this.options.events.onRunError({ error: message.error });
-        worker.killed = true;
-        // It stays alive until its exit is observed and may still report
-        // `ready` or `unit-done`: it must not be handed a unit in the
-        // meantime, which its exit would then skip.
-        if (worker.state === 'idle' || worker.state === 'starting') worker.state = 'retired';
-        worker.runner.kill();
+        worker.fatal(this.options.forceGraceMs);
         break;
       }
       case 'run-abort': {
@@ -1320,6 +1338,13 @@ class Scheduler {
         const members = unit.pairs.filter(
           (member) => member.test.serialId === serialId && member.agent === pair.agent && member.repeat === pair.repeat,
         );
+        if (worker.lastSerialGroup?.id === groupId) {
+          settledGroups.add(groupId);
+          for (const result of memberResults(worker.lastSerialGroup, members)) {
+            if (!worker.reported.has(pairKey(result.test.id, result.agent, result.repeat))) this.report(result);
+          }
+          continue;
+        }
         const progress = worker.serialGroups.get(groupId);
         let settled: ReturnType<SerialGroupProgress['crashed']>;
         if (hung !== undefined && groupId === hungGroupId) settled = progress?.crashed(members, state.target, hangError(hung), 'timed-out');
@@ -1350,20 +1375,11 @@ class Scheduler {
         );
         continue;
       }
-      if (hung !== undefined && (hungGroupId === undefined || groupId !== hungGroupId)) {
+      if (key !== worker.inFlightPair) {
         rescheduled.push(pair);
         continue;
       }
       this.markSessionsFailed(state, pair);
-      if (key !== worker.inFlightPair) {
-        this.report(
-          unstartedResult(pair, {
-            cause: 'infrastructure-unavailable',
-            reason: 'worker process exited before this test started',
-          }),
-        );
-        continue;
-      }
       const last = finished.at(-1);
       if (last !== undefined && running === undefined) {
         this.report(
@@ -1396,7 +1412,24 @@ class Scheduler {
         }),
       );
     }
-    if (rescheduled.length > 0) this.returnUnit(state, { ...unit, pairs: rescheduled });
+    this.reschedule(state, unit, rescheduled, hung === undefined ? 'crash' : 'timeout');
+  }
+
+  /** A watchdog timeout always consumes an attempt. A crash can repeat before the first pair starts. */
+  private reschedule(state: TargetState, unit: WorkUnit, pairs: TestTargetPair[], cause: 'crash' | 'startup' | 'timeout'): void {
+    if (pairs.length === 0) return;
+    const skip = state.unavailable?.skip ?? this.stopSkip ?? (this.interrupting ? INTERRUPTED_BEFORE_START : undefined);
+    if (skip === undefined && (cause === 'timeout' || !unit.restarted)) {
+      this.returnUnit(state, { ...unit, pairs, ...(cause === 'timeout' ? {} : { restarted: true }) });
+      return;
+    }
+    for (const pair of pairs) {
+      this.markSessionsFailed(state, pair);
+      this.report(unstartedResult(pair, skip ?? {
+        cause: 'infrastructure-unavailable',
+        reason: cause === 'startup' ? 'engine failed to start on the replacement worker' : 'replacement worker exited before this test started',
+      }));
+    }
   }
 
   /** A crashed setup never persisted its sessions; dependents must skip. */

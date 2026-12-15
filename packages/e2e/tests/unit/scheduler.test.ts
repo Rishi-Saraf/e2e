@@ -171,6 +171,8 @@ interface FakeBehaviour {
   readonly startAttemptBeforeHang?: boolean;
   /** Serial group attempts the unit's pairs (one group) finish before the worker hangs. */
   readonly serialRunsBeforeHang?: readonly SerialAttemptRecord[];
+  /** Exit after the group verdict, before all member results reach the runner. */
+  readonly exitAfterGroup?: SerialGroupRecord;
   /** Members the group's next attempt finishes before the worker hangs. */
   readonly serialMembersBeforeHang?: readonly SerialMemberRecord[];
   /** Instead of hanging, the worker exits on its own once it sent what came before. */
@@ -359,6 +361,11 @@ class FakeRunner implements UnitRunner {
           this.events.onMessage({ type: 'serial-member', groupId, attempt: finishedRun, member });
         }
         this.events.onMessage({ type: 'serial-attempt', groupId, attempt: finishedRun });
+      }
+      if (this.behaviour.exitAfterGroup !== undefined) {
+        this.events.onMessage({ type: 'serial-group', group: this.behaviour.exitAfterGroup });
+        this.end('crashed');
+        return;
       }
       const partial = this.behaviour.serialMembersBeforeHang ?? [];
       if (partial.length > 0) {
@@ -1360,9 +1367,9 @@ describe('scheduler fault handling', () => {
     vi.useRealTimers();
   });
 
-  it('synthesizes results and a run error when a worker dies mid-unit', async () => {
+  it.each([1, 3])('bounds repeated crashes and respects maxFailures %i', async (maxFailures) => {
     const target = makeTarget('web', 0);
-    const pairs = ['first', 'second'].map((name, index) =>
+    const pairs = ['first', 'second', 'third'].map((name, index) =>
       makePair(makeTest('tests/a.e2e.ts', name, { declarationIndex: index }), target),
     );
     const fleet = new FakeFleet({ crashOn: ['file::web::tests/a.e2e.ts'] });
@@ -1371,17 +1378,39 @@ describe('scheduler fault handling', () => {
       makeSelection([{ target, pairs }]),
       makeCollection(['tests/a.e2e.ts'], pairs),
       fleet,
-      { workers: 1 },
+      { workers: 1, maxFailures },
     );
 
-    expect(collected.runErrors).toHaveLength(1);
-    expect(collected.runErrors[0]!.error.code).toBe('WORKER_EXIT');
-    const running = collected.results.find((result) => result.test.title === 'first')!;
-    expect(running.status).toBe('failed');
-    expect(running.attempts[0]!.error?.code).toBe('WORKER_CRASH');
-    const notStarted = collected.results.find((result) => result.test.title === 'second')!;
-    expect(notStarted.status).toBe('skipped');
-    expect(notStarted.skip?.cause).toBe('infrastructure-unavailable');
+    const crashes = maxFailures === 1 ? 1 : 2;
+    expect(fleet.spawned).toHaveLength(crashes);
+    expect(collected.runErrors.map((error) => error.error.code)).toEqual(Array(crashes).fill('WORKER_EXIT'));
+    const skipped = maxFailures === 1 ? 'failure-limit' : 'infrastructure-unavailable';
+    expect(collected.results.map((result) => [result.test.title, result.attempts[0]?.error?.code ?? result.skip?.cause])).toEqual([
+      ['first', 'WORKER_CRASH'],
+      ['second', maxFailures === 1 ? skipped : 'WORKER_CRASH'],
+      ['third', skipped],
+    ]);
+  });
+
+  it('replaces a crashed worker even when another worker is idle', async () => {
+    const target = makeTarget('web', 0);
+    const pairs = [
+      makePair(makeTest('tests/a.e2e.ts', 'first'), target),
+      makePair(makeTest('tests/a.e2e.ts', 'second', { declarationIndex: 1 }), target),
+      makePair(makeTest('tests/b.e2e.ts', 'other'), target),
+    ];
+    const fleet = new FakeFleet({
+      crashOn: ['file::web::tests/a.e2e.ts'],
+      unitMsById: { 'file::web::tests/a.e2e.ts': 10 },
+    });
+    vi.useFakeTimers();
+    const running = run(makeSelection([{ target, pairs }]), makeCollection(['tests/a.e2e.ts', 'tests/b.e2e.ts'], pairs), fleet, { workers: 2 });
+    await vi.runAllTimersAsync();
+    await running;
+    expect(fleet.unitsByWorker.map((units) => units.map((unit) => unit.pairs[0]!.test.title))).toEqual([
+      ['first'], ['other'], ['second'],
+    ]);
+    expect(fleet.peakLive).toBe(2);
   });
 
   it('kills a worker that stops answering past an attempt deadline, times the test out, and runs the rest of its file on a fresh worker', async () => {
@@ -1501,21 +1530,25 @@ describe('scheduler fault handling', () => {
     expect(fleet.spawned).toHaveLength(1);
   });
 
-  it('reports a fatal error once and not the kill that follows it', async () => {
+  it('bounds fatal errors before the first pair starts and reports each once', async () => {
     const target = makeTarget('web', 0);
     const pairs = ['first', 'second'].map((name, index) =>
       makePair(makeTest('tests/a.e2e.ts', name, { declarationIndex: index }), target),
     );
     const fleet = new FakeFleet({ fatalOn: ['file::web::tests/a.e2e.ts'] });
 
-    const collected = await run(
+    vi.useFakeTimers();
+    const running = run(
       makeSelection([{ target, pairs }]),
       makeCollection(['tests/a.e2e.ts'], pairs),
       fleet,
       { workers: 1 },
     );
 
-    expect(collected.runErrors.map((error) => error.error.message)).toEqual(['engine exploded']);
+    await vi.runAllTimersAsync();
+    const collected = await running;
+    expect(fleet.killed).toEqual([0, 1]);
+    expect(collected.runErrors.map((error) => error.error.message)).toEqual(['engine exploded', 'engine exploded']);
     expect(collected.results.map((result) => [result.status, result.skip?.cause])).toEqual([
       ['skipped', 'infrastructure-unavailable'],
       ['skipped', 'infrastructure-unavailable'],
@@ -1579,7 +1612,6 @@ describe('scheduler fault handling', () => {
     const fleet = new FakeFleet({
       fatalWhenIdle: { afterUnit: 'setup::web::setup::first', delayMs: 5 },
       unitMsById: { 'setup::web::setup::second': 10 },
-      killExitMs: 20,
     });
 
     vi.useFakeTimers();
@@ -1587,7 +1619,7 @@ describe('scheduler fault handling', () => {
     await vi.runAllTimersAsync();
     const collected = await running;
 
-    expect(fleet.killed).toEqual([0]);
+    expect(fleet.unitsByWorker[0]).toHaveLength(1);
     const result = collected.results.find((entry) => entry.test.id === ordinary.test.id);
     expect([result?.status, result?.skip?.reason]).toEqual(['passed', undefined]);
     expect(collected.runErrors.map((entry) => entry.error.message)).toEqual(['stray exception']);
@@ -1596,14 +1628,14 @@ describe('scheduler fault handling', () => {
   it('dispatches no unit to a worker that reported a fatal error and then finished its unit', async () => {
     const target = makeTarget('web', 0);
     const pairs = ['a', 'b'].map((name) => makePair(makeTest(`tests/${name}.e2e.ts`, name), target));
-    const fleet = new FakeFleet({ fatalBeforeDone: ['file::web::tests/a.e2e.ts'], killExitMs: 20 });
+    const fleet = new FakeFleet({ fatalBeforeDone: ['file::web::tests/a.e2e.ts'] });
 
     vi.useFakeTimers();
     const running = run(makeSelection([{ target, pairs }]), makeCollection(pairs.map((pair) => pair.test.file), pairs), fleet, { workers: 1 });
     await vi.runAllTimersAsync();
     const collected = await running;
 
-    expect(fleet.killed).toEqual([0]);
+    expect(fleet.unitsByWorker[0]).toHaveLength(1);
     expect(collected.results.map((result) => [result.test.title, result.status, result.skip?.reason])).toEqual([
       ['a', 'passed', undefined],
       ['b', 'passed', undefined],
@@ -1759,6 +1791,27 @@ describe('scheduler fault handling', () => {
     expect(group.attempts[0]!.members[0]).toEqual(finished);
     expect(group.attempts[0]!.members[1]!.status).toBe('skipped');
     expect(collected.results.map((result) => result.status)).toEqual(['passed', 'skipped']);
+  });
+
+  it('keeps a finished group when the worker exits before sending member results', async () => {
+    const target = makeTarget('web', 0);
+    const pairs = serialPairs(target);
+    const { test, agent, repeat } = pairs[0]!;
+    const serialId = test.serialId!;
+    const passed = groupRun(pairs, 0, ['passed', 'passed']);
+    const fleet = new FakeFleet({
+      hangOn: ['file::web::tests/a.e2e.ts'],
+      serialRunsBeforeHang: [passed],
+      exitAfterGroup: {
+        id: serialGroupId(serialId, target.name, agent, repeat), serialId, agent, repeat,
+        file: test.file, declarationIndex: 0, titlePath: ['wizard'], targetId: target.name, platform: target.platform,
+        memberTestIds: pairs.map((pair) => pair.test.id), status: 'passed', attempts: [passed],
+      },
+    });
+    const collected = await run(makeSelection([{ target, pairs }]), makeCollection([test.file], pairs), fleet, { workers: 1 });
+    expect(fleet.spawned).toHaveLength(1);
+    expect(collected.serialGroups).toHaveLength(1);
+    expect(collected.results.map((result) => result.status)).toEqual(['passed', 'passed']);
   });
 
   it('records a crash after a serial group finished its last attempt on that attempt', async () => {

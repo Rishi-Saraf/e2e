@@ -256,7 +256,7 @@ test('crashes the worker', async ({ app }) => {
   process.exit(7);
 });
 
-test('never reached in this file', async ({ app }) => {
+test('runs after the crash', async ({ app }) => {
   await app.open();
 });
 `;
@@ -273,9 +273,7 @@ test('survivor passes', async ({ app }) => {
       const crashed = resultByTitle(outcome, 'crashes the worker');
       expect(crashed.status).toBe('failed');
       expect(crashed.attempts[0]?.error?.code).toBe('WORKER_CRASH');
-      const unreached = resultByTitle(outcome, 'never reached in this file');
-      expect(unreached.status).toBe('skipped');
-      expect(unreached.skip?.cause).toBe('infrastructure-unavailable');
+      expect(resultByTitle(outcome, 'runs after the crash').status).toBe('passed');
       expect(resultByTitle(outcome, 'survivor passes').status).toBe('passed');
       expect(outcome.exitCode).not.toBe(0);
 
@@ -1120,6 +1118,45 @@ test('runs after both', async ({ app }) => {
     120_000,
   );
 
+  it.each(['throws', 'hangs'])('tears down a reused worker after a fatal even when disposal %s', async (failure) => {
+    const configSource = `import { appendFileSync } from 'node:fs';
+import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+
+const { engine } = createFakeEngine({
+  onDispose() {
+    appendFileSync('cleanup', 'dispose');
+    ${failure === 'throws' ? "throw new Error('dispose failed');" : 'return new Promise(() => {});'}
+  },
+});
+export default { workers: 1, cleanupTimeout: 250, targets: [{ name: 'fake', engine, app: FAKE_APP }] };
+`;
+    const { outcome, project } = await runProjectWithConfigFile({
+      'tests/a.e2e.ts': `import { appendFileSync } from 'node:fs';
+import { test as base } from 'e2e';
+
+const test = base.extend({
+  account: [async ({}, use) => {
+    await use('user');
+    appendFileSync('cleanup', 'fixture,');
+  }, { scope: 'worker' }],
+});
+test('opens the engine', async ({ app, account }) => { await app.open(); });
+`,
+      'tests/b.e2e.ts': `import { test } from 'e2e';
+test('crashes', async () => {
+  setImmediate(() => { throw new Error('uncaught'); });
+  await new Promise(() => {});
+});
+`,
+    }, { configSource });
+    expect(resultByTitle(outcome, 'crashes').attempts[0]?.error?.code).toBe('WORKER_CRASH');
+    expect(readFileSync(path.join(project.dir, 'cleanup'), 'utf8')).toBe('fixture,dispose');
+    expect(outcome.report.run.errors.map((error) => error.code)).toEqual([
+      'ERROR', failure === 'throws' ? 'ENGINE_FAILURE' : 'CLEANUP_TIMEOUT',
+    ]);
+    project.cleanup();
+  }, 15_000);
+
   it(
     'records a worker fatal once, without a WORKER_EXIT for the kill it asked for',
     async () => {
@@ -1133,7 +1170,7 @@ test('throws off the stack', async ({ app }) => {
   await new Promise(() => {});
 });
 
-test('never starts', async ({ app }) => {
+test('runs after the fatal', async ({ app }) => {
   await app.open();
 });
 `;
@@ -1148,9 +1185,7 @@ test('never starts', async ({ app }) => {
       const crashed = resultByTitle(outcome, 'throws off the stack');
       expect(crashed.status).toBe('failed');
       expect(crashed.attempts[0]?.error?.code).toBe('WORKER_CRASH');
-      const skipped = resultByTitle(outcome, 'never starts');
-      expect(skipped.status).toBe('skipped');
-      expect(skipped.skip?.cause).toBe('infrastructure-unavailable');
+      expect(resultByTitle(outcome, 'runs after the fatal').status).toBe('passed');
       expect(outcome.exitCode).toBe(3);
       project.cleanup();
     },
@@ -1187,14 +1222,12 @@ test('runs on the next worker', async ({ app }) => {
       );
       const run = outcome.report['run'] as unknown as Record<string, unknown>;
       const errors = run['errors'] as Record<string, unknown>[];
-      expect(errors.map((error) => [error['code'], error['message']])).toEqual([['ERROR', 'early']]);
+      expect(errors.map((error) => [error['code'], error['message']])).toEqual([['ERROR', 'early'], ['ERROR', 'early']]);
       // A beforeAll runs on the way to the file's first test, which is the pair in flight.
       const crashed = resultByTitle(outcome, 'is on its way when it surfaces');
       expect(crashed.status).toBe('failed');
       expect(crashed.attempts[0]?.error?.code).toBe('WORKER_CRASH');
-      const skipped = resultByTitle(outcome, 'follows in the same file');
-      expect(skipped.status).toBe('skipped');
-      expect(skipped.skip?.cause).toBe('infrastructure-unavailable');
+      expect(resultByTitle(outcome, 'follows in the same file').attempts[0]?.error?.code).toBe('WORKER_CRASH');
       expect(resultByTitle(outcome, 'runs on the next worker').status).toBe('passed');
       expect(outcome.exitCode).toBe(3);
       project.cleanup();
