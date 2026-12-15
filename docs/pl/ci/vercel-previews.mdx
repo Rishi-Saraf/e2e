@@ -1,0 +1,265 @@
+---
+title: Vercel Previews
+description: "Testuj każdy deployment preview i produkcyjny na Vercelu za pomocą e2e i GitHub Actions oraz wstrzymuj wydanie na produkcję, dopóki testy end-to-end nie przejdą."
+---
+
+import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
+import { Video } from '../../snippets/video.jsx';
+
+export const setupPrompt = `Uruchom testy e2e tego projektu na deploymentach Vercela. Dokumentacja: \`https://e2e.com/docs/ci/vercel-previews.md\`
+
+1. Przeczytaj stronę i dostosuj jej konfigurację do lokalnego polecenia, URL-a i dostawcy modelu tej aplikacji.
+2. Dodaj workflow repository_dispatch dla vercel.deployment.ready. Zachowaj checkout wdrożonego commita i osobny status dla każdego środowiska.
+3. Poproś mnie o włączenie zdarzeń repository dispatch w Vercelu i zapisanie w GitHubie sekretu automation bypass oraz klucza do modelu.
+4. Wyjaśnij, że workflow musi trafić na domyślny branch, zanim Vercel będzie mógł go uruchomić.
+5. Gdy zrobię deploy, sprawdź wynik workflowu i poprawiaj błędy, aż zestaw testów przejdzie. Potem przeprowadź mnie przez dodanie Deployment Check e2e - production.`;
+
+[Vercel](https://vercel.com) nadaje każdemu deploymentowi aplikacji własny URL.
+GitHub Actions uruchamia na tym deploymencie testy e2e.
+[Deployment Check](https://vercel.com/docs/deployment-checks) wstrzymuje
+wydanie na produkcję, dopóki testy nie przejdą.
+
+Aplikację Next.js z testami locatorów i testami agentowymi znajdziesz w
+[przykładzie e2e-vercel](https://github.com/e2e-inc/e2e-vercel).
+
+<Video>
+  <video src="/images/vercel-previews.mp4" aria-label="Pull request, który psuje formularz powitania, nie przechodzi checka e2e na preview na Vercelu. Komentarz w pull requeście pokazuje nieudane kroki agenta i nieprzechwycony błąd aplikacji, a nagrane wideo pokazuje awarię." muted loop playsInline controls />
+
+  Zepsuty pull request nie przechodzi testów e2e na swoim preview na Vercelu. Komentarz pochodzi z [reportera GitHub](#post-results-on-the-pull-request).
+</Video>
+
+<SetupPrompt>
+
+<Prompt description={setupPrompt} children={setupPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+## Konfiguracja ręczna
+
+Zacznij od [zestawu testów webowych](/web) i projektu na Vercelu połączonego
+z jego repozytorium na GitHubie. Workflow poniżej używa npm i zacommitowanego
+pliku `package-lock.json`.
+
+### Skonfiguruj URL deploymentu
+
+Odczytuj w konfiguracji `APP_URL`, aby testować deployment. Bez tej zmiennej ta konfiguracja
+uruchamia twoją lokalną aplikację. Dostosuj polecenie i port:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const appUrl = process.env.APP_URL;
+const bypassSecret = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [
+    {
+      engine: web(bypassSecret ? { headers: { 'x-vercel-protection-bypass': bypassSecret } } : {}),
+      app: {
+        identity: 'my-app',
+        environment: process.env.DEPLOYMENT_ENVIRONMENT === 'production' ? 'production' : 'test',
+        ...(appUrl
+          ? { url: appUrl }
+          : {
+              url: 'http://localhost:3000',
+              command: { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
+            }),
+      },
+    },
+  ],
+} satisfies E2EConfig;
+```
+
+W testach używaj `app.open('/')`, aby nawigacja korzystała ze
+skonfigurowanego URL-a.
+
+### Włącz zdarzenia i dostęp do deploymentów
+
+W ustawieniach projektu na Vercelu, w **Settings → Git**, włącz
+[zdarzenia `repository_dispatch`](https://vercel.com/docs/git/vercel-for-github#repository-dispatch-events).
+W **Settings → Deployment Protection** utwórz sekret
+[Protection Bypass for Automation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation).
+Konfiguracja wysyła go w nagłówku `x-vercel-protection-bypass`.
+
+W GitHubie, w **Settings → Secrets and variables → Actions**, dodaj:
+
+| Sekret | Do czego służy |
+| --- | --- |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | Otwieranie chronionych deploymentów preview i jeszcze niewydanych deploymentów produkcyjnych |
+| `AI_GATEWAY_API_KEY` | Wywołania modelu w powyższej konfiguracji; zestawy testów, które używają tylko locatorów, go nie potrzebują |
+
+<Note>
+Przykład jawnie pomija testy agentowe, gdy nie ustawiono danych
+uwierzytelniających modelu. e2e nie pomija ich automatycznie. Przekaż CI
+klucz, aby uruchomić cały zestaw testów.
+</Note>
+
+### Dodaj workflow
+
+Użyj zdarzenia `vercel.deployment.ready`, które przychodzi po buildzie, a
+przed Deployment Checks. Ustaw `APP_URL` na URL deploymentu ze zdarzenia,
+aby testy trafiały do buildu, który czeka na promocję na produkcję.
+
+```yaml title=".github/workflows/e2e.yml" expandable
+name: e2e
+
+on:
+  repository_dispatch:
+    types: [vercel.deployment.ready]
+
+run-name: e2e - ${{ github.event.client_payload.environment }} - ${{ github.event.client_payload.git.shortSha }}
+
+permissions:
+  contents: read
+  actions: read
+  statuses: write
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: vercel/repository-dispatch/actions/status@30f760c6640485cd92f8c785ef361382555fb712 # v1
+        with:
+          name: e2e - ${{ github.event.client_payload.environment }}
+      - uses: vercel/repository-dispatch/actions/checkout@30f760c6640485cd92f8c785ef361382555fb712 # v1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - run: npx e2e-web install chromium --with-deps
+
+      - name: Run e2e against the deployment
+        run: npx e2e run --reporter list,junit --video on
+        env:
+          APP_URL: ${{ github.event.client_payload.url }}
+          DEPLOYMENT_ENVIRONMENT: ${{ github.event.client_payload.environment }}
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report-${{ github.event.client_payload.environment }}
+          path: |
+            .e2e/report.json
+            .e2e/junit.xml
+            .e2e/results
+          if-no-files-found: warn
+          retention-days: 7
+```
+
+Akcja checkout od Vercela pobiera wdrożony commit. Akcja status od Vercela
+zgłasza wynik joba na tym commicie. Osobne statusy `e2e - preview` i
+`e2e - production` sprawiają, że wynik jednego środowiska nie nadpisuje
+wyniku drugiego.
+
+<Note>
+Zanim przetestujesz deployment, umieść workflow na domyślnym branchu.
+Zmiany workflowu w pull requeście nie zmieniają workflowu uruchamianego przez
+Vercel.
+</Note>
+
+Uruchamiaj ten workflow tylko dla zaufanego kodu deploymentów. Workflow
+instaluje i uruchamia kod z tego commita z dostępem do sekretów repozytorium
+i tokenu z prawem zapisu. Zobacz
+[Dane uwierzytelniające modelu](/ci#model-credentials).
+
+### Blokuj wydanie na produkcję, gdy testy nie przejdą
+
+Po pierwszym przebiegu dla produkcji otwórz w Vercelu
+**Settings → Build and Deployment → Deployment Checks**.
+Wybierz **Add Checks**, potem **GitHub** i zaznacz `e2e - production`.
+
+Kolejne buildy produkcyjne czekają na ten check, zanim Vercel przypisze im
+domeny produkcyjne. Gdy check nie przejdzie, na produkcji zostaje poprzedni
+deployment. Nazwa statusu w Vercelu i w workflowie musi być identyczna.
+Zobacz [Deployment Checks](https://vercel.com/docs/deployment-checks#adding-github-checks).
+
+## Korzystaj z nagrań agenta
+
+Zacommituj [`.e2e/cache`](/cache#commit-the-replay-cache), aby odtwarzać w CI
+nagrane kroki `agent.act`. Dzięki stałemu `app.identity` i środowisku `test`
+z konfiguracji przebiegi lokalne i przebiegi na preview korzystają ze
+wspólnych nagrań niezależnie od URL-a. Produkcja ma własne wpisy w cache'u,
+bo jej środowisko jest inne.
+
+CI domyślnie odczytuje nagrania i wywołuje model przy cache miss.
+`agent.assert`, `agent.waitFor` i `agent.extract` zawsze wywołują model na
+żywo, więc mimo nagrań nadal potrzebujesz klucza do modelu.
+
+## Publikuj wyniki w pull requeście
+
+Payload zdarzenia dispatch nie zawiera numeru pull requesta. Aby użyć
+[reportera `@e2e-dev/github`](/github), znajdź ten numer na podstawie
+wdrożonego commita.
+
+<Accordion title="Dodaj do workflowu komentarze w pull requeście">
+
+Wykonaj [konfigurację](/github#setup) reportera: zainstaluj `@e2e-dev/github`
+i dodaj `github()` do `reporters` w swojej konfiguracji. Opcja CLI
+`--reporter list,junit` nie wyłącza własnych reporterów.
+
+Dodaj `pull-requests: write` do uprawnień workflowu. Przed krokiem
+**Run e2e against the deployment** wstaw ten krok:
+
+```yaml
+      - name: Find the pull request
+        id: pull-request
+        run: |
+          number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+            --jq '[.[] | select(.state == "open")][0].number // empty')
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.client_payload.git.sha }}
+```
+
+Zastąp krok uruchamiający testy. Tymczasowy plik zdarzenia przekazuje
+reporterowi numer pull requesta i wdrożony commit, których reporter używa w
+linkach do kodu źródłowego:
+
+```yaml
+      - name: Run e2e against the deployment
+        run: |
+          export GITHUB_SHA="$SHA"
+          if [ -n "$PULL_REQUEST" ]; then
+            jq -n --argjson number "$PULL_REQUEST" --arg sha "$SHA" \
+              '{pull_request: {number: $number, head: {sha: $sha}}}' > "$RUNNER_TEMP/pull-request.json"
+            export GITHUB_EVENT_PATH="$RUNNER_TEMP/pull-request.json"
+          fi
+          npx e2e run --reporter list,junit --video on
+        env:
+          PULL_REQUEST: ${{ steps.pull-request.outputs.number }}
+          SHA: ${{ github.event.client_payload.git.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+          APP_URL: ${{ github.event.client_payload.url }}
+          DEPLOYMENT_ENVIRONMENT: ${{ github.event.client_payload.environment }}
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+```
+
+Przy ponownych uruchomieniach reporter aktualizuje jeden komentarz i zapisuje
+podsumowanie joba. Bez otwartego pull requesta zapisuje tylko podsumowanie.
+
+</Accordion>
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Komentarze w pull requestach" icon="code-pull-request" href="/github">
+    Czytaj błędy, zrzuty ekranu i trace'y w pull requeście.
+  </Card>
+  <Card title="Ciągła integracja" icon="rotate" href="/ci">
+    Domyślne ustawienia CI, artefakty i dane uwierzytelniające modelu.
+  </Card>
+</CardGroup>

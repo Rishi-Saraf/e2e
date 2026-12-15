@@ -26,7 +26,7 @@ test('checkout looks right', async ({ app, screen }) => {
 });
 ```
 
-`expect(screen)` 比较整个屏幕。`expect(locator)` 将其唯一匹配项滚动到可见区域，并比较该区域。`clip` 比较屏幕上的一个矩形区域，在网页端和 Electron 上 `{ fullPage: true }` 比较整个可滚动页面：
+`expect(screen)` 比较整个屏幕。`expect(locator)` 将其唯一匹配项滚动到可见区域，并比较该区域。`clip` 比较屏幕上的一个矩形区域，在网页端和 Electron 上 `{ fullPage: true }` 比较整个可滚动页面。两者均自 `e2e` 0.27.0 起可用，`fullPage` 还需要 `@e2e-dev/web` 0.18.0 或 `@e2e-dev/electron` 0.2.0：
 
 ```ts
 await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
@@ -46,7 +46,7 @@ tests/checkout.e2e.ts-snapshots/pay-button-web-linux.png
 
 由于字体和渲染不同，每个测试目标和操作系统会保留各自的文件。如果未指定名称，文件会使用测试名称：`checkout-looks-right-1-web-linux.png`。
 
-要将它们存放在其他位置，或在不同操作系统之间共享同一文件，请设置 [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)：
+要将它们存放在其他位置，或在不同操作系统之间共享同一文件，请设置 [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)（自 `e2e` 0.27.0 起可用）：
 
 ```ts title="e2e.config.ts"
 snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
@@ -93,7 +93,7 @@ jobs:
 
 将产物下载到项目中，检查图像，然后提交。
 
-没有对应截图的机器（例如 CI 存储的是 Linux 截图时的 Mac）可以跳过比较。此时每个 `toHaveScreenshot` 都会通过。单次运行传入 `--ignore-snapshots`，或在配置中设置它：
+没有对应截图的机器（例如 CI 存储的是 Linux 截图时的 Mac）可以跳过比较。此时每个 `toHaveScreenshot` 都会通过。单次运行传入 `--ignore-snapshots`，或在配置中设置它。两者均自 `e2e` 0.27.0 起可用：
 
 ```ts title="e2e.config.ts"
 ignoreSnapshots: process.platform !== 'linux',
@@ -132,7 +132,7 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `maskColor` | `#ff00ff` | 遮罩矩形的颜色 |
 | `timeout` | `assertionTimeout` | 断言时间预算，单位为毫秒 |
 
-要为每次调用设置容差，请将其放入配置中。调用中设置的选项会覆盖它：
+要为每次调用设置容差，请将其放入配置中（自 `e2e` 0.27.0 起可用）。调用中设置的选项会覆盖它：
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';

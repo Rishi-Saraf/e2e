@@ -1,14 +1,16 @@
-/** Attempt transitions isolate callbacks and retain finalized artifacts after setup failure. */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+/** Handles isolate callbacks and retain finalized artifacts after setup failure. */
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { Browser, Dialog, Route } from 'playwright-core';
-import { secrets } from 'e2e';
-import type { EngineFixtureContext, OperationContext } from '@e2e-dev/core/engine';
+import { secrets } from '@e2e-dev/core';
+import type { Browser, Dialog, Page, Route } from 'playwright-core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture } from '../../src/browser.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { VideoRecorder } from '../../src/video.ts';
+import { storageOf } from '../../src/storage-state.ts';
+import { screensOf } from '../../src/screens.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { createBrowser } from '../../src/browser.ts';
+import { appAt, call, openHandle, startWorker, testStep, type OpenedHandle, type RecordedStep } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 const acquire = vi.hoisted(() => vi.fn());
 vi.mock('../../src/browser-connection.ts', async (importOriginal) => ({
@@ -17,9 +19,9 @@ vi.mock('../../src/browser-connection.ts', async (importOriginal) => ({
   connectCdp: vi.fn(),
 }));
 
-const operation = (): OperationContext => ({ timeoutMs: 1_000, signal: new AbortController().signal, runId: 'run', attemptId: 'a1', origin: 'test' });
-const cleanup = () => ({ timeoutMs: 1_000, signal: new AbortController().signal });
-let artifactsDir: string;
+const operation = () => call({ timeoutMs: 1_000 });
+let worker: WebWorker;
+let opened: OpenedHandle;
 let surface: PlaywrightSurface;
 let registered: ((route: Route) => Promise<void>) | undefined;
 let browser: Browser;
@@ -30,7 +32,6 @@ let attach: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
 let send: ReturnType<typeof vi.fn<(method: string, params: { type: string; key: string }) => Promise<void>>>;
 
 beforeEach(async () => {
-  artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-surface-lifecycle-'));
   registered = undefined;
   focus = vi.fn(async () => true);
   press = vi.fn(async (_key: string) => undefined);
@@ -66,63 +67,126 @@ beforeEach(async () => {
     })),
   } as unknown as Browser;
   acquire.mockResolvedValue(browser);
-  surface = new PlaywrightSurface({});
-  await surface.init({ runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal: new AbortController().signal, log: () => undefined });
-  await surface.startAttempt({ attemptId: 'a1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+  ({ worker } = await startWorker({}, { app: appAt('http://127.0.0.1:3000/') }));
+  opened = await openHandle(worker);
+  surface = opened.handle;
 });
 
 afterEach(async () => {
-  await surface.dispose(cleanup());
-  rmSync(artifactsDir, { recursive: true, force: true });
+  await worker.dispose({ signal: AbortSignal.timeout(1_000) });
 });
 
-it('names no handle mix-up when a started surface is read between attempts', async () => {
-  await surface.endAttempt(cleanup());
-  expect(() => surface.requireContext()).toThrow(/^no attempt is running$/);
+it('keeps the close in turn through video finalization even when the caller times out', async () => {
+  await surface.openApp(undefined, operation());
+  let resolveHeld!: (value: void) => void;
+  const held = new Promise<void>((resolve) => { resolveHeld = resolve; });
+  using closing = vi.spyOn(VideoRecorder.prototype, 'pageClosing').mockReturnValueOnce(held);
+  await expect(surface.closeApp(call({ timeoutMs: 10 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+  expect(closing).toHaveBeenCalledOnce();
+  expect(surface.tabs()).toEqual([]);
+  const reopened = surface.openApp(undefined, operation());
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(surface.tabs()).toEqual([]);
+  resolveHeld();
+  await reopened;
+  expect(surface.tabs()).toHaveLength(1);
+  expect(surface.shownTab()).toBe(surface.tabs()[0]);
 });
 
-it.each(['dialog', 'route'] as const)('keeps a late %s failure on the attempt that registered it', async (kind) => {
+it('holds the lifecycle queue while storage.set reads its blob', async () => {
+  await surface.openApp(undefined, operation());
+  let release!: (text: string) => void;
+  const reading = new Promise<string>((resolve) => { release = resolve; });
+  const data = new Blob();
+  vi.spyOn(data, 'text').mockReturnValue(reading);
+  const restoring = expect(storageOf(surface).set({ data }, operation())).rejects.toMatchObject({ code: 'SESSION_INVALID' });
+  const closing = surface.closeApp(operation());
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(surface.tabs()).toHaveLength(1);
+  release('invalid');
+  await restoring;
+  await closing;
+  expect(surface.tabs()).toEqual([]);
+});
+
+it.each(['first timeout', 'background timeout', 'background close'])('retires a late page after %s', async (scenario) => {
+  if (scenario !== 'first timeout') await surface.openApp(undefined, operation());
+  const context = surface.requireContext();
+  const late = await context.newPage();
+  const close = vi.spyOn(late, 'close');
+  let resolveHeld!: (value: Page) => void;
+  const held = new Promise<Page>((resolve) => { resolveHeld = resolve; });
+  let resolveRequested!: (value: void) => void;
+  const requested = new Promise<void>((resolve) => { resolveRequested = resolve; });
+  vi.spyOn(context, 'newPage').mockImplementationOnce(() => { resolveRequested(); return held; });
+  const budget = call({ timeoutMs: scenario === 'background close' ? 1_000 : 30 });
+  const opening = scenario === 'first timeout' ? surface.openApp(undefined, budget) : screensOf(surface).open!(budget);
+  const rejected = expect(opening).rejects.toBeInstanceOf(Error);
+  await requested;
+  if (scenario === 'background close') await surface.closeApp(operation());
+  else await rejected;
+  resolveHeld(late);
+  await rejected;
+  await vi.waitFor(() => expect(close).toHaveBeenCalled());
+  expect(surface.tabs()).toHaveLength(scenario === 'background timeout' ? 1 : 0);
+  await surface.openApp(undefined, operation());
+  expect(surface.tabs()).toHaveLength(1);
+});
+
+it('guards deprecated keyboard input and removes credentials from browser.goto labels', async () => {
+  const steps: RecordedStep[] = [];
+  const { browser: fixture } = createBrowser(surface, testStep(steps), (url) => url);
+  await expect(fixture.keyboard.type(secrets.get('token') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  await fixture.goto('https://user:pw@example.test/verify?token=private#test');
+  await fixture.goto('/@oskar');
+  expect(steps.map((step) => step.label)).toEqual(['https://example.test/verify', '/@oskar']);
+});
+
+it('says the context closed when a handle is read after it was disposed', async () => {
+  await opened.close();
+  expect(() => surface.requireContext()).toThrow(/^the context this browser belongs to has closed$/);
+});
+
+it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle that registered it', async (kind) => {
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
-  const oldLatch = surface.latch;
   let pending: Promise<void>;
   if (kind === 'dialog') {
     surface.dialogs.add(async () => { await waiting; throw new Error('old handler failed'); });
     pending = surface.dialogs.dispatch({ type: () => 'confirm', message: () => 'old', dismiss: async () => undefined } as unknown as Dialog);
   } else {
-    const fixture = createBrowserFixture(surface, {
-      operation,
-      fixture: (_name: string, value: unknown) => value,
-      expectable: (value: unknown) => value,
-      app: { resolveUrl: (url: string) => url },
-    } as unknown as EngineFixtureContext);
+    const fixture = createBrowser(surface, testStep(), (url) => url).browser;
     await fixture.route('**/*', async () => { await waiting; throw new Error('old handler failed'); });
     pending = registered!({
       request: () => ({ postData: () => null, url: () => 'https://example.test/', method: () => 'GET', headers: () => ({}) }),
       abort: async () => undefined,
     } as unknown as Route);
   }
-  await surface.endAttempt(cleanup());
-  await surface.startAttempt({ attemptId: 'a2', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+  await opened.close();
+  const next = await openHandle(worker);
   release();
   await pending;
-  expect(() => oldLatch.throwPending()).toThrow(/old handler failed/);
-  await expect(surface.guard(operation(), 'next attempt', async () => 'clean')).resolves.toBe('clean');
+  expect(opened.errors).toEqual([expect.objectContaining({ message: expect.stringMatching(/old handler failed/) })]);
+  expect(next.errors).toEqual([]);
+  await expect(next.handle.guard(operation(), 'next handle', async () => 'clean')).resolves.toBe('clean');
 });
 
 it('collects saved video segments after ordinary context replacement fails', async () => {
-  await surface.startVideo(operation());
+  await surface.artifacts.startVideo!(operation());
+  await surface.navigate({ url: 'https://example.test/' }, operation());
   vi.mocked(browser.newContext).mockRejectedValueOnce(new Error('replacement failed'));
   await expect(surface.reset(operation())).rejects.toThrow(/replacement failed/);
-  const videos = await surface.stopVideo(operation());
+  const videos = await surface.artifacts.stopVideo!(operation());
   expect(videos).toHaveLength(1);
-  expect(videos[0]).toMatchObject({ path: 'video/video.webm' });
-  expect(readFileSync(path.join(artifactsDir, 'video/video.webm'), 'utf8')).toBe('recording');
-  await expect(surface.open('https://example.test/', operation())).rejects.toThrow(/replacement failed/);
+  const [video] = videos;
+  if (video === undefined || !('data' in video)) throw new Error('expected one video file');
+  expect(await video.data.text()).toBe('recording');
+  expect(readFileSync(path.join(surface.dir, 'video.webm'), 'utf8')).toBe('recording');
+  await expect(surface.navigate({ url: 'https://example.test/' }, operation())).rejects.toThrow(/replacement failed/);
 });
 
 it.each(['focus', 'select-all', 'delete'] as const)('stops remaining typing after cancellation during %s', async (stage) => {
-  await surface.open('https://example.test/', operation());
+  await surface.navigate({ url: 'https://example.test/' }, operation());
   let release!: () => void;
   let entered!: () => void;
   const paused = new Promise<void>((resolve) => { release = resolve; });
@@ -135,7 +199,7 @@ it.each(['focus', 'select-all', 'delete'] as const)('stops remaining typing afte
     });
   }
   const controller = new AbortController();
-  const pending = surface.typeText('replacement', { replace: true }, { ...operation(), signal: controller.signal });
+  const pending = surface.keyboard.type({ text: 'replacement', replace: true }, { ...operation(), signal: controller.signal });
   const rejected = expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
   try {
     await reached;
@@ -151,13 +215,13 @@ it.each(['focus', 'select-all', 'delete'] as const)('stops remaining typing afte
 });
 
 it('rejects a focus read from a context replaced before typing dispatches', async () => {
-  await surface.open('https://example.test/', operation());
+  await surface.navigate({ url: 'https://example.test/' }, operation());
   let release!: () => void;
   let entered!: () => void;
   const paused = new Promise<void>((resolve) => { release = resolve; });
   const reached = new Promise<void>((resolve) => { entered = resolve; });
   focus.mockImplementationOnce(async () => { entered(); await paused; return true; });
-  const pending = surface.typeText('replacement', { replace: true }, operation());
+  const pending = surface.keyboard.type({ text: 'replacement', replace: true }, operation());
   const rejected = expect(pending).rejects.toMatchObject({ code: 'NODE_STALE' });
   try {
     await reached;
@@ -175,14 +239,14 @@ it.each([
   ['past its deadline', 'ACTION_MAY_HAVE_COMMITTED'],
   ['on a replaced context', 'NODE_STALE'],
 ] as const)('sends no key of a character press when its CDP session opens %s', async (ending, code) => {
-  await surface.open('https://example.test/', operation());
+  await surface.navigate({ url: 'https://example.test/' }, operation());
   let release!: () => void;
   let entered!: () => void;
   const paused = new Promise<void>((resolve) => { release = resolve; });
   const reached = new Promise<void>((resolve) => { entered = resolve; });
   attach.mockImplementationOnce(async () => { entered(); await paused; return { send, detach: async () => undefined }; });
   const controller = new AbortController();
-  const pending = surface.pressKey('é', { ...operation(), signal: controller.signal, ...(ending === 'past its deadline' ? { timeoutMs: 50 } : {}) });
+  const pending = surface.keyboard.press({ key: 'é' }, { ...operation(), signal: controller.signal, ...(ending === 'past its deadline' ? { timeoutMs: 50 } : {}) });
   const rejected = expect(pending).rejects.toMatchObject({ code });
   try {
     if (ending !== 'past its deadline') await reached;
@@ -197,38 +261,11 @@ it.each([
   expect(send).not.toHaveBeenCalled();
 });
 
-it('sends a character press as CDP key events once its session opens on the live context', async () => {
-  await surface.open('https://example.test/', operation());
-  await surface.pressKey('é', operation());
-  expect(send.mock.calls.map(([method, params]) => `${method} ${params.type} ${params.key}`)).toEqual(['Input.dispatchKeyEvent keyDown é', 'Input.dispatchKeyEvent keyUp é']);
-  expect(press).not.toHaveBeenCalled();
-});
-
-it('refuses headers or basicAuth from a runner that passes no app origin', async () => {
-  for (const options of [{ headers: { 'x-gate': 'on' } }, { basicAuth: { username: 'ada', password: 'pw' } }]) {
-    const unscoped = new PlaywrightSurface(options);
-    await expect(
-      unscoped.init({ runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal: new AbortController().signal, log: () => undefined }),
-    ).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
-  }
-});
-
-it('opens no session for an attempt the runner gave up on while its basic-auth password resolved', async () => {
-  const protectedSurface = new PlaywrightSurface({ basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } });
-  await protectedSurface.init({ runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: { origin: 'http://127.0.0.1:3000' }, env: {}, headed: false, workerSlot: 0, signal: new AbortController().signal, log: () => undefined });
+it('scopes the basic-auth credentials the handle opens with to the app origin', async () => {
+  const protectedHandle = await openHandle(worker, { basicAuth: { username: 'ada', password: 'pw' } });
   try {
-    let resolvePassword!: (value: string) => void;
-    const slow = new Promise<string>((resolve) => { resolvePassword = resolve; });
-    const controller = new AbortController();
-    const starting = protectedSurface.startAttempt({ attemptId: 'slow', artifactsDir, signal: controller.signal, resolveSecret: () => slow, ...ignoreTrace });
-    controller.abort();
-    await expect(starting).rejects.toMatchObject({ code: 'CANCELLED' });
-    await protectedSurface.endAttempt(cleanup());
-    resolvePassword('late-password');
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await protectedSurface.startAttempt({ attemptId: 'next', artifactsDir, signal: new AbortController().signal, resolveSecret: async () => 'next-password', ...ignoreTrace });
-    expect(vi.mocked(browser.newContext).mock.lastCall?.[0]).toMatchObject({ httpCredentials: [{ username: 'ada', password: 'next-password', origin: 'http://127.0.0.1:3000' }] });
+    expect(vi.mocked(browser.newContext).mock.lastCall?.[0]).toMatchObject({ httpCredentials: [{ username: 'ada', password: 'pw', origin: 'http://127.0.0.1:3000' }] });
   } finally {
-    await protectedSurface.dispose(cleanup());
+    await protectedHandle.close();
   }
 });

@@ -1,5 +1,5 @@
 /**
- * The cookies `browser.setCookies` takes, checked before the URL rule or the
+ * The cookies `context.setCookies` takes, checked before the URL rule or the
  * browser sees them. Tests run as JavaScript, so the `Cookie` type alone is no
  * guard, and a cookie the browser would refuse is the test's mistake, not the
  * engine's.
@@ -24,19 +24,19 @@ export function resolveCookieUrl(url: string, resolveUrl: (url: string) => strin
   return target;
 }
 
-/** The absolute URLs `browser.cookies` filters by, or `undefined` for no filter. */
+/** The absolute URLs `context.cookies` filters by, or `undefined` for no filter. */
 export function resolveCookieUrls(urls: unknown, resolveUrl: (url: string) => string): string[] | undefined {
   if (urls === undefined) return undefined;
   const list: readonly unknown[] = Array.isArray(urls) ? urls : [urls];
   return list.map((url) => {
     if (typeof url !== 'string') {
-      throw new TestError('INVALID_ARGUMENT', `browser.cookies takes a URL or an array of URLs, got ${describe(url)}`);
+      throw new TestError('INVALID_ARGUMENT', `context.cookies takes a URL or an array of URLs, got ${describe(url)}`);
     }
     return resolveCookieUrl(url, resolveUrl);
   });
 }
 
-/** The step label of a `browser.cookies` call: the URLs as the test wrote them. */
+/** The step label of a `context.cookies` call: the URLs as the test wrote them. */
 export function cookieUrlsLabel(urls?: unknown): string {
   if (typeof urls === 'string') return urls;
   return Array.isArray(urls) ? urls.filter((url) => typeof url === 'string').join(', ') : '';
@@ -45,10 +45,10 @@ export function cookieUrlsLabel(urls?: unknown): string {
 /** Throws `INVALID_ARGUMENT` naming the first field the `Cookie` type does not allow. */
 export function validateCookies(cookies: unknown): asserts cookies is readonly Cookie[] {
   if (!Array.isArray(cookies)) {
-    throw new TestError('INVALID_ARGUMENT', `browser.setCookies takes an array of cookies, got ${describe(cookies)}`);
+    throw new TestError('INVALID_ARGUMENT', `context.setCookies takes an array of cookies, got ${describe(cookies)}`);
   }
   for (const [index, cookie] of cookies.entries()) {
-    const label = `browser.setCookies cookies[${index}]`;
+    const label = `context.setCookies cookies[${index}]`;
     if (typeof cookie !== 'object' || cookie === null || Array.isArray(cookie)) {
       throw new TestError('INVALID_ARGUMENT', `${label} must be an object, got ${describe(cookie)}`);
     }
@@ -89,7 +89,7 @@ function cookieProblem(cookie: object): string | undefined {
 }
 
 /** Seconds from 0 through the end of the year 9999, or the `-1` Playwright reads as a session cookie. */
-function isExpiry(expires: unknown): boolean {
+export function isExpiry(expires: unknown): boolean {
   return typeof expires === 'number' && (expires === -1 || (expires >= 0 && expires <= MAX_EXPIRES));
 }
 

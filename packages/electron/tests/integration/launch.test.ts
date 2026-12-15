@@ -8,17 +8,17 @@ import { decodeSync } from '@swc/anyfiles-image';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { EngineAttemptContext, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EngineCall, SemanticNode } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
-import { pressKey } from '../../src/actions.ts';
-import { AppProcess, type LaunchSetup } from '../../src/app-process.ts';
+import { pressKey, sendWheel } from '../../src/actions.ts';
+import { AppProcess, type AppEvents, type LaunchSetup } from '../../src/app-process.ts';
 import { Budget, withBudget } from '../../src/budget.ts';
 import type { Connection } from '../../src/cdp/connection.ts';
-import { screenshotFile, withPixels } from '../../src/capture.ts';
+import { screenshotBytes, withPixels } from '../../src/capture.ts';
 import { DevTools } from '../../src/devtools.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
-import { locateIn, readWindow } from '../../src/locate.ts';
+import { locateIn, readWindow, selectorExpression } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { ElectronSurface } from '../../src/surface.ts';
 import { Recorder } from '../../src/video.ts';
@@ -38,11 +38,26 @@ const SHOWN = process.platform !== 'darwin';
 const SHOWN_MS = 1000;
 const directories: string[] = [];
 const apps: AppProcess[] = [];
+const surfaces: ElectronSurface[] = [];
+
+/** What a launch reports, its log lines' text kept in `logs`. */
+function appEvents(logs: string[]): AppEvents {
+  return { log: (event) => void logs.push(event.text ?? ''), navigated: () => undefined, versions: () => undefined };
+}
+
+/** A handle's surface, disposed after the test; a test hands it the app, windows, and dialogs it launched. */
+function surfaceOver(): ElectronSurface {
+  const surface = new ElectronSurface(resolveOptions({}), { projectRoot: tmpdir(), app: {}, executable: electronBinary(), env: {} });
+  surfaces.push(surface);
+  return surface;
+}
 
 interface Launched {
   readonly app: AppProcess;
   readonly windows: Windows;
   readonly dialogs: DialogRouter;
+  /** What the dialogs left failed, as the handle's `onError` takes it. */
+  readonly dialogErrors: Error[];
   readonly logs: string[];
   readonly directory: string;
   /** Launches; with `spentMs`, after the operation spent that much of its time, as a restart's quit does. */
@@ -59,20 +74,22 @@ function appWith(body: string, launchArguments: readonly string[] = []): Launche
   writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow, WebContentsView } = require('electron');\n${body}\n`);
   writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'launch-test', main: 'main.js' }));
   const windows = new Windows();
-  const dialogs = new DialogRouter();
+  const dialogErrors: Error[] = [];
+  const dialogs = new DialogRouter((error) => void dialogErrors.push(error));
   const app = new AppProcess(resolveOptions({}), windows, dialogs);
   apps.push(app);
   const logs: string[] = [];
-  const attempt = { appLog: (entry: { readonly text: string }) => void logs.push(entry.text), navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
-  const setup: LaunchSetup = { executable: electronBinary(), projectRoot: directory, app: { appPath: '.', launchArguments }, env: process.env, userDataDir: path.join(directory, 'data'), attempt };
+  const events = appEvents(logs);
+  const setup: LaunchSetup = { executable: electronBinary(), projectRoot: directory, app: { appPath: '.', launchArguments }, env: process.env, userDataDir: path.join(directory, 'data'), events };
   return {
     app,
     windows,
     dialogs,
+    dialogErrors,
     logs,
     directory,
     launch: async (timeoutMs = 20_000, signal = new AbortController().signal, spentMs) => {
-      const operation = { signal, timeoutMs, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+      const operation = { signal, timeoutMs, origin: 'test' } satisfies EngineCall;
       if (spentMs === undefined) return await app.launch(setup, operation);
       const budget = new Budget(operation, 'app.open');
       await new Promise((resolve) => setTimeout(resolve, spentMs));
@@ -96,6 +113,7 @@ async function gone(directory: string): Promise<boolean> {
 }
 
 afterEach(async () => {
+  for (const surface of surfaces.splice(0)) await surface.dispose({ signal: new AbortController().signal });
   for (const app of apps.splice(0)) await app.quit({ timeoutMs: 1000 }, 1000);
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
@@ -115,6 +133,21 @@ describe('launch', () => {
     await launch();
     // A window is listed once it starts loading, before its document has a title.
     await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(['Host', 'Guest']);
+  });
+
+  it('names the OS window of a window\'s own page, and none for a view inside it, which a native key would miss', async () => {
+    const { app, windows, launch } = appWith(`app.whenReady().then(() => {
+      const window = new BrowserWindow({ show: false });
+      const view = new WebContentsView();
+      window.contentView.addChildView(view);
+      window.loadURL(${dataUrl('<title>Host</title>')});
+      view.webContents.loadURL(${dataUrl('<title>View</title>')});
+    });`);
+    await launch();
+    await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(expect.arrayContaining(['Host', 'View']));
+    const ids = Object.fromEntries(await Promise.all(windows.open().map(async (window) => [await window.page.title(), await app.osWindowId(window.page)] as const)));
+    expect(ids['Host']).toMatch(/^\d+$/);
+    expect(ids['View']).toBeUndefined();
   });
 
   it('opens an app with a view that loads nothing', async () => {
@@ -202,8 +235,9 @@ describe('launch', () => {
 
   it('says why a launch failed when the operation spent part of its time before it, as a restart\'s quit does', async () => {
     const { launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }));`);
-    // The operation's signal ends with its time, as the runner's does; the quit before the launch spent half of it.
-    const failure = await launch(4000, AbortSignal.timeout(4000), 2000).then(() => undefined, (error: unknown) => error);
+    // The operation's signal ends with its time, as the runner's does; the quit before the launch spent 2 s of it, and what is left
+    // after the launch keeps its own quit's share still lets a slow Windows runner see the window that loaded nothing.
+    const failure = await launch(5500, AbortSignal.timeout(5500), 2000).then(() => undefined, (error: unknown) => error);
     expect(failure).not.toMatchObject({ code: 'CANCELLED' });
     expect(String(failure)).toMatch(/1 window has loaded nothing yet/);
   });
@@ -248,9 +282,9 @@ describe('launch', () => {
     const launched = appWith(`app.quit();`);
     const windows = new Windows();
     const app = new AppProcess(resolveOptions({}), windows, new DialogRouter());
-    const attempt = { appLog: () => undefined, navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
-    const setup: LaunchSetup = { executable: path.join(launched.directory, 'no-such-binary'), projectRoot: launched.directory, app: { appPath: '.' }, env: process.env, userDataDir: path.join(launched.directory, 'data'), attempt };
-    const failure = await app.launch(setup, { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext).then(() => undefined, (error: unknown) => error);
+    const events = appEvents([]);
+    const setup: LaunchSetup = { executable: path.join(launched.directory, 'no-such-binary'), projectRoot: launched.directory, app: { appPath: '.' }, env: process.env, userDataDir: path.join(launched.directory, 'data'), events };
+    const failure = await app.launch(setup, { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall).then(() => undefined, (error: unknown) => error);
     expect(failure).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/could not launch .*no-such-binary with \.: spawn .* ENOENT/) });
   });
 });
@@ -271,6 +305,19 @@ describe('quit', () => {
     expect(await gone(stubborn.directory)).toBe(true);
   });
 
+  it('recognizes a quit veto registered after launch', async () => {
+    const { app, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    await launch();
+    await app.evaluate(({ app: main }) => {
+      main.once('before-quit', (event) => event.preventDefault());
+      main.quit();
+    }, undefined);
+    const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 2_000, origin: 'test' }, 'app.open');
+    await budget.run(() => app.waitForPendingExit(budget));
+    expect(app.running).toBe(true);
+    expect(await app.evaluate(() => Reflect.get(globalThis, Symbol.for('e2e.quitting')), undefined)).toBe(false);
+  });
+
   it('notices an app that quits on its own, and says how', async () => {
     const { app, windows, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
@@ -285,7 +332,8 @@ describe('quit', () => {
   it('closes one window past its beforeunload guard', async () => {
     const { app, windows, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Guarded</title><script>onbeforeunload = (event) => event.preventDefault()</script>'); });`);
     await launch();
-    await expect.poll(() => windows.open().length).toBe(2);
+    // Launch can finish when the first window loads, before the second installs its guard.
+    await expect.poll(() => windows.open().filter(({ page }) => page.hasLoaded)).toHaveLength(2);
     const guarded = windows.open().find((window) => window.page.url().includes('Guarded'))!;
     // Chromium honours the guard only in a page its user has acted in; then an ordinary close is held back.
     await guarded.page.mouse.click(10, 10);
@@ -342,17 +390,18 @@ describe('windows', () => {
 describe('dialogs', () => {
   const ASKING = `new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Asking</title><script>setTimeout(() => { alert("Heads up"); document.title = String(confirm("Sure?")); }, 50)</script>')`;
 
-  it('dismisses a dialog nothing answers, and holds it as the failure of the next step', async () => {
-    const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+  it('dismisses a dialog nothing answers, and reports it as an error event at once', async () => {
+    const { windows, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up; answer it with electron\.onDialog/) });
-    // Once: the step after the one it failed goes on.
-    expect(dialogs.take()).toBeUndefined();
+    expect(dialogErrors).toEqual([
+      expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up; answer it with context\.onDialog/) }),
+      expect.objectContaining({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) }),
+    ]);
   });
 
   it('answers every dialog as the newest handler says, until it is removed', async () => {
-    const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     dialogs.add('dismiss');
     const seen: string[] = [];
     const off = dialogs.add(async (dialog) => {
@@ -362,116 +411,66 @@ describe('dialogs', () => {
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('true');
     expect(seen).toEqual(['alert: Heads up', 'confirm: Sure?']);
-    expect(dialogs.take()).toBeUndefined();
     off();
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("Again?"))' });
     expect(await windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toBeUndefined();
+    expect(dialogErrors).toEqual([]);
   });
 
-  it('dismisses a dialog its handler leaves open or throws on, and fails the next step', async () => {
-    const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+  it('dismisses a dialog its handler leaves open or throws on, and reports it as an error event', async () => {
+    const { windows, dialogs, dialogErrors, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     const off = dialogs.add(() => undefined);
     await launch();
     await expect.poll(() => windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/returned without calling accept or dismiss for alert dialog: Heads up/) });
+    await dialogs.settled();
+    expect(dialogErrors.at(0)).toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/returned without calling accept or dismiss for alert dialog: Heads up/) });
     off();
     dialogs.add(() => {
       throw new Error('boom');
     });
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("Again?"))' });
     expect(await windows.require().page.title()).toBe('false');
-    expect(dialogs.take()).toMatchObject({ code: 'ENGINE_FAILURE', message: 'dialog handler failed: boom' });
+    await dialogs.settled();
+    expect(dialogErrors.at(-1)).toMatchObject({ code: 'ENGINE_FAILURE', message: 'dialog handler failed: boom' });
   });
 });
 
-describe('electron.waitForWindow', () => {
-  it('shows no window for a wait cancelled while its trigger ran', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
-    await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const first = windows.require();
-    const cancel = new AbortController();
-    const operation = { signal: cancel.signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
-    const failure = await surface.waitForWindow(async () => {
-      await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
-      await expect.poll(() => windows.open().length).toBe(2);
-      cancel.abort();
-    }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
-    expect(windows.current()).toBe(first);
-  });
-
+describe('screen.activate', () => {
   it('shows no window for a wait cancelled while the window is brought to the front', async () => {
     const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
     const first = windows.require();
     const cancel = new AbortController();
-    const operation = { signal: cancel.signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
-    const failure = await surface.waitForWindow(async () => {
-      await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
-      await expect.poll(() => windows.open().length).toBe(2);
-      const second = windows.open()[1]!;
-      // The step is cancelled while the engine raises the new window.
-      Object.assign(second.page, {
-        bringToFront: () => {
-          cancel.abort();
-          return Promise.resolve();
-        },
-      });
-    }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
+    const operation = { signal: cancel.signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
+    await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
+    await expect.poll(() => windows.open().length).toBe(2);
+    const second = windows.open()[1]!;
+    Object.assign(second.page, {
+      bringToFront: () => {
+        cancel.abort();
+        return Promise.resolve();
+      },
+    });
+    await expect(surface.activateWindow(second, operation)).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(windows.current()).toBe(first);
-  });
-
-  it('ends as cancelled, then, when its step is cancelled while its trigger still runs', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
-    await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const cancel = new AbortController();
-    setTimeout(() => cancel.abort(), 50);
-    const operation = { signal: cancel.signal, timeoutMs: 2000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
-    const started = Date.now();
-    const failure = await surface.waitForWindow(() => new Promise<void>(() => undefined), operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
-    expect(Date.now() - started).toBeLessThan(1000);
-  });
-
-  it('runs no trigger for a step cancelled before it starts', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
-    await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const cancel = new AbortController();
-    cancel.abort();
-    const operation = { signal: cancel.signal, timeoutMs: 2000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
-    let triggered = false;
-    const failure = await surface.waitForWindow(() => {
-      triggered = true;
-      return Promise.resolve();
-    }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
-    expect(triggered).toBe(false);
   });
 });
 
-describe('electron.waitForDownload', () => {
+describe('context.waitForDownload', () => {
   it('fails in its time, and runs no trigger, while the app\'s main process is too busy to answer', async () => {
-    const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs, attempt: { artifactsDir: path.join(directory, 'artifacts') } });
+    const surface = surfaceOver();
+    Object.assign(surface, { app, windowList: windows, dialogs });
     // The main process loops for four seconds: nothing it is asked is answered until then.
     void app.evaluate(() => {
       const until = Date.now() + 4000;
       while (Date.now() < until);
     }, undefined).catch(() => undefined);
     let triggered = false;
-    const operation = { signal: new AbortController().signal, timeoutMs: 1000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 1000, origin: 'test' } satisfies EngineCall;
     const started = Date.now();
     const failure = await surface.waitForDownload(() => {
       triggered = true;
@@ -483,42 +482,42 @@ describe('electron.waitForDownload', () => {
   });
 
   it('ends as cancelled, at once, when its step is cancelled while the busy main process is asked', async () => {
-    const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs, attempt: { artifactsDir: path.join(directory, 'artifacts') } });
+    const surface = surfaceOver();
+    Object.assign(surface, { app, windowList: windows, dialogs });
     void app.evaluate(() => {
       const until = Date.now() + 1500;
       while (Date.now() < until);
     }, undefined).catch(() => undefined);
     const cancel = new AbortController();
     setTimeout(() => cancel.abort(), 50);
-    const operation = { signal: cancel.signal, timeoutMs: 1000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: cancel.signal, timeoutMs: 1000, origin: 'test' } satisfies EngineCall;
     const started = Date.now();
     const failure = await surface.waitForDownload(() => Promise.resolve(), operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED', message: 'electron.waitForDownload cancelled' });
+    expect(failure).toMatchObject({ code: 'CANCELLED', message: 'context.waitForDownload cancelled' });
     expect(Date.now() - started).toBeLessThan(500);
   });
 
   it('runs no trigger for a step cancelled while the app was asked for its downloads', async () => {
-    const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs, attempt: { artifactsDir: path.join(directory, 'artifacts') } });
+    const surface = surfaceOver();
+    Object.assign(surface, { app, windowList: windows, dialogs });
     const cancel = new AbortController();
     cancel.abort();
     let triggered = false;
-    const operation = { signal: cancel.signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: cancel.signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
     const failure = await surface.waitForDownload(() => {
       triggered = true;
       return Promise.resolve();
     }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED', message: 'electron.waitForDownload cancelled' });
+    expect(failure).toMatchObject({ code: 'CANCELLED', message: 'context.waitForDownload cancelled' });
     expect(triggered).toBe(false);
   });
 });
 
-describe('app.back()', () => {
+describe('agent history navigation', () => {
   it('ends once the window shows the page before, loaded', async () => {
     const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'a.html')));`);
     writeFileSync(path.join(directory, 'a.html'), '<title>A</title><h1>A</h1>');
@@ -526,12 +525,12 @@ describe('app.back()', () => {
     await launch();
     await app.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0]?.loadFile(file), path.join(directory, 'b.html'));
     await expect.poll(() => windows.require().page.url()).toMatch(/b\.html$/);
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
     await surface.back(operation);
     expect(windows.require().page.url()).toMatch(/a\.html$/);
-    expect((await surface.observe(operation)).location).toMatch(/a\.html$/);
+    expect((await surface.observe({}, operation)).location).toMatch(/a\.html$/);
   });
 
   it('ends once the page before has fired its load event, not as its document commits', async () => {
@@ -549,9 +548,9 @@ describe('app.back()', () => {
     const shown = windows.require().page;
     await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
     await expect.poll(() => shown.url()).toMatch(/\/b$/);
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' } satisfies EngineCall;
     await surface.back(operation);
     expect(shown.url()).toMatch(/\/a$/);
     expect(await shown.evaluateInPage('() => document.readyState', undefined)).toBe('complete');
@@ -570,9 +569,9 @@ describe('app.back()', () => {
     server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
     await launch();
     const shown = windows.require().page;
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 1500, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 1500, origin: 'test' } satisfies EngineCall;
     // Nothing was sent: there is no page to go back to.
     await expect(surface.back(operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
@@ -596,9 +595,9 @@ describe('app.back()', () => {
     await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
     await expect.poll(() => shown.url()).toMatch(/\/b$/);
     await expect.poll(() => shown.evaluateInPage('() => document.querySelector("iframe")?.contentWindow.location.hash ?? ""', undefined)).not.toBe('');
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' } satisfies EngineCall;
     const framed = shown.childFrameNavigations;
     await surface.back(operation);
     // The frame navigated while the page before was on its way, and none of that ended the step.
@@ -615,9 +614,9 @@ describe('app.back()', () => {
     </script>`;
     const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
     // The renderer is busy as the step starts, so the navigation commits well after the command answers.
     const shown = windows.require().page;
     const navigations = shown.sameDocumentNavigations;
@@ -639,9 +638,9 @@ describe('app.back()', () => {
     // A fragment the frame goes to is an entry of the window's history the page's own document never sees.
     await shown.evaluateInPage('() => { document.querySelector("iframe").contentWindow.location.hash = "two"; }', undefined);
     await expect.poll(innerHash).toBe('#two');
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
     await surface.back(operation);
     expect(await innerHash()).toBe('');
   });
@@ -670,9 +669,9 @@ describe('app.back()', () => {
     // A fragment the frame goes to is an entry of the window's history that neither the page's document nor its renderer sees.
     await inner.send('Runtime.evaluate', { expression: 'location.hash = "two"' });
     await expect.poll(innerHash).toBe('#two');
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
     await surface.back(operation);
     expect(await innerHash()).toBe('');
     expect(shown.url()).toMatch(/\/outer$/);
@@ -696,9 +695,9 @@ describe('app.back()', () => {
     const frame = await shown.evaluateInPage('() => document.querySelector("iframe").src', undefined);
     await shown.evaluateInPage('(url) => { document.querySelector("iframe").src = url + "2"; }', frame);
     await expect.poll(frameUrl).toMatch(/\/inner2$/);
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
     await surface.back(operation);
     expect(await frameUrl()).toMatch(/\/inner$/);
     expect(shown.url()).toMatch(/\/outer$/);
@@ -732,16 +731,16 @@ describe('app.back()', () => {
     // A fragment the innermost frame goes to is an entry of the window's history that neither the page's session nor the middle frame's sees.
     await deep.send('Runtime.evaluate', { expression: 'location.hash = "two"' });
     await expect.poll(deepHash).toBe('#two');
-    const surface = new ElectronSurface(resolveOptions({}));
+    const surface = surfaceOver();
     Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
     await surface.back(operation);
     expect(await deepHash()).toBe('');
     expect(shown.url()).toMatch(/\/outer$/);
   });
 });
 
-describe('electron.evaluate', () => {
+describe('app.evaluate', () => {
   it('returns a number JSON has no word for, and refuses an argument that is not JSON as the test\'s own mistake', async () => {
     const { app, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
@@ -758,7 +757,7 @@ describe('electron.evaluate', () => {
     expect(await app.evaluate(() => 1, { fn: () => 42 }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await app.evaluate(() => 1, { id: 1, extra: undefined }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await app.evaluate(() => 1, { at: new Date(0) }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await app.evaluate(() => { throw new Error('mine'); }, undefined).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'EVALUATE_FAILED', message: 'electron.evaluate: Error: mine' });
+    expect(await app.evaluate(() => { throw new Error('mine'); }, undefined).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'EVALUATE_FAILED', message: 'app.evaluate: Error: mine' });
   });
 });
 
@@ -879,6 +878,17 @@ describe('downloads', () => {
   });
 });
 
+/** Simulate a packaged binary with the EnableNodeCliInspectArguments fuse off. */
+async function launchWithoutInspector(launched: Launched): Promise<void> {
+  const wrapper = path.join(launched.directory, 'no-inspector');
+  writeFileSync(wrapper, `#!/bin/sh\nshift\nexec "${electronBinary()}" "$@"\n`, { mode: 0o755 });
+  const events = appEvents(launched.logs);
+  const data = path.join(launched.directory, 'data');
+  const setup: LaunchSetup = { executable: wrapper, projectRoot: launched.directory, app: { appPath: '.' }, env: process.env, userDataDir: data, events };
+  await launched.app.launch(setup, { signal: new AbortController().signal, timeoutMs: 20_000, origin: 'test' } satisfies EngineCall);
+  expect(launched.logs.join('\n')).toMatch(/opened no inspector/);
+}
+
 describe('an app with no inspector', () => {
   it.skipIf(process.platform === 'win32')('opens and saves a download inside the attempt', async () => {
     const launched = appWith(`app.whenReady().then(() => {
@@ -889,14 +899,8 @@ describe('an app with no inspector', () => {
       });
       server.listen(0, '127.0.0.1', () => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/'));
     });`);
-    // Drops the engine's first switch, --inspect=0, as a binary with the EnableNodeCliInspectArguments fuse off ignores it.
-    const wrapper = path.join(launched.directory, 'no-inspector');
-    writeFileSync(wrapper, `#!/bin/sh\nshift\nexec "${electronBinary()}" "$@"\n`, { mode: 0o755 });
-    const attempt = { appLog: (entry: { readonly text: string }) => void launched.logs.push(entry.text), navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
+    await launchWithoutInspector(launched);
     const data = path.join(launched.directory, 'data');
-    const setup: LaunchSetup = { executable: wrapper, projectRoot: launched.directory, app: { appPath: '.' }, env: process.env, userDataDir: data, attempt };
-    await launched.app.launch(setup, { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext);
-    expect(launched.logs.join('\n')).toMatch(/opened no inspector/);
     expect(await launched.app.evaluate(() => 1, undefined).then(() => undefined, (error: unknown) => error)).toMatchObject({ message: expect.stringMatching(/opened no inspector/) });
     await launched.windows.require().page.evaluate(() => document.querySelector('a')?.click());
     await expect.poll(() => (existsSync(path.join(data, 'Downloads')) ? readdirSync(path.join(data, 'Downloads')) : [])).toContain('saved.txt');
@@ -918,9 +922,9 @@ describe('an app with no inspector', () => {
     // A packaged app's binary: no app path on the command line, and no inspector to report one.
     const wrapper = path.join(launched.directory, 'packaged');
     writeFileSync(wrapper, `#!/bin/sh\nshift\nexec "${electronBinary()}" "${launched.directory}" "$@"\n`, { mode: 0o755 });
-    const attempt = { appLog: (entry: { readonly text: string }) => void launched.logs.push(entry.text), navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
-    const setup: LaunchSetup = { executable: wrapper, projectRoot: launched.directory, app: {}, env: process.env, userDataDir: path.join(launched.directory, 'data'), attempt };
-    await launched.app.launch(setup, { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext);
+    const events = appEvents(launched.logs);
+    const setup: LaunchSetup = { executable: wrapper, projectRoot: launched.directory, app: {}, env: process.env, userDataDir: path.join(launched.directory, 'data'), events };
+    await launched.app.launch(setup, { signal: new AbortController().signal, timeoutMs: 20_000, origin: 'test' } satisfies EngineCall);
     expect(await launched.windows.require().page.title()).toBe('ui');
     expect(launched.app.appDirectory).toBe(realpathSync(path.join(launched.directory, 'bundle', 'ui')));
   });
@@ -940,7 +944,7 @@ describe('a checkbox its label draws', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     const pair = nodes.find((node) => node.testId === 'pair');
     expect(pair).toBeDefined();
     expect(pair?.states?.hidden).toBeUndefined();
@@ -959,7 +963,7 @@ describe('a checkbox its label draws', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     const wrapped = nodes.find((node) => node.testId === 'wrapped');
     expect(wrapped).toBeDefined();
     expect(wrapped?.states?.hidden).toBeUndefined();
@@ -985,7 +989,7 @@ describe('values and states read from the DOM', () => {
         if (node.role === 'button') names.push(node.name ?? '');
         for (const child of node.children ?? []) walk(child);
       };
-      walk((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] })).root);
+      walk((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' })).root);
       expect(names.toSorted()).toEqual(['Early', 'Late']);
     }
   });
@@ -1000,7 +1004,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     const byTestId = (testId: string): SemanticNode | undefined => nodes.find((node) => node.testId === testId);
     expect(byTestId('editor')?.value).toBe('Hello');
     expect(byTestId('hidden-editor')?.value).toBe('Hidden text');
@@ -1021,7 +1025,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     const light = nodes.find((node) => node.testId === 'light');
     const shadowed = nodes.find((node) => node.testId === 'shadowed');
     expect([light?.states?.disabled, shadowed === undefined, Boolean(shadowed?.states?.disabled)]).toEqual([true, false, false]);
@@ -1044,7 +1048,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     // A missing node fails the test: `undefined` must mean a projected node with no disabled state.
     const disabled = (testId: string): boolean | undefined => {
       const node = nodes.find((each) => each.testId === testId);
@@ -1066,7 +1070,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     const slotted = nodes.find((node) => node.testId === 'slotted');
     expect(slotted).toBeDefined();
     expect(slotted?.states?.disabled).toBe(true);
@@ -1088,7 +1092,7 @@ describe('values and states read from the DOM', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     const nested = nodes.find((node) => node.testId === 'nested');
     expect(nested).toBeDefined();
     expect(nested?.states?.disabled).toBeUndefined();
@@ -1107,7 +1111,7 @@ describe('a modal dialog', () => {
         nodes.push(node);
         for (const child of node.children ?? []) walk(child);
       };
-      walk((await readWindow(new DevTools(), window, mode, { testIdAttribute: 'data-testid', open: [window] })).root);
+      walk((await readWindow(new DevTools(), window, mode, { testIdAttribute: 'data-testid' })).root);
       return nodes;
     };
     const observed = await listed('tree');
@@ -1135,7 +1139,7 @@ describe('a modal dialog', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     expect(nodes.filter((node) => node.text?.includes('only-in-script') === true)).toEqual([]);
   });
 });
@@ -1152,7 +1156,7 @@ describe('node boxes', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' })).root);
     const far = nodes.find((node) => node.role === 'button');
     expect(Math.abs((far?.rect?.y ?? Number.NaN) - drawn)).toBeLessThan(1);
   });
@@ -1164,7 +1168,7 @@ describe('a link', () => {
     const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
     await launch();
     const window = windows.require();
-    const tree = JSON.stringify((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] })).root);
+    const tree = JSON.stringify((await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' })).root);
     expect(tree).toContain('https://example.com/help/faq');
   });
 });
@@ -1176,7 +1180,7 @@ describe('a display: contents wrapper', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const found = (await locateIn(devtools, window, { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } }, scope: { kind: 'selector', selector: 'span[style="display:contents"]' } }, { testIdAttribute: 'data-testid', open: [window] })).nodes;
+    const found = (await locateIn(devtools, window, { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } }, scope: selectorExpression('span[style="display:contents"]') }, { testIdAttribute: 'data-testid' })).nodes;
     expect(found.map((node) => node.name)).toEqual(['Inside']);
   });
 
@@ -1190,7 +1194,7 @@ describe('a display: contents wrapper', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     expect(nodes.filter((node) => node.role === 'button').map((node) => node.name)).toEqual(['Inside', 'Outside']);
     expect(nodes.find((node) => node.testId === 'wrapper')?.children?.map((child) => child.name)).toEqual(['Inside']);
   });
@@ -1205,7 +1209,7 @@ describe('a display: contents wrapper', () => {
       nodes.push(node);
       for (const child of node.children ?? []) walk(child);
     };
-    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid', open: [window] })).root);
+    walk((await readWindow(new DevTools(), window, 'all', { testIdAttribute: 'data-testid' })).root);
     const wrapper = nodes.find((node) => node.testId === 'wrapper');
     expect(wrapper?.children?.some((child) => child.role === 'button')).toBe(true);
     expect(wrapper?.text).toContain('Note');
@@ -1217,8 +1221,10 @@ describe('a display: contents wrapper', () => {
  * script, so none of its text becomes part of the script's code.
  */
 function pageApp(page: string, { width, height, scale }: { readonly width: number; readonly height: number; readonly scale: number }): Launched {
+  // No application menu: on Linux its bar attaches to a shown window after the page has laid out, shrinking the
+  // viewport (200 to 173 CSS pixels under xvfb) while a capture may be running, which paints the masks out of place.
   const launched = appWith(
-    `app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: ${width}, height: ${height} }).loadFile(require('node:path').join(__dirname, 'page.html')));`,
+    `require('electron').Menu.setApplicationMenu(null); app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: ${width}, height: ${height} }).loadFile(require('node:path').join(__dirname, 'page.html')));`,
     [`--force-device-scale-factor=${scale}`],
   );
   writeFileSync(path.join(launched.directory, 'page.html'), page);
@@ -1226,15 +1232,30 @@ function pageApp(page: string, { width, height, scale }: { readonly width: numbe
 }
 
 /** A surface on an app whose one hidden window shows `page`, with a way to find a node by role and name. */
-async function surfaceOn(page: string): Promise<{ surface: ElectronSurface; windows: Windows; operation: OperationContext; named(role: string, name: string): Promise<SemanticNode> }> {
+async function surfaceOn(page: string): Promise<{ surface: ElectronSurface; windows: Windows; operation: EngineCall; named(role: string, name: string): Promise<SemanticNode> }> {
   const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(page)}));`);
   await launch();
-  const surface = new ElectronSurface(resolveOptions({}));
+  const surface = surfaceOver();
   Object.assign(surface, { app, windowList: windows, dialogs });
-  const operation = { signal: new AbortController().signal, timeoutMs: 3000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+  const operation = { signal: new AbortController().signal, timeoutMs: 3000, origin: 'test' } satisfies EngineCall;
   const named = async (role: string, name: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: role, exact: true }, name: { kind: 'string', value: name, exact: true } } }, operation))[0]!;
   return { surface, windows, operation, named };
 }
+
+it('reads and acts on the document a javascript: link returns', async () => {
+  const replacement = '<title>Replacement</title><label><input type=checkbox>After</label>';
+  const { surface, windows, operation, named } = await surfaceOn(`<a href="javascript:'${replacement}'">Replace</a>`);
+  const { page } = windows.require();
+  const link = await named('link', 'Replace');
+  await surface.perform(link.ref, { kind: 'tap' }, operation);
+  await expect.poll(() => page.title()).toBe('Replacement');
+
+  const checkbox = await named('checkbox', 'After');
+  expect((await surface.observe({}, operation)).root.name).toBe('Replacement');
+  await expect(surface.perform(link.ref, { kind: 'tap' }, operation)).rejects.toMatchObject({ code: 'NODE_STALE' });
+  await surface.perform(checkbox.ref, { kind: 'check' }, operation);
+  expect((await named('checkbox', 'After')).states?.checked).toBe(true);
+});
 
 describe('check()', () => {
   it('checks a switch Chromium knows by ElementInternals, a role list, or an upper-case aria-checked', async () => {
@@ -1390,7 +1411,7 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const result = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
+    const result = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid' }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     expect(result.pixels).toBeUndefined();
     expect(result.maskedRegionCount).toBe(1);
   });
@@ -1401,10 +1422,10 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const { pixels } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
-    const rgba = decodeSync(pixels!.data).data;
+    const { pixels } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid' }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
+    const { data: rgba, width, height } = decodeSync(pixels!.data);
     let red = 0;
-    for (let at = 0; at < rgba.length; at += rgba.length / (pixels!.width * pixels!.height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
+    for (let at = 0; at < rgba.length; at += rgba.length / (width * height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
     expect(red).toBe(0);
   });
 
@@ -1414,11 +1435,11 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const { pixels, maskedRegionCount } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
+    const { pixels, maskedRegionCount } = await withPixels(devtools, await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid' }), { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     if (pixels === undefined) return { pixels: false, red: 0, masked: maskedRegionCount };
-    const rgba = decodeSync(pixels.data).data;
+    const { data: rgba, width, height } = decodeSync(pixels.data);
     let red = 0;
-    for (let at = 0; at < rgba.length; at += rgba.length / (pixels.width * pixels.height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
+    for (let at = 0; at < rgba.length; at += rgba.length / (width * height)) if (rgba[at]! > 200 && rgba[at + 1]! < 50) red += 1;
     return { pixels: true, red, masked: maskedRegionCount };
   }
 
@@ -1434,35 +1455,33 @@ describe('pixels', () => {
 
   it('refuses a screenshot when a password field appears, or a masked element moves, after the masks are placed', async () => {
     const refusal = async (reaction: string): Promise<string> => {
-      const { windows, launch, directory } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(`<body style="margin:0">${RED_FRAME}${onMasks(reaction)}</body>`)}));`);
+      const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 }).loadURL(${dataUrl(`<body style="margin:0">${RED_FRAME}${onMasks(reaction)}</body>`)}));`);
       await launch();
-      return String(await screenshotFile(new DevTools(), windows.require(), directory, 'shot.png', () => undefined).then(() => 'taken', (error: unknown) => error));
+      return String(await screenshotBytes(new DevTools(), windows.require(), () => undefined).then(() => 'taken', (error: unknown) => error));
     };
     expect(await refusal(`const field = document.createElement('input'); field.type = 'password'; document.body.append(field);`)).toMatch(/appeared while the screenshot was taken/);
     expect(await refusal(`document.querySelector('iframe').style.marginLeft = '60px';`)).toMatch(/moved while the screenshot was taken/);
   });
 
-  it('writes no screenshot of a window that left the app while it was captured', async () => {
-    const { windows, launch, directory } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${process.platform === 'linux'}, width: 300, height: 200 }).loadURL('data:text/html,<title>Loaded</title>'));`);
+  it('gives no screenshot of a window that left the app while it was captured', async () => {
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${process.platform === 'linux'}, width: 300, height: 200 }).loadURL('data:text/html,<title>Loaded</title>'));`);
     await launch();
     // In the app when the screenshot is asked for, gone from it once the capture is done.
     const answers = [undefined, 'the window left the app'];
-    const refused = await screenshotFile(new DevTools(), windows.require(), directory, 'left.png', () => answers.shift()).then(() => undefined, (error: unknown) => error);
+    const refused = await screenshotBytes(new DevTools(), windows.require(), () => answers.shift()).then(() => undefined, (error: unknown) => error);
     expect(refused).toMatchObject({ code: 'POLICY_DENIED', message: expect.stringMatching(/left the app/) });
-    expect(existsSync(path.join(directory, 'screenshots', 'left.png'))).toBe(false);
   });
 
-  it('writes no screenshot when the window loaded another document while it was captured', async () => {
-    const { windows, launch, directory } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${process.platform === 'linux'}, width: 300, height: 200 }).loadURL('data:text/html,<title>Loaded</title>'));`);
+  it('gives no screenshot when the window loaded another document while it was captured', async () => {
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: ${process.platform === 'linux'}, width: 300, height: 200 }).loadURL('data:text/html,<title>Loaded</title>'));`);
     await launch();
     const window = windows.require();
     // In the app at both checks, with another document loaded in between, as two navigations would leave it.
-    const refused = await screenshotFile(new DevTools(), window, directory, 'swapped.png', () => {
+    const refused = await screenshotBytes(new DevTools(), window, () => {
       setTimeout(() => window.page.documentChanged(), 0);
       return undefined;
     }).then(() => undefined, (error: unknown) => error);
     expect(refused).toMatchObject({ code: 'POLICY_DENIED', message: expect.stringMatching(/loaded another document/) });
-    expect(existsSync(path.join(directory, 'screenshots', 'swapped.png'))).toBe(false);
   });
 
   it('gives each of two captures taken at once its own masks', async () => {
@@ -1470,7 +1489,7 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     const devtools = new DevTools();
-    const raw = await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
+    const raw = await readWindow(devtools, window, 'tree', { testIdAttribute: 'data-testid' });
     const snapshot = { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } };
     const captures = await Promise.all([1, 2, 3].map(() => withPixels(devtools, raw, snapshot)));
     for (const { pixels } of captures) {
@@ -1488,11 +1507,12 @@ describe('pixels', () => {
     const window = windows.require();
     expect(await window.page.evaluate(() => devicePixelRatio)).toBe(2);
     await window.page.evaluate(() => scrollTo(0, 2500));
-    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
+    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
     const size = await window.page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    expect(pixels).toMatchObject({ width: size.width, height: size.height, scale: 1 });
-    const rgba = decodeSync(pixels!.data).data;
+    const image = decodeSync(pixels!.data);
+    expect([image.width, image.height]).toEqual([size.width, size.height]);
+    const rgba = image.data;
     const channels = rgba.length / (size.width * size.height);
     const middle = (Math.floor(size.height / 2) * size.width + Math.floor(size.width / 2)) * channels;
     // Scrolled into the green half: the document's top, which a clip that ignored the scroll would show, is red.
@@ -1507,7 +1527,7 @@ describe('pixels', () => {
     await launch();
     const hidden = (): Promise<boolean[]> => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()), undefined);
     const corner = async (window: AppWindow): Promise<number[]> => {
-      const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
+      const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' });
       const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } });
       return [...decodeSync(pixels!.data).data.subarray(0, 3)];
     };
@@ -1526,12 +1546,15 @@ describe('pixels', () => {
     await launch();
     const window = windows.require();
     await window.page.evaluate(() => scrollTo(0, 2500));
-    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
+    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
-    expect(pixels).toMatchObject({ height: 4000, scale: 1, scroll: { x: 0, y: 2500 } });
-    const rgba = decodeSync(pixels!.data).data;
-    const channels = rgba.length / (pixels!.width * pixels!.height);
-    const at = (y: number): number[] => [...rgba.subarray(y * pixels!.width * channels, y * pixels!.width * channels + 3)];
+    expect(pixels).toMatchObject({ scroll: { x: 0, y: 2500 } });
+    const { data: rgba, width, height } = decodeSync(pixels!.data);
+    const contentWidth = await window.page.evaluate(() => document.documentElement.clientWidth);
+    // One image pixel per CSS pixel: as wide as the page itself.
+    expect([pixels!.logicalWidth, width, height]).toEqual([contentWidth, contentWidth, 4000]);
+    const channels = rgba.length / (width * height);
+    const at = (y: number): number[] => [...rgba.subarray(y * width * channels, y * width * channels + 3)];
     expect(at(10)).toEqual([255, 0, 0]);
     expect(at(3990)).toEqual([0, 128, 0]);
     // The capture paints past the viewport without moving it.
@@ -1552,10 +1575,10 @@ describe('pixels', () => {
   it('masks a password field and a nested document below the viewport in a whole-page screenshot', async () => {
     const page = `<body style="margin:0;background:white"><div style="height:900px"></div>${PASSWORD}<div style="height:200px"></div>${RED_FRAME}<div style="height:200px"></div></body>`;
     // One image pixel per CSS pixel, so the field's place in the page is its place in the file.
-    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    const { windows, launch } = pageApp(page, { width: 300, height: 200, scale: 1 });
     await launch();
-    const relative = await screenshotFile(new DevTools(), windows.require(), directory, 'page.png', () => undefined, { fullPage: true });
-    const image = inspect(readFileSync(path.join(directory, relative)));
+    const shot = await screenshotBytes(new DevTools(), windows.require(), () => undefined, { fullPage: true });
+    const image = inspect(Buffer.from(shot));
     expect(image.height).toBeGreaterThan(1300);
     expect(image.red).toBe(0);
     expect(image.at(100, 920)).toEqual([0, 0, 0]);
@@ -1565,12 +1588,12 @@ describe('pixels', () => {
   it('masks fields above, below, and fixed to the bottom of a scrolled window in a whole-page screenshot', async () => {
     const fixed = '<input type="password" value="pinned" style="position:fixed;bottom:0;left:0;border:0;width:200px;height:30px;background:red">';
     const page = `<body style="margin:0;background:white"><div style="height:100px"></div>${PASSWORD}<div style="height:900px"></div>${PASSWORD}<div style="height:300px"></div>${fixed}</body>`;
-    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    const { windows, launch } = pageApp(page, { width: 300, height: 200, scale: 1 });
     await launch();
     const window = windows.require();
     await window.page.evaluate(() => scrollTo(0, 500));
-    const relative = await screenshotFile(new DevTools(), window, directory, 'scrolled.png', () => undefined, { fullPage: true });
-    const image = inspect(readFileSync(path.join(directory, relative)));
+    const shot = await screenshotBytes(new DevTools(), window, () => undefined, { fullPage: true });
+    const image = inspect(Buffer.from(shot));
     expect(image.red).toBe(0);
     expect(image.at(100, 120)).toEqual([0, 0, 0]);
     expect(image.at(100, 1060)).toEqual([0, 0, 0]);
@@ -1579,43 +1602,45 @@ describe('pixels', () => {
 
   it('captures the whole page and its clip at the window\'s zoom, and reads the pixels back at one per CSS pixel', async () => {
     const page = `<body style="margin:0;background:white"><div style="height:900px"></div>${PASSWORD}<div style="height:640px"></div></body>`;
-    const { app, windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    const { app, windows, launch } = pageApp(page, { width: 300, height: 200, scale: 1 });
     await launch();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1.5), undefined);
     const window = windows.require();
     await expect.poll(() => window.page.evaluate(() => devicePixelRatio)).toBe(1.5);
-    const whole = inspect(readFileSync(path.join(directory, await screenshotFile(new DevTools(), window, directory, 'zoomed.png', () => undefined, { fullPage: true }))));
+    const whole = inspect(Buffer.from(await screenshotBytes(new DevTools(), window, () => undefined, { fullPage: true })));
     // 200 CSS pixels wide and 1580 tall, at 1.5 image pixels each.
     expect([whole.width, whole.height, whole.red]).toEqual([300, 2370, 0]);
-    const clipped = inspect(readFileSync(path.join(directory, await screenshotFile(new DevTools(), window, directory, 'zoomed-clip.png', () => undefined, { fullPage: true, clip: { x: 0, y: 900, width: 100, height: 40 } }))));
+    const clipped = inspect(Buffer.from(await screenshotBytes(new DevTools(), window, () => undefined, { fullPage: true, clip: { x: 0, y: 900, width: 100, height: 40 } })));
     expect([clipped.width, clipped.height, clipped.at(10, 10)]).toEqual([150, 60, [0, 0, 0]]);
-    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid', open: [window] });
+    const raw = await readWindow(new DevTools(), window, 'tree', { testIdAttribute: 'data-testid' });
     const { pixels } = await withPixels(new DevTools(), raw, { root: { ref: { id: 'window', revision: '' }, role: 'document' }, viewport: { width: 0, height: 0 } }, { fullPage: true });
-    expect(pixels).toMatchObject({ width: 200, height: 1580, scale: 1 });
+    const image = decodeSync(pixels!.data);
+    expect(pixels).toMatchObject({ logicalWidth: 200 });
+    expect([image.width, image.height]).toEqual([200, 1580]);
   });
 
   it('refuses a whole-page capture past the pixels Electron paints in one screenshot, and takes a clip of it', async () => {
     const page = `<body style="margin:0;background:white"><div style="height:20000px"></div></body>`;
-    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    const { windows, launch } = pageApp(page, { width: 300, height: 200, scale: 1 });
     await launch();
     const window = windows.require();
-    const refused = await screenshotFile(new DevTools(), window, directory, 'tall.png', () => undefined, { fullPage: true }).then(() => undefined, (error: unknown) => error);
+    const refused = await screenshotBytes(new DevTools(), window, () => undefined, { fullPage: true }).then(() => undefined, (error: unknown) => error);
     expect(refused).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('past the 16384 pixels') });
-    const clipped = inspect(readFileSync(path.join(directory, await screenshotFile(new DevTools(), window, directory, 'tall-clip.png', () => undefined, { fullPage: true, clip: { x: 0, y: 18000, width: 100, height: 100 } }))));
+    const clipped = inspect(Buffer.from(await screenshotBytes(new DevTools(), window, () => undefined, { fullPage: true, clip: { x: 0, y: 18000, width: 100, height: 100 } })));
     expect([clipped.width, clipped.height]).toEqual([100, 100]);
   });
 
   it('cuts a whole-page screenshot to a clip in the page, and refuses one with nothing of the page inside it', async () => {
     const page = `<body style="margin:0;overflow-x:hidden"><div style="height:1000px;background:rgb(255,0,0)"></div><div style="height:1000px;background:rgb(0,128,0)"></div></body>`;
-    const { windows, launch, directory } = pageApp(page, { width: 300, height: 200, scale: 1 });
+    const { windows, launch } = pageApp(page, { width: 300, height: 200, scale: 1 });
     await launch();
     const window = windows.require();
-    const relative = await screenshotFile(new DevTools(), window, directory, 'clip.png', () => undefined, { fullPage: true, clip: { x: 10, y: 1500, width: 50, height: 40 } });
-    const image = decodeSync(readFileSync(path.join(directory, relative)));
+    const shot = await screenshotBytes(new DevTools(), window, () => undefined, { fullPage: true, clip: { x: 10, y: 1500, width: 50, height: 40 } });
+    const image = decodeSync(Buffer.from(shot));
     expect(image).toMatchObject({ width: 50, height: 40 });
     const rgba = image.data;
     expect([rgba[0], rgba[1], rgba[2]]).toEqual([0, 128, 0]);
-    const outside = await screenshotFile(new DevTools(), window, directory, 'far.png', () => undefined, { fullPage: true, clip: { x: 0, y: 5000, width: 10, height: 10 } }).then(() => undefined, (error: unknown) => error);
+    const outside = await screenshotBytes(new DevTools(), window, () => undefined, { fullPage: true, clip: { x: 0, y: 5000, width: 10, height: 10 } }).then(() => undefined, (error: unknown) => error);
     expect(outside).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('is outside the') });
   });
 });
@@ -1652,7 +1677,7 @@ describe('video', () => {
     recorder.follow(two!.page);
     await new Promise((resolve) => setTimeout(resolve, 400));
     const segments = await recorder.stop();
-    expect(segments).toEqual([{ path: 'video/video.webm', startedAt: expect.any(String) as string }]);
+    expect(segments).toEqual([{ file: path.join(directory, 'video/video.webm'), startedAt: expect.any(String) as string }]);
     const frames = frameColours(ffmpeg, path.join(directory, 'video', 'video.webm'));
     expect(frames.length).toBeGreaterThan(20);
     const [red, , blue] = frames[0]!;
@@ -1734,7 +1759,7 @@ describe('video', () => {
     }, undefined).catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve, 200));
     const started = Date.now();
-    expect(await recorder.stop()).toEqual([{ path: 'video/blocked.webm', startedAt: expect.any(String) as string }]);
+    expect(await recorder.stop()).toEqual([{ file: path.join(directory, 'video/blocked.webm'), startedAt: expect.any(String) as string }]);
     expect(Date.now() - started).toBeLessThan(8000);
   });
 
@@ -1759,6 +1784,58 @@ describe('video', () => {
   });
 });
 
+describe.skipIf(process.platform !== 'linux')('frame-aligned input', () => {
+  it('keeps pointer gestures drawing without a main-process inspector', async () => {
+    const launched = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    await launchWithoutInspector(launched);
+    const { app, windows, dialogs } = launched;
+    const surface = surfaceOver();
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const { page } = windows.require();
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
+    const drawing = vi.spyOn(page, 'keepDrawing');
+    const from = { x: 20, y: 40 };
+    const target = { x: 80, y: 60 };
+    await surface.input('mouse.move', (_, budget) => budget.send(() => page.mouse.move(from.x, from.y)), operation);
+    expect(drawing).toHaveBeenCalledOnce();
+    for (const action of [
+      { kind: 'hover' }, { kind: 'longPress', durationMs: 10 }, { kind: 'dragTo', target },
+      { kind: 'swipe', direction: 'down' }, { kind: 'swipeTo', target, durationMs: 20 },
+    ] as const) {
+      drawing.mockClear();
+      await surface.performAt(from, action, operation);
+      expect(drawing, action.kind).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('keeps a hidden window drawing during a wheel turn and leaves it alone once shown', async () => {
+    const html = `<title>Scroll</title><body style="height: 5000px"><script>addEventListener('wheel', () => document.title = 'Scrolled')</script>`;
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${dataUrl(html)}));`);
+    await launch();
+    const surface = surfaceOver();
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const { page } = windows.require();
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
+    expect(await app.evaluate(({ app: electronApp }) => electronApp.commandLine.hasSwitch('disable-frame-rate-limit'), undefined)).toBe(false);
+    let starts = 0;
+    const off = page.session.on('Page.screencastVisibilityChanged', () => starts++);
+    const wheel = () => surface.input('mouse.wheel', (window, budget) => sendWheel(budget, window, 0, 100), operation);
+    await wheel();
+    expect(await page.title()).toBe('Scrolled');
+    expect(starts).toBe(1);
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.show(), undefined);
+    await wheel();
+    expect(starts).toBe(1);
+
+    // A busy inspector cannot confirm the window is still visible.
+    vi.spyOn(app, 'evaluate').mockImplementationOnce(() => new Promise(() => {}));
+    await wheel();
+    expect(starts).toBe(2);
+    off();
+  });
+});
+
 describe('held input across windows', () => {
   it('applies a held modifier and mouse button in another window, releases them on up or close, and isolates a hung chord', async () => {
     const html = `<input id="field" value="abc" /><script>globalThis.moves = []; globalThis.wheels = []; addEventListener('mousemove', (event) => globalThis.moves.push([event.buttons, event.shiftKey])); addEventListener('wheel', (event) => globalThis.wheels.push([event.buttons, event.shiftKey]));</script>`;
@@ -1779,12 +1856,15 @@ describe('held input across windows', () => {
     await first!.page.mouse.down('left');
     await first!.page.evaluateInPage('() => { const el = document.getElementById("field"); el.focus(); el.setSelectionRange(3, 3); }', undefined);
 
-    // The wheel goes before the edit: on Linux, Chromium can drop a wheel event sent right after a text edit in a hidden window, held input or not.
-    await second!.page.mouse.move(30, 30);
-    await second!.page.mouse.wheel(0, 40);
+    // The wheel comes after the edit: on Linux, a `show: false` window that just repainted its caret hands the page a wheel
+    // event up to a second after the send answered, and the engine's wheel waits for the frame that brings it. Read once,
+    // not polled: the page has the wheel when the send resolves.
     await second!.page.keyboard.press('ArrowLeft');
     await second!.page.keyboard.press('Backspace');
-    await expect.poll(() => second!.page.evaluateInPage('() => [document.getElementById("field").value, globalThis.moves.at(-1), globalThis.wheels.at(-1)]', undefined)).toEqual(['ab', [1, true], [1, true]]);
+    await second!.page.mouse.move(30, 30);
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
+    await withBudget(operation, 'wheel', (budget) => sendWheel(budget, second!, 0, 40));
+    expect(await second!.page.evaluateInPage('() => [document.getElementById("field").value, globalThis.moves.at(-1), globalThis.wheels.at(-1)]', undefined)).toEqual(['ab', [1, true], [1, true]]);
 
     await second!.page.keyboard.up('Shift');
     await second!.page.mouse.up('left');
@@ -1821,7 +1901,7 @@ describe('held input across windows', () => {
     });
     void second!.page.session.send('Runtime.evaluate', { expression: 'console.log("e2e-busy-loop"); const end = Date.now() + 5000; while (Date.now() < end) {}' }).catch(() => undefined);
     await busy;
-    const shortOperation = { signal: new AbortController().signal, timeoutMs: 120, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const shortOperation = { signal: new AbortController().signal, timeoutMs: 120, origin: 'test' } satisfies EngineCall;
     const hungOutcome = await withBudget(shortOperation, 'press', (budget) => pressKey(second!, 'Control+A', budget)).then(() => 'resolved', (error: unknown) => error);
     expect(hungOutcome).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.stringMatching(/press timed out/) });
     await first!.page.evaluateInPage('() => { const el = document.getElementById("field"); el.focus(); el.setSelectionRange(2, 2); }', undefined);

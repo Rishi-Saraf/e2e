@@ -71,11 +71,13 @@ const { summary, cache } = await agent.act('Sign in', {
 
 ```ts
 await agent.act('open settings and turn on dark mode', {
-  onAction: ({ index, action }) => app.screenshot(`${index} ${action}`),
+  onAction: async ({ index, action }) => {
+    await app.screenshot(`${index} ${action}`);
+  },
 });
 ```
 
-`event.action` で型を絞り込むと、アクションの詳細を読めます。`tapAt` と `hoverAt` は `point`、`dragAt` と `swipeAt` は `from` と `to` を持ちます。座標は `screen.tapAt` や `boundingBox()` と同じ座標系で、丸めてビューポート内に収められます。リプレイ時は、現在の画面に送った座標を報告します。モバイルエンジンに `hoverAt` と `dragAt` はなく、2 点間のスワイプは `swipeAt` になります。
+`event.action` で型を絞り込むと、アクションの詳細を読めます。`tapAt` と `hoverAt` は `point`、`dragAt` と `swipeAt` は `from` と `to` を持ちます。座標は `screen.tapAt` や `boundingBox()` と同じ座標系で、丸めてビューポート内に収められます。リプレイ時は、現在の画面に送った座標を報告します。モバイルエンジンに `hoverAt` と `dragAt` はなく、2 点間のスワイプは `swipeAt` になります（`e2e` 0.27.0 から利用できます）。
 
 ```ts
 await agent.act('move the pin to Warsaw', {
@@ -89,7 +91,9 @@ await agent.act('move the pin to Warsaw', {
 
 ```ts
 await agent.act('open settings and turn on dark mode', {
-  onBeforeAction: ({ index }) => app.screenshot(`before ${index}`),
+  onBeforeAction: async ({ index }) => {
+    await app.screenshot(`before ${index}`);
+  },
 });
 ```
 
@@ -115,7 +119,7 @@ await agent.act('open settings and turn on dark mode', {
 | `MODEL_PROVIDER_FAILED` | リトライ後もプロバイダーとの通信に失敗した場合。 |
 | `MODEL_OUTPUT_INVALID` | 判定が文法に従っていない場合。 |
 | `REPLAY_STALE` | 厳密モードのキャッシュで、ステップの記録を再生できなくなった場合。 |
-| `REPLAY_MISSING` | 厳密モードのキャッシュで、全体を再生できる記録がない場合。 |
+| `REPLAY_MISSING` | 厳密モードのキャッシュで、全体を再生できる記録がない場合。`e2e` 0.27.0 から利用できます。 |
 | `INVALID_ARGUMENT` | 指示の形式が不正、`params` が大きすぎる、未知のオプションがある、`onAction` または `onBeforeAction` が関数ではない、`tools` の項目が `defineTool` 由来ではないか予約名を使っている、設定済みの上限を超える回数を指定した場合。未知の `agent` 名は、ステップ開始前に失敗します。 |
 | `UNSUPPORTED_CAPABILITY` | `act` が受け付けない `schema` または `vision` を指定した場合、あるいは `tools: true` を宣言していないエグゼキューターで `tools` を指定した場合。 |
 
@@ -149,6 +153,7 @@ await agent.assert('the table lists {name}', { params: { name } });
 
 | エラー | 発生条件 |
 | --- | --- |
+| `INVALID_ARGUMENT` | アサーションが文字列ではない、または空もしくは空白のみの場合。 |
 | `ASSERTION_FAILED` | 条件が成立しないと判定された場合。 |
 | `ASSERTION_INCONCLUSIVE` | 画面上の情報だけでは判断できなかった場合。 |
 
@@ -209,7 +214,7 @@ await agent.waitFor('the upload progress reports completion', { interval: 500 })
 | --- | --- |
 | `STEP_TIMEOUT` | 期限に達した場合。 |
 | `STEP_BUDGET_EXHAUSTED` | 回数の上限に達した場合。 |
-| `INVALID_ARGUMENT` | オプションが範囲外、`params` が不正、または `waitFor` が受け付けないオプションがある場合。 |
+| `INVALID_ARGUMENT` | 条件が文字列ではない、または空もしくは空白のみの場合、オプションが範囲外、`params` が不正、または `waitFor` が受け付けないオプションがある場合。 |
 
 `STEP_TIMEOUT` と `STEP_BUDGET_EXHAUSTED` には最後の判定が含まれます。その判定が判断不能だった場合は、`agent.assert` と同じ画像入力のヒントを加えます。
 
@@ -238,7 +243,7 @@ const summary = await agent.extract('the workspace name and plan', {
 
 | エラー | 発生条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | スキーマが Standard Schema v1 ではない場合。 |
+| `INVALID_ARGUMENT` | 指示が文字列ではない、または空もしくは空白のみの場合、あるいはスキーマが Standard Schema v1 ではない場合。 |
 | `ASSERTION_INCONCLUSIVE` | 画面にデータが表示されていない場合。 |
 | `MODEL_OUTPUT_INVALID` | 修正のための再呼び出し後も検証に失敗する場合。 |
 
@@ -321,7 +326,7 @@ screen still shows tab 1; use switch_tab to see it.` と表示されます。複
 | `tap_at({ x, y })` | 指定座標をタップします。座標操作に対応しないエンジンでは、その点にある、ツリーに載ったコントロールをノード ID でタップします。 |
 | `hover_at({ x, y })` | 指定座標へポインターを移動します。座標操作に対応しないエンジンでは、その点にある、ツリーに載ったコントロールをノード ID でホバーします。`hover` アクションまたはポインター操作種別が必要です。 |
 | `drag_at({ x, y, to_x, to_y })` | ある点から別の点へドラッグします。canvas 上の図形や地図のピンに使います。座標操作に対応しないエンジンでは、2 点がツリー内の別々のコントロールに重なる場合に、ノード ID でドラッグします。`dragTo` アクションまたはポインター操作種別が必要です。 |
-| `swipe_at({ x, y, to_x, to_y })` | ある点から別の点へ指でスワイプします。行アクションの表示、カードの移動、シートを閉じる操作などに使います。デバイスのように `swipeTo` ポインター操作種別があり `dragTo` を持たないエンジンで提供されます。 |
+| `swipe_at({ x, y, to_x, to_y })` | ある点から別の点へ指でスワイプします。行アクションの表示、カードの移動、シートを閉じる操作などに使います。デバイスのように `swipeTo` ポインター操作種別があり `dragTo` を持たないエンジンで提供されます。`e2e` 0.27.0 から利用できます。 |
 | `type_at({ x, y, value, replace? })` | ツリーに載った入力欄の値を置き換えます。載っていない入力欄では、タップしてフォーカスし、`replace` がなければカーソル位置に入力します。ツリーにない入力欄には、キーボード対応が必要です。 |
 | `press_at({ x, y, key })` | その点のコントロールにキーを送ります。ツリーにコントロールがなければ、タップしてフォーカスし、エンジンのキーボードを使います。 |
 | `select_at({ x, y, value })` | その点のコントロールで、表示ラベルを指定してオプションを選びます。 |
@@ -502,7 +507,7 @@ export type AgentParam =
 | --- | --- |
 | `mode` | `self-finalized`: トレース全体がリプレイされ、モデル呼び出し 0 回でステップが成功しました。`agent-concluded`: 先頭部分をリプレイした後、残りをエグゼキューターに引き継ぎました。`missed`: エグゼキューターがステップを最初から実行したか、[`cache.strict`](/reference/config#strict) のもとでエグゼキューターに到達せずにステップが失敗しました。 |
 | `reason` | キャッシュミスまたは引き継ぎの理由です。`self-finalized` のときは省略されます。各理由の詳細は[ステップがリプレイされなかった理由](/cache#why-a-step-was-not-replayed)にあります。 |
-| `derived` | 入力値での `gap` において、その値がフロー固有ではなく今回の実行のデータであると判断されたルールです。ツールがその値を返したかその値で失敗した場合、あるいはステップのツール結果が[そのまま保持するには大きすぎた場合](/cache#limits-and-gaps)は `tool-output` になります。変更を伴うプロジェクトツールでのギャップでは省略されます。 |
+| `derived` | 入力値での `gap` において、その値がフロー固有ではなく今回の実行のデータであると判断されたルールです。ツールがその値を返したかその値で失敗した場合、あるいはステップのツール結果が[そのまま保持するには大きすぎた場合](/cache#limits-and-gaps)は `tool-output`（`e2e` 0.27.0 から利用できます）になります。変更を伴うプロジェクトツールでのギャップでは省略されます。 |
 | `notRecorded` | ライブ実行で成功したステップが記録されなかった理由です。`param-collision`: `unique()` の値が別のパラメーターの値と一致するか、その中に含まれるか、あるいはエンコード表現と一致したためです。 |
 | `entry` | ステップのキャッシュキーで、ファイルストア内のエントリーファイル名（`<cache.dir>/<entry>.json`）に対応します。 |
 | `detail` | リプレイが停止した記録済みアクションとその原因、または記録開始時の画面と今回のステップ開始時の画面の違いです。 |

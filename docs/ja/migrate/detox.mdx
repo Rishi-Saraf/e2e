@@ -119,7 +119,7 @@ test('shows the home screen', async ({ agent, app, screen }) => {
 | `.atIndex(n)` | `.nth(n)` |
 | `.tap()`, `.tap({ x, y })`, `.longPress()`, `.multiTap(2)`, `.multiTap(3)` | `.tap()`、`.tap({ position: { x, y } })`、`.longPress()`、`.doubleTap()`、`.tap({ count: 3 })` |
 | `.typeText(t)` | `.pressSequentially(t)` |
-| `.replaceText(t)`, `.clearText()`, `.tapReturnKey()` | `.fill(t)`、`.clear()`、`.press('Enter')` |
+| `.replaceText(t)`, `.clearText()`, `.tapReturnKey()`, `.tapBackspaceKey()` | `.fill(t)`、`.clear()`、`.press('Enter')`、`.press('Backspace')`。BrowserStack、TestMu AI、Revyl の Android デバイスおよび Revyl の iOS では、Backspace は [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard) になるため、代わりに短くしたテキストを `.fill()` で入力してください |
 | `.swipe('up', 'fast')` | `.swipe({ direction: 'down', momentum: 'fast' })`。Detox は指が動く方向、e2e はコンテンツをスクロールする方向を指定 |
 | `list.scroll(200, 'down')` | `list.swipe({ direction: 'down' })`。移動量は指定しません |
 | `waitFor(el).toBeVisible().whileElement(list).scroll(...)` | `list.scrollUntilVisible(el)`。Detox で上にスクロールする場合は `{ direction: 'up' }` |
@@ -170,7 +170,6 @@ test('shows the home screen', async ({ agent, app, screen }) => {
 | `by.id('x').and(by.text('y'))` | `.filter({ hasText })`、または `device.locator('id=x label="y"')` |
 | `system.element(by.system.label('Allow'))` | `device.alert('accept' \| 'dismiss')`、またはプロンプトを出さないための `app.permissions` |
 | `.longPressAndDrag()`、`.swipe()` の移動量 | `.dragTo(target)`、`screen.swipe({ from, to })` |
-| `.tapBackspaceKey()` | 短くした文字列で `.fill(t)` |
 | `.setDatePickerDate()`, `.setColumnToValue()`, `.adjustSliderToPosition()` | `agent.act` のゴール、またはスライダー上の `screen.swipe({ from, to })` |
 | `health`、`homekit`、`speech`、`faceid`、`userTracking` の `permissions`、値 `always`、`inuse`、`limited` | プロンプトのボタンをタップするか、`device.alert('accept')` |
 | `device.sendUserNotification()`, `.pinch()` | [`unstable_raw`](/reference/mobile#unstable_raw) の `client.apps.push()`、`client.interactions.pinch()` |

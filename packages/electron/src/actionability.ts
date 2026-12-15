@@ -3,7 +3,7 @@
  * action the point to send it to.
  */
 
-import { pollCondition, type Deadline, type OperationContext, type ViewportPoint } from '@e2e-dev/core/engine';
+import { pollCondition, type Deadline, type EngineCall, type ViewportPoint } from '@e2e-dev/core/engine';
 import type { DevTools } from './devtools.ts';
 import { GONE, notActionable } from './errors.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
@@ -22,7 +22,7 @@ export interface WaitTarget {
   readonly devtools: DevTools;
   readonly window: AppWindow;
   readonly backendNodeId: number;
-  readonly operation: OperationContext;
+  readonly operation: EngineCall;
   readonly deadline: Deadline;
 }
 

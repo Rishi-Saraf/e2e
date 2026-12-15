@@ -21,28 +21,45 @@ runner: &runner
   - 'pnpm-lock.yaml'
   - 'pnpm-workspace.yaml'
   - 'tsconfig.base.json'
-  - 'scripts/**'
+  - 'turbo.json'
+  # Every package build stamps its dist, and browser builds compact dist/in-page;
+  # the other scripts build nothing the suites run.
+  - 'scripts/stamp-dist.ts'
+  - 'scripts/compact-in-page.ts'
   - '.github/filters.yml'
 
 web:
   - *runner
   - 'packages/web/**'
+  - 'packages/dom/**'
   - 'packages/github/**'
   - 'apps/web-benchmark/**'
   - '.github/workflows/benchmark.yml'
   - '.github/actions/chromium/**'
+
+# The web benchmark's cross-check step runs the web engine's crosscheck test
+# against its committed disagreements. A filter of its own, since `web`
+# excludes every package's tests; benchmark.yml reads it beside `web`, which
+# names this file and the workflow.
+web-crosscheck:
+  - 'packages/web/tests/crosscheck/**'
+  - 'packages/web/tests/helpers/published.ts'
+  - 'packages/web/tests/integration/crosscheck.test.ts'
 
 mobile:
   - *runner
   - '.github/scripts/prepare-android-emulator.mjs'
   - 'packages/mobile/**'
   - 'packages/limrun/**'
+  - 'packages/argent-cloud/**'
   - 'packages/github/**'
   - 'apps/mobile-benchmark/**'
   - '.github/workflows/mobile.yml'
   - '.github/actions/expo-app/**'
 
 docs:
+  - 'README.md'
+  - 'packages/*/README.md'
   - 'docs/**'
   - 'skills/e2e/**'
   # The docs check and the modules it imports: the `docs-*.ts` helpers (the

@@ -349,7 +349,7 @@ WebKit किसी क्रेडेंशियल को उसके स्
 <Warning>
 सीक्रेट प्रोटेक्शन सिर्फ़ टेक्स्ट पर लागू होता है। अगर कोई पेज पासवर्ड को स्क्रीन पर
 रेंडर कर दे, तो वह स्क्रीनशॉट या मॉडल के पिक्सल में मास्क नहीं होता
-([सिक्योरिटी नियम](/reference/security#secrets-in-engine-options))।
+([सिक्योरिटी नियम](/reference/security#secrets-in-app-basicauth))।
 </Warning>
 
 #### `credentialOrigins`
@@ -495,8 +495,8 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 
 | मेंबर | क्या लौटाता है |
 | --- | --- |
-| [`name`](#name-version) | `BrowserName` |
-| [`version`](#name-version) | `string` |
+| [`name`](#metadata) | `BrowserName` |
+| [`version`](#metadata) | `string` |
 | [`goto`](#goto) | `Promise<void>` |
 | [`reload`](#reload-back-forward) | `Promise<void>` |
 | [`back`](#reload-back-forward) | `Promise<void>` |

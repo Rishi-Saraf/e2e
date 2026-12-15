@@ -154,6 +154,7 @@ await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
 | --- | --- |
 | `screen` | [`Screen`](/reference/screen) |
 | `app` | [`App`](/reference/app) |
+| [`context`](#context) | `SessionContext` |
 | `platform` | `string` |
 | `browser` | `web()` の場合は [`Browser`](/reference/web) |
 | `device` | `mobile()` の場合は [`Device`](/reference/mobile) |
@@ -167,6 +168,24 @@ await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
 <Note>
   すべての呼び出しを await してください。await していない呼び出しは、セッションが閉じたときに未処理の reject になり、Node.js はそこでプログラムを終了します。
 </Note>
+
+#### `context`
+
+`@e2e-dev/core` 0.27.0 から利用できます。
+
+セッションを [`context`](/reference/context) として扱います。`name`、`target`、`app`、`screen` に加え、タブやウィンドウをサポートするエンジンでは `screens()` と `waitForScreen()` を持ちます。`session.screen` は最初のタブまたはウィンドウのままです。
+
+```ts
+const receipt = await session.context.waitForScreen(() => session.screen.getByRole('link', 'Receipt').tap());
+```
+
+その型である `SessionContext` には `agent`、`create()`、`close()` がありません。
+
+| 代わりに | 使用するもの |
+| --- | --- |
+| `context.agent` | `@e2e-dev/core/agent` の [`createAgent(session)`](#createagent) |
+| `context.create()` | 2 つ目の `launch()` ホスト上の [`newSession()`](#newsession) |
+| `context.close()` | `session.close()` |
 
 #### `saveState`
 
@@ -239,6 +258,8 @@ const step = await agent.act('Add the item to the cart', { cacheKey: 'add-to-car
 | --- | --- | --- |
 | `model`、`judge`、`context` など | [`agents` のエントリー](/reference/config#agents) | - |
 | [`cache`](#cache) | `AgentCacheOptions` | キャッシュなし |
+
+オプションの型は `CreateAgentOptions` です。プログラムはサービスを起動せず、ツールファクトリーは設定ファイル内でのみ動作するため、`tools` には `defineTool` の値のみを受け取ります。
 
 <a id="cache" />
 

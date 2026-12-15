@@ -12,7 +12,7 @@ import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { createGrammarTools, grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, NodeRef, SemanticNode } from '@e2e-dev/core/lib/engine/surface';
+import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import { locateQuery } from '../../src/session-tools/catalog.ts';
@@ -77,13 +77,13 @@ async function harness(options: {
   readonly matches: Readonly<Record<string, readonly Fake[]>>;
   readonly actions?: Partial<ExecutorActions>;
   readonly tree?: boolean;
-  readonly testRan?: string;
-  readonly attached?: boolean;
   readonly hasAgent?: boolean;
   /** The open tabs each observation reports, read anew for each. */
   readonly tabs?: () => ExecutorObservation['tabs'];
   /** The verbs the target declares; the whole grammar by default. */
   readonly verbs?: readonly ExecutorVerb[];
+  readonly platform?: string;
+  readonly appBase?: { readonly href: string; readonly origin: string };
 }): Promise<Harness> {
   let root: Fake = { id: 'root', role: 'document', name: 'Page', y: 0, children: options.screen };
   const base = fakeExecutorContext({
@@ -108,33 +108,22 @@ async function harness(options: {
     // A screenshot at twice the CSS pixels, as on a high-density display.
     ...(asked.pixels === true ? { pixels: { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' as const, width: 1600, height: 1200, scale: 2, maskedRegionCount: 0 } } : {}),
   });
-  const context: StepExecutorContext = { ...base, actions, observe };
-  const nodes = new Map<string, Fake>();
-  const index = (node: Fake): void => {
-    nodes.set(`located-${node.id}`, node);
-    for (const child of node.children ?? []) index(child);
-  };
-  index(root);
-  // A match may be a node observe never listed: one the live screen has since grown.
-  for (const node of Object.values(options.matches).flat()) index(node);
+  const context: StepExecutorContext = { ...base, target: { ...base.target, platform: options.platform ?? base.target.platform }, actions, observe };
   let resolves = 0;
   const presenter = new ScreenPresenter();
   const lines = new SessionTestLines({
     query: locateQuery,
-    resolve: async (expression: LocatorExpression): Promise<readonly NodeRef[]> => {
+    resolve: async (expression: LocatorExpression): Promise<readonly SemanticNode[]> => {
       resolves += 1;
-      return (options.matches[describeExpression(expression)] ?? []).map((node) => ({ id: `located-${node.id}`, revision: 'l1' }));
+      return (options.matches[describeExpression(expression)] ?? []).map(read);
     },
-    read: async (ref) => read(nodes.get(ref.id)!),
     redact: (text) => text.replaceAll('sk-live-0000', '<secret:apiKey>'),
     pointOf: (x, y) => {
       const shot = presenter.latestScreenshot;
       return shot === undefined ? undefined : imagePointToViewport({ x, y }, shot.pixels, shot.viewport);
     },
-    appBase: { href: 'http://127.0.0.1:4100/', origin: 'http://127.0.0.1:4100' },
+    appBase: options.appBase ?? { href: 'http://127.0.0.1:4100/', origin: 'http://127.0.0.1:4100' },
     fills: { credentials: [{ name: 'admin', username: 'ada@example.test', password: 'admin.password' }], secrets: ['apiKey'] },
-    testRan: options.testRan,
-    attached: options.attached,
     hasAgent: options.hasAgent,
   });
   const watched = lines.watch(context);
@@ -151,7 +140,6 @@ async function harness(options: {
     },
     show: (screen) => {
       root = { ...root, children: screen };
-      for (const node of screen) index(node);
     },
   };
 }
@@ -180,11 +168,22 @@ describe('navigationLine', () => {
   const base = { href: 'http://127.0.0.1:4100/', origin: 'http://127.0.0.1:4100' };
 
   it("writes a URL on the app's origin as its path, so the line holds on the next run's port", () => {
-    expect(navigationLine('/forms', base)).toBe('await app.open("/forms");');
-    expect(navigationLine('http://127.0.0.1:4100/forms?tab=2#top', base)).toBe('await app.open("/forms?tab=2#top");');
-    expect(navigationLine('http://127.0.0.1:4100/', base)).toBe('await app.open();');
-    expect(navigationLine('https://example.com/login', base)).toBe('await app.open("https://example.com/login");');
-    expect(navigationLine('/forms', undefined)).toBe('await app.open("/forms");');
+    const doubled = 'http://127.0.0.1:4100//other.test/path';
+    expect(navigationLine(doubled, base)).toBe('await screen.navigate("http://127.0.0.1:4100//other.test/path");');
+    expect(navigationLine('/forms', base)).toBe('await screen.navigate("/forms");');
+    expect(navigationLine('http://127.0.0.1:4100/forms?tab=2#top', base)).toBe('await screen.navigate("/forms?tab=2#top");');
+    expect(navigationLine('http://127.0.0.1:4100/', base)).toBe('await screen.navigate("/");');
+    expect(navigationLine('https://example.com/login', base)).toBe('await screen.navigate("https://example.com/login");');
+    expect(navigationLine('/forms', undefined)).toBe('await screen.navigate("/forms");');
+  });
+
+  it("writes a file inside a file app's directory relative to the app's file, and anything else as given", () => {
+    const file = { href: 'file:///home/ada/report/index.html', origin: 'file://' };
+    expect(navigationLine(file.href, file)).toBe('await screen.navigate("./index.html");');
+    expect(navigationLine('file:///home/ada/report/a%20b/c:d.html', file)).toBe('await screen.navigate("./a%20b/c:d.html");');
+    expect(navigationLine('other.html#x', file)).toBe('await screen.navigate("./other.html#x");');
+    expect(navigationLine('file:///home/ada/secret.txt', file)).toBe('await screen.navigate("file:///home/ada/secret.txt");');
+    expect(navigationLine('https://example.com/', file)).toBe('await screen.navigate("https://example.com/");');
   });
 });
 
@@ -193,7 +192,7 @@ describe('SessionTestLines', () => {
     const observe = async () => ({ revision: 'r', text: '', truncated: false, viewport: { width: 1, height: 1 } });
     const tools = Object.assign({}, ...wholeVocabularyContexts().map((context) => createGrammarTools({ ...context, observe }))) as ToolSet;
     expect(new Set(Object.keys(tools))).toEqual(GRAMMAR_TOOL_NAMES);
-    const wrapped = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text }).wrap(tools);
+    const wrapped = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text }).wrap(tools);
     expect(Object.keys(tools).filter((name) => wrapped[name] === tools[name]).toSorted()).toEqual(['observe', 'screenshot']);
   });
 
@@ -206,6 +205,7 @@ describe('SessionTestLines', () => {
     const draft = await session.run('test_lines', {});
     expect(draft).toContain('\nawait screen.getByRole("button", "Save").tap();\n');
     expect(draft).toContain('(1 lines)');
+    expect(draft).toContain('See e2e://guide.');
   });
 
   it('prints no line for an action on another tab than the first, where a test\'s screen is not', async () => {
@@ -419,8 +419,8 @@ describe('SessionTestLines', () => {
       'await screen.getByRole("button", "Attach").setInputFiles("fixtures/a.png");': ['upload', { target: 'n55', files: ['fixtures/a.png'] }],
       'await screen.getByRole("button", "Attach").setInputFiles(["a.png","b.png"]);': ['upload', { target: 'n55', files: ['a.png', 'b.png'] }],
       'await screen.getByRole("button", "Save").scrollIntoView();': ['scroll_to', { target: 'n2' }],
-      'await app.open("/settings");': ['navigate', { url: 'http://127.0.0.1:4100/settings' }],
-      'await app.back();': ['back', {}],
+      'await screen.navigate("/settings");': ['navigate', { url: 'http://127.0.0.1:4100/settings' }],
+      'await screen.back();': ['back', {}],
     };
     for (const [line, [tool, args]] of Object.entries(lines)) {
       expect(noteOf(await session.run(tool, args)), tool).toBe(`Test line: ${line}`);
@@ -574,47 +574,71 @@ describe('SessionTestLines', () => {
     });
   });
 
-  it('records the opening of the app as app.open() and drafts the lines in order', async () => {
+  it('keeps likely fixtures in a draft with duplicate declarations or incomplete syntax', async () => {
+    for (const last of ['const row = context.screen;', 'const row = (']) {
+      const { lines } = await harness({ screen: [], matches: {} });
+      lines.ran(['await app.open();', 'const row = context.screen;', last]);
+      expect(lines.draft()).toContain('async ({ screen, app, context }) =>');
+    }
+  });
+
+  it('drafts screen.back() on a handle that supports only back', async () => {
+    const session = await harness({ screen: [], matches: {}, verbs: ['back'] });
+    await session.run('back', {});
+    expect(session.lines.draft()).toContain('await screen.back();');
+  });
+
+  it('drafts screen.back() by the declared verb, not by its platform label', async () => {
+    const session = await harness({ screen: [], matches: {}, verbs: ['back'], platform: 'electron' });
+    await session.run('back', {});
+    expect(session.lines.draft()).toContain('await screen.back();');
+  });
+
+  it('records the opening of a file app relative to its file, so the draft replays in another checkout', async () => {
+    const appBase = { href: 'file:///home/ada/project/report/index.html', origin: 'file://' };
+    const session = await harness({ screen: [], matches: {}, appBase });
+    session.lines.opened(appBase.href);
+    await session.run('navigate', { url: 'file:///home/ada/project/report/pages/b.html?x=1#top' });
+    const draft = session.lines.draft();
+    expect(draft).toContain('\nawait screen.navigate("./index.html");\n');
+    expect(draft).toContain('\nawait screen.navigate("./pages/b.html?x=1#top");\n');
+    expect(draft).not.toContain('/home/ada');
+  });
+
+  it('records the opening of the app at a path as screen.navigate() and drafts the lines in order', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, hasAgent: true });
-    session.lines.opened();
+    session.lines.opened('/settings');
     await session.run('tap', { target: 'n2' });
     await session.run('scroll', { direction: 'down' });
-    expect(session.lines.draft()).toBe(
-      [
-        "Draft test body from this session's actions, in order (2 lines):",
-        '',
-        'await app.open();',
-        'await screen.getByRole("button", "Save").tap();',
-        '// scroll: no test line: a test action brings its node into view itself, and a row deep in a windowed list takes screen.scrollUntilVisible(locator)',
-        '',
-        'Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ app, screen }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice. Prefer agent.act for user flows, with agent among the test fixtures (keep screen lines for low-level mechanics under test or a sign-in setup). Give the agent the steps for one test goal, and split into calls when a later step needs a known screen state, risks maxSteps or maxModelCalls budgets, or needs a middle step boundary. Wait for the intermediate screen state before continuing. See topic writing-tests, Structure.',
-      ].join('\n'),
-    );
+    const lines = session.lines.draft().split('\n');
+    expect(lines.slice(2, 4)).toEqual([
+      'await screen.navigate("/settings");',
+      'await screen.getByRole("button", "Save").tap();',
+    ]);
+    expect(lines[4]).toMatch(/^\/\/ scroll: no test line:/);
     expect(session.tools.test_lines?.description).toContain('Split the draft into tests, one behavior each');
     expect(session.tools.test_lines?.description).not.toContain('continue the existing test');
     expect(session.tools.test_lines?.description).not.toContain('pause point');
   });
 
-  it('drafts the lines while attached to a held test for its pause point', async () => {
-    const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, attached: true });
-    await session.run('tap', { target: 'n2' });
-    expect(session.lines.draft()).toBe(
-      [
-        "Test lines from this session's actions while the test was held, in order (1 lines):",
-        '',
-        'await screen.getByRole("button", "Save").tap();',
-        '',
-        "Put them in the held test at the pause point. Keep the test's checks together at its end, with one that checks its outcome. See topic writing-tests, Structure.",
-      ].join('\n'),
-    );
-    expect(session.tools.test_lines?.description).toContain('Use these lines at the pause point of the held test');
-    expect(session.tools.test_lines?.description).not.toMatch(/split the draft into tests/i);
-    expect(session.tools.test_lines?.description).not.toContain('continue the existing test');
+  it('records the base URL as screen.navigate("/") on a navigation-only handle', async () => {
+    const browser = await harness({ screen: [save], matches: {}, verbs: ['navigate'] });
+    browser.lines.opened('http://127.0.0.1:4100/');
+    expect(browser.lines.draft()).not.toContain('app.open()');
+    expect(browser.lines.draft()).toContain('\nawait screen.navigate("/");\n');
+  });
+
+  it('records a launch with no path as app.open(), so the test\'s first screen call finds the app open', async () => {
+    const desktop = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
+    desktop.lines.opened();
+    await desktop.run('tap', { target: 'n2' });
+    const draft = desktop.lines.draft();
+    expect(draft.split('\n').slice(2, 4)).toEqual(['await app.open();', 'await screen.getByRole("button", "Save").tap();']);
+    expect(draft).toContain('async ({ screen, app }) =>');
   });
 
   it('omits agent.act advice from the draft when no model or executor is configured', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, hasAgent: false });
-    session.lines.opened();
     await session.run('tap', { target: 'n2' });
     const draft = session.lines.draft();
     expect(draft).toContain('Split these lines into tests, one behavior each');
@@ -627,32 +651,43 @@ describe('SessionTestLines', () => {
     expect(session.lines.draft()).toContain("// resize_viewport: no test line: set 390x844 with the engine fixture's viewport call");
   });
 
-  it('drafts the lines after a test the session ran as the ones that continue it', async () => {
-    const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, testRan: 'tests/profile.e2e.ts:4' });
-    await session.run('tap', { target: 'n2' });
-    expect(session.lines.draft()).toBe(
-      [
-        "Test lines from this session's actions after test tests/profile.e2e.ts:4 stopped, in order (1 lines):",
-        '',
-        'await screen.getByRole("button", "Save").tap();',
-        '',
-        "Put them in that test where it stopped, in place of the line that failed or after its last step. Keep the test's checks together at its end, with one that checks its outcome. See topic writing-tests, Structure.",
-      ].join('\n'),
-    );
-    expect(session.tools.test_lines?.description).toContain('Use these lines to continue the existing test');
-    expect(session.tools.test_lines?.description).not.toMatch(/split the draft into tests/i);
+  it('asks for a fixture the drafted lines call only inside a callback', async () => {
+    const session = await harness({ screen: [save], matches: {} });
+    session.lines.ran(["const download1 = await context.waitForDownload(async () => app.open());", "await expect(download1).toBeDefined();"]);
+    expect(session.lines.draft()).toContain('async ({ screen, context, app }) =>');
+  });
+
+  it('keeps a fixture read as a value inside a callback', async () => {
+    const { lines } = await harness({ screen: [], matches: {} });
+    lines.ran(["await expect.poll(() => { const { platform } = context; return platform; }).toBe('web');"]);
+    expect(lines.draft()).toContain('async ({ screen, context }) =>');
+  });
+
+  it('keeps an outer fixture when a callback declares a local with the same name', async () => {
+    const session = await harness({ screen: [], matches: {} });
+    session.lines.ran(['await app.open();', 'await screen.evaluate(() => { const app = document.body; app.focus(); });']);
+    expect(session.lines.draft()).toContain('async ({ screen, app }) =>');
+  });
+
+  it('omits locals bound by parameters, blocks, loops and catch clauses', async () => {
+    const session = await harness({ screen: [], matches: {} });
+    session.lines.ran([
+      'await screen.evaluate(({ app }) => app.focus());',
+      '{ const read = () => agent.name; const agent = {}; read(); }',
+      'for (const context of contexts) context.close();',
+      'try { await screen.reload(); } catch (services) { log(services); }',
+    ]);
+    expect(session.lines.draft()).toContain('async ({ screen }) =>');
   });
 
   it('drafts the lines run_code passed among the action lines', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
-    session.lines.opened();
     session.lines.ran(["await screen.getByLabel('Email').fill(credentials.user('admin').password);", "await expect(screen.getByRole('status')).toHaveText('Saved');"]);
     await session.run('tap', { target: 'n2' });
     const draft = session.lines.draft();
-    expect(draft.split('\n').slice(0, 6)).toEqual([
-      "Draft test body from this session's actions, in order (4 lines):",
+    expect(draft.split("\n").slice(0, 5)).toEqual([
+      "Draft test body from this session's actions, in order (3 lines):",
       '',
-      'await app.open();',
       "await screen.getByLabel('Email').fill(credentials.user('admin').password);",
       "await expect(screen.getByRole('status')).toHaveText('Saved');",
       'await screen.getByRole("button", "Save").tap();',
@@ -662,25 +697,31 @@ describe('SessionTestLines', () => {
 
   it("asks the draft's test body for an engine fixture a line only passes along", () => {
     const drafted = (line: string): string => {
-      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text, engineFixtures: ['browser'] });
+      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text, engineNames: ['context'] });
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
-    expect(drafted('await expect(browser).toHaveURL(/done/);')).toBe('app, screen, browser');
-    expect(drafted('await screen.getByRole("row").dragTo(browser.locator("#bin"));')).toBe('app, screen, browser');
+    expect(drafted('await expect(screen).toHaveURL(/done/);')).toBe('screen');
+    expect(drafted('await screen.getByRole("row").dragTo(context.locator("#bin"));')).toBe('screen, context');
     // The word in a string, or as another object's member, is not the fixture.
-    expect(drafted("await screen.getByText('browser, then').tap();")).toBe('app, screen');
-    expect(drafted('await app.browser.open();')).toBe('app, screen');
+    expect(drafted("await screen.getByText('context, then').tap();")).toBe('screen');
+    expect(drafted('await screen.getByText("Ask the agent.").tap();')).toBe('screen');
+    expect(drafted('await screen.getByText("The context, then the app.").tap();')).toBe('screen');
+    expect(drafted('await screen.getByText(/agent.act/).tap(); // app.open()')).toBe('screen');
+    expect(drafted('/* agent.act() */ await screen.getByText(`Ask the agent.`).tap();')).toBe('screen');
+    expect(drafted('await agent.act("Open settings");')).toBe('screen, agent');
+    expect(drafted('await app.context.open();')).toBe('screen, app');
+    expect(drafted('const x = "agent"; const x = app.context;')).toBe('screen, app');
   });
 
   it("asks the draft's test body for services, whether a line starts from them or only passes them along", () => {
     const drafted = (line: string): string => {
-      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text, engineFixtures: ['browser'] });
+      const lines = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text, engineNames: ['context'] });
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
-    expect(drafted('await services["my-mail"].createInbox();')).toBe('app, screen, services');
-    expect(drafted('await browser.setViewport(services.layout.size);')).toBe('app, screen, browser, services');
+    expect(drafted('await services["my-mail"].createInbox();')).toBe('screen, services');
+    expect(drafted('await context.setViewport(services.layout.size);')).toBe('screen, context, services');
   });
 
   it('hands the caller the observation it asked for, tree or not, and keeps the context live', async () => {
@@ -691,7 +732,7 @@ describe('SessionTestLines', () => {
       'model',
       { get: () => { resolutions += 1; return undefined; } },
     ) as StepExecutorContext;
-    const watched = new SessionTestLines({ query: locateQuery, resolve: async () => [], read: async () => ({ ref: { id: 'x', revision: 'x' } }), redact: (text) => text }).watch(context);
+    const watched = new SessionTestLines({ query: locateQuery, resolve: async () => [], redact: (text) => text }).watch(context);
     expect(await watched.observe()).not.toHaveProperty('tree');
     expect(await watched.observe({ tree: true })).toHaveProperty('tree', { id: 'root' });
     expect(resolutions).toBe(0);

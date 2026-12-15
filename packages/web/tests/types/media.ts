@@ -1,4 +1,4 @@
-/** Compile-time assertions for media emulation: the features and values `web()` and `browser.emulateMedia` take. */
+/** Compile-time assertions for media emulation: the features and values `web()` and `context.emulateMedia` take. */
 import { web, type Browser } from '../../src/index.ts';
 
 declare const browser: Browser;

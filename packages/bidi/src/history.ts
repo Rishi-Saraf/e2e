@@ -45,7 +45,7 @@ export async function traverseHistory(connection: () => BidiConnection, tab: Tab
   });
   await pollCondition({
     deadline: budget.waits,
-    signal: budget.operation.signal,
+    signal: budget.call.signal,
     negated: false,
     evaluate: async () => (await answerWithin(inSandbox(TRAVERSAL_STATE), budget.waits.remaining())) === 'complete',
     onTimeout: () => new EngineError('OPERATION_TIMEOUT', `the tab did not show its ${delta < 0 ? 'previous' : 'next'} page in time`, { retryable: false }),

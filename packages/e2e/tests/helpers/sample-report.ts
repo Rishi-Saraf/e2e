@@ -9,7 +9,6 @@
  * engine name and the platform are declared names and reach it as they are.
  */
 
-import { ENGINE_SPI_VERSION } from '@e2e-dev/core/lib/engine/contract';
 import type { Report1Document, ReportStep } from '../../src/report/build.ts';
 import { reportAttempt, reportDocument, reportError, reportResult, reportStep, reportTarget } from './report.ts';
 
@@ -50,7 +49,7 @@ export function sampleReport(): Report1Document {
         id: 'headset',
         index: 1,
         platform: 'vision-pro',
-        engine: { name: 'homegrown', version: '9.9.9', spiVersion: ENGINE_SPI_VERSION },
+        engine: { name: 'homegrown', version: '9.9.9' },
       }),
     ],
     serialGroups: [

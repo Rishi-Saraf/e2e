@@ -3,7 +3,8 @@
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { compareCodePoints, compileGlob, compileGlobList, discoverFiles, GLOB_SYNTAX, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
-import { CollectionError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
+import { CollectionError, ConfigurationError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
+import { isVersionSkewError } from '@e2e-dev/core/lib/internal/realm-slot';
 import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
@@ -579,12 +580,17 @@ async function collectFiles(
     const targets = targetsOf.get(file)!;
     let registration: ModuleRegistration;
     try {
-      registration = await collectFile(absolutePath, 'collect', redact, graph);
+      registration = await collectFile(absolutePath, 'collect', redact, graph, config);
     } catch (cause) {
+      if (isVersionSkewError(cause)) {
+        throw cause instanceof ConfigurationError ? cause : new ConfigurationError(cause.code, cause.message, { cause });
+      }
       if (skippable) {
         uncollected.push({ file, reason: isCollectionError(cause) ? cause.message : explainModuleError(cause, absolutePath), targets });
         continue;
       }
+      // A test can be the first file to need the native parser, even after a TypeScript config loaded.
+      if (isE2EError(cause) && cause.code === 'TYPESCRIPT_COMPILER_UNAVAILABLE') throw cause;
       // A registration error names the option but not the module it came from.
       if (isCollectionError(cause)) throw new CollectionError(`${declarationSite(cause, config.projectRoot, file)}: ${cause.message}`, { cause });
       throw new CollectionError(

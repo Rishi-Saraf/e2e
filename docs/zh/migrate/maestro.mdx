@@ -114,7 +114,9 @@ test('asks for the email', async ({ app, agent, screen }) => {
 | 平台特定选择器 | `device.locator('role=text label="..."')`，使用 agent-device 的选择器语法 |
 | `tapOn: { point: "x,y" }` | `screen.tapAt({ x, y })`；节点内部使用 `.tap({ position: { x, y } })` |
 | `doubleTapOn`、`longPressOn` | `.doubleTap()`、`.longPress({ duration })` |
-| `tapOn` 后的 `inputText`、`eraseText`、`pressKey: Enter` | 在字段定位器上调用 `.fill('text')`、`.clear()`、`.press('Enter')` |
+| `tapOn` 后的 `inputText`、`pressKey: Enter` | 在字段定位器上调用 `.fill('text')`、`.press('Enter')` |
+| `eraseText: N`、`pressKey: backspace` | 在字段定位器上调用 `.press('Backspace')`，`eraseText: N` 调用 N 次。不带参数的 `eraseText` 最多删除 50 个字符；`.clear()` 会清空整个字段。在 BrowserStack、TestMu AI 或 Revyl 的 Android 设备以及 Revyl iOS 上，Backspace 会报 [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard)：在这些设备上请用 `.fill()` 填入较短的文本 |
+| 不指定字段的 `inputText`、`pressKey` | `device.keyboard.type('text')`、`device.keyboard.press('Enter')`、`device.keyboard.press('Backspace')` |
 | `inputRandomEmail`、`inputRandomText`、`faker` | 用 `unique()` 包装 `act` 参数中的值，让缓存仍能回放；其他场景使用任意 npm faker |
 | `copyTextFrom`、`pasteText` | `await locator.textContent()`，然后 `.fill(text)` |
 | `swipe: { direction: UP }`、`scroll` | `screen.swipe({ direction: 'down' })`；Maestro 指定手指移动方向，e2e 指定内容滚动方向 |
@@ -155,8 +157,8 @@ test('asks for the email', async ({ app, agent, screen }) => {
 | --- | --- |
 | `permissions: { all }`、默认授予全部权限、`bluetooth` 和 `storage` 等名称 | 在 `app.permissions` 中逐项列出权限，或用 `device.alert('accept')` 接受提示 |
 | `point: "50%,50%"`、`swipe` 中以百分比表示的 `start` 和 `end` | 根据全屏节点的 `boundingBox()` 计算像素 |
-| 不指定字段的 `inputText` 和 `pressKey: Enter`、`eraseText: N`、`pressKey: backspace`、`tab` | 在字段定位器上调用 `fill` 或 `press`；用 `fill` 填入缩短后的 `inputValue()` 来删除文本；点击下一个字段来替代 Tab |
-| `addMedia` | 在 iOS 模拟器上，在 `app.open()` 前运行 `xcrun simctl addmedia`；Android 未验证。参阅[设备测试夹具](/mobile#the-device-fixture)中的“用于选择器测试的照片” |
+| `pressKey: tab` | 点击下一个字段 |
+| `addMedia` | 在 iOS 模拟器上，在 `app.open()` 前运行 `xcrun simctl addmedia`；Android 未验证。参阅[设备测试夹具](/mobile#control-the-device)中的“用于选择器测试的照片” |
 | 命令上的 `label` | `-`。每个步骤以调用命名 |
 | `scrollUntilVisible: { centerElement, visibilityPercentage }` | 没有完全对应的方法。完成后读取 `boundingBox()`，如果节点不在中央，再调用 `screen.swipe({ direction, momentum: 'slow' })` |
 | 失败时附带设备日志和崩溃报告 | 在测试夹具中收集 `adb logcat` 或 `xcrun simctl spawn <udid> log stream` |

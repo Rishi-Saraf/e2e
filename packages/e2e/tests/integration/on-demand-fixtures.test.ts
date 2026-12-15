@@ -1,7 +1,7 @@
 /** Fixtures set up on demand: what a test, its hooks, and their fixtures name, the `auto` ones, and the rules that fail at collection. */
 
 import { describe, expect, it } from 'vitest';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
 import { hookLog, LOG_MODULE } from '../helpers/hook-log.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
@@ -62,7 +62,7 @@ test('names a built-in', async ({ app, platform: p }) => log('body:' + p + ':' +
       const log = hookLog('on-demand');
       const { outcome, project } = await runProject(
         { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': support, 'tests/a.e2e.ts': file },
-        { config: engineConfig(createFakeEngine({ fixtures: true }).engine) },
+        { config: engineConfig(createFakeEngine().engine) },
       );
       try {
         assertValidReport(outcome.report);
@@ -144,43 +144,38 @@ test('never starts', ({ broken }) => log('body:' + broken));
   );
 
   it(
-    'opens no engine attempt for a suite hook or a worker teardown that names no engine fixture',
+    'opens no engine handle for a suite hook or a worker fixture',
     async () => {
       const support = `import { test as base } from 'e2e';
 import { log } from './log.ts';
 
-type Gadget = { poke(what: string): Promise<string> };
-export const test = base.extend<{}, { gadget: Gadget }>().extend<{}, { database: string; keeper: string }>({
+export const test = base.extend<{}, { database: string }>({
   database: [async ({ platform }, use) => {
     log('setup:database:' + platform);
     await use('db');
     log('teardown:database');
-  }, { scope: 'worker' }],
-  keeper: [async ({ gadget }, use) => {
-    log('setup:keeper:' + await gadget.poke('keeper'));
-    await use('kept');
-    log('teardown:keeper:' + await gadget.poke('keeper-teardown'));
   }, { scope: 'worker' }],
 });
 `;
       const file = `import { test } from './support.ts';
 import { log } from './log.ts';
 
+type Gadget = { poke(what: string): Promise<string> };
+
 test.describe('reads the platform', () => {
   test.beforeAll(({ platform, database }) => log('beforeAll:' + platform + ':' + database));
   test.afterAll(() => log('afterAll:plain'));
-  test('one', async ({ gadget }) => log('body:' + await gadget.poke('one')));
+  test('one', async ({ context }) => log('body:' + await (context as unknown as { gadget: Gadget }).gadget.poke('one')));
 });
 
 test.describe('drives the device', () => {
   test.beforeAll(({ platform }) => log('beforeAll:first:' + platform));
-  test.beforeAll(async ({ keeper }) => log('beforeAll:' + keeper));
   test.afterAll(({ database }) => log('afterAll:' + database));
   test('two', () => log('body:two'));
 });
 `;
       const log = hookLog('on-demand-suite-hooks');
-      const fake = createFakeEngine({ fixtures: true, isolation: 'worker' });
+      const fake = createFakeEngine({ gadget: true });
       const { outcome, project } = await runProject(
         { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': support, 'tests/device.e2e.ts': file },
         { config: engineConfig(fake.engine) },
@@ -194,28 +189,13 @@ test.describe('drives the device', () => {
           'body:poked one',
           'afterAll:plain',
           'beforeAll:first:fake',
-          'setup:keeper:poked keeper',
-          'beforeAll:kept',
           'body:two',
           'afterAll:db',
-          'teardown:keeper:poked keeper-teardown',
           'teardown:database',
         ]);
-        // Attempts: test one, the pass with the keeper hook, test two, and the
-        // keeper's teardown. The hooks that read `platform` or the database,
+        // A handle per test; the hooks that read `platform` or the database,
         // and the database's teardown, open none.
-        expect(fake.events).toEqual([
-          'init',
-          'startAttempt:0',
-          'endAttempt:0',
-          'startAttempt:1',
-          'endAttempt:1',
-          'startAttempt:2',
-          'endAttempt:2',
-          'startAttempt:3',
-          'endAttempt:3',
-          'dispose',
-        ]);
+        expect(fake.events).toEqual(['start', 'open:0', 'close:0', 'open:1', 'close:1', 'dispose']);
       } finally {
         project.cleanup();
       }
@@ -241,7 +221,7 @@ test.for([['x', 'y']])('pairs %s and %s', ([a, b]) => log('body:' + a + b));
       const log = hookLog('on-demand-each');
       const { outcome, project } = await runProject(
         { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': support, 'tests/a.e2e.ts': file },
-        { config: engineConfig(createFakeEngine({ fixtures: true }).engine) },
+        { config: engineConfig(createFakeEngine().engine) },
       );
       try {
         assertValidReport(outcome.report);
@@ -269,55 +249,6 @@ test.for([['x', 'y']])('pairs %s and %s', ([a, b]) => log('body:' + a + b));
     },
     120_000,
   );
-
-  it(
-    'keeps a file valid on a target where the tests that name another engine\'s fixture do not run',
-    async () => {
-      const file = `import { test as base } from 'e2e';
-import { log } from './log.ts';
-
-const test = base.extend<{ gadget: { poke(what: string): Promise<string> } }>();
-
-test('gadget only', { platforms: ['fake'] }, async ({ gadget }) => log('body:' + await gadget.poke('only')));
-test.skipIf(process.env.NEVER !== '1')('skipped', async ({ gadget }) => log('unreachable:' + gadget));
-test.describe('gadget suite', { platforms: ['fake'] }, () => {
-  test.beforeAll(({ platform }) => log('beforeAll:' + platform));
-  test.beforeEach(async ({ gadget }) => log('beforeEach:' + await gadget.poke('each')));
-  test('in the suite', () => log('body:suite'));
-});
-test('everywhere', ({ platform }) => log('body:' + platform));
-`;
-      const log = hookLog('on-demand-cross-target');
-      const { outcome, project } = await runProject(
-        { 'tests/log.ts': LOG_MODULE, 'tests/a.e2e.ts': file },
-        {
-          config: {
-            targets: [
-              { name: 'plain', engine: createFakeEngine({ platform: 'plain' }).engine, app: FAKE_APP },
-              { name: 'fake', engine: createFakeEngine({ fixtures: true }).engine, app: FAKE_APP },
-            ],
-            workers: 1,
-          },
-        },
-      );
-      try {
-        assertValidReport(outcome.report);
-        expect(outcome.report.run.errors).toEqual([]);
-        expect(outcome.results.filter((result) => result.status !== 'passed' && result.status !== 'skipped').map((result) => result.test.title)).toEqual([]);
-        expect(log.lines().toSorted()).toEqual([
-          'beforeAll:fake',
-          'beforeEach:poked each',
-          'body:fake',
-          'body:plain',
-          'body:poked only',
-          'body:suite',
-        ]);
-      } finally {
-        project.cleanup();
-      }
-    },
-    120_000,
-  );
 });
 
 describe('fixture rules fail at collection', () => {
@@ -331,8 +262,8 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
 `;
 
   /** Runs one test file that breaks a rule and returns the run's errors and whether the engine was ever started. */
-  async function collect(files: Readonly<Record<string, string>>, isolation: 'attempt' | 'worker' = 'attempt') {
-    const fake = createFakeEngine({ fixtures: true, isolation });
+  async function collect(files: Readonly<Record<string, string>>) {
+    const fake = createFakeEngine({ gadget: true });
     const { outcome, project } = await runProject({ 'tests/support.ts': SUPPORT, ...files }, { config: engineConfig(fake.engine) });
     project.cleanup();
     assertValidReport(outcome.report);
@@ -371,19 +302,24 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
       'test "signs in as Ada" must destructure parameter 2, where it takes the fixtures, as in ({ app, screen }) => {}; it takes "fixtures". e2e sets up only the fixtures a function names there',
     ],
     [
+      'a suite hook that names a fixture no target has',
+      `${IMPORT}test.beforeAll(async ({ databse }: { databse: unknown }) => void databse);\ntest('one', () => {});\n`,
+      'beforeAll hook names "databse": target "fake" has no "databse" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; did you mean "database"?',
+    ],
+    [
       'a test.for body that names a fixture the target does not have',
-      `${IMPORT}test.for([[1, 2]])('pair %#', async ([a, b], { workspce }: { workspce: unknown }) => void [a, b, workspce]);\n`,
-      'test "pair 0" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace (engine fake contributes gadget); did you mean "workspace"?',
+      `${IMPORT}test.for([[1, 2]])('pair %#', async ([a, b], { workspace, workspce }: { workspace: string; workspce: unknown }) => void [a, b, workspace, workspce]);\n`,
+      'test "pair 0" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; did you mean "workspace"?',
     ],
     [
       'an unknown fixture name',
-      `${IMPORT}test('typo', async ({ workspce }: { workspce: unknown }) => void workspce);\n`,
-      'test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace (engine fake contributes gadget); did you mean "workspace"?',
+      `${IMPORT}test('typo', async ({ workspace, workspce }: { workspace: string; workspce: unknown }) => void [workspace, workspce]);\n`,
+      'test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; did you mean "workspace"?',
     ],
     [
       "another runner's fixture",
-      `${IMPORT}test.afterEach(async ({ page }: { page: unknown }) => void page);\ntest('ported', () => {});\n`,
-      'afterEach hook names "page": target "fake" has no "page" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace (engine fake contributes gadget); there is no Playwright page: open the app with app.open() and find elements through screen; browser-only APIs are on the browser fixture of a Playwright target',
+      `${IMPORT}test.afterEach(async ({ workspace, page }: { workspace: string; page: unknown }) => void [workspace, page]);\ntest('ported', () => {});\n`,
+      'afterEach hook names "page": target "fake" has no "page" fixture; available: agent, app, browser, context, database, device, platform, request, screen, services, session, workspace; there is no Playwright page: open the app with app.open() and find elements through screen; what only a browser does is on context, as the engine adds it',
     ],
     [
       'a suite hook that names a test fixture',
@@ -391,14 +327,15 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
       'afterAll hook names "app", a test fixture on target "fake": beforeAll, afterAll, and worker fixtures see worker fixtures only, since a test fixture is set up for one test. Use it in beforeEach, or save the state it builds with test.setup()',
     ],
     [
-      'a worker fixture that names a fixture the engine keeps per test',
-      `${IMPORT}const extended = test.extend<{}, { keeper: string }>({\n  keeper: [async ({ gadget }, use) => { await use(String(gadget)); }, { scope: 'worker' }],\n});\nextended('one', ({ keeper }) => void keeper);\n`,
-      'worker fixture "keeper" names "gadget", a test fixture on target "fake": beforeAll, afterAll, and worker fixtures see worker fixtures only, since a test fixture is set up for one test. Use it in beforeEach, or save the state it builds with test.setup()',
+      'a worker fixture that names a test built-in',
+      `${IMPORT}const extended = test.extend<{}, { keeper: string }>({\n  keeper: [async ({ app }, use) => { await use(String(app)); }, { scope: 'worker' }],\n});\nextended('one', ({ keeper }) => void keeper);\n`,
+      // `app` is a core test fixture on every target, so the extend() call itself is refused.
+      'worker fixture "keeper" names "app", a test fixture: beforeAll, afterAll, and worker fixtures see worker fixtures only, since a test fixture is set up for one test. Use it in beforeEach, or save the state it builds with test.setup()',
     ],
   ])('%s', async (_, source, message) => {
     const { errors, events, exitCode, results } = await collect({ 'tests/a.e2e.ts': source });
     expect(errors).toEqual(collectionError(message));
-    // Nothing started: no engine init, no attempt, no result.
+    // Nothing started: no engine start, no handle, no result.
     expect(events).toEqual([]);
     expect(results).toEqual([]);
     expect(exitCode).toBe(2);
@@ -418,10 +355,4 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
     for (const { events } of [whole, cycle, scope]) expect(events).toEqual([]);
   }, 120_000);
 
-  it('accepts on a device-like engine what its scope allows there', async () => {
-    const source = `${IMPORT}const extended = test.extend<{}, { keeper: string }>({\n  keeper: [async ({ gadget, app }, use) => { await use(typeof gadget + typeof app.open); }, { scope: 'worker' }],\n});\nextended.beforeAll(({ keeper, screen }) => void [keeper, screen]);\nextended('one', ({ keeper }) => void keeper);\n`;
-    const { errors, results } = await collect({ 'tests/a.e2e.ts': source }, 'worker');
-    expect(errors).toEqual([]);
-    expect(results.map((result) => result.status)).toEqual(['passed']);
-  }, 120_000);
 });

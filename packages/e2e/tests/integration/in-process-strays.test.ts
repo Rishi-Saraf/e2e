@@ -11,15 +11,18 @@ afterEach(() => {
 /**
  * A host process of its own: vitest's handlers would see the stray errors
  * first, and the point is what an in-process run does to a host that has
- * none. It runs the fixture through a `rawConfig` on a noop engine with
- * `engineMembers`, prints what came back and which process listeners it left
- * behind.
+ * none. It runs the fixture through a `rawConfig` on a noop engine whose
+ * worker's dispose is `workerDispose`, and prints what came back and which
+ * process listeners it left behind.
  */
-const hostScript = (engineMembers: string) => `import { defineEngine } from 'e2e/engine';
+const hostScript = (workerDispose: string) => `import { defineEngine } from 'e2e/engine';
 const { run } = await import(new URL('../../../dist/run/runner.js', import.meta.url).href);
 const listeners = () => [process.listenerCount('unhandledRejection'), process.listenerCount('uncaughtException')];
 const before = listeners();
-const engine = defineEngine({ name: 'noop', version: '1', spiVersion: 1, platform: 'test', ${engineMembers} });
+const engine = defineEngine({
+  name: 'noop', version: '1', platform: 'test',
+  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: ${workerDispose} }),
+});
 const outcome = await run({
   cwd: process.cwd(),
   rawConfig: { targets: [{ name: 'headless', engine }] },
@@ -35,8 +38,8 @@ console.log(JSON.stringify({
 `;
 
 /** Runs `tests` in-process inside a fresh host process. */
-function runInHost(tests: Readonly<Record<string, string>>, engineMembers = '') {
-  const project = createProject({ ...tests, 'host.mjs': hostScript(engineMembers) });
+function runInHost(tests: Readonly<Record<string, string>>, workerDispose = 'async () => undefined') {
+  const project = createProject({ ...tests, 'host.mjs': hostScript(workerDispose) });
   projects.push(project);
   const host = spawnSync(process.execPath, ['host.mjs'], {
     cwd: project.dir,
@@ -134,7 +137,7 @@ test('throws off the stack', async () => {
 });
 `,
       },
-      `dispose: () => { throw new Error('dispose-failed'); },`,
+      `() => { throw new Error('dispose-failed'); }`,
     );
     expect(outcome.runErrors).toEqual([
       ['ERROR', 'boom-uncaught'],

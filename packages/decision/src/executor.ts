@@ -2,7 +2,7 @@ import type { LanguageModel } from 'ai';
 import type { ExecutorObservation, StepExecutor, StepExecutorContext, StepTurn, StepVerdict } from 'e2e';
 import { isAgentError } from 'e2e/agent';
 import { ConfigurationError } from 'e2e/engine';
-import { decide, requireDecide, type Decision } from './decide.ts';
+import { decide, type Decision } from './decide.ts';
 import { perform, type Action } from './dispatch.ts';
 import { actionSpace, type ActionSpace, type Control, type Element, type Operation, type Target } from './elements.ts';
 import { PointLocator, type Aim } from './locator.ts';
@@ -22,7 +22,6 @@ export function decisionExecutor(options: DecisionExecutorOptions): StepExecutor
   if (typeof options !== 'object' || options === null) {
     throw new ConfigurationError('INVALID_CONFIG', `decisionExecutor() takes an options object; ${EXAMPLE}`);
   }
-  requireDecide('decisionExecutor');
   checkModel(options.model, { caller: 'decisionExecutor', questionType: 'choice', example: EXAMPLE });
   const gates: Gates = { minProbability: options.minProbability ?? 0, minConfidence: options.minConfidence ?? 0 };
   if (!inUnit(gates.minProbability) || !inUnit(gates.minConfidence)) {
@@ -194,7 +193,8 @@ class Step {
         if (terminal !== undefined) return terminal;
         continue;
       }
-      const next = await this.prepare(op, acting);
+      if (op.choice === undefined) throw invalid('The decision model chose an unavailable operation.');
+      const next = await this.prepare(op.choice, acting);
       if ('verdict' in next) return next.verdict;
       if ('skip' in next) {
         this.history.push({ action: next.skip, error: next.because });
@@ -224,13 +224,13 @@ class Step {
    * through the locator, anything else through its target question and
    * what the operation needs beside the target.
    */
-  private async prepare(op: Decision, view: Acting): Promise<Next> {
+  private async prepare(choice: string, view: Acting): Promise<Next> {
     const { space } = view;
-    const control = space.control(op.choice);
+    const control = space.control(choice);
     if (control !== undefined) {
       return { action: { operation: control }, label: CONTROL_LABELS[control], description: CONTROL_LABELS[control] };
     }
-    const operation = space.operation(op.choice);
+    const operation = space.operation(choice);
     if (operation === undefined) throw invalid('The decision model chose an unavailable operation.');
     if (operation === 'tap_at') return this.prepareTapAt(view);
     if (operation === 'type_at') return this.prepareTypeAt(view);

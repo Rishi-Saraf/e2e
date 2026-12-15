@@ -1,20 +1,21 @@
 /**
  * What a run and a standalone attempt both do before the first engine
- * session: grade each target against its engine declaration, run the
- * engines' `prepare` hooks, and start the app commands the targets declare.
+ * session: run the engines' `prepare` hooks and start the app commands the
+ * targets declare.
  * One owner, so the dev-loop session (`e2e mcp`) and a test run can never
  * provision differently.
  */
 
-import { engineAppInfo, returnedEnv } from '../config/app.ts';
+import { engineApp, returnedEnv } from '../config/app.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { EnginePrepareResult } from '../engine/index.ts';
-import type { EngineSpiVersion } from '../engine/contract.ts';
+import { EngineError } from '../engine/contract.ts';
+import type { EngineDisposeOptions } from '../engine/index.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, isE2EError, translateProvisioningError } from '../internal/errors.ts';
-import { Deadline, NEVER_ABORTS, sleep, withScopedBudget } from '../internal/time.ts';
+import { validateJsonEntries } from '../internal/json-value.ts';
+import { Deadline, MAX_TIMER_MS, sleep } from '../internal/time.ts';
 import { portOf } from '../internal/urls.ts';
-import { isRetryMode, pairRecording, recordsOnSomeAttempt, type RecordingKind, type ResolvedRecording } from '../internal/recording-modes.ts';
+import { isRetryMode, pairRecording, type RecordingKind } from '../internal/recording-modes.ts';
 import type { RecordingMode } from '../types.ts';
 import { declaredCommands } from './declared-processes.ts';
 import { DEFAULT_STARTUP_TIMEOUT_MS, ManagedProcess, type AppProcesses, type ManagedProcessHooks } from './managed-process.ts';
@@ -28,123 +29,37 @@ export interface GradedPair {
   readonly options: { readonly trace: RecordingMode | undefined; readonly video: RecordingMode | undefined; readonly retries: number };
 }
 
-export interface TargetProvenance {
-  engine: { name: string; version: string; spiVersion: EngineSpiVersion };
-  capabilities: string[];
-  /** What the engine can capture: screenshots (a failure's among them), a video. */
-  artifactCapabilities: ('screenshot' | 'video')[];
-  stateCapability: boolean;
-}
-
-/**
- * What a target's engine declaration says about it: the one description the
- * runner grades against and the report records.
- */
-export function describeTarget(target: ResolvedTarget): TargetProvenance {
-  const engine = target.engine;
-  const artifactCapabilities: TargetProvenance['artifactCapabilities'] = [];
-  if (engine.artifacts !== undefined) {
-    artifactCapabilities.push('screenshot');
-    if (engine.artifacts.startVideo !== undefined) artifactCapabilities.push('video');
-  }
-  return {
-    engine: {
-      name: engine.name,
-      version: engine.version,
-      spiVersion: engine.spiVersion,
-    },
-    capabilities: [...engine.capabilities].toSorted(),
-    artifactCapabilities,
-    stateCapability: engine.state !== undefined,
-  };
-}
-
-/** A target graded against its engine declaration, before any test starts. */
-export interface EngineGrade {
-  readonly provenance: TargetProvenance;
-  /**
-   * Whether a run-wide video mode (the config root, `--video`) asks this
-   * target for a video its engine cannot record. It is skipped, and the run
-   * says so once (`recordingNotices`). The trace is the runner's own, on every
-   * engine, so only the video is graded.
-   */
-  readonly videoSkipped: boolean;
-}
-
-/**
- * Grades one target from its engine declaration and validates the video
- * against it. The video is graded from what will record: with the target's
- * `pairs` (a run), every test that runs and whose mode records on some
- * attempt; without them (a standalone attempt), the target's own mode. A mode
- * a target or a test set is required, so an engine that cannot record it
- * fails here, before any test starts; a run-wide mode applies where the
- * engine can record and is skipped with a notice elsewhere, and a default
- * one is skipped quietly.
- */
-export function validateEngine(target: ResolvedTarget, pairs?: readonly GradedPair[]): EngineGrade {
-  const provenance = describeTarget(target);
-  if (provenance.artifactCapabilities.includes('video')) return { provenance, videoSkipped: false };
-  const asked: { readonly recording: ResolvedRecording; readonly pair?: GradedPair }[] =
-    pairs === undefined
-      ? recordsOnSomeAttempt(target.video.mode, 0) ? [{ recording: target.video }] : []
-      : pairs.flatMap((pair) => {
-          const recording = pairRecording(pair, 'video');
-          return pair.disposition === 'run' && recordsOnSomeAttempt(recording.mode, pair.options.retries) ? [{ recording, pair }] : [];
-        });
-  const required = asked.find(({ recording }) => recording.source === 'target' || recording.source === 'test');
-  if (required !== undefined) {
-    const where = `target "${target.name}" (engine ${provenance.engine.name}) cannot record video`;
-    const setBy =
-      required.recording.source === 'test' && required.pair !== undefined
-        ? `test "${required.pair.test.titlePath.join(' > ')}" in ${required.pair.test.file} sets`
-        : 'the target sets';
-    throw new ConfigurationError('UNSUPPORTED_ARTIFACT', `${where}, and ${setBy} video: '${required.recording.mode}'`);
-  }
-  return { provenance, videoSkipped: asked.some(({ recording }) => recording.source === 'run') };
-}
-
 /**
  * The plan-time notices about what the run asked for and will not capture:
- * one naming every target whose engine cannot record the video a run-wide
- * mode asked of it, and one per kind when tests that would capture it run
- * under a retry mode with no retries, so no attempt of theirs does.
- * `explore` is a run of one attempt no config can retry, so its notice says
- * to pass the flag instead of setting retries.
+ * one per kind when tests that would capture it run under a retry mode with
+ * no retries, so no attempt of theirs does. Whether a handle records video
+ * is known only once it opens, so a video a handle cannot record is skipped
+ * then, or refused when a target or test set it. `explore` is a run of one
+ * attempt no config can retry, so its notice says to pass the flag instead
+ * of setting retries.
  */
 export function recordingNotices(
   perTarget: readonly { readonly target: ResolvedTarget; readonly pairs: readonly GradedPair[] }[],
-  grades: ReadonlyMap<string, EngineGrade>,
   options: { readonly explore?: boolean } = {},
 ): string[] {
-  const notices: string[] = [];
-  const skipped = perTarget.filter(({ target }) => grades.get(target.name)?.videoSkipped === true);
-  if (skipped.length > 0) {
-    const names = skipped.map(({ target }) => `"${target.name}" (engine ${grades.get(target.name)!.provenance.engine.name})`);
-    notices.push(
-      `video records only on targets whose engine can record it; ${names.length === 1 ? 'target' : 'targets'} ${names.join(', ')} record${names.length === 1 ? 's' : ''} no video`,
-    );
-  }
-  const recordsVideo = (target: ResolvedTarget): boolean => grades.get(target.name)?.provenance.artifactCapabilities.includes('video') === true;
-  const trace = retryOnlyNotice('trace', perTarget, () => true, options.explore === true);
-  const video = retryOnlyNotice('video', perTarget, recordsVideo, options.explore === true);
-  return [...notices, ...(trace === undefined ? [] : [trace]), ...(video === undefined ? [] : [video])];
+  const trace = retryOnlyNotice('trace', perTarget, options.explore === true);
+  const video = retryOnlyNotice('video', perTarget, options.explore === true);
+  return [...(trace === undefined ? [] : [trace]), ...(video === undefined ? [] : [video])];
 }
 
 /**
- * The notice for one kind when tests that can capture it (`captures`, by
- * target) run under a retry mode with `retries: 0`: no attempt of theirs
- * captures one. Undefined when no such test runs.
+ * The notice for one kind when tests run under a retry mode with
+ * `retries: 0`: no attempt of theirs captures one. Undefined when no such
+ * test runs.
  */
 function retryOnlyNotice(
   kind: RecordingKind,
   perTarget: readonly { readonly target: ResolvedTarget; readonly pairs: readonly GradedPair[] }[],
-  captures: (target: ResolvedTarget) => boolean,
   explore: boolean,
 ): string | undefined {
   const modes = new Set<string>();
   let uncaptured = 0;
-  for (const { target, pairs } of perTarget) {
-    if (!captures(target)) continue;
+  for (const { pairs } of perTarget) {
     for (const pair of pairs) {
       const { mode } = pairRecording(pair, kind);
       if (pair.disposition !== 'run' || !isRetryMode(mode) || pair.options.retries > 0) continue;
@@ -162,104 +77,165 @@ function retryOnlyNotice(
 
 export interface PrepareScope {
   readonly runId: string;
-  /** The `launch()` host preparing its target; see `EnginePrepareInfo.hostId`. */
-  readonly hostId?: string | undefined;
   /** The config's directory, where an engine resolves a relative option (a build path). */
   readonly projectRoot: string;
-  /** The same `env` the workers are started with: what prepare provisions must be where a launch will look for it. */
-  readonly env: NodeJS.ProcessEnv;
   readonly signal: AbortSignal;
   /** Whether the run asked for a visible surface, so a hook provisions for the browser it will launch. */
   readonly headed: boolean;
-  /** The device `e2e run --device` names, and the one target it binds. */
-  readonly device?: { readonly target: string; readonly name: string } | undefined;
   /** Where a hook's progress lines go, under the target they concern. */
   readonly notice: (targetName: string, line: string) => void;
 }
 
-export interface FinishScope {
-  readonly runId: string;
-  readonly hostId?: string | undefined;
-  readonly env: NodeJS.ProcessEnv;
+export interface PreparedDisposeScope {
   /** The cleanup budget every prepared target shares. */
   readonly timeoutMs: number;
-  readonly notice: (targetName: string, line: string) => void;
   /** Takes every failure; none skips another target's release. */
   readonly onFailure: (cause: unknown) => void;
 }
 
+/** What `Engine.prepare` provisioned for one target, kept until the run ends. */
+interface PreparedTarget {
+  readonly target: ResolvedTarget;
+  dispose(options: EngineDisposeOptions): Promise<void>;
+}
+
 /**
- * The prepare/finish pairing of a run or a standalone attempt, in one place:
- * every target whose `prepare` hook was called gets its `finish`, whatever
- * happened in between, so what a hook acquired before it failed is still
- * released. Both entry points hold one of these instead of re-deriving the
- * protocol.
+ * The prepare/dispose pairing of a run or a standalone attempt, in one place:
+ * every target whose `prepare` returned a `dispose` gets it called, whatever
+ * happened in between. A `prepare` that throws part-way rolls back its own
+ * partial leases. Both entry points hold one of these instead of re-deriving
+ * the protocol.
  */
 export class PreparedEngines {
-  private readonly targets: ResolvedTarget[] = [];
+  private readonly prepared: PreparedTarget[] = [];
 
   /**
-   * Runs one target's `prepare` hook for `slots` worker slots, streaming its
-   * progress lines as notices. Resolves to nothing when the engine declares
-   * no hook. Callers run targets in turn: two engines provisioning the same
-   * toolchain would race, and the notices of one download read better than
-   * two interleaved.
+   * Runs one target's `prepare` hook for at most `maxWorkers` workers,
+   * streaming its progress lines as notices, and returns the `WorkerData`
+   * entry of each worker it can serve, at most `maxWorkers` of them.
+   * Undefined when the engine declares no hook or hands over no entries:
+   * the worker count is then the run's own. Callers run targets in turn:
+   * two engines provisioning the same toolchain would race, and the notices
+   * of one download read better than two interleaved.
    */
-  async prepare(target: ResolvedTarget, slots: number, scope: PrepareScope): Promise<EnginePrepareResult | void> {
+  async prepare(target: ResolvedTarget, maxWorkers: number, scope: PrepareScope): Promise<readonly unknown[] | undefined> {
     const engine = target.engine;
-    if (engine.prepare === undefined) return;
-    // Registered before the hook runs: a `prepare` that throws part-way still gets its `finish`.
-    this.targets.push(target);
+    if (engine.prepare === undefined) return undefined;
+    const label = ` while preparing engine ${engine.name} for target "${target.name}"`;
+    let result: unknown;
     try {
-      return await engine.prepare({
+      result = await engine.prepare({
         runId: scope.runId,
         targetName: target.name,
-        ...(scope.hostId === undefined ? {} : { hostId: scope.hostId }),
+        app: engineApp(target.app),
         projectRoot: scope.projectRoot,
         headed: scope.headed,
-        ...(scope.device?.target === target.name ? { device: scope.device.name } : {}),
-        app: engineAppInfo(target.app),
-        slots,
-        env: scope.env,
+        maxWorkers,
         signal: scope.signal,
-        log: (line) => scope.notice(target.name, line),
+        onEvent: (event) => scope.notice(target.name, event.message),
       });
     } catch (cause) {
-      throw translateProvisioningError(cause, ` while preparing engine ${engine.name} for target "${target.name}"`);
+      throw translateProvisioningError(cause, label);
     }
+    const { dispose, workers, problem } = parsePrepareResult(result);
+    // Registered before any problem is thrown: what the hook provisioned is in `prepared`, which the run disposes.
+    if (dispose !== undefined) this.prepared.push({ target, dispose });
+    if (problem !== undefined) throw translateProvisioningError(new EngineError('ENGINE_FAILURE', problem, { retryable: false }), label);
+    if (workers === undefined) return undefined;
+    const slots = Math.max(1, maxWorkers);
+    if (workers.length > slots) {
+      const asked = `${String(slots)} worker${slots === 1 ? '' : 's'}`;
+      scope.notice(target.name, `engine ${engine.name} prepared ${String(workers.length)} worker entries for at most ${asked}; the run uses the first ${String(slots)}`);
+    }
+    return workers.slice(0, slots);
   }
 
   /**
-   * Runs the `finish` hook of every prepared target, all at once under one
+   * Disposes what every prepared target provisioned, all at once under one
    * cleanup deadline: releases are independent, and a run should not wait
-   * one budget per target. Each hook is bounded like engine disposal: it is
-   * never cancelled by an interrupt, and one that ignores its signal is
-   * abandoned at the deadline with `CLEANUP_TIMEOUT`.
+   * one budget per target. Each is never cancelled by an interrupt; its
+   * signal aborts at the deadline, and one that ignores it is abandoned with
+   * `CLEANUP_TIMEOUT` shortly after.
    */
-  async finish(scope: FinishScope): Promise<void> {
+  async dispose(scope: PreparedDisposeScope): Promise<void> {
     const deadline = new Deadline(scope.timeoutMs);
     await Promise.all(
-      this.targets.splice(0).map(async (target) => {
-        const engine = target.engine;
-        if (engine.finish === undefined) return;
-        // A handle's members are bound at `defineEngine`, so the hook travels on its own.
-        const { finish } = engine;
-        const timeoutMs = deadline.remaining();
-        const label = `finishing engine ${engine.name} for target "${target.name}"`;
-        const info = { runId: scope.runId, targetName: target.name, ...(scope.hostId === undefined ? {} : { hostId: scope.hostId }), env: scope.env, timeoutMs, log: (line: string) => scope.notice(target.name, line) };
+      this.prepared.splice(0).map(async ({ target, dispose }) => {
+        const label = `releasing what engine ${target.engine.name} prepared for target "${target.name}"`;
         try {
-          await withScopedBudget(
-            timeoutMs,
-            NEVER_ABORTS,
-            () => new InfrastructureError('CLEANUP_TIMEOUT', `${label} timed out`),
-            (signal) => finish({ ...info, signal }),
-          );
+          const timeoutMs = deadline.remaining();
+          await disposeWithin(timeoutMs, label, (signal) => dispose({ signal, timeoutMs }));
         } catch (cause) {
           scope.onFailure(translateProvisioningError(cause, ` while ${label}`));
         }
       }),
     );
   }
+}
+
+/** How long a `dispose` whose signal aborted at the deadline gets to settle with its own failure. */
+const DISPOSE_GRACE_MS = 100;
+
+/**
+ * Runs `run` with a signal that aborts after `timeoutMs`, or as soon as
+ * `run` rejects so work it started beside the failure stops. A `run` that
+ * settles on the abort reports its own failure (the leases still pending,
+ * say); one that ignores it is abandoned with `CLEANUP_TIMEOUT` once
+ * `DISPOSE_GRACE_MS` more have passed.
+ */
+async function disposeWithin(timeoutMs: number, label: string, run: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const budget = new AbortController();
+  // A `then`, so a `run` that throws before its first await is a rejection like any other.
+  const running = Promise.resolve().then(() => run(budget.signal));
+  running.catch(() => budget.abort());
+  if (timeoutMs === Number.POSITIVE_INFINITY) return running;
+  const timedOut = (): InfrastructureError => new InfrastructureError('CLEANUP_TIMEOUT', `${label} timed out`);
+  let timer: NodeJS.Timeout | undefined;
+  const abandoned = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // The reason a cooperative `run` rethrows (`signal.throwIfAborted()`), so it reports the timeout too.
+      budget.abort(timedOut());
+      timer = setTimeout(() => reject(timedOut()), DISPOSE_GRACE_MS);
+    }, Math.min(timeoutMs, MAX_TIMER_MS));
+  });
+  try {
+    await Promise.race([running, abandoned]);
+  } finally {
+    clearTimeout(timer);
+    // Abandoned when the grace ran out: its late failure is nobody's to report.
+    running.catch(() => undefined);
+  }
+}
+
+/** What one `prepare` returned, read field by field: its `dispose` bound to it, its worker entries, or what is wrong with them. */
+interface ParsedPrepareResult {
+  readonly dispose?: PreparedTarget['dispose'];
+  readonly workers?: readonly unknown[];
+  readonly problem?: string;
+}
+
+/**
+ * Reads `{ workers?, dispose? }` off what an engine's `prepare` returned.
+ * A `dispose` is kept whatever else is wrong, so what the hook provisioned
+ * is still released. Every worker entry, holes included, must be JSON: it
+ * crosses to a worker process in `e2e run`, and `launch()` holds it to the
+ * same rule, so an engine fails alike in both.
+ */
+function parsePrepareResult(result: unknown): ParsedPrepareResult {
+  if (result === undefined) return {};
+  const shape = 'prepare() must return { workers?, dispose? }, workers an array';
+  if (typeof result !== 'object' || result === null) return { problem: shape };
+  const { workers, dispose: hook } = result as { readonly workers?: unknown; readonly dispose?: unknown };
+  const kept = typeof hook === 'function' ? { dispose: (options: EngineDisposeOptions) => (hook as PreparedTarget['dispose']).call(result, options) } : {};
+  if ((hook !== undefined && typeof hook !== 'function') || (workers !== undefined && !Array.isArray(workers))) return { ...kept, problem: shape };
+  if (workers === undefined) return kept;
+  if (workers.length === 0) return { ...kept, problem: 'prepare() returned no worker entry: the run has nothing to start a worker with' };
+  try {
+    validateJsonEntries(workers, (index) => `prepare() worker entry ${index}`);
+  } catch (cause) {
+    return { ...kept, problem: errorMessage(cause) };
+  }
+  return { ...kept, workers };
 }
 
 /** The hooks the app commands report through; a run narrates each as a setup step. */

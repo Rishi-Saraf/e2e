@@ -98,7 +98,7 @@ describe('OpenWindows', () => {
     open.see([]);
     expect(open.firstId).toBe('101');
     for (const named of [FIRST_SCREEN, '102']) {
-      expect(() => open.resolve(named, [])).toThrow(expect.objectContaining({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked, so no window of Form/) }));
+      expect(() => open.resolve(named, [])).toThrow(expect.objectContaining({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/screen is locked, so no window of Form/) }));
     }
     // A call that names no screen is not the listing's to refuse.
     expect(open.resolve(undefined, [])).toEqual(ACTIVE);
@@ -118,31 +118,21 @@ describe('OpenWindows', () => {
 });
 
 describe('PointWindows', () => {
-  it('keeps the window of a call that names no screen apart from the windows calls named', () => {
+  it('keeps the active window apart from named ones, and forgets them on a missed read, forgetActive, keep, and clear', () => {
     const points = new PointWindows();
     points.taken(ACTIVE, { id: '101', sheet: undefined });
     points.taken(window('102'), { id: '102', sheet: 'sheet-1' });
+    points.taken(window('103'), { id: '103', sheet: undefined });
     expect(points.observed(ACTIVE)).toEqual({ id: '101', sheet: undefined });
     expect(points.observed(window('102'))).toEqual({ id: '102', sheet: 'sheet-1' });
     expect(points.observed(window('101'))).toBeUndefined();
     expect(points.observed({ kind: 'pendingFirst' })).toBeUndefined();
-  });
-
-  it('forgets the active window on a read that found none, and keeps a named one', () => {
-    const points = new PointWindows();
-    points.taken(ACTIVE, { id: '101', sheet: undefined });
-    points.taken(window('102'), { id: '102', sheet: undefined });
+    // A read that found no window forgets the active one, but not a named one.
     points.taken(ACTIVE, undefined);
     points.taken(window('102'), undefined);
     expect(points.observed(ACTIVE)).toBeUndefined();
-    expect(points.observed(window('102'))).toEqual({ id: '102', sheet: undefined });
-  });
-
-  it('forgets the active window alone, the windows a listing no longer has, and all of them', () => {
-    const points = new PointWindows();
+    expect(points.observed(window('102'))).toEqual({ id: '102', sheet: 'sheet-1' });
     points.taken(ACTIVE, { id: '101', sheet: undefined });
-    points.taken(window('102'), { id: '102', sheet: undefined });
-    points.taken(window('103'), { id: '103', sheet: undefined });
     points.forgetActive();
     expect(points.observed(ACTIVE)).toBeUndefined();
     points.keep(new Set(['102']));

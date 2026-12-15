@@ -5,22 +5,22 @@
  * engine reads and acts on for the screen a call names (`resolve`).
  */
 
-import type { EngineScreen, EngineScreens, OperationContext } from '@e2e-dev/core/lib/engine/index';
+import type { EngineCall, EngineScreen, EngineScreens } from '@e2e-dev/core/lib/engine/index';
 import { TestError } from './engine-runtime.ts';
 
 /** `FIRST_SCREEN` of the contract, spelled out: the fake is the engine side, which the tests check against the constant. */
 const FIRST = 'first';
 
 export interface FakeScreens {
-  /** The `screens` member the engine declares. */
-  readonly hooks: EngineScreens;
+  /** The `screens` member a handle declares, its calls recorded against `handle`: every handle shares the screens. */
+  hooksFor(handle: ScreensHandle): EngineScreens;
   /** Opens a screen as the app would, a popup or a second window, and returns its id. */
   add(title: string): string;
   /** The open screens, in the order they opened. */
   list(): readonly EngineScreen[];
   /**
    * The open screen a call goes to: the one `screen` names (`FIRST_SCREEN`,
-   * or an id), else the active one. `ACTION_FAILED` for one that has closed,
+   * or an id), else the focused one. `ACTION_FAILED` for one that has closed,
    * as the contract says, never another in its place.
    */
   resolve(screen: string | undefined): EngineScreen;
@@ -28,11 +28,16 @@ export interface FakeScreens {
   relist(answer: (open: readonly EngineScreen[]) => readonly EngineScreen[]): void;
 }
 
+/** The handle a call is recorded against: its index among the handles the engine opened. */
+interface ScreensHandle {
+  readonly index: number;
+}
+
 export function createFakeScreens(options: {
   /** Whether the engine declares `screens.open`. */
   readonly opens: boolean;
-  /** Told every call with the operation it arrived with. */
-  readonly record: (method: string, operation: OperationContext) => void;
+  /** Told every call with the handle and the call it arrived with. */
+  readonly record: (method: string, handle: ScreensHandle, call: EngineCall) => void;
 }): FakeScreens {
   let first = 'screen-1';
   const open: { readonly id: string; readonly title: string }[] = [{ id: first, title: 'Main' }];
@@ -43,7 +48,7 @@ export function createFakeScreens(options: {
   const add = (title: string): string => {
     minted += 1;
     const id = `screen-${minted}`;
-    // With none open, the one that opens is the first and the active one, as a browser's next tab is.
+    // With none open, the one that opens is the first and the focused one, as a browser's next tab is.
     if (open.length === 0) {
       first = id;
       active = id;
@@ -51,7 +56,7 @@ export function createFakeScreens(options: {
     open.push({ id, title });
     return id;
   };
-  const list = (): readonly EngineScreen[] => open.map((each) => ({ id: each.id, title: each.title, active: each.id === active, first: each.id === first }));
+  const list = (): readonly EngineScreen[] => open.map((each) => ({ id: each.id, title: each.title, focused: each.id === active, first: each.id === first }));
   const held = (id: string): { readonly id: string; readonly title: string } => {
     const found = open.find((each) => each.id === (id === FIRST ? first : id));
     if (found === undefined) throw new TestError('ACTION_FAILED', `no open screen has the id ${id}`);
@@ -68,30 +73,30 @@ export function createFakeScreens(options: {
     relist: (next) => {
       answer = next;
     },
-    hooks: {
-      async list(operation) {
-        options.record('screens.list', operation);
+    hooksFor: (handle) => ({
+      async list(call) {
+        options.record('screens.list', handle, call);
         return answer(list());
       },
-      async activate(id, operation) {
-        options.record(`screens.activate(${id})`, operation);
+      async focus({ id }, call) {
+        options.record(`screens.focus(${id})`, handle, call);
         active = held(id).id;
       },
-      async close(id, operation) {
-        options.record(`screens.close(${id})`, operation);
+      async close({ id }, call) {
+        options.record(`screens.close(${id})`, handle, call);
         const closing = held(id);
         open.splice(open.indexOf(closing), 1);
         if (active === closing.id) active = open.at(-1)?.id ?? '';
       },
       ...(options.opens
         ? {
-            async open(operation: OperationContext) {
-              options.record('screens.open', operation);
+            async open(call: EngineCall) {
+              options.record('screens.open', handle, call);
               const id = add('');
               return list().find((each) => each.id === id)!;
             },
           }
         : {}),
-    },
+    }),
   };
 }

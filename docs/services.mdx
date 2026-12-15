@@ -5,8 +5,8 @@ description: "Start the dependencies your app needs, like an email API, an OAuth
 
 A service starts a dependency your app needs, like an email API, an OAuth
 provider, or a database. Services start before your app starts and stop
-after your app stops. You can use them in `e2e run` and `e2e explore`, and in
-[`e2e mcp` and `openHost`](#services-in-e2e-mcp-and-openhost).
+after your app stops. You can use them in `e2e run`, `e2e explore`, and
+[`e2e mcp`](#services-in-e2e-mcp).
 
 ## Define a service
 
@@ -136,10 +136,10 @@ You can use `services` in tests, hooks, and fixtures of either scope:
 import { expect } from 'e2e';
 import { test } from './fixtures.ts';
 
-test('signing up sends one welcome email', async ({ app, screen, services }) => {
+test('signing up sends one welcome email', async ({ screen, services }) => {
   const inbox = await services.email.createInbox();
 
-  await app.open('/');
+  await screen.navigate('/');
   await screen.getByRole('textbox', { name: 'Email' }).fill(inbox.address);
   await screen.getByRole('button', { name: 'Sign up' }).click();
 
@@ -155,11 +155,11 @@ an async function in tests, so `services.email.createInbox()` returns a
 promise.
 When a test calls it, the process that started the services runs the real
 function and sends back a copy of the result. That's the runner process in
-`e2e run`, the server in `e2e mcp`, and the host's process in `openHost`.
+`e2e run` and the server in `e2e mcp`.
 
 In `e2e run` and `e2e explore`, all workers share the same service instance,
-so one test can see emails sent by other tests. With `openHost`, each host
-starts its own instance. If you reset a shared service between tests (for
+so one test can see emails sent by other tests. If you reset a shared service
+between tests (for
 example, clearing every email in `afterEach`), you also clear data for tests
 running in other workers at the same time. Instead, have the service give
 each test a unique ID and keep each test's data apart by that ID. In the test
@@ -214,7 +214,6 @@ Startup is cancelled when:
 - Ctrl+C is pressed in `e2e run`, `e2e explore`, or `e2e mcp`.
 - The `open_session` call is cancelled in `e2e mcp`, and no other session is
   waiting for the same services.
-- The `signal` option passed to `openHost` is aborted.
 
 When startup is cancelled or a timeout runs out, the `signal` passed to
 `start` aborts. For the full list, see
@@ -225,22 +224,18 @@ When startup is cancelled or a timeout runs out, the `signal` passed to
 The [error reference](/reference/errors#runner-codes) lists the failure codes:
 
 - `SERVICE_START_FAILED`: e2e stops any services that already started. The
-  run fails, `e2e mcp` fails `open_session`, or `openHost()` rejects.
+  run fails, or `e2e mcp` fails `open_session`.
 - `INVALID_SERVICE_VALUE`: see [what a service can yield](#what-a-service-can-yield).
 - `SERVICE_STOP_FAILED`: the run fails with a cleanup error. In `e2e mcp`,
   the last session's close summary includes it as a cleanup line.
-  `host.close()` returns it.
 
-## Services in e2e mcp and openHost
+## Services in e2e mcp
 
 `e2e mcp` starts a config file's services when the first session on it opens
 and stops them when the last one closes. All sessions on that file share them.
 If you edit the config while sessions on it are open, the running services
 don't change. Your changes to the services apply after the last session on
 that file closes and a new one opens.
-
-[`openHost`](/reference/runner#openhost) starts the services when the host
-opens. `host.close()` stops them after the app processes stop.
 
 ## Run a local API emulator
 

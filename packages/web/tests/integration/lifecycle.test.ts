@@ -1,47 +1,35 @@
 /**
  * The playwright engine's lifecycle through the public contract: one shared
- * browser per engine, one context per attempt, and honest idempotent
- * teardown. No runner involved - the hooks are driven directly, the way the
- * attempt executor drives them.
+ * browser per worker, one context per handle, and honest idempotent
+ * teardown. No runner involved - the worker and its handles are driven
+ * directly, the way core drives them.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import type {
-  VideoFile,
-  VideoSegment,
-  EngineCleanupContext,
-  EngineHandle,
-  LocatorExpression,
-  OperationContext,
-  SemanticNode,
-} from '@e2e-dev/core/engine';
-import { web, surfaceOf } from '../../src/index.ts';
+import type { EngineCall, LocatorExpression, SemanticNode, VideoFile, VideoSegment } from '@e2e-dev/core/engine';
+import { web, surfaceOf, type WebEngine } from '../../src/index.ts';
+import { selectorNode } from '../../src/locators.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { decodePng } from '../helpers/png.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { blobBytes, decodePng } from '../helpers/png.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 /** The segments as files: a local recording never links, so a link here is a failure. */
 function videoFiles(segments: readonly VideoSegment[]): VideoFile[] {
   return segments.map((segment) => {
-    if (!('path' in segment)) throw new Error(`expected a video file, got a link to ${segment.url}`);
+    if (!('data' in segment)) throw new Error(`expected a video file, got a link to ${segment.url}`);
     return segment;
   });
 }
 
-function cleanup(signal = new AbortController().signal): EngineCleanupContext {
-  return { signal, timeoutMs: 30_000 };
-}
+const cleanup = () => ({ signal: AbortSignal.timeout(30_000) });
 
-function operation(attemptId: string, signal = new AbortController().signal): OperationContext {
-  return { signal, timeoutMs: 30_000, runId: 'run-pool', attemptId, origin: 'test' };
-}
-
-function attempt(attemptId: string, artifactsDir: string) {
-  return { attemptId, artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace };
+function operation(signal = new AbortController().signal): EngineCall {
+  return call({ signal, timeoutMs: 30_000 });
 }
 
 function byRole(role: string): LocatorExpression {
@@ -54,7 +42,6 @@ function* walk(node: SemanticNode): Generator<SemanticNode> {
   for (const child of node.children ?? []) yield* walk(child);
 }
 
-/** Runs one attempt on a booted engine and always tears it down. */
 /**
  * Decodes a recording inside the page and reads its last frame: the frame's
  * size, how much of it is the grey a screencast pads a smaller frame with,
@@ -150,142 +137,125 @@ function watchPaint() {
   };
 }
 
-async function withAttempt(
-  engine: EngineHandle,
-  app: FixtureApp,
-  artifactsDir: string,
-  attemptId: string,
-  body: () => Promise<void>,
-): Promise<void> {
-  await boot(engine, app);
+/** Starts a worker of `engine` for `app`. */
+function startOn(engine: WebEngine, app: FixtureApp): Promise<WebWorker> {
+  return startWorker(engine, { app: appAt(`${app.url}/`) }).then(({ worker }) => worker);
+}
+
+/** Runs `body` on one handle of a fresh worker and always tears both down. */
+async function withHandle(engine: WebEngine, app: FixtureApp, body: (handle: PlaywrightSurface) => Promise<void>): Promise<void> {
+  const worker = await startOn(engine, app);
   try {
-    await engine.startAttempt!(attempt(attemptId, artifactsDir));
-    await body();
+    const opened = await openHandle(worker);
+    try {
+      await body(opened.handle);
+    } finally {
+      await opened.close();
+    }
   } finally {
-    await engine.endAttempt!(cleanup());
-    await engine.dispose!(cleanup());
+    await worker.dispose(cleanup());
   }
 }
 
-async function boot(engine: EngineHandle, app: FixtureApp): Promise<void> {
-  await engine.init!({
-    runId: 'run-pool',
-    targetName: 'web',
-    projectRoot: process.cwd(),
-    app: { site: new URL(app.url).hostname },
-    env: {},
-    headed: false,
-    workerSlot: 0,
-    log: () => undefined,
-    signal: new AbortController().signal,
-  });
-}
-
-async function openAttempt(
-  engine: EngineHandle,
-  app: FixtureApp,
-  artifactsDir: string,
-  attemptId: string,
-): Promise<string> {
-  await engine.startAttempt!({ attemptId, artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-  await engine.session!.open!(`${app.url}/`, operation(attemptId));
-  const nodes = await engine.locate!(
-    { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'heading', exact: true } } },
-    operation(attemptId),
-  );
+/** Opens the app on `handle` and reads its heading. */
+async function openHome(engine: WebEngine, handle: PlaywrightSurface, app: FixtureApp): Promise<string> {
+  await handle.navigate({ url: `${app.url}/` }, operation());
+  const nodes = await handle.locate(byRole('heading'), operation());
   return nodes[0]?.name ?? '';
 }
 
 describe('web engine lifecycle', () => {
   let app: FixtureApp;
-  let artifactsDir: string;
 
   beforeAll(async () => {
     app = await startFixtureApp();
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-pool-'));
   });
 
   afterAll(async () => {
     await app.close();
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
-  it('declares the full deterministic tier plus the browser fixture', () => {
+  it('opens handles that declare the full deterministic tier', async () => {
     const engine = web();
-    expect([...engine.capabilities].toSorted()).toEqual([
-      'actions',
-      'artifacts',
-      'browser',
-      'computed-style',
-      'keyboard',
-      'location',
-      'observation',
-      'pointer',
-      'screens',
-      'state',
-      'viewport-intersection',
-    ]);
     expect(engine.name).toBe('web');
+    await withHandle(engine, app, async (handle) => {
+      const { actions, pointerActions } = handle;
+      const members = ['back', 'closeApp', 'flush', 'info', 'locate', 'measureViewportIntersection', 'navigate', 'observe', 'perform', 'performAt', 'openApp', 'reset', 'resize'] as const;
+      expect(members.filter((member) => typeof handle[member] !== 'function')).toEqual([]);
+      const hooks = (group: object | undefined) => Object.entries(group ?? {}).filter(([, value]) => typeof value === 'function').map(([name]) => name).toSorted();
+      expect(hooks(handle.artifacts)).toEqual(['screenshot', 'startVideo', 'stopVideo']);
+      expect(hooks(handle.keyboard)).toEqual(['press', 'type']);
+      expect(hooks(handle.screens)).toEqual(['close', 'focus', 'list', 'open']);
+      expect(hooks(handle.storage)).toEqual(['get', 'set']);
+      expect(actions?.modifiers).toBe(true);
+      expect(pointerActions?.kinds).toEqual(['tap', 'doubleTap', 'secondaryTap', 'longPress', 'hover', 'dragTo', 'swipe', 'swipeTo']);
+    });
   });
 
-  it('serves consecutive attempts from one browser and survives an attempt close', async () => {
+  it('serves consecutive handles from one browser and survives a handle close', async () => {
     const engine = web();
+    const worker = await startOn(engine, app);
     try {
-      await boot(engine, app);
-      expect(await openAttempt(engine, app, artifactsDir, 'a1')).toBe('Home');
-      expect((await engine.observe!(operation('a1'))).location).toBe(`${app.url}/`);
-      await engine.endAttempt!(cleanup());
-      // The next attempt reuses the pooled browser process, not a new launch.
-      expect(await openAttempt(engine, app, artifactsDir, 'a2')).toBe('Home');
-      await engine.endAttempt!(cleanup());
-    } finally {
-      await engine.dispose!(cleanup());
-    }
-  });
-
-  it('relaunches after dispose and stays idempotent', async () => {
-    const engine = web();
-    await boot(engine, app);
-    await openAttempt(engine, app, artifactsDir, 'b1');
-    await engine.endAttempt!(cleanup());
-    await engine.dispose!(cleanup());
-    await engine.dispose!(cleanup());
-
-    await boot(engine, app);
-    try {
-      expect(await openAttempt(engine, app, artifactsDir, 'b2')).toBe('Home');
-    } finally {
-      await engine.endAttempt!(cleanup());
-      await engine.dispose!(cleanup());
-    }
-  });
-
-  describe('on one shared browser, a fresh attempt per test', () => {
-    const engine = web();
-
-    /** Runs one attempt on the shared engine and always ends it. */
-    async function inAttempt(attemptId: string, body: () => Promise<void>, dir = artifactsDir): Promise<void> {
-      await engine.startAttempt!(attempt(attemptId, dir));
+      const first = await openHandle(worker);
+      expect(await openHome(engine, first.handle, app)).toBe('Home');
+      expect((await first.handle.observe({}, operation())).location).toBe(`${app.url}/`);
+      const browser = surfaceOf(first.handle)!.context().browser();
+      await first.close();
+      // The next handle reuses the worker's browser process, not a new launch.
+      const second = await openHandle(worker);
       try {
-        await body();
+        expect(await openHome(engine, second.handle, app)).toBe('Home');
+        expect(surfaceOf(second.handle)!.context().browser()).toBe(browser);
       } finally {
-        await engine.endAttempt!(cleanup());
+        await second.close();
+      }
+    } finally {
+      await worker.dispose(cleanup());
+    }
+  });
+
+  it('starts a fresh worker after dispose and stays idempotent', async () => {
+    const engine = web();
+    const worker = await startOn(engine, app);
+    const opened = await openHandle(worker);
+    await openHome(engine, opened.handle, app);
+    await opened.close();
+    await opened.close();
+    await worker.dispose(cleanup());
+    await worker.dispose(cleanup());
+
+    await withHandle(engine, app, async (handle) => {
+      expect(await openHome(engine, handle, app)).toBe('Home');
+    });
+  });
+
+  describe('on one shared browser, a fresh handle per test', () => {
+    const engine = web();
+    let worker: WebWorker;
+
+    /** Runs `body` on one handle of the shared worker and always closes it. */
+    async function inHandle(body: (handle: PlaywrightSurface) => Promise<void>): Promise<void> {
+      const opened = await openHandle(worker);
+      try {
+        await body(opened.handle);
+      } finally {
+        await opened.close();
       }
     }
 
     beforeAll(async () => {
-      await boot(engine, app);
+      worker = await startOn(engine, app);
     });
 
     afterAll(async () => {
-      await engine.dispose!(cleanup());
+      await worker.dispose(cleanup());
     });
 
     it('observes a semantic tree and locates by display value in one round trip', async () => {
-      await inAttempt('d1', async () => {
-        await engine.session!.open!(`${app.url}/form`, operation('d1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/form` }, operation());
 
-        const snapshot = await engine.observe!(operation('d1'));
+        const snapshot = await handle.observe({}, operation());
         expect(snapshot.root.ref.id).toBe('root');
         expect(snapshot.root.role).toBe('document');
         expect(snapshot.root.children?.length ?? 0).toBeGreaterThan(0);
@@ -294,32 +264,29 @@ describe('web engine lifecycle', () => {
 
         // displayValue is filtered from the values the batch read returned:
         // two inputs hold "alpha", one holds "beta".
-        const alphas = await engine.locate!(
-          { kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: 'alpha', exact: true } } },
-          operation('d1'),
+        const alphas = await handle.locate({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: 'alpha', exact: true } } },
+          operation(),
         );
         expect(alphas.map((node) => node.value)).toEqual(['alpha', 'alpha']);
-        const betas = await engine.locate!(
-          { kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: 'beta', exact: true } } },
-          operation('d1'),
+        const betas = await handle.locate({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: 'beta', exact: true } } },
+          operation(),
         );
         expect(betas).toHaveLength(1);
         // A single-match ref performs against the strict locator.
-        await engine.perform!(betas[0]!.ref, { kind: 'fill', value: 'gamma', sensitive: false }, operation('d1'));
-        const gammas = await engine.locate!(
-          { kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: 'gamma', exact: true } } },
-          operation('d1'),
+        await handle.perform(betas[0]!.ref, { kind: 'fill', value: 'gamma', sensitive: false }, operation());
+        const gammas = await handle.locate({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: 'gamma', exact: true } } },
+          operation(),
         );
         expect(gammas.map((node) => node.name)).toEqual(['Second']);
       });
     });
 
     it('reports pressed and heading level, queries by them, and performs pointer actions on nodes and at points', async () => {
-      await inAttempt('pointer1', async () => {
-        const op = () => operation('pointer1');
-        await engine.session!.open!(`${app.url}/pointer`, op());
+      await inHandle(async (handle) => {
+        const op = () => operation();
+        await handle.navigate({ url: `${app.url}/pointer` }, op());
 
-        const snapshot = await engine.observe!(op());
+        const snapshot = await handle.observe({}, op());
         const nodes = [...walk(snapshot.root)];
         const heading = nodes.find((node) => node.role === 'heading');
         expect(heading).toMatchObject({ name: 'Pointer', level: 2 });
@@ -334,35 +301,35 @@ describe('web engine lifecycle', () => {
           kind: 'query',
           query: { kind: 'role', value: { kind: 'string', value: 'heading', exact: true }, level: 1 },
         };
-        expect((await engine.locate!(heading2, op())).map((node) => node.name)).toEqual(['Pointer']);
-        expect(await engine.locate!(heading1, op())).toEqual([]);
+        expect((await handle.locate(heading2, op())).map((node) => node.name)).toEqual(['Pointer']);
+        expect(await handle.locate(heading1, op())).toEqual([]);
 
         const pressed = (value: boolean): LocatorExpression => ({
           kind: 'query',
           query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, states: { pressed: value } },
         });
-        expect(await engine.locate!(pressed(true), op())).toEqual([]);
-        const [mute] = await engine.locate!(pressed(false), op());
-        await engine.perform!(mute!.ref, { kind: 'tap' }, op());
-        expect((await engine.locate!(pressed(true), op())).map((node) => node.name)).toEqual(['Mute']);
+        expect(await handle.locate(pressed(true), op())).toEqual([]);
+        const [mute] = await handle.locate(pressed(false), op());
+        await handle.perform(mute!.ref, { kind: 'tap' }, op());
+        expect((await handle.locate(pressed(true), op())).map((node) => node.name)).toEqual(['Mute']);
 
-        const [menuTarget] = await engine.locate!({ kind: 'selector', selector: '#menu-target' }, op());
-        await engine.perform!(menuTarget!.ref, { kind: 'secondaryTap' }, op());
-        const [afterMenu] = await engine.locate!({ kind: 'selector', selector: '#menu-target' }, op());
+        const [menuTarget] = await handle.locate(selectorNode('#menu-target'), op());
+        await handle.perform(menuTarget!.ref, { kind: 'secondaryTap' }, op());
+        const [afterMenu] = await handle.locate(selectorNode('#menu-target'), op());
         expect(afterMenu?.text).toBe('context menu');
 
         // Every pointer kind at a bare point, read back from the page's event log.
-        expect(engine.pointerActions).toEqual(['tap', 'doubleTap', 'secondaryTap', 'longPress', 'hover', 'dragTo', 'swipe', 'swipeTo']);
-        await engine.performAt!({ x: 150, y: 350 }, { kind: 'tap' }, op());
-        await engine.performAt!({ x: 160, y: 360 }, { kind: 'doubleTap' }, op());
-        await engine.performAt!({ x: 170, y: 370 }, { kind: 'secondaryTap' }, op());
-        await engine.performAt!({ x: 180, y: 380 }, { kind: 'longPress', durationMs: 120 }, op());
-        await engine.performAt!({ x: 190, y: 390 }, { kind: 'hover' }, op());
-        await engine.performAt!({ x: 200, y: 400 }, { kind: 'dragTo', target: { x: 300, y: 450 } }, op());
-        await engine.performAt!({ x: 210, y: 410 }, { kind: 'swipe', direction: 'down' }, op());
+        expect(handle.pointerActions.kinds).toEqual(['tap', 'doubleTap', 'secondaryTap', 'longPress', 'hover', 'dragTo', 'swipe', 'swipeTo']);
+        await handle.performAt({ x: 150, y: 350 }, { kind: 'tap' }, op());
+        await handle.performAt({ x: 160, y: 360 }, { kind: 'doubleTap' }, op());
+        await handle.performAt({ x: 170, y: 370 }, { kind: 'secondaryTap' }, op());
+        await handle.performAt({ x: 180, y: 380 }, { kind: 'longPress', durationMs: 120 }, op());
+        await handle.performAt({ x: 190, y: 390 }, { kind: 'hover' }, op());
+        await handle.performAt({ x: 200, y: 400 }, { kind: 'dragTo', target: { x: 300, y: 450 } }, op());
+        await handle.performAt({ x: 210, y: 410 }, { kind: 'swipe', direction: 'down' }, op());
         // A fractional path lands on whole pixels: the browser would truncate it a pixel early.
-        await engine.performAt!({ x: 220.6, y: 420.4 }, { kind: 'swipeTo', target: { x: 320.5, y: 460.5 } }, op());
-        const [log] = await engine.locate!({ kind: 'selector', selector: '#log' }, op());
+        await handle.performAt({ x: 220.6, y: 420.4 }, { kind: 'swipeTo', target: { x: 320.5, y: 460.5 } }, op());
+        const [log] = await handle.locate(selectorNode('#log'), op());
         const lines = (log?.text ?? '').split('\n').filter((line) => line !== '');
         expect(lines).toContain('click:150,350');
         expect(lines.filter((line) => line.startsWith('dblclick:'))).toEqual(['dblclick:160,360']);
@@ -378,27 +345,25 @@ describe('web engine lifecycle', () => {
     });
 
     it('keeps tree attributes bounded while node reads expose every attribute', async () => {
-      await inAttempt('attributes1', async () => {
-        await engine.session!.open!(`${app.url}/`, operation('attributes1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/` }, operation());
 
-        const snapshot = await engine.observe!(operation('attributes1'));
+        const snapshot = await handle.observe({}, operation());
         const treeNodes = [...walk(snapshot.root)];
         expect(treeNodes.some((node) => node.attributes?.class === 'card active')).toBe(false);
         expect(treeNodes.some((node) => node.attributes?.readonly !== undefined)).toBe(false);
         expect(treeNodes.some((node) => node.attributes?.['data-extra'] !== undefined)).toBe(false);
 
-        const [card] = await engine.locate!(
-          { kind: 'selector', selector: '#class-card' },
-          operation('attributes1'),
+        const [card] = await handle.locate(selectorNode('#class-card'),
+          operation(),
         );
         expect(card?.attributes).toMatchObject({
           class: 'card active',
           'data-extra': 'node-only',
         });
         expect(card?.attributes?.readonly).toBeUndefined();
-        const [readonly] = await engine.locate!(
-          { kind: 'selector', selector: '#readonly' },
-          operation('attributes1'),
+        const [readonly] = await handle.locate(selectorNode('#readonly'),
+          operation(),
         );
         expect(readonly?.attributes?.readonly).toBe('');
       });
@@ -410,79 +375,73 @@ describe('web engine lifecycle', () => {
         query: { kind: 'displayValue', value: { kind: 'string', value: 'shared', exact: true } },
       };
       const names = (nodes: readonly SemanticNode[]) => nodes.map((node) => node.name);
-      await inAttempt('dv1', async () => {
-        await engine.session!.open!(`${app.url}/values`, operation('dv1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/values` }, operation());
 
         // Positions are relative to the value-filtered matches, not to every
         // form control on the page: "Other" sits between none of them.
-        expect(names(await engine.locate!(shared, operation('dv1')))).toEqual(['First', 'Second', 'Third']);
-        expect(names(await engine.locate!({ kind: 'index', source: shared, index: 'first' }, operation('dv1')))).toEqual(['First']);
-        expect(names(await engine.locate!({ kind: 'index', source: shared, index: 1 }, operation('dv1')))).toEqual(['Second']);
-        expect(names(await engine.locate!({ kind: 'index', source: shared, index: 'last' }, operation('dv1')))).toEqual(['Third']);
-        expect(await engine.locate!({ kind: 'index', source: shared, index: 3 }, operation('dv1'))).toEqual([]);
+        expect(names(await handle.locate(shared, operation()))).toEqual(['First', 'Second', 'Third']);
+        expect(names(await handle.locate({ kind: 'index', source: shared, index: 'first' }, operation()))).toEqual(['First']);
+        expect(names(await handle.locate({ kind: 'index', source: shared, index: 1 }, operation()))).toEqual(['Second']);
+        expect(names(await handle.locate({ kind: 'index', source: shared, index: 'last' }, operation()))).toEqual(['Third']);
+        expect(await handle.locate({ kind: 'index', source: shared, index: 3 }, operation())).toEqual([]);
 
         // Positions chain innermost first: first() of last() is still the last match.
-        const firstOfLast = await engine.locate!(
-          { kind: 'index', source: { kind: 'index', source: shared, index: 'last' }, index: 'first' },
-          operation('dv1'),
+        const firstOfLast = await handle.locate({ kind: 'index', source: { kind: 'index', source: shared, index: 'last' }, index: 'first' },
+          operation(),
         );
         expect(names(firstOfLast)).toEqual(['Third']);
 
         // filter({ hasText }) composes as a per-element Playwright filter ahead of
         // the value predicate. Inputs have no text content; the textarea's is its
         // initial content, exactly as for any other query.
-        const withText = await engine.locate!(
-          { kind: 'filter', source: shared, hasText: { kind: 'string', value: 'shared', exact: false } },
-          operation('dv1'),
+        const withText = await handle.locate({ kind: 'filter', source: shared, hasText: { kind: 'string', value: 'shared', exact: false } },
+          operation(),
         );
         expect(names(withText)).toEqual(['Third']);
         expect(
-          await engine.locate!(
-            { kind: 'filter', source: shared, hasText: { kind: 'string', value: 'nowhere', exact: false } },
-            operation('dv1'),
+          await handle.locate({ kind: 'filter', source: shared, hasText: { kind: 'string', value: 'nowhere', exact: false } },
+            operation(),
           ),
         ).toEqual([]);
 
         // A filter after a position is checked on the selected element alone:
         // the last match is the textarea, whose text content is "shared"; the
         // first is an input with no text content at all.
-        const lastWithText = await engine.locate!(
-          {
+        const lastWithText = await handle.locate({
             kind: 'filter',
             source: { kind: 'index', source: shared, index: 'last' },
             hasText: { kind: 'string', value: 'shared', exact: false },
           },
-          operation('dv1'),
+          operation(),
         );
         expect(names(lastWithText)).toEqual(['Third']);
         expect(
-          await engine.locate!(
-            {
+          await handle.locate({
               kind: 'filter',
               source: { kind: 'index', source: shared, index: 'first' },
               hasText: { kind: 'string', value: 'shared', exact: false },
             },
-            operation('dv1'),
+            operation(),
           ),
         ).toEqual([]);
         // ... and `has` on a positional match too; a form control has no
         // descendant nodes, so nothing survives.
         expect(
-          await engine.locate!(
-            { kind: 'filter', source: { kind: 'index', source: shared, index: 'last' }, has: byRole('textbox') },
-            operation('dv1'),
+          await handle.locate({ kind: 'filter', source: { kind: 'index', source: shared, index: 'last' }, has: byRole('textbox') },
+            operation(),
           ),
         ).toEqual([]);
 
         // The ref a positional match hands back acts on that element alone.
-        const [last] = await engine.locate!({ kind: 'index', source: shared, index: 'last' }, operation('dv1'));
-        await engine.perform!(last!.ref, { kind: 'fill', value: 'edited', sensitive: false }, operation('dv1'));
-        expect(names(await engine.locate!(shared, operation('dv1')))).toEqual(['First', 'Second']);
+        const [last] = await handle.locate({ kind: 'index', source: shared, index: 'last' }, operation());
+        await handle.perform(last!.ref, { kind: 'fill', value: 'edited', sensitive: false }, operation());
+        expect(names(await handle.locate(shared, operation()))).toEqual(['First', 'Second']);
         const edited: LocatorExpression = {
           kind: 'query',
           query: { kind: 'displayValue', value: { kind: 'string', value: 'edited', exact: true } },
         };
-        expect(names(await engine.locate!(edited, operation('dv1')))).toEqual(['Third']);
+        expect(names(await handle.locate(edited, operation()))).toEqual(['Third']);
 
         // What still needs the value predicate inside Playwright's chain stays
         // unsupported, and says which compositions those are.
@@ -491,12 +450,12 @@ describe('web engine lifecycle', () => {
           query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } },
           scope: shared,
         };
-        await expect(engine.locate!(child, operation('dv1'))).rejects.toMatchObject({
+        await expect(handle.locate(child, operation())).rejects.toMatchObject({
           code: 'UNSUPPORTED_CAPABILITY',
           message: 'displayValue queries cannot scope child queries or serve as a has or hasNot filter in this engine',
         });
         await expect(
-          engine.locate!({ kind: 'filter', source: byRole('main'), has: shared }, operation('dv1')),
+          handle.locate({ kind: 'filter', source: byRole('main'), has: shared }, operation()),
         ).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
       });
     });
@@ -510,8 +469,8 @@ describe('web engine lifecycle', () => {
         kind: 'query',
         query: { kind, value: { kind: 'string', value, exact: true }, ...(visible ? { visible: true } : {}) },
       });
-      await inAttempt('v1', async () => {
-        await engine.session!.open!(`${app.url}/twins`, operation('v1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/twins` }, operation());
 
         const twins: Array<[Parameters<typeof query>[0], string]> = [
           ['text', 'No memories yet'],
@@ -521,9 +480,9 @@ describe('web engine lifecycle', () => {
           ['testId', 'memory-empty'],
         ];
         for (const [kind, value] of twins) {
-          const all = await engine.locate!(query(kind, value, false), operation('v1'));
+          const all = await handle.locate(query(kind, value, false), operation());
           expect(all.map((node) => node.states?.hidden === true), `${kind} without visible`).toEqual([true, false]);
-          const shown = await engine.locate!(query(kind, value, true), operation('v1'));
+          const shown = await handle.locate(query(kind, value, true), operation());
           expect(shown, `${kind} with visible`).toHaveLength(1);
           expect(shown[0]?.states?.hidden).toBeUndefined();
           expect(shown[0]?.rect?.width ?? 0).toBeGreaterThan(0);
@@ -531,66 +490,64 @@ describe('web engine lifecycle', () => {
 
         // A role query already skips display:none; visible leaves it alone: the twin's shown
         // button, the labeled button, and the insert button below, never the hidden twin.
-        expect(await engine.locate!(query('role', 'button', true), operation('v1'))).toHaveLength(3);
+        expect(await handle.locate(query('role', 'button', true), operation())).toHaveLength(3);
 
         // A required-field marker is aria-hidden: the label names the field without it.
-        const required = await engine.locate!(query('label', 'Display name', false), operation('v1'));
+        const required = await handle.locate(query('label', 'Display name', false), operation());
         expect(required).toHaveLength(1);
         expect(required[0]?.name).toBe('Display name');
         // Hidden text between visible fragments is skipped too, and CSS-hidden text stays out.
-        const infix = await engine.locate!(query('label', 'Team name', false), operation('v1'));
+        const infix = await handle.locate(query('label', 'Team name', false), operation());
         expect(infix.map((node) => node.name)).toEqual(['Team name']);
-        const mixed = await engine.locate!(query('label', 'Mixed', false), operation('v1'));
+        const mixed = await handle.locate(query('label', 'Mixed', false), operation());
         expect(mixed.map((node) => node.name)).toEqual(['Mixed']);
         // Any associated label matches, as getByLabel promises: an overridden one and a second one.
-        expect(await engine.locate!(query('label', 'Visible label', false), operation('v1'))).toHaveLength(1);
-        expect(await engine.locate!(query('label', 'Second label', false), operation('v1'))).toHaveLength(1);
-        expect(await engine.locate!(query('label', 'First label', false), operation('v1'))).toHaveLength(1);
+        expect(await handle.locate(query('label', 'Visible label', false), operation())).toHaveLength(1);
+        expect(await handle.locate(query('label', 'Second label', false), operation())).toHaveLength(1);
+        expect(await handle.locate(query('label', 'First label', false), operation())).toHaveLength(1);
         // Every labelable element carries its labels: a button and a meter too, not only text fields.
-        const labeledButton = await engine.locate!(query('label', 'Run the check', false), operation('v1'));
+        const labeledButton = await handle.locate(query('label', 'Run the check', false), operation());
         expect(labeledButton.map((node) => node.role)).toEqual(['button']);
-        expect(await engine.locate!(query('label', 'Score', false), operation('v1'))).toHaveLength(1);
+        expect(await handle.locate(query('label', 'Score', false), operation())).toHaveLength(1);
         // The marker is still on the screen a person reads: the label's own text keeps it.
-        expect(await engine.locate!(query('text', 'Display name*', false), operation('v1'))).toHaveLength(1);
+        expect(await handle.locate(query('text', 'Display name*', false), operation())).toHaveLength(1);
 
         // A predicate-filtered match is pinned to its element: a field inserted ahead of it
         // between locate and perform shifts every candidate index, and the fill still lands on
         // the field that matched.
-        const displayName = (await engine.locate!(query('label', 'Display name', false), operation('v1')))[0]!;
-        const insert = (await engine.locate!(query('role', 'button', false), operation('v1'))).find(
+        const displayName = (await handle.locate(query('label', 'Display name', false), operation()))[0]!;
+        const insert = (await handle.locate(query('role', 'button', false), operation())).find(
           (node) => node.name === 'Insert a field',
         )!;
-        await engine.perform!(insert.ref, { kind: 'tap' }, operation('v1'));
-        await engine.perform!(displayName.ref, { kind: 'fill', value: 'pinned', sensitive: false }, operation('v1'));
-        const after = await engine.locate!(query('label', 'Display name', false), operation('v1'));
+        await handle.perform(insert.ref, { kind: 'tap' }, operation());
+        await handle.perform(displayName.ref, { kind: 'fill', value: 'pinned', sensitive: false }, operation());
+        const after = await handle.locate(query('label', 'Display name', false), operation());
         expect(after.map((node) => node.value)).toEqual(['pinned']);
-        const inserted = await engine.locate!(query('label', 'Inserted', false), operation('v1'));
+        const inserted = await handle.locate(query('label', 'Inserted', false), operation());
         expect(inserted.map((node) => node.value ?? '')).toEqual(['']);
 
         // A visibility: hidden twin is hidden; an aria-hidden node still paints, so it is visible.
-        expect(await engine.locate!(query('text', 'Decorative twin', false), operation('v1'))).toHaveLength(2);
-        const decorative = await engine.locate!(query('text', 'Decorative twin', true), operation('v1'));
+        expect(await handle.locate(query('text', 'Decorative twin', false), operation())).toHaveLength(2);
+        const decorative = await handle.locate(query('text', 'Decorative twin', true), operation());
         expect(decorative.map((node) => node.states?.hidden)).toEqual([undefined]);
-        const spinner = await engine.locate!(query('text', 'Decorative spinner', true), operation('v1'));
+        const spinner = await handle.locate(query('text', 'Decorative spinner', true), operation());
         expect(spinner.map((node) => [node.attributes?.['aria-hidden'], node.states?.hidden])).toEqual([['true', undefined]]);
 
         // Under an index the predicate runs before nth: first() is the first shown node, not the first node.
-        const firstAny = await engine.locate!(
-          { kind: 'index', source: query('text', 'No memories yet', false), index: 'first' },
-          operation('v1'),
+        const firstAny = await handle.locate({ kind: 'index', source: query('text', 'No memories yet', false), index: 'first' },
+          operation(),
         );
         expect(firstAny.map((node) => node.states?.hidden)).toEqual([true]);
-        const firstShown = await engine.locate!(
-          { kind: 'index', source: query('text', 'No memories yet', true), index: 'first' },
-          operation('v1'),
+        const firstShown = await handle.locate({ kind: 'index', source: query('text', 'No memories yet', true), index: 'first' },
+          operation(),
         );
         expect(firstShown).toHaveLength(1);
         expect(firstShown[0]?.states?.hidden).toBeUndefined();
 
         // The surviving ref acts on the shown element.
-        const [search] = await engine.locate!(query('placeholder', 'Search memory...', true), operation('v1'));
-        await engine.perform!(search!.ref, { kind: 'fill', value: 'launch', sensitive: false }, operation('v1'));
-        const filled = await engine.locate!(query('displayValue', 'launch', false), operation('v1'));
+        const [search] = await handle.locate(query('placeholder', 'Search memory...', true), operation());
+        await handle.perform(search!.ref, { kind: 'fill', value: 'launch', sensitive: false }, operation());
+        const filled = await handle.locate(query('displayValue', 'launch', false), operation());
         expect(filled.map((node) => node.states?.hidden)).toEqual([undefined]);
       });
     });
@@ -601,9 +558,9 @@ describe('web engine lifecycle', () => {
         query: { kind: 'text', value: { kind: 'string', value, exact: true }, ...(visible ? { visible: true } : {}) },
       });
       const hidden = (nodes: readonly SemanticNode[]) => nodes.map((node) => node.states?.hidden);
-      await inAttempt('v2', async () => {
-        await engine.session!.open!(`${app.url}/twins`, operation('v2'));
-        const locate = (expression: LocatorExpression) => engine.locate!(expression, operation('v2'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/twins` }, operation());
+        const locate = (expression: LocatorExpression) => handle.locate(expression, operation());
 
         // The hidden paragraph comes first in document order.
         expect(hidden(await locate({ kind: 'index', source: text('Decorative twin', false), index: 'first' }))).toEqual([true]);
@@ -625,9 +582,9 @@ describe('web engine lifecycle', () => {
 
         // As a has-filter, only the shown twin's ancestor qualifies: the body holds both, so it still matches,
         // while a section that holds neither does not.
-        const body: LocatorExpression = { kind: 'selector', selector: 'body' };
+        const body: LocatorExpression = selectorNode('body');
         expect(await locate({ kind: 'filter', source: body, has: text('Decorative twin', true) })).toHaveLength(1);
-        expect(await locate({ kind: 'filter', source: { kind: 'selector', selector: '#live' }, has: text('Decorative twin', true) })).toEqual([]);
+        expect(await locate({ kind: 'filter', source: selectorNode('#live'), has: text('Decorative twin', true) })).toEqual([]);
 
         // As a scope, a visible test-id query drops the hidden panel before the child query runs.
         const panel = (visible: boolean): LocatorExpression => ({
@@ -640,7 +597,7 @@ describe('web engine lifecycle', () => {
         // Both children are visible, one overriding its panel's visibility; the exclusion came from the scope.
         const panels = await locate(panel(true));
         expect(hidden(panels)).toEqual([undefined]);
-        await engine.perform!(scoped[0]!.ref, { kind: 'tap' }, operation('v2'));
+        await handle.perform(scoped[0]!.ref, { kind: 'tap' }, operation());
       });
     });
 
@@ -650,9 +607,9 @@ describe('web engine lifecycle', () => {
         query: { kind: 'displayValue', value: { kind: 'string', value: 'alpha', exact: true }, ...(visible ? { visible: true } : {}) },
       });
       const hidden = (nodes: readonly SemanticNode[]) => nodes.map((node) => node.states?.hidden);
-      await inAttempt('dv2', async () => {
-        await engine.session!.open!(`${app.url}/twins`, operation('dv2'));
-        const locate = (expression: LocatorExpression) => engine.locate!(expression, operation('dv2'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/twins` }, operation());
+        const locate = (expression: LocatorExpression) => handle.locate(expression, operation());
 
         // The display:none control comes first in document order, so without
         // visible the first position is the hidden twin.
@@ -676,7 +633,7 @@ describe('web engine lifecycle', () => {
 
         // The positional ref acts on the shown control, and the hidden twin keeps its value.
         const [first] = await locate({ kind: 'index', source: alpha(true), index: 'first' });
-        await engine.perform!(first!.ref, { kind: 'fill', value: 'launch', sensitive: false }, operation('dv2'));
+        await handle.perform(first!.ref, { kind: 'fill', value: 'launch', sensitive: false }, operation());
         expect(hidden(await locate(alpha(false)))).toEqual([true]);
         expect(
           hidden(await locate({ kind: 'query', query: { kind: 'displayValue', value: { kind: 'string', value: 'launch', exact: true } } })),
@@ -685,39 +642,39 @@ describe('web engine lifecycle', () => {
     });
 
     it('keeps a node id across observations while its element lives, and reports it stale once it is gone', async () => {
-      await inAttempt('o1', async () => {
-        await engine.session!.open!(`${app.url}/form`, operation('o1'));
-        const first = await engine.observe!(operation('o1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/form` }, operation());
+        const first = await handle.observe({}, operation());
         const textbox = [...walk(first.root)].find((node) => node.role === 'textbox');
         expect(textbox).toBeDefined();
-        await engine.perform!(textbox!.ref, { kind: 'fill', value: 'fresh', sensitive: false }, operation('o1'));
+        await handle.perform(textbox!.ref, { kind: 'fill', value: 'fresh', sensitive: false }, operation());
 
         // The id is stamped on the element: a second look names the same
         // textbox by the same id, and the earlier ref still acts on it.
-        const second = await engine.observe!(operation('o1'));
+        const second = await handle.observe({}, operation());
         const again = [...walk(second.root)].find((node) => node.role === 'textbox');
         expect(again!.ref.id).toBe(textbox!.ref.id);
-        await engine.perform!(textbox!.ref, { kind: 'fill', value: 'late', sensitive: false }, operation('o1'));
+        await handle.perform(textbox!.ref, { kind: 'fill', value: 'late', sensitive: false }, operation());
 
         // A new document has none of the old elements: the id is gone with it.
-        await engine.session!.open!(`${app.url}/`, operation('o1'));
-        const third = await engine.observe!(operation('o1'));
+        await handle.navigate({ url: `${app.url}/` }, operation());
+        const third = await handle.observe({}, operation());
         expect([...walk(third.root)].some((node) => node.ref.id === textbox!.ref.id)).toBe(false);
         await expect(
-          engine.perform!(textbox!.ref, { kind: 'fill', value: 'gone', sensitive: false }, operation('o1')),
+          handle.perform(textbox!.ref, { kind: 'fill', value: 'gone', sensitive: false }, operation()),
         ).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
       });
     });
 
     it('reports a located ref stale once a second element matches it, and acts on neither', async () => {
-      await inAttempt('amb1', async () => {
-        await engine.session!.open!(`${app.url}/`, operation('amb1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/` }, operation());
         const page = surfaceOf(engine)!.page();
         await page.setContent('<script>window.taps = 0</script><button onclick="taps++">Go</button>');
-        const [go] = await engine.locate!(byRole('button'), operation('amb1'));
+        const [go] = await handle.locate(byRole('button'), operation());
         await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<button onclick="taps++">Go</button>'));
 
-        await expect(engine.perform!(go!.ref, { kind: 'tap' }, operation('amb1'))).rejects.toMatchObject({
+        await expect(handle.perform(go!.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({
           code: 'NODE_STALE',
           retryable: true,
         });
@@ -726,35 +683,35 @@ describe('web engine lifecycle', () => {
     });
 
     it('reports a drag whose drop target turns ambiguous after the press as possibly committed', async () => {
-      await inAttempt('amb2', async () => {
-        await engine.session!.open!(`${app.url}/`, operation('amb2'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/` }, operation());
         const page = surfaceOf(engine)!.page();
         await page.setContent(`
           <script>window.downs = 0</script>
           <button onmousedown="downs++; document.body.insertAdjacentHTML('beforeend', '<div role=region>Drop</div>')">Card</button>
           <div role="region">Drop</div>`);
-        const [card] = await engine.locate!(byRole('button'), operation('amb2'));
-        const [zone] = await engine.locate!(byRole('region'), operation('amb2'));
+        const [card] = await handle.locate(byRole('button'), operation());
+        const [zone] = await handle.locate(byRole('region'), operation());
 
         await expect(
-          engine.perform!(card!.ref, { kind: 'dragTo', target: zone!.ref }, operation('amb2')),
+          handle.perform(card!.ref, { kind: 'dragTo', target: zone!.ref }, operation()),
         ).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', retryable: false });
         expect(await page.evaluate(() => (window as unknown as { downs: number }).downs)).toBe(1);
       });
     });
 
     it('mints one root id that survives navigation, and swipes the viewport when it is the target', async () => {
-      await inAttempt('r1', async () => {
-        await engine.session!.open!(`${app.url}/form`, operation('r1'));
-        const first = await engine.observe!(operation('r1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/form` }, operation());
+        const first = await handle.observe({}, operation());
         expect(first.root.ref.id).toBe('root');
         expect(first.root.name).toBe('Fixture Form');
         // The element ids under the root are stamped in the page; the root's is the engine's.
         expect([...walk(first.root)].slice(1).every((node) => /^n\d+$/.test(node.ref.id))).toBe(true);
 
         // A new document stamps new numbers; the root keeps its id.
-        await engine.session!.open!(`${app.url}/`, operation('r1'));
-        const second = await engine.observe!(operation('r1'));
+        await handle.navigate({ url: `${app.url}/` }, operation());
+        const second = await handle.observe({}, operation());
         expect(second.root.ref.id).toBe('root');
         expect(second.root.name).toBe('Fixture Home');
         expect(second.location).toBe(`${app.url}/`);
@@ -762,239 +719,341 @@ describe('web engine lifecycle', () => {
         // The viewport swipe arrives as a swipe on the root, addressed from an earlier observation.
         const page = surfaceOf(engine)!.page();
         await page.setContent('<div style="height: 5000px">tall</div>');
-        await engine.perform!(first.root.ref, { kind: 'swipe', direction: 'down' }, operation('r1'));
+        await handle.perform(first.root.ref, { kind: 'swipe', direction: 'down' }, operation());
         await page.waitForFunction(() => window.scrollY > 0);
         expect(await page.evaluate(() => window.scrollY)).toBe(360);
-        await engine.perform!(first.root.ref, { kind: 'swipe', direction: 'up', momentum: 'fast' }, operation('r1'));
+        await handle.perform(first.root.ref, { kind: 'swipe', direction: 'up', momentum: 'fast' }, operation());
         await page.waitForFunction(() => window.scrollY === 0);
       });
     });
 
     it('refuses to swipe a node with no box even when its child is under aim', async () => {
-      await inAttempt('dc2', async () => {
-        await engine.session!.open!(`${app.url}/`, operation('dc2'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/` }, operation());
         const page = surfaceOf(engine)!.page();
         await page.setContent(`
           <body style="margin: 0"><ul aria-label="Feed" style="display: contents"><li style="display: block; height: 400px">Item</li></ul></body>`);
-        const [feed] = await engine.locate!(byRole('list'), operation('dc2'));
+        const [feed] = await handle.locate(byRole('list'), operation());
         await expect(
-          engine.perform!(feed!.ref, { kind: 'swipe', direction: 'down' }, operation('dc2')),
+          handle.perform(feed!.ref, { kind: 'swipe', direction: 'down' }, operation()),
         ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
       });
     });
 
     it('walks through a display:contents element to the fields it lays out', async () => {
-      await inAttempt('dc1', async () => {
-        await engine.session!.open!(`${app.url}/contents`, operation('dc1'));
-        const snapshot = await engine.observe!(operation('dc1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/contents` }, operation());
+        const snapshot = await handle.observe({}, operation());
         const fields = [...walk(snapshot.root)].filter((node) => node.role === 'textbox').map((node) => node.name);
         expect(fields).toEqual(['Email', 'First name']);
       });
     });
 
     it('masks a password inside a closed shadow root in artifact screenshots', async () => {
-      const shotDir = mkdtempSync(path.join(tmpdir(), 'e2e-shot-'));
-      try {
-        await inAttempt('cm1', async () => {
-          await engine.session!.open!(`${app.url}/closed-login`, operation('cm1'));
-          const snapshot = await engine.observe!(operation('cm1'));
-          const nodes = [...walk(snapshot.root)];
-          const user = nodes.find((node) => node.role === 'textbox' && node.name === 'User');
-          const password = nodes.find((node) => node.states?.secure === true);
-          expect(user?.rect).toBeDefined();
-          expect(password?.rect).toBeDefined();
-          await engine.perform!(password!.ref, { kind: 'fill', value: 'hunter2', sensitive: true }, operation('cm1'));
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/closed-login` }, operation());
+        const snapshot = await handle.observe({}, operation());
+        const nodes = [...walk(snapshot.root)];
+        const user = nodes.find((node) => node.role === 'textbox' && node.name === 'User');
+        const password = nodes.find((node) => node.states?.secure === true);
+        expect(user?.rect).toBeDefined();
+        expect(password?.rect).toBeDefined();
+        await handle.perform(password!.ref, { kind: 'fill', value: 'hunter2', sensitive: true }, operation());
 
-          const relative = await engine.artifacts!.screenshot('closed', operation('cm1'));
-          const image = decodePng(new Uint8Array(readFileSync(path.join(shotDir, relative))));
-          const centre = (rect: NonNullable<SemanticNode['rect']>) =>
-            [Math.round(rect.x + rect.width / 2), Math.round(rect.y + rect.height / 2)] as const;
-          const [px, py] = centre(password!.rect!);
-          const [ux, uy] = centre(user!.rect!);
-          expect(image.pixelAt(px, py).slice(0, 3)).toEqual([0, 0, 0]);
-          expect(image.pixelAt(ux, uy).slice(0, 3)).toEqual([255, 255, 255]);
-        }, shotDir);
-      } finally {
-        rmSync(shotDir, { recursive: true, force: true });
-      }
+        const image = decodePng(await blobBytes(handle.artifacts.screenshot({}, operation())));
+        const centre = (rect: NonNullable<SemanticNode['rect']>) =>
+          [Math.round(rect.x + rect.width / 2), Math.round(rect.y + rect.height / 2)] as const;
+        const [px, py] = centre(password!.rect!);
+        const [ux, uy] = centre(user!.rect!);
+        expect(image.pixelAt(px, py).slice(0, 3)).toEqual([0, 0, 0]);
+        expect(image.pixelAt(ux, uy).slice(0, 3)).toEqual([255, 255, 255]);
+      });
     });
 
     it('masks a password inside an iframe in artifact screenshots and observed pixels', async () => {
-      const shotDir = mkdtempSync(path.join(tmpdir(), 'e2e-shot-'));
       const field = 'position:absolute;left:20px;width:160px;height:40px;border:0;padding:0;background:#f00;color:#f00';
       const frame = `<body style="margin:0"><input type="password" value="hunter2" style="${field};top:20px"><input value="plain" style="${field};top:100px"></body>`;
-      try {
-        await inAttempt('fm1', async () => {
-          await engine.session!.open!(`${app.url}/`, operation('fm1'));
-          const page = surfaceOf(engine)!.page();
-          await page.setContent(
-            `<body style="margin:0"><iframe srcdoc='${frame}' style="position:absolute;left:0;top:0;width:400px;height:200px;border:0"></iframe></body>`,
-          );
-          await page.frameLocator('iframe').locator('input[type=password]').waitFor();
+      await inHandle(async (handle) => {
+        await handle.navigate({ url: `${app.url}/` }, operation());
+        const page = surfaceOf(engine)!.page();
+        await page.setContent(
+          `<body style="margin:0"><iframe srcdoc='${frame}' style="position:absolute;left:0;top:0;width:400px;height:200px;border:0"></iframe></body>`,
+        );
+        await page.frameLocator('iframe').locator('input[type=password]').waitFor();
 
-          const relative = await engine.artifacts!.screenshot('framed', operation('fm1'));
-          const shot = decodePng(new Uint8Array(readFileSync(path.join(shotDir, relative))));
-          expect(shot.pixelAt(100, 40).slice(0, 3)).toEqual([0, 0, 0]);
-          expect(shot.pixelAt(100, 120).slice(0, 3)).toEqual([255, 0, 0]);
+        const shot = decodePng(await blobBytes(handle.artifacts.screenshot({}, operation())));
+        expect(shot.pixelAt(100, 40).slice(0, 3)).toEqual([0, 0, 0]);
+        expect(shot.pixelAt(100, 120).slice(0, 3)).toEqual([255, 0, 0]);
 
-          const observed = await engine.observe!(operation('fm1'), { pixels: true });
-          expect(observed.maskedRegionCount).toBeGreaterThanOrEqual(1);
-          const pixels = decodePng(observed.pixels!.data);
-          expect(pixels.pixelAt(100, 40).slice(0, 3)).toEqual([0, 0, 0]);
-          expect(pixels.pixelAt(100, 120).slice(0, 3)).toEqual([255, 0, 0]);
-        }, shotDir);
-      } finally {
-        rmSync(shotDir, { recursive: true, force: true });
-      }
+        const observed = await handle.observe({ pixels: true }, operation());
+        expect(observed.maskedRegionCount).toBeGreaterThanOrEqual(1);
+        const pixels = decodePng(observed.pixels!.data);
+        expect(pixels.pixelAt(100, 40).slice(0, 3)).toEqual([0, 0, 0]);
+        expect(pixels.pixelAt(100, 120).slice(0, 3)).toEqual([255, 0, 0]);
+      });
     });
   });
 
   it('reports an unopened page as INVALID_STATE, never as a missing node', async () => {
     const engine = web();
-    try {
-      await boot(engine, app);
-      await engine.startAttempt!({ attemptId: 'c1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-      await expect(engine.observe!(operation('c1'))).rejects.toMatchObject({ code: 'INVALID_STATE' });
-    } finally {
-      await engine.endAttempt!(cleanup());
-      await engine.dispose!(cleanup());
-    }
-  });
-
-  it('refuses a second startAttempt while one is running and keeps the first intact', async () => {
-    const engine = web();
-    await withAttempt(engine, app, artifactsDir, 'e1', async () => {
-      await expect(engine.startAttempt!(attempt('e2', artifactsDir))).rejects.toMatchObject({
-        code: 'INVALID_STATE',
-        retryable: false,
-      });
-      await engine.session!.open!(`${app.url}/`, operation('e1'));
-      expect((await engine.observe!(operation('e1'))).location).toBe(`${app.url}/`);
+    await withHandle(engine, app, async (handle) => {
+      await expect(handle.observe({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     });
   });
 
-  it('treats endAttempt before startAttempt and dispose on a cold engine as no-ops', async () => {
-    const cold = web();
-    await expect(cold.endAttempt!(cleanup())).resolves.toBeUndefined();
-    await expect(cold.dispose!(cleanup())).resolves.toBeUndefined();
-
+  it('opens a second handle beside a running one and keeps the first intact', async () => {
     const engine = web();
+    const worker = await startOn(engine, app);
     try {
-      await boot(engine, app);
-      await expect(engine.endAttempt!(cleanup())).resolves.toBeUndefined();
-      expect(await openAttempt(engine, app, artifactsDir, 'f1')).toBe('Home');
+      const first = await openHandle(worker);
+      await first.handle.navigate({ url: `${app.url}/form` }, operation());
+      const second = await openHandle(worker);
+      expect(surfaceOf(second.handle)!.context()).not.toBe(surfaceOf(first.handle)!.context());
+      expect(await openHome(engine, second.handle, app)).toBe('Home');
+      await second.close();
+      expect((await first.handle.observe({}, operation())).location).toBe(`${app.url}/form`);
+      await first.close();
     } finally {
-      await engine.endAttempt!(cleanup());
-      await engine.dispose!(cleanup());
+      await worker.dispose(cleanup());
     }
   });
 
-  it('stops waiting on cleanup once its budget is aborted, and recovers on the next attempt', async () => {
+  it('reports a page\'s events and a dialog no step took to the handle it happened on, the dialog once, at flush', async () => {
     const engine = web();
+    const worker = await startOn(engine, app);
     try {
-      await boot(engine, app);
-      expect(await openAttempt(engine, app, artifactsDir, 'g1')).toBe('Home');
-      const exhausted = new AbortController();
-      exhausted.abort();
-      await expect(engine.endAttempt!({ signal: exhausted.signal, timeoutMs: 0 })).resolves.toBeUndefined();
-      expect(await openAttempt(engine, app, artifactsDir, 'g2')).toBe('Home');
+      const first = await openHandle(worker);
+      const second = await openHandle(worker);
+      await openHome(engine, first.handle, app);
+      await openHome(engine, second.handle, app);
+      await surfaceOf(first.handle)!.page().evaluate(() => {
+        console.warn('from the first');
+        setTimeout(() => alert('nobody handles this'), 0);
+      });
+      await expect.poll(async () => {
+        await first.handle.flush(operation());
+        return first.errors.length;
+      }, { timeout: 5_000 }).toBe(1);
+      expect(first.errors).toEqual([expect.objectContaining({ code: 'INVALID_STATE', message: 'unhandled alert dialog: nobody handles this' })]);
+      expect(first.events).toContainEqual({ type: 'console', level: 'warning', text: 'from the first' });
+      // Reported once: neither the next flush nor the next step sees it again.
+      await first.handle.flush(operation());
+      expect(first.errors).toHaveLength(1);
+      expect(await openHome(engine, first.handle, app)).toBe('Home');
+      await second.handle.flush(operation());
+      expect(second.errors).toEqual([]);
+      expect(second.events.filter((event) => event.type === 'console')).toEqual([]);
+      await second.close();
+      await first.close();
     } finally {
-      await engine.endAttempt!(cleanup());
-      await engine.dispose!(cleanup());
+      await worker.dispose(cleanup());
+    }
+  });
+
+  it('treats a second dispose of a handle or a worker, and a worker disposed with a handle open, as no-ops', async () => {
+    const engine = web();
+    const worker = await startOn(engine, app);
+    const unused = await openHandle(worker);
+    await expect(unused.close()).resolves.toBeUndefined();
+    await expect(unused.close()).resolves.toBeUndefined();
+    const open = await openHandle(worker);
+    expect(await openHome(engine, open.handle, app)).toBe('Home');
+    await expect(worker.dispose(cleanup())).resolves.toBeUndefined();
+    await expect(worker.dispose(cleanup())).resolves.toBeUndefined();
+    await expect(open.close()).resolves.toBeUndefined();
+  });
+
+  it('stops waiting on a handle dispose once its budget is aborted, and recovers on the next handle', async () => {
+    const engine = web();
+    const worker = await startOn(engine, app);
+    try {
+      const first = await openHandle(worker);
+      expect(await openHome(engine, first.handle, app)).toBe('Home');
+      await expect(first.handle.dispose({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
+      const second = await openHandle(worker);
+      try {
+        expect(await openHome(engine, second.handle, app)).toBe('Home');
+      } finally {
+        await second.close();
+      }
+    } finally {
+      await worker.dispose(cleanup());
     }
   });
 
   it('cancels an in-flight operation when its signal aborts instead of waiting out Playwright', async () => {
     const engine = web();
-    await withAttempt(engine, app, artifactsDir, 'h1', async () => {
+    await withHandle(engine, app, async (handle) => {
       const controller = new AbortController();
       const started = Date.now();
-      const pending = engine.session!.open!(`${app.url}/slow`, operation('h1', controller.signal));
+      const pending = handle.navigate({ url: `${app.url}/slow` }, operation(controller.signal));
       setTimeout(() => controller.abort(), 100);
       await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
       expect(Date.now() - started).toBeLessThan(3_000);
     });
   });
 
-  it('round-trips persisted state through capture and restore, and reset drops it', async () => {
+  it('round-trips persisted state through storage get and set, and reset drops it', async () => {
     const engine = web();
-    await withAttempt(engine, app, artifactsDir, 's1', async () => {
+    await withHandle(engine, app, async (handle) => {
       const token = async (): Promise<string> => {
-        const [heading] = await engine.locate!(byRole('heading'), operation('s1'));
+        const [heading] = await handle.locate(byRole('heading'), operation());
         return heading?.name ?? '';
       };
-      await engine.session!.open!(`${app.url}/state?set=abc`, operation('s1'));
+      await handle.navigate({ url: `${app.url}/state?set=abc` }, operation());
       expect(await token()).toBe('abc');
-      const state = await engine.state!.capture(operation('s1'));
-      expect(state.format).toBe('playwright-storage-state');
+      const state = await handle.storage!.get(operation());
+      expect(state.data.type).toBe('application/json');
+      expect(JSON.parse(await state.data.text())).toMatchObject({ format: 'playwright-storage-state', version: 1 });
 
-      await engine.session!.reset!(operation('s1'));
-      await engine.session!.open!(`${app.url}/state`, operation('s1'));
+      await handle.reset(operation());
+      await handle.navigate({ url: `${app.url}/state` }, operation());
       expect(await token()).toBe('none');
 
-      await engine.state!.restore(state, operation('s1'));
-      await engine.session!.open!(`${app.url}/state`, operation('s1'));
+      await handle.storage!.set(state, operation());
+      await handle.navigate({ url: `${app.url}/state` }, operation());
       expect(await token()).toBe('abc');
 
-      // A restart keeps the persisted state and shows nothing until the harness reopens the app.
-      await engine.session!.restart!(operation('s1'));
-      expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
-      expect((await engine.observe!(operation('s1'))).location).toBe('about:blank');
-      await engine.session!.open!(`${app.url}/state`, operation('s1'));
+      // A restart keeps the persisted state and opens the app URL.
+      await handle.openApp({ restart: true }, operation());
+      expect((await handle.observe({}, operation())).location).toBe(`${app.url}/`);
+      await handle.navigate({ url: `${app.url}/state` }, operation());
       expect(await token()).toBe('abc');
 
       await expect(
-        engine.state!.restore({ format: 'playwright-storage-state', version: 1, data: '/etc/passwd' }, operation('s1')),
-      ).rejects.toMatchObject({ code: 'INVALID_STATE' });
+        handle.storage!.set({ data: new Blob([JSON.stringify({ format: 'playwright-storage-state', version: 1, state: '/etc/passwd' })]) }, operation()),
+      ).rejects.toMatchObject({ code: 'SESSION_INVALID' });
+      await expect(handle.storage!.set({ data: new Blob(['not json']) }, operation())).rejects.toMatchObject({ code: 'SESSION_INVALID' });
     });
   });
 
-  it('renders at deviceScaleFactor: app.screenshot() is at device pixels, the observation at CSS pixels', async () => {
+  it('refuses a malformed cookie, origin, or IndexedDB database before it replaces the live context', async () => {
+    const engine = web();
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/state?set=kept` }, operation());
+      const malformed = (state: object) => ({ data: new Blob([JSON.stringify({ format: 'playwright-storage-state', version: 1, state })]) });
+      for (const state of [
+        { cookies: [null], origins: [] },
+        { cookies: [{ name: 'a', value: 'b', domain: 'localhost' }], origins: [] },
+        { cookies: [], origins: [{ origin: 'http://localhost', localStorage: [null] }] },
+        { cookies: [], origins: [{ origin: 'https://example.com', localStorage: [], indexedDB: [{}] }] },
+        { cookies: [], origins: [{ origin: 'https://example.com', localStorage: [], indexedDB: [{ name: 'db', version: 1, stores: [{ name: 's', autoIncrement: false, records: [null], indexes: [] }] }] }] },
+      ]) {
+        await expect(handle.storage!.set(malformed(state), operation())).rejects.toMatchObject({ code: 'SESSION_INVALID' });
+      }
+      // The refused write left the context as it was: its storage still reads, and the app still shows what it set.
+      expect(JSON.parse(await (await handle.storage!.get(operation())).data.text())).toMatchObject({ format: 'playwright-storage-state', version: 1 });
+      await handle.navigate({ url: `${app.url}/state` }, operation());
+      const [heading] = await handle.locate(byRole('heading'), operation());
+      expect(heading?.name).toBe('kept');
+    });
+  });
+
+  it('keeps the live page, cookies and storage when Chromium rejects a restore', async () => {
+    const engine = web();
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/state?set=kept` }, operation());
+      const page = surfaceOf(engine)!.page();
+      await page.evaluate(() => {
+        document.cookie = 'user=alice';
+        sessionStorage.setItem('draft', 'unsaved');
+      });
+      const saved = await handle.storage!.get(operation());
+      const origin = { origin: app.url, localStorage: [] };
+      const cookie = { name: 'user', value: 'private-value', domain: 'localhost', path: '/' };
+      for (const state of [
+        { cookies: [], origins: [{ ...origin, indexedDB: [{ name: 'private-value', version: 0, stores: [] }] }] },
+        { cookies: [], origins: [{ ...origin, opfs: [{}] }] },
+        { cookies: [{ ...cookie, expires: -5 }], origins: [] },
+        { cookies: [cookie], origins: [{ origin: 'invalid-private-value', localStorage: [] }] },
+      ]) {
+        const data = new Blob([JSON.stringify({ format: 'playwright-storage-state', version: 1, state })]);
+        const restore = handle.storage!.set({ data }, operation());
+        await expect(restore).rejects.toMatchObject({
+          name: 'ConfigurationError', code: 'SESSION_INVALID', message: expect.not.stringContaining('private-value'),
+        });
+        await expect(restore).rejects.not.toHaveProperty('cause');
+        expect(surfaceOf(engine)!.page()).toBe(page);
+        expect(await page.evaluate(() => [document.cookie, localStorage.getItem('token'), sessionStorage.getItem('draft')]))
+          .toEqual(['user=alice', 'kept', 'unsaved']);
+        expect(await (await handle.storage!.get(operation())).data.text()).toBe(await saved.data.text());
+        expect(page.context().browser()!.contexts()).toEqual([page.context()]);
+      }
+      await handle.storage!.set(saved, operation());
+      expect(page.isClosed()).toBe(true);
+    });
+  });
+
+  it('keeps the page usable when the provider refuses a second context and still allows reset', async () => {
+    const engine = web();
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/state?set=kept` }, operation());
+      const page = surfaceOf(engine)!.page();
+      const browser = page.context().browser()!;
+      const open = browser.newContext.bind(browser);
+      const limited = vi.spyOn(browser, 'newContext').mockImplementation(async (options) => {
+        if (browser.contexts().length > 0) throw new Error('context limit');
+        return open(options);
+      });
+      try {
+        const saved = await handle.storage!.get(operation());
+        await expect(handle.storage!.set(saved, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+        expect(surfaceOf(engine)!.page()).toBe(page);
+        expect(await page.evaluate(() => localStorage.getItem('token'))).toBe('kept');
+        await handle.reset(operation());
+        expect(page.isClosed()).toBe(true);
+      } finally {
+        limited.mockRestore();
+      }
+    });
+  });
+
+  it('renders at deviceScaleFactor: screen.screenshot() is at device pixels, the observation at CSS pixels', async () => {
     const engine = web({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 2 });
-    await withAttempt(engine, app, artifactsDir, 'd1', async () => {
-      await engine.session!.open!(`${app.url}/form`, operation('d1'));
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/form` }, operation());
       expect(await surfaceOf(engine)!.page().evaluate(() => devicePixelRatio)).toBe(2);
 
-      const file = await engine.artifacts!.screenshot('scaled', operation('d1'));
-      expect(decodePng(new Uint8Array(readFileSync(path.join(artifactsDir, file))))).toMatchObject({ width: 800, height: 600 });
+      expect(decodePng(await blobBytes(handle.artifacts.screenshot({}, operation())))).toMatchObject({ width: 800, height: 600 });
 
-      const snapshot = await engine.observe!(operation('d1'), { pixels: true });
+      const snapshot = await handle.observe({ pixels: true }, operation());
       expect(snapshot.viewport).toEqual({ width: 400, height: 300 });
-      expect(snapshot.pixels).toMatchObject({ width: 400, height: 300, scale: 1 });
+      expect(snapshot.pixels).toEqual({ data: expect.any(Uint8Array), mediaType: 'image/png' });
+      expect(decodePng(snapshot.pixels!.data)).toMatchObject({ width: 400, height: 300 });
     });
   });
 
   it('keeps deviceScaleFactor on the contexts that replace the first: a state reset and a session restore', async () => {
     const engine = web({ viewport: { width: 400, height: 300 }, deviceScaleFactor: 2 });
-    await withAttempt(engine, app, artifactsDir, 'd2', async () => {
+    await withHandle(engine, app, async (handle) => {
       const ratio = (): Promise<number> => surfaceOf(engine)!.page().evaluate(() => devicePixelRatio);
-      await engine.session!.open!(`${app.url}/form`, operation('d2'));
-      const state = await engine.state!.capture(operation('d2'));
+      await handle.navigate({ url: `${app.url}/form` }, operation());
+      const state = await handle.storage!.get(operation());
 
-      await engine.session!.reset!(operation('d2'));
-      await engine.session!.open!(`${app.url}/form`, operation('d2'));
+      await handle.reset(operation());
+      await handle.navigate({ url: `${app.url}/form` }, operation());
       expect(await ratio()).toBe(2);
 
-      await engine.state!.restore(state, operation('d2'));
-      await engine.session!.open!(`${app.url}/form`, operation('d2'));
+      await handle.storage!.set(state, operation());
+      await handle.navigate({ url: `${app.url}/form` }, operation());
       expect(await ratio()).toBe(2);
     });
   });
 
   it('follows the window under viewport: null, reports the measured size, and swipes by it', async () => {
     const engine = web({ viewport: null });
-    await withAttempt(engine, app, artifactsDir, 'w1', async () => {
-      await engine.session!.open!(`${app.url}/form`, operation('w1'));
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/form` }, operation());
       const page = surfaceOf(engine)!.page();
       expect(page.viewportSize()).toBeNull();
       const measured = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
       expect(measured.width).toBeGreaterThan(0);
-      const snapshot = await engine.observe!(operation('w1'), { pixels: true });
+      const snapshot = await handle.observe({ pixels: true }, operation());
       expect(snapshot.viewport).toEqual(measured);
       expect(snapshot.pixels).toBeDefined();
 
       await page.setContent('<div style="height: 5000px">tall</div>');
-      await engine.perform!(snapshot.root.ref, { kind: 'swipe', direction: 'down' }, operation('w1'));
+      await handle.perform(snapshot.root.ref, { kind: 'swipe', direction: 'down' }, operation());
       await page.waitForFunction(() => window.scrollY > 0);
       expect(await page.evaluate(() => window.scrollY)).toBe(Math.round(measured.height / 2));
     });
@@ -1006,12 +1065,12 @@ describe('web engine lifecycle', () => {
       kind: 'query',
       query: { kind: 'testId', value: { kind: 'string', value, exact: true } },
     });
-    await withAttempt(engine, app, artifactsDir, 'tid1', async () => {
-      await engine.session!.open!(`${app.url}/`, operation('tid1'));
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/` }, operation());
       await surfaceOf(engine)!.page().setContent(
         '<button data-qa="go">Go</button><button data-testid="stop">Stop</button>',
       );
-      const observed = [...walk((await engine.observe!(operation('tid1'))).root)];
+      const observed = [...walk((await handle.observe({}, operation())).root)];
       const go = observed.find((node) => node.name === 'Go');
       const stop = observed.find((node) => node.name === 'Stop');
       expect(go?.testId).toBe('go');
@@ -1019,21 +1078,20 @@ describe('web engine lifecycle', () => {
       // The tree carries the id as a field, not as an attribute.
       expect(go?.attributes?.['data-qa']).toBeUndefined();
 
-      const located = await engine.locate!(byTestId('go'), operation('tid1'));
+      const located = await handle.locate(byTestId('go'), operation());
       expect(located.map((node) => node.testId)).toEqual(['go']);
-      expect(await engine.locate!(byTestId('stop'), operation('tid1'))).toEqual([]);
+      expect(await handle.locate(byTestId('stop'), operation())).toEqual([]);
     });
   });
 
   it('records a video per page at the viewport size: a restart and a state reset each continue in a new segment', async () => {
     const engine = web();
-    const videoDir = mkdtempSync(path.join(tmpdir(), 'e2e-video-'));
     const nodesOf = (snapshot: { root: SemanticNode }) => [...walk(snapshot.root)];
     const paint = watchPaint();
     const restores: (() => void)[] = [];
     try {
-      await withAttempt(engine, app, videoDir, 'v1', async () => {
-        await engine.session!.open!(`${app.url}/form`, operation('v1'));
+      await withHandle(engine, app, async (handle) => {
+        await handle.navigate({ url: `${app.url}/form` }, operation());
         const context = surfaceOf(engine)!.context();
         paint.watchContext(context);
         const browser = context.browser()!;
@@ -1044,150 +1102,128 @@ describe('web engine lifecycle', () => {
           return next;
         });
         restores.push(() => contextSpy.mockRestore());
-        await engine.artifacts!.startVideo!(operation('v1'));
+        await handle.artifacts.startVideo!(operation());
         const page = surfaceOf(engine)!.page();
         const viewport = page.viewportSize()!;
         // Observations, actions, and captures run as they would without a recording.
-        const observed = nodesOf(await engine.observe!(operation('v1'), { pixels: true }));
+        const observed = nodesOf(await handle.observe({ pixels: true }, operation()));
         const textbox = observed.find((node) => node.role === 'textbox' && node.name === 'First');
-        await engine.perform!(textbox!.ref, { kind: 'fill', value: 'recorded', sensitive: false }, operation('v1'));
-        await engine.artifacts!.screenshot('shot', operation('v1'));
+        await handle.perform(textbox!.ref, { kind: 'fill', value: 'recorded', sensitive: false }, operation());
+        await handle.artifacts.screenshot({}, operation());
         await paint.settle(surfaceOf(engine)!.page());
-        // A restart closes the page and opens another, blank until the harness
-        // reopens the app: the recording continues in a second segment.
-        await engine.session!.restart!(operation('v1'));
+        // A restart opens a new page and the recording continues in a second segment.
+        await handle.openApp({ restart: true }, operation());
         expect(surfaceOf(engine)!.page()).not.toBe(page);
-        expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
-        await engine.session!.open!(`${app.url}/form`, operation('v1'));
+        expect(surfaceOf(engine)!.page().url()).toBe(`${app.url}/`);
+        await handle.navigate({ url: `${app.url}/form` }, operation());
         await paint.settle(surfaceOf(engine)!.page());
         // A state reset recreates the context; the recording continues in a third.
-        await engine.session!.reset!(operation('v1'));
-        expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
-        await engine.session!.open!(`${app.url}/`, operation('v1'));
+        await handle.reset(operation());
+        expect(surfaceOf(engine)!.context().pages()).toHaveLength(0);
+        await handle.navigate({ url: `${app.url}/` }, operation());
         await paint.settle(surfaceOf(engine)!.page());
-        const segments = videoFiles(await engine.artifacts!.stopVideo!(operation('v1')));
-        expect(segments.map((segment) => segment.path)).toEqual([
-          'video/video.webm',
-          'video/video-part2.webm',
-          'video/video-part3.webm',
-        ]);
+        const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
+        // Each segment's file stays in the handle's directory until it is disposed, for the blob to read.
+        expect(['video.webm', 'video-part2.webm', 'video-part3.webm'].map((name) => existsSync(path.join(handle.dir, name)))).toEqual([true, true, true]);
+        expect(segments).toHaveLength(3);
         const viewer = surfaceOf(engine)!.page();
-        for (const segment of segments) {
-          const absolute = path.join(videoDir, segment.path);
-          expect(existsSync(absolute), segment.path).toBe(true);
-          expect(statSync(absolute).size).toBeGreaterThan(0);
+        for (const [index, segment] of segments.entries()) {
+          const label = `segment ${String(index + 1)}`;
+          expect(segment.data.type).toBe('video/webm');
+          expect(segment.data.size).toBeGreaterThan(0);
+          const webm = Buffer.from(await segment.data.arrayBuffer());
           // Every WebM file opens with the EBML magic.
-          expect(readFileSync(absolute).subarray(0, 4).toString('hex')).toBe('1a45dfa3');
+          expect(webm.subarray(0, 4).toString('hex')).toBe('1a45dfa3');
           expect(Number.isNaN(Date.parse(segment.startedAt))).toBe(false);
-          // Every segment shows the page at the attempt's viewport size: no
+          // Every segment shows the page at the handle's viewport size: no
           // grey padding from a screencast another client sized smaller, and
           // some ink, so the page painted into it.
-          const frame = await lastFrame(viewer, readFileSync(absolute));
-          expect({ width: frame.width, height: frame.height }, segment.path).toEqual(viewport);
-          expect(frame.padded, `${segment.path} padded`).toBeLessThan(0.01);
-          expect(frame.inked, `${segment.path} inked`).toBeGreaterThan(0.0005);
+          const frame = await lastFrame(viewer, webm);
+          expect({ width: frame.width, height: frame.height }, label).toEqual(viewport);
+          expect(frame.padded, `${label} padded`).toBeLessThan(0.01);
+          expect(frame.inked, `${label} inked`).toBeGreaterThan(0.0005);
         }
       });
     } finally {
       for (const restore of restores) restore();
       paint.restore();
-      rmSync(videoDir, { recursive: true, force: true });
     }
   });
 
-  it('records a video started mid-attempt at the viewport size, each time it starts', async () => {
+  it('records a video started mid-test at the viewport size, each time it starts', async () => {
     const engine = web();
-    const videoDir = mkdtempSync(path.join(tmpdir(), 'e2e-video-'));
     const paint = watchPaint();
     try {
-      await withAttempt(engine, app, videoDir, 'v3', async () => {
+      await withHandle(engine, app, async (handle) => {
         // A host that records on demand, after the page is open.
-        await engine.session!.open!(`${app.url}/`, operation('v3'));
+        await handle.navigate({ url: `${app.url}/` }, operation());
         paint.watchContext(surfaceOf(engine)!.context());
         const viewer = surfaceOf(engine)!.page();
         const viewport = viewer.viewportSize()!;
         const segments: VideoFile[] = [];
         for (const url of [`${app.url}/form`, `${app.url}/`]) {
-          await engine.artifacts!.startVideo!(operation('v3'));
-          await engine.session!.open!(url, operation('v3'));
+          await handle.artifacts.startVideo!(operation());
+          await handle.navigate({ url }, operation());
           await paint.settle(viewer);
-          segments.push(...videoFiles(await engine.artifacts!.stopVideo!(operation('v3'))));
+          segments.push(...videoFiles(await handle.artifacts.stopVideo!(operation())));
         }
-        expect(segments.map((segment) => segment.path)).toEqual(['video/video.webm', 'video/video-part2.webm']);
-        for (const segment of segments) {
-          const frame = await lastFrame(viewer, readFileSync(path.join(videoDir, segment.path)));
-          expect({ width: frame.width, height: frame.height }, segment.path).toEqual(viewport);
-          expect(frame.padded, `${segment.path} padded`).toBeLessThan(0.01);
-          expect(frame.inked, `${segment.path} inked`).toBeGreaterThan(0.0005);
+        expect(['video.webm', 'video-part2.webm'].map((name) => existsSync(path.join(handle.dir, name)))).toEqual([true, true]);
+        expect(segments).toHaveLength(2);
+        for (const [index, segment] of segments.entries()) {
+          const label = `segment ${String(index + 1)}`;
+          const frame = await lastFrame(viewer, Buffer.from(await segment.data.arrayBuffer()));
+          expect({ width: frame.width, height: frame.height }, label).toEqual(viewport);
+          expect(frame.padded, `${label} padded`).toBeLessThan(0.01);
+          expect(frame.inked, `${label} inked`).toBeGreaterThan(0.0005);
         }
       });
     } finally {
       paint.restore();
-      rmSync(videoDir, { recursive: true, force: true });
     }
   });
 
   it('rejects a video that cannot start and leaves the session working', async () => {
     const engine = web();
-    const videoDir = mkdtempSync(path.join(tmpdir(), 'e2e-video-'));
-    try {
-      await withAttempt(engine, app, videoDir, 'v4', async () => {
-        await engine.session!.open!(`${app.url}/`, operation('v4'));
-        const page = surfaceOf(engine)!.page();
-        const spy = vi.spyOn(page.screencast, 'start').mockRejectedValueOnce(new Error('screencast unavailable'));
-        try {
-          await expect(engine.artifacts!.startVideo!(operation('v4'))).rejects.toThrow('screencast unavailable');
-        } finally {
-          spy.mockRestore();
-        }
-        await engine.session!.open!(`${app.url}/form`, operation('v4'));
-        expect(surfaceOf(engine)!.page().url()).toBe(`${app.url}/form`);
-      });
-    } finally {
-      rmSync(videoDir, { recursive: true, force: true });
-    }
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/` }, operation());
+      const page = surfaceOf(engine)!.page();
+      const spy = vi.spyOn(page.screencast, 'start').mockRejectedValueOnce(new Error('screencast unavailable'));
+      try {
+        await expect(handle.artifacts.startVideo!(operation())).rejects.toThrow('screencast unavailable');
+      } finally {
+        spy.mockRestore();
+      }
+      await handle.navigate({ url: `${app.url}/form` }, operation());
+      expect(surfaceOf(engine)!.page().url()).toBe(`${app.url}/form`);
+    });
   });
 
-  it('opens the attempt page when the video starts', async () => {
+  it('waits for a navigation to attach video to the first page', async () => {
     const engine = web();
-    const videoDir = mkdtempSync(path.join(tmpdir(), 'e2e-video-'));
-    try {
-      await withAttempt(engine, app, videoDir, 'v2', async () => {
-        await engine.artifacts!.startVideo!(operation('v2'));
-        // The page exists before any navigation: the recording owns its screencast.
-        expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
-        await engine.session!.open!(`${app.url}/`, operation('v2'));
-        const segments = videoFiles(await engine.artifacts!.stopVideo!(operation('v2')));
-        expect(segments.map((segment) => segment.path)).toEqual(['video/video.webm']);
-        expect(statSync(path.join(videoDir, 'video/video.webm')).size).toBeGreaterThan(0);
-      });
-    } finally {
-      rmSync(videoDir, { recursive: true, force: true });
-    }
+    await withHandle(engine, app, async (handle) => {
+      await handle.artifacts.startVideo!(operation());
+      expect(surfaceOf(engine)!.context().pages()).toHaveLength(0);
+      await handle.navigate({ url: `${app.url}/` }, operation());
+      const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
+      const file = path.join(handle.dir, 'video.webm');
+      expect(segments).toHaveLength(1);
+      expect(segments[0]!.data.size).toBe(statSync(file).size);
+      expect(statSync(file).size).toBeGreaterThan(0);
+    });
   });
 
-  it('masks secure fields in artifact screenshots and restarts the counter per attempt', async () => {
+  it('masks secure fields in artifact screenshots', async () => {
     const engine = web();
-    const shotDir = mkdtempSync(path.join(tmpdir(), 'e2e-shot-'));
-    try {
-      await boot(engine, app);
-      await engine.startAttempt!(attempt('m1', shotDir));
-      await engine.session!.open!(`${app.url}/login`, operation('m1'));
-      expect(await engine.artifacts!.screenshot('first', operation('m1'))).toBe('screenshots/001-first.png');
-      await engine.endAttempt!(cleanup());
-
-      await engine.startAttempt!(attempt('m2', shotDir));
-      await engine.session!.open!(`${app.url}/login`, operation('m2'));
-      const nodes = await engine.locate!(byRole('textbox'), operation('m2'));
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/login` }, operation());
+      const nodes = await handle.locate(byRole('textbox'), operation());
       const user = nodes.find((node) => node.name === 'User');
       expect(user?.rect).toBeDefined();
-      const [password] = await engine.locate!({ kind: 'selector', selector: 'input[type=password]' }, operation('m2'));
+      const [password] = await handle.locate(selectorNode('input[type=password]'), operation());
       expect(password?.rect).toBeDefined();
-      await engine.perform!(password!.ref, { kind: 'fill', value: 'hunter2', sensitive: true }, operation('m2'));
+      await handle.perform(password!.ref, { kind: 'fill', value: 'hunter2', sensitive: true }, operation());
 
-      const relative = await engine.artifacts!.screenshot('login', operation('m2'));
-      expect(relative).toBe('screenshots/001-login.png');
-      const image = decodePng(new Uint8Array(readFileSync(path.join(shotDir, relative))));
+      const image = decodePng(await blobBytes(handle.artifacts.screenshot({}, operation())));
       const centre = (rect: NonNullable<SemanticNode['rect']>) =>
         [Math.round(rect.x + rect.width / 2), Math.round(rect.y + rect.height / 2)] as const;
       const [px, py] = centre(password!.rect!);
@@ -1195,10 +1231,6 @@ describe('web engine lifecycle', () => {
       // The password field is covered by the opaque mask; the plain field is not.
       expect(image.pixelAt(px, py).slice(0, 3)).toEqual([0, 0, 0]);
       expect(image.pixelAt(ux, uy).slice(0, 3)).toEqual([255, 255, 255]);
-    } finally {
-      await engine.endAttempt!(cleanup());
-      await engine.dispose!(cleanup());
-      rmSync(shotDir, { recursive: true, force: true });
-    }
+    });
   });
 });

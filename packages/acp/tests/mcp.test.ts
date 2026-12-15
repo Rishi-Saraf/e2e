@@ -63,7 +63,7 @@ afterEach(async () => {
 describe('MCP transport selection', () => {
   it('serves an HTTP client that offers an h2c upgrade', async () => {
     state.stream = true;
-    const server = await serveTools([]);
+    const server = await serveTools([], 'e2e_step');
     servers.push(server);
     const status = await new Promise<number | undefined>((resolve, reject) => {
       httpRequest(server.url, { headers: { connection: 'Upgrade', upgrade: 'h2c' } })
@@ -97,7 +97,7 @@ describe('MCP transport selection', () => {
   };
 
   it('answers a revision probe and lets the stdio relay exit on EOF', async () => {
-    const server = await serveTools([]);
+    const server = await serveTools([], 'e2e_step');
     servers.push(server);
     let failure: unknown;
     void server.failed.catch(error => { failure = error; });
@@ -124,7 +124,7 @@ describe('MCP transport selection', () => {
   });
 
   it('closes the stdio relay with an outstanding tool subscription', async () => {
-    const server = await serveTools([]);
+    const server = await serveTools([], 'e2e_step');
     servers.push(server);
     const { relay, exited, replies } = openRelay(server);
     const listen = {
@@ -146,7 +146,7 @@ describe('step-tool forwarding diagnostics', () => {
   it('sends a generic response and retains the original local failure', async () => {
     const error = new Error('cannot read synthetic-server-secret-271828');
     state.error = error;
-    const server = await serveTools([]);
+    const server = await serveTools([], 'e2e_step');
     servers.push(server);
     const response = await fetch(server.url, { method: 'POST', body: '{}' });
     expect(response.status).toBe(500);
@@ -159,7 +159,7 @@ describe('step-tool forwarding diagnostics', () => {
 
   it('retains an asynchronous response-stream error without sending its text', async () => {
     state.stream = true;
-    const server = await serveTools([]);
+    const server = await serveTools([], 'e2e_step');
     servers.push(server);
     const response = await fetch(server.url);
     const reader = response.body!.getReader();
@@ -179,7 +179,7 @@ describe('step-tool forwarding diagnostics', () => {
 
   it('cancels the response stream without failing the session when the client disconnects', async () => {
     state.stream = true;
-    const server = await serveTools([]);
+    const server = await serveTools([], 'e2e_step');
     servers.push(server);
     let failure: unknown;
     void server.failed.catch(error => { failure = error; });
@@ -196,14 +196,14 @@ describe('step-tool forwarding diagnostics', () => {
   it('propagates a forwarding failure during agent startup', async () => {
     const error = new Error('startup forwarding failed');
     state.error = error;
-    await expect(startSession(launch, [], new AbortController().signal)).rejects.toMatchObject({
+    await expect(startSession(launch, [], new AbortController().signal, vi.fn())).rejects.toMatchObject({
       message: `step-tool request forwarding failed: ${error.message}`,
       cause: error,
     });
   });
 
   it('interrupts an active agent turn with the forwarding cause', async () => {
-    const session = await startSession(launch, [], new AbortController().signal);
+    const session = await startSession(launch, [], new AbortController().signal, vi.fn());
     sessions.push(session);
     const error = new Error('active forwarding failed');
     state.error = error;

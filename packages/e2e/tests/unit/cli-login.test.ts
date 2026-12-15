@@ -39,6 +39,9 @@ function flowDouble(id: ProviderId): OAuthProvider {
     async refresh() {
       throw new Error('a login is never refreshed here');
     },
+    async models() {
+      return [];
+    },
   };
 }
 

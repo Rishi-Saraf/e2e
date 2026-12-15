@@ -39,6 +39,17 @@
       "index": 2,
       "total": 3
     },
+    "systemLoad": {
+      "workers": 4,
+      "cpus": 2,
+      "samples": 12,
+      "saturatedPercent": 75,
+      "peakCpuPercent": 100,
+      "peakEventLoopDelayMs": 640,
+      "peakMemoryPercent": 91,
+      "peakCgroupThrottledPercent": 38,
+      "warning": "runner ran near capacity (CPU 100%, memory 91%, event-loop lag 640ms, cgroup CPU throttled 38%; saturated 75% of run), which can cause timeouts and flakes; try lowering workers (currently 4) or sharding"
+    },
     "merge": {
       "shardDurationMs": 1800,
       "shards": [
@@ -65,7 +76,15 @@
           "id": "018f0f5c-7b2a-7abc-8abc-0123456789a2",
           "status": "failed",
           "exitCode": 1,
-          "configDigest": "0000000000000000000000000000000000000000000000000000000000000000"
+          "configDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "systemLoad": {
+            "workers": 2,
+            "cpus": 4,
+            "samples": 3,
+            "saturatedPercent": 0,
+            "peakCpuPercent": 41,
+            "peakEventLoopDelayMs": 12
+          }
         }
       ]
     },
@@ -78,22 +97,8 @@
         "environment": "test",
         "engine": {
           "name": "playwright",
-          "version": "1.0.0",
-          "spiVersion": 1
-        },
-        "capabilities": [
-          "actions",
-          "artifacts",
-          "location",
-          "observation",
-          "state",
-          "web"
-        ],
-        "artifactCapabilities": [
-          "screenshot",
-          "video"
-        ],
-        "stateCapability": true
+          "version": "1.0.0"
+        }
       }
     ],
     "serialGroups": [
@@ -845,7 +850,7 @@
                   "cache": {
                     "mode": "missed",
                     "reason": "gap",
-                    "derived": "tool-output",
+                    "derived": "minted-token",
                     "replayedActions": 0,
                     "totalActions": 2
                   },

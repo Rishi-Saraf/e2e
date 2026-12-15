@@ -6,7 +6,7 @@
 
 import type { Dialog as PwDialog } from 'playwright-core';
 import { EngineError } from '@e2e-dev/core/engine';
-import { ErrorLatch, isClassified, message } from './support.ts';
+import { BackgroundHandlers, isClassified, message } from './support.ts';
 
 /** A native dialog as a test's handler sees it. */
 export interface Dialog {
@@ -29,11 +29,8 @@ interface Registration {
 export class DialogRouter {
   private registrations: Registration[] = [];
 
-  /**
-   * `latch` is shared with the surface: a dialog failure and a route-handler
-   * failure surface through one check at the next step.
-   */
-  constructor(private readonly latch: ErrorLatch = new ErrorLatch()) {}
+  /** `handlers` is shared with the surface, whose `flush` waits for route and dialog handlers alike. */
+  constructor(private readonly handlers: BackgroundHandlers = new BackgroundHandlers()) {}
 
   /**
    * Registers a handler (the newest wins) and returns its idempotent
@@ -48,22 +45,17 @@ export class DialogRouter {
     };
   }
 
-  /** Rethrows an error latched by an unhandled or failing dialog handler. */
-  throwPending(): void {
-    this.latch.throwPending();
-  }
-
   /** Routes one native dialog to the newest registered handler; the attempt end waits for it. */
   dispatch(dialog: PwDialog): Promise<void> {
     const work = this.route(dialog);
-    this.latch.track('dialog', work);
+    this.handlers.track('dialog', work);
     return work;
   }
 
   private async route(dialog: PwDialog): Promise<void> {
     const handler = this.registrations.at(-1)?.handler;
     if (handler === undefined) {
-      this.latch.latch(
+      this.handlers.fail(
         new EngineError(
           'INVALID_STATE',
           `unhandled ${dialog.type()} dialog: ${dialog.message()}`,
@@ -99,7 +91,7 @@ export class DialogRouter {
         // same as a route handler's: decide, or the step fails naming you.
         if (!decided) {
           await dialog.dismiss().catch(() => undefined);
-          this.latch.latch(
+          this.handlers.fail(
             new EngineError(
               'INVALID_STATE',
               `dialog handler returned without calling accept or dismiss for ${dialog.type()} dialog: ${dialog.message()}`,
@@ -111,7 +103,7 @@ export class DialogRouter {
     } catch (cause) {
       // A failed assertion or a policy refusal keeps its code; only an
       // unclassified throw is the engine's to name.
-      this.latch.latch(
+      this.handlers.fail(
         isClassified(cause)
           ? cause
           : new EngineError('ENGINE_FAILURE', `dialog handler failed: ${message(cause)}`, {

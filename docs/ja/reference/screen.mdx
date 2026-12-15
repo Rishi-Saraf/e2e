@@ -7,6 +7,8 @@ description: "e2e の screen フィクスチャと Locator の API リファレ�
 
 `screen` フィクスチャはロケーターを作成します。`Locator` はクエリを保持し、アクション、読み取り、アサーションの実行時に対象を解決します。すべてのクエリはロケーターからも使え、そのサブツリー内を検索します。
 
+`screen` はテストの [`context`](/reference/context) における最初の screen です（Web では最初のタブ、Electron とデスクトップでは最初のウィンドウ、デバイスではアプリ）。テスト全体を通してその 1 つにとどまります。ポップアップや 2 つ目のウィンドウは [`context.waitForScreen()`](/reference/context#waitforscreen) または [`context.screens()`](/reference/context#screens) から取得する独立した screen になり、このページのすべての機能を備えています。
+
 ```ts title="tests/invoices.e2e.ts"
 import { expect, test } from 'e2e';
 
@@ -53,7 +55,7 @@ screen.getByRole('button', { name: 'Save', disabled: true }); // the object form
 screen.getByRole('heading', /welcome/i, { level: 1 });
 ```
 
-アクセシブルな名前は、第 2 引数に文字列または `RegExp` で渡し、その後にほかのオプションを指定します。オブジェクト形式の `{ name: 'Save' }` も同じクエリです。オプションは [`RoleOptions`](#types) で、`pressed` はトグルボタンの押下状態、`level` は 1〜6 の見出しレベルです。ラベルのないリスト項目やステータス内の可視コンテンツには、たとえば `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })` のようにテキストで絞り込んでください。
+アクセシブルな名前は、第 2 引数に文字列または `RegExp` で渡し、その後にほかのオプションを指定します。オブジェクト形式の `{ name: 'Save' }` も同じクエリです。オプションは [`RoleOptions`](#types) で、`pressed` はトグルボタンの押下状態、`level` は 1〜6 の見出しレベル、またはリスト項目・行・ツリー項目の `aria-level` です。`expanded: false` は閉じたメニューボタンなど折りたたまれたノードに一致します。展開できない、あるいはプラットフォームが報告しない（モバイルエンジンの Android スピナーなど）ため展開状態を持たないノードは、`expanded: true` にも `expanded: false` にも一致しませんが、[`.not.toBeExpanded()`](/reference/expect#tobechecked-tobeselected-and-tobeexpanded) はパスします。`checked`、`disabled`、`selected`、`pressed` の状態がない場合は `false` として扱われます（Web エンジンでは、Playwright がそれらに対応しないロールでの `checked`、`selected`、`pressed` を拒否します）。ラベルのないリスト項目やステータス内の可視コンテンツには、たとえば `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })` のようにテキストで絞り込んでください。
 
 <Note>
 ロールクエリは、描画されていないノードや `aria-hidden` の下にあるノードなど、アクセシビリティツリーから隠されたノードには一致しません。ほかのクエリの `visible: true` は、`toBeVisible()` と同じ判定で、描画されるノードだけを残します。そのため、`aria-hidden` でも描画されるノードは可視とみなします。[非表示の重複要素](#hidden-duplicates)を参照してください。デバイスやデスクトップアプリでは、ロールクエリはエンジンが非表示とマークしたノードをすべて除外します。これには画面外にスクロールされた要素も含まれる場合があります。各エンジンが何を非表示とみなすかは、[モバイル](/reference/mobile#visibility)と[デスクトップ](/reference/desktop#visibility)を参照してください。
@@ -121,6 +123,10 @@ getByPlaceholder(text: TextMatch, options?: TextMatchOptions): Locator;
 ```ts
 await screen.getByPlaceholder('Search memory...').fill('launch');
 ```
+
+<Note>
+Web エンジンでは、`RegExp` は空白を正規化したテキストではなく生の `placeholder` 属性をテストし、`{ exact: false }` は `toLowerCase()` ではなく Unicode `RegExp`（`iu`）のルールで大文字・小文字を区別せず照合します。
+</Note>
 
 #### `getByText`
 
@@ -402,7 +408,9 @@ scrollUntilVisible(
 
 ```ts
 await screen.scrollUntilVisible(screen.getByRole('button', 'Accept'));
-await screen.getByTestId('feed').scrollUntilVisible(row);
+
+const feed = screen.getByTestId('feed');
+await feed.scrollUntilVisible(feed.getByText('Design review'));
 ```
 
 | オプション | 型 | デフォルト |
@@ -560,6 +568,61 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
 | `ASSERTION_FAILED` | [`expect.poll`](/reference/expect#polling-a-value) の読み取り内で呼び出した場合。ポーリングがタイムアウトするまで読み取りを再試行します。読み取りの外で呼び出してください。 |
 | `STEP_NOT_AWAITED` | await していない `screen.pause()` が待機中のまま、テスト本体が戻った場合。テストは一時停止の行で失敗します。呼び出しの前に `await` を付けてください。 |
 | `RUNNER_BUSY` | 実行にターミナルがなく、ディレクトリ内の別の実行がすでに `e2e run --step` で操作されている場合。`e2e run --step stop` でその実行を終了するか、このテストをターミナルで実行してください。別の実行が終わると、この実行の次の `screen.pause()` でテストは一時停止します。 |
+
+### キーボード
+
+| メソッド | 戻り値 |
+| --- | --- |
+| [`screen.keyboard.type`](#screen-keyboard-type) | `Promise<void>` |
+| [`screen.keyboard.press`](#screen-keyboard-press) | `Promise<void>` |
+| [`screen.keyboard.dismiss`](#screen-keyboard-dismiss) | `Promise<void>` |
+
+`e2e` 0.27.0 から利用できます。
+
+`screen.keyboard` は、この screen 上でフォーカスを持っている要素にキーを送信します。`type` と `press` はキーボードを持つすべてのエンジンで動作し、各呼び出しはステップとして記録されます。名前で指定できる要素がある場合は、[`locator.fill`](#fill) や [`locator.press`](#press) を優先してください。ロケーターには `keyboard` がありません。
+
+バックグラウンドのタブや Electron ウィンドウでは、その画面をアクティブにすることなくキーが届きます。デスクトップでは OS が最前面のウィンドウにキーを送るため、まずそのウィンドウが前面に出ます。
+
+#### `screen.keyboard.type`
+
+プレーンテキストをキーストロークとして入力します。
+
+```ts
+await screen.getByRole('textbox', 'Note').focus();
+await screen.keyboard.type('order 7', { timeout: 10_000 }); // default: actionTimeout
+```
+
+| エラー | 発生条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `text` が文字列でない、または `Secret` の場合（シークレットはキーストロークとして入力しない [`locator.fill`](#fill) で入力してください）。`timeout` 以外のオプションが指定された場合。 |
+| `UNSUPPORTED_CAPABILITY` | エンジンがキーボードを宣言していない場合。 |
+
+#### `screen.keyboard.press`
+
+`Enter`、`Escape`、`Shift+Tab`、または 1 文字といった単一のキーや組み合わせを送信します。
+
+```ts
+await screen.keyboard.press('Escape');
+```
+
+| エラー | 発生条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `key` が文字列でない、有効なキー名でない、または `timeout` 以外のオプションが指定された場合。 |
+| `UNSUPPORTED_CAPABILITY` | エンジンがキーボードを宣言していない場合。 |
+
+#### `screen.keyboard.dismiss`
+
+モバイル専用です。[`device.dismissKeyboard`](/reference/mobile#dismisskeyboard) と同様にオンスクリーンキーボードを閉じ、同じ条件で失敗します。
+
+```ts
+await screen.keyboard.dismiss({ timeout: 10_000 }); // default: actionTimeout
+```
+
+`@e2e-dev/mobile` から `test` をインポートしている場合に `screen` に含まれます。
+
+| エラー | 発生条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `timeout` 以外のオプションが指定された場合。 |
 
 ### ロケーターのアクション
 
@@ -1296,4 +1359,4 @@ export type Momentum = 'none' | 'slow' | 'fast';
 
 ## 関連項目
 
-[`expect`](/reference/expect) はロケーターの状態を待ちます。[`browser`](/reference/web) フィクスチャは、CSS ロケーターとフレームの操作を追加します。
+[`expect`](/reference/expect) はロケーターの状態を待ちます。[`browser`](/reference/web) フィクスチャは、CSS ロケーターとフレームの操作を追加します。[`context`](/reference/context) はテストのその他の screen を保持します。

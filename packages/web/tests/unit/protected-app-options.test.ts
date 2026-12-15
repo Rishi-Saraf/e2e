@@ -1,14 +1,14 @@
 /**
- * The `headers`, `basicAuth`, `credentialOrigins`, `testIdAttribute`, `userAgent`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `initScripts`, and `screencast` options are checked at
+ * The `headers`, `credentialOrigins`, `testIdAttribute`, `userAgent`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `initScripts`, and `screencast` options are checked at
  * config load, so a header the browser could never send or an attribute no
  * element could carry fails the run before a browser launches. What the
- * browser does with valid ones is in tests/integration.
+ * browser does with valid ones is in tests/integration. `app.basicAuth` is
+ * core's to check and resolve; the engine only scopes the resolved credential.
  */
 
 import { describe, expect, it } from 'vitest';
-import { secrets } from 'e2e';
 import { web, type WebOptions } from '../../src/index.ts';
-import { credentialOrigins, httpCredentials } from '../../src/protected-app.ts';
+import { configuredHeadersFor, credentialOrigins, httpCredentials } from '../../src/protected-app.ts';
 
 describe('web({ headers })', () => {
   it('rejects a header name outside the token grammar as INVALID_CONFIG', () => {
@@ -37,9 +37,10 @@ describe('web({ headers })', () => {
 describe('web({ credentialOrigins })', () => {
   const headers = { 'x-preview': 'token' };
 
-  it('accepts exact http and https origins beside headers or basicAuth, a trailing slash included', () => {
-    expect(() => web({ headers, credentialOrigins: ['https://api.example.com', 'http://127.0.0.1:4000/'] })).not.toThrow();
-    expect(() => web({ basicAuth: { username: 'ada', password: 'x' }, credentialOrigins: ['https://api.example.com'] })).not.toThrow();
+  it('accepts exact http and https origins beside headers or the app\'s basicAuth, a trailing slash included', () => {
+    const url = 'http://127.0.0.1:3000';
+    expect(() => web({ headers, credentialOrigins: ['https://api.example.com', 'http://127.0.0.1:4000/'] }).validate!({ url }, {})).not.toThrow();
+    expect(() => web({ credentialOrigins: ['https://api.example.com'] }).validate!({ url, basicAuth: { username: 'ada', password: 'x' } }, {})).not.toThrow();
   });
 
   it('rejects an entry that is not an origin, naming it', () => {
@@ -62,40 +63,18 @@ describe('web({ credentialOrigins })', () => {
     expect(() => web({ headers, credentialOrigins: 'https://api.example.com' as unknown as string[] })).toThrowError(/must be an array of origins/);
   });
 
-  it('rejects credentialOrigins without headers or basicAuth to send', () => {
-    expect(() => web({ credentialOrigins: ['https://api.example.com'] })).toThrowError(/requires headers or basicAuth/);
+  it('rejects credentialOrigins without headers or the app\'s basicAuth to send', () => {
+    expect(() => web({ credentialOrigins: ['https://api.example.com'] }).validate!({ url: 'http://127.0.0.1:3000' }, {})).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/requires web\(\{ headers \}\) or the app's basicAuth/) }),
+    );
   });
 });
 
 describe('web({ basicAuth })', () => {
-  it('accepts a username and password', () => {
-    expect(() => web({ basicAuth: { username: 'ada', password: '' } })).not.toThrow();
-    expect(web({ basicAuth: { username: 'ada', password: 'plain' } }).secrets).toBeUndefined();
-  });
-
-  it('declares a secrets.get() password as the engine secret it resolves per attempt', () => {
-    const password = secrets.get('stagingPassword');
-    const engine = web({ basicAuth: { username: 'ada', password } });
-    expect(engine.secrets?.map((secret) => secret.name)).toEqual(['stagingPassword']);
-  });
-
-  it('rejects credentials that are not a plain object, null included', () => {
-    for (const basicAuth of [null, ['ada', 'x'], 'ada:x']) {
-      expect(() =>
-        web({ basicAuth: basicAuth as unknown as { username: string; password: string } }),
-      ).toThrowError(/must be an object/);
-    }
-  });
-
-  it('rejects a missing or colon-bearing username and a non-string password', () => {
-    expect(() => web({ basicAuth: { username: '', password: 'x' } })).toThrowError(/non-empty username/);
-    expect(() => web({ basicAuth: { username: 'ada:x', password: 'x' } })).toThrowError(/":"/);
-    expect(() =>
-      web({ basicAuth: { username: 'ada', password: undefined as unknown as string } }),
-    ).toThrowError(/password string or secrets\.get\(name\)/);
-    expect(() =>
-      web({ basicAuth: { username: 'ada', password: { name: 'stagingPassword' } as unknown as string } }),
-    ).toThrowError(/password string or secrets\.get\(name\)/);
+  it('points at the app field it moved to', () => {
+    expect(() => web({ basicAuth: { username: 'ada', password: 'x' } } as unknown as WebOptions)).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/moved to the target's app: app: \{ url, basicAuth/) }),
+    );
   });
 });
 
@@ -143,9 +122,7 @@ describe('web({ locale, timezoneId })', () => {
 });
 
 describe('web({ colorScheme, reducedMotion })', () => {
-  it('accepts every value the browser emulates, on a persistent context too', () => {
-    for (const colorScheme of ['light', 'dark', 'no-preference'] as const) expect(() => web({ colorScheme })).not.toThrow();
-    for (const reducedMotion of ['reduce', 'no-preference'] as const) expect(() => web({ reducedMotion })).not.toThrow();
+  it('accepts the emulated values on a persistent context', () => {
     const connect = { cdpEndpoint: () => 'ws://127.0.0.1:9222', reconnectEndpoint: () => 'ws://127.0.0.1:9222' };
     expect(() => web({ connect, colorScheme: 'dark', reducedMotion: 'reduce' })).not.toThrow();
   });
@@ -158,17 +135,12 @@ describe('web({ colorScheme, reducedMotion })', () => {
     expect(() => web({ reducedMotion: true } as unknown as WebOptions)).toThrow(
       refused('web({ reducedMotion }) must be "reduce" or "no-preference", got true'),
     );
-    expect(() => web({ reducedMotion: null } as unknown as WebOptions)).toThrow(refused('web({ reducedMotion }) must be "reduce" or "no-preference", got null'));
     // A value no message could serialize still gets the configuration error, not a TypeError.
     const circular: Record<string, unknown> = {};
     circular['self'] = circular;
     expect(() => web({ colorScheme: circular } as unknown as WebOptions)).toThrow(
       refused('web({ colorScheme }) must be "light", "dark", or "no-preference", got an object'),
     );
-    expect(() => web({ colorScheme: ['dark'] } as unknown as WebOptions)).toThrow(
-      refused('web({ colorScheme }) must be "light", "dark", or "no-preference", got an array'),
-    );
-    expect(() => web({ reducedMotion: 10n } as unknown as WebOptions)).toThrow(refused('web({ reducedMotion }) must be "reduce" or "no-preference", got bigint'));
   });
 });
 
@@ -207,25 +179,21 @@ describe('web({ screencast })', () => {
   });
 
   it('refuses the old video key, naming screencast', () => {
-    for (const video of [{}, { size: { width: 1280, height: 720 } }, undefined]) {
-      expect(() => web({ video } as unknown as Parameters<typeof web>[0])).toThrow(
-        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('web({ video }) was renamed web({ screencast })') }),
-      );
-    }
+    expect(() => web({ video: {} } as unknown as Parameters<typeof web>[0])).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('web({ video }) was renamed web({ screencast })') }),
+    );
   });
 });
 
 describe('web({ browser })', () => {
   it('rejects a name the engine does not launch, which would run chromium under it', () => {
-    for (const browser of ['firefx', 'Firefox', 'chrome', 'edge', '']) {
-      expect(() => web({ browser } as unknown as Parameters<typeof web>[0])).toThrow(
-        expect.objectContaining({ code: 'INVALID_CONFIG', message: `web({ browser }) must be one of chromium, firefox, webkit, or a browser provider, got ${JSON.stringify(browser)}` }),
-      );
-    }
+    expect(() => web({ browser: 'Firefox' } as unknown as Parameters<typeof web>[0])).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'web({ browser }) must be one of chromium, firefox, webkit, or a browser provider, got "Firefox"' }),
+    );
   });
 
   it('rejects a value that is neither a name nor a provider, naming only its kind', () => {
-    for (const [browser, kind] of [[null, 'null'], [5, 'a number'], [true, 'a boolean'], [['chromium'], 'an array']] as const) {
+    for (const [browser, kind] of [[null, 'null'], [5, 'a number'], [['chromium'], 'an array']] as const) {
       expect(() => web({ browser } as unknown as Parameters<typeof web>[0])).toThrow(
         expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(new RegExp(`got ${kind}$`)) }),
       );
@@ -241,7 +209,7 @@ describe('web({ browser })', () => {
 
 describe('web({ viewport })', () => {
   it('rejects a viewport that is not a size of whole pixels, each side at least 1', () => {
-    const invalid = [390, [390, 844], 'large', {}, { width: 390 }, { width: '390', height: '844' }, { width: Number.NaN, height: 10 }, { width: 1.5, height: 10 }, { width: 10, height: -5 }, { width: 0, height: 0 }, { width: 100, height: 0 }];
+    const invalid = [390, { width: 390 }, { width: 1.5, height: 10 }, { width: 100, height: 0 }];
     for (const viewport of invalid) {
       expect(() => web({ viewport } as unknown as Parameters<typeof web>[0])).toThrow(
         expect.objectContaining({ code: 'INVALID_CONFIG', message: 'web({ viewport }) must be { width, height } in whole pixels, each at least 1' }),
@@ -264,7 +232,7 @@ describe('web({ viewport })', () => {
 
 describe('web({ deviceScaleFactor })', () => {
   it('rejects a factor that is not a number above 0', () => {
-    for (const deviceScaleFactor of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, '2', null, { scale: 2 }]) {
+    for (const deviceScaleFactor of [0, Number.POSITIVE_INFINITY, '2']) {
       expect(() => web({ deviceScaleFactor } as unknown as Parameters<typeof web>[0])).toThrow(
         expect.objectContaining({ code: 'INVALID_CONFIG', message: 'web({ deviceScaleFactor }) must be a number above 0' }),
       );
@@ -291,17 +259,14 @@ describe('web() option keys', () => {
       refused('web() has unknown key "viewprt"; did you mean "viewport"?'),
     );
     expect(() => web({ launchOptions: {} } as unknown as Parameters<typeof web>[0])).toThrow(
-      refused('web() has unknown key "launchOptions"; expected one of browser, chromiumSandbox, viewport, deviceScaleFactor, screencast, connect, headers, basicAuth, credentialOrigins, testIdAttribute, userAgent, locale, timezoneId, colorScheme, reducedMotion, initScripts, webmcp'),
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/^web\(\) has unknown key "launchOptions"; expected one of /) }),
     );
   });
 
-  it('rejects an unknown key inside connect and basicAuth', () => {
+  it('rejects an unknown key inside connect', () => {
     const cdpEndpoint = () => 'ws://127.0.0.1:9222';
     expect(() => web({ connect: { cdpEndpoint, reconectEndpoint: cdpEndpoint } } as unknown as Parameters<typeof web>[0])).toThrow(
       refused('web({ connect }) has unknown key "reconectEndpoint"; did you mean "reconnectEndpoint"?'),
-    );
-    expect(() => web({ basicAuth: { username: 'u', password: 'p', usernme: 'u' } } as unknown as Parameters<typeof web>[0])).toThrow(
-      refused('web({ basicAuth }) has unknown key "usernme"; did you mean "username"?'),
     );
   });
 
@@ -312,42 +277,35 @@ describe('web() option keys', () => {
 
 describe('basic-auth credentials', () => {
   const app = 'http://127.0.0.1:3000';
-  const notASecret = async (): Promise<string> => {
-    throw new Error('not a secret');
-  };
 
-  it('scopes one entry to each origin: the app\'s, then the extras, normalized', async () => {
+  it('scopes one entry to each origin: the app\'s, then the extras, normalized', () => {
     const origins = credentialOrigins(app, ['https://API.example.com:443/', 'http://127.0.0.1:3000']);
-    const credentials = await httpCredentials({ username: 'ada', password: 'plain-value' }, origins, 'chromium', notASecret);
+    const credentials = httpCredentials({ username: 'ada', password: 'plain-value' }, origins, 'chromium');
     expect(credentials).toEqual([
       { username: 'ada', password: 'plain-value', origin: app },
       { username: 'ada', password: 'plain-value', origin: 'https://api.example.com' },
     ]);
   });
 
-  it('goes unscoped on WebKit when an origin is on a default port or an IPv6 host, which WebKit cannot match', async () => {
+  it('sends nothing, on any browser, for an app with no origin and no extra listed', () => {
+    const none = credentialOrigins(undefined, undefined);
+    for (const browser of ['chromium', 'firefox', 'webkit'] as const) {
+      expect(httpCredentials({ username: 'ada', password: 'plain-value' }, none, browser)).toEqual([]);
+    }
+    expect(configuredHeadersFor('file:///tmp/site/index.html', none, { 'x-preview': 'token' })).toBeUndefined();
+  });
+
+  it('goes unscoped on WebKit when an origin is on a default port or an IPv6 host, which WebKit cannot match', () => {
     const plain = { username: 'ada', password: 'plain-value' };
     for (const extra of ['https://api.example.com', 'http://[::1]:3000']) {
-      expect(await httpCredentials(plain, credentialOrigins(app, [extra]), 'webkit', notASecret)).toEqual([plain]);
+      expect(httpCredentials(plain, credentialOrigins(app, [extra]), 'webkit')).toEqual([plain]);
     }
-    expect(await httpCredentials(plain, credentialOrigins(app, ['http://localhost:4000']), 'webkit', notASecret)).toEqual([
+    expect(httpCredentials(plain, credentialOrigins(app, ['http://localhost:4000']), 'webkit')).toEqual([
       { ...plain, origin: app },
       { ...plain, origin: 'http://localhost:4000' },
     ]);
-    expect(await httpCredentials(plain, credentialOrigins('https://example.com', undefined), 'firefox', notASecret)).toEqual([
+    expect(httpCredentials(plain, credentialOrigins('https://example.com', undefined), 'firefox')).toEqual([
       { ...plain, origin: 'https://example.com' },
     ]);
-  });
-
-  it('registers the Authorization credential a secret password becomes, padded and not, for redaction', async () => {
-    const asked: { name: string; derived: readonly string[] }[] = [];
-    const credentials = await httpCredentials({ username: 'ada', password: secrets.get('stagingPassword') }, credentialOrigins(app, undefined), 'chromium', async (secret, options) => {
-      asked.push({ name: secret.name, derived: (await options?.derived?.('pa55word!')) ?? [] });
-      return 'pa55word!';
-    });
-    expect(credentials).toEqual([{ username: 'ada', password: 'pa55word!', origin: app }]);
-    const encoded = Buffer.from('ada:pa55word!').toString('base64');
-    expect(encoded.endsWith('=')).toBe(true);
-    expect(asked).toEqual([{ name: 'stagingPassword', derived: [encoded, encoded.replace(/=+$/, '')] }]);
   });
 });

@@ -1,7 +1,7 @@
 /** The electron engine's intake: `Runtime.evaluate` carries its reader into a window of the Electron it pins. */
 
 import { DevTools, startWithReaderScripts, type PageRead, type PageReadOptions } from '../../../packages/electron/src/devtools.ts';
-import { readWindow } from '../../../packages/electron/src/locate.ts';
+import { locateIn, readWindow } from '../../../packages/electron/src/locate.ts';
 import type { PageTarget } from '../../../packages/electron/src/page.ts';
 import ensureElectron from '../../../packages/electron/tests/integration/electron-binary.ts';
 import { openTestWindow } from '../../../packages/electron/tests/integration/test-window.ts';
@@ -36,20 +36,34 @@ export const electronIntake: Intake = {
       await opened.close();
       throw cause;
     }
+    const load = async (url: string): Promise<void> => {
+      const loaded = new Promise<void>((resolve) => {
+        const off = session.on('Page.loadEventFired', () => {
+          off();
+          resolve();
+        });
+      });
+      await session.send('Page.navigate', { url });
+      await loaded;
+      page.documentChanged();
+    };
     return {
       async read(url) {
-        const loaded = new Promise<void>((resolve) => {
-          const off = session.on('Page.loadEventFired', () => {
-            off();
-            resolve();
-          });
-        });
-        await session.send('Page.navigate', { url });
-        await loaded;
-        page.documentChanged();
+        await load(url);
         devtools.documents = [];
-        const read = await readWindow(devtools, window, 'tree', { testIdAttribute: TEST_ID_ATTRIBUTE, open: [window] });
+        const read = await readWindow(devtools, window, 'tree', { testIdAttribute: TEST_ID_ATTRIBUTE });
         return { documents: devtools.documents, tree: read.root };
+      },
+      async locate(url, expressions) {
+        await load(url);
+        const located = [];
+        // Matches `ElectronSurface.locate` without its running-app check or timeout budget.
+        for (const expression of expressions) {
+          located.push((await locateIn(devtools, window, expression, { testIdAttribute: TEST_ID_ATTRIBUTE })).nodes);
+          devtools.documents = [];
+        }
+
+        return located;
       },
       close: () => opened.close(),
     };

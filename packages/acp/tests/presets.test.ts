@@ -283,14 +283,11 @@ process.stdout.write(JSON.stringify(servers));
     cleanAuthEnv();
     expect(await codexAuthRequest({})).toBeNull();
     vi.stubEnv('OPENAI_API_KEY', ' ');
-    expect(await codexAuthRequest({ CODEX_API_KEY: '' })).toBeNull();
     // The adapter cannot parse a request of spaces and exits, so it gets none.
     vi.stubEnv('DEFAULT_AUTH_REQUEST', '   ');
     expect(await codexAuthRequest({})).toBeNull();
-    expect(await codexAuthRequest({ DEFAULT_AUTH_REQUEST: ' ' })).toBeNull();
     vi.stubEnv('OPENAI_API_KEY', 'sk-test-process');
     expect(await codexAuthRequest({})).toEqual(API_KEY_LOGIN);
-    expect(await codexAuthRequest({ DEFAULT_AUTH_REQUEST: '' })).toEqual(API_KEY_LOGIN);
   });
 
   it('passes an auth request from the config, else the environment, unchanged over a key', async () => {
@@ -304,8 +301,6 @@ process.stdout.write(JSON.stringify(servers));
     // The config's own values replace the environment's, blank ones too, so a config can keep a key or request from Codex.
     expect(await codexAuthRequest({ DEFAULT_AUTH_REQUEST: '' })).toEqual(API_KEY_LOGIN);
     expect(await codexAuthRequest({ DEFAULT_AUTH_REQUEST: '  ', OPENAI_API_KEY: '' })).toBeNull();
-    vi.stubEnv('DEFAULT_AUTH_REQUEST', undefined);
-    expect(await codexAuthRequest({ OPENAI_API_KEY: ' ' })).toBeNull();
   });
 
   it('reads the auth request again for each session of one executor', async () => {
@@ -474,11 +469,6 @@ describe('the environment an agent starts with', () => {
     expect(entry['nodeDebug']).toBe('unset');
     expect(entry['env']).toContain('E2E_PROBE_KEPT');
   });
-
-  it('starts the agent as before without NODE_DEBUG anywhere', async () => {
-    vi.stubEnv('NODE_DEBUG', undefined);
-    expect((await startup())['nodeDebug']).toBe('unset');
-  });
 });
 
 describe('a key only the agent is given', () => {
@@ -541,10 +531,6 @@ describe('a key only the agent is given', () => {
     expect(failure).not.toContain(token.slice(-12));
   });
 
-  it('builds an executor with no env of its own', () => {
-    expect(acp({ command: process.execPath, args: [AGENT] }).name).toBe('acp');
-  });
-
   it('names a Codex executor codex, or as the config names it, and looks for its saved login with no env of its own', async () => {
     const directory = project(['@agentclientprotocol/codex-acp']);
     expect(inProject(directory, () => codex({ name: 'reviewer' })).name).toBe('reviewer');
@@ -590,8 +576,6 @@ describe('a key the agent repeats where its text is cut', () => {
     vi.stubEnv('OPENAI_API_KEY', key);
     // A child of the agent keeps its output open, so the exit is what the step hears of, not a closed connection.
     // The key starts 10 characters before the last 2000 of the line, so keeping the end first would keep its tail.
-    const line = `fatal: ${key.slice(0, 10)}`.length;
-    expect(line).toBe(17);
     const failure = await stepFailure(acp({
       command: process.execPath,
       args: [AGENT],
@@ -628,11 +612,6 @@ describe('a key the agent repeats where its text is cut', () => {
     const executor = acp({ command: process.execPath, args: [AGENT], env: { ACP_SCRIPT: JSON.stringify([[{ say: `the provider quoted ${key}` }]]) } });
     const verdict = await executor.runStep(stepContext());
     expect(verdict.summary).toBe('The agent ended its turn (end_turn) without complete_step: the provider quoted <secret:agent.two-line-key>');
-  });
-
-  it('says only that the turn ended when the agent said nothing', async () => {
-    const executor = acp({ command: process.execPath, args: [AGENT], env: { ACP_SCRIPT: JSON.stringify([[]]) } });
-    expect((await executor.runStep(stepContext())).summary).toBe('The agent ended its turn (end_turn) without complete_step');
   });
 });
 

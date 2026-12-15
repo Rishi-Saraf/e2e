@@ -108,12 +108,53 @@ export function describeDelta(
   const startKeys = new Set(start.map((anchor) => anchor.key));
   const endKeys = new Set(end.map((anchor) => anchor.key));
   const appeared = deltaSide(end, start, (anchor) => startKeys.has(anchor.key), routeMoved);
-  const gone = deltaSide(start, end, (anchor) => endKeys.has(anchor.key) || anchorIn(anchor.descriptor, end), routeMoved);
+  const candidates = anchorCandidates(end);
+  const gone = deltaSide(start, end, ({ key, descriptor }) => endKeys.has(key) || anchorIn(descriptor, candidates(descriptor)), routeMoved);
   const pick = (side: DeltaSide, other: DeltaSide) => {
     const kept = side.stable.length > 0 ? side.stable : other.stable.length > 0 ? side.withCounts : side.all;
     return kept.slice(0, MAX_TRACE_ANCHORS).map((anchor) => anchor.descriptor);
   };
   return { appeared: pick(appeared, gone), gone: pick(gone, appeared) };
+}
+
+/**
+ * On an exact-key miss, search the smallest group sharing a required field.
+ * A whole form can share one value but have a different name for each input.
+ */
+function anchorCandidates(nodes: readonly AnchorNode[]): (anchor: TraceTargetDescriptor) => readonly AnchorNode[] {
+  const fields = ['value', 'name', 'text', 'placeholder', 'testId'] as const;
+  const groups = new Map<(typeof fields)[number], Map<string, AnchorNode[]>>();
+  /** Build each index on demand so a unique value needs no other indexes. */
+  const group = (field: (typeof fields)[number], key: string): readonly AnchorNode[] => {
+    let buckets = groups.get(field);
+    if (buckets === undefined) {
+      buckets = new Map<string, AnchorNode[]>();
+      for (const node of nodes) {
+        const value = node.descriptor[field];
+        if (value === undefined) continue;
+        const bucket = buckets.get(value);
+        if (bucket === undefined) buckets.set(value, [node]);
+        else bucket.push(node);
+      }
+      groups.set(field, buckets);
+    }
+    return buckets.get(key) ?? [];
+  };
+  return (anchor) => {
+    // Alerts match after masking volatile text, so raw text cannot narrow them.
+    if (isAlert(anchor)) return nodes;
+    let best = nodes;
+    for (const field of fields) {
+      const key = anchor[field];
+      if (key === undefined) continue;
+      // A semantic match can survive a changed test id.
+      if (field === 'testId' && descriptorTiers(anchor).some((tier) => tier.kind === 'semantic')) continue;
+      const matches = group(field, key);
+      if (matches.length <= 1) return matches;
+      if (matches.length < best.length) best = matches;
+    }
+    return best;
+  };
 }
 
 /** One side of the delta in recording order: all of it, the part that is not volatile, and all but the text that never repeats. */
@@ -137,8 +178,12 @@ function deltaSide(
   inOther: (anchor: AnchorNode) => boolean,
   routeMoved: boolean,
 ): DeltaSide {
-  const otherShapes = new Set(other.map((anchor) => countShape(anchor.descriptor)));
-  const volatile = (anchor: TraceTargetDescriptor) => isVolatileAnchor(anchor, (count) => routeMoved || otherShapes.has(countShape(count)));
+  let otherShapes: Set<string> | undefined;
+  const countIsData = (count: TraceTargetDescriptor): boolean => {
+    if (routeMoved) return true;
+    otherShapes ??= new Set(other.map((anchor) => countShape(anchor.descriptor)));
+    return otherShapes.has(countShape(count));
+  };
   const seen = new Set<string>();
   const announcements: AnchorNode[] = [];
   const leaves: AnchorNode[] = [];
@@ -152,7 +197,7 @@ function deltaSide(
   const all = [...announcements, ...leaves, ...containers];
   return {
     all,
-    stable: all.filter((anchor) => isAlert(anchor.descriptor) || !volatile(anchor.descriptor)),
+    stable: all.filter((anchor) => isAlert(anchor.descriptor) || !isVolatileAnchor(anchor.descriptor, countIsData)),
     withCounts: all.filter((anchor) => isAlert(anchor.descriptor) || !isTextVolatile(anchor.descriptor)),
   };
 }

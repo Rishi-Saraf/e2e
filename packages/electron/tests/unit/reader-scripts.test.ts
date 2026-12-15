@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { READER_INIT_SCRIPTS } from '@e2e-dev/dom';
 import { Connection, type Transport } from '../../src/cdp/connection.ts';
-import { holdNewWindows, startWithReaderScripts } from '../../src/devtools.ts';
+import { startWithReaderScripts } from '../../src/devtools.ts';
 
 interface Sent {
   readonly method: string;
@@ -21,12 +21,6 @@ function connect(): { readonly connection: Connection; readonly sent: Sent[] } {
 }
 
 describe('the scripts the reader depends on', () => {
-  it('holds each new window before its first document runs a script', () => {
-    const { connection, sent } = connect();
-    void holdNewWindows(connection.root);
-    expect(sent).toEqual([{ id: 1, method: 'Target.setAutoAttach', params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }] } }]);
-  });
-
   it('are registered before the held window is let go, with no answer waited for in between', () => {
     const { connection, sent } = connect();
     startWithReaderScripts(connection.session('S1'));

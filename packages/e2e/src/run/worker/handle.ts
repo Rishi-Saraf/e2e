@@ -2,9 +2,11 @@
 
 import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WARNED_TSCONFIGS_ENV, warnedTsconfigs } from '../../config/tsconfig.ts';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
+import { onBun } from '../../internal/runtime.ts';
 import type { ServiceCaller } from '../services.ts';
 import type { SpawnUnitRunner, UnitRunner, UnitRunnerEvents } from '../unit-runner.ts';
 import type {
@@ -30,23 +32,39 @@ function resolveEntry(): { path: string; execArgv: string[] } {
   throw new InfrastructureError('WORKER_ENTRY_MISSING', 'e2e worker entry module not found');
 }
 
+/**
+ * Browser protocol traffic creates short-lived objects. On large hosts V8
+ * can grow each worker's two semi-spaces to 64 MiB apiece. At 1 GiB or
+ * less, Node 22 can already default to less than 8 MiB per semi-space.
+ */
+function workerExecArgv(env: NodeJS.ProcessEnv, loader: string[]): string[] {
+  if (onBun || /--max[-_](?:semi[-_]space|heap)[-_]size/.test(env.NODE_OPTIONS ?? '')) return loader;
+  // An unlimited Linux cgroup can report a limit larger than physical RAM.
+  const memory = Math.min(totalmem(), process.constrainedMemory() || Infinity);
+  return memory <= 1024 ** 3 ? loader : ['--max-semi-space-size=8', ...loader];
+}
+
 /** Run-wide settings every child-process worker boots with. */
-export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot'> & {
-  /** The environment each target's workers are spawned with. */
-  readonly envFor: (targetName: string) => NodeJS.ProcessEnv;
+export type ChildProcessSpawnOptions = Omit<WorkerBootstrap, 'targetName' | 'workerSlot' | 'worker'> & {
+  /** The environment every worker process is spawned with. */
+  readonly env: NodeJS.ProcessEnv;
+  /** The entry of what the target's engine prepared that the worker in `workerSlot` starts with; see `WorkerBootstrap.worker`. */
+  readonly workerFor: (targetName: string, workerSlot: number) => unknown;
   /** Handles a worker's call to a service function. */
   readonly callService: ServiceCaller;
 };
 
 /** Creates the spawn factory the scheduler uses for child-process execution. */
 export function childProcessSpawner(options: ChildProcessSpawnOptions): SpawnUnitRunner {
-  const { envFor, callService, ...bootstrap } = options;
-  return (targetName, workerSlot, events) =>
-    new ChildProcessRunner(
-      { ...bootstrap, targetName, workerSlot },
-      { projectRoot: bootstrap.projectRoot, env: envFor(targetName), callService },
+  const { env, workerFor, callService, ...bootstrap } = options;
+  return (targetName, workerSlot, events) => {
+    const worker = workerFor(targetName, workerSlot);
+    return new ChildProcessRunner(
+      { ...bootstrap, targetName, workerSlot, ...(worker === undefined ? {} : { worker }) },
+      { projectRoot: bootstrap.projectRoot, env, callService },
       events,
     );
+  };
 }
 
 /** One live worker process bound to a single target. */
@@ -63,7 +81,7 @@ class ChildProcessRunner implements UnitRunner {
     const entry = resolveEntry();
     this.child = fork(entry.path, [], {
       cwd: spawn.projectRoot,
-      execArgv: entry.execArgv,
+      execArgv: workerExecArgv(spawn.env, entry.execArgv),
       stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
       // Collecting read the project's tsconfig.json files first; the worker warns only about ones it reaches on its own.
       env: { ...spawn.env, [WARNED_TSCONFIGS_ENV]: warnedTsconfigs() },

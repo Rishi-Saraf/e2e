@@ -12,7 +12,7 @@ import { Video } from '../snippets/video.jsx';
 
 ## 配置
 
-安装带有 iOS 模拟器运行时的 Xcode，或带有模拟器的 Android SDK。然后按照[快速开始](/quickstart)操作，选择 **Mobile (iOS/Android)**。向导在 macOS 上选择 iOS，在其他系统上选择 Android，并使用一个工作进程测试“设置”应用，让你在指向自己的应用之前就能运行测试。设备启动发生在测试计时开始前，不计入 `launchTimeout`。完整配置请参阅[示例项目](/example-projects)。
+安装带有 iOS 模拟器运行时的 Xcode，或带有模拟器的 Android SDK。然后按照[快速开始](/quickstart)操作，选择 **Mobile**。向导在 macOS 上选择 iOS，在其他系统上选择 Android，并使用一个工作进程测试“设置”应用，让你在指向自己的应用之前就能运行测试。设备启动发生在测试计时开始前，不计入 `launchTimeout`。完整配置请参阅[示例项目](/example-projects)。
 
 检查环境：
 
@@ -404,13 +404,14 @@ bunx agent-device devices --platform ios
 ```
 </CodeGroup>
 
-然后按列表中的名称在 `device` 中指定手机：
+然后按名称或 ID 在 `device` 中指定手机：
 
 ```ts
 mobile({ platform: 'ios', device: 'QA iPhone' })
+mobile({ platform: 'ios', device: '00008030-001A2B3C0E12802E' })
 ```
 
-使用名称，而非 ID。引擎仅在 `device` 字符串是模拟器 UDID 或 `emulator-<port>` 序列号时将其视为 ID。第一个名称匹配的设备会被选中，因此请为每台手机设置唯一名称。未指定 `device` 时，已配对且可通过 USB 或网络访问的 iPhone 或 iPad，以及已连接的 Android 手机，都会被视为已启动，并与已启动的模拟器一同加入设备池。
+ID 是该列表显示的值：在 iOS 上是手机的硬件 UDID（不是 `xcrun devicectl list devices` 的 Identifier 列，那是另一个 ID），在 Android 上是 `adb devices` 列出的序列号。使用 ID 可以区分两台同型号的手机。按名称匹配时，第一个匹配的设备会被选中。未指定 `device` 时，已配对且可通过 USB 或网络访问的 iPhone 或 iPad，以及已连接的 Android 手机，都会被视为已启动，并与已启动的模拟器一同加入设备池。
 
 为手机进行一次性配置：
 

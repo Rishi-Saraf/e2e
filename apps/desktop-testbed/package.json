@@ -2,7 +2,7 @@
   "name": "@e2e-dev/desktop-testbed",
   "version": "0.0.0",
   "private": true,
-  "description": "Desktop testbed: runs the e2e runner against native AppKit, SwiftUI, and Windows Forms apps through @e2e-dev/desktop",
+  "description": "Desktop testbed: runs the e2e runner against native AppKit, SwiftUI, menu bar, and Windows Forms apps through @e2e-dev/desktop",
   "type": "module",
   "scripts": {
     "build:app": "sh scripts/build-macos.sh",
@@ -13,16 +13,17 @@
     "test:agent": "node node_modules/e2e/dist/cli/bin.js run --config e2e.agent.config.ts",
     "test:physical": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --config e2e.physical.config.ts",
     "test:swiftui": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --config e2e.swiftui.config.ts --output .e2e/swiftui",
-    "test:windows": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --config e2e.windows.config.ts --output .e2e/windows"
+    "test:windows": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --config e2e.windows.config.ts --output .e2e/windows",
+    "test:menubar": "tsc --noEmit && node node_modules/e2e/dist/cli/bin.js run --config e2e.menubar.config.ts --output .e2e/menubar"
   },
   "dependencies": {
     "@e2e-dev/desktop": "workspace:*",
     "e2e": "workspace:*"
   },
   "devDependencies": {
-    "@swc/anyfiles-image": "0.2.2",
-    "@types/node": "26.6.11",
-    "ai": "7.1.1",
+    "@swc/anyfiles-image": "0.3.1",
+    "@types/node": "26.6.12",
+    "ai": "7.1.4",
     "typescript": "7.0.2"
   }
 }

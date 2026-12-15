@@ -52,10 +52,10 @@ export interface TargetWorkerDeps {
   /** See `TargetExecutorOptions.rerunDir`. */
   readonly rerunDir: string | undefined;
   readonly headed: boolean;
-  /** See `TargetExecutorOptions.workerSlot`. */
+  /** See `WorkerBootstrap.workerSlot`. */
   readonly workerSlot: number;
-  /** See `TargetExecutorOptions.env`. */
-  readonly env: Readonly<Record<string, string | undefined>>;
+  /** See `WorkerEngineOptions.worker`. */
+  readonly worker?: unknown;
   /** Whether the worker has a process of its own; see `TargetExecutorOptions.isolated`. */
   readonly isolated: boolean;
   readonly resolvePairs: ResolveUnitPairs;
@@ -137,8 +137,7 @@ export class TargetWorker {
         rerunDir: deps.rerunDir,
         sessionStore: deps.sessionStore,
         headed: deps.headed,
-        workerSlot: deps.workerSlot,
-        env: deps.env,
+        ...(deps.worker === undefined ? {} : { worker: deps.worker }),
         isolated: deps.isolated,
         services: deps.services,
         interruptSignal: this.interruptController.signal,
@@ -149,6 +148,12 @@ export class TargetWorker {
         ...(deps.debug !== undefined ? { debug: deps.debug } : {}),
         inMemory: deps.inMemory,
         beforePair: () => this.failuresAnswered(),
+        // The runner reports notices; what the app did is the attempt's evidence, and its failures settle the attempt.
+        onEvent: (event) => {
+          if (event.type === 'notice') this.host.emit({ type: 'notice', message: event.message });
+        },
+        noticeLabel: `worker ${String(deps.workerSlot)}`,
+        onTargetNotice: (message) => this.host.emit({ type: 'notice', message, perTarget: true }),
         events: {
           onResult: (result) => {
             // Teardown after the result (an afterAll) belongs to no pair.
@@ -197,7 +202,6 @@ export class TargetWorker {
           onAttemptEnd: () => this.host.emit({ type: 'attempt-end' }),
           onProgress: (pair, progress) =>
             this.host.emit({ type: 'progress', testId: pair.test.id, agent: pair.agent, repeat: pair.repeat, progress }),
-          onNotice: (message) => this.host.emit({ type: 'notice', message }),
           onRunAbort: (runError) => {
             this.interruptController.abort();
             this.host.emit({ type: 'run-abort', error: runError.error });
@@ -461,6 +465,7 @@ export class TargetWorker {
     // on a final message of their own; dispose itself never throws.
     const executor = this.executor;
     if (executor !== undefined) {
+      // Live until revoked: a forced interrupt or the parent's disconnect during the dispose aborts it.
       await executor.dispose(this.reuseController.signal.aborted ? {} : { reuseSignal: this.reuseController.signal });
     }
     this.host.emit({

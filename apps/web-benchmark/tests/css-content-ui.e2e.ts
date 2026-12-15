@@ -1,5 +1,5 @@
 import { test } from '@e2e-dev/web';
-import type { Browser } from '@e2e-dev/web';
+import type { WebContext } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 /**
@@ -8,8 +8,8 @@ import { expect } from 'e2e';
  * matcher can read it; `expect.poll` over this read stands in for the CSS
  * content matcher the engine does not have.
  */
-async function pseudoText(browser: Browser, selector: string): Promise<string> {
-  return browser.evaluate((css: string) => {
+async function pseudoText(context: WebContext, selector: string): Promise<string> {
+  return context.screen.evaluate((css: string) => {
     const node = document.querySelector(css);
     if (node === null) throw new Error(`no node matches ${css}`);
     return getComputedStyle(node, '::before').content.replace(/^"|"$/g, '');
@@ -17,24 +17,24 @@ async function pseudoText(browser: Browser, selector: string): Promise<string> {
 }
 
 test.describe('css content ui', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/css-content-ui');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/css-content-ui');
   });
 
-  test('the tile labelled Ship it advances and confirming ships', async ({ browser }) => {
-    await expect.poll(() => pseudoText(browser, '.wb-css-instruction')).toBe('Press Ship it, then confirm');
-    await expect.poll(() => pseudoText(browser, '.wb-css-action-b')).toBe('Ship it');
+  test('the tile labelled Ship it advances and confirming ships', async ({ screen, context }) => {
+    await expect.poll(() => pseudoText(context, '.wb-css-instruction')).toBe('Press Ship it, then confirm');
+    await expect.poll(() => pseudoText(context, '.wb-css-action-b')).toBe('Ship it');
 
-    await browser.locator('.wb-css-action-b').tap();
-    await expect.poll(() => pseudoText(browser, '.wb-css-confirm')).toBe('Confirm ship');
+    await screen.locator('.wb-css-action-b').tap();
+    await expect.poll(() => pseudoText(context, '.wb-css-confirm')).toBe('Confirm ship');
 
-    await browser.locator('.wb-css-confirm').tap();
-    await expect.poll(() => pseudoText(browser, '.wb-css-success')).toBe('Shipped successfully');
+    await screen.locator('.wb-css-confirm').tap();
+    await expect.poll(() => pseudoText(context, '.wb-css-success')).toBe('Shipped successfully');
   });
 
-  test('a wrong tile shows the CSS-rendered error and keeps the picker', async ({ browser }) => {
-    await browser.locator('.wb-css-action-a').tap();
-    await expect.poll(() => pseudoText(browser, '.wb-css-error')).toBe('Wrong action');
-    await expect(browser.locator('.wb-css-action-b')).toBeVisible();
+  test('a wrong tile shows the CSS-rendered error and keeps the picker', async ({ screen, context }) => {
+    await screen.locator('.wb-css-action-a').tap();
+    await expect.poll(() => pseudoText(context, '.wb-css-error')).toBe('Wrong action');
+    await expect(screen.locator('.wb-css-action-b')).toBeVisible();
   });
 });

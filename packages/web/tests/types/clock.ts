@@ -1,4 +1,4 @@
-/** Compile-time assertions for `browser.clock`: Playwright's arguments, a time as a number, string, or Date and ticks as a number or string. */
+/** Compile-time assertions for `context.clock`: Playwright's arguments, a time as a number, string, or Date and ticks as a number or string. */
 import type { Browser } from '../../src/index.ts';
 
 declare const browser: Browser;

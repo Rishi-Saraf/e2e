@@ -2,96 +2,101 @@
  * The agent-device engine for e2e: a mobile body built with the
  * public `defineEngine`, validated by the same rules and graded by the same
  * capabilities as any other engine. Core imports nothing from here; this
- * package imports the contract from `@e2e-dev/core/engine` and contributes the
- * `device` fixture the way the browser engine contributes `browser`.
+ * package imports the contract from `@e2e-dev/core/engine`; every operation
+ * is a member of the handle a worker opens (`handle.ts`), which adds
+ * its device members to `context` (`extend`) the way the browser engine adds its own.
  */
 
 import { createRequire } from 'node:module';
-import { createAgentDeviceClient } from 'agent-device';
-import { ConfigurationError, defineEngine, obj, type EngineAppCheckInfo, type EngineAppDeclaration, type EngineHandle, type EngineIsolation } from '@e2e-dev/core/engine';
-import { createDeviceFixture } from './device.ts';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
+import { ConfigurationError, defineEngine, raceAbort, type Engine, type EngineExtension } from '@e2e-dev/core/engine';
+import { obj } from './objects.ts';
+import { mobileApp, validateApp } from './app.ts';
+import type { MobileWorkerData } from './bindings.ts';
+import type { Device, DeviceAppMember, DeviceScreenMember, MobileMetadata } from './device.ts';
+import type { MobileApp, MobileScreenMembers } from './fixtures.ts';
+import { mobileDoctor } from './doctor.ts';
+import { prepareLeased } from './leased.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
-import { assertLaunchArgumentsFor } from './launch-arguments.ts';
-import { isLink, linkTarget } from './links.ts';
-import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
-import { AgentDeviceSurface, assertPermissions } from './surface.ts';
-import type { MobileFixtures } from './fixtures.ts';
+import { ambientDaemonIsLocal, DevicePool } from './pool.ts';
+import { surfaceSettings } from './surface.ts';
+import { startWorker, type MobileRuntime } from './worker.ts';
 
-const surfaces = new WeakMap<EngineHandle, AgentDeviceSurface>();
+/**
+ * What a `mobile()` target adds to a test's `context`, flat: deterministic
+ * device management on the context's device. Its locator, keyboard,
+ * `navigate`, and `back` are on `screen`; opening, closing, and installing
+ * the app are on `app`.
+ */
+export type MobileContextMembers = Omit<Device, DeviceScreenMember | DeviceAppMember>;
+
+/** What a mobile handle's `extend` returns, as the `mobile()` engine's type carries it. */
+export type MobileExtension = EngineExtension<
+  MobileContextMembers,
+  MobileMetadata,
+  {
+    /** @deprecated Use `context.<method>()` instead, such as `context.setLocale()`. */
+    readonly device: Device;
+  },
+  MobileScreenMembers,
+  false,
+  MobileApp
+>;
 
 /**
  * The handle `mobile()` returns. Declared here so a config's inferred type
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface MobileEngine<Platform extends string = string, Isolation extends EngineIsolation = EngineIsolation>
-  extends EngineHandle<MobileFixtures, Platform, Isolation> {}
+export interface MobileEngine<Platform extends string = string> extends Engine<MobileWorkerData, Platform, MobileExtension> {}
 
-/** Assembles the manifest for one surface. Exported for tests that script the client. */
-export function buildEngine<Platform extends MobilePlatform>(surface: AgentDeviceSurface<Platform>): MobileEngine<Platform, 'worker'> {
-  const handle = defineEngine<MobileFixtures, Platform, 'worker'>({
+/** The runtime behind each engine this package created, for `@e2e-dev/mobile/tools`. */
+const runtimes = new WeakMap<Engine, MobileRuntime>();
+
+/** Assembles the engine for one runtime. Exported for tests that script the client. */
+export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>): MobileEngine<Platform> {
+  const { platform } = runtime.options;
+  const engine = defineEngine<MobileWorkerData, Platform, MobileExtension>({
     name: 'mobile',
     version: ownVersion(),
-    spiVersion: 1,
-    platform: surface.options.platform,
-    ...(surface.pool.size === undefined ? {} : { workers: surface.pool.size }),
-    // `e2e run --device` names the device `prepare` binds; see DevicePool.prepare.
-    ...(surface.pool.selectsDevice ? { selectsDevice: true } : {}),
-    // `app.permissions: 'all'` is one agent-device `all` grant; see AgentDeviceSurface.presetPermissions.
-    grantsAllPermissions: true,
-    launchArgumentValues: true,
-    prepare: (info) => surface.pool.prepare(info),
-    finish: (info) => surface.pool.finish(info),
-    doctor: (info) => surface.doctor(info),
-    init: (info) => surface.init(info),
-    startAttempt: (context) => surface.startAttempt(context),
-    endAttempt: (context) => surface.endAttempt(context),
-    dispose: (context) => surface.dispose(context),
-    // The harness signal does not abort at an operation's budget, so each
-    // operation enforces its own; see InputBudget in support.ts.
-    observe: (operation, options) => surface.observe(operation, options, surface.inputBudget('observe', operation)),
-    locate: (expression, operation) => surface.locate(expression, operation, surface.inputBudget('locate', operation)),
-    viewportIntersection: (ref, operation) => surface.viewportIntersection(ref, operation, surface.inputBudget('viewport intersection', operation)),
-    perform: (ref, action, operation) => surface.perform(ref, action, operation, surface.inputBudget(action.kind, operation)),
-    actions: DEVICE_ACTIONS,
-    performAt: (point, action, operation) => surface.performAt(point, action, operation, surface.inputBudget(action.kind, operation)),
-    pointerActions: DEVICE_POINTER_ACTIONS,
-    keyboard: {
-      type: (text, keyboardOptions, operation) => surface.typeText(text, keyboardOptions, operation, surface.inputBudget('type', operation)),
-      press: (key, operation) => surface.pressFocusedKey(key, operation, surface.inputBudget('press', operation)),
-      dismiss: (operation) => surface.dismissKeyboard(operation.signal, surface.inputBudget('keyboard dismiss', operation)),
+    platform,
+    validate: (app, options) => validateApp(app, options.fileApp === true, platform),
+    // Under the `session` option or a session of its own: the checks bind no worker's device.
+    doctor: async (options) => {
+      if (runtime.pool.drivesLocalDevices) await runtime.ensureDaemon(options.signal);
+      return mobileDoctor(runtime.options, runtime.createClient, runtime.options.session ?? 'e2e-doctor', {
+        app: mobileApp(options.app.declared),
+        projectRoot: options.projectRoot,
+        signal: options.signal,
+        log: (message) => options.onEvent({ type: 'notice', message }),
+      });
     },
-    validateApp: (app, info) => validateApp(app, info, surface.options.platform),
-    // No `open`: a device app has no URL to open, so the runner serves
-    // `app.open()` with `restart`, the fresh launch of the pinned app, which
-    // is also the device's "recreate the context".
-    session: {
-      back: (operation) => surface.back(operation, surface.inputBudget('back', operation)),
-      restart: (operation) => surface.restart(operation),
-      reset: (operation) => surface.reset(operation),
-      // `app.open(path)` on a target with `app.linkBase`: the link opens in the pinned app, as `device.openLink` would.
-      openLink: async (url, operation) =>
-        await surface.openLink(linkTarget(url), undefined, operation.signal, surface.inputBudget('open link', operation)),
+    prepare: async (options) => {
+      const info = {
+        runId: options.runId,
+        targetName: options.targetName,
+        app: mobileApp(options.app.declared),
+        projectRoot: options.projectRoot,
+        slots: options.maxWorkers,
+        env: process.env,
+        signal: options.signal,
+        log: (message: string) => options.onEvent({ type: 'notice', message }),
+      };
+      const { provider } = runtime.pool;
+      // A provider's lease brings its own daemon.
+      if (provider !== undefined) return prepareLeased(runtime, provider, info);
+      // A target with no runnable unit gets no workers, and needs no daemon.
+      if (options.maxWorkers > 0) await runtime.ensureDaemon(options.signal);
+      return runtime.pool.prepareLocal(info);
     },
-    artifacts: {
-      screenshot: (label, operation) => surface.screenshot(label, operation, surface.inputBudget('screenshot', operation)),
-      startVideo: (operation) => surface.startVideo(operation),
-      stopVideo: (operation) => surface.stopVideo(operation),
-    },
-    fixtures: {
-      device: (context) => createDeviceFixture(surface, context),
-    },
-    // A device keeps permissions, keychain, and installed apps from one
-    // attempt to the next, so `device`, `app`, and `screen` are worker
-    // fixtures: `beforeAll` and `afterAll` can drive them.
-    isolation: 'worker',
+    start: (options) => startWorker(runtime, options),
   });
-  surfaces.set(handle, surface);
-  return handle;
+  runtimes.set(engine, runtime);
+  return engine;
 }
 
-/** Creates one agent-device engine: one device session per worker; a test launches the pinned app with `app.open()`. */
-export function mobile<Platform extends MobilePlatform>(options: MobileOptions<Platform>): MobileEngine<Platform, 'worker'> {
+/** Creates one agent-device engine: one device per worker; a test launches the pinned app with `app.open()`. */
+export function mobile<Platform extends MobilePlatform>(options: MobileOptions<Platform>): MobileEngine<Platform> {
   // The type requires it; `e2e mcp`'s `open_session {engine}` calls this with the JSON an agent wrote.
   const platform: unknown = (options as Partial<MobileOptions> | undefined)?.platform;
   if (platform !== 'ios' && platform !== 'android') {
@@ -110,48 +115,30 @@ export function mobile<Platform extends MobilePlatform>(options: MobileOptions<P
       }),
     );
   };
-  return buildEngine(new AgentDeviceSurface(options, factory));
+  return buildEngine(mobileRuntime(options, factory, ensureLocalDaemon));
 }
 
-/** What reaching this machine from the device will take once a device target can open a URL. */
-const LOOPBACK_NOTES: Readonly<Record<MobilePlatform, string>> = {
-  ios: "a simulator shares this machine's loopback, and a hosted device cannot reach it at all",
-  android: "127.0.0.1 on an Android emulator is the emulator itself (this machine is 10.0.2.2), and a hosted device cannot reach this machine's loopback at all",
-};
-
-/**
- * A device target launches an installed app or a build: one of `bundleId`
- * and `appPath` is required. A URL (a website in the device's browser) is
- * not supported yet, and a link in `bundleId` is a mistake: a test opens one
- * with `device.openLink`.
- */
-function validateApp(app: EngineAppDeclaration, { targetName }: EngineAppCheckInfo, platform: MobilePlatform): void {
-  const where = `target "${targetName}"`;
-  if (app.url !== undefined) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where} declares app.url, but a mobile() target cannot open a website in the device's browser yet; test the installed app with app.bundleId or app.appPath. When it lands, note that ${LOOPBACK_NOTES[platform] ?? LOOPBACK_NOTES.android}`,
-    );
-  }
-  if (app.bundleId === undefined && app.appPath === undefined) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where} needs app.bundleId or app.appPath: mobile() launches an installed app, such as app: { bundleId: 'com.example.app' }`,
-    );
-  }
-  if (app.bundleId !== undefined && isLink(app.bundleId)) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where} app.bundleId names an app by bundle id, package, or display name, not a link; a test opens a deep link or web link with device.openLink`,
-    );
-  }
-  assertLaunchArgumentsFor(platform, `${where} app.launchArguments`, app.launchArgumentValues ?? app.launchArguments);
-  if (app.permissions !== undefined) assertPermissions(`${where} app.permissions`, app.permissions, 'INVALID_CONFIG');
+/** Starts the daemon for the clients' state directory unless one is running; a remote daemon from `AGENT_DEVICE_DAEMON_BASE_URL` is its host's to start. */
+async function ensureLocalDaemon(): Promise<void> {
+  if (ambientDaemonIsLocal()) await ensureDaemon();
 }
 
-/** The surface behind a handle this package created; undefined for any other engine. */
-export function surfaceOf(engine: EngineHandle): AgentDeviceSurface | undefined {
-  return surfaces.get(engine);
+/** The runtime one engine's workers share; `INVALID_CONFIG` for options `mobile()` does not take. */
+export function mobileRuntime<Platform extends MobilePlatform>(options: MobileOptions<Platform>, createClient: ClientFactory, startDaemon: () => Promise<void> = async () => {}): MobileRuntime<Platform> {
+  const settings = surfaceSettings(options);
+  return {
+    options,
+    createClient,
+    pool: new DevicePool(options, createClient),
+    settings,
+    open: new Set(),
+    ensureDaemon: (signal) => raceAbort(startDaemon, signal, 'starting the agent-device daemon'),
+  };
+}
+
+/** The runtime behind a handle this package created; undefined for any other engine. */
+export function runtimeOf(engine: Engine): MobileRuntime | undefined {
+  return runtimes.get(engine);
 }
 
 /** This package's published version, read through require resolution. */

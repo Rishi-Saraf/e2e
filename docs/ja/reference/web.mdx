@@ -223,7 +223,7 @@ interface WebConnectOptions {
 ファイルをまたいで 1 回のサインインを再利用するには、分離コンテキストを使い（`reconnectEndpoint` なし、プロバイダーの `scope: 'attempt'` なし）、[セットアップテストで 1 回サインイン](/authentication#reuse-authenticated-sessions)してください。
 
 <Note>
-永続コンテキストは `headers`、`basicAuth`、`userAgent`、`locale`、`timezoneId`、`deviceScaleFactor`（[オプション](#options)を参照）、`app.clearState`、セッション状態の保存と復元に対応しません。`app.clearState` は `UNSUPPORTED_CAPABILITY` で失敗します。`app.restart` は引き続き使えます。
+永続コンテキストは `headers`、`basicAuth`、`userAgent`、`locale`、`timezoneId`、`deviceScaleFactor`（[オプション](#options)を参照）、`app.clearState`、[`context.create()`](/reference/context#create)、セッション状態の保存と復元に対応しません。`app.clearState` と `context.create()` は `UNSUPPORTED_CAPABILITY` で失敗します。`app.restart` は引き続き使えます。
 </Note>
 
 #### `headers`
@@ -275,7 +275,7 @@ WebKit は、スキームのデフォルトポート（`https://staging.example.
 </Note>
 
 <Warning>
-シークレットの保護対象はテキストだけです。ページがパスワードを画面に表示した場合、スクリーンショットやモデルに送る画像ではマスキングされません（[セキュリティルール](/reference/security#secrets-in-engine-options)）。
+シークレットの保護対象はテキストだけです。ページがパスワードを画面に表示した場合、スクリーンショットやモデルに送る画像ではマスキングされません（[セキュリティルール](/reference/security#secrets-in-app-basicauth)）。
 </Warning>
 
 #### `credentialOrigins`
@@ -379,7 +379,9 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 
 `browser` はブラウザ全体を表し、1 つのアクティブなタブを表示します。ルート、ダイアログ、ダウンロード、Cookie、ページ内で実行するコードなど、ブラウザ専用の操作を担います。ナビゲーション、操作、検証には `screen`、`app`、`expect` を使ってください。
 
-- ページを読む操作やアクションは、アクティブなタブに対して行います。`goto`、`reload`、`back`、`forward`、`url`、`title`、`waitForURL`、`locator`、`frameLocator`、`evaluate`、`waitForResponse`、`waitForRequest`、`waitForDownload`、`keyboard`、`mouse`、`expect(browser)` のマッチャー、すべての `screen` クエリが対象です。
+- ページを読む操作やアクションは、アクティブなタブに対して行います。`goto`、`reload`、`back`、`forward`、`url`、`title`、`waitForURL`、`locator`、`frameLocator`、`evaluate`、`keyboard`、`mouse`、`expect(browser)` のマッチャーが対象です。
+- `waitForResponse`、`waitForRequest`、`waitForDownload` は、ブラウザのすべてのタブを対象にします。
+- `screen` と `app` はアクティブなタブに追従しません。最初のタブにとどまり、その他のタブは[それぞれ独立した screen](#tabs) になります。
 - ブラウザ全体に属する操作は、すべてのタブに適用します。`cookies`、`setCookies`、`clearCookies`、`route`、`unroute`、`unrouteAll`、`onDialog`、`addInitScript`、[`clock`](#clock) が対象です。
 - `setViewport` は、アクティブなタブとそれ以降に開くタブのサイズを設定します。
 - [`emulateMedia`](#media-emulation) は、すべての既存タブと今後のタブのメディア特性を変更します。
@@ -392,8 +394,8 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 
 | メンバー | 戻り値 |
 | --- | --- |
-| [`name`](#name-version) | `BrowserName` |
-| [`version`](#name-version) | `string` |
+| [`name`](#metadata) | `BrowserName` |
+| [`version`](#metadata) | `string` |
 | [`goto`](#goto) | `Promise<void>` |
 | [`reload`](#reload-back-forward) | `Promise<void>` |
 | [`back`](#reload-back-forward) | `Promise<void>` |
@@ -526,7 +528,7 @@ const conditions = browser.locator(
 - セレクターは、ロール、ラベル、テスト ID クエリで要素を見つけられない場合にだけ使ってください。非表示の重複要素によって一致があいまいになる場合は、まず `{ visible: true }` を試してください。
 - `locator` は閉じたシャドウルートで止まります（`screen` クエリはその内部まで到達します）。[シャドウ DOM](#shadow-dom)を参照してください。
 
-Playwright の `within.locator(selector)` と同様に、別のロケーターの中でセレクターを実行するには `within` を渡します。
+Playwright の `within.locator(selector)` と同様に、別のロケーターの中でセレクターを実行するには `within` を渡します。`e2e` 0.27.0 および `@e2e-dev/web` 0.18.0 から利用できます。
 
 ```ts
 const row = screen.getByRole('row', { name: /Ada Lovelace/ });
@@ -722,7 +724,7 @@ await browser.unrouteAll();
 
 #### `waitForResponse`
 
-アクティブなタブで、[`route`](#route) パターンまたは述語に一致するレスポンスを待ちます。
+ブラウザの任意のタブで、[`route`](#route) パターンまたは述語に一致するレスポンスを待ちます。ページのリクエストだけを対象とし、Service Worker 自身のフェッチは含みません。
 
 ```ts
 const [created] = await Promise.all([
@@ -780,7 +782,7 @@ export interface PageResponse extends WebResponse {
 
 #### `waitForRequest`
 
-アクティブなタブで、[`route`](#route) パターンまたは述語に一致するリクエストを待ちます。レスポンスが届く前、ページがリクエストを送信した時点で解決します。
+ブラウザの任意のタブから、[`route`](#route) パターンまたは述語に一致するリクエストを待ちます。レスポンスが届く前、ページがリクエストを送信した時点で解決します。ページのリクエストだけを対象とし、Service Worker 自身のフェッチは含みません。
 
 ```ts
 const [order] = await Promise.all([
@@ -955,20 +957,36 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 #### タブ
 
-`target="_blank"` のリンクや `window.open` からアプリが開くタブは、バックグラウンドで開きます。アクティブなタブは変わらず、`screen`、`expect`、`browser` のページ操作は引き続きそのタブを対象にします。アクティブなタブが閉じると、それを開いたタブに戻ります。そのタブもなければ、開いているタブのうち最後にアクティブだったものに戻ります。
+`e2e` 0.27.0 と組み合わせた `@e2e-dev/web` 0.18.0 から利用できます。それ以前のリリースでは `screen` がアクティブなタブに追従します。
+
+各タブはテストの [`context`](/reference/context) の screen です。`screen` はテスト全体を通して最初のタブを指し、[`context.waitForScreen()`](/reference/context#waitforscreen) は `target="_blank"` のリンクや `window.open` からアプリが開いたタブを直接操作できる screen として返します。
+
+```ts
+const popup = await context.waitForScreen(() =>
+  screen.getByRole('button', 'Open verification tab').tap(),
+);
+const code = await popup.getByText(/^TAB-/).textContent();
+await popup.close();
+await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
+```
+
+screen は [`screen` API](/reference/screen) 全体に加え、`title()`、`url()`、`goto()`、`locator()`、`evaluate()`、`isClosed()`、`activate()`、`close()` を備えています。`activate()` 以外のすべての呼び出しはバックグラウンドで実行され、アクティブなタブを閉じない限り現在のアクティブタブを変更しません。[`context.screens()`](/reference/context#screens) は開いているタブの一覧を返し、[`context.newScreen()`](/reference/context#newscreen) は空のタブを開きます。
+
+一方、`browser` のページメソッド、`expect(browser)`、エージェントはアクティブなタブを対象に動作します。アプリが開くタブはバックグラウンドにとどまり、アクティブなタブは変わりません。アクティブなタブが閉じると、それを開いたタブが再びアクティブになり、そのタブもなければ開いているタブのうち最後にアクティブだったものがアクティブになります。
+
+`browser` のタブメソッドと `BrowserTab` は `@e2e-dev/web` 0.18.0 から非推奨です。代わりに [`context.screens()`](/reference/context#screens)、[`context.waitForScreen()`](/reference/context#waitforscreen)、[`context.newScreen()`](/reference/context#newscreen) を使い、タブをアクティブにするには screen の `activate()` を呼び出してください。これらは 2027 年 6 月 7 日より前に削除されることはありません。これらはアクティブなタブを変更します。
 
 ```ts
 const popup = await browser.waitForPopup(() =>
   screen.getByRole('button', 'Open verification tab').tap(),
 );
-const code = await screen.getByText(/^TAB-/).textContent();
+await expect(browser).toHaveTitle('Verification'); // the popup is active
 await popup.close(); // the opener is active again
-await screen.getByRole('textbox', 'Verification code').fill(code);
 ```
 
-- `waitForPopup(trigger)` はトリガーを実行し、開いたタブがアクティブになると、そのタブを返します。待機開始後にアプリが開く最初のタブを取得します。以前の操作で開かれ、今になってページが読み込まれたタブが対象になることもあります。
+- `waitForPopup(trigger)` はトリガーを実行し、開いたタブがアクティブになると、そのタブを返します。`screen` は引き続き最初のタブを読み取るため、ポップアップを読み取るには `context.waitForScreen()` から取得してください。待機開始後にアプリが開く最初のタブを取得します。以前の操作で開かれ、今になってページが読み込まれたタブが対象になることもあります。
 - `tabs()` は開いた順にタブを返し、試行中は同じタブに同じ `BrowserTab` を返します。最初のページを読み込んだ時点で一覧に加わるため、1 つの操作で 2 タブが開くと、ページの読み込み順に並びます。ページを持たないタブは一覧に載りません。ダウンロード、`mailto:` アドレス、内容のないレスポンスへ向かう `target="_blank"` リンクなどが該当します。
-- `tab.activate()` は、ほかのタブを閉じずにそのタブをアクティブにします。`tab.close()` はタブを閉じ、アクティブだった場合は次のタブがアクティブになるまで待ちます。
+- `tab.activate()` は、ほかのタブを閉じずにそのタブをアクティブにします。`screen` は移動しません。`tab.close()` はタブを閉じ、アクティブだった場合は次のタブがアクティブになるまで待ちます。
 - `newTab()` は、同じ Cookie とストレージを持つ同一ブラウザコンテキストに空のタブを開き、アクティブにします。`goto` で遷移してください。
 - Chromium では、読み込み前に開き元が閉じたタブも一覧に載ります。テストが `surfaceOf(engine)` で開いたページは載りません。
 - スクリーンキャストはアクティブなタブを記録し、切り替わるごとに動画セグメントを分けます。自分自身を閉じるタブはセグメントを残しません。プロバイダー自身の録画は、すべてのタブを対象にします。
@@ -1449,9 +1467,9 @@ live!.context();                  // its BrowserContext
 `BrowserExpectation`、`BrowserClock`、`ClockTime`、`ClockTicks`、`WebRoute`、`RouteFulfillResponse`、
 `RouteContinueOverrides`、`RouteMatcher`、`WebRequest`、`WebResponse`、
 `PageResponse`、`Cookie`、`CookieFields`、
-`CookieFilter`、`Dialog`、`DialogHandler`。
+`CookieFilter`、`Dialog`、`DialogHandler`、`WebContext`、`WebScreen`。
 
-実行時のエクスポートは `web`、[`surfaceOf`](#surfaceof)、および `browser` フィクスチャの型を持つ `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。
+実行時のエクスポートは `web`、[`surfaceOf`](#surfaceof)、および `browser` フィクスチャと [`WebContext` と `WebScreen`](/reference/context#types) としての `context` と `screen` で型付けされた `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。
 
 ### `WebOptions`
 

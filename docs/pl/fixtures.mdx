@@ -1,0 +1,268 @@
+---
+title: Pisanie fixture'ów
+description: "Pisz fixture'y testowe za pomocą test.extend, żeby przed każdym testem utworzyć dane testowe i inne zasoby, a po nim je posprzątać, nawet gdy test się nie powiedzie."
+"og:image": "https://e2e.com/docs/images/og/fixtures.png?v=a85d0155da"
+"twitter:image": "https://e2e.com/docs/images/og/fixtures.png?v=a85d0155da"
+---
+
+Fixture to wartość, którą dostaje test. Jest przygotowywana przed testem
+i sprzątana po nim, nawet gdy test się nie powiedzie. Używaj fixture'ów do
+tworzenia danych testowych. Do logowania użyj zamiast tego
+[zapisanej sesji](/authentication).
+
+## Zdefiniuj fixture'y w jednym pliku
+
+Rozszerz `test` swojego silnika i go wyeksportuj. Fixture może korzystać
+z `agent`, więc swoje dane może tworzyć w aplikacji za pomocą
+[celów](/core-concepts#goals):
+
+```ts title="tests/fixtures.ts" expandable
+import { test as base } from '@e2e-dev/web';
+import { expect, unique } from 'e2e';
+
+export const test = base.extend<{ project: string; task: string }>({
+  /** A fresh project, created and deleted through the app. */
+  project: async ({ app, agent, screen }, use) => {
+    const name = `Launch plan ${Date.now()}`;
+    await app.open('/projects');
+    await agent.act('create a project named {name}', { params: { name: unique(name) } });
+    await expect(screen.getByRole('heading', name)).toBeVisible();
+    await use(name);
+    await app.open('/projects');
+    await agent.act('delete the project {name}', { params: { name: unique(name) } });
+    await expect(screen.getByRole('link', name)).toBeHidden();
+  },
+  /** One task in that project. Deleting the project deletes it too. */
+  task: async ({ project, agent, screen }, use) => {
+    const title = 'Write the announcement';
+    await agent.act('add a task {title} to the project {project}', { params: { title, project } });
+    await expect(screen.getByRole('checkbox', title)).toBeVisible();
+    await use(title);
+  },
+});
+```
+
+Kod przed `await use(value)` to przygotowanie (setup), a kod po nim to sprzątanie (teardown).
+Zaimportuj rozszerzony `test` w plikach testów:
+
+```ts title="tests/tasks.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('completes a task', { session: 'admin' }, async ({ screen, task }) => {
+  await screen.getByRole('checkbox', task).check();
+  await expect(screen.getByRole('checkbox', task)).toBeChecked();
+});
+```
+
+Zapisana sesja jest przywracana, zanim uruchomią się fixture'y.
+
+<Note>
+Kroki agenta w fixturze wykonują się w każdym teście, który korzysta z tego fixture'a.
+Jeśli aplikacja ma testowe API, wywołanie `fetch` jest szybsze.
+</Note>
+
+## Oprzyj jeden fixture na innym
+
+Fixture pobiera potrzebne mu fixture'y z pierwszego parametru, a e2e
+przygotowuje je wcześniej. `task` korzysta z `project`, więc test, który
+używa `task`, dostaje też projekt. Sprzątanie odbywa się w odwrotnej
+kolejności.
+
+Fixture może w dowolnej kolejności korzystać z fixture'ów zadeklarowanych
+obok niego oraz z fixture'ów rozszerzanego `test`. Fixture, który nie
+potrzebuje żadnego, przyjmuje `({}, use)`.
+
+## Przygotowuj tylko to, czego używa test
+
+e2e przygotowuje fixture tylko dla testu, który się do niego odwołuje: w treści testu,
+w hooku `beforeEach` albo `afterEach` albo w innym fixturze, którego test
+używa. Dla testu, który nie odwołuje się do żadnego fixture'a, e2e nie przygotowuje żadnego,
+więc jeden `test` może zawierać wszystkie fixture'y zestawu testów.
+
+Pobieraj fixture'y przez destrukturyzację pierwszego parametru. e2e
+odczytuje z niego nazwy, więc `async (fixtures) => {}` i właściwość rest
+(`{ app, ...rest }`) kończą się błędem przy zbieraniu testów z pliku.
+
+## Uruchamiaj fixture w każdym teście
+
+Ustaw `auto: true` w fixturze, którego testy potrzebują, ale się do niego
+nie odwołują, na przykład w takim, który resetuje dane:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend<{ cleanData: void }>({
+  cleanData: [async ({ app }, use) => {
+    await fetch(`${app.baseUrl}/api/test/reset`, { method: 'POST' });
+    await use();
+  }, { auto: true }],
+});
+```
+
+Przy `{ scope: 'worker', auto: true }` fixture uruchamia się raz na workera.
+
+## Rozszerz wbudowany fixture
+
+Nadaj fixture'owi nazwę wbudowanego fixture'a, na przykład `app` albo
+`device`, żeby opakować wbudowany fixture własnym kodem. Wewnątrz funkcji ta nazwa oznacza
+wbudowany fixture. Testy i hooki, które się do niej odwołują, dostają wartość
+przekazaną do `use`:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend({
+  device: async ({ device }, use) => {
+    await device?.setPermission('camera', 'deny');
+    await use(device);
+  },
+});
+```
+
+To nadpisanie jest fixture'em o zakresie testu, więc uruchamia się w każdym teście,
+który używa `device`. Żeby uruchamiać to nadpisanie raz na workera i korzystać
+z niego w `beforeAll`, zdefiniuj je jako `[fn, { scope: 'worker' }]`. Zobacz
+[Rozszerzanie fixture'a](/reference/test#extending-a-fixture).
+
+## Uruchom jeden test na targetach webowych i mobilnych
+
+Ten sam test możesz uruchomić na targetach, których silniki mają różne
+fixture'y. Na przykład w konfiguracji z targetem webowym i targetem iOS
+`device` ma na targecie webowym wartość `undefined`.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [
+    { engine: web(), app: { url: 'http://localhost:3000' } },
+    { engine: mobile({ platform: 'ios' }), app: { bundleId: 'com.example.app' } },
+  ],
+} as const satisfies E2EConfig;
+```
+
+Użyj `as const satisfies E2EConfig` albo
+[`defineConfig`](/reference/config#defineconfig), żeby zachować wywnioskowany
+typ konfiguracji. Przy adnotacji typu, takiej jak `const config: E2EConfig`,
+`typeof config` to zwykły `E2EConfig`, więc typy targetów nie są wnioskowane.
+Jeśli przekażesz ten typ do `test.extend<{}, {}, typeof config>()`,
+dostaniesz błąd typu.
+
+Przekaż `typeof config` jako trzeci argument typu w `test.extend`. Sprawdź
+`platform === 'ios'`, żeby zawęzić `device` do `Device`:
+
+```ts title="tests/fixtures.ts"
+import { test as base } from 'e2e';
+import type config from '../e2e.config.ts';
+
+export const test = base.extend<{ signedOut: void }, {}, typeof config>({
+  /** Signs the app out. On iOS, the keychain is cleared first, since `app.clearState()` doesn't clear it. */
+  signedOut: async ({ app, platform, device }, use) => {
+    if (platform === 'ios') {
+      await device.clearKeychain();
+    }
+
+    await app.clearState();
+    await use();
+  },
+});
+```
+
+Gdy test ma ustawione `platforms`, jego fixture'y są typowane dla targetów,
+na których się uruchamia:
+
+```ts title="tests/menu.e2e.ts"
+import { test } from './fixtures.ts';
+
+test('closes the menu with Escape', { platforms: ['web'] }, async ({ browser }) => {
+  await browser.keyboard.press('Escape');
+});
+```
+
+Jeśli [rozszerzysz `device`](#extend-a-built-in-fixture), twoje nadpisanie
+jest wywoływane także na targecie webowym, z `device` ustawionym na
+`undefined`.
+
+## Współdziel fixture w obrębie workera
+
+Fixture workera jest przygotowywany raz na workera i target (przy pierwszym
+teście albo hooku zestawu testów, który go używa) i sprzątany, gdy worker
+kończy działanie. Używaj fixture'a workera do bazy danych, serwera albo klienta API, z których
+korzysta wiele testów. Zadeklaruj taki fixture z `{ scope: 'worker' }`
+i podaj jego typ w drugim argumencie typu:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend<{}, { database: Database }>({
+  database: [async ({}, use) => {
+    const database = await startDatabase();
+    await use(database);
+    await database.stop();
+  }, { scope: 'worker' }],
+});
+```
+
+Fixture workera żyje dłużej niż każdy test, więc widzi tylko fixture'y
+workera: fixture'y tego samego rodzaju i te
+[wbudowane fixture'y](/reference/test#fixtures), które na danym targecie mają
+zakres workera.
+
+Deklaruj współdzielone fixture'y workera w module, który importują pliki
+testów. Runner ponownie ładuje plik testów po nieudanym teście oraz dla
+każdej grupy sekwencyjnej (serial) i każdego testu przygotowującego, a w
+Node.js ponownie ładuje moduł, żeby zarejestrować jego hooki. Każde
+środowisko uruchomieniowe obsługuje te przeładowania inaczej:
+
+- W Node.js rejestruj fixture'y synchronicznie. `await` na najwyższym
+  poziomie w module z fixture'ami albo w jednej z jego zależności może przy
+  przeładowaniu spowodować ponowne przygotowanie fixture'a, gdy wcześniejsza instancja
+  jest nadal aktywna. Na asynchroniczne przygotowanie czekaj wewnątrz funkcji
+  fixture'a. Przeładowanie zachowuje wartość fixture'a, a nie zmienne modułu,
+  więc współdzielony stan przekazuj testom przez wartość fixture'a.
+- W Node.js importy modułów ES z różnymi parametrami zapytania albo
+  fragmentami URL-a dostają osobne instancje fixture'a. Jeśli starsza wersja
+  e2e w tym samym procesie zarejestrowała loader modułów jako pierwsza, fixture'y
+  workera są rozróżniane po ścieżce pliku i takie importy mogą współdzielić
+  jedną instancję. Sekcja [Fixture'y workera](/reference/test#worker-fixtures)
+  wymienia przypadki z mieszanymi wersjami.
+- W Node.js inny hook `resolve` modułów, który przy kolejnych ładowaniach
+  zmienia URL modułu za każdym razem inaczej, może ponownie przygotować
+  fixture, gdy wcześniejsza instancja jest nadal aktywna. Sekcja
+  [Fixture'y workera](/reference/test#worker-fixtures) opisuje przypadek,
+  którego trzeba unikać.
+- W Bunie fixture workera zadeklarowany w pliku testów dostaje nową instancję
+  za każdym razem, gdy Bun ponownie ładuje plik. Stara instancja nie jest
+  sprzątana aż do zakończenia pracy workera.
+
+## Odczytuj fixture'y w hookach
+
+Zarejestruj hook na rozszerzonym `test`, żeby dostać typy fixture'ów. Hook
+pobiera swoje fixture'y tak samo jak test:
+
+```ts
+test.beforeEach(async ({ screen, project }) => {
+  await expect(screen.getByRole('heading', project)).toBeVisible();
+});
+```
+
+`beforeAll` i `afterAll` dostają tylko fixture'y workera. Urządzenie
+zachowuje stan między testami, więc w testach mobilnych wbudowane fixture'y
+`device`, `app` i `screen` też są fixture'ami workera. Test w przeglądarce
+dostaje nowy kontekst, więc przygotowanie UI umieść w `beforeEach`. Sprawdź
+zakres każdego [wbudowanego fixture'a](/reference/test#fixtures).
+
+## Gdy fixture kończy się błędem
+
+Błąd podczas przygotowania kończy test niepowodzeniem w `beforeEach`, a hook
+`afterEach`, który korzysta z fixture'a zakończonego błędem, jest pomijany. Błąd
+podczas sprzątania jest zgłaszany w `afterEach`. Zobacz
+[pełną listę typowych błędów](/reference/test#your-own-fixtures).
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Referencja API test" icon="code" href="/reference/test#your-own-fixtures">
+    Kontrakt fixture'ów, typy i wszystkie błędy.
+  </Card>
+  <Card title="Uwierzytelnianie" icon="key" href="/authentication">
+    Zapisz sesję raz i przywracaj ją w każdym teście.
+  </Card>
+</CardGroup>

@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { formatNode, prepareObservation, type AgentObservation, type RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
-import type { OperationContext, TargetSession } from '@e2e-dev/core/lib/engine/surface';
+import { diagnosticCall, type EngineCall, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { truncateUtf8, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import type { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { isTypoOf } from '@e2e-dev/core/lib/internal/suggest';
@@ -39,7 +39,7 @@ export interface FailureEvidenceOptions {
   readonly error: E2EError;
   /**
    * Whether the step that failed ran on `session`. False for a step of a
-   * session the test drives beside it (`launch()`): the screen is still the
+   * context the test made beside it (`context.create()`): the screen is still the
    * test's own to show, but the failed locator was never asked of it.
    */
   readonly ownStep: boolean;
@@ -50,7 +50,7 @@ export interface FailureEvidenceOptions {
   /** The app's base URL: a file app that left the directory of its file keeps its location and nothing of the screen. */
   readonly appBase: NormalizedBaseUrl | undefined;
   readonly artifacts: ArtifactSink;
-  readonly operation: (signal: AbortSignal, timeoutMs: number) => OperationContext;
+  readonly operation: (signal: AbortSignal, timeoutMs: number) => EngineCall;
   /** Aborts the capture: a run interrupt has no time for evidence. */
   readonly interrupt: AbortSignal;
 }
@@ -65,7 +65,8 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
   const timeout = AbortSignal.timeout(EVIDENCE_TIMEOUT_MS);
   const signal = AbortSignal.any([options.interrupt, timeout]);
   if (signal.aborted) return finish(evidence);
-  const operation = options.operation(signal, EVIDENCE_TIMEOUT_MS);
+  // Diagnostic: a pending failure stays for the settle, the attempt's verdict.
+  const operation = diagnosticCall(options.operation(signal, EVIDENCE_TIMEOUT_MS));
   const { redact, redactCut } = options.ledger;
 
   // The engine is handed the budget, and the wait is abandoned at its end
@@ -111,9 +112,10 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
 
   // The screenshot is a second capture nothing places, so a file app gets none: its page can leave the directory in between.
   const fileApp = options.appBase !== undefined && isFileBase(options.appBase);
-  if (!signal.aborted && !fileApp) {
+  const { screenshot } = options.session.artifacts;
+  if (!signal.aborted && !fileApp && screenshot !== undefined) {
     try {
-      const relative = await bounded(() => options.session.artifacts.screenshot('failure', operation));
+      const relative = await bounded(() => screenshot('failure', operation));
       evidence.screenshot = options.artifacts.register('screenshot', relative);
     } catch {
       // A screenshot the engine could not take is not evidence the report claims.

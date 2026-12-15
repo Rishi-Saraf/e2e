@@ -1,13 +1,52 @@
 /** LocatorExpression -> Playwright locator projection. */
 
 import type { FrameLocator, Locator as PwLocator, Page } from 'playwright-core';
-import { EngineError, type LocatorExpression, type SemanticQuery, type TextPattern } from '@e2e-dev/core/engine';
+import { EngineError, TestError, type CustomLocatorExpression, type LocatorExpression, type SemanticQuery, type TextPattern } from '@e2e-dev/core/engine';
 import { SEARCH_ROOTS_SELECTOR_ENGINE } from './closed-shadow.ts';
 import { exactLabelSelector } from './label-selector.ts';
 import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import { SHOWN_SELECTOR } from './shown-selector.ts';
 
 type PwScope = Page | FrameLocator | PwLocator;
+
+// The web engine's own locator nodes (`{ kind: 'custom' }`): `selector`, a
+// CSS or XPath selector chained from each match of its `scope`, and `frame`,
+// its `source` resolved inside the one iframe the selector matches.
+
+/** A `selector` node: the platform's CSS or XPath, within `scope` when given. */
+export function selectorNode(selector: string, scope?: LocatorExpression): CustomLocatorExpression {
+  return scope === undefined ? { kind: 'custom', type: 'selector', value: selector } : { kind: 'custom', type: 'selector', value: selector, scope };
+}
+
+/** A `frame` node: `source` inside the iframe `selector` matches. */
+export function frameNode(selector: string, source: LocatorExpression): CustomLocatorExpression {
+  return { kind: 'custom', type: 'frame', value: selector, source };
+}
+
+/**
+ * Reads one of this engine's nodes: its type, its selector, and what it
+ * wraps. A type it does not define, a value that is no selector, or a frame
+ * with no query inside it or a scope around it is refused, since core passes
+ * the node through unread.
+ */
+function webNode(expression: CustomLocatorExpression):
+  | { readonly type: 'selector'; readonly selector: string; readonly scope: LocatorExpression | undefined }
+  | { readonly type: 'frame'; readonly selector: string; readonly source: LocatorExpression } {
+  const { type, value } = expression;
+  if (type !== 'selector' && type !== 'frame') {
+    throw new EngineError('UNSUPPORTED_CAPABILITY', `the web engine has no locator node of type ${JSON.stringify(type)}`, { retryable: false });
+  }
+  if (typeof value !== 'string' || value === '') throw new TestError('INVALID_LOCATOR', `a ${type} locator node takes a nonempty selector string`);
+  if (type === 'selector') {
+    if (expression.source !== undefined) throw new TestError('INVALID_LOCATOR', 'a selector locator node wraps no source expression');
+    return { type, selector: value, scope: expression.scope };
+  }
+  if (expression.source === undefined) throw new TestError('INVALID_LOCATOR', 'a frame locator node needs the source expression it resolves inside the frame');
+  if (expression.scope !== undefined) {
+    throw new EngineError('UNSUPPORTED_CAPABILITY', 'a frame locator node runs from the page, never within a scope', { retryable: false });
+  }
+  return { type, selector: value, source: expression.source };
+}
 
 function patternToPw(pattern: TextPattern): string | RegExp {
   if (pattern.kind === 'regexp') return selectorSafeRegExp(new RegExp(pattern.source, pattern.flags));
@@ -312,7 +351,7 @@ const DISPLAY_VALUE_COMPOSITION_MESSAGE =
  * Every semantic query searches its scope and the closed shadow roots under
  * it (see `Candidates`), so a scope, a `has` filter, and an index reach
  * across a closed boundary. Two compositions stay Playwright's own and stop
- * at one: a `selector` expression is the platform's CSS or XPath, chained
+ * at one: a `selector` node is the platform's CSS or XPath, chained
  * from each of its scope's matches with Playwright's `locator.locator`, and
  * `filter({ hasText, hasNotText })` reads an element's text as Playwright
  * does, light DOM and open roots, so text inside a closed root does not count
@@ -390,13 +429,12 @@ function project(scope: PwScope, expression: LocatorExpression, options: Project
       }
       return plain(positioned(source.locator, expression.index));
     }
-    case 'selector': {
-      const inner =
-        expression.scope === undefined ? scope : requireComposable(project(scope, expression.scope, options));
-      return plain(inner.locator(expression.selector));
+    case 'custom': {
+      const node = webNode(expression);
+      if (node.type === 'frame') return project(scope.frameLocator(node.selector), node.source, options);
+      const inner = node.scope === undefined ? scope : requireComposable(project(scope, node.scope, options));
+      return plain(inner.locator(node.selector));
     }
-    case 'frame':
-      return project(scope.frameLocator(expression.selector), expression.source, options);
   }
 }
 
@@ -468,12 +506,14 @@ export function frameSelectors(expression: LocatorExpression): string[] {
       return left;
     }
     case 'query':
-    case 'selector':
       return expression.scope === undefined ? [] : frameSelectors(expression.scope);
     case 'filter':
     case 'index':
       return frameSelectors(expression.source);
-    case 'frame':
-      return [expression.selector, ...frameSelectors(expression.source)];
+    case 'custom': {
+      const node = webNode(expression);
+      if (node.type === 'frame') return [node.selector, ...frameSelectors(node.source)];
+      return node.scope === undefined ? [] : frameSelectors(node.scope);
+    }
   }
 }

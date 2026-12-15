@@ -1,11 +1,8 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('shows a raw greeting token and an undefined delivery date (planted bug), yet places the order', async ({
-  app,
-  screen,
-}) => {
-  await app.open('/e/checkout-review');
+test('shows a raw greeting token and an undefined delivery date (planted bug), yet places the order', async ({ screen }) => {
+  await screen.navigate('/e/checkout-review');
   await expect(screen.getByTestId('checkout-greeting')).toHaveText(
     'Thanks, {{firstName}}! Review your order below.',
   );

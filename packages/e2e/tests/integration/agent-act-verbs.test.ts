@@ -187,8 +187,8 @@ function suiteOf(flows: readonly Flow[]): string {
   );
   return `import { test, expect } from 'e2e';
 
-test.beforeEach(async ({ app }) => {
-  await app.open('/gestures');
+test.beforeEach(async ({ screen }) => {
+  await screen.navigate('/gestures');
 });
 
 ${tests.join('\n\n')}

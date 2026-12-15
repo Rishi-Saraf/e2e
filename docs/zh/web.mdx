@@ -203,7 +203,7 @@ test('the menu collapses on a narrow screen', async ({ app, screen, browser }) =
 
 ### 将测试限定为一种尺寸
 
-`platforms` 不能选择视口，因为每个浏览器测试目标的平台都是 `web`。请改为在测试或 `describe` 上使用 [`targets`](/reference/test#targets) 指定测试目标：
+`platforms` 不能选择视口，因为每个浏览器测试目标的平台都是 `web`。请改为在测试或 `describe` 上使用 [`targets`](/reference/test#targets) 指定测试目标。该选项自 `e2e` 0.27.0 起提供：
 
 ```ts
 test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
@@ -236,6 +236,31 @@ test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen })
 - 网页端测试目标只接受 `'grant'`（不要传入 `'deny'` 或 `'reset'`，直接省略该权限即可）。
 - 权限名称遵循 Playwright 的列表，且因浏览器而异。参阅 [`permissions`](/reference/config#permissions)。
 - `permissions: 'all'` 授予目标浏览器支持的所有权限。
+
+## 处理弹窗或新标签页
+
+自 `e2e` 0.27.0 与 `@e2e-dev/web` 0.18.0 起提供：更早的版本会将 `screen` 切换到新标签页。
+
+`screen` 在整个测试期间始终指向第一个标签页。应用打开的标签页是独立的屏幕：`context.waitForScreen()` 会执行打开它的步骤并将其返回。
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+弹窗拥有 `screen` 的所有查询和操作，以及 `title()`、`url()`、`goto()`、`evaluate()` 和 `close()`。它在后台运行，不会切换标签页。`context.screens()` 列出所有打开的标签页，`context.newScreen()` 打开一个空白标签页。
+
+智能体和 `browser` 操作当前活动标签页，默认仍是第一个标签页。要让 `agent.act` 在弹窗中工作，请先调用 `checkout.activate()`。参阅 [`context` 参考](/reference/context)。
 
 ## 下一步
 

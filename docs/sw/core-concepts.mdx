@@ -1,0 +1,193 @@
+---
+title: Dhana za msingi
+description: "Jifunze aina tatu za hatua za test katika e2e (malengo ya ajenti, assertion za AI, na locator kamili), wakati wa kutumia hatua za ajenti au hatua deterministic, na jinsi ya kuzichanganya katika test moja."
+"og:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
+"twitter:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
+---
+
+Test hujengwa kwa aina tatu za hatua, na wewe ndiye unaamua kiasi gani
+ajenti ahusike. Ajenti hubuni vitendo vinavyohitajika kufikia lengo na
+hupima assertion, na locator hufanya kile hasa ulichoandika.
+
+| Hatua | API | Inaita modeli? |
+| --- | --- | --- |
+| [Lengo](#goals) | `agent.act` | Ndiyo, isipokuwa ikichezwa tena kutoka [cache](/cache) |
+| [Assertion](#assertions) | `agent.assert`, `agent.waitFor`, `agent.extract` | Ndiyo |
+| [Locator](#locators) | `screen` na `expect` | Hapana |
+
+Test inaweza kuwa deterministic kabisa: ikiandikwa kwa locator pekee,
+haiiti modeli kamwe na haihitaji API key. Inaweza pia kutegemea ajenti
+kabisa, au kuchanganya vyote viwili. Anza na njia yoyote, kisha badilisha
+hatua moja moja.
+
+Test deterministic, bila kuita modeli:
+
+```ts title="tests/add-todo.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('adds a todo', async ({ app, screen }) => {
+  await app.open('/todos');
+  await screen.getByLabel('New todo').fill('Buy milk');
+  await screen.getByRole('button', 'Add').tap();
+
+  await expect(screen.getByTestId('todo')).toHaveCount(1);
+  await expect(screen.getByText('Buy milk')).toBeVisible();
+});
+```
+
+Programu ile ile, ikiwa na hatua za ajenti zilizochanganywa:
+
+```ts title="tests/todos.e2e.ts"
+import { describe, test, expect } from 'e2e';
+
+describe('todos', () => {
+  test('the Done filter shows only completed todos', async ({ app, agent, screen }) => {
+    await app.open('/todos');
+    await agent.act('add todos "Buy milk" and "Walk the dog"');
+    await agent.act('complete "Buy milk"');
+    await agent.waitFor('"Buy milk" is completed and "Walk the dog" is open');
+
+    await screen.getByRole('tab', 'Done').tap();
+
+    await expect(screen.getByTestId('todo')).toHaveCount(1);
+    await agent.assert('the only todo listed is "Buy milk"');
+  });
+});
+```
+
+Kila test hukagua tabia moja: andaa hali ya kuanzia, tenda kuelekea lengo
+moja, kisha fanya assertion ya matokeo. Daima tumia `await` kwa kila wito wa
+`agent`, `screen`, na `expect.poll`. Test ikimalizika huku hatua bado
+inaendelea, e2e huifanya ishindwe.
+
+## Malengo
+
+`agent.act` hupokea maagizo kwa lugha ya kawaida, hufanya vitendo
+vinavyohitajika kufikia lengo, na hutupa hitilafu isipoweza. Unaeleza kile
+mtumiaji anachotaka, kama kutumia msimbo wa punguzo, na ajenti hubuni ni
+vidhibiti gani vya kutumia:
+
+```ts
+await app.open('/checkout');
+await agent.act('apply the discount code SUMMER');
+```
+
+Tumia lengo pale mabadiliko ya UI yanapokulazimisha kusasisha selector mara
+kwa mara, au pale mtiririko unapohitaji vitendo vingi lakini ni rahisi
+kuueleza kwa Kiingereza cha kawaida, kama kujaza na kutuma fomu. Hamisha
+kitufe au badilisha muundo wa fomu, na ajenti bado atatekeleza nia hiyo kwa
+kile kilicho kwenye skrini. Malengo pia hukuwezesha kufuatilia staging au
+production kwa data halisi, bila kuiandaa kwanza. Tumia akaunti ya test huko,
+kwa sababu modeli huona kilicho kwenye skrini. Angalia
+[Usalama](/security).
+
+Ukaguzi unaofuata ndani ya test ukishapita, e2e hurekodi vitendo na
+[kuvicheza tena](/cache) kwenye uendeshaji unaofuata bila kuita modeli. UI
+ikibadilika na rekodi isilingane tena, ajenti
+[huingilia kati ili kujirekebisha](/self-healing).
+
+Anza na wito mmoja kwa tabia inayofanyiwa test, na utumie majina yanayoonekana
+kwenye skrini. Hatua inayofuata ikihitaji hali inayojulikana,
+[gawanya mtiririko](/agent-steps#split-a-long-flow-into-goals).
+Pitisha data ya test kwenye `params`: [`Secret`](/authentication) huweka
+nenosiri mbali na modeli, na [`unique()`](/cache#what-must-match) huruhusu
+thamani inayobadilika kila uendeshaji bado ichezwe tena.
+
+## Assertion
+
+Assertion ya ajenti hupima skrini ya sasa peke yake. Modeli haioni hatua za
+awali wala muhtasari wa `agent.act`.
+
+- **`agent.assert`** hukagua skrini sasa hivi na hushindwa ikiwa kauli si
+  kweli au hakuna ushahidi wa kutosha.
+- **`agent.waitFor`** husubiri hadi sharti liwe kweli.
+- **`agent.extract`** husoma data iliyopangwa kutoka kwenye skrini na kuiweka
+  kwenye schema, kama object ya Zod.
+
+Tumia mojawapo pale maneno au mipangilio tofauti inapoweza kutimiza hitaji
+lile lile, kama ujumbe wa uthibitisho unaoeleza tatizo bila kulingana na
+sentensi moja kamili:
+
+```ts
+await agent.assert('the error message explains that an email address is required');
+```
+
+Fanya assertion kuhusu maana, na utumie [locator](#locators) pale maneno
+kamili yanapojalisha. Kwa chati au mpangilio wa ukurasa, pitisha
+[`vision: true`](/reference/agent#vision). [Jinsi hatua za ajenti zinavyofanya kazi](/agent-steps)
+inaeleza kile modeli inachoona na gharama ya hatua.
+
+## Locator
+
+Locator hulenga vidhibiti vinavyojulikana moja kwa moja bila kuita modeli.
+Tumia `screen` na `expect` unapojua kitendo kamili au thamani kamili ya
+kukagua:
+
+```ts
+await screen.getByLabel('Discount code').fill('SUMMER');
+await screen.getByRole('button', 'Apply').tap();
+await expect(screen.getByRole('status')).toHaveText('10% off');
+```
+
+Tumia locator kwa mbinu ambazo zenyewe ndizo zinafanyiwa test, kama kutuma
+fomu tupu, njia ya mkato ya kibodi, au umbali wa kuburuta, kwa test za
+kuandaa kuingia, na kwa miradi inayoendeshwa bila modeli. Tumia `expect`
+pale matokeo ni thamani, idadi, au hali kamili, au pale ujumbe lazima utumie
+maneno mahususi.
+
+Tafuta kwanza kwa role na jina, kisha kwa label, na mwisho kwa test ID, ili
+test irejelee vidhibiti ambavyo mtumiaji anavitambua. Kitendo au assertion
+kwenye element moja hushindwa locator ikilingana na element kadhaa, hivyo
+ipunguze kwa `.filter()`, `.first()`, au `.nth()`. `expect` hujaribu tena
+hadi ipite au timeout ifike. Angalia [marejeleo ya screen](/reference/screen)
+na [marejeleo ya expect](/reference/expect#locator-matchers), pamoja na
+[marejeleo ya wavuti](/reference/web) kwa routes, cookies, dialogs, na downloads.
+
+## Kuziunganisha
+
+Chagua vitendo na assertion kila kimoja kivyake. Mwache ajenti atafute njia
+kupitia UI inayobadilika, kisha kagua thamani kamili kwa `expect`:
+
+```ts
+await agent.act('apply the discount code SUMMER');
+await expect(screen.getByRole('status')).toHaveText('10% off');
+```
+
+Au jaza na utume fomu kwa locator, kisha tumia `agent.assert` kukagua kwamba
+ujumbe wake wa uthibitisho unaeleza tatizo.
+
+- **Lengo hufuata kile ulichoandika.** Maagizo yasiyo wazi yanaweza kuruhusu
+  matokeo ambayo hukukusudia. Ikiwa njia mahususi inajalisha, itaje kwenye
+  lengo au tumia locator kwa vitendo hivyo. `expect` baada ya `agent.act`
+  hukamata lengo lililopita kwa njia isiyo sahihi.
+- **Kuita modeli huongeza muda, gharama, na makosa ya mara kwa mara.**
+  [Replay cache](/cache) huondoa sehemu kubwa ya hayo kwa `agent.act`, huku
+  assertion za ajenti zikiendeshwa moja kwa moja kila mara.
+
+## Panga test
+
+Panga test kwenye makundi kwa `describe`, na uweke `tags`, `retries`, au
+`timeout` kwenye kundi au test. [Marejeleo ya test](/reference/test)
+yanaonyesha chaguo zote.
+
+- **Anza karibu na skrini unayoifanyia test.** Kila test huendeshwa katika
+  jaribio lake lenyewe, hivyo unda data kwenye [fixture](/fixtures), rejesha
+  [session iliyohifadhiwa](/authentication), fungua URL moja kwa moja, au
+  tumia [deep link](/mobile#control-the-device) ya simu.
+- **Shiriki kinachojirudia.** Tumia `const` kwa locator inayojirudia, hook
+  au fixture kwa maandalizi, na [page object](/page-object-model) kwa skrini
+  ambayo test kadhaa zinaitumia.
+- **Unganisha test zinazotegemeana** kwa
+  [`{ serial: true }`](/reference/test#serial) kwenye `describe`. Zinaendeshwa
+  kwa mpangilio kwenye worker mmoja na hujaribiwa tena pamoja.
+
+## Hatua zinazofuata
+
+<CardGroup cols={2}>
+  <Card title="Jinsi hatua za ajenti zinavyofanya kazi" icon="list-check" href="/agent-steps">
+    Maamuzi, exit code, na kile modeli inachoona.
+  </Card>
+  <Card title="Test zinazojirekebisha" icon="bandage" href="/self-healing">
+    Ona jinsi ajenti anavyorejea mtiririko uliorekodiwa ukibadilika.
+  </Card>
+</CardGroup>

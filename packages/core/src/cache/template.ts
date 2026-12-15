@@ -22,9 +22,10 @@
  * as a miss.
  */
 
+import { canonicalDigest } from '../internal/ids.ts';
 import { normalizeText } from '../internal/text.ts';
 import type { JsonValue } from '../types.ts';
-import { mapTraceText, type ActionTrace } from './trace.ts';
+import { mapJsonText, mapTraceText, type ActionTrace } from './trace.ts';
 
 /** One `unique()` param: its JSON Pointer in the params and this call's value. */
 export interface ParamTemplate {
@@ -283,6 +284,24 @@ export function templateTrace(trace: ActionTrace, templates: readonly ParamTempl
     return templateText(text, templates);
   });
   return literalPlaceholder || templated === undefined ? undefined : { ...templated, summary: trace.summary };
+}
+
+/**
+ * The digest a recorded `callTool` keeps of what the tool returned: of the
+ * output with each text that is a whole spelling of a template's value
+ * replaced by its placeholder, so a tool that echoes this run's `unique()`
+ * value returns the recorded output again. A value inside a longer text
+ * (`order-1234`) stays literal, so that output differs on the next run and
+ * replay hands over at the call: a value the agent made of part of it, such
+ * as the last four digits, has no slot and would replay stale. Undefined
+ * when the output already spells a placeholder, which could not be told
+ * from a templated value, or two templates share a spelling.
+ */
+export function toolOutputDigest(output: JsonValue, templates: readonly ParamTemplate[]): string | undefined {
+  if (!spellingsDistinct(templates)) return undefined;
+  const slots = new Map(spellings(templates).map((spelling) => [spelling.text, spelling.placeholder]));
+  const templated = mapJsonText(output, (text) => (text.includes(PLACEHOLDER_PREFIX) ? undefined : (slots.get(text) ?? text)));
+  return templated === undefined ? undefined : canonicalDigest(templated);
 }
 
 /**

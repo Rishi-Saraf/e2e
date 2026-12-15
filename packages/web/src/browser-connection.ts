@@ -82,6 +82,8 @@ export interface BrowserAcquireOptions {
  */
 export class BrowserConnection {
   private pending: Promise<Browser> | undefined;
+  /** Set by `dispose`: a launch or relaunch after it, or one that settles after it, closes its browser at once. */
+  private disposed = false;
 
   /**
    * Returns a connected shared browser, launching or relaunching as needed.
@@ -92,9 +94,11 @@ export class BrowserConnection {
    */
   async acquire(options: BrowserAcquireOptions): Promise<Browser> {
     const { connect } = options;
+    if (this.disposed) throw closed();
     const cached = this.pending;
     if (cached !== undefined) {
       const browser = await cached.catch(() => null);
+      if (this.disposed) throw closed();
       if (browser !== null && browser.isConnected()) return browser;
       if (this.pending !== cached) return this.acquire(options);
       this.pending = undefined;
@@ -107,7 +111,10 @@ export class BrowserConnection {
     );
     this.pending = launching;
     try {
-      return await launching;
+      const browser = await launching;
+      // `dispose` closes the launch it found pending; this caller must not use it.
+      if (this.disposed) throw closed();
+      return browser;
     } catch (cause) {
       if (this.pending === launching) this.pending = undefined;
       throw cause;
@@ -146,6 +153,7 @@ export class BrowserConnection {
 
   /** Closes the connection, including a launch still in flight; idempotent and best-effort. */
   async dispose(): Promise<void> {
+    this.disposed = true;
     const pending = this.pending;
     this.pending = undefined;
     try {
@@ -154,6 +162,11 @@ export class BrowserConnection {
       // Disposal still owns a failed or abandoned launch.
     }
   }
+}
+
+/** What a launch or relaunch after `dispose` fails with. */
+function closed(): EngineError {
+  return new EngineError('INVALID_STATE', 'the worker closed its browser', { retryable: false });
 }
 
 /** Maps a browser name to its Playwright BrowserType. */

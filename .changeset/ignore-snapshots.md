@@ -3,4 +3,12 @@
 '@e2e-dev/core': patch
 ---
 
-`e2e run --ignore-snapshots`, or `ignoreSnapshots: true` in `e2e.config.ts`, passes every `toHaveScreenshot` without comparing, so a suite with Linux screenshots from CI runs on a Mac: `ignoreSnapshots: process.platform !== 'linux'`. Nothing is written, with `--update-snapshots` too. [ignoreSnapshots](https://e2e.com/docs/reference/config#ignoresnapshots)
+Add `ignoreSnapshots` in `e2e.config.ts` and `e2e run --ignore-snapshots` to skip `toHaveScreenshot` comparisons.
+
+```ts
+export default defineConfig({
+  ignoreSnapshots: process.platform !== 'linux',
+});
+```
+
+See [ignoreSnapshots](https://e2e.com/docs/reference/config#ignoresnapshots).

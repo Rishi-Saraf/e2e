@@ -1,6 +1,6 @@
 ---
 title: 订阅
-description: "使用你已付费的套餐运行 AI 测试步骤，例如 ChatGPT Plus 或 Pro、GitHub Copilot、OpenCode Console、SuperGrok、Claude Max 或 Team 额度，或 Claude Code、Codex 登录信息。"
+description: "使用你已有的订阅或 Claude Code、Codex、Devin、Antigravity 等 ACP 编码智能体运行 AI 测试步骤。"
 "og:image": "https://e2e.com/docs/images/og/subscriptions.png?v=174d49a0e9"
 "twitter:image": "https://e2e.com/docs/images/og/subscriptions.png?v=174d49a0e9"
 ---
@@ -14,7 +14,7 @@ description: "使用你已付费的套餐运行 AI 测试步骤，例如 ChatGPT
 | OpenCode Console（OpenCode Zen 和 OpenCode Go） | `npx e2e login opencode-console` |
 | SuperGrok 或 X Premium+ | `npx e2e login spacexsi` |
 | Claude Max 或 Team（Claude Code） | API 密钥，费用从套餐每月 API 额度中扣除，不占用套餐使用限额 |
-| Claude Code 或 Codex 登录信息 | [使用编码智能体运行步骤](#use-your-coding-agent) |
+| Claude Code、Codex、Devin 或 Antigravity 登录信息 | [使用编码智能体运行步骤](#use-your-coding-agent) |
 
 ## 配置
 
@@ -192,7 +192,7 @@ ID 不一定与厂商应用中显示的名称相同。
 - **OpenCode Console** 会打印设备代码以在你的工作区中批准。以后要切换工作区，请运行 `npx e2e logout opencode-console` 后重新登录。
 - **SuperGrok** 会打印设备代码和验证 URL。
 
-不带参数运行 `npx e2e login` 可查看已连接的账号，`npx e2e logout` 可移除账号。过期的令牌会自动刷新（包括在并行工作进程之间）。如果已保存的登录信息停止工作，e2e 会告诉你重新运行哪个 `npx e2e login <provider>` 命令。所有标志见 [CLI 参考](/reference/cli#e2e-login)。
+不带参数运行 `npx e2e login` 可查看已连接的账号，`npx e2e logout` 可移除账号。过期的令牌会自动刷新（包括在并行工作进程之间）。如果已保存的登录信息停止工作，e2e 会告诉你重新运行哪个 `npx e2e login <provider>` 命令。自 `e2e` 0.27.0 起，如果刷新后的登录信息无法写入凭据文件（例如磁盘已满），该次调用会附带原因失败，而当前进程会继续使用该登录信息。所有标志见 [CLI 参考](/reference/cli#e2e-login)。
 
 ## CI
 
@@ -202,93 +202,190 @@ ID 不一定与厂商应用中显示的名称相同。
 
 ## 使用编码智能体
 
-`@e2e-dev/acp` 通过 [Agent Client Protocol](https://agentclientprotocol.com) 在 Claude Code 或 Codex 上运行所有智能体步骤和 [`e2e explore`](/explore)。智能体使用自己的登录信息或 API 密钥登录，因此 e2e 无需模型提供方。
+`@e2e-dev/acp` 通过编码智能体自身的登录信息或 API 密钥运行智能体步骤和 `e2e explore`。对于 Claude Code、Codex、Devin 或 Antigravity，可以使用预设。对于其他智能体，可以使用 `acp({ command, args, env })` 启动一个接受 e2e MCP 服务器并通过 stdio 使用 ACP 通信的 CLI。[Agent Client Protocol](https://agentclientprotocol.com)
 
-智能体获得 `complete_step`，以及针对测试目标引擎支持的动作所提供的内置智能体操作工具。运行器记录每个操作，因此步骤可在不调用智能体的情况下从[缓存](/cache)回放。测试无需修改。
+### 安装执行器
+
+<CodeGroup>
+```bash npm
+npm install -D @e2e-dev/acp
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/acp
+```
+
+```bash bun
+bun add -d @e2e-dev/acp
+```
+</CodeGroup>
+
+### 选择智能体
+
+将对应智能体的代码片段添加到 `e2e.config.ts`，并将 `agents.default.executor` 设为 `executor`。
 
 <Tabs>
   <Tab title="Claude Code">
-安装该包和 Zed 的 Claude Code 适配器。通过 `claude` 登录，或设置 `ANTHROPIC_API_KEY`。
+安装 Claude Code ACP 适配器。通过 `claude` 登录或设置 `ANTHROPIC_API_KEY`。
 
 <CodeGroup>
 ```bash npm
-npm install -D @e2e-dev/acp @agentclientprotocol/claude-agent-acp
+npm install -D @agentclientprotocol/claude-agent-acp
 ```
 
 ```bash pnpm
-pnpm add -D @e2e-dev/acp @agentclientprotocol/claude-agent-acp
+pnpm add -D @agentclientprotocol/claude-agent-acp
 ```
 
 ```bash bun
-bun add -d @e2e-dev/acp @agentclientprotocol/claude-agent-acp
+bun add -d @agentclientprotocol/claude-agent-acp
 ```
 </CodeGroup>
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
-import { web } from '@e2e-dev/web';
 import { claudeCode } from '@e2e-dev/acp';
 
-export default {
-  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
-  agents: { default: { executor: claudeCode({ model: 'sonnet' }) } },
-} satisfies E2EConfig;
+const executor = claudeCode({ model: 'sonnet' });
 ```
+
+当可执行文件位于 `PATH` 中时，也可以通过 `acp({ command: 'claude-agent-acp' })` 启动适配器。选择 `claudeCode()` 可自动定位本地安装的适配器，并应用下文说明的 Claude Code 设置。
   </Tab>
   <Tab title="Codex">
-安装该包和 Codex 适配器，然后通过 `codex login` 登录，或设置 `OPENAI_API_KEY` 或 `CODEX_API_KEY`。当 Codex 没有登录时，`codex()` 可以使用该密钥登录。Codex 会将其保留为登录信息，直到你运行 `codex logout`。默认存储将其保存在 `CODEX_HOME/auth.json` 中。密钥优先级和登录规则请参阅[环境参考](/reference/environment#model)。
-
-如果 `APP_SERVER_LOGS` 有非空值，请使用已保存的登录信息。`codex()` 会跳过 API 密钥登录，因为适配器会以明文记录凭据。
-
-要让这两个环境变量密钥都不传入 Codex，请传入 `env: { CODEX_API_KEY: '', OPENAI_API_KEY: '' }`。这会保留任何已保存的登录信息。在全新的 `CODEX_HOME` 上，请单独运行第一个会话，以便 Codex 干净地初始化其本地状态。
+安装 Codex ACP 适配器，然后运行 `codex login` 或设置 `CODEX_API_KEY`、`OPENAI_API_KEY`。
 
 <CodeGroup>
 ```bash npm
-npm install -D @e2e-dev/acp @agentclientprotocol/codex-acp
+npm install -D @agentclientprotocol/codex-acp
 ```
 
 ```bash pnpm
-pnpm add -D @e2e-dev/acp @agentclientprotocol/codex-acp
+pnpm add -D @agentclientprotocol/codex-acp
 ```
 
 ```bash bun
-bun add -d @e2e-dev/acp @agentclientprotocol/codex-acp
+bun add -d @agentclientprotocol/codex-acp
 ```
 </CodeGroup>
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
-import { web } from '@e2e-dev/web';
 import { codex } from '@e2e-dev/acp';
 
-export default {
-  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
-  agents: { default: { executor: codex() } },
-} satisfies E2EConfig;
+const executor = codex();
 ```
+
+<Accordion title="Codex 登录选项">
+如果 Codex 没有已保存的登录信息，`codex()` 可以使用 API 密钥登录。Codex 会保留该登录信息，直到运行 `codex logout`。默认存储位置为 `CODEX_HOME/auth.json`。在全新的 `CODEX_HOME` 上，请单独运行第一个会话，以便 Codex 初始化其本地状态。[密钥优先级与登录规则](/reference/environment#model)
+
+当 `APP_SERVER_LOGS` 有非空值时请使用已保存的登录信息，因为适配器在通过 API 密钥登录时会记录凭据。要让这两个密钥都不传入 Codex 进程，请传入 `env: { CODEX_API_KEY: '', OPENAI_API_KEY: '' }`。
+</Accordion>
+  </Tab>
+  <Tab title="Devin">
+自 `@e2e-dev/acp` 0.1.6 起可用。
+
+安装最新的 Devin CLI 并将 `devin` 加入 `PATH`。在 macOS 或 Linux 上运行 `curl -fsSL https://cli.devin.ai/install.sh | bash`。使用 Homebrew 时运行 `brew install --cask devin-cli`。运行 `devin auth login` 或设置 `WINDSURF_API_KEY`。[Devin CLI 安装指南](https://docs.devin.ai/cli/)
+
+```ts title="e2e.config.ts"
+import { devin } from '@e2e-dev/acp';
+
+const executor = devin({ model: 'swe' });
+```
+
+`devin()` 会将 `model` 作为 `--model` 传入，因此 Devin 可以解析 `swe` 以及其他系列名称或别名。如需指定具体模型（例如 SWE-2.1），请使用 Devin 的 `/model` 选择器中的名称。如果 Devin 无法解析该名称，可能会回退到其默认模型。如需通过环境变量选择模型，请省略 `model` 并设置 `DEVIN_MODEL`。[Devin ACP 选项](https://docs.devin.ai/cli/reference/commands.md#devin-acp)
+
+如果 Devin 无法连接到 e2e 工具，请使用 `devin update` 更新；如果是通过 Homebrew 安装的，请运行 `brew upgrade --cask devin-cli`。
+
+如需使用专用测试配置，请使用 `devin({ args: ['--config', '/absolute/path/to/devin-e2e.json'], model: 'swe' })`。该配置文件控制权限、子智能体和设置导入。[Devin CLI 配置](https://docs.devin.ai/cli/reference/configuration/config-file.md)
+  </Tab>
+  <Tab title="Antigravity">
+自 `@e2e-dev/acp` 0.1.6 起可用。
+
+安装 Antigravity CLI 并将 `agy` 加入 `PATH`。[Antigravity CLI 安装](https://antigravity.google/docs/install/?tab=cli)
+
+运行 `agy acp --login` 为执行器保存登录信息。[Antigravity ACP 配置](https://antigravity.google/docs/cli/acp/#quick-start)
+
+```ts title="e2e.config.ts"
+import { antigravity } from '@e2e-dev/acp';
+
+const executor = antigravity();
+```
+  </Tab>
+  <Tab title="其他 ACP 智能体">
+安装智能体或其适配器，然后通过其 CLI 登录或设置其用于身份验证的环境变量。查找通过 stdio 启动其 ACP 服务器的命令。如果你已经在 ACP 编辑器中使用该智能体，可直接复制其可执行文件、参数和环境变量设置。[在 ACP Registry 中查找智能体](https://agentclientprotocol.com/get-started/registry)
+
+例如，如果启动命令是 `my-agent --acp`，请使用以下配置并将命令和参数替换为你自己的配置。
+
+```ts title="e2e.config.ts"
+import { acp } from '@e2e-dev/acp';
+
+const executor = acp({ command: 'my-agent', args: ['--acp'] });
+```
+
+在 `command` 中使用位于 `PATH` 中的可执行文件或其绝对路径。将每个参数分别放入 `args` 的单独一项中。如果智能体需要覆盖环境变量，请通过 `env` 传入。e2e 会将它们添加到传给智能体的环境中。
+
+智能体在打开会话时必须接受 e2e 提供的 MCP 服务器。如果智能体声明支持基于 HTTP 的 MCP，e2e 会使用回环 HTTP。自 `@e2e-dev/acp` 0.1.6 起，否则 e2e 会使用 stdio。智能体必须以 e2e 能够识别的结构化服务器和工具标识来报告工具调用。e2e 会为每个会话分配唯一的 MCP 服务器名称。[ACP 会话设置](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
   </Tab>
 </Tabs>
 
-`claudeCode()` 和 `codex()` 接受以下选项：
+```ts title="e2e.config.ts"
+export default {
+  // Keep your existing targets and settings.
+  agents: { default: { executor } },
+};
+```
+
+<Accordion title="执行器选项">
+使用 `acp()` 时，可通过 `args` 中的 CLI 模型标志或 `env` 中的模型环境变量选择 CLI 模型别名。
 
 | 选项 | 作用 |
 | --- | --- |
-| `model` | 要使用的模型（例如 `'sonnet'`）。默认为智能体自身的默认模型；如果不受支持，错误会列出可用模型。 |
-| `env` | 传给智能体进程的额外环境变量。 |
-| `system` | 追加到智能体初始提示词中的额外指令。 |
-| `name` | 报告中为此执行器显示的标签。 |
+| `model` | 从智能体的 ACP 会话选项中选择精确 ID。`devin()` 接受 CLI 模型名称和别名。省略时由智能体自行选择。 |
+| `args` | 在 `acp()` 中向命令传入参数。在 `devin()` 和 `antigravity()` 中，用于在 `acp` 之前传入全局 CLI 参数。 |
+| `env` | 为智能体进程添加或覆盖环境变量。 |
+| `system` | 为智能体的第一个步骤向其规则追加指令。 |
+| `name` | 设置报告中显示的执行器标签。 |
+| `mode` | 按 ID 选择 ACP 会话模式。仅在 `acp()` 上可用。 |
+| `sessionMeta` | 在 ACP 会话元数据中发送智能体文档中说明的选项。仅在 `acp()` 上可用。 |
+</Accordion>
+
+### 检查智能体能否运行步骤
+
+选择一个包含会改变应用状态的 `agent.act` 步骤和用于检查结果的 `expect` 的测试。使用 `--no-cache` 运行它，以便即使该步骤已有录制也能启动智能体。在命令中替换为你的测试路径。[编写智能体步骤](/quickstart#add-an-agent-step)
+
+<CodeGroup>
+```bash npm
+npx e2e run --no-cache tests/agent.e2e.ts
+```
+
+```bash pnpm
+pnpm exec e2e run --no-cache tests/agent.e2e.ts
+```
+
+```bash bun
+bunx e2e run --no-cache tests/agent.e2e.ts
+```
+</CodeGroup>
+
+<Accordion title="排查 ACP 运行问题">
+添加 `--debug` 可将 ACP 对话记录保存为步骤的 `log` 产物，添加 `--trace=on` 可保留追踪记录。
+
+| 现象 | 检查项 |
+| --- | --- |
+| e2e 无法启动智能体 | 为所选预设安装对应的 CLI 或适配器。对于 `acp()`，请对照智能体的 ACP 启动说明检查 `command` 和 `args`。如果运行器使用的 `PATH` 不同，请尝试使用可执行文件的绝对路径。 |
+| 智能体未登录 | 使用运行 e2e 的同一账号通过智能体 CLI 登录，或在运行器环境中设置该智能体的 API 密钥变量。 |
+| 智能体不提供该模型 | 使用错误中列出的 ID，或省略 `model` 并通过智能体自身的 CLI 选项选择模型。 |
+| 智能体找不到步骤工具 | 检查该 CLI 版本是否接受由 ACP 客户端提供的 MCP 服务器。 |
+| `POLICY_DENIED` | 检查报告的工具。如果该工具属于智能体本身，请在智能体设置中禁用它。如果该工具属于 e2e，可能是智能体以当前版本 e2e 无法识别的形式报告了其标识。 |
+</Accordion>
 
 ### 智能体可以使用什么
 
-智能体只能获得步骤工具。使用它自身工具（如 shell 命令或网页搜索）执行的操作不会被记录，也无法回放。
+e2e 为 ACP 会话提供一个临时工作目录，且不提供 ACP 文件系统或终端访问权限。智能体进程在运行器的工作目录中启动，以你的操作系统权限运行，并且可以加载自身的工具和设置。e2e 会批准它识别为调用其 MCP 服务器或进行工具发现的请求。如果智能体报告在未经请求的情况下运行了其他工具，e2e 会使步骤失败并关闭会话。
 
-- 两种预设都会禁用智能体自身的工具、用户 MCP 服务器、shell 命令和网页搜索。会话在空的临时目录中启动，e2e 的 ACP 客户端不提供文件系统或终端访问权限。
-- e2e 会批准步骤工具的权限请求，并拒绝所有其他请求。
-- 如果智能体仍运行了自身工具，e2e 会使步骤失败并关闭会话，以便后续步骤从干净状态启动。
-
-<Accordion title="各预设的隔离详情">
-- **Claude Code：** 不加载用户/项目/本地设置、不使用已保存的会话，也不绕过权限提示。
-- **Codex：** 只读模式，禁用应用、插件、浏览器、计算机操作和 shell 快照（会将环境变量密钥复制到磁盘）。如果 Codex 启动了子智能体，e2e 会像处理其他未授权工具一样使步骤失败。
+<Accordion title="智能体隔离详情">
+- **`claudeCode()`** 禁用内置工具、用户和项目设置、用户 MCP 服务器、已保存的会话以及权限提示绕过。
+- **`codex()`** 使用只读模式，并禁用 shell 命令、用户 MCP 服务器、网页搜索、应用、插件、浏览器、计算机操作和 shell 快照。Codex 仍可能启动子智能体。
+- **Devin** 可以加载其已配置的 MCP 服务器，并在发现阶段列出它们的名称。e2e 仅批准发往自身服务器的 MCP 工具调用。Devin 可以在不询问的情况下运行 `read` 和 `grep` 等只读工具。请配置 Devin 的设置以限制其可运行的工具。[Devin CLI 权限](https://docs.devin.ai/cli/reference/permissions.md)
+- **Antigravity** 可以加载自身的工具和设置。其 CLI 权限决定智能体可以直接运行哪些内容。[Antigravity 权限](https://antigravity.google/docs/permissions/)
 </Accordion>
 
 ### 机密值

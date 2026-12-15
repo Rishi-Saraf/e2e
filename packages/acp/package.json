@@ -47,16 +47,16 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.12.1",
-    "@modelcontextprotocol/server": "2.4.0",
+    "@agentclientprotocol/sdk": "2.14.0",
+    "@modelcontextprotocol/server": "2.5.0",
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "e2e": ">=0.25.1 <1"
+    "e2e": ">=0.26.0 <1"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.4.0",
-    "@types/node": "26.6.11",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "26.6.12",
     "e2e": "workspace:*",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

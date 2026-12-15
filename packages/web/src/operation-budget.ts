@@ -1,16 +1,9 @@
 /** One deadline for connection recovery and the operation it precedes. */
-import { EngineError, raceAbort } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, isTimeoutReason, raceAbort, type EngineCall } from '@e2e-dev/core/engine';
 
 export interface ConnectionBudget {
   readonly timeoutMs: number;
   readonly signal: AbortSignal;
-}
-
-/** Preserves the reason for an engine-owned deadline without relabeling caller cancellation. */
-export function connectionAbort(signal: AbortSignal, label: string): EngineError {
-  return signal.reason instanceof EngineError && signal.reason.code === 'OPERATION_TIMEOUT'
-    ? signal.reason
-    : new EngineError('CANCELLED', `${label} cancelled`, { retryable: false });
 }
 
 /**
@@ -28,9 +21,10 @@ const PLAYWRIGHT_TIMEOUT_LEAD_MS = 250;
  * Whether the operation's deadline may end it. `test-code` is for an
  * operation that runs the test's own code (a download trigger): that code
  * keeps its own steps and their budgets, so the operation is not cut under
- * it, and only cancellation ends the wait.
+ * it, and only cancellation ends the wait. A lifecycle mutation has an
+ * outer deadline and retains its queue turn until the driver answers.
  */
-export type OperationBound = 'deadline' | 'test-code';
+export type OperationBound = 'deadline' | 'test-code' | 'mutation';
 
 /**
  * Bounds one operation by its budget: a call still pending at the deadline
@@ -44,11 +38,15 @@ export function withOperationDeadline<T>(
   work: (remaining: () => ConnectionBudget) => Promise<T>,
   bound: OperationBound = 'deadline',
 ): Promise<T> {
+  if (bound === 'mutation') {
+    if (budget.signal.aborted) return Promise.reject(callAborted(budget.signal, label));
+    return work(() => budget);
+  }
   if (bound === 'test-code') {
     const endsAt = Date.now() + budget.timeoutMs;
     return raceAbort(
       () => work(() => {
-        if (budget.signal.aborted) throw connectionAbort(budget.signal, label);
+        if (budget.signal.aborted) throw callAborted(budget.signal, label);
         return { signal: budget.signal, timeoutMs: Math.max(1, endsAt - Date.now()) };
       }),
       budget.signal,
@@ -76,21 +74,31 @@ export async function withConnectionBudget<T>(
   const timeout = () => new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false });
   const timer = setTimeout(() => controller.abort(timeout()), Math.max(0, budget.timeoutMs));
   const remaining = (): ConnectionBudget => {
-    if (signal.aborted) throw connectionAbort(signal, label);
+    if (signal.aborted) throw callAborted(signal, label);
     const timeoutMs = endsAt - Date.now();
     if (timeoutMs <= 0) {
       controller.abort(timeout());
-      throw connectionAbort(signal, label);
+      throw callAborted(signal, label);
     }
     return { signal, timeoutMs };
   };
   try {
     return await raceAbort(() => work(remaining), signal, label);
   } catch (cause) {
-    if (budget.signal.aborted) throw connectionAbort(budget.signal, label);
-    if (signal.aborted) throw connectionAbort(signal, label);
+    if (budget.signal.aborted) throw callAborted(budget.signal, label);
+    if (signal.aborted) throw callAborted(signal, label);
     throw cause;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Whether `call` ended because its own budget ran out, not because the test
+ * was cancelled. Under load the call's timer can fire before the earlier
+ * `waitDeadline` of a wait inside it, which then reports what it waited for
+ * rather than a bare cancellation.
+ */
+export function callTimedOut(call: EngineCall): boolean {
+  return call.signal.aborted && isTimeoutReason(call.signal.reason);
 }

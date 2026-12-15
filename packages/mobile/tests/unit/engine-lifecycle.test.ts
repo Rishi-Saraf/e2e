@@ -1,0 +1,618 @@
+/** The agent-device engine's worker and handle lifecycle over a scripted client: start, open, dispose, options, and builds. */
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
+import { cleanup, deviceOn, harness, openHandle, operation, stepFactory, testCall, UNREAD_SCREEN, IOS_TARGET, OWNER, HOST_TAG } from '../helpers/harness.ts';
+import { surfaceOf } from '../../src/handle.ts';
+import { observed, screenRootOf } from '../helpers/engine.ts';
+
+// The harness's project root, `/project`, is not on disk: a build under it
+// counts as present, so `installApp` reaches the fake client.
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, existsSync: (file: import('node:fs').PathLike) => String(file).startsWith('/project/') || fs.existsSync(file) };
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+describe('lifecycle', () => {
+  it('boots once per worker under the session it was handed, launches the app only when asked, and closes on dispose', async () => {
+    const h = harness();
+    await openHandle(h);
+    expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`]);
+    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open']);
+    expect(h.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', pick: 'newest' });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
+
+    await h.handle.dispose(cleanup());
+    await h.handle.dispose(cleanup());
+    // A handle launches nothing on its own: the app is where the last test left it.
+    await h.open();
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(1);
+
+    await h.worker.dispose(cleanup());
+    expect(h.fake.methods().at(-1)).toBe('sessions.close');
+    await h.worker.dispose(cleanup());
+    expect(h.fake.methods().filter((m) => m === 'sessions.close')).toHaveLength(1);
+
+    // Another worker of the same engine boots again: the config-held engine outlives a worker.
+    await h.start({ worker: { binding: {}, session: 'e2e-second', runId: 'run-1', targetName: 'second' } });
+    expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`, 'e2e-second']);
+  });
+
+  it('app.open() starts the pinned app fresh once, brings it forward after, relaunches on restart, and starts fresh again after close()', async () => {
+    const h = harness();
+    await h.start();
+    const handle = await h.open();
+    const extension = handle.extend!(stepFactory(), UNREAD_SCREEN);
+    const opens = () => h.fake.methods().filter((m) => m === 'apps.open').length;
+    await expect(handle.keyboard!.press({ key: 'Enter' }, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.openApp!(undefined, operation());
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
+    await handle.openApp!(undefined, operation());
+    expect(opens()).toBe(2);
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios' });
+    // A running app takes no new launch options without restart.
+    await expect(handle.openApp!({ launchArguments: ['-flag'] }, operation())).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      message: expect.stringContaining('the app is already running; pass { restart: true } or call app.close() first'),
+    });
+    expect(opens()).toBe(2);
+    await handle.openApp!({ restart: true, launchArguments: ['-flag'] }, operation());
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true, launchArgs: ['-flag'] });
+    await handle.closeApp!(operation());
+    expect(h.fake.methods()).toContain('apps.close');
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.openApp!({ launchArguments: ['-flag'] }, operation());
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true, launchArgs: ['-flag'] });
+    // Opening another app never changes which app close() targets.
+    await extension.aliases!.device.openApp('com.apple.Preferences');
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.apple.Preferences', platform: 'ios' });
+    await handle.closeApp!(operation());
+    expect(h.fake.lastArgs('apps.close')).toMatchObject({ app: 'Settings' });
+    await expect(handle.openApp!({ app: '' }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await handle.dispose(cleanup());
+
+    // Nothing pinned: nothing to launch.
+    const unpinned = harness({}, false);
+    await unpinned.start();
+    const bare = await unpinned.open();
+    await expect(bare.openApp!(undefined, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(unpinned.fake.methods()).not.toContain('apps.open');
+  });
+
+  it('opens another app for one call and guards launch options per app', async () => {
+    const h = harness();
+    await h.start();
+    const handle = await h.open();
+    const app = 'com.example.other';
+    await handle.openApp!(undefined, operation());
+    await handle.openApp!({ app }, operation());
+    expect(h.fake.lastArgs('apps.open')).toMatchObject({ app, relaunch: true });
+    await expect(handle.openApp!({ app, permissions: 'all' }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(handle.openApp!({ app, launchArguments: ['-flag'] }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await handle.openApp!({ app, restart: true, permissions: 'all', launchArguments: ['-flag'] }, operation());
+    expect(h.fake.lastArgs('settings.update')).toMatchObject({ app, permission: 'all', state: 'grant' });
+    expect(h.fake.lastArgs('apps.open')).toMatchObject({ app, relaunch: true, launchArgs: ['-flag'] });
+    await handle.closeApp!(operation());
+    expect(h.fake.lastArgs('apps.close')).toMatchObject({ app: 'Settings' });
+    await handle.openApp!(undefined, operation());
+    expect(h.fake.lastArgs('apps.open')).toMatchObject({ app: 'Settings', relaunch: true });
+    await handle.openApp!({ app }, operation());
+    await handle.reset!(operation());
+    expect(h.fake.lastArgs('settings.update')).toMatchObject({ setting: 'clear-app-state', app: 'Settings' });
+    await handle.dispose(cleanup());
+  });
+
+  it('leaves the app closed after a storage clear, so app.open() launches it fresh again', async () => {
+    const h = harness();
+    await h.start();
+    const handle = await h.open();
+    await handle.openApp!(undefined, operation());
+    await handle.reset!(operation());
+    expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'Settings' });
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    // The clear launches nothing: what follows reads a closed app until the test opens it.
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(1);
+    await handle.openApp!(undefined, operation());
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
+  });
+
+  it('screen.navigate() starts the pinned app fresh before its first link, then delivers links to it as it runs', async () => {
+    const h = harness();
+    await h.start();
+    const handle = await h.open();
+    const navigate = (url: string, options?: object) =>
+      handle.navigate!({ url, ...(options === undefined ? {} : { options }) }, { ...operation(), origin: 'test' });
+    await navigate('myapp://orders/42');
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
+    expect(h.fake.calls.find((call) => call.method === 'apps.open')?.args).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', url: 'myapp://orders/42' });
+    await navigate('https://example.com/verify');
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(3);
+    for (const refused of ['file:///etc/passwd', 'intent://scan#Intent;end', 'content://contacts/people/1', 'javascript:alert(1)']) {
+      await expect(navigate(refused)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    }
+    await expect(navigate('/orders/42')).rejects.toMatchObject({ code: 'APP_URL_REQUIRED' });
+    await expect(navigate('myapp://x', { bogus: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it('never lets a stale handle disposed again close the handle that replaced it on the worker\'s device', async () => {
+    const h = harness();
+    const first = await openHandle(h);
+    await first.dispose(cleanup());
+    const second = await h.open();
+    const primary = surfaceOf(second)!;
+    await first.dispose(cleanup());
+    // The replacement still holds the worker's device, and the stale handle reaches it no more.
+    expect(h.runtime.open.has(primary)).toBe(true);
+    expect(surfaceOf(first)).toBeUndefined();
+    await expect(first.observe!({}, testCall())).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'this mobile handle was disposed' });
+    await second.dispose(cleanup());
+    expect(h.runtime.open.has(primary)).toBe(false);
+  });
+
+  it('honours an explicit session and device, and does not open anything without a pinned app', async () => {
+    const h = harness({ session: 'qa-run', device: 'iPhone 16e' }, false);
+    await openHandle(h);
+    expect(h.sessions).toEqual([`qa-run-${OWNER}-run_1-${IOS_TARGET}-0`]);
+    expect(h.fake.methods()).toEqual(['devices.boot']);
+    expect(h.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', device: 'iPhone 16e' });
+  });
+
+  it('starts each worker on the device prepare bound it, in this process or another, under its slot\'s session', async () => {
+    const pool = ['iPhone 17', 'iPhone 17 Pro'] as const;
+    const h = harness({ device: pool, session: 'qa' });
+    const { workers } = await h.prepare({ maxWorkers: 2 });
+    expect(workers?.map((worker) => worker.session)).toEqual([`qa-${OWNER}-run_1-${IOS_TARGET}-0`, `qa-${OWNER}-run_1-${IOS_TARGET}-1`]);
+
+    // A worker process has its own engine; the session prepare warmed travels in the worker data.
+    const second = harness({ device: pool, session: 'qa' });
+    await second.start({ worker: workers![1]! });
+    expect(second.sessions).toEqual([`qa-${OWNER}-run_1-${IOS_TARGET}-1`]);
+    expect(second.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', device: 'iPhone 17 Pro' });
+    await second.open();
+    await second.handle.openApp!({ restart: true }, operation());
+    expect(second.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', device: 'iPhone 17 Pro', relaunch: true });
+  });
+
+  it('names a second context\'s session after the worker\'s own process, so a run reclaims it when the worker dies', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    // The worker's session as the run's process named it, under another pid.
+    await openHandle(h, { worker: { binding: { device: 'iPhone 17' }, session: `e2e-h${HOST_TAG}-p2000000000-run_1-${IOS_TARGET}-0`, runId: 'run-1', targetName: 'ios' } });
+    await h.worker.open({ signal: new AbortController().signal });
+    expect(h.sessions.at(-1)).toMatch(new RegExp(`^e2e-${OWNER}-run_1-${IOS_TARGET}-0-ctx-[0-9a-f]{8}$`));
+  });
+
+  it('opens a second handle on another free device of the pool, and refuses one when none is free', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await openHandle(h);
+    const first = h.handle;
+    const second = await h.worker.open({ signal: new AbortController().signal });
+    expect(surfaceOf(second)).not.toBe(surfaceOf(first));
+    // A session of its own, named after the worker's, so it never resumes another worker's or run's.
+    expect(h.sessions.at(-1)).toMatch(new RegExp(`^e2e-${OWNER}-run_1-${IOS_TARGET}-0-ctx-[0-9a-f]{8}$`));
+    expect(h.fake.calls.filter((call) => call.method === 'devices.boot').map((call) => call.args)).toContainEqual({ platform: 'ios', device: 'iPhone 17 Pro' });
+    const closes = h.fake.methods().filter((m) => m === 'sessions.close').length;
+    // Closing it ends its session, which frees the device; the first handle stays open.
+    await second.dispose(cleanup());
+    expect(h.fake.methods().filter((m) => m === 'sessions.close').length).toBe(closes + 1);
+    const again = await h.worker.open({ signal: new AbortController().signal });
+    await again.dispose(cleanup());
+
+    // One device, already driven: another context has nowhere to run.
+    const single = harness({ device: 'iPhone 17' });
+    await openHandle(single);
+    await expect(single.worker.open({ signal: new AbortController().signal })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: expect.stringContaining('another context needs another ios device'),
+    });
+
+    // A provider's lease is the only device a worker may drive.
+    const lease = { leaseId: 'lease-0', daemon: { baseUrl: 'https://0.example' }, device: 'sim-0' };
+    const leased = harness({ device: { name: 'toy-cloud', acquire: async () => ({ id: 'lease-0' }), release: async () => undefined } });
+    await leased.start({ worker: { binding: { ...lease, session: 'e2e-lease-lease-0' }, session: 'e2e-lease-lease-0', runId: 'run-1', targetName: 'ios' } });
+    await leased.open();
+    await expect(leased.worker.open({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+
+  it('never hands two contexts opened at once the same free device', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro', 'iPhone Air'] });
+    await openHandle(h);
+    const [second, third] = await Promise.all([
+      h.worker.open({ signal: new AbortController().signal }),
+      h.worker.open({ signal: new AbortController().signal }),
+    ]);
+    const devices = [second, third].map((handle) => surfaceOf(handle)!.drives?.devices);
+    expect(devices[0]).toBeDefined();
+    expect(devices[1]).toBeDefined();
+    expect(devices[0]!.some((device) => devices[1]!.includes(device))).toBe(false);
+    await second.dispose(cleanup());
+    await third.dispose(cleanup());
+  });
+
+  it('refuses an open whose signal already aborted, taking neither the worker\'s device nor another one', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await h.start();
+    const calls = h.fake.calls.length;
+    await expect(h.worker.open({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED', retryable: false });
+    expect(h.fake.calls.slice(calls)).toEqual([]);
+    // The worker's own device is still free for the next open, and a second context beside it.
+    const first = await h.worker.open({ signal: new AbortController().signal });
+    await expect(h.worker.open({ signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED' });
+    const second = await h.worker.open({ signal: new AbortController().signal });
+    expect(surfaceOf(second)).not.toBe(surfaceOf(first));
+    await second.dispose(cleanup());
+    await first.dispose(cleanup());
+  });
+
+  it('boots each shut-down simulator of the pool once to learn its id when two contexts open at once', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro', 'iPhone Air'] });
+    await openHandle(h);
+    const calls = h.fake.calls.length;
+    const sessions = h.sessions.length;
+    const [second, third] = await Promise.all([
+      h.worker.open({ signal: new AbortController().signal }),
+      h.worker.open({ signal: new AbortController().signal }),
+    ]);
+    // A name is reserved before its boot, so the second open moves on to the next one instead of booting the same simulator.
+    expect(h.sessions.slice(sessions).filter((session) => /-boot-[0-9a-f]{8}$/.test(session))).toHaveLength(2);
+    const booted = h.fake.calls.slice(calls).filter((call) => call.method === 'devices.boot').map((call) => (call.args as { device?: string }).device);
+    expect(booted.toSorted()).toEqual(['iPhone 17 Pro', 'iPhone 17 Pro', 'iPhone Air', 'iPhone Air']);
+    await second.dispose(cleanup());
+    await third.dispose(cleanup());
+  });
+
+  it.each([
+    { hung: 1, answers: true, what: 'the boot that learns its id' },
+    { hung: 2, answers: true, what: 'the new surface\'s boot' },
+    { hung: 2, answers: false, what: 'the new surface\'s boot, which never answers' },
+  ])('stops a second context opening when the worker is disposed during $what', async ({ hung, answers }) => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await openHandle(h);
+    let boots = 0;
+    let finish: (() => void) | undefined;
+    // The first boot of iPhone 17 Pro learns its id inside the pool's acquire; the second is the new surface's start.
+    h.fake.respond('devices.boot', (args) => {
+      if ((args as { device?: string }).device !== 'iPhone 17 Pro' || ++boots !== hung) return {};
+      return new Promise((resolve) => (finish = answers ? () => resolve({}) : () => undefined));
+    });
+    const opening = h.worker.open({ signal: new AbortController().signal });
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    await h.worker.dispose({ signal: AbortSignal.timeout(5_000), timeoutMs: 5_000 });
+    finish!();
+    await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'this mobile worker was disposed while a context opened on it' });
+    expect(h.runtime.open.size).toBe(0);
+    await expect(h.worker.open({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
+  it('fails context device members kept past their handle with INVALID_STATE instead of driving the next handle', async () => {
+    const h = harness();
+    await openHandle(h);
+    const device = deviceOn(h.handle);
+    await device.home();
+    await h.handle.dispose(cleanup());
+    await h.open();
+    const homes = h.fake.methods().filter((method) => method === 'command.home').length;
+    await expect(device.home()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(() => device.unstable_raw).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+    expect(h.fake.methods().filter((method) => method === 'command.home')).toHaveLength(homes);
+    // The live handle's own device still drives it.
+    await deviceOn(h.handle).home();
+    expect(h.fake.methods().filter((method) => method === 'command.home')).toHaveLength(homes + 1);
+  });
+
+  it('never hands a second context the device the first one drives under the `session` option', async () => {
+    const booted = (id: string) => ({ platform: 'ios', id, name: id, booted: true });
+    const h = harness({ device: undefined, session: 'qa' });
+    h.fake.respond('devices.list', () => [booted('A')]);
+    h.fake.respond('devices.boot', (args) => ({ id: (args as { udid?: string }).udid ?? 'A', device: 'A' }));
+    await openHandle(h, { worker: null });
+    expect(h.surface.boundDevice).toMatchObject({ session: expect.stringMatching(new RegExp(`^qa-${OWNER}-[0-9a-f_]{36}-t[0-9a-f]{8}-0$`)), deviceId: 'A' });
+    // A is still the device under the worker's session: no second context on it, under any session name.
+    await expect(h.worker.open({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+
+    h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
+    const second = await h.worker.open({ signal: new AbortController().signal });
+    expect(surfaceOf(second)!.boundDevice).toMatchObject({ session: expect.stringMatching(new RegExp(`^qa-${OWNER}-[0-9a-f_]{36}-t[0-9a-f]{8}-0-ctx-[0-9a-f]{8}$`)), deviceId: 'B' });
+    await second.dispose(cleanup());
+  });
+
+  it('binds a worker to the device E2E_DEVICE names and a second context to another free one', async () => {
+    vi.stubEnv('E2E_DEVICE', 'A');
+    const booted = (id: string) => ({ platform: 'ios', id, name: id, booted: true });
+    const h = harness({ device: undefined });
+    h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
+    h.fake.respond('devices.boot', (args) => ({ id: (args as { udid?: string; device?: string }).udid ?? (args as { device?: string }).device ?? 'A' }));
+    await openHandle(h, { worker: null });
+    expect(h.surface.boundDevice).toMatchObject({ deviceId: 'A' });
+    // The variable names the run's device, which the worker holds: a second context takes from the configured pool.
+    const second = await h.worker.open({ signal: new AbortController().signal });
+    expect(surfaceOf(second)!.boundDevice).toMatchObject({ deviceId: 'B' });
+    await second.dispose(cleanup());
+  });
+
+  it('starts a worker without prepare on the first device no other session holds, under a run id of its own', async () => {
+    const booted = (id: string, name: string, claimedBy?: string) => ({ platform: 'ios', id, name, booted: true, ...(claimedBy === undefined ? {} : { claimedBy: { session: claimedBy } }) });
+    const pool = ['iPhone 17', 'iPhone 17 Pro'] as const;
+    // A nested launch() or another run holds iPhone 17 under a session of its own.
+    const h = harness({ device: pool });
+    h.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17', 'e2e-other-0'), booted('U-17P', 'iPhone 17 Pro')]);
+    await h.start({ worker: null });
+    expect(h.sessions.at(-1)).toMatch(new RegExp(`^e2e-${OWNER}-[0-9a-f_]{36}-t[0-9a-f]{8}-0$`));
+    expect(h.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', udid: 'U-17P' });
+
+    const held = harness({ device: pool });
+    held.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17', 'e2e-other-0'), booted('U-17P', 'iPhone 17 Pro', 'e2e-other-1')]);
+    await expect(held.start({ worker: null })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('no free ios device for this worker'),
+    });
+  });
+
+  it('keeps a leased session open for a replacement worker on reuseSignal, and closes a local one either way', async () => {
+    const binding = { leaseId: 'lease-0', daemon: { baseUrl: 'https://0.example' }, device: 'sim-0', session: 'e2e-lease-lease-0' };
+    const leased = harness();
+    await leased.start({ worker: { binding, session: 'e2e-lease-lease-0', runId: 'run-1', targetName: 'ios' } });
+    expect(leased.connections).toEqual([{ ...binding }]);
+    await leased.worker.dispose(cleanup(true));
+    expect(leased.fake.methods()).not.toContain('sessions.close');
+
+    // A permission revoked while the dispose runs (the parent disconnected) closes the session after all.
+    const revoked = harness();
+    await revoked.start({ worker: { binding, session: 'e2e-lease-lease-0', runId: 'run-1', targetName: 'ios' } });
+    const reuse = new AbortController();
+    const disposing = revoked.worker.dispose(cleanup(reuse.signal));
+    reuse.abort();
+    await disposing;
+    expect(revoked.fake.methods()).toContain('sessions.close');
+
+    const replaced = harness();
+    await replaced.start({ worker: { binding, session: 'e2e-lease-lease-0', runId: 'run-1', targetName: 'ios' } });
+    await replaced.worker.dispose(cleanup());
+    expect(replaced.fake.methods()).toContain('sessions.close');
+
+    const local = harness();
+    await local.start();
+    await local.worker.dispose(cleanup(true));
+    expect(local.fake.methods()).toContain('sessions.close');
+  });
+
+  it('carries the configured settle window on actions, and none when settle is false; both budgets are non-negative integers', async () => {
+    const slow = harness({ settle: 600 });
+    await openHandle(slow);
+    const node = await observed(slow, 'About');
+    await slow.handle.perform!(node.ref, { kind: 'tap' }, operation());
+    expect(slow.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4', settle: true, settleQuietMs: 600 });
+
+    const none = harness({ settle: false });
+    await openHandle(none);
+    const target = await observed(none, 'About');
+    await none.handle.perform!(target.ref, { kind: 'tap' }, operation());
+    expect(none.fake.lastArgs('interactions.press')).toEqual({ ref: '@e4' });
+    await none.handle.back!(operation());
+    expect(none.fake.lastArgs('command.back')).toEqual({});
+    const screen = await screenRootOf(none);
+    await none.handle.perform!(screen.ref, { kind: 'swipe', direction: 'down' }, operation());
+    expect(none.fake.lastArgs('interactions.scroll')).toEqual({ direction: 'down' });
+
+    // A test's own step never settles: its `expect` polls for the outcome.
+    const step = testCall();
+    const slowScreen = await screenRootOf(slow);
+    await slow.handle.perform!(slowScreen.ref, { kind: 'swipe', direction: 'up', momentum: 'slow' }, step);
+    expect(slow.fake.lastArgs('interactions.scroll')).toEqual({ direction: 'up', postGestureStabilization: false });
+
+    expect(() => harness({ settle: -1 })).toThrow(/non-negative integer/);
+    expect(() => harness({ settle: 1.5 })).toThrow(/non-negative integer/);
+    expect(() => harness({ transition: -5 })).toThrow(/non-negative integer/);
+    expect(() => harness({ transition: 0.5 })).toThrow(/non-negative integer/);
+  });
+
+  it.each([
+    [{ device: '' }, /must not be blank/],
+    [{ device: ['iPhone 17', ' '] }, /must not be blank/],
+    [{ device: [] }, /empty pool/],
+  ] as const)('rejects a blank device name or an empty pool at config time: %j', (options, message) => {
+    expect(() => harness(options)).toThrow(message);
+  });
+
+  it('rejects invalid snapshot and videoTouches values and accepts the valid ones', () => {
+    expect(() => harness({ snapshot: 'Interactive' } as never)).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: "mobile: `snapshot` must be 'full' or 'interactive', got \"Interactive\"" }),
+    );
+    expect(() => harness({ videoTouches: 'false' } as never)).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'mobile: `videoTouches` must be true or false, got "false"' }),
+    );
+    for (const options of [{ snapshot: 'full' }, { snapshot: 'interactive' }, { snapshot: undefined }, { videoTouches: true }, { videoTouches: false }, { videoTouches: undefined }] as const) {
+      expect(() => harness(options)).not.toThrow();
+    }
+  });
+
+  it('never steals a device reserved for another worker slot during context.create()', async () => {
+    const booted = (id: string) => ({ platform: 'ios', id, name: id, booted: true });
+    const h = harness({ device: undefined });
+    h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
+    const { workers } = await h.prepare({ maxWorkers: 2 });
+    const worker0 = harness({ device: undefined });
+    worker0.fake.respond('devices.list', () => [booted('A'), booted('B')]);
+    await worker0.start({ worker: workers![0]! });
+    await worker0.open();
+    // Even if slot 1's device B appears unclaimed while slot 1 recycles, slot 0's context.create() skips it.
+    await expect(worker0.worker.open({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+
+  it('installs nothing on its own; device.installApp() with no path installs the engine build and pins what it installed', async () => {
+    const h = harness({ appPath: './build/App.app' }, false);
+    h.fake.respond('apps.install', () => ({
+      app: './build/App.app',
+      appPath: '/project/build/App.app',
+      platform: 'ios',
+      bundleId: 'com.example.app',
+      identifiers: {},
+    }));
+    await h.start();
+    await h.open();
+    expect(h.fake.methods()).toEqual(['devices.boot']);
+
+    const signal = new AbortController().signal;
+    expect(await h.surface.installApp(undefined, {}, signal)).toEqual({ app: 'com.example.app', bundleId: 'com.example.app' });
+    expect(h.fake.lastArgs('apps.install')).toEqual({ platform: 'ios', appPath: '/project/build/App.app' });
+    // From here on the installed bundle is the pinned app: app.open() launches it, reset clears it.
+    await h.handle.openApp!({ restart: true }, operation());
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.example.app', platform: 'ios', relaunch: true });
+    await h.handle.reset!(operation());
+    expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'com.example.app' });
+    expect(h.fake.methods().filter((m) => m === 'apps.install')).toHaveLength(1);
+
+    // A build named by path that is the engine's own counts the same; another path pins nothing.
+    await h.surface.installApp('build/App.app', {}, signal);
+    expect(h.fake.lastArgs('apps.install')).toEqual({ platform: 'ios', appPath: '/project/build/App.app' });
+    await h.surface.installApp('other/Other.app', {}, signal);
+    expect(h.fake.lastArgs('apps.install')).toEqual({ platform: 'ios', appPath: '/project/other/Other.app' });
+    expect(h.surface.pinnedApp).toBe('com.example.app');
+  });
+
+  it('unpins the build installApp pinned once uninstallApp removes it', async () => {
+    const signal = new AbortController().signal;
+    const h = harness({ appPath: './build/App.app' }, false);
+    h.fake.respond('apps.install', () => ({ app: './build/App.app', appPath: '/project/build/App.app', platform: 'ios', bundleId: 'com.example.app', identifiers: {} }));
+    h.fake.respond('apps.uninstall', () => ({ app: 'com.example.app', wasInstalled: true }));
+    await h.start();
+    await h.open();
+    await h.surface.installApp(undefined, {}, signal);
+    expect(h.surface.pinnedApp).toBe('com.example.app');
+    expect(await h.surface.uninstallApp(undefined, signal)).toBe(true);
+    expect(h.fake.lastArgs('apps.uninstall')).toEqual({ platform: 'ios', app: 'com.example.app' });
+    expect(h.surface.pinnedApp).toBeUndefined();
+    await expect(h.handle.openApp!({ restart: true }, operation())).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: expect.stringContaining('app.install()'),
+    });
+    expect(h.fake.methods()).not.toContain('apps.open');
+  });
+
+  it('unpins by the id agent-device removed when uninstallApp is given a display name', async () => {
+    const signal = new AbortController().signal;
+    const h = harness({ appPath: './build/App.app' }, false);
+    h.fake.respond('apps.install', () => ({ app: './build/App.app', appPath: '/project/build/App.app', platform: 'ios', bundleId: 'com.example.app', identifiers: {} }));
+    h.fake.respond('apps.uninstall', () => ({ app: 'Example', appId: 'com.example.app', wasInstalled: true }));
+    await h.start();
+    await h.open();
+    await h.surface.installApp(undefined, {}, signal);
+    expect(await h.surface.uninstallApp('Example', signal)).toBe(true);
+    expect(h.surface.pinnedApp).toBeUndefined();
+  });
+
+  it('drops a handle located before uninstallApp', async () => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, appBundleId: 'com.example.app' }));
+    h.fake.respond('apps.uninstall', () => ({ app: 'Example', appId: 'com.example.app', wasInstalled: true }));
+    const about = await observed(h, 'About');
+    await h.surface.uninstallApp('Example', new AbortController().signal);
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
+  });
+
+  it('drops a handle when the session knows the app by display name and uninstallApp gets its id', async () => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, appBundleId: undefined, appName: 'Example' }));
+    h.fake.respond('apps.uninstall', () => ({ app: 'com.example.app', appId: 'com.example.app', wasInstalled: true }));
+    const about = await observed(h, 'About');
+    await h.surface.uninstallApp('com.example.app', new AbortController().signal);
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
+    await h.surface.closeApp(operation().signal);
+    expect(h.fake.lastArgs('apps.close')).not.toMatchObject({ app: 'Example' });
+  });
+
+  it('pins the package an Android install reports, and refuses the build path as an app id', async () => {
+    const signal = new AbortController().signal;
+    const h = harness({ appPath: './build/app.apk', platform: 'android' }, false);
+    h.fake.respond('apps.install', () => ({
+      app: '/project/build/app.apk',
+      appPath: '/project/build/app.apk',
+      platform: 'android',
+      appId: 'dev.example.app',
+      package: 'dev.example.app',
+      identifiers: {},
+    }));
+    await h.start();
+    await h.open();
+    expect(await h.surface.installApp(undefined, {}, signal)).toEqual({ app: 'dev.example.app', bundleId: 'dev.example.app' });
+    await h.handle.openApp!({ restart: true }, operation());
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'dev.example.app', platform: 'android', relaunch: true });
+
+    // agent-device 0.21.18 echoes the path as `app` when it cannot read the
+    // package; that path is not something `open` can launch.
+    const unnamed = harness({ appPath: './build/app.apk', platform: 'android' }, false);
+    unnamed.fake.respond('apps.install', () => ({ app: '/project/build/app.apk', appPath: '/project/build/app.apk', platform: 'android', identifiers: {} }));
+    await unnamed.start();
+    await unnamed.open();
+    await expect(unnamed.surface.installApp(undefined, {}, signal)).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('reported no bundle id or package'),
+    });
+    expect(unnamed.surface.pinnedApp).toBeUndefined();
+    await expect(unnamed.handle.openApp!({ restart: true }, operation())).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: expect.stringContaining('app.install()'),
+    });
+    expect(unnamed.fake.methods()).not.toContain('apps.open');
+
+    // An `app` passed in is what the build opens by, reported or not.
+    expect(await unnamed.surface.installApp(undefined, { app: 'dev.example.app' }, signal)).toEqual({ app: 'dev.example.app' });
+    expect(unnamed.surface.pinnedApp).toBe('dev.example.app');
+  });
+
+  it('installs the engine build under the pinned app and device, and keeps opening the pinned app', async () => {
+    const h = harness({ bundleId: 'com.example.app', appPath: '/builds/app.apk', device: 'Pixel 8', platform: 'android' });
+    h.fake.respond('apps.install', () => ({ app: 'com.example.app', appPath: '/builds/app.apk', platform: 'android', identifiers: {} }));
+    await openHandle(h);
+    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open']);
+    await h.surface.installApp(undefined, {}, new AbortController().signal);
+    expect(h.fake.lastArgs('apps.install')).toEqual({
+      platform: 'android',
+      device: 'Pixel 8',
+      app: 'com.example.app',
+      appPath: '/builds/app.apk',
+    });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.example.app', platform: 'android', device: 'Pixel 8', relaunch: true });
+  });
+
+  it('refuses installApp() without a build, and reports a build that does not install as the install step', async () => {
+    const none = harness();
+    await openHandle(none);
+    await expect(none.surface.installApp(undefined, {}, new AbortController().signal)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    const h = harness({ appPath: './missing.app' }, false);
+    h.fake.respond('apps.install', () => {
+      throw new Error('no such file: missing.app');
+    });
+    await h.start();
+    await expect(h.surface.installApp(undefined, {}, new AbortController().signal)).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect(h.fake.methods()).toEqual(['devices.boot', 'apps.install']);
+  });
+
+  it('refuses a second open on one surface, and treats a cold worker\'s dispose as a no-op', async () => {
+    const h = harness();
+    await h.start();
+    await h.open();
+    await expect(h.surface.open({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+
+    const cold = harness();
+    await cold.start();
+    await expect(cold.worker.dispose(cleanup())).resolves.toBeUndefined();
+    await expect(cold.worker.dispose(cleanup())).resolves.toBeUndefined();
+  });
+
+  it('gives up on a session close that outlives the cleanup budget, a worker\'s or a second context\'s', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await openHandle(h);
+    const second = await h.worker.open({ signal: new AbortController().signal });
+    h.fake.respond('sessions.close', () => new Promise(() => undefined));
+    await expect(second.dispose({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
+    await expect(h.worker.dispose({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
+  });
+});

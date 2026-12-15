@@ -2,7 +2,7 @@
  * Init scripts: test code every document of an attempt runs after it is
  * created and before any of its own scripts, in every tab and frame, as
  * Playwright's `addInitScript` runs it. The configured ones apply to every
- * attempt; `browser.addInitScript` adds more for one attempt.
+ * attempt; `context.addInitScript` adds more for one attempt.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -57,14 +57,14 @@ export class ConfiguredInitScripts {
     return [{ id: 'init-scripts', status: 'pass', message: `${String(this.scripts.length)} ${this.scripts.length === 1 ? 'script reads' : 'scripts read'}` }];
   }
 
-  /** A new attempt's init scripts: the configured ones, to which `browser.addInitScript` appends. */
+  /** A new attempt's init scripts: the configured ones, to which `context.addInitScript` appends. */
   forAttempt(): string[] {
     return [...this.sources];
   }
 }
 
 /**
- * Validates one script `browser.addInitScript` was given and reads it into
+ * Validates one script `context.addInitScript` was given and reads it into
  * page source, a `path` through `resolvePath`. Only a function takes an
  * argument, as in Playwright.
  */
@@ -73,15 +73,15 @@ export async function testInitScriptSource(
   argument: { readonly arg: unknown } | undefined,
   resolvePath: (file: string) => string,
 ): Promise<string> {
-  assertInitScript(script, (problem) => new TestError('INVALID_ARGUMENT', `browser.addInitScript script ${problem}`));
+  assertInitScript(script, (problem) => new TestError('INVALID_ARGUMENT', `context.addInitScript script ${problem}`));
   if (argument !== undefined && typeof script !== 'function') {
-    throw new TestError('INVALID_ARGUMENT', 'browser.addInitScript takes an argument only with a function script');
+    throw new TestError('INVALID_ARGUMENT', 'context.addInitScript takes an argument only with a function script');
   }
   validateJsonValue(argument?.arg, 'addInitScript argument');
   try {
     return await initScriptSource(script, argument?.arg as JsonValue | undefined, resolvePath);
   } catch (cause) {
-    throw new TestError('INVALID_ARGUMENT', `browser.addInitScript ${message(cause)}`, { cause });
+    throw new TestError('INVALID_ARGUMENT', `context.addInitScript ${message(cause)}`, { cause });
   }
 }
 

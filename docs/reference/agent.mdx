@@ -13,7 +13,8 @@ and model-call budget.
 ```ts title="tests/team.e2e.ts"
 import { test } from 'e2e';
 
-test('invite a teammate', async ({ agent }) => {
+test('invite a teammate', async ({ app, agent }) => {
+  await app.open();
   await agent.act('invite {email} as an editor', { params: { email: 'ada@example.test' } });
   await agent.waitFor('the members list shows ada@example.test');
   await agent.assert('ada@example.test is listed as an editor');
@@ -76,6 +77,9 @@ const { summary, cache } = await agent.act('Sign in', {
 | `onAction` | [`ActionHook`](#types) | none |
 | `onBeforeAction` | [`BeforeActionHook`](#types) | none |
 
+The same options apply to [launched contexts](/core#replay-recorded-steps).
+Use `context.create({ name })` to separate their recordings by flow.
+
 `params` values come from your code, never from the model. They are
 JSON-safe, at most 64 KiB and 32 levels deep. Wrap a value that
 differs on every run in [`unique()`](#unique). The model sees a `Secret` as
@@ -100,7 +104,7 @@ A check inside it never confirms the step's recording.
 ```ts
 await agent.act('open settings and turn on dark mode', {
   onAction: async ({ index, action }) => {
-    await app.screenshot(`${index} ${action}`);
+    await screen.screenshot(`${index} ${action}`);
   },
 });
 ```
@@ -130,7 +134,7 @@ fail after it, with no `onAction` call.
 ```ts
 await agent.act('open settings and turn on dark mode', {
   onBeforeAction: async ({ index }) => {
-    await app.screenshot(`before ${index}`);
+    await screen.screenshot(`before ${index}`);
   },
 });
 ```
@@ -359,8 +363,8 @@ For `vision` and `screenshot` there, see the Note under
 The built-in agent offers one tool per verb the target's engine declares, and
 none for a verb it does not. A tool that targets a node takes its id from the
 newest observation. Every tool returns what changed on screen and is
-recorded for the [replay cache](/cache), with its node when it has one. On an engine that declares
-`tapModifiers`, `tap`, `double_tap`, and `right_click` take `modifiers`
+recorded for the [replay cache](/cache), with its node when it has one. On an engine whose `actions`
+declare `modifiers`, `tap`, `double_tap`, and `right_click` take `modifiers`
 (`Shift`, `Control`, `Alt`, `Meta`, `ControlOrMeta`) to hold keys for the
 click, as a Shift-click extends a selection.
 
@@ -395,7 +399,8 @@ click, as a Shift-click extends a selection.
 - A path outside the project (through a symlink too), or one that names a
   hidden file or a file under a hidden directory such as `.env`, `.git`, or
   `.e2e`, is refused with `POLICY_DENIED`.
-- A path that names no regular file is `INVALID_ARGUMENT`.
+- A path that names no regular file, or one the filesystem cannot resolve
+  (a symlink loop, an unreadable directory), is `INVALID_ARGUMENT`.
 - `sample:photo.png`, `sample:photo.jpg`, `sample:document.pdf`,
   `sample:notes.txt`, `sample:table.csv`, and `sample:empty.txt` name small
   files e2e ships, so the agent can try an upload when the project has no
@@ -637,7 +642,7 @@ export type ReplayHandOffReason =
   | 'action-failed'
   | 'action-uncertain'
   | 'end-mismatch';
-export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'tool-output' | 'date';
+export type DerivedReason = 'pixels' | 'whole-node' | 'minted-token' | 'date';
 
 export type AgentParams = Readonly<Record<string, AgentParam>>;
 
@@ -655,7 +660,7 @@ export type AgentParam =
 | --- | --- |
 | `mode` | `self-finalized`: the full trace replayed and the step passed with zero model calls. `agent-concluded`: a replayed prefix handed the step to the executor. `missed`: the executor ran the step from the top, or under [`cache.strict`](/reference/config#strict) the step failed without reaching the executor. |
 | `reason` | The miss or hand-off reason, absent on `self-finalized`. Each one is explained under [Why a step was not replayed](/cache#why-a-step-was-not-replayed). |
-| `derived` | On a `gap` at a typed value, the rule that made the value this run's data and not the flow's; `tool-output` (available from `e2e` 0.27.0) when a tool returned it or failed with it, or when the step's tool results were [too large to keep whole](/cache#limits-and-gaps). Absent for a gap at a mutating project tool. |
+| `derived` | Present on a `gap` at a typed value, or from `e2e` 0.27.0 at a read-only [project tool](/tools#cached-runs) whose input came from the screen, a screenshot, or the current date. Names the rule (`pixels`, `whole-node`, `minted-token`, or `date`) that marked the value as specific to this run. |
 | `notRecorded` | Why a passing step that ran live was not recorded. `param-collision`: a `unique()` value equals, is spelled inside, or is the encoded form of another param's value. |
 | `entry` | The step's cache key, which names its entry file (`<cache.dir>/<entry>.json` in the file store). |
 | `detail` | The recorded action the replay stopped at and what went wrong there, or the screen the recording started on against the one the step did. |

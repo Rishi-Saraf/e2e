@@ -1,5 +1,5 @@
 /**
- * `browser.clearCookies` against a real browser context: filters combine, a
+ * `context.clearCookies` against a real browser context: filters combine, a
  * string matches a field exactly and a RegExp matches its text, no options
  * clears every cookie, HttpOnly ones included, and page storage stays.
  */
@@ -11,10 +11,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Page } from 'playwright-core';
-import type { EngineFixtureContext } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture, type Browser, type CookieFilter } from '../../src/browser.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { Browser, CookieFilter } from '../../src/browser.ts';
+import { appAt, browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 /** Answers every path with an empty page. */
 function startServer(): Promise<{ server: Server; port: number }> {
@@ -27,10 +26,10 @@ function startServer(): Promise<{ server: Server; port: number }> {
   });
 }
 
-describe('browser.clearCookies', () => {
-  const surface = new PlaywrightSurface({});
+describe('context.clearCookies', () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-clear-cookies-'));
-  const signal = new AbortController().signal;
+  let worker: WebWorker;
+  let opened: OpenedHandle;
   let server: Server;
   let origin: string;
   let page: Page;
@@ -40,20 +39,14 @@ describe('browser.clearCookies', () => {
     const started = await startServer();
     server = started.server;
     origin = `http://127.0.0.1:${started.port}`;
-    await surface.init({ runId: 'cookies', targetName: 'web', projectRoot, app: { site: '127.0.0.1' },
-      env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+    ({ worker } = await startWorker({}, { projectRoot, app: appAt(`${origin}/`) }));
   });
 
   beforeEach(async () => {
-    await surface.startAttempt({ attemptId: 'cookies', artifactsDir: projectRoot, signal, resolveSecret: noSecrets, ...ignoreTrace });
-    page = await surface.ensurePage();
+    opened = await openHandle(worker);
+    page = await opened.handle.ensurePage();
     await page.goto(`${origin}/`);
-    browser = createBrowserFixture(surface, {
-      app: { site: '127.0.0.1', resolveUrl: (url: string) => new URL(url, `${origin}/`).href },
-      operation: (timeoutMs = 5_000) => ({ signal, timeoutMs, runId: 'cookies', attemptId: 'cookies', origin: 'test' }),
-      expectable: (target: object) => target,
-      fixture: (_name: string, target: object) => target,
-    } as unknown as EngineFixtureContext);
+    browser = browserOf(opened.handle);
     await browser.setCookies([
       { name: 'session', value: 'root', domain: '127.0.0.1', path: '/', httpOnly: true },
       { name: 'session', value: 'admin', domain: '127.0.0.1', path: '/admin', httpOnly: true },
@@ -63,11 +56,11 @@ describe('browser.clearCookies', () => {
   });
 
   afterEach(async () => {
-    await surface.endAttempt({ signal, timeoutMs: 5_000 });
+    await opened.close();
   });
 
   afterAll(async () => {
-    await surface.dispose({ signal, timeoutMs: 5_000 });
+    await worker.dispose({ signal: AbortSignal.timeout(5_000) });
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(projectRoot, { recursive: true, force: true });
   });
@@ -98,8 +91,8 @@ describe('browser.clearCookies', () => {
 
   it('refuses an unknown filter and a value that is not a string or RegExp, clearing nothing', async () => {
     const refused = expect.objectContaining({ code: 'INVALID_ARGUMENT' });
-    expect(() => browser.clearCookies({ url: origin } as unknown as CookieFilter)).toThrow(refused);
-    expect(() => browser.clearCookies({ name: 1 } as unknown as CookieFilter)).toThrow(refused);
+    await expect(browser.clearCookies({ url: origin } as unknown as CookieFilter)).rejects.toEqual(refused);
+    await expect(browser.clearCookies({ name: 1 } as unknown as CookieFilter)).rejects.toEqual(refused);
     expect(await remaining()).toHaveLength(4);
   });
 });

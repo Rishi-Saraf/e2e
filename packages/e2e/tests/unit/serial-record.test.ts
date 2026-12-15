@@ -10,8 +10,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CollectedTest } from '../../src/collect/collect.ts';
 import type { ResolvedTestOptions, TestTargetPair } from '../../src/collect/select.ts';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
-import { protocolEngine } from '@e2e-dev/core/lib/engine/protocol/client';
 import { classifyError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { buildReport } from '../../src/report/build.ts';
 import { outcome } from '../../src/report/outcome.ts';
@@ -19,6 +17,7 @@ import { RealmManager } from '../../src/run/realm.ts';
 import type { AttemptRecord, ResultRecord, SerialAttemptRecord, SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
 import { runSerialUnit, type SerialHost } from '../../src/run/serial.ts';
 import { plainSuiteHooks } from '../helpers/suite-hooks.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { stubEngine } from '../helpers/fake-engine.ts';
 
 const OPTIONS: ResolvedTestOptions = {
@@ -54,32 +53,28 @@ function makeTarget(name: string, index: number): ResolvedTarget {
     name,
     index,
     platform: 'web',
-    engine: protocolEngine(stubEngine('web')),
+    engine: stubEngine('web'),
     app: {
       base: undefined,
       portRequest: undefined,
       site: undefined,
       environment: 'test',
       identity: undefined,
-      bundleId: undefined,
-      appPath: undefined,
-      linkBase: undefined,
-      launchArguments: undefined,
-      permissions: undefined,
+      basicAuth: undefined,
+      appIdentity: undefined,
+      declared: {},
       command: undefined,
       readyUrl: undefined,
     },
     declaredApp: {
       url: undefined,
-      bundleId: undefined,
-      appPath: undefined,
-      linkBase: undefined,
+      basicAuth: undefined,
       identity: undefined,
       environment: undefined,
-      launchArguments: undefined,
-      permissions: undefined,
       command: undefined,
       readyUrl: undefined,
+      appIdentity: undefined,
+      declared: {},
     },
     trace: { mode: 'off', source: 'default' },
     video: { mode: 'off', source: 'default' },
@@ -88,7 +83,6 @@ function makeTarget(name: string, index: number): ResolvedTarget {
     ownTests: false,
     grep: undefined,
     grepInvert: undefined,
-    fixtureScopes: new Map(),
   };
 }
 
@@ -126,7 +120,7 @@ describe('serial attempt record provenance', () => {
     const target = makeTarget('web', 0);
     const pairs = serialPairs(target).slice(0, 1).map((pair) => ({ ...pair, options: { ...pair.options, retries: 1 } }));
     const file = { file: pairs[0]!.test.file, absolutePath: `/project/${pairs[0]!.test.file}` };
-    const realms = new RealmManager({ targetName: target.name, openSuiteHooks: plainSuiteHooks(target.platform), timeout: 1000, cleanupTimeout: 1000, runErrors: [], redactTitle: (title) => title });
+    const realms = new RealmManager({ targetName: target.name, suiteHooks: plainSuiteHooks(target.platform), timeout: 1000, cleanupTimeout: 1000, runErrors: [], redactTitle: (title) => title });
     const controller = new AbortController();
     let created = 0;
     vi.spyOn(realms, 'create').mockImplementation(async () => {
@@ -147,9 +141,9 @@ describe('serial attempt record provenance', () => {
       interruptSignal: controller.signal,
       canRetry: true,
       realms,
-      launchSession: async () => {
+      launchSession: async (_plan, artifactsDir) => {
         if (created === 2 && mode === 'launch') throw new Error('retry launch failed');
-        return createEngineSession({ engine: stubEngine('web'), targetName: target.name });
+        return openEngineSession(stubEngine('web'), { targetName: target.name, artifactsDir });
       },
       closeSession: async () => {},
       runAttempt: async (_pair, _registered, _realm, index) => {
@@ -169,7 +163,7 @@ describe('serial attempt record provenance', () => {
     try {
       await runSerialUnit(host, pairs, file);
       expect(streamed.map((attempt) => attempt.cutRetry)).toEqual([false, mode !== 'reached']);
-      const report = buildReport({ runId: host.runId, config: undefined, startedAt: '2026-01-01T00:00:00.000Z', status: 'failed', exitCode: 1, results, serialGroups: groups, runErrors: [], targetProvenance: new Map() });
+      const report = buildReport({ runId: host.runId, config: undefined, startedAt: '2026-01-01T00:00:00.000Z', status: 'failed', exitCode: 1, results, serialGroups: groups, runErrors: [] });
       const serialized = JSON.parse(JSON.stringify(report));
       expect(serialized.run.serialGroups[0].attempts.map((attempt: { cutRetry: boolean }) => attempt.cutRetry)).toEqual([false, mode !== 'reached']);
       const result = outcome(report.run.results[0]!, new Map(report.run.serialGroups!.map((group) => [group.id, group])));

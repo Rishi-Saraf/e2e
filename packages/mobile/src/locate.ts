@@ -8,7 +8,6 @@
 import {
   EngineError,
   matchesText,
-  shownText,
   type LocatorExpression,
   type SemanticNode,
   type SemanticQuery,
@@ -43,15 +42,23 @@ export function resolveExpression(
       return ECHOED_QUERY_KINDS.has(expression.query.kind) ? innermostOnly(matches) : matches;
     }
     case 'filter': {
-      const source = resolveExpression(expression.source, index, platform);
-      return source.filter((entry) => {
-        if (expression.hasText !== undefined && !subtreeHasText(entry, index, expression.hasText)) return false;
-        if (expression.hasNotText !== undefined && subtreeHasText(entry, index, expression.hasNotText)) return false;
-        if (expression.has !== undefined || expression.hasNot !== undefined) {
-          const within = descendantsOf([entry], index);
-          if (expression.has !== undefined && resolveExpression(expression.has, within, platform).length === 0) return false;
-          if (expression.hasNot !== undefined && resolveExpression(expression.hasNot, within, platform).length > 0) return false;
-        }
+      const source = new Set(resolveExpression(expression.source, index, platform));
+      return index.filter((entry, position) => {
+        if (!source.has(entry)) return false;
+        let descendants: ProjectedNode[] | undefined;
+        /** Share the subtree across filters, skipping it when the node's own text decides the match. */
+        const within = () => {
+          if (descendants !== undefined) return descendants;
+          // Projection visits children immediately after their parent.
+          let end = position + 1;
+          while (end < index.length && isWithin(index[end]!, entry)) end++;
+          descendants = index.slice(position + 1, end);
+          return descendants;
+        };
+        if (expression.hasText !== undefined && !subtreeHasText(entry, within, expression.hasText)) return false;
+        if (expression.hasNotText !== undefined && subtreeHasText(entry, within, expression.hasNotText)) return false;
+        if (expression.has !== undefined && resolveExpression(expression.has, within(), platform).length === 0) return false;
+        if (expression.hasNot !== undefined && resolveExpression(expression.hasNot, within(), platform).length > 0) return false;
         return true;
       });
     }
@@ -62,16 +69,17 @@ export function resolveExpression(
       const picked = source[position];
       return picked === undefined ? [] : [picked];
     }
-    case 'selector': {
-      const matcher = compileSelector(expression.selector, platform);
+    case 'custom': {
+      if (expression.type !== 'selector' || typeof expression.value !== 'string' || expression.source !== undefined) {
+        throw new EngineError('UNSUPPORTED_CAPABILITY', `a device surface resolves agent-device selectors only, not a custom "${expression.type}" node`, {
+          retryable: false,
+        });
+      }
+      const matcher = compileSelector(expression.value, platform);
       return matcher(
         expression.scope === undefined ? index : descendantsOf(resolveExpression(expression.scope, index, platform), index),
       );
     }
-    case 'frame':
-      throw new EngineError('FRAME_NOT_FOUND', 'a device surface has no nested documents to scope a query into', {
-        retryable: false,
-      });
   }
 }
 
@@ -108,23 +116,35 @@ const ECHOED_QUERY_KINDS: ReadonlySet<SemanticQuery['kind']> = new Set(['text', 
  * `getByLabel` on such a screen is ambiguous.
  */
 function innermostOnly(matches: readonly ProjectedNode[]): ProjectedNode[] {
-  return matches.filter((entry) => !matches.some((other) => other !== entry && isWithin(other, entry)));
+  // In depth-first order any matching descendant must precede the next match outside the subtree.
+  return matches.filter((entry, position) => {
+    const next = matches[position + 1];
+    return next === undefined || !isWithin(next, entry);
+  });
 }
 
 /** Strict descendants of any node in `ancestors`, in document order. */
 function descendantsOf(ancestors: readonly ProjectedNode[], index: readonly ProjectedNode[]): ProjectedNode[] {
   if (ancestors.length === 0) return [];
-  return index.filter((entry) => ancestors.some((ancestor) => isWithin(entry, ancestor)));
+  if (ancestors.length === 1) return index.filter((entry) => isWithin(entry, ancestors[0]!));
+  const scopes = new Set(ancestors);
+  return index.filter((entry) => {
+    for (let parent = entry.parent; parent !== undefined; parent = parent.parent) {
+      if (scopes.has(parent)) return true;
+    }
+    return false;
+  });
 }
 
+/** Whether the node itself or any of its strict descendants contains the requested text. */
 function subtreeHasText(
   entry: ProjectedNode,
-  index: readonly ProjectedNode[],
-  pattern: NonNullable<Extract<LocatorExpression, { kind: 'filter' }>['hasText']>,
+  within: () => readonly ProjectedNode[],
+  pattern: TextPattern,
 ): boolean {
   const ownTexts = [entry.node.name, entry.node.text, entry.node.value];
   if (ownTexts.some((text) => text !== undefined && matchesText(text, pattern))) return true;
-  return descendantsOf([entry], index).some((child) =>
+  return within().some((child) =>
     [child.node.name, child.node.text, child.node.value].some((text) => text !== undefined && matchesText(text, pattern)),
   );
 }
@@ -185,4 +205,9 @@ function matchesQuery(entry: ProjectedNode, query: SemanticQuery, withoutPackage
         (withoutPackage ? matchesWithoutPackage(node.testId, query.value) : matchesText(node.testId, query.value))
       );
   }
+}
+
+/** What a `text` query reads, as core's `resolveExpression` does: the node's text, or its name when it has no text of its own. */
+function shownText(node: Pick<SemanticNode, 'name' | 'text'>): string | undefined {
+  return node.text !== undefined && /\S/u.test(node.text) ? node.text : node.name;
 }

@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/index';
-import type { WindowContext } from '@e2e-dev/core/lib/types';
+import type { TestWindowContext as WindowContext } from '@e2e-dev/core/lib/types';
 import { expect as expectFixture } from '../../src/expect/index.ts';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { engineFailure } from '../helpers/engine-runtime.ts';
@@ -23,7 +23,7 @@ const HINT = 'screen stays on the first screen, and "Receipt" is active: take it
 /** An attempt whose app opened a second screen titled `title`, active when `activate` says so. */
 async function withSecondScreen(title: string, activate: boolean, behavior: FakeEngineBehavior = { screens: {} }, signal?: AbortSignal) {
   const fake = createFakeEngine({ locate, ...behavior });
-  const { fixtures } = attemptFixtures(fake.engine, signal === undefined ? {} : { signal });
+  const { fixtures } = await attemptFixtures(fake.engine, signal === undefined ? {} : { signal });
   const context = fixtures.context as WindowContext;
   if (fake.screens !== undefined) {
     fake.screens.add(title);

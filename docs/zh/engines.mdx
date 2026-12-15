@@ -1,44 +1,25 @@
 ---
 title: 引擎
-description: "通过选择如何使用 TypeScript 或其他语言基于引擎协议构建引擎，为 e2e 添加桌面应用或电视等 UI 平台。"
+description: "用 TypeScript 编写引擎，为 e2e 添加桌面应用或电视等 UI 平台。"
 ---
 
-引擎为 `screen`、`app` 和智能体操作用户界面，例如浏览器、模拟器或电视。`@e2e-dev/web`、`@e2e-dev/mobile`、`@e2e-dev/desktop` 和 `@e2e-dev/electron` 都是引擎，你也可以为其他平台编写引擎。运行器通过[引擎协议](/reference/engine-protocol)驱动所有引擎：每个引擎成员对应一条 JSON-RPC 消息。
+引擎为 `screen`、`app` 和智能体操作用户界面，例如浏览器、模拟器或电视。`@e2e-dev/web`、`@e2e-dev/mobile`、`@e2e-dev/desktop` 和 `@e2e-dev/electron` 都是引擎，你也可以为其他平台编写引擎。e2e 在运行测试的进程中直接调用引擎。
 
-```mermaid
-flowchart LR
-  R[e2e runner] -- engine protocol --> T{transport}
-  T -- in process --> A[defineEngine: web, mobile, yours]
-  T -- child process --> B[serveEngine, or a server in any language]
-  T -- socket --> C[a server on another machine or device]
-```
+## 编写引擎
 
-## 选择编写方式
+使用 `defineEngine` 构建引擎，并将其设置在目标上。[编写引擎](/writing-an-engine)逐步介绍整个过程。操作其他机器或设备的引擎会自行打开到它的连接，就像 `@e2e-dev/mobile` 那样。
 
-| 你的需求 | 编写内容 | 从这里开始 |
-| --- | --- | --- |
-| 使用 TypeScript 编写引擎 | `defineEngine`，配置在测试目标上 | [编写引擎](/writing-an-engine) |
-| 在独立进程中运行 TypeScript 引擎 | `defineEngine`，通过 `serveEngine` 提供服务 | [提供 TypeScript 引擎服务](/reference/engine-protocol#serve-a-typescript-engine) |
-| 使用其他语言编写引擎，或在设备上运行引擎 | 响应协议消息的服务器 | [使用其他语言编写服务器](/reference/engine-protocol#write-a-server-in-another-language) |
+## 查找类型
 
-`defineEngine` 创建的引擎在运行器进程中运行。每次调用仍然经过协议，因此，通过测试套件的引擎不会依赖其他位置的服务器无法接收的任何内容。
-
-## 查找类型或消息
-
-每种方式都实现同一份契约，全部内容都在以下两个页面中：
-
-| 你需要查找 | 页面 |
-| --- | --- |
-| 契约中的成员、钩子、能力、类型或错误码 | [`e2e/engine`](/reference/engine) |
-| 消息的参数和结果、传输方式，或 `connectEngine` 和 `serveEngine` | [引擎协议](/reference/engine-protocol) |
+契约的每个成员、钩子、类型和错误码都在 [`e2e/engine`](/reference/engine) 中。
 
 ## 下一步
 
 <CardGroup cols={2}>
   <Card title="编写引擎" icon="code" href="/writing-an-engine">
-    逐步使用 `defineEngine` 构建引擎。
+    使用 `defineEngine` 逐步构建引擎。
   </Card>
-  <Card title="引擎服务器" icon="network-wired" href="/reference/engine-protocol#engine-servers">
-    在其他进程、机器中运行引擎，或使用其他语言实现引擎。
+  <Card title="e2e/engine" icon="book" href="/reference/engine">
+    查找成员、钩子、类型或错误码。
   </Card>
 </CardGroup>

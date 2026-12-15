@@ -7,6 +7,15 @@
     "durationMs": -1,
     "shard": { "index": 0, "total": 3 },
     "ci": { "provider": "", "attempt": 0 },
+    "systemLoad": {
+      "workers": 0,
+      "cpus": 2,
+      "samples": 5,
+      "saturatedPercent": 101,
+      "peakCpuPercent": 100,
+      "peakEventLoopDelayMs": 50,
+      "warning": ""
+    },
     "merge": {
       "shardDurationMs": -1,
       "shards": [
@@ -85,6 +94,13 @@
                   "observationBytes": 0,
                   "contextBytes": 0,
                   "ledgerBytes": 0
+                },
+                "cache": {
+                  "mode": "missed",
+                  "reason": "gap",
+                  "derived": "tool-output",
+                  "replayedActions": 0,
+                  "totalActions": 1
                 },
                 "artifacts": []
               }

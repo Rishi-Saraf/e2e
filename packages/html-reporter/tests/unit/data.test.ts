@@ -2,7 +2,7 @@ import type { Report } from 'e2e';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { buildModel, formatDuration, formatTokens, onTarget, selectedTarget, statusTabs, stepDepths, timedVideos, videoName, videoPosition, type Artifact, type Step } from '../../app/data.ts';
+import { buildModel, formatDuration, formatTokens, loadWarnings, selectedTarget, statusTabs, stepDepths, timedVideos, videoName, videoPosition, type Artifact, type Step } from '../../app/data.ts';
 import { ListView } from '../../app/list.tsx';
 import fixture from '../../../e2e/schema/fixtures/report-v1.valid.json' with { type: 'json' };
 
@@ -18,6 +18,53 @@ describe('the run summary', () => {
     expect(renderToStaticMarkup(page)).toContain('>765ms<');
     delete model.run.durationMs;
     expect(renderToStaticMarkup(page)).toContain('>1.0s<');
+  });
+});
+
+describe('loadWarnings', () => {
+  const { merge, systemLoad, ...single } = REPORT.run;
+  const shards = merge!.shards;
+  const load = systemLoad!;
+
+  it('names each overloaded shard of a merged run by its index, and skips the ones that kept up', () => {
+    const run = {
+      ...single,
+      merge: {
+        ...merge!,
+        shards: [
+          { ...shards[0]!, systemLoad: { ...load, warning: 'first overloaded' } },
+          { ...shards[1]!, systemLoad: { ...load, warning: undefined } },
+          { ...shards[1]!, index: 3, systemLoad: { ...load, warning: 'third overloaded' } },
+        ],
+      },
+    };
+    expect(loadWarnings(run)).toEqual([
+      { shard: 1, text: 'first overloaded' },
+      { shard: 3, text: 'third overloaded' },
+    ]);
+  });
+
+  const page = (run: typeof REPORT.run) =>
+    renderToStaticMarkup(
+      createElement(ListView, {
+        model: buildModel({ report: { ...REPORT, run }, media: { mode: 'none' }, resultsDir: '.e2e/results', traces: {}, sources: {} }),
+        status: 'all',
+        search: '',
+        target: undefined,
+      }),
+    );
+
+  it('shows in the run header only when there is one', () => {
+    const own = page({ ...single, systemLoad: load });
+    expect(own).toContain(`aria-label="System load"`);
+    expect(own).toContain(`<span>${load.warning}</span>`);
+    expect(own).not.toMatch(/>shard \d+</);
+    expect(page(single)).not.toContain('System load');
+  });
+
+  it('labels a merged shard\'s warning with its index', () => {
+    const run = { ...single, merge: { ...merge!, shards: [{ ...shards[0]!, index: 2, systemLoad: { ...load, warning: 'second overloaded' } }] } };
+    expect(page(run)).toMatch(/<span class="e2e-tag[^"]*">shard 2<\/span><span>second overloaded<\/span>/);
   });
 });
 
@@ -75,28 +122,6 @@ describe('formatTokens', () => {
     expect(formatTokens(999_949)).toBe('999.9k');
     expect(formatTokens(999_950)).toBe('1.0M');
     expect(formatTokens(2_500_000)).toBe('2.5M');
-  });
-});
-
-describe('onTarget', () => {
-  const [first, second] = REPORT.run.results;
-  const split = [
-    { ...first!, targetId: 'web' },
-    { ...second!, targetId: 'mobile' },
-    { ...first!, targetId: 'web' },
-  ];
-
-  it('answers every result when no target is named, as the same list', () => {
-    expect(onTarget(split, undefined)).toBe(split);
-  });
-
-  it('keeps only the results that ran on the named target', () => {
-    expect(onTarget(split, 'mobile').map((result) => result.targetId)).toEqual(['mobile']);
-    expect(onTarget(split, 'web')).toHaveLength(2);
-  });
-
-  it('answers none for a target the run did not select', () => {
-    expect(onTarget(split, 'tablet')).toEqual([]);
   });
 });
 

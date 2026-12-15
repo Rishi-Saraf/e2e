@@ -17,31 +17,32 @@ import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { installFakeLoopModel, loopCalls, type LoopCall } from '../helpers/fake-loop-model.ts';
 import { resultByTitle, runProject, type FixtureProject } from '../helpers/run-project.ts';
 import type { RunOutcome } from '../helpers/run-project.ts';
+import { startWith } from '../helpers/fake-engine.ts';
 
 const SUITE = `import { test, credentials, expect } from 'e2e';
 
-test('taps a canvas pin the tree does not list', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('taps a canvas pin the tree does not list', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('pick the red pin on the map', {
     onAction: ({ point }) => { expect(point).toEqual({ x: 300, y: 60 }); },
   });
   await expect(screen.getByRole('status')).toHaveText('red');
 });
 
-test('taps the bare point on a listed control and names it', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('taps the bare point on a listed control and names it', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('press the reset button under the map');
   await expect(screen.getByRole('status')).toHaveText('reset');
 });
 
-test('taps the bare point inside a full-screen control whose center is covered', async ({ app, agent, screen }) => {
-  await app.open('/popover');
+test('taps the bare point inside a full-screen control whose center is covered', async ({ agent, screen }) => {
+  await screen.navigate('/popover');
   await agent.act('dismiss the calendar popover');
   await expect(screen.getByRole('status')).toHaveText('dismissed');
 });
 
-test('drags a drawn pin the tree does not list', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('drags a drawn pin the tree does not list', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('drag the red pin to the middle of the map', {
     onAction: ({ from, to }) => {
       expect(from).toEqual({ x: 300, y: 60 });
@@ -53,14 +54,14 @@ test('drags a drawn pin the tree does not list', async ({ app, agent, screen }) 
   await expect(screen.getByRole('status')).toHaveText('red');
 });
 
-test('drags between the bare points on listed controls and names them', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('drags between the bare points on listed controls and names them', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('drag the reset button onto the note field');
   await expect(screen.getByRole('status')).toHaveText('none');
 });
 
-test('opens a bare canvas with a screenshot already attached', async ({ app, agent, screen }) => {
-  await app.open('/canvas-bare');
+test('opens a bare canvas with a screenshot already attached', async ({ agent, screen }) => {
+  await screen.navigate('/canvas-bare');
   await agent.act('pick the blue pin on the bare map');
   await expect(screen.getByRole('status')).toHaveText('blue');
 });
@@ -81,47 +82,47 @@ test('offers pixel verbs after a secret fill', async ({ app, agent, screen }) =>
   await agent.act('note the page');
 });
 
-test('types, presses, and selects through points', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('types, presses, and selects through points', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('write a note and pick the warm tint');
   await expect(screen.getByRole('status')).toHaveText('tint: warm');
 });
 
-test('refuses a point with nothing selectable under it', async ({ app, agent }) => {
-  await app.open('/canvas');
+test('refuses a point with nothing selectable under it', async ({ screen, agent }) => {
+  await screen.navigate('/canvas');
   await agent.act('select on the map');
 });
 
-test('types into a drawn field through the keyboard', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('types into a drawn field through the keyboard', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('type hi into the drawn field and submit');
   await expect(screen.getByRole('status')).toHaveText('drawn: hi');
 });
 
-test('types into a focused drawn field with type and press without a target', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('types into a focused drawn field with type and press without a target', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('focus the drawn field, type ok, submit');
   await expect(screen.getByRole('status')).toHaveText('drawn: ok');
 });
 
-test('types into a listed widget the engine cannot fill', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('types into a listed widget the engine cannot fill', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('type yo into the pad');
   await expect(screen.getByRole('status')).toHaveText('pad: yo');
 });
 
-test('refuses focused typing when nothing editable has focus', async ({ app, agent }) => {
-  await app.open('/');
+test('refuses focused typing when nothing editable has focus', async ({ screen, agent }) => {
+  await screen.navigate('/');
   await agent.act('type blind');
 });
 
-test('stops a streak of failing point verbs', async ({ app, agent }) => {
-  await app.open('/canvas');
+test('stops a streak of failing point verbs', async ({ screen, agent }) => {
+  await screen.navigate('/canvas');
   await agent.act('pick options off the empty map margin');
 });
 
-test('reads a repaint the tree cannot list off the screenshot', async ({ app, agent }) => {
-  await app.open('/canvas');
+test('reads a repaint the tree cannot list off the screenshot', async ({ screen, agent }) => {
+  await screen.navigate('/canvas');
   await agent.act('tap the map twice, then the margin once');
 });
 `;
@@ -413,7 +414,7 @@ describe('agent.act pixel verbs', () => {
     expect(actions[2]!.detail).toBe('press "Enter" on the focused field');
     const [, , third, fourth] = turnsOf('type hi into the drawn field');
     expect(third!.lastToolResult).toContain('Typed into the field at (120, 60) (tapped to focus it; nothing the screen lists is at (200, 100)).');
-    expect(fourth!.lastToolResult).toContain('Pressed Enter on the focused field.');
+    expect(fourth!.lastToolResult).toContain('Pressed Enter.');
   });
 
   it('offers type and press without a target, typing into the focused drawn field', () => {
@@ -508,8 +509,8 @@ describe('actions.tapAt from a custom executor', () => {
       {
         'tests/race.e2e.ts': `import { test, expect } from 'e2e';
 
-test('a point tap issued alongside a node tap lands first', async ({ app, agent, screen }) => {
-  await app.open('/canvas');
+test('a point tap issued alongside a node tap lands first', async ({ agent, screen }) => {
+  await screen.navigate('/canvas');
   await agent.act('pick the red pin, then reset');
   await expect(screen.getByRole('status')).toHaveText('reset');
 });
@@ -554,10 +555,8 @@ describe('actions.tapAt on an engine that taps listed nodes only', () => {
   beforeAll(async () => {
     const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
     const engine = defineEngine({
-      name: 'node-taps-only', version: '1', spiVersion: 1, platform: 'fixture',
-      actions: ['tap'],
-      perform: async (ref: NodeRef) => { performed.push(ref.id); },
-      observe: async () => ({
+      name: 'node-taps-only', version: '1', platform: 'fixture',
+      start: startWith({ actions: { kinds: ['tap'] }, perform: async (ref: NodeRef) => { performed.push(ref.id); }, observe: async () => ({
         root: {
           ref: { id: 'root', revision: '' },
           rect: rect(0, 0, 1280, 720),
@@ -573,7 +572,7 @@ describe('actions.tapAt on an engine that taps listed nodes only', () => {
           ],
         },
         viewport: { width: 1280, height: 720 },
-      }),
+      }) }),
     });
     const executor: StepExecutor = {
       name: 'outside-tapper',
@@ -623,10 +622,8 @@ describe('actions.dragAt on an engine that drags listed nodes only', () => {
   beforeAll(async () => {
     const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
     const engine = defineEngine({
-      name: 'node-drags-only', version: '1', spiVersion: 1, platform: 'fixture',
-      actions: ['dragTo'],
-      perform: async (ref: NodeRef, action: LocatorAction) => { performed.push(action.kind === 'dragTo' ? `${ref.id} onto ${action.target.id}` : ref.id); },
-      observe: async () => ({
+      name: 'node-drags-only', version: '1', platform: 'fixture',
+      start: startWith({ actions: { kinds: ['dragTo'] }, perform: async (ref: NodeRef, action: LocatorAction) => { performed.push(action.kind === 'dragTo' ? `${ref.id} onto ${action.target.id}` : ref.id); }, observe: async () => ({
         root: {
           ref: { id: 'root', revision: '' },
           rect: rect(0, 0, 1280, 720),
@@ -636,7 +633,7 @@ describe('actions.dragAt on an engine that drags listed nodes only', () => {
           ],
         },
         viewport: { width: 1280, height: 720 },
-      }),
+      }) }),
     });
     const executor: StepExecutor = {
       name: 'card-dragger',

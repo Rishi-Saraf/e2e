@@ -1,5 +1,5 @@
 /**
- * `browser.clock`: Playwright's page clock, driven through the attempt's
+ * `context.clock`: Playwright's page clock, driven through the attempt's
  * `BrowserContext.clock`. This module holds what the engine adds around it:
  * argument checks with Playwright's grammar, the step labels, the log of
  * calls a replacement context replays, and the classification of the

@@ -1,4 +1,4 @@
-/** Compile-time assertions for `browser.setNetwork`: the states it takes. */
+/** Compile-time assertions for `context.setNetwork`: the states it takes. */
 import type { Browser } from '../../src/index.ts';
 
 declare const browser: Browser;

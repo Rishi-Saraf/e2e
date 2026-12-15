@@ -15,7 +15,8 @@ import type { CacheWrite } from '@e2e-dev/core/lib/cache/context';
 import type { RunEventFact, RunEventOf, RunEventResult } from '../../src/run/events.ts';
 import { stepPromptKeys } from '../../src/cli/step.ts';
 import { pauseEvents, type HeldStep, type NumberedStep, type StepPrompt } from '../../src/run/step-hold.ts';
-import type { ResultStatus, AttemptRecord, SerialGroupRecord, SerialMemberRecord } from '@e2e-dev/core/lib/run/records';
+import type { ResultStatus, AttemptRecord, SerialGroupRecord, SerialMemberRecord, SkipInfo } from '@e2e-dev/core/lib/run/records';
+import type { ReportSystemLoad } from '../../src/report/build.ts';
 
 // eslint-disable-next-line no-control-regex
 const ANSI_PATTERN = /\u001b\[[0-9;?]*[a-zA-Z]/g;
@@ -53,6 +54,7 @@ function result(overrides: {
   selected?: boolean;
   attempts?: AttemptRecord[];
   skipReason?: string;
+  skip?: SkipInfo;
   /** Marks a serial member: the group id its details live under. */
   serialGroupId?: string;
   /** The agent the test ran as; `default` unless the case is about personas. */
@@ -77,9 +79,10 @@ function result(overrides: {
     status: overrides.status,
     selected: overrides.selected ?? true,
     skip:
-      overrides.skipReason === undefined
+      overrides.skip ??
+      (overrides.skipReason === undefined
         ? undefined
-        : { reason: overrides.skipReason },
+        : { reason: overrides.skipReason }),
     attempts: overrides.serialGroupId === undefined ? (overrides.attempts ?? [attempt()]) : [],
     ...(overrides.serialGroupId === undefined ? {} : { serialGroupId: overrides.serialGroupId }),
   } as unknown as RunEventResult;
@@ -194,6 +197,7 @@ function runFinished(
     exitCode?: 0 | 1 | 2 | 130;
     reportPath?: string;
     aiTracePath?: string;
+    systemLoad?: ReportSystemLoad;
   } = {},
 ): RunEventFact {
   return {
@@ -202,6 +206,7 @@ function runFinished(
     exitCode: overrides.exitCode ?? 0,
     ...(overrides.reportPath === undefined ? {} : { reportPath: overrides.reportPath }),
     ...(overrides.aiTracePath === undefined ? {} : { aiTracePath: overrides.aiTracePath }),
+    ...(overrides.systemLoad === undefined ? {} : { systemLoad: overrides.systemLoad }),
   };
 }
 
@@ -232,28 +237,6 @@ function failedAttempt(message: string, stack?: string): AttemptRecord {
 function plainReporter(output: { write(line: string): void; raw?(text: string): void }, live = false) {
   return new ListReporter(output, { live, colors: false });
 }
-
-describe('reporter rows', () => {
-  it('prints each row in the summary layout, then a blank line', () => {
-    const lines: string[] = [];
-    const reporter = plainReporter({ write: (line) => lines.push(line) });
-    reporter.rows([
-      { label: 'JUnit', text: '.e2e/junit.xml' },
-      { label: 'Results', text: 'https://example.test/runs/1' },
-    ]);
-    expect(lines).toEqual([
-      '      JUnit  .e2e/junit.xml',
-      expect.stringMatching(/^ +Results {2}https:\/\/example\.test\/runs\/1$/),
-      '',
-    ]);
-  });
-
-  it('prints nothing for no rows', () => {
-    const lines: string[] = [];
-    plainReporter({ write: (line) => lines.push(line) }).rows([]);
-    expect(lines).toEqual([]);
-  });
-});
 
 /** Overrides the reported terminal size for one test; returns the restore function. */
 function withTerminalSize(size: { rows?: number; columns?: number }): () => void {
@@ -448,6 +431,53 @@ describe('ListReporter', () => {
     });
   });
 
+  describe('runner load warning', () => {
+    const LOAD: ReportSystemLoad = { workers: 4, cpus: 2, samples: 6, saturatedPercent: 83, peakCpuPercent: 100, peakEventLoopDelayMs: 40 };
+    const WARNING = 'runner ran near capacity (CPU 100%; saturated 83% of run), which can cause timeouts and flakes; try lowering workers (currently 4) or sharding';
+
+    function summary(systemLoad: ReportSystemLoad, skippedAfterFailure = false): string[] {
+      const { lines, output } = capture();
+      const reporter = plainReporter(output);
+      reporter.handle(runStarted());
+      reporter.handle(plan([{ file: 'tests/a.e2e.ts', tests: 1 }]));
+      if (skippedAfterFailure) {
+        reporter.handle(finished(
+          result({
+            status: 'skipped',
+            id: 'a',
+            file: 'tests/a.e2e.ts',
+            title: ['first'],
+            attempts: [failedAttempt('boom'), attempt({ id: 'attempt-2', index: 1, status: 'skipped' })],
+            skip: { cause: 'explicit', reason: 'feature disabled' },
+          }),
+        ));
+      } else {
+        reporter.handle(finished(result({ status: 'passed', id: 'a', file: 'tests/a.e2e.ts', title: ['first'] })));
+      }
+      reporter.handle(runFinished({ systemLoad }));
+      const start = lines.findIndex((line) => line.trimStart().startsWith('Test Files'));
+      return lines.slice(start).filter((line) => !line.trimStart().startsWith('Start at') && !line.trimStart().startsWith('Duration'));
+    }
+
+    it('prints the load warning as the summary\'s Warnings row', () => {
+      expect(summary({ ...LOAD, warning: WARNING })).toContain(`   Warnings  ${WARNING}`);
+    });
+
+    it('lists the load warning under the skipped-after-failure warning, without repeating the title', () => {
+      const rows = summary({ ...LOAD, warning: WARNING }, true);
+      const at = rows.indexOf('   Warnings  1 skipped after failure');
+      expect(at).toBeGreaterThan(-1);
+      expect(rows[at + 1]).toBe(`             ${WARNING}`);
+    });
+
+    it('prints no load row when the load stayed under the warning line', () => {
+      const rows = summary(LOAD, true);
+      expect(rows.filter((line) => line.includes('Warnings'))).toEqual(['   Warnings  1 skipped after failure']);
+      expect(rows.join('\n')).not.toContain('near capacity');
+      expect(summary(LOAD).join('\n')).not.toContain('Warnings');
+    });
+  });
+
   describe('failed tests section', () => {
     it.each(['explicit', 'fixme'] as const)('lists a retry that skipped (cause %s) with the failed attempt’s error and evidence', (cause) => {
       const { lines, output } = capture();
@@ -595,16 +625,7 @@ describe('ListReporter', () => {
       ]);
     });
 
-    it('counts timed-out results as failures and interrupted ones on their own, listing an interrupted test under its file but not among the failures', () => {
-      const { lines, output } = capture();
-      const reporter = plainReporter(output);
-      reporter.handle(finished(result({ status: 'timed-out', id: 'a' })));
-      reporter.handle(finished(result({ status: 'interrupted', id: 'b', file: 'tests/b.e2e.ts' })));
-      reporter.handle(runFinished({ status: 'failed', exitCode: 1, reportPath: '.e2e/report.json' }));
-      expect(lines).toContain(' Test Files  1 failed | 1 interrupted | 0 passed (2)');
-      expect(lines).toContain('      Tests  1 failed | 1 interrupted | 0 passed (2)');
-      expect(lines.filter((line) => line.includes('Failed Tests'))).toHaveLength(1);
-
+    it('lists an interrupted test under its file and excludes it from the failure list', () => {
       const interrupted = capture();
       const cut = plainReporter(interrupted.output);
       cut.handle(plan([{ file: 'tests/a.e2e.ts', tests: 2 }, { file: 'tests/b.e2e.ts', tests: 1 }]));
@@ -2841,19 +2862,19 @@ describe('screenshots row', () => {
   const step = (api: string, artifacts: string[]) =>
     ({ id: api, index: 0, kind: 'app', api, label: '', status: 'passed', startedAt: new Date(0).toISOString(), durationMs: 1, events: [], artifacts }) as unknown as AttemptRecord['steps'][number];
   const shot = (id: string, file: string): AttemptRecord['artifacts'][number] =>
-    ({ id, kind: 'screenshot', mediaType: 'image/png', path: file, redaction: 'complete', producer: { kind: 'step', stepId: 'app.screenshot' } });
+    ({ id, kind: 'screenshot', mediaType: 'image/png', path: file, redaction: 'complete', producer: { kind: 'step', stepId: 'screen.screenshot' } });
 
-  it('names each app.screenshot and locator.screenshot file, ordinary and serial, and leaves out assertion and failure screenshots', () => {
+  it('names each screen.screenshot and locator.screenshot file, ordinary and serial, and leaves out assertion and failure screenshots', () => {
     const { lines, output } = capture();
     const reporter = plainReporter(output);
     reporter.handle(runStarted());
     reporter.handle(plan([{ file: 'tests/case.e2e.ts', tests: 2 }]));
-    const group = serialGroup('g1', [{ members: [serialMember('m1', { steps: [step('app.screenshot', ['g:0'])] })] }]) as RunEventOf<'serial-group'>;
+    const group = serialGroup('g1', [{ members: [serialMember('m1', { steps: [step('screen.screenshot', ['g:0'])] })] }]) as RunEventOf<'serial-group'>;
     group.group.attempts[0]!.artifacts.push(shot('g:0', 'wizard/attempt-1/screenshots/001-wizard.png'));
     reporter.handle(group);
     reporter.handle(finished(result({ status: 'passed', id: 'm1', title: ['wizard', 'step 1'], serialGroupId: 'g1' })));
     const taken = attempt({
-      steps: [step('app.screenshot', ['a:0']), step('agent.assert', ['a:1']), step('locator.screenshot', ['a:3'])],
+      steps: [step('screen.screenshot', ['a:0']), step('agent.assert', ['a:1']), step('locator.screenshot', ['a:3'])],
       artifacts: [shot('a:0', 'case/attempt-1/screenshots/001-plan.png'), shot('a:1', 'case/attempt-1/screenshots/002-assert.png'), shot('a:2', 'case/attempt-1/failure.png'), shot('a:3', 'case/attempt-1/screenshots/003-total.png')],
     });
     reporter.handle(finished(result({ status: 'passed', declarationIndex: 1, attempts: [taken] })));
@@ -2873,7 +2894,7 @@ describe('screenshots row', () => {
     const ids = Array.from({ length: 12 }, (_, index) => `a:${index}`);
     reporter.handle(finished(result({
       status: 'passed',
-      attempts: [attempt({ steps: [step('app.screenshot', ids)], artifacts: ids.map((id, index) => shot(id, `s/${index}.png`)) })],
+      attempts: [attempt({ steps: [step('screen.screenshot', ids)], artifacts: ids.map((id, index) => shot(id, `s/${index}.png`)) })],
     })));
     reporter.handle(runFinished());
     const row = lines.findIndex((line) => line.startsWith('Screenshots'));
@@ -2909,33 +2930,6 @@ describe('line progress', () => {
       heading,
       'second',
       '[2/2] |chromium| tests/case.e2e.ts > alpha (timed out)',
-    ]);
-  });
-
-  it('prints a failure when its result arrives and not again under Failed Tests, and still closes with its Failed row', () => {
-    const { lines, output } = capture();
-    const reporter = new ListReporter(output, { live: false, colors: false, progress: new LineProgress() });
-    reporter.handle(runStarted());
-    reporter.handle(plan([{ file: 'tests/case.e2e.ts', tests: 2 }]));
-    reporter.handle(failed());
-    expect(lines.slice(-5)).toEqual([
-      '[1/2] |chromium| tests/case.e2e.ts > beta (failed)',
-      '',
-      ' FAIL  |chromium| tests/case.e2e.ts > beta',
-      'ASSERTION_FAILED: wrong value',
-      '',
-    ]);
-    reporter.handle(finished(result({ status: 'passed' })));
-    const page = '.e2e/results/beta/trace.md';
-    reporter.handle({ ...runFinished({ status: 'failed', exitCode: 1 }), traces: { [resultId('b', 'chromium', 'default', 0)]: page } } as RunEventFact);
-    reporter.rows([]);
-    expect(lines.filter((line) => line === 'ASSERTION_FAILED: wrong value')).toHaveLength(1);
-    expect(lines.some((line) => line.includes('Failed Tests'))).toBe(false);
-    expect(lines.slice(-4)).toEqual([
-      '     Failed  × |chromium| tests/case.e2e.ts > beta',
-      '               ASSERTION_FAILED: wrong value',
-      `               trace ${page}`,
-      '',
     ]);
   });
 

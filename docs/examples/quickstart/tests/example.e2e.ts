@@ -1,7 +1,7 @@
-import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { test } from './e2e-fixtures.js';
 
-test('app opens', async ({ app, browser }) => {
-  await app.open('/');
-  await expect(browser.locator('body')).toBeVisible();
+test('app opens', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen.locator('body')).toBeVisible();
 });

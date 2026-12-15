@@ -5,11 +5,13 @@
  * cancelled while it starts still stops, the yielded value is checked, tests
  * in worker processes and in the runner process call service functions and
  * get copies back, an `env` function reads the services once per run,
- * `e2e list` and the config digest start none, `e2e mcp` sessions on one
- * config file share one start, and `openHost` starts them for its host. An
+ * `e2e list` and the config digest start none, and `e2e mcp` sessions on one
+ * config file share one start. An
  * agent tool built from the services by a factory calls them the same ways,
  * a factory that fails stops the services before any app command starts, and
- * a read-only factory tool ends a cached replay where a static one does not.
+ * a cached replay runs each recorded read-only tool call again and hands the
+ * step to the model when one returns anything new, and a `read-write` run
+ * that then passes and is confirmed stores its own recording.
  */
 
 import { spawn } from 'node:child_process';
@@ -22,15 +24,13 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
-import { defineService } from '../../src/index.ts';
+import { credentials, defineService, secrets } from '../../src/index.ts';
 import type { AgentToolEntry, CommandConfig, E2EConfig, RunEvent, Service } from '../../src/index.ts';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
-import { installFakeLoopModel, nodeIdFor, type LoopResponder } from '../helpers/fake-loop-model.ts';
+import { installFakeLoopModel, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { freePort } from '../helpers/free-port.ts';
-import { credentials, hostHarness, secrets } from '../helpers/open-host.ts';
-import { createProject, listProject, resultByTitle, runExisting, runExistingWithConfigFile, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
+import { contentsUnder, createProject, listProject, resultByTitle, runExisting, runExistingWithConfigFile, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
 
 const resolveModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
@@ -217,12 +217,6 @@ const recordTool: AgentToolEntry = ({ services }) => {
     { mutates: false },
   );
 };
-
-/** A model that calls the `record` tool with `what`, then passes the step when the tool returned `expected`. */
-const recordsWith = (what: string, expected: string): LoopResponder => (call) =>
-  call.toolResults.length === 0
-    ? [{ toolName: 'record', input: { what } }]
-    : [{ toolName: 'complete_step', input: { status: call.lastToolResult === expected ? 'passed' : 'failed', summary: call.lastToolResult } }];
 
 /** A config file whose agent records through the `alpha` service of `./services.ts`, on the fake engine with no app command. */
 const AGENT_CONFIG = `import { defineConfig } from 'e2e';
@@ -1635,12 +1629,6 @@ test('reads each type', async ({ services }) => {
     expect(digest({ targets: [{ name: 'fake', engine, app: { ...app, command: { ...app.command, env: () => ({}) } } }] })).toBe(plain);
   });
 
-  it('refuses an engine fixture named services', () => {
-    expect(() => defineEngine({ name: 'shadow', version: '1.0.0', spiVersion: 1, platform: 'shadow', fixtures: { services: () => ({}) } })).toThrow(
-      'fixture name "services" shadows a universal fixture',
-    );
-  });
-
   it("gives an agent tool built from the services the services' data and functions in a worker process", async () => {
     const project = createProject({ 'services.ts': SERVICES, 'e2e.config.ts': AGENT_CONFIG, 'tests/agent.e2e.ts': AGENT_TEST });
 
@@ -1775,12 +1763,19 @@ test('reads each type', async ({ services }) => {
     expect(factory).not.toHaveBeenCalled();
   });
 
-  it('replays a step whole when a tool passed to the call replaces a configured factory tool of its name', async () => {
+  it('replays a step whole, calling again the tool passed to the call in place of a configured factory tool of its name', async () => {
+    let serviceReads = 0;
     const factory: AgentToolEntry = ({ services }) =>
       defineTool({ inputSchema: z.object({}), execute: async () => (services['inbox'] as { read(): Promise<string> }).read() }, { mutates: false });
     const inbox = defineService({
       async *start() {
-        yield { read: async () => 'from the service' };
+        yield {
+          read: async () => {
+            serviceReads += 1;
+
+            return 'from the service';
+          },
+        };
       },
     });
     const model = installFakeLoopModel((call) => {
@@ -1807,8 +1802,8 @@ import { z } from 'zod';
 
 const readInbox = defineTool({ inputSchema: z.object({}), execute: async () => 'from the call' }, { mutates: false });
 
-test('reads the inbox the call passes', async ({ app, agent, screen }) => {
-  await app.open('/');
+test('reads the inbox the call passes', async ({ agent, screen }) => {
+  await screen.navigate('/');
   await agent.act('read the inbox', { tools: { read_inbox: readInbox } });
   await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
 });
@@ -1831,8 +1826,9 @@ test('reads the inbox the call passes', async ({ app, agent, screen }) => {
 
     const replayed = await runExisting(project, { config });
 
-    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 2, totalActions: 2 });
+    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 3, totalActions: 3 });
     expect(actStep(replayed)?.metrics?.modelCalls).toBe(0);
+    expect(serviceReads).toBe(0);
   });
 
   it('refuses a tool factory passed to one agent.act call', async () => {
@@ -1857,38 +1853,48 @@ test('passes a factory', async ({ agent }) => {
     expect(error).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('agent.act options.tools.read_inbox is a function') });
   });
 
-  it('replays a step up to its read-only service tool, which runs live and reads fresh data, and replays a step with a static read-only tool whole', async () => {
-    let inboxReads = 0;
-    let noteReads = 0;
-    const inbox = defineService({
+  it('replays each step up to the first service tool whose data changed since the recording', async () => {
+    let round = 0;
+    const reads = { inbox: 0, profile: 0, note: 0 };
+    const backend = defineService({
       async *start() {
         yield {
-          read: async () => {
-            inboxReads += 1;
+          inbox: async () => {
+            reads.inbox += 1;
 
-            return `code ${String(inboxReads)}`;
+            return `code ${String(round)}`;
+          },
+          profile: async () => {
+            reads.profile += 1;
+
+            return 'ada@test';
           },
         };
       },
     });
+    const backendOf = (services: Readonly<Record<string, unknown>>) => services['backend'] as { inbox(): Promise<string>; profile(): Promise<string> };
     const readInbox: AgentToolEntry = ({ services }) =>
-      defineTool({ inputSchema: z.object({}), execute: async () => (services['inbox'] as { read(): Promise<string> }).read() }, { mutates: false });
+      defineTool({ inputSchema: z.object({}), execute: async () => backendOf(services).inbox() }, { mutates: false });
+    const readProfile: AgentToolEntry = ({ services }) =>
+      defineTool({ inputSchema: z.object({}), execute: async () => backendOf(services).profile() }, { mutates: false });
     const readNote = defineTool({
       inputSchema: z.object({}),
       execute: async () => {
-        noteReads += 1;
+        reads.note += 1;
 
-        return `note ${String(noteReads)}`;
+        return 'note';
       },
     }, { mutates: false });
+    const tools = { inbox: 'read_inbox', profile: 'read_profile', note: 'read_note' } as const;
     const model = installFakeLoopModel((call) => {
       const replayed = call.prompt.includes('Cached replay already performed');
       const turn = replayed ? call.toolResults.length + 1 : call.toolResults.length;
+      const source = (Object.keys(tools) as (keyof typeof tools)[]).find((key) => call.prompt.includes(`from the ${key}`)) ?? 'note';
       if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Start"/) } }];
-      if (turn === 1) return [{ toolName: call.prompt.includes('inbox') ? 'read_inbox' : 'read_note', input: {} }];
+      if (turn === 1) return [{ toolName: tools[source], input: {} }];
       if (turn === 2) return [{ toolName: 'tap', input: { target: nodeIdFor(call.prompt, /button "Finish"/) } }];
 
-      return [{ toolName: 'complete_step', input: { status: 'passed', summary: call.toolResults.find((result) => /^(code|note) /.test(result)) ?? 'nothing read' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: call.toolResults.find((result) => /^(code|ada|note)/.test(result)) ?? 'nothing read' } }];
     });
     const scene = (): ScriptedNode[] => {
       const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
@@ -1901,10 +1907,10 @@ test('passes a factory', async ({ agent }) => {
     };
     const project = createProject({
       'tests/codes.e2e.ts': `import { test, expect } from 'e2e';
-for (const source of ['inbox', 'note']) {
-  test(\`enters the code from the \${source}\`, async ({ app, agent, screen }) => {
-    await app.open('/');
-    await agent.act(\`enter the code from the \${source}\`);
+for (const source of ['inbox', 'profile', 'note']) {
+  test(\`uses what it reads from the \${source}\`, async ({ agent, screen }) => {
+    await screen.navigate('/');
+    await agent.act(\`use what you read from the \${source}\`);
     await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
   });
 }
@@ -1915,163 +1921,185 @@ for (const source of ['inbox', 'note']) {
 
     const config: Partial<E2EConfig> = {
       cache: 'read-write',
-      services: { inbox },
+      services: { backend },
       targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
-      agents: { default: { model, tools: { read_inbox: readInbox, read_note: readNote } } },
+      agents: { default: { model, tools: { read_inbox: readInbox, read_profile: readProfile, read_note: readNote } } },
     };
-    const actStep = (outcome: RunOutcome, source: string) => resultByTitle(outcome, `enters the code from the ${source}`).attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
+    const actStep = (outcome: RunOutcome, source: string) => resultByTitle(outcome, `uses what it reads from the ${source}`).attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
+
+    round = 1;
+    const recorded = await runExisting(project, { config });
+
+    expect(recorded.results.map((result) => result.status)).toEqual(['passed', 'passed', 'passed']);
+
+    round = 2;
+    const replayed = await runExisting(project, { config });
+
+    expect(replayed.results.map((result) => result.status)).toEqual(['passed', 'passed', 'passed']);
+    expect(actStep(replayed, 'inbox')?.cache).toMatchObject({ reason: 'gap', replayedActions: 2, totalActions: 3 });
+    expect(actStep(replayed, 'inbox')?.explanation).toBe('code 2');
+    for (const source of ['profile', 'note']) {
+      expect(actStep(replayed, source)?.cache, source).toMatchObject({ mode: 'self-finalized', replayedActions: 3, totalActions: 3 });
+      expect(actStep(replayed, source)?.metrics?.modelCalls, source).toBe(0);
+      // The recorded verdict quoted what the tool returned, which a later run can differ from.
+      expect(actStep(replayed, source)?.explanation, source).toMatch(/recorded verdict: step passed$/);
+    }
+    // The replay runs every tool again; the model runs the inbox once more after the hand-off.
+    expect(reads).toEqual({ inbox: 3, profile: 2, note: 2 });
+  });
+
+  it.each([
+    ['a tool output', false],
+    ['a replayed action summary', true],
+  ])('never hands the model %s that holds a secret the cached run resolved later', async (_label, typesNote) => {
+    const pin = 'pin-4829107';
+    let run = 1;
+    const seen: string[] = [];
+    const readPin = defineTool({ inputSchema: z.object({}), execute: async () => ({ pin }) }, { mutates: false });
+    const model = installFakeLoopModel((call) => {
+      if (run === 2) seen.push(call.prompt, ...call.toolResults);
+      const screen = [call.prompt, ...call.toolResults].join('\n');
+      if (call.prompt.includes('Cached replay already performed')) {
+        return call.toolResults.length === 0
+          ? [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Continue"/) } }]
+          : [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+      }
+      const turns = [
+        { toolName: 'read_pin', input: {} },
+        ...(typesNote ? [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Note"/), value: pin } }] : []),
+        { toolName: 'type_secret', input: { target: nodeIdFor(screen, /textbox "PIN"/), name: 'pin' } },
+        { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Go"/) } },
+      ];
+      return [turns[call.toolResults.length] ?? { toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+    });
+    const scene = (): ScriptedNode[] => {
+      const status: ScriptedNode = { id: 'status', role: 'status', name: 'Progress', text: 'Waiting' };
+      // The second run renames the button, so the replayed tap misses and the step is handed off.
+      return [
+        { id: 'note', role: 'textbox', name: 'Note', value: '' },
+        { id: 'pin', role: 'textbox', name: 'PIN', value: '' },
+        { id: 'go', role: 'button', name: run === 1 ? 'Go' : 'Continue', on: () => { status.text = 'Done'; } },
+        status,
+      ];
+    };
+    const project = createProject({
+      'tests/pin.e2e.ts': `import { test, expect, secrets } from 'e2e';
+test('enters the PIN', async ({ agent, screen }) => {
+  await screen.navigate('/');
+  await agent.act('read the PIN and enter it', { params: { pin: secrets.get('pin') } });
+  await expect(screen.getByRole('status', 'Progress')).toHaveText('Done');
+});
+`,
+    });
+
+    projects.push(project);
+
+    const config: Partial<E2EConfig> = {
+      cache: 'read-write',
+      // Resolved only when the step fills it, after the tool returned it.
+      secrets: { pin: async () => pin },
+      targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
+      agents: { default: { model, tools: { read_pin: readPin } } },
+    };
+    const actStep = (outcome: RunOutcome) => resultByTitle(outcome, 'enters the PIN').attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
+
+    expect(resultByTitle(await runExisting(project, { config }), 'enters the PIN').status).toBe('passed');
+
+    run = 2;
+    const replayed = await runExisting(project, { config });
+
+    expect(resultByTitle(replayed, 'enters the PIN').status).toBe('passed');
+    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', replayedActions: typesNote ? 3 : 2 });
+    expect(seen.join('\n')).toContain('1. tool read_pin');
+    expect(seen.join('\n')).not.toContain(pin);
+  });
+
+  it('records a sign-in entry again each run the emailed code changes', async () => {
+    let code = '481920';
+    const submitted: string[] = [];
+    const mail = defineService({
+      async *start() {
+        yield { latest: async (address: string) => ({ to: address, code, subject: 'Your sign-in code' }) };
+      },
+    });
+    const readCode: AgentToolEntry = ({ services }) =>
+      defineTool({
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) => (services['mail'] as { latest(address: string): Promise<unknown> }).latest(address),
+      }, { mutates: false });
+    const model = installFakeLoopModel((call) => {
+      const screen = [call.prompt, ...call.toolResults].join('\n');
+      // After the hand-off the replay has tapped "Send code" and run read_code already.
+      const turn = call.prompt.includes('Cached replay already performed') ? call.toolResults.length + 2 : call.toolResults.length;
+      if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Send code"/) } }];
+      if (turn === 1) return [{ toolName: 'read_code', input: { address: 'ada@test' } }];
+      // The code comes from the tool's result, or from the hand-off notice when the replay ran the tool.
+      const read = /"code":\s*"(\d+)"/u.exec(screen)?.[1] ?? 'no code';
+      if (turn === 2) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Code"/), value: read } }];
+      if (turn === 3) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Verify"/) } }];
+
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: `signed in with ${code}` } }];
+    });
+    const scene = (): ScriptedNode[] => {
+      const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+      const field: ScriptedNode = { id: 'code', role: 'textbox', name: 'Code', value: '' };
+
+      return [
+        { id: 'send', role: 'button', name: 'Send code', on: () => { status.text = 'Sent'; } },
+        field,
+        {
+          id: 'verify',
+          role: 'button',
+          name: 'Verify',
+          on: () => {
+            submitted.push(String(field.value));
+            status.text = field.value === code ? 'Verified' : 'Rejected';
+          },
+        },
+        status,
+      ];
+    };
+    const project = createProject({
+      'tests/sign-in.e2e.ts': `import { test, expect } from 'e2e';
+test('signs in with the emailed code', async ({ agent, screen }) => {
+  await screen.navigate('/');
+  await agent.act('sign in as ada@test with the code from the inbox');
+  await expect(screen.getByRole('status', 'Status')).toHaveText('Verified');
+});
+`,
+    });
+
+    projects.push(project);
+
+    const config: Partial<E2EConfig> = {
+      cache: 'read-write',
+      services: { mail },
+      targets: [{ name: 'fake', engine: createFakeEngine({ scene }).engine, app: FAKE_APP }],
+      agents: { default: { model, tools: { read_code: readCode } } },
+    };
+    const actStep = (outcome: RunOutcome) => resultByTitle(outcome, 'signs in with the emailed code').attempts.at(-1)?.steps.find((step) => step.api === 'agent.act');
 
     const recorded = await runExisting(project, { config });
 
-    expect(recorded.results.map((result) => result.status)).toEqual(['passed', 'passed']);
-    expect([inboxReads, noteReads]).toEqual([1, 1]);
+    expect(actStep(recorded)?.cache).toMatchObject({ mode: 'missed' });
 
-    const replayed = await runExisting(project, { config });
+    const cached = () => contentsUnder(path.join(project.dir, '.e2e', 'cache'));
+    let previous = cached();
 
-    expect(replayed.results.map((result) => result.status)).toEqual(['passed', 'passed']);
-    expect(actStep(replayed, 'inbox')?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 3 });
-    expect(actStep(replayed, 'inbox')?.explanation).toBe('code 2');
-    expect(actStep(replayed, 'note')?.cache).toMatchObject({ mode: 'self-finalized', replayedActions: 2, totalActions: 2 });
-    expect(actStep(replayed, 'note')?.metrics?.modelCalls).toBe(0);
-    expect([inboxReads, noteReads]).toEqual([2, 1]);
-  });
+    for (const next of ['773311', '550142']) {
+      code = next;
+      const replayed = await runExisting(project, { config });
 
-  describe('openHost', () => {
-    const harness = hostHarness();
+      expect(resultByTitle(replayed, 'signs in with the emailed code').status).toBe('passed');
+      expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'gap', replayedActions: 2, totalActions: 4 });
 
-    it("builds an agent tool from the host's services", async () => {
-      const port = await freePort();
+      const stored = cached();
 
-      writeFileSync(path.join(harness.dir(), 'server.cjs'), SERVER);
-
-      const model = installFakeLoopModel(recordsWith('from the host', 'http://alpha.test 13'));
-      const host = await harness.host(createFakeEngine().engine, { config: loggingConfig(harness.dir(), port, undefined, { default: { model, tools: { record: recordTool } } }) });
-      const session = await host.openSession({ name: 'records through the agent' });
-
-      expect((await session.fixtures.agent.act('record from the host')).summary).toBe('http://alpha.test 13');
-      expect(await session.close()).toEqual([]);
-      expect(await host.close()).toEqual([]);
-      expect(eventLines({ dir: harness.dir() })).toContain('alpha record from the host');
-    });
-
-    it('stops the services and starts no app command when a tool factory throws', async () => {
-      const port = await freePort();
-
-      writeFileSync(path.join(harness.dir(), 'server.cjs'), SERVER);
-
-      const agents = { default: { tools: { record: () => { throw new Error('alpha is not ready'); } } } };
-
-      const failure: unknown = await harness.host(createFakeEngine().engine, { config: loggingConfig(harness.dir(), port, undefined, agents) }).then(() => undefined, (cause: unknown) => cause);
-
-      expect(failure).toMatchObject({ code: 'INVALID_CONFIG' });
-      expect(String(failure)).toMatch(/agents\.default\.tools\.record .*alpha is not ready/);
-      expect(eventLines({ dir: harness.dir() })).toEqual(['start alpha', 'start beta', 'stop beta', 'stop alpha']);
-    });
-
-    it('starts services before the app command, hands them to a session, and stops the app and then the services at close', async () => {
-      const port = await freePort();
-
-      writeFileSync(path.join(harness.dir(), 'server.cjs'), SERVER);
-
-      const host = await harness.host(createFakeEngine().engine, { config: loggingConfig(harness.dir(), port) });
-      const appStart = `app start ${port} http://alpha.test`;
-
-      expect(eventLines({ dir: harness.dir() })).toEqual(['start alpha', 'start beta', 'env', appStart]);
-
-      const session = await host.openSession({ name: 'reads a service' });
-      const alpha = session.fixtures.services['alpha'] as { url: string; record(what: string): Promise<number> };
-
-      expect(alpha.url).toBe('http://alpha.test');
-      expect(await alpha.record('from the session')).toBe('from the session'.length);
-      expect(await session.close()).toEqual([]);
-
-      expect(await host.close()).toEqual([]);
-      expect(eventLines({ dir: harness.dir() })).toEqual([
-        'start alpha',
-        'start beta',
-        'env',
-        appStart,
-        'alpha record from the session',
-        'app stop',
-        'stop beta',
-        'stop alpha',
-      ]);
-    });
-
-    it('lets a service read credentials and secrets while it starts and while it stops', async () => {
-      const engine = createFakeEngine().engine;
-      const reads: string[] = [];
-
-      const host = await harness.host(engine, {
-        config: harness.config(engine, {
-          credentials: { admin: { username: 'ada', password: 'admin-password-1' } },
-          secrets: { apiKey: 'api-key-value-1' },
-          services: {
-            inbox: defineService({
-              async *start() {
-                reads.push(`start ${credentials.user('admin').username} ${secrets.get('apiKey').name}`);
-                yield {};
-                reads.push(`stop ${credentials.user('admin').username} ${secrets.get('apiKey').name}`);
-              },
-            }),
-          },
-        }),
-      });
-
-      expect(await host.close()).toEqual([]);
-      expect(reads).toEqual(['start ada apiKey', 'stop ada apiKey']);
-    });
-
-    it('returns the same result when close is called twice, and stops each service once', async () => {
-      const engine = createFakeEngine().engine;
-      const stops: string[] = [];
-
-      const host = await harness.host(engine, {
-        config: harness.config(engine, {
-          services: {
-            inbox: defineService({
-              async *start() {
-                yield {};
-                stops.push('stop inbox');
-                throw new Error('could not flush the inbox');
-              },
-            }),
-          },
-        }),
-      });
-
-      const first = await host.close();
-      const second = await host.close();
-
-      expect(first).toEqual([expect.objectContaining({ code: 'SERVICE_STOP_FAILED', message: 'service "inbox" failed to stop: could not flush the inbox', phase: 'cleanup' })]);
-      expect(second).toBe(first);
-      expect(stops).toEqual(['stop inbox']);
-    });
-
-    it.each([
-      {
-        failing: 'beta',
-        error: { code: 'SERVICE_START_FAILED', message: 'service "beta" failed to start: beta is down' },
-        events: ['start alpha', 'start beta', 'stop alpha'],
-      },
-      {
-        failing: 'env',
-        error: { code: 'INVALID_CONFIG', message: 'target "kiosk" app.command.env threw: env is down' },
-        events: ['start alpha', 'start beta', 'env', 'stop beta', 'stop alpha'],
-      },
-    ])('stops the services that started when the host fails to open because $error.message', async ({ failing, error, events }) => {
-      const port = await freePort();
-
-      writeFileSync(path.join(harness.dir(), 'server.cjs'), SERVER);
-
-      await expect(harness.host(createFakeEngine().engine, { config: loggingConfig(harness.dir(), port, failing) })).rejects.toMatchObject(error);
-
-      expect(eventLines({ dir: harness.dir() })).toEqual(events);
-
-      const reopened = await harness.host(createFakeEngine().engine, { config: harness.config(createFakeEngine().engine) });
-
-      expect(await reopened.close()).toEqual([]);
-    });
+      expect(stored).not.toEqual(previous);
+      expect(JSON.stringify(stored)).toContain(next);
+      previous = stored;
+    }
+    expect(submitted).toEqual(['481920', '773311', '550142']);
   });
 
   describe('e2e mcp', () => {

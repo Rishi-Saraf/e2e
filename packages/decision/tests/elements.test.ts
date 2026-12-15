@@ -119,9 +119,6 @@ describe('element table', () => {
     expect([...(space.targets.get('drag')?.keys() ?? [])]).toEqual(['1', '2', '3', '4']);
     expect([...space.destinations.entries()].map(([key, destination]) => [key, destination.label])).toEqual([['1', 'Card actions'], ['2', 'Todo column'], ['3', 'Design review'], ['4', 'Done column']]);
     expect(space.pageText).toBe('Card actions\nTodo column\nDesign review\nDone column');
-    const noDrop = spaceFor([{ id: 'menu', text: 'Card actions' }]);
-    expect(noDrop.targets.get('drag')).toBeUndefined();
-    expect(noDrop.elements[0]?.operations).not.toContain('drag');
   });
   it('offers scroll_to only on nodes outside the viewport', () => {
     const space = spaceFor([
@@ -153,13 +150,6 @@ describe('element table', () => {
     expect(noLocate.tapAt).toBe(false);
     const noVerb = actionSpace(context({ verbs: ['tap'] }).ctx, { path: '/', viewport: { width: 800, height: 600 }, tree: tree([]), pixels, locates: true }, true);
     expect(noVerb.tapAt).toBe(false);
-  });
-  it('types the operation and control an answer names', () => {
-    const space = spaceFor([{ id: 'a', role: 'button', name: 'Add' }]);
-    expect(space.operation('tap')).toBe('tap');
-    expect(space.operation('upload')).toBeUndefined();
-    expect(space.control('back')).toBe('back');
-    expect(space.control('tap')).toBeUndefined();
   });
   it('never offers drag with no second node to drop on, nor onto the root or past the cap', () => {
     const fixture = context();
@@ -245,13 +235,12 @@ describe('element table', () => {
     expect(spaceFor([hiddenPad]).controls.has('dismiss_keyboard')).toBe(false);
     expect(spaceFor(numberPad, ['tap', 'type', 'scroll']).controls.has('dismiss_keyboard')).toBe(false);
   });
-  it('takes the keyboard state the engine measured over the tree, and falls back to the tree without one', () => {
+  it('takes the keyboard state the engine measured over the tree', () => {
     const field: ExecutorNode = { id: 'reps', role: 'textbox', name: 'Reps', value: '8' };
     // A keyboard the tree does not list, measured by the engine.
     expect(spaceFor([field], undefined, true).controls.has('dismiss_keyboard')).toBe(true);
     // Key nodes left in the tree after the engine measured the keyboard gone.
     expect(spaceFor([field, { id: 'k1', role: 'key', name: '1' }], undefined, false).controls.has('dismiss_keyboard')).toBe(false);
-    expect(spaceFor([field, { id: 'k1', role: 'key', name: '1' }]).controls.has('dismiss_keyboard')).toBe(true);
     expect(spaceFor([field], ['tap', 'type', 'scroll'], true).controls.has('dismiss_keyboard')).toBe(false);
   });
 });

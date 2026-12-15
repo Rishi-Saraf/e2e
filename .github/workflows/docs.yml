@@ -1,11 +1,10 @@
 name: docs
 
-# The check for pull requests and merge queue entries
-# that touch the docs (the `changes` job says which); a manual dispatch
-# always runs it. The ruleset requires `docs gate` alone.
+# The check for pull requests that touch the docs (the `changes` job says
+# which); a manual dispatch always runs it. The ruleset requires `docs gate`
+# alone.
 on:
   pull_request:
-  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -19,7 +18,7 @@ concurrency:
 
 jobs:
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       docs: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.docs == 'true' }}
@@ -59,7 +58,7 @@ jobs:
     name: docs gate
     needs: [changes, build]
     if: ${{ always() }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     steps:
       - name: Require every job to pass or skip

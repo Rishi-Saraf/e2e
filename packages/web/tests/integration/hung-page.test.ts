@@ -7,16 +7,15 @@
  * for input, which may have reached the page.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Locator } from 'e2e';
-import type { EngineFixtureContext, EngineHandle, LocatorExpression, NodeRef, OperationContext } from '@e2e-dev/core/engine';
-import { web, type BrowserExpectation } from '../../src/index.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { EngineError, type EngineCall, type LocatorExpression, type NodeRef } from '@e2e-dev/core/engine';
+import type { BrowserExpectation } from '../../src/index.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { appAt, browserOf, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 const BUDGET_MS = 1_000;
 /** The action timeout a read left to the harness's default budget takes. */
@@ -34,8 +33,11 @@ const COVERED_PAGE = `<!doctype html><title>Covered</title>
 <button>Pay</button>
 <div id="overlay" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3)"></div>`;
 
-function operation(): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs: BUDGET_MS, runId: 'run-hung', attemptId: 'hung', origin: 'test' };
+/** A call as core makes one: its signal aborts with a timeout reason when its budget runs out. */
+function operation(): EngineCall {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', `the call exceeded its ${BUDGET_MS}ms budget`, { retryable: false })), BUDGET_MS).unref();
+  return { signal: controller.signal, timeoutMs: BUDGET_MS, origin: 'test' };
 }
 
 function button(name: string): LocatorExpression {
@@ -56,12 +58,12 @@ function button(name: string): LocatorExpression {
  * well before its budget fails the test too: the budget must bound it, not
  * cut it short.
  */
-async function bounded(call: () => Promise<unknown>): Promise<{ error: unknown }> {
+async function bounded(work: () => Promise<unknown>): Promise<{ error: unknown }> {
   const started = Date.now();
   const pending = Symbol('pending');
   let timer: NodeJS.Timeout | undefined;
   const outcome = await Promise.race([
-    call().then(() => undefined, (error: unknown) => error),
+    work().then(() => undefined, (error: unknown) => error),
     new Promise<typeof pending>((resolve) => { timer = setTimeout(() => resolve(pending), BUDGET_MS + SLACK_MS); }),
   ]);
   clearTimeout(timer);
@@ -73,8 +75,9 @@ async function bounded(call: () => Promise<unknown>): Promise<{ error: unknown }
 describe('operations on a hung page', () => {
   let server: Server;
   let origin: string;
-  let artifactsDir: string;
-  let engine: EngineHandle;
+  let worker: WebWorker;
+  let opened: OpenedHandle;
+  let handle: PlaywrightSurface;
 
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -84,68 +87,41 @@ describe('operations on a hung page', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-hung-page-'));
   });
 
   afterAll(async () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
   afterEach(async () => {
-    const cleanup = { signal: new AbortController().signal, timeoutMs: 10_000 };
-    await engine.endAttempt!(cleanup);
-    await engine.dispose!(cleanup);
+    await opened.close();
+    await worker.dispose({ signal: AbortSignal.timeout(10_000) });
   });
 
-  /** Boots a fresh engine and attempt. */
+  /** Boots a fresh engine and opens a context. */
   async function start(): Promise<void> {
-    engine = web();
-    await engine.init!({
-      runId: 'run-hung',
-      targetName: 'web',
-      projectRoot: process.cwd(),
-      app: { site: '127.0.0.1' },
-      env: {},
-      headed: false,
-      workerSlot: 0,
-      log: () => undefined,
-      signal: new AbortController().signal,
-    });
-    await engine.startAttempt!({ attemptId: 'hung', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+    ({ worker } = await startWorker({}, { app: appAt(`${origin}/`) }));
+    opened = await openHandle(worker);
+    handle = opened.handle;
   }
 
   /** Opens the busy page, observes it, and taps the button that starts the endless script. */
   async function freeze(): Promise<void> {
-    await engine.session!.open!(`${origin}/`, operation());
-    await engine.observe!(operation());
-    const [target] = await engine.locate!(button('Freeze'), operation());
-    const tap = await bounded(() => engine.perform!(target!.ref as NodeRef, { kind: 'tap' }, operation()));
+    await handle.navigate({ url: `${origin}/` }, operation());
+    await handle.observe({}, operation());
+    const [target] = await handle.locate(button('Freeze'), operation());
+    const tap = await bounded(() => handle.perform(target!.ref as NodeRef, { kind: 'tap' }, operation()));
     expect(tap.error).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
   }
 
   /**
-   * `expect(browser)` over the attempt, through a fixture context with the
-   * harness's budgets: an operation with no explicit timeout gets the action
-   * timeout.
+   * `expect(context.browser)` over the context, with the harness's budgets:
+   * a step with no explicit timeout gets the action timeout.
    */
   function browserExpectation(): BrowserExpectation {
-    let expectation: (() => unknown) | undefined;
-    const context = {
-      targetName: 'web',
-      timeouts: { test: 60_000, action: ACTION_TIMEOUT_MS, assertion: BUDGET_MS },
-      signal: new AbortController().signal,
-      operation: (timeoutMs?: number) => ({ ...operation(), timeoutMs: Math.max(1, timeoutMs ?? ACTION_TIMEOUT_MS) }),
-      app: { resolveUrl: (url: string) => new URL(url, origin).href },
-      fixture: (_name: string, target: object) => target,
-      expectable: (target: object, factory: () => unknown) => {
-        expectation = factory;
-        return target;
-      },
-    } as unknown as EngineFixtureContext;
-    engine.fixtures!.browser!(context);
-    return expectation!() as BrowserExpectation;
+    const browser = browserOf(handle, [], { test: 60_000, action: ACTION_TIMEOUT_MS, assertion: BUDGET_MS });
+    return Reflect.get(browser, Symbol.for('e2e.expectation.v1')) as BrowserExpectation;
   }
 
   it('ends a browser assertion on a stuck page at its own timeout, not the action timeout', async () => {
@@ -158,7 +134,7 @@ describe('operations on a hung page', () => {
     const card = {
       count: async () => 1,
       getAttribute: async () => {
-        await engine.locate!(button('Next'), { ...operation(), timeoutMs: ACTION_TIMEOUT_MS });
+        await handle.locate(button('Next'), call({ timeoutMs: ACTION_TIMEOUT_MS }));
         return 'card';
       },
     } as unknown as Locator;
@@ -168,24 +144,24 @@ describe('operations on a hung page', () => {
 
   it('times out a navigation to a server that never answers', async () => {
     await start();
-    const open = await bounded(() => engine.session!.open!(`${origin}/never`, operation()));
+    const open = await bounded(() => handle.navigate({ url: `${origin}/never` }, operation()));
     expect(open.error).toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 
   it('times out a locate and a point tap on a page whose renderer is stuck in a script', async () => {
     await start();
     await freeze();
-    const locate = await bounded(() => engine.locate!(button('Next'), operation()));
+    const locate = await bounded(() => handle.locate(button('Next'), operation()));
     expect(locate.error).toMatchObject({ code: 'OPERATION_TIMEOUT' });
-    const tap = await bounded(() => engine.performAt!({ x: 10, y: 10 }, { kind: 'tap' }, operation()));
+    const tap = await bounded(() => handle.performAt({ x: 10, y: 10 }, { kind: 'tap' }, operation()));
     expect(tap.error).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
   });
 
   it('keeps the reason Playwright gives for a tap that cannot land, ahead of the deadline', async () => {
     await start();
-    await engine.session!.open!(`${origin}/covered`, operation());
-    const [target] = await engine.locate!(button('Pay'), operation());
-    const tap = await bounded(() => engine.perform!(target!.ref as NodeRef, { kind: 'tap' }, operation()));
+    await handle.navigate({ url: `${origin}/covered` }, operation());
+    const [target] = await handle.locate(button('Pay'), operation());
+    const tap = await bounded(() => handle.perform(target!.ref as NodeRef, { kind: 'tap' }, operation()));
     expect(tap.error).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('intercepts pointer events') });
   });
 });

@@ -174,6 +174,31 @@ describe('trace-1 entry', () => {
   });
 });
 
+describe('trace-1 callTool entry', () => {
+  const call: RecordedAction = {
+    name: 'callTool',
+    summary: 'tool read_inbox',
+    tool: 'read_inbox',
+    input: { to: 'ada@test' },
+    outputDigest: 'a'.repeat(64),
+  };
+
+  const cyclic: Record<string, unknown> = {};
+  cyclic['self'] = cyclic;
+
+  it.each<[string, Record<string, unknown>]>([
+    ['no output digest', { outputDigest: undefined }],
+    ['an input past the size cap', { input: { body: 'x'.repeat(17_000) } }],
+    ['an input holding NaN', { input: { item: Number.NaN } }],
+    ['an input holding a Date', { input: { item: new Date('2026-01-02T00:00:00.000Z') } }],
+    ['an input holding a cycle', { input: { item: cyclic } }],
+  ])('reads a stored tool call with %s as an invalid entry', (_label, change) => {
+    const raw = roundTrip(trace({ actions: [call, tap] })) as { payload: { actions: Record<string, unknown>[] } };
+    Object.assign(raw.payload.actions[0] ?? {}, change);
+    expect(readTraceEntry(raw)).toBeUndefined();
+  });
+});
+
 /** A serialized entry with raw payload overrides applied after the round-trip. */
 function withPayload(overrides: Record<string, unknown>): unknown {
   const raw = roundTrip(trace()) as Record<string, unknown>;
@@ -207,15 +232,13 @@ describe('decideTraceReplay', () => {
     expect(decideTraceReplay(entry, undefined).action).toBe('replay');
   });
 
-  it('skips leading gaps when checking for the navigate opener', () => {
-    const entry = entryOf(trace({ actions: [gap, navigate] }));
-    expect(decideTraceReplay(entry, '/elsewhere').action).toBe('replay');
-  });
-
-  it('skips a leading resize when checking for the navigate opener', () => {
-    const resize: RecordedAction = { name: 'resize', summary: 'resize the viewport to 390x844', size: { width: 390, height: 844 } };
-    expect(decideTraceReplay(entryOf(trace({ actions: [resize, navigate] })), '/elsewhere').action).toBe('replay');
-    expect(decideTraceReplay(entryOf(trace({ actions: [resize, tap] })), '/elsewhere')).toEqual({ action: 'miss', reason: 'wrong-context' });
+  it.each<[string, RecordedAction]>([
+    ['a gap', gap],
+    ['a resize', { name: 'resize', summary: 'resize the viewport to 390x844', size: { width: 390, height: 844 } }],
+    ['a read-only tool call', { name: 'callTool', summary: 'tool lookup_item', tool: 'lookup_item', input: { item: 'book' }, outputDigest: 'a'.repeat(64) }],
+  ])('replays a trace that opens with %s and then navigates from anywhere, and holds one that opens with it and then taps to its start path', (_label, opener) => {
+    expect(decideTraceReplay(entryOf(trace({ actions: [opener, navigate] })), '/elsewhere').action).toBe('replay');
+    expect(decideTraceReplay(entryOf(trace({ actions: [opener, tap] })), '/elsewhere')).toEqual({ action: 'miss', reason: 'wrong-context' });
   });
 
   it('requires a recorded start path for a non-navigating trace', () => {

@@ -10,7 +10,7 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Text Input Variations"
                     group
                       group
@@ -22,5 +22,5 @@ screen
                             textbox [secure] #pin-input
                             text "Notes (multiline, min 10 chars) — 0/10"
                             textbox #notes-input
-                            group "Submit" [disabled] #submit-button
+                            group "Submit" [disabled] #submit-button content-desc="Submit"
                               text "Submit"

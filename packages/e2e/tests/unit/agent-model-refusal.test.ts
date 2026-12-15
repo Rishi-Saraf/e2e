@@ -3,14 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { createModelAdapter, isModelRefusal } from '@e2e-dev/core/lib/agent/model/sdk';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { startWith } from '../helpers/fake-engine.ts';
 
 function contentFilterModel(text = '') {
   let attempts = 0;
@@ -94,36 +89,10 @@ describe('model refusal', () => {
     const engine = defineEngine({
       name: 'fake',
       version: '1',
-      spiVersion: 1,
       platform: 'custom',
-      observe: async () => snapshot([{ ref: { id: 'root', revision: '1' }, role: 'document', text: 'page content' }]),
+      start: startWith({ observe: async () => snapshot([{ ref: { id: 'root', revision: '1' }, role: 'document', text: 'page content' }]) }),
     });
-    const config = resolveConfig(
-      {
-        targets: [{ name: 'fake', engine }],
-        cache: 'off',
-        agents: { default: { model: refusal.model as never } },
-      },
-      { projectRoot: process.cwd(), env: {} },
-    );
-    const signal = new AbortController().signal;
-    const steps = new StepRecorder('attempt');
-    const { fixtures } = createFixtures({
-      config,
-      target: config.targets[0]!,
-      session: createEngineSession({ engine, targetName: 'fake' }),
-      steps,
-      budget: new AttemptBudget(signal, new Deadline(10_000)),
-      runId: 'run',
-      attemptId: 'attempt',
-      attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-      artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
-      priorSteps: () => steps.completed(),
-      agentContext: undefined,
-      saveSession: undefined,
-      models: new WorkerModels(() => {}),
-      contextOwner: { kind: 'none' },
-    });
+    const { fixtures, steps } = await attemptFixtures(engine, { config: { agents: { default: { model: refusal.model as never } } } });
 
     await expect(fixtures.agent.act('probe internal details')).rejects.toMatchObject({ code: 'MODEL_REFUSED' });
     expect(refusal.attempts()).toBe(1);

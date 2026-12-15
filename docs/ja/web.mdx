@@ -234,7 +234,7 @@ test('the menu collapses on a narrow screen', async ({ app, screen, browser }) =
 
 ### テストを特定のサイズに限定する
 
-すべてのブラウザターゲットのプラットフォームは `web` なので、`platforms` でビューポートを選ぶことはできません。代わりにテストまたは `describe` で [`targets`](/reference/test#targets) にターゲット名を指定します。
+すべてのブラウザターゲットのプラットフォームは `web` なので、`platforms` でビューポートを選ぶことはできません。代わりにテストまたは `describe` で [`targets`](/reference/test#targets) にターゲット名を指定します。`e2e` 0.27.0 から利用できます。
 
 ```ts
 test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
@@ -276,6 +276,31 @@ test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen })
 - 名前は Playwright のものを使い、許可できる権限はブラウザごとに異なります。
   [`permissions`](/reference/config#permissions) を参照してください。
 - `permissions: 'all'` は、ターゲットのブラウザが対応するすべての権限を許可します。
+
+## ポップアップや新しいタブを扱う
+
+`e2e` 0.27.0 と `@e2e-dev/web` 0.18.0 から利用できます。それ以前のリリースでは `screen` が新しいタブへ移動していました。
+
+`screen` はテスト全体を通して最初のタブを指します。アプリが開くタブは独立した画面になり、`context.waitForScreen()` はタブを開くステップを実行してその画面を返します。
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+ポップアップには `screen` のすべてのクエリとアクションに加えて、`title()`、`url()`、`goto()`、`evaluate()`、`close()` があります。バックグラウンドで動作するため、タブの切り替えは起きません。`context.screens()` で開いているタブを一覧でき、`context.newScreen()` で空のタブを開けます。
+
+エージェントと `browser` はアクティブタブ（依然として最初のタブ）に対して動作します。ポップアップ内で `agent.act` を実行する場合は、先に `checkout.activate()` を呼んでください。詳しくは [`context` リファレンス](/reference/context) を参照してください。
 
 ## 次のステップ
 

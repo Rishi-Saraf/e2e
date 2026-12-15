@@ -55,10 +55,9 @@ export interface OAuthProvider<Credentials extends OAuthCredentials = OAuthCrede
   send?(request: Request, credentials: Credentials, upstream: FetchFunction): Promise<Response>;
   /**
    * The models the subscription serves, asked of the vendor with `fetch`,
-   * which carries the login the way `send` does. Absent when the vendor
-   * publishes no list.
+   * which carries the login the way `send` does.
    */
-  models?(fetch: FetchFunction): Promise<SubscriptionModel[]>;
+  models(fetch: FetchFunction): Promise<SubscriptionModel[]>;
   /** The variable whose API key the provider's calls and model list read in place of the stored login. */
   readonly apiKeyEnv?: string;
 }

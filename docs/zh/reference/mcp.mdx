@@ -167,7 +167,7 @@ close_session {session: "<id>"}
 
 新的观察结果，每行一个节点，格式为 `#id role "name" ...`，并包含当前路径和修订号。不接受参数。
 
-在较大的屏幕上，隐藏节点和长列表（例如表格行）会折叠成一行计数：`… 94 more rows like these`。被折叠的节点保留其 ID，[`locate`](#locate) 可以找到它们，`run_code` 也可以读取它们。
+在较大的屏幕上，隐藏节点和长列表（例如表格行）会折叠成一行计数：`… 94 more rows like these`。被折叠的节点保留其 ID，[`locate`](#locate) 可以找到它们，`run_code` 也可以读取它们。折叠可在长列表中保持已聚焦或已选中的节点可见。隐藏节点及其后代不计入保留标记节点的数量上限。但总体输出上限仍可能省略可见的标记节点。
 
 - 链接的 `href` 如果与应用 URL 同源，则为路径，否则为源加路径。
 - `mailto:`、`tel:` 和 `blob:` 目标保留其协议。
@@ -300,7 +300,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | 两个已列出控件之间的 `drag_at` | `dragTo(locator)` |
 | `swipe_at` | 使用视口像素的 `screen.swipe({ from, to })`，附带相同注释 |
 
-没有代码行的操作：未指定目标的 `type` 或 `press`、`times` 大于 1 的 `press`、`scroll`、对文本执行的 `scroll_to`、`dismiss_keyboard`、`resize_viewport`（使用引擎的内置测试夹具设置大小，网页端为 `browser.setViewport`）、`switch_tab` 和 `close_tab`（网页端为 `browser.tabs()[tab - 1].activate()` 和 `.close()`）、节点通过键盘接收的 `type` 或 `type_at`、裸坐标上的 `hover_at` 和 `drag_at`（没有对应的 `screen` 调用可重复它们）、落在未列出位置上的 `type_at` 和 `press_at`，以及在首次截图前调用的[坐标工具](#point-tools)。
+没有代码行的操作：未指定目标的 `type` 或 `press`、`times` 大于 1 的 `press`、`scroll`、对文本执行的 `scroll_to`、`dismiss_keyboard`、`resize_viewport`（使用引擎的内置测试夹具设置大小，网页端为 `browser.setViewport`）、`switch_tab` 和 `close_tab`（对 `context.screens()` 返回的屏幕调用 `activate()` 和 `close()`）、节点通过键盘接收的 `type` 或 `type_at`、裸坐标上的 `hover_at` 和 `drag_at`（没有对应的 `screen` 调用可重复它们）、落在未列出位置上的 `type_at` 和 `press_at`，以及在首次截图前调用的[坐标工具](#point-tools)。
 
 #### `screenshot`
 
@@ -327,7 +327,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `tap_at` | `x`、`y` | 通过引擎的 `performAt` 点按裸坐标。没有 `performAt` 时，该点必须落在已列出的控件上，并按 ID 点按该控件。 | `tap` 或 `performAt` |
 | `hover_at` | `x`、`y` | 以相同方式悬停：通过 `performAt` 的 `hover` 类型操作裸坐标，否则按 ID 操作该点下已列出的控件。 | `hover` 操作或指针类型 |
 | `drag_at` | `x`、`y`、`to_x`、`to_y` | 通过 `performAt` 的 `dragTo` 类型从第一个点拖到第二个点。没有该类型时，两点必须落在两个不同的已列出控件上，并按 ID 拖动，否则调用以 `UNSUPPORTED_CAPABILITY` 失败。 | `dragTo` 操作或指针类型 |
-| `swipe_at` | `x`、`y`、`to_x`、`to_y` | 通过 `performAt` 的 `swipeTo` 类型从第一个点滑到第二个点。 | `swipeTo` 指针类型且没有 `dragTo` 类型 |
+| `swipe_at` | `x`、`y`、`to_x`、`to_y` | 通过 `performAt` 的 `swipeTo` 类型从第一个点滑到第二个点。自 `e2e` 0.27.0 起提供。 | `swipeTo` 指针类型且没有 `dragTo` 类型 |
 | `type_at` | `x`、`y`、`value`；支持键盘的引擎还可使用 `replace` | 按 ID 填入该点下已列出的输入框。支持键盘时，对于其他位置，会先点按以聚焦，再输入；除非设置了 `replace`，否则在光标处输入。不支持键盘时，点下没有已列出控件就会失败。 | `type` 或键盘 |
 | `press_at` | `x`、`y`、`key` | 按 ID 将按键发送到该点下已列出的控件。支持键盘时，对于其他位置，会先点按以聚焦，再通过键盘发送按键。 | `press` 或键盘 |
 | `select_at` | `x`、`y`、`value`（选项的可见标签） | 在该点下已列出的类选择控件中选择选项。该处没有已列出控件时会失败。 | `select` |
@@ -438,7 +438,10 @@ call {tool: "stop_recording"}
 ```txt
 open_session {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}
 open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "com.example.app"}}
+open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
+
+自 `e2e` 0.27.0 起，服务器的说明会告知智能体可以通过这种方式打开桌面应用，因此即使没有安装 [`desktop-computer-use` 技能](/coding-agents#use-a-desktop-app)，“打开计算器”这样的请求也会由 `e2e mcp` 处理。
 
 对于无需选项的引擎，包名就足够了。要传入选项或指定导出，将 `engine` 写成对象：
 
@@ -594,6 +597,7 @@ On screen, closest to what the locator asked for:
 - 服务器关闭时，会取消并等待仍在打开的会话，关闭所有会话，并拒绝新会话。被取消的打开操作会在其启动的内容停止后失败（例如仍在等待 `readyUrl` 的应用命令）。
 - 每个会话都会重新加载配置，包括通过路径导入的文件，例如展开使用的基础配置，因此各自获得独立的引擎实例。运行测试的会话会以相同方式加载测试文件。在包内部创建的引擎则是所有会话共享的一个实例。
 - 使用同一应用命令的会话共享其进程：第一个会话启动它，最后一个会话关闭时停止它。声明端口为 `0` 的 URL 会在每个会话中获得独立端口，因此也有独立进程。如果所有等待共享启动的会话都放弃了等待，该启动会被取消，下一个会话会重新启动它。
+- 当共享应用命令自行退出时（包括退出码 `0`，与 `e2e run` 中相同），服务器会停止其进程组中剩余的进程（在 macOS 和 Linux 上），以警告记录此次退出（如果命令设置了 [`log`](/web#let-the-runner-start-it)，还会附带命令最近的输出），并在下一个会话时重新启动该命令。已经打开的会话不会重启；在固定端口上，它们下一次加载页面只有在退出后打开的会话保持打开期间才能访问到重启后的应用，因为关闭最后一个较新的会话会停止重启后的命令。请关闭并重新打开旧会话以保持重启后的命令运行并干净地重新开始。
 - 在移动端，每个会话需要独立的模拟器：为每台设备声明一个测试目标，各自指定 `device`，并在各自的测试目标上打开会话。
 
 ## 资源

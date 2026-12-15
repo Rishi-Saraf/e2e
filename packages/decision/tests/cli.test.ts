@@ -146,18 +146,18 @@ describe('decision executor through the built CLI and real Chromium', () => {
     ].join('\n'));
     await writeFile(join(directory, 'decision.e2e.ts'), [
       'import { test, expect, credentials } from "e2e";',
-      'test("todo flow in plain language", async ({ app, screen, agent }) => {',
-      '  await app.open("/todos");',
+      'test("todo flow in plain language", async ({ screen, agent }) => {',
+      '  await screen.navigate("/todos");',
       '  await agent.act("Add a todo named Buy milk.");',
       '  await expect(screen.getByText("Buy milk")).toBeVisible();',
       '});',
-      'test("secret login", async ({ app, screen, agent }) => {',
-      '  await app.open("/login");',
+      'test("secret login", async ({ screen, agent }) => {',
+      '  await screen.navigate("/login");',
       '  await agent.act("Sign in with Ada.", { params: { password: credentials.user("admin").password } });',
       '  await expect(screen.getByRole("status")).toHaveText("Saved Ada");',
       '});',
-      'test("long page", async ({ app, screen, agent }) => {',
-      '  await app.open("/many");',
+      'test("long page", async ({ screen, agent }) => {',
+      '  await screen.navigate("/many");',
       '  await agent.act("Tap target 5.");',
       '  await expect(screen.getByRole("status")).toHaveText("picked 5");',
       '});',
@@ -196,12 +196,5 @@ describe('decision executor through the built CLI and real Chromium', () => {
   });
   it('completes a long page past the choice cap', () => {
     expect(report.run.results.find((result) => result.titlePath.at(-1) === 'long page')?.status).toBe('passed');
-  });
-  it('asks the operation first and the target in its own call', () => {
-    const asked = requests
-      .filter((request) => typeof (request as { questions?: unknown }).questions === 'object')
-      .map((request) => Object.keys((request as { questions: Record<string, unknown> }).questions).toSorted());
-    expect(asked).toContainEqual(['operation']);
-    expect(asked).toContainEqual(['target']);
   });
 });

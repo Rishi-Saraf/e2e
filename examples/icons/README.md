@@ -41,3 +41,4 @@ list its source below.
 - `e2b.svg`: a copy of `docs/images/integrations/e2b.svg`
 - `notte.svg`: a copy of `docs/images/integrations/notte.svg`
 - `codemagic.svg`: a copy of `docs/images/integrations/codemagic.svg`
+- `resend.svg`: a copy of `docs/images/integrations/resend.svg`

@@ -41,12 +41,6 @@ function resolve(
 }
 
 describe('agent config defaults', () => {
-  it('passes agent.providerOptions through untouched, defaulting to none', () => {
-    expect(resolve({}).agent.providerOptions).toBeUndefined();
-    const providerOptions = { openai: { reasoningEffort: 'low' }, google: { thinkingConfig: { thinkingBudget: 0 } } };
-    expect(resolve({ agents: { default: { providerOptions } } }).agent.providerOptions).toEqual(providerOptions);
-  });
-
   it('leaves out an agent, a tool, and a provider set to undefined', () => {
     const lookup = readOnlyTool();
     const config = resolve({
@@ -95,10 +89,6 @@ describe('agent config defaults', () => {
       /agents\.default\.judgmentTimeout must be a positive/,
     );
     expect(() => resolve({ agents: { default: { judgmentTimeout: 1.5 } } })).toThrow(/agents\.default\.judgmentTimeout/);
-    expect(resolve({ agents: { default: { judgmentTimeout: 2 ** 31 - 1 } } }).agent.judgmentTimeout).toBe(2 ** 31 - 1);
-    expect(() => resolve({ agents: { default: { judgmentTimeout: 2 ** 31 } } })).toThrow(
-      'agents.default.judgmentTimeout must be at most 2147483647 milliseconds, got 2147483648',
-    );
   });
 
   it('rejects unknown agent keys with the nearest one, including the removed cache mode', () => {
@@ -194,26 +184,6 @@ describe('a custom executor', () => {
     expect(config.agent.tools).toEqual({});
   });
 
-  it('digests a custom agent by name and version, deterministically', () => {
-    const first = resolve({ agents: { default: { executor: brain() } } });
-    const again = resolve({ agents: { default: { executor: brain() } } });
-    expect(again.configDigest).toBe(first.configDigest);
-    const renamed = resolve({ agents: { default: { executor: { ...brain(), name: 'other-brain' } } } });
-    expect(renamed.configDigest).not.toBe(first.configDigest);
-  });
-
-  it('accepts the model, judge, context, and budgets alongside it', () => {
-    const model = fakeModel('openai', 'gpt-5.4-mini');
-    const judge = fakeModel('openai', 'gpt-5.4');
-    const config = resolve({
-      agents: { default: { executor: brain(), model, judge, context: 'Plans are tiers.', maxModelCalls: 40, judgmentTimeout: 60_000, maxInputTokens: 8_000 } },
-    });
-    expect(config.agent.executor?.name).toBe('custom-brain');
-    expect(config.agent).toMatchObject({ context: 'Plans are tiers.', maxModelCalls: 40, judgmentTimeout: 60_000, maxInputTokens: 8_000 });
-    expect(config.agent.model).toMatchObject({ model });
-    expect(config.agent.judge).toMatchObject({ model: judge });
-  });
-
   it('rejects system and tools, which belong to the built-in agent', () => {
     expect(() => resolve({ agents: { default: { executor: brain(), system: 'Be careful.' } } } as never)).toThrow(/^agents\.default\.system is an option of the built-in agent.*drop system or drop executor$/);
     expect(() => resolve({ agents: { ux: { executor: brain(), tools: { lookup: readOnlyTool() } } } } as never)).toThrow(/^agents\.ux\.tools is an option of the built-in agent.*drop tools or drop executor$/);
@@ -227,11 +197,7 @@ describe('a custom executor', () => {
 });
 
 describe('the built-in agent options', () => {
-  it('keeps system and the defineTool tools', () => {
-    const lookup = readOnlyTool();
-    const config = resolve({ agents: { default: { system: 'Verify every total.', tools: { lookup } } } });
-    expect(config.agent.system).toBe('Verify every total.');
-    expect(config.agent.tools).toEqual({ lookup });
+  it('rejects a system that is not a string', () => {
     expect(() => resolve({ agents: { default: { system: 5 } } } as never)).toThrow('agents.default.system must be a string');
   });
 
@@ -320,13 +286,6 @@ describe('judge model', () => {
     expect(resolve({}).agent.judge).toBeUndefined();
   });
 
-  it('resolves agent.judge apart from agent.model', () => {
-    const judge = instance('gpt-5.4');
-    const config = resolve({ agents: { default: { model: instance('gpt-5.4-mini'), judge } } });
-    expect(config.agent.model).toMatchObject({ id: 'gpt-5.4-mini' });
-    expect(config.agent.judge).toMatchObject({ provider: 'openai', id: 'gpt-5.4', model: judge });
-  });
-
   it('uses the judge a custom executor brought', () => {
     const judge = instance('gpt-5.4');
     const config = resolve({ agents: { default: { executor: { ...brain(), model: instance('gpt-5.4-mini'), judge } } } });
@@ -356,9 +315,6 @@ describe('model resolution', () => {
     };
     const config = resolve({ agents: { default: { model: instance } } });
     expect(config.agent.model).toMatchObject({ provider: 'openai', id: 'gpt-5.4-mini', model: instance });
-    // The live object never enters the digest, and the digest stays stable.
-    const again = resolve({ agents: { default: { model: instance } } });
-    expect(again.configDigest).toBe(config.configDigest);
   });
 
   it('records a gateway-built instance by the id the gateway serves', () => {
@@ -580,13 +536,13 @@ describe('named agents', () => {
     expect(() => resolve({ agents: named('x') } as never)).toThrow(/agents must be an object of agents by name/);
   });
 
-  it('digests every named agent, so changing one changes the digest and a live model is reduced to its identity', () => {
-    const base = resolve({ agents: { default: { model: fakeModel('openai', 'gpt-5.4-mini') }, ux: { context: 'a' } } });
-    const changed = resolve({ agents: { default: { model: fakeModel('openai', 'gpt-5.4-mini') }, ux: { context: 'b' } } });
-    expect(changed.configDigest).not.toBe(base.configDigest);
-    const instance = (modelId: string) => ({ specificationVersion: 'v4', provider: 'openai', modelId, doGenerate: () => undefined }) as never;
-    const first = resolve({ agents: { ux: { model: instance('gpt-5.4-mini') } } });
-    const again = resolve({ agents: { ux: { model: instance('gpt-5.4-mini') } } });
-    expect(again.configDigest).toBe(first.configDigest);
+  it('digests every named agent deterministically, a live model and a custom executor by their identity, so changing one changes the digest', () => {
+    const digest = (agents: NonNullable<E2EConfig['agents']>) => resolve({ agents }).configDigest;
+    const base = digest({ default: { model: fakeModel('openai', 'gpt-5.4-mini') }, ux: { context: 'a' } });
+    expect(digest({ default: { model: fakeModel('openai', 'gpt-5.4-mini') }, ux: { context: 'a' } })).toBe(base);
+    expect(digest({ default: { model: fakeModel('openai', 'gpt-5.4-mini') }, ux: { context: 'b' } })).not.toBe(base);
+    const custom = digest({ default: { executor: brain() } });
+    expect(digest({ default: { executor: brain() } })).toBe(custom);
+    expect(digest({ default: { executor: { ...brain(), name: 'other-brain' } } })).not.toBe(custom);
   });
 });

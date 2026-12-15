@@ -10,38 +10,38 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Huge Virtualized List"
                     group
                       group
                         group #huge-list
                           group
                             text "All 600 rows are loaded. Scroll to Row 0512 and tap it."
-                            group "Row 0001" #row-1
+                            group "Row 0001" #row-1 content-desc="Row 0001"
                               text "Row 0001"
-                            group "Row 0002" #row-2
+                            group "Row 0002" #row-2 content-desc="Row 0002"
                               text "Row 0002"
-                            group "Row 0003" #row-3
+                            group "Row 0003" #row-3 content-desc="Row 0003"
                               text "Row 0003"
-                            group "Row 0004" #row-4
+                            group "Row 0004" #row-4 content-desc="Row 0004"
                               text "Row 0004"
-                            group "Row 0005" #row-5
+                            group "Row 0005" #row-5 content-desc="Row 0005"
                               text "Row 0005"
-                            group "Row 0006" #row-6
+                            group "Row 0006" #row-6 content-desc="Row 0006"
                               text "Row 0006"
-                            group "Row 0007" #row-7
+                            group "Row 0007" #row-7 content-desc="Row 0007"
                               text "Row 0007"
-                            group "Row 0008" #row-8
+                            group "Row 0008" #row-8 content-desc="Row 0008"
                               text "Row 0008"
-                            group "Row 0009" #row-9
+                            group "Row 0009" #row-9 content-desc="Row 0009"
                               text "Row 0009"
-                            group "Row 0010" #row-10
+                            group "Row 0010" #row-10 content-desc="Row 0010"
                               text "Row 0010"
-                            group "Row 0011" #row-11
+                            group "Row 0011" #row-11 content-desc="Row 0011"
                               text "Row 0011"
-                            group "Row 0012" #row-12
+                            group "Row 0012" #row-12 content-desc="Row 0012"
                               text "Row 0012"
-                            group "Row 0013" #row-13
+                            group "Row 0013" #row-13 content-desc="Row 0013"
                               text "Row 0013"
-                            group "Row 0014" #row-14
+                            group "Row 0014" #row-14 content-desc="Row 0014"
                               text "Row 0014"

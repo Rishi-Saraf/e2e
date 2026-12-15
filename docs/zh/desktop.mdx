@@ -1,7 +1,7 @@
 ---
 title: 桌面端
-description: "使用 @e2e-dev/desktop 测试原生 macOS 桌面应用，通过辅助功能树读取并驱动应用，使用与网页端测试相同的 API。"
-keywords: [macOS, Mac, native app]
+description: "使用 @e2e-dev/desktop 测试原生 macOS 或 Windows 桌面应用，通过辅助功能树读取并驱动应用，使用与网页端测试相同的 API。"
+keywords: [macOS, Mac, Windows, native app]
 ---
 
 `@e2e-dev/desktop` 在原生桌面应用上运行测试。它使用运行在测试进程中的原生驱动程序，通过操作系统的辅助功能树读取并操作应用。测试使用与浏览器测试相同的 `agent`、`screen` 和 `expect` API。
@@ -10,7 +10,7 @@ keywords: [macOS, Mac, native app]
   **桌面端支持目前处于实验阶段。** 在稳定之前，`desktop()` 选项、`desktop` 测试夹具以及引擎行为可能在任意版本（包括补丁版本）中发生变化。请在 `package.json` 中将 `@e2e-dev/desktop` 固定为精确版本（不要加 `^`），升级前先阅读[发布说明](https://github.com/e2e-inc/e2e/releases)。
 </Warning>
 
-该引擎仅支持 macOS 13 及以上版本。包含桌面端测试目标的配置仍可在 Windows 和 Linux 上加载，用 `--target` 选择其他测试目标时，它们可以在这些系统上运行。包含桌面端测试目标的运行会在任何测试开始前以 `UNSUPPORTED_CAPABILITY` 停止。
+该引擎支持 macOS 13 及以上版本，以及 x64 架构的 Windows 10 及以上版本。其平台取决于配置加载时所在的操作系统（`macos` 或 `windows`），因此测试的 `platforms` 可用于选择要运行的操作系统。包含桌面端测试目标的配置仍可在 Linux 上加载，用 `--target` 选择其他测试目标时，它们可以在 Linux 上运行。包含桌面端测试目标的运行会在任何测试开始前停止。
 
 ## 设置
 
@@ -30,12 +30,21 @@ bun add --dev e2e @e2e-dev/desktop
 ```
 </CodeGroup>
 
-在 macOS 上，启动 e2e 的应用需要在**系统设置 > 隐私与安全性**中获得两项权限。该应用是你的终端、IDE 或 CI 智能体。
+<Tabs>
+  <Tab title="macOS">
+  启动 e2e 的应用需要在**系统设置 > 隐私与安全性**中获得两项权限。该应用是你的终端、IDE 或 CI 智能体。
 
-- **辅助功能**，用于读取并操作应用。
-- **屏幕录制**，用于截图。
+  - **辅助功能**，用于读取并操作应用。
+  - **屏幕录制**，用于截图。
 
-npm 会随引擎一起安装适用于你的 Mac 的驱动程序，即 `@e2e-dev/desktop-darwin-arm64` 或 `@e2e-dev/desktop-darwin-x64`。你不需要 Rust 或 Xcode。
+  npm 会随引擎一起安装适用于你的 Mac 的驱动程序，即 `@e2e-dev/desktop-darwin-arm64` 或 `@e2e-dev/desktop-darwin-x64`。你不需要 Rust 或 Xcode。
+  </Tab>
+  <Tab title="Windows">
+  Windows 不需要额外授权。请在已登录的桌面会话中运行 e2e，不要作为服务运行：引擎通过 UI Automation 读取并操作窗口。
+
+  npm 会随引擎一起安装驱动程序，即 `@e2e-dev/desktop-win32-x64`。你不需要 Rust 或 Visual Studio。
+  </Tab>
+</Tabs>
 
 检查设置：
 
@@ -53,13 +62,13 @@ bunx e2e doctor
 ```
 </CodeGroup>
 
-它会检查驱动程序、两项权限和 `appPath` 构建。
+它会检查驱动程序、macOS 权限和 `appPath` 构建。
 
-在尚未配置 e2e 的项目中，`npx e2e init --yes --engine desktop` 会为你生成配置和示例测试。如果你想直接从一个可运行的应用开始，`npx e2e init my-app --example with-swiftui` 会复制 [SwiftUI 示例](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui)，该示例同时支持 macOS 和 iOS。
+在 Mac 上，对于尚未配置 e2e 的项目，`npx e2e init --yes --engine desktop` 会为你生成配置和示例测试。在 Windows 上，请手动编写下方配置。如果你想直接从一个可运行的应用开始，`npx e2e init my-app --example with-swiftui` 会复制 [SwiftUI 示例](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui)，该示例同时支持 macOS 和 iOS。
 
 ## 指定应用
 
-将测试目标的 `app.appPath` 设为已构建的 `.app` 包，或将 `app.bundleId` 设为已安装应用的 bundle ID 或名称，例如 `com.apple.calculator`。同时设置两者时，会启动 `appPath` 构建，且其 bundle ID 必须是 `bundleId`。每次启动都会传入 `app.launchArguments`。与 iOS 一样，对象条目会变为 `-name value`，因此 `{ AppleLanguages: ['fr'] }` 会以法语打开应用。
+将测试目标的 `app.appPath` 设为已构建的 `.app` 包（macOS）或 `.exe`（Windows），或将 `app.bundleId` 设为已安装应用：在 macOS 上为 bundle ID 或名称，例如 `com.apple.calculator`；在 Windows 上为可执行文件名称，例如 `mspaint`，引擎会依次通过注册表的 App Paths 和 `PATH` 查找。同时设置两者时，会启动 `appPath` 构建，且 `bundleId` 必须指向该构建。每次启动都会传入 `app.launchArguments`。与 iOS 一样，对象条目会变为 `-name value`，因此在 macOS 上 `{ AppleLanguages: ['fr'] }` 会以法语打开应用。
 
 启动的应用只会获得最小化的环境变量，因此你的机密值、模型密钥和 CI 令牌绝不会泄漏到应用中。参考文档列出了[它接收的环境变量](/reference/desktop#environment)以及部分应用随之收到的启动参数。
 
@@ -81,9 +90,15 @@ export default {
 } satisfies E2EConfig;
 ```
 
+在 Windows 上，将 `appPath` 指向 `.exe`，例如 `build/MyApp.exe`。测试目标名称可自由指定，例如 `windows`。
+
 ## 编写测试
 
-从 `@e2e-dev/desktop` 导入 `test`。默认情况下，`app.open()` 会将应用留在后台。对于必须进入前台才显示窗口的应用，请使用 `--headed` 运行。`desktop({ physicalInput: true })` 也会将应用置于前台，并启用下文所述的物理输入。如果引擎之前启动过该应用，会先退出那个实例。你自己打开的实例保持原样，引擎不会读取或操作它。同一时间只运行一个实例的应用会把启动交给已在运行的实例，因此 `app.open()` 会失败并指出那个实例：请先退出它。每个测试结束时应用都已退出，应用上次退出时保存的窗口也不会恢复。
+从 `@e2e-dev/desktop` 导入 `test`。默认情况下，`app.open()` 会将应用留在后台。对于必须进入前台才显示窗口的应用，请使用 `--headed` 运行。`desktop({ physicalInput: true })` 也会将应用置于前台，并启用下文所述的物理输入。如果引擎之前启动过该应用，会先退出那个实例。你自己打开的实例保持原样，引擎不会读取或操作它。同一时间只运行一个实例的应用会把启动交给已在运行的实例，因此 `app.open()` 会失败并指出那个实例：请先退出它。每个测试结束时应用都已退出。在 macOS 上，应用上次退出时保存的窗口不会恢复。
+
+在 macOS 上，`e2e mcp` 会话可以改用 [`desktop({ attach: true })`](/reference/desktop#attach) 直接操作你已经运行的应用实例。关闭会话后，该实例会保持打开。测试运行会拒绝此选项。正在运行的实例无法传入启动参数，因此如果测试目标声明了 `launchArguments`，在已有实例运行时调用 `app.open()` 会以 `INVALID_STATE` 失败。
+
+如果想在没有 e2e 项目的情况下让编码智能体替你操作桌面应用，参阅[使用桌面应用](/coding-agents#use-a-desktop-app)。
 
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';
@@ -100,39 +115,40 @@ test('signs in', async ({ app, screen }) => {
 });
 ```
 
-角色采用网页端使用的名称：`textbox`、`checkbox`、`combobox`、`button`。使用 `getByText` 查找静态文本。macOS 会用占位符为没有标签的字段命名，因此请用 `getByRole('textbox', 'Username')` 或 `getByLabel('Username')` 查找它；不支持 `getByPlaceholder`。`getByTestId` 查找控件的 `AXIdentifier`（AppKit 和 SwiftUI 中的 `accessibilityIdentifier`）。关于 macOS 元素如何映射到角色，参阅[角色与名称](/reference/desktop#roles-and-names)。
+角色采用网页端使用的名称：`textbox`、`checkbox`、`combobox`、`button`。使用 `getByText` 查找静态文本。引擎会用占位符为没有标签的字段命名，因此请用 `getByRole('textbox', 'Username')` 或 `getByLabel('Username')` 查找它；不支持 `getByPlaceholder`。`getByTestId` 在 macOS 上查找控件的 `AXIdentifier`（AppKit 和 SwiftUI 中的 `accessibilityIdentifier`），在 Windows 上查找其 UI Automation `AutomationId`（Windows Forms 中控件的 `Name`，WPF 和 WinUI 中的 `AutomationProperties.AutomationId`）。关于元素如何映射到角色，参阅[角色与名称](/reference/desktop#roles-and-names)。
 
 ## desktop 测试夹具
 
-`desktop` 用于向桌面本身发起操作：通过 `windows()`、`waitForWindow()` 和 `window()` 列出并切换窗口，通过 `keyboard.press()` 和 `keyboard.type()` 发送按键，以及通过 `closeApp()` 结束应用。[桌面端引擎参考](/reference/desktop#the-desktop-fixture)列出了每个成员的参数、默认值和错误。
+`desktop` 用于向桌面本身发起操作：通过 `keyboard.press()` 和 `keyboard.type()` 发送按键，以及通过 `closeApp()` 结束应用。它的窗口方法已弃用：窗口现在是 [`context`](/reference/context) 的屏幕。[桌面端引擎参考](/reference/desktop#context-members)列出了每个成员的参数、默认值和错误。
 
 ## 处理多个窗口
 
-`screen` 读取活动窗口。在测试选定窗口之前，活动窗口就是应用的焦点窗口，因此获得焦点的对话框无需单独的步骤即可读取。`desktop.waitForWindow()` 运行打开窗口的步骤，并将该窗口设为活动窗口。此后无论哪个窗口拥有焦点，它都保持活动，直到关闭为止。之后 `screen` 会重新读取焦点窗口。
+自 `e2e` 0.27.0 配合 `@e2e-dev/desktop` 0.2.0 起可用：早期版本通过 `screen` 读取活动窗口。
+
+每个窗口都是测试 [`context`](/reference/context) 中的一个屏幕。在整个测试期间，`screen` 始终是应用的第一个窗口，包含其工作表（sheet）和已打开的菜单。`context.waitForScreen()` 运行打开另一个窗口的步骤，并将其作为独立的屏幕返回：
 
 ```ts
-const settings = await desktop.waitForWindow(() =>
+const settings = await context.waitForScreen(() =>
   screen.getByRole('button', 'Settings…').tap(),
 );
-await expect(screen.getByRole('checkbox', 'Launch at login')).toBeVisible();
-
-const main = await desktop.window({ title: 'My App' });
-await main.activate();
+await expect(settings.getByRole('checkbox', 'Launch at login')).toBeVisible();
 await settings.close();
 ```
 
-窗口有 `title()`、`isActive()`、`isClosed()`、`activate()` 和 `close()`。每个方法都会询问 macOS，因此都要 `await`。`title` 接受精确字符串或 `RegExp`。对于应用自行打开的窗口，请使用 `desktop.window()`。关于测试未指定窗口时 `screen` 会读取哪个窗口，参阅[窗口与活动窗口](/reference/desktop#windows-and-the-active-window)。
+每个屏幕都拥有 `screen` 的全部能力，此外还有 `title()`、`isClosed()`、`activate()` 和 `close()`。无论窗口位于何处，读取和点击都会直接作用于它。`settings.keyboard` 会先将窗口置于前台，因为操作系统只将按键发送给前台窗口。对于已经打开的窗口（例如应用自行弹出的对话框），请通过 `context.screens({ title })` 获取。
+
+`desktop` 测试夹具和智能体则作用于单个活动窗口：即测试通过 `activate()` 设为活动的窗口，否则为应用当前获得焦点的窗口。参阅[窗口与活动窗口](/reference/desktop#windows-and-the-active-window)。
 
 ## 与网页端的区别
 
 | 方面 | 在桌面端测试目标上 |
 | --- | --- |
-| 输入 | 应用在后台运行。操作使用 macOS Accessibility API，因此你的鼠标和键盘不受占用。不在后台打开窗口的应用（如文档型应用）需要 `--headed` 或 `physicalInput: true`。参阅[输入](/reference/desktop#input) |
+| 输入 | 应用在后台运行。操作使用 macOS Accessibility API 或 Windows UI Automation，因此你的鼠标和键盘不受占用。在 Windows 上，部分操作仍可能将应用置前，例如在 WPF 和 WinUI 应用中，以及以管理员身份运行的应用中。不在后台打开窗口的应用（如文档型应用）需要 `--headed` 或 `physicalInput: true`。参阅[输入](/reference/desktop#input) |
 | 物理输入 | `doubleTap`、`hover` 和坐标点击需要 `desktop({ physicalInput: true })`，它会将应用置于前台并使用真实的指针和键盘。参阅[物理输入](/reference/desktop#physical-input) |
-| 按键 | `press` 和输入只作用于应用关键窗口中获得焦点的控件，且 `ControlOrMeta+q` 等系统快捷键会被阻止：`desktop.closeApp()` 会在不触发退出处理程序的情况下结束应用。未启用 `physicalInput` 时，`ControlOrMeta` 快捷键只能到达应用的菜单栏。对于没有可获得键盘焦点的控件的应用（如计算器），请使用 `desktop.keyboard.press()`。参阅[按键](/reference/desktop#keys) |
+| 按键 | `press` 和输入只作用于应用关键窗口中获得焦点的控件。用于退出、锁屏或注销的快捷键（如 macOS 上的 `ControlOrMeta+q` 和 Windows 上的 `Alt+F4`）会被阻止：请改用 `desktop.closeApp()` 结束应用。`ControlOrMeta` 在 macOS 上对应 Command，在 Windows 上对应 Control，且部分快捷键需要 `physicalInput`。参阅[按键](/reference/desktop#keys) |
 | 选择 | `selectOption` 按选项标签匹配，不按索引匹配。对于可编辑的组合框，请改用 `fill()`。参阅[选择](/reference/desktop#select) |
-| 窗口 | `screen` 读取[活动窗口](#work-with-several-windows)，包含其表单（sheet）和打开的菜单。最小化的窗口以及滚动到列表之外的行会被读取为隐藏，因此 `getByRole` 会跳过它们。参阅[可见性](/reference/desktop#visibility) |
-| 读取 | 如果屏幕已锁定，或窗口树过深、过大而无法完整读取，定位器会持续重试直到超时，而不是返回错误的否定结果。参阅[读取窗口](/reference/desktop#reading-a-window) |
+| 窗口 | `screen` 读取应用的[第一个窗口](#work-with-several-windows)，包含其工作表（sheet）和打开的菜单。最小化的窗口以及滚动到列表之外的行会被读取为隐藏，因此 `getByRole` 会跳过它们。参阅[可见性](/reference/desktop#visibility) |
+| 读取 | 如果读取时发现屏幕已锁定，会立即失败。如果窗口树过深或过大而无法完整读取，定位器会持续重试直到超时，而不是返回错误的否定结果。参阅[读取窗口](/reference/desktop#reading-a-window) |
 | 菜单栏 | 应用的菜单栏尚不可读取；请用快捷键触发菜单项（`press`）。 |
 | 网页内容 | 不支持浏览器窗口、Electron 应用和 Web 视图。网页应用请使用 `@e2e-dev/web`，Electron 应用请使用 [`@e2e-dev/electron`](/electron)。 |
 | 工作进程 | 每个桌面端测试目标仅限一个工作进程。如果运行两个使用 `physicalInput: true` 的桌面端测试目标，请设置 `workers: 1`，以免它们争用光标和键盘。 |

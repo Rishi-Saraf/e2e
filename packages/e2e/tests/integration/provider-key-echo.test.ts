@@ -52,7 +52,7 @@ import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
   workers: 1,
   cache: 'off',
   agents: { default: { model: createOpenAI({ baseURL: ${JSON.stringify(providerUrl)} })(${modelId})${judge} } },
@@ -76,7 +76,7 @@ import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
   workers: 1,
   agents: { default: { executor: {
     name: 'registration-check', version: '1', cache: 'off',
@@ -371,29 +371,18 @@ describe('a key only the environment handed to a run or a host holds', () => {
     expect(processSecrets.redact(`quoted ${key}`)).toBe('quoted <secret:OPENAI_API_KEY>');
   });
 
-  it('is redacted by the process that opens a host, before the config loads', async () => {
-    const key = `sk-host-env-${randomBytes(12).toString('hex')}`;
-    const project = createProject({ 'tests/none.e2e.ts': '' });
-    projects.push(project);
-    const built = '../../dist/run/open-session.js';
-    const { openHost } = (await import(built)) as typeof import('../../src/run/open-session.ts');
-    // No config in the directory: the host refuses to open, after it has read the environment.
-    await expect(openHost({ cwd: project.dir, env: { ANTHROPIC_API_KEY: key } })).rejects.toThrow();
-    expect(processSecrets.redact(key)).toBe('<secret:ANTHROPIC_API_KEY>');
-  });
-
-  it('is redacted in the error of a host whose config loads the key itself and then fails', async () => {
-    const key = `sk-host-config-${randomBytes(12).toString('hex')}`;
+  it('is redacted in the error of list() when the config loads the key itself and then fails', async () => {
+    const key = `sk-list-config-${randomBytes(12).toString('hex')}`;
     // The key is a file the config reads: it is no part of the config's text.
     const project = createProject({
       'host-key.txt': key,
       'e2e.config.ts': "import { readFileSync } from 'node:fs';\nprocess.env.DEEPSEEK_API_KEY = readFileSync(new URL('host-key.txt', import.meta.url), 'utf8');\nthrow new Error('config failed with ' + process.env.DEEPSEEK_API_KEY);\n",
     });
     projects.push(project);
-    const built = '../../dist/run/open-session.js';
-    const { openHost } = (await import(built)) as typeof import('../../src/run/open-session.ts');
+    const built = '../../dist/runner.js';
+    const { list } = (await import(built)) as typeof import('../../src/runner.ts');
     try {
-      const error = await openHost({ cwd: project.dir }).then(() => undefined, (rejection: unknown) => rejection);
+      const error = await list({ cwd: project.dir }).then(() => undefined, (rejection: unknown) => rejection);
       expect(String((error as Error).message)).toContain('config failed with <secret:DEEPSEEK_API_KEY>');
       expect(String((error as Error).stack)).not.toContain(key);
     } finally {
@@ -406,11 +395,15 @@ describe('a key only the environment handed to a run or a host holds', () => {
     const { launch } = await import('@e2e-dev/core');
     const { createFakeEngine, FAKE_APP } = await import('../helpers/fake-engine.ts');
     expect(processSecrets.redact(key)).toBe(key);
-    const host = await launch(createFakeEngine().engine, { app: FAKE_APP, env: { XAI_API_KEY: key }, handleSignals: false });
+    const previous = process.env['XAI_API_KEY'];
+    process.env['XAI_API_KEY'] = key;
     try {
+      await using launched = await launch(createFakeEngine().engine, { app: FAKE_APP });
+      void launched;
       expect(processSecrets.redact(key)).toBe('<secret:XAI_API_KEY>');
     } finally {
-      await host.close();
+      if (previous === undefined) delete process.env['XAI_API_KEY'];
+      else process.env['XAI_API_KEY'] = previous;
     }
   });
 });

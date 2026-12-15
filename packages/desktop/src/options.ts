@@ -45,13 +45,10 @@ export interface DesktopOptions {
    */
   readonly maxDepth?: number | undefined;
   /**
-   * For an `e2e mcp` session only: `app.open()` attaches to the copy of the
-   * app the user already runs, with the user's documents and accounts, and
-   * the end of the session leaves it open. When no copy runs, the engine
-   * launches one as usual and quits it at the end. A test run (`e2e run`,
-   * `openHost`, `open_session {test}`) refuses this option: a test must
-   * start from a copy the engine launched.
-   * Off by default.
+   * `app.open()` attaches to the copy of the app the user already runs,
+   * with the user's documents and accounts, and the end of the session
+   * leaves it open. When no copy runs, the engine launches one as usual and
+   * quits it at the end. macOS only. Off by default.
    */
   readonly attach?: boolean | undefined;
 }

@@ -11,7 +11,7 @@ use super::roles::{self, Traits};
 use super::uia::{self, Element};
 use super::window_list::{self, Rect};
 use crate::failure::{Failure, Outcome, codes};
-use crate::refs::{self, Entry};
+use crate::refs::{self, Entry, Home};
 use crate::roles::{bears_value, collection, expandable, interactive, named_by_content, takes_text, text, toggleable};
 use serde::Serialize;
 use std::time::Instant;
@@ -410,13 +410,20 @@ impl Walk {
     /// Reads one node and the levels under it. `None` for a node an interactive read leaves out, the window's title
     /// bar (its system menu and caption buttons, which the window's own commands stand for), or one past the budget.
     /// `clip` is the part of the screen the node can show in: the window, cut by every scrolling container above it.
-    fn node(&mut self, element: &IUIAutomationElement, level: usize, root: bool, clip: Option<Rect>) -> Option<RawNode> {
+    /// `host` is the nearest window above the node and `input` whether it takes input (`window_list::takes_input`); a
+    /// node in one that takes none reads as disabled.
+    fn node(&mut self, element: &IUIAutomationElement, level: usize, root: bool, clip: Option<Rect>, host: HWND, input: bool) -> Option<RawNode> {
         if self.nodes >= MAX_NODES {
             self.truncated = true;
             return None;
         }
         self.nodes += 1;
-        let read = read(element);
+        let mut read = read(element);
+        let (host, input) = match read.native {
+            Some(native) => (native, window_list::takes_input(native)),
+            None => (host, input),
+        };
+        read.enabled &= input;
         if !root && read.role == "titlebar" {
             return None;
         }
@@ -480,7 +487,10 @@ impl Walk {
                     .any(|action| matches!(*action, "Click" | "SetValue" | "Select" | "Scroll" | "RightClick" | "TypeText" | "Expand" | "ScrollTo")))
         {
             let reference = format!("@{}:e{}", self.snapshot, self.refs.len() + 1);
-            self.refs.push((reference.clone(), Entry { element: Element::new(element.clone()), pid: self.pid, window: self.window }));
+            self.refs.push((
+                reference.clone(),
+                Entry { element: Element::new(element.clone()), pid: self.pid, home: Home::Window(self.window), host: host.0 as isize },
+            ));
             Some(reference)
         } else {
             None
@@ -540,7 +550,7 @@ impl Walk {
                     node.subtree_truncated = true;
                     break;
                 }
-                if let Some(child) = self.node(child, level + 1, false, inner) {
+                if let Some(child) = self.node(child, level + 1, false, inner, host, input) {
                     node.children.push(child);
                 }
             }
@@ -625,7 +635,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         root_unread: false,
     };
     let mut tree = match unsafe { automation.ElementFromHandleBuildCache(hwnd, &walk.cache) } {
-        Ok(root) => walk.node(&root, 0, true, frame).unwrap_or_else(|| bare_window(title.clone(), frame)),
+        Ok(root) => walk.node(&root, 0, true, frame, hwnd, true).unwrap_or_else(|| bare_window(title.clone(), frame)),
         Err(error) if uia::gone(error.code()) => {
             return Err(Failure::refused(codes::WINDOW_NOT_FOUND, format!("window {} closed while it was read", request.window)));
         }
@@ -651,7 +661,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
             walk.top = popup;
             match unsafe { automation.ElementFromHandleBuildCache(popup, &walk.cache) } {
                 Ok(element) => {
-                    if let Some(node) = walk.node(&element, 1, false, None) {
+                    if let Some(node) = walk.node(&element, 1, false, None, popup, true) {
                         tree.children.push(node);
                     }
                 }

@@ -1,30 +1,20 @@
 /** Held keyboard input through the actual browser fixture and native DOM events. */
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { EngineFixtureContext } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture, type Browser } from '../../src/browser.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { Browser } from '../../src/browser.ts';
+import { browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 describe('held keyboard input', () => {
-  const surface = new PlaywrightSurface({});
-  const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-held-keys-'));
-  const signal = new AbortController().signal;
+  let worker: WebWorker;
+  let opened: OpenedHandle;
   let browser: Browser;
   beforeAll(async () => {
-    await surface.init({ runId: 'held', targetName: 'web', projectRoot, app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+    ({ worker } = await startWorker());
   });
   beforeEach(async () => {
-    await surface.startAttempt({ attemptId: 'held', artifactsDir: projectRoot, signal, resolveSecret: noSecrets, ...ignoreTrace });
-    const page = await surface.ensurePage();
+    opened = await openHandle(worker);
+    const page = await opened.handle.ensurePage();
     await page.setContent('<h1 id="events"></h1>');
-    browser = createBrowserFixture(surface, {
-      app: { resolveUrl: (url: string) => url },
-      operation: (timeoutMs = 5000) => ({ signal, timeoutMs, runId: 'held', attemptId: 'held', origin: 'test' }),
-      expectable: (target: object) => target,
-      fixture: (_name: string, target: object) => target,
-    } as unknown as EngineFixtureContext);
+    browser = browserOf(opened.handle);
     await browser.evaluate(() => {
       for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
         if (!(event instanceof KeyboardEvent)) return;
@@ -34,10 +24,9 @@ describe('held keyboard input', () => {
       return null;
     });
   });
-  afterEach(async () => { await surface.endAttempt({ signal, timeoutMs: 5000 }); });
+  afterEach(async () => { await opened.close(); });
   afterAll(async () => {
-    await surface.dispose({ signal, timeoutMs: 5000 });
-    rmSync(projectRoot, { recursive: true, force: true });
+    await worker.dispose({ signal: AbortSignal.timeout(5000) });
   });
   it('keeps a modifier held across another key and releases it for later input', async () => {
     await browser.keyboard.down('Shift');

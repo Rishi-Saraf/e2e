@@ -146,7 +146,6 @@ export default {
 | --- | --- |
 | `ctx.step` | The `kind`, instruction, params, and `index` in the attempt's timeline. A configured secret's value in the instruction or a param reads `<secret:name>`. A `secrets.get()` handle arrives as a name-only placeholder that `typeSecret` fills |
 | `ctx.observe({ tree, pixels })` | Redacted screen text, with an optional node tree and masked screenshot |
-| `ctx.read({ id }, { style })` | Secret-redacted computed styles of a currently listed node. See [Project tools](/tools#read-a-nodes-computed-style) |
 | `ctx.actions` | Checked and recorded actions: `tap`, `doubleTap`, `longPress`, `secondaryTap`, `hover`, `type`, `typeSecret`, `press`, `select`, `check`, `drag`, `scrollTo`, `scrollUntil`, `upload`, `scroll`, `navigate`, `back`, `resize`, `switchTab`, `closeTab`, and the point and keyboard actions below |
 | `ctx.target` | The target's `name`, `platform`, and `verbs`, the actions its engine supports. Offer only these to the model. `tapModifiers` is true when `tap`, `doubleTap`, and `secondaryTap` take `{ modifiers }` |
 | `ctx.signal` | Aborts on cancellation, at the step deadline, or on any other hard stop. The deadline can't stop work that ignores it |
@@ -193,9 +192,11 @@ evidence after your verdict.
 
 The `tools` of an `act` call (available from `e2e` 0.27.0) follow the same
 rule: they arrive as `ctx.step.tools` only when the executor declares
-`tools: true`. Offer them
-to your model with `createProjectTools(ctx, ctx.step.tools ?? {})`, which
-runs them under the step's accounting.
+`tools: true`. Offer them to your model with
+`createProjectTools(ctx, ctx.step.tools ?? {})`, which runs them under the
+step's accounting and lets read-only calls replay under the same
+[cached-run rules](/tools#cached-runs) as the built-in agent. When a returned
+tool has a `toModelOutput`, call it to render the result your model reads.
 
 `waitFor` and `extract` use the built-in judgments, on the agent's `judge`
 or `model`. With neither configured, they reach the executor's optional
@@ -204,8 +205,9 @@ text, plus the screenshot in `images` when the call asks for `vision`, and
 checks the JSON that comes back. Without `answer` they fail with `MODEL_UNAVAILABLE`.
 The JSON can be bare or in a code fence tagged `json` or untagged. From `e2e`
 0.27.0 the tag can also be `jsonc`, and either tag can be in any case, such as
-`JSON`. A `jsonc` tag doesn't allow comments: a reply with comments fails
-the check.
+`JSON`. Put the tag right after the three backticks, with no space: a reply
+that opens with ```` ``` json ```` fails the check, and so does a `jsonc` reply
+with comments.
 
 ```ts
 const own: StepExecutor = {
@@ -247,14 +249,28 @@ from `e2e/agent` is the built-in agent's `complete_step`. Give the model its
 replays without calling `runStep`. `'off'` never replays or records. Use it
 when the executor's own history or memory is the source of truth.
 
-When a replay stops partway, the runner calls `runStep` with
-`ctx.replayedPrefix`: the replayed actions and why replay stopped. Continue
-from the current screen without repeating them.
+When a replay stops partway, e2e calls `runStep` with `ctx.replayedPrefix`,
+listing the replayed actions and why replay stopped. Continue from the current
+screen without repeating them. When replay ran read-only tools from
+`ctx.step.tools`, each call's entry in `ctx.replayedPrefix.replayedActions`
+includes the tool's trimmed JSON output when it holds no secret.
 
-The cache records what a step does through `ctx.actions`. A mutating tool
-call leaves a gap that the executor fills on replay. Entries are keyed by the
-configured agent and its context, not the executor, so changing an agent's
-executor keeps its entries.
+The cache records actions through `ctx.actions` (including tools from
+`createGrammarTools`) and read-only tools from `ctx.step.tools` offered through
+`createProjectTools(ctx, ctx.step.tools ?? {})`, including for `@e2e-dev/acp`
+executors such as `claudeCode()` and `codex()`. From `e2e` 0.27.0, the cache
+decides by name only whether an executor's read-only tool call can replay. If a
+read-only tool wrapped with `createProjectTools` has the same name as a tool
+from the `agent.act` call or the agent's config, the cache records it as that
+tool's call, and replay runs the step's tool of that name. Any other tool the
+executor brings itself ends the recording as a gap at its first call, whatever
+its `mutates`: a tool under another name, a tool from `extend({ tools })`, a
+plain `ctx.budgets.runTool` call, or any other tool added to
+`createToolLoopExecutor`. An agent with a custom executor has no configured
+`tools`, so only `agent.act` tools can match. Earlier releases left a gap only
+for `mutates: true` calls and replayed steps with custom loop tools whole.
+Entries are keyed by the configured agent and its context, not the executor, so
+changing an agent's executor keeps its entries.
 
 ## Driving the page yourself
 
@@ -273,7 +289,7 @@ const own: StepExecutor = {
   version: '1',
   cache: 'off',
   async runStep(ctx) {
-    const page = surfaceOf(engine)!.page();   // the page app.open() navigated
+    const page = surfaceOf(engine)!.page();   // the page screen.navigate() opened
     await ctx.budgets.runTool({ name: 'click', mutates: true }, () =>
       page.getByRole('button', { name: 'Save' }).click(),
     );

@@ -29,7 +29,7 @@ async function captureByTestId(): Promise<Map<string | undefined, SemanticNode>>
   const published = new Published();
   const { tree } = await captureDocument(
     {
-      testIdAttribute: 'data-testid',
+      testIdAttribute: 'data-testid', base64Transfer: true,
       site: undefined,
       reserveIds: (count) => { const first = nextId; nextId += count; return first; },
       commit: published.commit,
@@ -130,7 +130,7 @@ describe('checked and selected', () => {
         <option data-testid="native-on" selected aria-selected="FALSE">Team</option>
         <option data-testid="native-off" aria-selected="TRUE">Solo</option>
       </select>
-      <div role="button" data-testid="embedded">Pick <div role="listbox"><div role="option" aria-selected="true">Chosen</div><div role="option" aria-selected="false">Other</div></div></div>
+      <div role="button" data-testid="embedded">Pick <div role="listbox"><div role="option" aria-selected="TRUE">Chosen</div><div role="option" aria-selected="false">Other</div></div></div>
     `);
     const nodes = await captureByTestId();
     expect(nodes.get('upper')?.states?.selected).toBe(true);
@@ -141,6 +141,26 @@ describe('checked and selected', () => {
     expect(nodes.get('embedded')?.name).toBe('Pick Chosen');
     expect(await page.getByRole('tab', { selected: true }).allTextContents()).toEqual(['All', 'Recent']);
     expect(await page.getByRole('button', { name: 'Pick Chosen', exact: true }).count()).toBe(1);
+  });
+
+  it('reads checked boolean values without case sensitivity while a native control still wins', async () => {
+    await page.setContent(`
+      <div role="checkbox" aria-checked="TRUE" tabindex="0" data-testid="upper">Remember me</div>
+      <div role="switch" aria-checked="TrUe" tabindex="0" data-testid="mixed">Dark mode</div>
+      <div role="checkbox" aria-checked="FALSE" tabindex="0" data-testid="off">Newsletter</div>
+      <input type="checkbox" aria-checked="FALSE" checked aria-label="Native" data-testid="native">
+    `);
+    const nodes = await captureByTestId();
+    const checked = (testId: string) => nodes.get(testId)?.states?.checked;
+    expect(checked('upper')).toBe(true);
+    expect(checked('mixed')).toBe(true);
+    expect(checked('off')).toBe(false);
+    expect(checked('native')).toBe(true);
+    for (const testId of ['upper', 'mixed', 'off', 'native']) {
+      expect(await page.getByTestId(testId).isChecked(), testId).toBe(checked(testId));
+    }
+    expect(await page.getByRole('checkbox', { checked: true }).count()).toBe(2);
+    expect(await page.getByRole('switch', { checked: true }).count()).toBe(1);
   });
 
   it('keeps a range widget\'s value out of the tree, which the model and recordings read', async () => {

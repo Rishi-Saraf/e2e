@@ -130,3 +130,4 @@ BrowserStack のセッション録画へのリンクが付きます。録画は�
   ダッシュボードでは `build` と `sessionName` でセッションを探してください。
 - デバイス設定（権限、位置情報、ネットワーク、外観）、システムアラート、agent-device 経由の録画とデバイスログ、
   ポートリバースは利用できません。ログは BrowserStack ダッシュボードで確認し、ネットワーク内のサーバーへの接続には BrowserStack Local を使ってください。
+- Android では、`press('Backspace')` と `device.keyboard.press('Backspace')` が `UNSUPPORTED_CAPABILITY` で失敗します。これらのデバイスは WebDriver 経由でテキストを受け取り、agent-device は削除キーを送信しません。`clear()` または `fill()` を使ってください。

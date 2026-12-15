@@ -10,8 +10,9 @@ import base from './e2e.config.ts';
  *   pnpm --filter @e2e-dev/testbed test:bidi
  *   E2E_BIDI_BROWSER=firefox pnpm --filter @e2e-dev/testbed test:bidi
  *
- * The tests stay `@e2e-dev/web`'s: the `browser` fixture of `bidi()` is a
- * subset of `web()`'s with the same names, so the files run unchanged.
+ * The tests stay `@e2e-dev/web`'s: the members on `context` and the screen members of
+ * `bidi()` are a subset of `web()`'s with the same names, so the files run
+ * unchanged.
  */
 const browser = process.env.E2E_BIDI_BROWSER === 'firefox' ? 'firefox' : 'chromium';
 
@@ -32,6 +33,7 @@ export default {
     'tests/selectors-text.e2e.ts',
     'tests/selectors-role.e2e.ts',
     'tests/selectors-get-by.e2e.ts',
+    'tests/get-by-label.e2e.ts',
     'tests/locator-list.e2e.ts',
     'tests/locator-is-visible.e2e.ts',
     'tests/locator-convenience.e2e.ts',
@@ -42,6 +44,7 @@ export default {
     'tests/select-option.e2e.ts',
     'tests/keyboard.e2e.ts',
     'tests/click.e2e.ts',
+    'tests/moving-target.e2e.ts',
     'tests/locator-frame.e2e.ts',
     'tests/selectors-frame.e2e.ts',
     'tests/frame-hierarchy.e2e.ts',
@@ -55,6 +58,7 @@ export default {
     'tests/parallel.e2e.ts',
     'tests/screenshot.e2e.ts',
     'tests/context.e2e.ts',
+    'tests/console.e2e.ts',
   ],
   // The target keeps the name `web`: tests/screenshot.e2e.ts writes the stored screenshots it compares against under `-web-`.
   targets: base.targets.map((target) => ({ ...target, engine: bidi({ browser }) })),

@@ -20,20 +20,20 @@ import {
 const SUITE = `import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('a caught engine TestError keeps its code', async ({ app, browser }) => {
+test('a caught engine TestError keeps its code', async ({ app, screen }) => {
   await app.open();
   let code = 'no error';
   try {
-    await browser.locator('*css=ul[data-testid="items"] >> li').count();
+    await screen.locator('*css=ul[data-testid="items"] >> li').count();
   } catch (error) {
     code = error.code ?? 'no code';
   }
   expect(code).toBe('INVALID_LOCATOR');
 });
 
-test('an uncaught engine TestError fails the test with its code', async ({ app, browser }) => {
+test('an uncaught engine TestError fails the test with its code', async ({ app, screen }) => {
   await app.open();
-  await browser.locator('*css=ul[data-testid="items"] >> li').count();
+  await screen.locator('*css=ul[data-testid="items"] >> li').count();
 });
 `;
 

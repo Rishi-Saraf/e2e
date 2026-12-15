@@ -1,8 +1,8 @@
 /** Immutable locator expression construction. */
 
 import type { LocatorExpression, SemanticQuery } from '../engine/surface.ts';
-import { describePattern, toTextPattern, type TextPattern } from '../internal/text.ts';
-import { TestError, type ErrorDetails } from '../internal/errors.ts';
+import { bound, describePattern, toTextPattern, type TextPattern } from '../internal/text.ts';
+import { redactDiagnostic, TestError, type ErrorDetails } from '../internal/errors.ts';
 import type { Role, RoleAlias, RoleOptions, TextMatch, TextMatchOptions } from '../types.ts';
 
 /** The alias spellings `getByRole` takes, onto the role every engine speaks. */
@@ -126,7 +126,7 @@ export function indexExpression(
 /**
  * The prefixes of a filtered locator's chain, innermost first: the base and
  * every `filter` or `index` step applied over it. Empty when the chain has
- * no filter step, since a plain query, selector, or frame has no step a
+ * no filter step, since a plain query or a custom node has no step a
  * candidate count can explain. A union at the base counts once like any other
  * base; the walk stops there and never descends into its two sides.
  */
@@ -148,8 +148,8 @@ export function filterSpine(expression: LocatorExpression): LocatorExpression[] 
  * the rendered locator: the role and name of a role query, the text a label,
  * placeholder, text, or value query looks for, or a string test id (a
  * pattern's source is no id to compare nodes with). A filter or index answers
- * for the query under it; a native selector or frame has no semantic hint to
- * give.
+ * for the query under it, and a custom node for its `source` when it wraps
+ * one; a custom node with none has no semantic hint to give.
  */
 export function expressionHints(expression: LocatorExpression): Pick<ErrorDetails, 'role' | 'name' | 'testId'> {
   switch (expression.kind) {
@@ -166,16 +166,18 @@ export function expressionHints(expression: LocatorExpression): Pick<ErrorDetail
     }
     case 'filter':
     case 'index':
-    case 'frame':
       return expressionHints(expression.source);
-    case 'selector':
-      return {};
+    case 'custom':
+      return expression.source === undefined ? {} : expressionHints(expression.source);
   }
 }
 
 function patternText(pattern: TextPattern): string {
   return pattern.kind === 'string' ? pattern.value : pattern.source;
 }
+
+/** Characters of a custom node's JSON value a description shows. */
+const MAX_CUSTOM_VALUE_CHARS = 200;
 
 /** Renders an expression for diagnostics. */
 export function describeExpression(expression: LocatorExpression): string {
@@ -207,11 +209,57 @@ export function describeExpression(expression: LocatorExpression): string {
       return typeof expression.index === 'number'
         ? `${describeExpression(expression.source)}.nth(${expression.index})`
         : `${describeExpression(expression.source)}.${expression.index}()`;
-    case 'selector': {
+    case 'custom': {
       const scope = expression.scope === undefined ? '' : `${describeExpression(expression.scope)} >> `;
-      return `${scope}locator(${JSON.stringify(expression.selector)})`;
+      const source = expression.source === undefined ? '' : describeExpression(expression.source);
+      // Each string redacted before JSON escapes it (a secret holding `"`, `\`, or a control character would match no more once escaped),
+      // then the whole, then cut: a secret cut first would no longer match, and its head would show.
+      const value = bound(redactDiagnostic(customValueJson(expression.value)), MAX_CUSTOM_VALUE_CHARS);
+      // The two a browser engine builds read as the calls that made them.
+      if (expression.type === 'selector' && typeof expression.value === 'string') {
+        return `${scope}locator(${value})${source === '' ? '' : ` >> ${source}`}`;
+      }
+      if (expression.type === 'frame' && typeof expression.value === 'string' && source !== '') {
+        return `${scope}frameLocator(${value}) >> ${source}`;
+      }
+      return `${scope}custom(${JSON.stringify(expression.type)}, ${value})${source === '' ? '' : ` >> ${source}`}`;
     }
-    case 'frame':
-      return `frameLocator(${JSON.stringify(expression.selector)}) >> ${describeExpression(expression.source)}`;
+  }
+}
+
+/** How deep a custom value is shown, `toJSON` results included, before the rest reads as a marker. */
+const MAX_CUSTOM_VALUE_DEPTH = 32;
+
+/** A custom value as JSON for a diagnostic, which never throws: a value JSON cannot hold reads as a marker. */
+function customValueJson(value: unknown): string {
+  try {
+    return JSON.stringify(redactStrings(value)) ?? 'null';
+  } catch {
+    return '"[Unserializable]"';
+  }
+}
+
+/**
+ * `value` with every string in it, keys included, passed through the
+ * diagnostic redactor, as `JSON.stringify` would see it: a `toJSON` is read
+ * first. What `JSON.stringify` refuses or could not end on becomes a marker:
+ * a cycle, a BigInt, a value nested past `MAX_CUSTOM_VALUE_DEPTH` (a
+ * `toJSON` that returns a fresh object each time included), and one whose
+ * `toJSON` or getters throw.
+ */
+function redactStrings(value: unknown, ancestors: readonly object[] = []): unknown {
+  if (typeof value === 'string') return redactDiagnostic(value);
+  if (typeof value === 'bigint') return `${value}n`;
+  if (typeof value !== 'object' || value === null) return value;
+  if (ancestors.includes(value)) return '[Circular]';
+  if (ancestors.length >= MAX_CUSTOM_VALUE_DEPTH) return '[Nested]';
+  const inside = [...ancestors, value];
+  try {
+    const json: unknown = typeof (value as { toJSON?: unknown }).toJSON === 'function' ? (value as { toJSON(): unknown }).toJSON() : value;
+    if (json !== value) return redactStrings(json, inside);
+    if (Array.isArray(value)) return value.map((each: unknown) => redactStrings(each, inside));
+    return Object.fromEntries(Object.entries(value).map(([key, each]) => [redactDiagnostic(key), redactStrings(each, inside)]));
+  } catch {
+    return '[Unreadable]';
   }
 }

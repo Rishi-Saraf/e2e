@@ -15,7 +15,9 @@ import { AgentError, isAgentError } from '@e2e-dev/core/lib/agent/error';
 import { BLOCKABLE_CODES } from '@e2e-dev/core/lib/agent/executor';
 import { credentials } from '@e2e-dev/core/lib/secrets';
 import type { ReportExplore, ReportExploreStep } from '../report/build.ts';
-import type { Agent, AgentErrorCode, AgentParams, TestFn } from '@e2e-dev/core/lib/types';
+import type { Agent, AgentErrorCode, AgentParams, App } from '@e2e-dev/core/lib/types';
+import type { TestFn } from '../types/test.ts';
+import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { planNext, type PlanAccount, type PlanDecision } from './plan.ts';
 import type { ExploreState } from './state.ts';
 
@@ -36,13 +38,8 @@ export interface ExploreBodyOptions {
   readonly state: ExploreState;
   /** Each step's own deadline, before the run's remaining time caps it. */
   readonly stepTimeoutMs: number;
-  /**
-   * Whether to open the app first: the target's URL, or the pinned app a
-   * device launches fresh. A target with neither is explored where the
-   * engine left it. A restored session leaves no page open, so the app is
-   * opened with one too.
-   */
-  readonly openApp: boolean;
+  /** Override the default launch or navigation before the planner's first look. */
+  readonly openApp?: ((app: App) => boolean) | undefined;
   /** The saved session the attempt restored, which the planner is told it starts signed in with. */
   readonly session?: string | undefined;
   /**
@@ -87,7 +84,8 @@ export function createExploreBody(options: ExploreBodyOptions): TestFn {
   return async ({ agent, app }) => {
     const deadline = now() + state.budgets.timeoutMs;
     state.start();
-    if (options.openApp) await app.open();
+    if (options.openApp === undefined) await openInitialApp(app);
+    else if (options.openApp(app)) await app.open();
     // Resolved here, once the runner has the credential registry up.
     const secrets =
       accounts.length === 0

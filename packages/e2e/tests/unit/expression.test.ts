@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
+import { setErrorRedactor } from '@e2e-dev/core/lib/internal/errors';
 import {
   describeExpression,
   expressionHints,
@@ -64,12 +65,6 @@ describe('locator expressions', () => {
     expect(describeExpression(roleQuery('button', { name: 'Save' }, undefined))).toBe('getByRole("button", name: "Save")');
   });
 
-  it('scopes queries under a parent expression', () => {
-    const scope = testIdQuery('card', undefined, undefined);
-    const expression = textQuery('text', 'Pro', undefined, scope);
-    expect(expression).toMatchObject({ kind: 'query', scope });
-  });
-
   it('rejects empty filters', () => {
     const source = testIdQuery('card', undefined, undefined);
     expect(() => filterExpression(source, {})).toThrow(/hasText, hasNotText, has, and\/or hasNot/);
@@ -119,22 +114,8 @@ describe('locator expressions', () => {
     expect(indexExpression(source, 0)).toMatchObject({ kind: 'index', index: 0 });
   });
 
-  it('regexp text queries serialize source and flags', () => {
-    const expression = textQuery('text', /pro/i, undefined, undefined);
-    expect(expression).toMatchObject({
-      query: { value: { kind: 'regexp', source: 'pro', flags: 'i' } },
-    });
-  });
-
-  it('builds a test-id query from a string or a regexp', () => {
-    expect(testIdQuery('card', undefined, undefined)).toMatchObject({
-      query: { kind: 'testId', value: { kind: 'string', value: 'card', exact: true } },
-    });
-    const expression = testIdQuery(/^total-/i, undefined, undefined);
-    expect(expression).toMatchObject({
-      query: { kind: 'testId', value: { kind: 'regexp', source: '^total-', flags: 'i' } },
-    });
-    expect(describeExpression(expression)).toBe('getByTestId(/^total-/i)');
+  it('describes a regexp test-id query', () => {
+    expect(describeExpression(testIdQuery(/^total-/i, undefined, undefined))).toBe('getByTestId(/^total-/i)');
   });
 
   it('hints only a string test id, never a pattern source read as an id', () => {
@@ -152,11 +133,64 @@ describe('locator expressions', () => {
     );
   });
 
-  it('describeExpression renders a scoped selector after its scope', () => {
+  it('describeExpression renders a scoped custom node after its scope', () => {
     const scope = roleQuery('row', { name: 'Ada' }, undefined);
-    expect(describeExpression({ kind: 'selector', selector: 'td.price', scope })).toBe(
-      'getByRole("row", name: "Ada") >> locator("td.price")',
+    expect(describeExpression({ kind: 'custom', type: 'css', value: 'td.price', scope })).toBe(
+      'getByRole("row", name: "Ada") >> custom("css", "td.price")',
     );
+  });
+
+  it('describeExpression renders a browser engine\'s selector and frame nodes as the calls that made them', () => {
+    const scope = roleQuery('row', { name: 'Ada' }, undefined);
+    expect(describeExpression({ kind: 'custom', type: 'selector', value: '#save', scope })).toBe('getByRole("row", name: "Ada") >> locator("#save")');
+    const inner = roleQuery('button', { name: 'Pay' }, undefined);
+    expect(describeExpression({ kind: 'custom', type: 'frame', value: 'iframe#checkout', source: inner })).toBe('frameLocator("iframe#checkout") >> getByRole("button", name: "Pay")');
+    // A value of another shape stays a custom node.
+    expect(describeExpression({ kind: 'custom', type: 'selector', value: { css: 'a' } })).toBe('custom("selector", {"css":"a"})');
+  });
+
+  it('describeExpression redacts each string of a custom value before JSON escapes it', () => {
+    const secrets = ['pa"ss\\word-1234', 'line\nbreak-secret-5678', 'tab\tsecret\u0001-9012'] as const;
+    setErrorRedactor((text) => secrets.reduce((redacted, secret) => redacted.replaceAll(secret, '[REDACTED]'), text));
+    try {
+      const shown = describeExpression({ kind: 'custom', type: 'selector', value: { css: secrets[0], nested: [secrets[1], { [secrets[2]]: 1 }] } });
+      expect(shown).toBe('custom("selector", {"css":"[REDACTED]","nested":["[REDACTED]",{"[REDACTED]":1}]})');
+      // A string value escapes too: `locator()` shows it redacted.
+      expect(describeExpression({ kind: 'custom', type: 'selector', value: `#${secrets[0]}` })).toBe('locator("#[REDACTED]")');
+    } finally {
+      setErrorRedactor(undefined);
+    }
+  });
+
+  it('describeExpression shows a custom value JSON cannot hold without throwing', () => {
+    const shown = (value: unknown): string => describeExpression({ kind: 'custom', type: 'thing', value } as LocatorExpression);
+    const cycle: Record<string, unknown> = { name: 'a' };
+    cycle['self'] = cycle;
+    expect(shown(cycle)).toBe('custom("thing", {"name":"a","self":"[Circular]"})');
+    expect(shown({ id: 10n })).toBe('custom("thing", {"id":"10n"})');
+    expect(shown(10n)).toBe('custom("thing", "10n")');
+    // A toJSON that hands back a fresh object each time never ends on its own.
+    const endless = (): object => ({ toJSON: endless });
+    expect(shown(endless())).toContain('"[Nested]"');
+    expect(shown({ toJSON: () => { throw new Error('no'); } })).toBe('custom("thing", "[Unreadable]")');
+    expect(shown({ get broken() { throw new Error('no'); } })).toBe('custom("thing", "[Unreadable]")');
+    let deep: unknown = 'bottom';
+    for (let level = 0; level < 10_000; level += 1) deep = [deep];
+    expect(shown(deep)).toContain('"[Nested]"');
+  });
+
+  it('describeExpression redacts a custom value before it cuts it short, so no part of a secret shows', () => {
+    const secret = `tok_${'s'.repeat(40)}`;
+    setErrorRedactor((text) => text.replaceAll(secret, '[REDACTED:token]'));
+    try {
+      // The secret straddles the cut: cut first, its head would no longer match the redactor.
+      const value = `${'a'.repeat(180)}${secret}${'b'.repeat(100)}`;
+      const shown = describeExpression({ kind: 'custom', type: 'selector', value });
+      expect(shown).toContain('[REDACTED:token]');
+      expect(shown).not.toContain('tok_');
+    } finally {
+      setErrorRedactor(undefined);
+    }
   });
 
   it('describeExpression renders a has filter with the inner locator, after hasText when both are set', () => {

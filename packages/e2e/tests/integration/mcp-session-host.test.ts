@@ -11,7 +11,7 @@
  * every open reports one usage summary when it ends.
  */
 
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -70,6 +70,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     readonly tools?: Record<string, ReturnType<typeof defineTool>>;
     /** Secrets the config declares beside the admin credential. */
     readonly secrets?: Record<string, string>;
+    /** The config's `services`. */
+    readonly services?: Record<string, unknown>;
     /** Told what each `engine` session asked for. */
     readonly onEngineSession?: (session: EngineSession) => void;
   }
@@ -90,6 +92,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
             targets: [{ name: 'kiosk', engine: engine().engine, app: options.app ?? FAKE_APP }],
             credentials: { admin: { username: 'admin', password: 'kiosk-pw' } },
             ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
+            ...(options.services === undefined ? {} : { services: options.services }),
             ...(options.video === undefined ? {} : { video: options.video }),
             ...(options.tools === undefined ? {} : { agents: { default: { tools: options.tools } } }),
           } as never,
@@ -121,26 +124,37 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('tells the engine it serves a live session, which no test run is', async () => {
-    const fake = createFakeEngine();
-    const session = host(() => fake);
-    await session.open({});
-    expect(fake.inits[0]?.liveSession).toBe(true);
-    await session.close('done');
-  });
-
   it('boots the engine headed when asked and headless otherwise', async () => {
     const fake = createFakeEngine();
     const headed = host(() => fake, { headed: true });
     const text = await headed.open({});
     expect(text).toContain('), headed;');
-    expect(fake.inits[0]?.headed).toBe(true);
+    expect(fake.starts[0]?.headed).toBe(true);
     await headed.close('done');
     const headless = host(() => fake, { headed: false });
     await headless.open({});
-    expect(fake.inits[1]?.headed).toBe(false);
+    expect(fake.starts[1]?.headed).toBe(false);
     await headless.close('done');
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 2, attemptsEnded: 2, disposes: 2 });
+    expect(fake.stats()).toMatchObject({ opens: 2, closes: 2, disposes: 2 });
+  });
+
+  it('opens an app.url through openApp when the handle cannot navigate', async () => {
+    const fake = createFakeEngine({ device: true });
+    const reader = host(() => fake, { app: { url: 'https://example.test/store/' } });
+    try {
+      expect(await reader.open({})).toContain('Screen: revision');
+      expect(fake.operations.map(({ method }) => method).filter((name) => name === 'restart' || name === 'observe').slice(0, 2)).toEqual(['restart', 'observe']);
+    } finally {
+      await reader.close('done');
+    }
+  });
+
+  it('drafts the configured URL on a handle with navigate and no openApp', async () => {
+    const browser = host(engines({ navigateOnly: true }).next, { app: { url: 'https://example.test/store/' } });
+    const id = sessionId(await browser.open({}));
+    const draft = await browser.call(id, 'test_lines', {}, { signal: new AbortController().signal });
+    expect(draft.content).toEqual([expect.objectContaining({ text: expect.stringContaining('await screen.navigate("/store/");') })]);
+    await browser.close('done');
   });
 
   it('says how the engine opened the pinned app when it logged that, not that it launched it fresh', async () => {
@@ -159,8 +173,29 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(text).toContain('App: com.example.greeter, launched fresh.');
     expect(text).toMatch(/\n\nScreen: revision \S+, path \/, \d+ nodes, not listed\..*$/);
     const methods = fake.operations.map((operation) => operation.method);
-    expect(methods.indexOf('session.restart')).toBeGreaterThan(-1);
-    expect(methods.indexOf('session.restart')).toBeLessThan(methods.indexOf('observe'));
+    expect(methods.indexOf('restart')).toBeGreaterThan(-1);
+    expect(methods.indexOf('restart')).toBeLessThan(methods.indexOf('observe'));
+    await device.close('done');
+  });
+
+  it("opens a path on a device target through its app.linkBase, after the pinned app launched", async () => {
+    const fake = createFakeEngine({ device: true, links: true, scene: () => [{ id: 'greet', role: 'button', name: 'Greet' }] });
+    const device = host(() => fake, { app: { bundleId: 'com.example.greeter', linkBase: 'greeter://' } });
+    const text = await device.open({ path: '/orders/42' });
+    expect(text).toContain('Session ');
+    const methods = fake.operations.map((operation) => operation.method);
+    expect(methods.indexOf('restart')).toBeLessThan(methods.indexOf('navigate'));
+    expect(fake.callsOf(0, 'session').filter((call) => call.method === 'navigate').map((call) => call.url)).toEqual(['/orders/42']);
+    await device.close('done');
+  });
+
+  it('refuses a path on a device target with neither app.url nor app.linkBase, and tears the attempt down', async () => {
+    const fake = createFakeEngine({ device: true, links: true, scene: () => [{ id: 'greet', role: 'button', name: 'Greet' }] });
+    const device = host(() => fake, { app: { bundleId: 'com.example.greeter' } });
+    await expect(device.open({ path: '/orders/42' })).rejects.toMatchObject({ code: 'APP_URL_REQUIRED' });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
+    // The host is ready for the next session.
+    expect(await device.open({})).toContain('App: com.example.greeter, launched fresh.');
     await device.close('done');
   });
 
@@ -174,7 +209,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const headed = host(() => fake, { headed: true, onSessionEnd });
     expect(await headed.open({ headed: false })).toContain('), headless;');
     await headed.close('done');
-    expect(fake.inits.map((init) => init.headed)).toEqual([true, false]);
+    expect(fake.starts.map((start) => start.headed)).toEqual([true, false]);
     expect(summaries.map((summary) => summary.headed)).toEqual([true, false]);
   });
 
@@ -185,7 +220,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(idle.isOpen).toBe(true);
     await expect.poll(() => idle.isOpen, { timeout: 5_000 }).toBe(false);
     expect(logs.some((line) => line.includes('idle for'))).toBe(true);
-    expect(fakes.made[0]!.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect(fakes.made[0]!.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 
   it('ends a session at its TTL through the step deadline', async () => {
@@ -194,15 +229,15 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await short.open({});
     await expect.poll(() => short.isOpen, { timeout: 5_000 }).toBe(false);
     await expect.poll(() => logs.some((line) => line.includes('exceeded its 500 ms timeout')), { timeout: 5_000 }).toBe(true);
-    expect(fakes.made[0]!.stats()).toMatchObject({ attemptsEnded: 1, disposes: 1 });
+    expect(fakes.made[0]!.stats()).toMatchObject({ closes: 1, disposes: 1 });
   });
 
   it('keeps the credential registry of a session opened while the previous one closes', async () => {
-    const fake = createFakeEngine();
-    const first = host(() => fake);
+    const fakes = engines();
+    const first = host(fakes.next);
     await first.open({});
     const closing = first.close('done');
-    const second = host(() => fake);
+    const second = host(fakes.next);
     await second.open({});
     await closing;
     expect(credentials.user('admin').username).toBe('admin');
@@ -230,7 +265,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(pair.catalog(undefined, undefined)).toContain(`Session ${second} on target "kiosk"`);
     expect(await pair.closeAll('server shutdown')).toContain(`Session ${second} closed (server shutdown)`);
     expect(await pair.closeAll('server shutdown')).toBeUndefined();
-    const each = expect.objectContaining({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    const each = expect.objectContaining({ opens: 1, closes: 1, disposes: 1 });
     expect(fakes.made.map((fake) => fake.stats())).toEqual([each, each]);
   });
 
@@ -435,7 +470,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await expect(opening).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(await closed).toBeUndefined();
     expect(shutting.isOpen).toBe(false);
-    expect(fakes.made.map((fake) => fake.stats())).toEqual([expect.objectContaining({ attemptsStarted: 0 })]);
+    expect(fakes.made.map((fake) => fake.stats())).toEqual([expect.objectContaining({ opens: 0 })]);
   });
 
   it('stops the app command a hung start left running when the request is cancelled', async () => {
@@ -484,17 +519,47 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const flaky = host(() => fake);
     await expect(flaky.open({})).rejects.toThrow(/screen unavailable/);
     expect(flaky.isOpen).toBe(false);
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
     broken = false;
     const text = await flaky.open({});
     expect(text).toContain('\n\nScreen: revision ');
     await flaky.close('done');
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 2, attemptsEnded: 2, disposes: 2 });
+    expect(fake.stats()).toMatchObject({ opens: 2, closes: 2, disposes: 2 });
+  });
+
+  it('opens the next session on a shared engine whose last teardown failed', async () => {
+    let disposes = 0;
+    const fake = createFakeEngine({
+      onDispose: () => {
+        if (disposes++ === 0) throw new Error('dispose failed');
+      },
+    });
+    const shared = host(() => fake);
+    await shared.open({});
+    expect(await shared.close('done')).toContain('dispose failed');
+    expect(await shared.open({})).toContain('\n\nScreen: revision ');
+    await shared.close('done');
+    expect(fake.stats()).toMatchObject({ starts: 2, disposes: 2 });
+  });
+
+  it('opens a session on an engine instance a launch() host in the process drives, each on a worker scope of its own', async () => {
+    const fake = createFakeEngine();
+    const { launch } = await import('@e2e-dev/core');
+    const owner = await launch(fake.engine, { app: FAKE_APP, cwd: dir });
+    const shared = host(() => fake);
+    try {
+      expect(await shared.open({})).toContain('\n\nScreen: revision ');
+      expect(fake.stats()).toMatchObject({ starts: 2 });
+      await shared.close('done');
+    } finally {
+      await owner.close();
+    }
+    expect(fake.stats()).toMatchObject({ starts: 2, disposes: 2 });
   });
 
   it('redacts a secret an engine error carries from the cleanup line of close_session and the shutdown summary', async () => {
     const fake = createFakeEngine({
-      onEndAttempt: () => {
+      onClose: () => {
         throw new Error('end failed for admin:kiosk-pw');
       },
     });
@@ -515,8 +580,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
 
   it("redacts the config's secrets from an open_session failure and the log before any session exists", async () => {
     const fake = createFakeEngine({
-      onInit: (info) => info.log('booting with token open-fail-token-1'),
-      onStartAttempt: () => {
+      onStart: (options) => options.onEvent({ type: 'notice', message: 'booting with token open-fail-token-1' }),
+      onOpen: () => {
         throw new Error('boot failed with token open-fail-token-1');
       },
     });
@@ -560,7 +625,9 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(closed).toMatch(/^Session \S+ closed \(done\); \d+ tool calls ran\.\nRecording 2 stopped after \d+\.\d s\.\n- \S+$/);
     expect(closed.endsWith(`- ${path.join(recordings, '2.webm')}`)).toBe(true);
     expect(readdirSync(recordings).toSorted()).toEqual(['1-demo.webm', '2.webm']);
-    expect(existsSync(path.join(fake.attempts[0]!.artifactsDir, 'video', 'fake.webm'))).toBe(false);
+    // The session's recordings are its only copies: none is kept with the session's own results.
+    const kept = readdirSync(path.join(dir, '.e2e'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.webm'));
+    expect(kept.toSorted()).toEqual([path.join('videos', id, '1-demo.webm'), path.join('videos', id, '2.webm')]);
   });
 
   it('lists no recording tools when the engine records no video', async () => {
@@ -597,6 +664,41 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await counted.close('done', id);
     }
     expect(summaries[0]).toMatchObject({ projectToolCalls: 2, failedCalls: 1, errorCodes: new Map([['CANCELLED', 1]]) });
+  });
+
+  it('keeps the app timeout while run_code overrides screen navigation on the same context', async () => {
+    let extensions = 0;
+    const fake = createFakeEngine({ extend: () => () => { extensions += 1; return {}; } });
+    const coded = host(() => fake);
+    const id = sessionId(await coded.open({}));
+    const signal = new AbortController().signal;
+    for (const timeout of [undefined, 1234]) {
+      const code = "await app.open(); await screen.navigate('/next'); return context.screen === screen;";
+      const result = await coded.call(id, 'run_code', { code, timeout }, { signal });
+      expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Returned: true') })]);
+      const calls = fake.operations.filter(({ method }) => method.startsWith('navigate('));
+      expect(calls.slice(-2).map((call) => call.timeoutMs)).toEqual([120_000, timeout ?? 5_000]);
+    }
+    expect(extensions).toBe(1);
+    await coded.close('done');
+  });
+
+  it("gives run_code an engine's deprecated alias by name and its members through context, and lists none of core's own", async () => {
+    const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ screen: () => ({ advance: () => 5 }), context: { default: 'kept', 'my-api': 'kept too', gadget: 'gadget' }, aliases: { device: { name: 'device' } } }) });
+    const coded = host(() => fake);
+    const opened = await coded.open({});
+    const line = /^ {2}context: a test body's context: (.*); what the engine adds: (.*)\.$/m.exec(opened);
+    expect(opened).toMatch(/^  screen: .*startRecording\(options\?\), stopRecording\(\)/m);
+    expect(opened).toMatch(/^  screen: .*navigate\(url\).*advance\(\)/m);
+    expect(opened).not.toMatch(/^  screen: .*\b(back|waitForURL)\(/m);
+    expect(line?.[1]).toBe('platform, metadata, app, screen, storage, screens(), waitForScreen(), newScreen()');
+    expect(line?.[2]?.split(', ').toSorted()).toEqual(['default', 'gadget', 'my-api']);
+    const id = sessionId(opened);
+    const ran = await coded.call(id, 'run_code', { code: "return [typeof newScreen, typeof gadget, device.name, context.default, context['my-api'], context.platform].join(' ');" }, { signal: new AbortController().signal });
+    const text = ran.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+    expect(ran.isError === true, text).toBe(false);
+    expect(text).toMatch(/^Returned: "undefined undefined device kept kept too fake"\n/);
+    await coded.close('done');
   });
 
   it('answers UNKNOWN_TOOL for a name every object inherits', async () => {
@@ -721,6 +823,48 @@ require('./server.cjs');
       await shared.close('done', second);
     } finally {
       await shared.close('done', first).catch(() => undefined);
+    }
+  });
+
+  it('redacts URL credentials, query strings, and fragments when open_session fails to navigate', async () => {
+    const failing = host(
+      engines({
+        onNavigate: () => {
+          throw new Error('net::ERR_ABORTED at /login?token=secret123#frag and https://user:hunter2@app.test/login?token=secret123#frag');
+        },
+      }).next,
+    );
+    const opened = await failing.open({ path: '/login?token=secret123#frag' });
+    const id = sessionId(opened);
+    try {
+      expect(opened).toContain('Opening /login failed:');
+      expect(opened).not.toMatch(/hunter2|secret123|frag/);
+    } finally {
+      await failing.close('done', id);
+    }
+
+    // Redirected URL extending the input query (with & or ;) and bracketed echoes must all be redacted.
+    const redirected = host(
+      engines({
+        onNavigate: () => {
+          throw new Error('net::ERR_ABORTED at https://app.test/login?token=abc&session=SECRET_SESSION and /login?token=abc;session=SECRET_SEMI and /login?token=abc&filter[x]=1&session=SECRET_BRACKET and (/login?token=abc&next=(a)&session=SECRET_PAREN) and [/login?token=abc]');
+        },
+      }).next,
+    );
+    const redirOpened = await redirected.open({ path: '/login?token=abc' });
+    const redirId = sessionId(redirOpened);
+    try {
+      expect(redirOpened).not.toMatch(/SECRET_SESSION|SECRET_SEMI|SECRET_BRACKET|SECRET_PAREN|token=abc/);
+    } finally {
+      await redirected.close('done', redirId);
+    }
+
+    // Without app.url, configuration refusals (APP_URL_REQUIRED) must redact whitespace-padded, spaced, and userinfo paths too.
+    const noBase = host(engines().next, { app: {} });
+    for (const badPath of [' /reset?token=secret999#frag ', '/cb?q=a b&token=secret999', ' /user:secret999@sso.test/cb?code=xyz ']) {
+      const refusal = await noBase.open({ path: badPath }).then(() => undefined, (cause: unknown) => cause as Error);
+      expect(refusal).toMatchObject({ code: 'APP_URL_REQUIRED' });
+      expect(refusal?.message).not.toMatch(/secret999|frag|code=xyz/);
     }
   });
 });

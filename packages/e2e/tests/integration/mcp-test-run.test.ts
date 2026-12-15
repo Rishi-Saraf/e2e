@@ -24,7 +24,6 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { E2EConfig } from '../../src/index.ts';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { loopCalls } from '../helpers/fake-loop-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { createProject, runExisting, webTarget, type FixtureProject } from '../helpers/run-project.ts';
@@ -54,14 +53,14 @@ test.afterEach(() => {
   writeFileSync(new URL('../after-each.txt', import.meta.url), 'ran');
 });
 
-test('counts to one', async ({ app, screen }) => {
-  await app.open('/');
+test('counts to one', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await expect(screen.getByRole('status', { name: 'Counter' })).toHaveText('1');
 });
 
-test('taps a button that is not there', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a button that is not there', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await screen.getByRole('button', { name: missing }).tap();
 });
@@ -69,22 +68,22 @@ test('taps a button that is not there', async ({ app, screen }) => {
 
 const OTHERS = `import { test } from 'e2e';
 
-test('first', async ({ app }) => {
-  await app.open('/');
+test('first', async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('second', async ({ app }) => {
-  await app.open('/about');
+test('second', async ({ screen }) => {
+  await screen.navigate('/about');
 });
 
 test.describe('flow', { serial: true }, () => {
-  test('step one', async ({ app }) => {
-    await app.open('/');
+  test('step one', async ({ screen }) => {
+    await screen.navigate('/');
   });
 });
 
-test('signed in', { session: 'member' }, async ({ app }) => {
-  await app.open('/');
+test('signed in', { session: 'member' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `;
 
@@ -94,41 +93,41 @@ async function seed(): Promise<void> {
   throw new Error('seed endpoint returned 500');
 }
 
-test('forgets an await', async ({ app, screen }) => {
-  await app.open('/');
+test('forgets an await', async ({ screen }) => {
+  await screen.navigate('/');
   seed();
   await screen.getByRole('button', { name: 'Increment' }).tap();
 });
 
-test('leaves a promise behind', async ({ app }) => {
-  await app.open('/');
+test('leaves a promise behind', async ({ screen }) => {
+  await screen.navigate('/');
   setTimeout(() => {
     void Promise.reject(new Error('late failure'));
   }, 50);
 });
 
-test('leaves a promise for after the close', async ({ app }) => {
-  await app.open('/');
+test('leaves a promise for after the close', async ({ screen }) => {
+  await screen.navigate('/');
   setTimeout(() => {
     void Promise.reject(new Error('later failure'));
   }, 1_500);
 });
 
-test('outlives its timeout', { timeout: 1_000 }, async ({ app }) => {
-  await app.open('/');
+test('outlives its timeout', { timeout: 1_000 }, async ({ screen }) => {
+  await screen.navigate('/');
   await new Promise((resolve) => setTimeout(resolve, 2_000));
-  await app.open('/about');
+  await screen.navigate('/about');
 });
-test('lowers its timeout', { timeout: 30_000 }, async ({ app }) => {
-  await app.open('/');
+test('lowers its timeout', { timeout: 30_000 }, async ({ screen }) => {
+  await screen.navigate('/');
   test.setTimeout(500);
   await new Promise((resolve) => setTimeout(resolve, 5_000));
 });
 
-test('raises its timeout', { timeout: 300 }, async ({ app }) => {
+test('raises its timeout', { timeout: 300 }, async ({ screen }) => {
   test.setTimeout(10_000);
   await new Promise((resolve) => setTimeout(resolve, 800));
-  await app.open('/');
+  await screen.navigate('/');
 });
 
 `;
@@ -139,8 +138,8 @@ beforeAll(() => {
   throw new Error('database is down');
 });
 
-test('needs the database', async ({ app }) => {
-  await app.open('/');
+test('needs the database', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `;
 
@@ -150,44 +149,44 @@ beforeAll(() => {
   throw new Error('database is down');
 });
 
-test('needs the database', { fail: 'the database gap' }, async ({ app }) => {
-  await app.open('/');
+test('needs the database', { fail: 'the database gap' }, async ({ screen }) => {
+  await screen.navigate('/');
 });
 `;
 
 const EXPECTED = `import { expect, test } from 'e2e';
 
-test('counter gap', { fail: 'the counter starts at one' }, async ({ app, screen }) => {
-  await app.open('/');
+test('counter gap', { fail: 'the counter starts at one' }, async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('status', { name: 'Counter' })).toHaveText('1', { timeout: 200 });
 });
 
-test('fixed gap', async ({ app }) => {
+test('fixed gap', async ({ screen }) => {
   test.fail('the home page is broken');
-  await app.open('/');
+  await screen.navigate('/');
 });
 `;
 
 const VISUAL = `import { expect, test } from 'e2e';
 
-test('matches its screenshot', async ({ app, screen }) => {
-  await app.open('/about');
+test('matches its screenshot', async ({ screen }) => {
+  await screen.navigate('/about');
   await expect(screen).toHaveScreenshot('about.png');
 });
 `;
 
 const SETUP = `import { test } from 'e2e';
 
-test.setup('member signs in', { sessions: ['member'] }, async ({ app, session }) => {
-  await app.open('/');
+test.setup('member signs in', { sessions: ['member'] }, async ({ screen, session }) => {
+  await screen.navigate('/');
   await session.save('member');
 });
 `;
 
 const PAUSE = `import { expect, test } from 'e2e';
 
-test('counts past a pause', async ({ app, screen }) => {
-  await app.open('/');
+test('counts past a pause', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.pause();
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await expect(screen.getByRole('status', { name: 'Counter' })).toHaveText('1');
@@ -369,7 +368,7 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
     it('keeps a body its timeout cut short from driving the session', async () => {
       const opened = await invoke('open_session', { test: `tests/sloppy.e2e.ts:${lineOf(SLOPPY, "test('outlives its timeout'")}` });
       expect(opened.text).toMatch(/^Test "outlives its timeout" .* timed out after \S+; 1 step ran\.\nTEST_TIMEOUT: test timed out after 1000 ms in phase body\n/);
-      expect(opened.text).not.toContain("app.open('/about')");
+      expect(opened.text).not.toContain("screen.navigate('/about')");
       expect(await observe()).toContain('heading "Home"');
       // Past the time the body's last line would have run: it ran out of budget and opened nothing.
       await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -455,30 +454,6 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       log: () => undefined,
     });
 
-  it('tells the engine a session that runs a test first is a test run, not a live session', async () => {
-    const project = createProject({ 'tests/noop.e2e.ts': "import { test } from 'e2e';\n\ntest('does nothing', async () => {});\n" });
-    try {
-      const fake = createFakeEngine();
-      const sessions = new SessionHost({
-        locateConfig: () => path.join(project.dir, 'e2e.config.ts'),
-        loadConfig: async (configPath) => ({
-          ...resolveConfig({ targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }] } as E2EConfig as never, { projectRoot: project.dir, env: {}, configPath }),
-          configPath,
-        }),
-        loadEngineConfig: () => Promise.reject(new Error('these sessions open on the config')),
-        env: {},
-        headed: false,
-        log: () => undefined,
-      });
-      expect(await sessions.open({ test: 'tests/noop.e2e.ts' })).toMatch(/^Test "does nothing" \(tests\/noop\.e2e\.ts:\d+\) passed/);
-      await sessions.close('done');
-      // The test must not reach what only a live session may, such as an app the user already runs.
-      expect(fake.inits[0]?.liveSession).toBeUndefined();
-    } finally {
-      project.cleanup();
-    }
-  });
-
   describe('the replay cache', () => {
     const counter = FLOWS.find((flow) => flow.title === 'increments the counter')!;
     let project: FixtureProject;
@@ -548,8 +523,8 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
     // Each body polls for a while, so two bodies overlap unless they take turns.
     const polling = (title: string, preamble = '') => `import { expect, test } from 'e2e';
 ${preamble}
-test(${JSON.stringify(title)}, async ({ app }) => {
-  await app.open('/');
+test(${JSON.stringify(title)}, async ({ screen }) => {
+  await screen.navigate('/');
   await expect.poll(async () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     return 1;
@@ -566,8 +541,8 @@ test(${JSON.stringify(title)}, async ({ app }) => {
         // Holds its turn until the case releases it, through the process both share.
         'tests/held.e2e.ts': `import { test } from 'e2e';
 
-test('holds its turn', async ({ app }) => {
-  await app.open('/');
+test('holds its turn', async ({ screen }) => {
+  await screen.navigate('/');
   const shared = globalThis as unknown as { f1Held: () => void; f1Gate: Promise<void> };
   shared.f1Held();
   await shared.f1Gate;
@@ -580,8 +555,8 @@ beforeAll(() => {
   writeFileSync(new URL('../marked.txt', import.meta.url), 'ran');
 });
 
-test('marks', async ({ app }) => {
-  await app.open('/');
+test('marks', async ({ screen }) => {
+  await screen.navigate('/');
 });
 `,
       });

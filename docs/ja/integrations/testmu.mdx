@@ -222,6 +222,7 @@ testmuBrowsers({
 - **デバイス設定とログ。** デバイス設定（権限、位置情報、ネットワーク、外観）、システムアラート、
   agent-device 経由の録画とデバイスログ、ポートリバースは利用できません。
   ログは TestMu AI ダッシュボードで確認し、ネットワーク内のサーバーへの接続には TestMu AI Tunnel を使ってください。
+- **Android デバイスでの Backspace。** `press('Backspace')` と `device.keyboard.press('Backspace')` は `UNSUPPORTED_CAPABILITY` で失敗します。これらのデバイスは WebDriver 経由でテキストを受け取り、agent-device は削除キーを送信しません。`clear()` または `fill()` を使ってください。
 - **ブラウザ接続は最大 60 秒。** Web エンジンは、ブラウザセッションが CDP 接続を受け付けるまで最大 60 秒待ちます。
   `launchTimeout` が短ければ待機は早く終わりますが、長くしてもこの上限は延びません。
   それ以降もキュー待ちやプロビジョニング中のセッションは `LAUNCH_TIMEOUT` で失敗します。

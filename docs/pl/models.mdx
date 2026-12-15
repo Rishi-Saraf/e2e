@@ -1,0 +1,318 @@
+---
+title: Modele
+description: "Wybierz model AI dla kroków agenta w e2e.config.ts: z gatewaya, od dostawcy AI SDK z własnym kluczem API, z lokalnego serwera albo z subskrypcji, którą już masz."
+"og:image": "https://e2e.com/docs/images/og/models.png?v=5d360f2457"
+"twitter:image": "https://e2e.com/docs/images/og/models.png?v=5d360f2457"
+keywords: [LLM, API key, OpenAI, Claude, GPT, AI Gateway, OpenRouter]
+---
+
+import { ModelProvider } from '../snippets/model-provider.jsx';
+
+Kroki agenta używają modelu ustawionego w `e2e.config.ts`. Nie ma modelu
+domyślnego. Model pochodzi od dostawcy [AI SDK](https://ai-sdk.dev/providers/ai-sdk-providers):
+może to być gateway, bezpośredni klucz API, lokalny serwer albo twoja
+[subskrypcja](/subscriptions). Przy pierwszej konfiguracji `e2e init` tworzy
+plik konfiguracyjny. Zobacz [szybki start](/quickstart#use-a-subscription-or-api-key).
+
+Testy bez kroków agenta nie potrzebują modelu. Wbudowany agent potrzebuje
+modelu, który obsługuje wywołania narzędzi i obrazy. [Modele decyzyjne](/decision-models),
+takie jak Clef czy Jev, działają zamiast tego przez własny executor.
+
+## Wybierz gateway albo dostawcę
+
+Wbudowany agent potrzebuje pakietu `ai`, niezależnie od dostawcy:
+
+<CodeGroup>
+```bash npm
+npm install -D ai
+```
+
+```bash pnpm
+pnpm add -D ai
+```
+
+```bash bun
+bun add -d ai
+```
+</CodeGroup>
+
+Dostawca odczytuje swój klucz ze zmiennych środowiskowych. Gateway daje
+dostęp do wielu dostawców przez jeden klucz. Żeby zmienić dostawcę,
+podmień import modelu i wartość `model`. Jeśli fragment kodu definiuje
+`agent`, użyj go jako `agents.default`:
+
+<Tabs>
+  <Tab title="Vercel AI Gateway">
+
+`gateway` jest częścią pakietu `ai`. Ustaw `AI_GATEWAY_API_KEY` albo użyj
+[tokenu Vercel OIDC](#vercel-oidc-instead-of-a-key) bez klucza.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+} satisfies E2EConfig;
+```
+  </Tab>
+  <Tab title="OpenRouter">
+
+Zainstaluj `@openrouter/ai-sdk-provider` i ustaw `OPENROUTER_API_KEY`:
+
+```ts title="Model setup"
+import { openrouter } from '@openrouter/ai-sdk-provider';
+
+const agent = { model: openrouter('openai/gpt-6-luna') };
+```
+  </Tab>
+  <Tab title="Klucz API dostawcy">
+
+Zainstaluj pakiet AI SDK dostawcy i ustaw jego klucz API. Dla OpenAI
+zainstaluj `@ai-sdk/openai` i ustaw `OPENAI_API_KEY`:
+
+```ts title="Model setup"
+import { openai } from '@ai-sdk/openai';
+
+const agent = { model: openai('gpt-6-luna') };
+```
+
+Inni dostawcy działają tak samo, każdy z własnym pakietem, ID modeli i danymi
+uwierzytelniającymi. Zobacz [Dostawcy AI SDK](#ai-sdk-providers).
+  </Tab>
+  <Tab title="Lokalnie albo na własnym serwerze">
+
+Zainstaluj `@ai-sdk/openai-compatible`. Ustaw URL endpointu i ID modelu
+udostępnianego przez ten endpoint. Dodaj `apiKey`, jeśli serwer go wymaga. Ustaw
+`supportsStructuredOutputs: true`, gdy serwer akceptuje format odpowiedzi ze
+schematem JSON, tak jak Ollama. Bez tego AI SDK pomija schemat i zgłasza
+ostrzeżenie `responseFormat`, a kroki agenta mogą potrzebować więcej wywołań
+modelu:
+
+```ts title="Model setup"
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+
+const local = createOpenAICompatible({
+  name: 'local',
+  baseURL: 'http://127.0.0.1:11434/v1',
+  supportsStructuredOutputs: true,
+  // apiKey: process.env.LLM_API_KEY,
+});
+
+const agent = { model: local.chatModel('your-model-id') };
+```
+  </Tab>
+</Tabs>
+
+Gatewaye zwykle używają ID w formacie `provider/model`. Dostawcy bezpośredni
+używają własnych.
+
+### Vercel OIDC zamiast klucza
+
+Jeśli `AI_GATEWAY_API_KEY` nie jest ustawiony, `gateway()` uwierzytelnia się
+krótkotrwałym tokenem Vercel OIDC i automatycznie go odświeża. Zaloguj się
+do Vercel CLI i jednorazowo połącz swój projekt:
+
+<CodeGroup>
+```bash npm
+npx vercel login
+npx vercel link
+npx e2e run
+```
+
+```bash pnpm
+pnpm dlx vercel login
+pnpm dlx vercel link
+pnpm exec e2e run
+```
+
+```bash bun
+bunx vercel login
+bunx vercel link
+bunx e2e run
+```
+</CodeGroup>
+
+Gateway używa `VERCEL_OIDC_TOKEN`, jeśli jest ważny. W przeciwnym razie
+pobiera token dla projektu wskazanego w `.vercel/project.json`. e2e nie wczytuje
+automatycznie plików `.env`, więc wyeksportuj token w powłoce albo wywołaj
+[`process.loadEnvFile()`](/reference/config#loading) w `e2e.config.ts`.
+
+## Dostawcy AI SDK
+
+Działa każdy dostawca AI SDK, który obsługuje wywołania narzędzi. Pakiet
+i zmienne każdego dostawcy znajdziesz na jego [stronie w dokumentacji AI SDK](https://ai-sdk.dev/providers/ai-sdk-providers). Wybierz swojego:
+
+<ModelProvider show="select" />
+
+Dostawca, którego nie ma na liście, też działa, jeśli implementuje
+specyfikację modelu językowego AI SDK w wersji 2 lub nowszej.
+
+<Steps>
+  <Step title="Zainstaluj pakiet dostawcy">
+  Zainstaluj `ai` i pakiet dostawcy:
+
+  <ModelProvider show="install" />
+  </Step>
+  <Step title="Ustaw dane uwierzytelniające">
+  Wyeksportuj zmienne w powłoce lub w CI albo wczytaj plik `.env`
+  w konfiguracji przez [`process.loadEnvFile()`](/reference/config#loading).
+
+  <ModelProvider show="env" />
+  </Step>
+  <Step title="Dodaj model do konfiguracji">
+  Ustaw model w `agents.default`. ID modelu jest tylko przykładem.
+
+  <ModelProvider show="config" />
+  </Step>
+</Steps>
+
+<Accordion title="Modele, które odrzucają wymuszony wybór narzędzia">
+Kroki agenta w każdej turze wymagają od każdego modelu wywołania narzędzia.
+Claude Opus 5.5, Sonnet 5.5 i Fable 5.1 odrzucają żądanie w tej postaci,
+modele DeepSeek V4 (`@ai-sdk/deepseek`) je odrzucają, bo domyślnie mają
+włączone myślenie (thinking), a modele Muse Spark akceptują tylko `auto`. Claude
+odmawia wymuszonego użycia narzędzia także wtedy, gdy włączone jest ręczne
+rozszerzone myślenie (manual extended thinking). W każdym z tych przypadków e2e
+kontynuuje z `auto` i zachowuje ustawienia myślenia. Gdy z komunikatu odmowy
+wynika, że model nigdy nie przyjmuje wymuszonego wyboru, jak w przypadku Fable 5.1
+i Muse Spark, każdy kolejny krok na tym modelu zaczyna od `auto`.
+W przeciwnym razie kolejne kroki na tym modelu z tymi samymi opcjami
+dostawcy zaczynają od `auto`, a agenci z innymi opcjami dostawcy zachowują
+wymuszone wywołanie narzędzia.
+</Accordion>
+
+<Accordion title="Claude Opus 5.5, Sonnet 5.5 i Fable 5.1">
+Te modele wiążą każdy blok myślenia z promptem systemowym, listą narzędzi
+i wiadomościami, które poprzedzają ten blok, i mogą odrzucić żądanie
+ponownie wysyłające ten blok po zmianie którejś z tych rzeczy. Krok agenta nie
+zmienia swojego promptu, a gdy pominie nieaktualny ekran albo zrzut ekranu
+z wcześniejszej wiadomości, przestaje wysyłać myślenie począwszy od tej
+wiadomości. Wymuszona tura końcowa kroku udostępnia tylko `complete_step`,
+więc wtedy krok również przestaje wysyłać wcześniejsze myślenie. Odnotowuje to
+transkrypt `--debug` tego kroku.
+</Accordion>
+
+## Kilka modeli w jednej konfiguracji
+
+Nadaj każdemu modelowi własną nazwę agenta, a potem wybierz jeden przez
+`--agent` albo w teście. Zobacz [Agenci i persony](/agents). Żeby zmienić
+model bez edytowania konfiguracji, odczytaj zmienną środowiskową:
+
+```ts title="Agent setup"
+const agent = {
+  model: gateway(process.env.MODEL ?? 'openai/gpt-6-luna-fast'),
+};
+```
+
+### Wybierz model według ustawionego klucza
+
+Gdy członkowie zespołu mają różne klucze, wybieraj model według tego, która
+zmienna jest ustawiona. Zachowaj jedną nazwę agenta, żeby wszyscy odtwarzali
+te same nagrania:
+
+```ts title="Agent setup"
+import { anthropic } from '@ai-sdk/anthropic';
+import { gateway } from 'ai';
+
+const agent = {
+  model: process.env.ANTHROPIC_API_KEY
+    ? anthropic('claude-sonnet-5-5')
+    : gateway('openai/gpt-6-luna-fast'),
+};
+```
+
+Ustaw `gateway()` jako fallback: [Vercel OIDC](#vercel-oidc-instead-of-a-key)
+uwierzytelnia gateway bez żadnej zmiennej, którą dałoby się sprawdzić. Klucz
+w `.env` liczy się tylko wtedy, gdy [`process.loadEnvFile()`](/reference/config#loading)
+zostanie wywołane przed tym kodem.
+
+Krok nagrany z drugim z tych modeli nadal się odtwarza i podaje nazwę tamtego
+modelu. Zobacz [Co musi się zgadzać](/cache#what-must-match).
+
+### Osobny model oceniający
+
+Domyślnie jeden model obsługuje `agent.act` i odpowiada na `agent.assert`,
+`agent.waitFor` i `agent.extract`. Ustaw `judge`, żeby do tych sprawdzeń
+użyć innego modelu:
+
+```ts title="Agent setup"
+const agent = {
+  model: gateway('openai/gpt-6-luna-fast'),
+  judge: gateway('anthropic/claude-sonnet-5'),
+};
+```
+
+Wbudowany `agent.assert` z `explore: true` uruchamia pętlę wywołań narzędzi na
+`agents.<name>.model`, nawet gdy `judge` jest ustawiony.
+
+Raporty podają model, który wydał każdą ocenę. `judge` przyjmuje model
+językowy AI SDK. Dla Clefa albo Jeva użyj [executora decyzyjnego](/decision-models).
+Zobacz, [co widzi model oceniający](/agent-steps#what-the-model-sees).
+
+## Przechowywanie danych i zgodność z przepisami
+
+e2e wysyła do dostawcy modelu zamaskowany ekran, instrukcję kroku i wszystkie
+żądane zrzuty ekranu, a przy tym nigdy nie polega na przechowywaniu
+konwersacji po stronie serwera. Każde żądanie zawiera nagłówek `User-Agent`
+`e2e/<version>` (a dla Vercel AI Gateway i OpenRoutera także nagłówki
+`HTTP-Referer` i `X-Title`).
+
+<AccordionGroup>
+<Accordion title="OpenAI i Azure OpenAI: zero data retention">
+Każde żądanie do modelu Responses (`openai(...)`, `azure(...)` albo
+`openai/*` w gatewayu) zawiera `store: false` i klucz cache'u promptów.
+Modele Chat Completions i dostawcy zgodni z OpenAI nie dostają żadnego z nich.
+Dostawca nie przechowuje kopii konwersacji, a cache promptów nadal działa.
+Organizacje objęte polityką zero data retention (nieprzechowywanie danych) nie muszą niczego konfigurować.
+
+Jeśli chcesz, żeby odpowiedzi były przechowywane, ustaw `store`
+w `providerOptions`. Dla Azure OpenAI kluczem jest `azure`:
+
+```ts title="Agent setup"
+const agent = {
+  model: openai('gpt-6-luna'),
+  providerOptions: { openai: { store: true } },
+};
+```
+</Accordion>
+<Accordion title="Anthropic w ramach BAA">
+Kroki agenta korzystają z Messages API z użyciem narzędzi (tool use),
+cache'owaniem promptów, obrazami i ustrukturyzowanymi odpowiedziami
+(structured outputs). Wszystkie te funkcje są objęte programem HIPAA
+readiness firmy Anthropic.
+
+Umowa obejmuje tylko `api.anthropic.com`. Łącz się z nim przez
+`@ai-sdk/anthropic`, a nie przez gateway czy OpenRouter. Nie ustawiaj
+`judge`, żeby jedna umowa obejmowała każde żądanie. Covered Models firmy
+Anthropic wymagają 30-dniowego przechowywania danych, więc organizacje
+objęte polityką zero data retention nie mogą z nich korzystać.
+</Accordion>
+</AccordionGroup>
+
+## Co kończy się błędem i gdzie
+
+| Problem | Kod | Rozwiązanie |
+| --- | --- | --- |
+| Model jest stringiem zamiast instancji AI SDK | `INVALID_CONFIG` | Utwórz instancję, na przykład `gateway('openai/gpt-6-luna-fast')`. |
+| Wbudowany agent nie ma modelu | `MODEL_UNAVAILABLE` | Ustaw `agents.<name>.model`. |
+| GitHub Copilot nie udostępnia modelu na twoim koncie | `MODEL_UNAVAILABLE` | Wybierz ID, które udostępnia twój plan. Zobacz [Wybierz model](/subscriptions#pick-a-model). |
+| Dostawca odczytuje klucz przy wczytywaniu konfiguracji, a klucza nie ma | `CONFIG_LOAD_FAILED` | Ustaw klucz. |
+| Zmienna z kluczem modelu nie jest ustawiona | `MODEL_UNAVAILABLE` | Ustaw zmienną podaną w komunikacie, na przykład `AI_GATEWAY_API_KEY`. Błędem kończą się tylko kroki, które wywołują model. Nagrane kroki `agent.act` i testy bez wywołań agenta nadal działają. Przed `e2e` 0.27.0 był to błąd `MODEL_PROVIDER_FAILED`. |
+| Uwierzytelnianie nie udaje się przy pierwszym wywołaniu modelu | `MODEL_PROVIDER_FAILED` | Sprawdź klucz API dostawcy albo uruchom `npx e2e login` dla subskrypcji. Przy Vercel OIDC komunikat podaje tylko `AI_GATEWAY_API_KEY`. Sprawdź `vercel login` i `.vercel/project.json`. |
+| Brakuje pakietu `ai` | `MODEL_UNAVAILABLE` | Zainstaluj `ai`. Zobacz [Wybierz gateway albo dostawcę](#pick-a-gateway-or-a-provider). |
+| Druga tura kroku kończy się błędem `Item with id 'rs_…' not found` | `MODEL_PROVIDER_FAILED` | Zostaw `store` wyłączone w `providerOptions` (to ustawienie domyślne) albo wywołuj OpenAI bezpośrednio, a nie przez gateway. |
+| `model` albo `judge` ustawiony bezpośrednio we własnym executorze różni się od ustawionego we wpisie agenta | `INVALID_CONFIG` | Zobacz [Własne executory](/executors#keep-the-loop-change-the-vocabulary). |
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Subskrypcje" icon="key" href="/subscriptions">
+    Zaloguj się przez ChatGPT, Copilota, OpenCode Console albo SuperGroka.
+  </Card>
+  <Card title="Agenci i persony" icon="users" href="/agents">
+    Wybieraj agentów dla testów i zalogowanych użytkowników.
+  </Card>
+</CardGroup>

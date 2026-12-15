@@ -1,8 +1,8 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('continues only after the banner and the overlay are gone', async ({ app, screen }) => {
-  await app.open('/e/overlay-trap');
+test('continues only after the banner and the overlay are gone', async ({ screen }) => {
+  await screen.navigate('/e/overlay-trap');
   await screen.getByRole('button', 'Accept cookies').tap();
   // The transparent overlay arrives half a second after load; its chip is the
   // only way to close it.

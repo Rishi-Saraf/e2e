@@ -13,7 +13,7 @@ vi.mock('../../src/lease/package.ts', async (original) => ({
 }));
 
 it('reports the resolved agent-device version when it differs from the declared dependency', async () => {
-  const { harness, PROJECT_ROOT } = await import('../helpers/harness.ts');
+  const { harness } = await import('../helpers/harness.ts');
   expect(mocks.installedPackage).not.toHaveBeenCalled();
 
   const declared = (JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { dependencies: Record<string, string> }).dependencies['agent-device'];
@@ -32,16 +32,8 @@ it('reports the resolved agent-device version when it differs from the declared 
       async release() {},
     },
   });
-  await h.prepare({
-    runId: 'run-1',
-    targetName: 'ios',
-    projectRoot: PROJECT_ROOT,
-    slots: 1,
-    env: {},
-    signal: new AbortController().signal,
-    headed: false,
-    log: () => undefined,
-  });
+  const prepared = await h.prepare();
+  await prepared.dispose?.({ signal: new AbortController().signal });
 
   expect(requestedVersion).toBe(resolved);
   expect(mocks.installedPackage).toHaveBeenCalledExactlyOnceWith(import.meta.resolve('agent-device'));

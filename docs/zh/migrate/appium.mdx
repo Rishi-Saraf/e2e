@@ -152,7 +152,8 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 | 对元素执行 `mobile: longClickGesture`、`mobile: touchAndHold` | `.longPress({ duration })` |
 | `.setValue(t)`, `.clearValue()` | `.fill(t)` 替换内容，`.clear()` 清空内容 |
 | `.addValue(t)` | `.pressSequentially(t)`，在光标处逐键输入 |
-| `driver.keys('Enter')`, `pressKeyCode(66)` | 对字段调用 `.press('Enter')` |
+| `driver.keys('Enter')`、`pressKeyCode(66)`、`driver.keys('Backspace')`、`pressKeyCode(67)` | 对字段调用 `.press('Enter')`、`.press('Backspace')`。在 BrowserStack、TestMu AI 或 Revyl 的 Android 设备以及 Revyl iOS 上，Backspace 会报 [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard)：在这些设备上请用 `.fill()` 填入较短的文本 |
+| `driver.keys(text)`、`mobile: type`、`driver.getActiveElement().sendKeys()` | 向当前聚焦的字段调用 `device.keyboard.type(text)`，以及用于单个按键的 `device.keyboard.press(key)`。不适用于 Revyl，因为 Revyl 仅在坐标处输入文本：请对字段调用 `.fill()` |
 | `.getText()`, `.getValue()`, `.getAttribute('value')` | `.textContent()`, `.inputValue()` |
 | `.isDisplayed()`, `.isEnabled()`, `.getAttribute('checked')` | `.isVisible()`, `.isEnabled()`, `.isChecked()` |
 | `.isExisting()` | `(await locator.count()) > 0` |
@@ -287,7 +288,7 @@ bunx e2e run --target ios --reporter list,junit
 | Appium | 当前可用方案 |
 | --- | --- |
 | 读取标签、ID 或类的 `.getAttribute()`、`.isSelected()`、`.getTagName()` | 对标签使用 `toHaveAccessibleName`，对选中状态使用 `toBeSelected`。没有读取 ID、类或标签名的方法 |
-| `pressKeyCode(code)`, `driver.keys('Backspace')` | `.press()` 接受 `Enter`、`Space` 或单个字符。使用 `.clear()` 和 `.fill()` |
+| 除 66 和 67 之外的 `pressKeyCode(code)`、`longPressKeyCode()`、用于其他按键（如 Tab、DPAD 或 SEARCH）的 `mobile: pressKey` | `.press()` 接受 `Enter`、`Space`、`Backspace` 或单个字符。在电视设备上，`device.pressRemote()` 发送方向键 |
 | `driver.getWindowRect()`, `getWindowSize()`, `mobile: deviceInfo` | 按方向滑动，或读取全屏元素的 `.boundingBox()` |
 | `UiScrollable` 的 `scrollToEnd()`、`scrollToBeginning()` | 循环调用 `locator.swipe({ direction: 'down' })`，直到 `allTextContents()` 不再变化；回到开头使用 `'up'` |
 | `mobile: selectPickerWheelValue`、日期和时间选择器、滑块值 | 滑动滚轮并读取 `.inputValue()`，或使用 `agent.act` 目标 |

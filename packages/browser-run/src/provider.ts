@@ -1,6 +1,6 @@
 /** Leases Cloudflare Browser Run sessions over the public CDP HTTP API. */
 import type { BrowserLease, BrowserProvider, BrowserProviderScope, BrowserRequest, BrowserReleaseContext } from '@e2e-dev/web';
-import { request, resultOf } from './http.ts';
+import { request } from './http.ts';
 import { LeaseJournal, SESSION_ID } from './journal.ts';
 
 const API = 'https://api.cloudflare.com/client/v4';
@@ -29,14 +29,15 @@ function credentials(env: BrowserRequest['env']) {
   return { account, base: `${API}/accounts/${account}/browser-run/devtools/browser`, headers: { Authorization: `Bearer ${token}` } };
 }
 
-interface SessionResult {
-  readonly sessionId: string;
-}
+/** Reads a session ID safe for the journal and CDP endpoint without exposing the response body. */
+async function readSessionId(response: Response): Promise<string> {
+  const body: unknown = await response.json().catch(() => { throw new Error('Cloudflare Browser Run returned invalid JSON'); });
+  const result = body !== null && typeof body === 'object' && 'result' in body ? body.result : body;
+  const id = result !== null && typeof result === 'object' && 'sessionId' in result ? result.sessionId : undefined;
 
-/** Accepts only session IDs that can safely name a journal receipt and CDP endpoint. */
-function isSessionResult(value: unknown): value is SessionResult {
-  return value !== null && typeof value === 'object' && 'sessionId' in value &&
-    typeof value.sessionId === 'string' && SESSION_ID.test(value.sessionId);
+  if (typeof id !== 'string' || !SESSION_ID.test(id)) throw new Error('Cloudflare Browser Run returned no valid sessionId');
+
+  return id;
 }
 
 /** Resolves the same private journal independently in the parent and every worker. */
@@ -75,9 +76,9 @@ export function browserRun(options: BrowserRunOptions = {}): BrowserProvider {
       url.searchParams.set('keep_alive', String(keepAlive));
 
       const response = await request(url.href, 'POST', headers, context.signal);
-      const result = await resultOf(response, isSessionResult, 'Cloudflare Browser Run returned no valid sessionId');
+      const id = await readSessionId(response);
       // Construct the endpoint ourselves so a response cannot send the token to another origin.
-      const lease = { id: result.sessionId, cdpEndpoint: `${base.replace('https:', 'wss:')}/${result.sessionId}` };
+      const lease = { id, cdpEndpoint: `${base.replace('https:', 'wss:')}/${id}` };
 
       try {
         await journal(account, context).remember(lease.id);

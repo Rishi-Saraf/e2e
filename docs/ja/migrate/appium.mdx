@@ -161,7 +161,8 @@ await agent.act('sign in as {username}', { params: { username: ada.username, pas
 | 要素に対する `mobile: longClickGesture`、`mobile: touchAndHold` | `.longPress({ duration })` |
 | `.setValue(t)`, `.clearValue()` | 内容を置き換える `.fill(t)` と `.clear()` |
 | `.addValue(t)` | カーソル位置で 1 文字ずつ入力する `.pressSequentially(t)` |
-| `driver.keys('Enter')`, `pressKeyCode(66)` | フィールドに対する `.press('Enter')` |
+| `driver.keys('Enter')`, `pressKeyCode(66)`, `driver.keys('Backspace')`, `pressKeyCode(67)` | フィールドに対する `.press('Enter')`、`.press('Backspace')`。BrowserStack、TestMu AI、Revyl の Android デバイスおよび Revyl の iOS では、Backspace は [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard) になるため、代わりに短くしたテキストを `.fill()` で入力してください |
+| `driver.keys(text)`, `mobile: type`, `driver.getActiveElement().sendKeys()` | フォーカス中のフィールドに対する `device.keyboard.type(text)`、1 キーなら `device.keyboard.press(key)`。座標指定でしかテキストを入力しない Revyl では使えないため、フィールドに `.fill()` を使ってください |
 | `.getText()`, `.getValue()`, `.getAttribute('value')` | `.textContent()`、`.inputValue()` |
 | `.isDisplayed()`, `.isEnabled()`, `.getAttribute('checked')` | `.isVisible()`、`.isEnabled()`、`.isChecked()` |
 | `.isExisting()` | `(await locator.count()) > 0` |
@@ -302,7 +303,7 @@ bunx e2e run --target ios --reporter list,junit
 | Appium | 現在使える方法 |
 | --- | --- |
 | ラベル、ID、クラス用の `.getAttribute()`、`.isSelected()`、`.getTagName()` | ラベルには `toHaveAccessibleName`、選択状態には `toBeSelected`。ID、クラス、タグ名の読み取りはありません |
-| `pressKeyCode(code)`, `driver.keys('Backspace')` | `.press()` は `Enter`、`Space`、1 文字を受け付けます。`.clear()` と `.fill()` を使用 |
+| 66 と 67 以外のコードに対する `pressKeyCode(code)`、`longPressKeyCode()`、Tab・DPAD・SEARCH など他のキーに対する `mobile: pressKey` | `.press()` は `Enter`、`Space`、`Backspace`、1 文字を受け付けます。TV では `device.pressRemote()` で D-pad を送れます |
 | `driver.getWindowRect()`, `getWindowSize()`, `mobile: deviceInfo` | 方向を指定してスワイプするか、全画面要素の `.boundingBox()` を読み取る |
 | `UiScrollable` の `scrollToEnd()`、`scrollToBeginning()` | `allTextContents()` が変わらなくなるまで `locator.swipe({ direction: 'down' })` を繰り返す。先頭へは `'up'` |
 | `mobile: selectPickerWheelValue`、日付・時刻ピッカー、スライダー値 | ホイールをスワイプして `.inputValue()` を読み取るか、`agent.act` のゴールを使用 |

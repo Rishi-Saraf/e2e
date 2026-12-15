@@ -47,7 +47,6 @@ export interface TraceCacheKey {
   readonly targetId: string;
   readonly platform: string;
   readonly engineName: string;
-  readonly engineSpiVersion: number;
   readonly kind: TraceCacheKind;
   /** Zero-based occurrence of this signature within the attempt. */
   readonly callIndex: number;
@@ -79,7 +78,6 @@ export interface CacheTargetIdentity {
   readonly targetId: string;
   readonly platform: string;
   readonly engineName: string;
-  readonly spiVersion: number;
   readonly appIdentity: string;
 }
 
@@ -186,7 +184,6 @@ export function buildTraceCacheKey(parts: {
     targetId: parts.target.targetId,
     platform: parts.target.platform,
     engineName: parts.target.engineName,
-    engineSpiVersion: parts.target.spiVersion,
     kind: parts.signature.kind,
     callIndex: parts.callIndex,
     instructionDigest: parts.signature.instructionDigest,
@@ -216,14 +213,13 @@ const KEY_CONTEXT_WORDS: Readonly<Record<keyof TraceKeyContext, { readonly name:
   project: { name: 'the projectId', shown: false },
   platform: { name: 'the platform', shown: true },
   engineName: { name: 'the engine', shown: true },
-  engineSpiVersion: { name: 'the engine contract', shown: true },
   appIdentity: { name: "the app's identity (app.identity, else its URL) or environment", shown: false },
   agentContextDigest: { name: "the agent's context (its context, or the test's agentContext)", shown: false },
 };
 
 /**
  * What differs between the context an entry was recorded under and this
- * run's: `the engine contract (1 -> 2)`, `the app's identity ...`. Empty
+ * run's: `the engine (web -> bidi)`, `the app's identity ...`. Empty
  * when nothing differs or the entry recorded no context.
  */
 export function keyContextChanges(recorded: TraceKeyContext | undefined, now: TraceKeyContext): string[] {

@@ -6,8 +6,7 @@ description: "Inicie as dependências de que o seu app precisa, como uma API de 
 Um serviço inicia uma dependência de que o seu app precisa, como uma API de
 e-mail, um provedor de OAuth ou um banco de dados. Os serviços iniciam antes
 do seu app e são encerrados depois que o seu app é encerrado. Você pode usá-los
-no `e2e run` e no `e2e explore`, e também no
-[`e2e mcp` e no `openHost`](#services-in-e2e-mcp-and-openhost).
+no `e2e run`, no `e2e explore` e no [`e2e mcp`](#services-in-e2e-mcp).
 
 ## Defina um serviço
 
@@ -160,11 +159,11 @@ entregue pelo yield vira uma função assíncrona nos testes, então
 `services.email.createInbox()` retorna uma promise.
 Quando um teste chama essa função, o processo que iniciou os serviços roda a
 função real e devolve uma cópia do resultado. Esse processo é o do runner no
-`e2e run`, o servidor no `e2e mcp` e o processo do host no `openHost`.
+`e2e run` e o servidor no `e2e mcp`.
 
 No `e2e run` e no `e2e explore`, todos os workers compartilham a mesma
 instância do serviço, então um teste pode ver e-mails enviados por outros
-testes. Com `openHost`, cada host inicia a própria instância. Se, entre um
+testes. Se, entre um
 teste e outro, você zerar um serviço compartilhado (por exemplo, apagando
 todos os e-mails em `afterEach`), você também apaga os dados de testes que
 estão rodando em outros workers ao mesmo tempo. Em vez disso, faça o serviço
@@ -227,7 +226,6 @@ A inicialização é cancelada quando:
 - Ctrl+C é pressionado no `e2e run`, no `e2e explore` ou no `e2e mcp`.
 - A chamada `open_session` é cancelada no `e2e mcp`, e nenhuma outra sessão
   está esperando os mesmos serviços.
-- A opção `signal` passada para `openHost` é abortada.
 
 Quando a inicialização é cancelada ou um tempo limite se esgota, o `signal`
 passado para `start` é abortado. Para a lista completa, veja
@@ -239,14 +237,13 @@ A [referência de erros](/reference/errors#runner-codes) lista os códigos de
 falha:
 
 - `SERVICE_START_FAILED`: o e2e encerra os serviços que já iniciaram. A
-  execução falha, o `e2e mcp` faz o `open_session` falhar, ou `openHost()`
-  rejeita.
+  execução falha, ou o `e2e mcp` faz o `open_session` falhar.
 - `INVALID_SERVICE_VALUE`: veja [o que um serviço pode entregar pelo yield](#what-a-service-can-yield).
 - `SERVICE_STOP_FAILED`: a execução falha com um erro de limpeza. No
   `e2e mcp`, o resumo de fechamento da última sessão inclui esse erro como
-  uma linha de limpeza. `host.close()` retorna esse erro.
+  uma linha de limpeza.
 
-## Serviços no e2e mcp e no openHost
+## Serviços no e2e mcp
 
 O `e2e mcp` inicia os serviços de um arquivo de configuração quando a primeira
 sessão nesse arquivo abre, e os encerra quando a última fecha. Todas as
@@ -254,10 +251,6 @@ sessões nesse arquivo compartilham os serviços. Se você editar a configuraç�
 enquanto há sessões abertas nela, os serviços em execução não mudam. Suas
 mudanças nos serviços passam a valer depois que a última sessão nesse arquivo
 fecha e uma nova abre.
-
-[`openHost`](/reference/runner#openhost) inicia os serviços quando o host
-abre. `host.close()` encerra os serviços depois que os processos do app
-terminam.
 
 ## Rode um emulador de API local
 

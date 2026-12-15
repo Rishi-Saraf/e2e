@@ -13,7 +13,7 @@ import { createModelAdapter } from '@e2e-dev/core/lib/agent/model/sdk';
 import { ModelOutputInvalidError } from '@e2e-dev/core/lib/agent/model/adapter';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { AgentError, isAgentError } from '@e2e-dev/core/lib/agent/error';
-import { engineAppInfo } from '@e2e-dev/core/lib/config/app';
+import { engineApp } from '@e2e-dev/core/lib/config/app';
 import { modelLabel, type ResolvedAgentConfig, type ResolvedModel } from '@e2e-dev/core/lib/config/agent';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { type ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
@@ -38,7 +38,7 @@ const DOCTOR_SCHEMA_VERSION = 'doctor-1';
 /** How long one engine's `doctor` hook may take: it should only look things up. */
 const ENGINE_DOCTOR_TIMEOUT_MS = 30_000;
 
-/** How long a timed-out or cancelled engine `doctor` hook may take to settle: a protocol engine's 5 s grace and its connection's close fit in it. */
+/** How long a timed-out or cancelled engine `doctor` hook may take to settle once its signal aborts. */
 const ENGINE_DOCTOR_TEARDOWN_MS = 15_000;
 
 /** How long one `--check-model` call may take, transport retries included. */
@@ -204,13 +204,11 @@ async function engineChecks(target: ResolvedTarget, config: ResolvedConfig, opti
   const signal = AbortSignal.any([options.signal, deadline.signal]);
   const pending = Promise.resolve().then(() =>
     hook({
-      targetName: target.name,
       projectRoot: config.projectRoot,
-      app: engineAppInfo(target.app),
-      env: options.env,
+      app: engineApp(target.app),
       headed: options.headed,
       signal,
-      log: (line) => options.notice(target.name, line),
+      onEvent: (event) => options.notice(target.name, event.message),
     }),
   );
   try {
@@ -222,7 +220,7 @@ async function engineChecks(target: ResolvedTarget, config: ResolvedConfig, opti
     });
   } catch (cause) {
     // The hook stops at the signal; waiting for it keeps doctor from exiting
-    // while a protocol engine still shuts its server down.
+    // while an engine still releases what its checks opened.
     const timedOut = deadline.signal.aborted && !options.signal.aborted;
     await withinCleanupBudget(pending, { signal: NEVER_ABORTS, timeoutMs: ENGINE_DOCTOR_TEARDOWN_MS });
     const failure = timedOut
@@ -234,7 +232,7 @@ async function engineChecks(target: ResolvedTarget, config: ResolvedConfig, opti
   }
 }
 
-/** Whether `value` is an `EngineDoctorCheck`: an engine over the protocol may send anything. */
+/** Whether `value` is an `EngineDoctorCheck`: an engine's hook may return anything. */
 function isEngineFinding(value: unknown): value is EngineDoctorCheck {
   if (typeof value !== 'object' || value === null) return false;
   const { id, status, message } = value as Record<string, unknown>;

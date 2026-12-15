@@ -11,7 +11,6 @@ import type { JSONSchema7 } from 'ai';
 import type { AgentCacheContext } from '../cache/context.ts';
 import type { ResolvedAgentConfig } from '../config/agent.ts';
 import type { ResolvedApp, ResolvedConfig } from '../config/resolve.ts';
-import type { EngineCapability } from '../engine/index.ts';
 import type { TargetSession } from '../engine/surface.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { timestamp } from '../internal/ids.ts';
@@ -28,7 +27,7 @@ import type {
   StepRecorder,
   VisionDegradation,
 } from '../run/steps.ts';
-import type { JsonValue, VisionMode } from '../types.ts';
+import type { AgentTool, JsonValue, VisionMode } from '../types.ts';
 import { AgentError } from './error.ts';
 import { ModelUsage, reasoningField, tokenFields } from './usage.ts';
 import type { ExecutorAttempt, StepExecutor } from './executor.ts';
@@ -78,17 +77,13 @@ export interface AgentSelection {
   readonly judge: () => ModelAdapter;
   /** Trusted project context: the agent's `context` then test/group agentContext. */
   readonly agentContext: string | undefined;
+  /** Resolved project tools for the built-in agent, used by trace replay; absent for custom executors. */
+  readonly tools?: () => Readonly<Record<string, AgentTool>>;
 }
 
 /** Attempt-scoped services one agent fixture needs. */
 export interface AgentContext {
   readonly engine: LocatorEngine;
-  /**
-   * What the target's engine declares.
-   * `artifacts` is the nearest declaration of pixel capture the SPI has: an
-   * engine says whether it produces pixels only once `observe` asks.
-   */
-  readonly engineCapabilities: ReadonlySet<EngineCapability>;
   readonly steps: StepRecorder;
   /**
    * The agent a call runs with: the one it names, else the test's pin, else
@@ -121,6 +116,12 @@ export interface AgentContext {
   readonly cache?: AgentCacheContext;
   /** `--debug` phase timings; absent when the caller collects none. */
   readonly debug?: DebugTrace;
+  /**
+   * An agent's project tools with the engine's beside them
+   * (`EngineExtension.agentTools`), checked as a project tool is. `label`
+   * names the agent in diagnostics (`agents.default`).
+   */
+  readonly withEngineTools: (project: Readonly<Record<string, AgentTool>>, label: string) => Readonly<Record<string, AgentTool>>;
 }
 
 export interface InvocationOptions {

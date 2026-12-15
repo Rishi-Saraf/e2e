@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
   "entry": [
+    ".changeset/changelog.mjs",
     ".github/scripts/prepare-android-emulator.mjs",
     "apps/testbed/e2e.config.ts",
     "apps/testbed/e2e.*.config.ts",
@@ -23,7 +24,16 @@
     "apps/electron-testbed/e2e.*.config.ts",
     "apps/electron-testbed/tests*/**/*.ts",
     "apps/electron-testbed/app/*.{cjs,js}",
+    "apps/argent-testbed/e2e.config.ts",
+    "apps/argent-testbed/tests*/**/*.ts",
+    "packages/argent-cloud/shims/*.cjs",
+    "apps/bidi-testbed/e2e.config.ts",
+    "apps/bidi-testbed/e2e.*.config.ts",
+    "apps/bidi-testbed/tests*/**/*.ts",
+    "apps/bidi-testbed/app/server.mjs",
     "packages/e2e/tests/types/sdk-types.ts",
+    "packages/e2e/tests/types/core-events.ts",
+    "packages/core/tests/types/define-engine.ts",
     "packages/web/tests/types/connection.ts",
     "packages/web/tests/types/init-scripts.ts",
     "packages/web/tests/types/keyboard.ts",
@@ -43,6 +53,7 @@
     "packages/mobile/tests/types/engine.ts",
     "packages/desktop/tests/types/engine.ts",
     "packages/electron/tests/types/engine.ts",
+    "packages/electron/tests/types/desktop-driver.ts",
     "packages/browser-run/tests/types/options.ts",
     "packages/moli/tests/types/options.ts",
     "packages/decision/tests/types/options.ts",
@@ -50,6 +61,7 @@
     "packages/acp/tests/live/*.ts",
     "packages/e2e/tests/live/*.ts",
     "packages/e2e/src/config/register.ts",
+    "plugins/e2e/scripts/claude-mcp.mjs",
     "scripts/microbench/child.mjs"
   ],
   "ignorePatterns": [

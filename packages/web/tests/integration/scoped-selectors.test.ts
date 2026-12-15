@@ -7,14 +7,13 @@
  * the `data-testid` of every match.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import type { Locator as PwLocator, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorExpression, SemanticQuery } from '@e2e-dev/core/engine';
 import { surfaceOf, web } from '../../src/index.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 const PAGE = `
 <div><li class="x" data-testid="loose">loose</li></div>
@@ -45,29 +44,32 @@ const query = (semantic: SemanticQuery): LocatorExpression => ({ kind: 'query', 
 const byRole = (role: string, name?: string): LocatorExpression =>
   query({ kind: 'role', value: exact(role), ...(name === undefined ? {} : { name: exact(name) }) });
 const css = (selector: string, scope?: LocatorExpression): LocatorExpression => ({
-  kind: 'selector',
-  selector,
+  kind: 'custom',
+  type: 'selector',
+  value: selector,
   ...(scope === undefined ? {} : { scope }),
 });
 
 describe('a selector scoped inside a locator', () => {
   const engine = web({});
-  const artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-scoped-selectors-'));
+  let worker: WebWorker;
+  let opened: OpenedHandle;
+  let handle: PlaywrightSurface;
   const signal = new AbortController().signal;
-  const operation = { signal, timeoutMs: 5_000, runId: 'scoped', attemptId: 'attempt', origin: 'test' as const };
-  const cleanup = { signal, timeoutMs: 30_000 };
+  const operation = call({ signal, timeoutMs: 5_000 });
   let page: Page;
 
   /** The test ids of what the engine locates for `expression`. */
   const located = async (expression: LocatorExpression) =>
-    (await engine.locate!(expression, operation)).map((node) => node.testId);
+    (await handle.locate(expression, operation)).map((node) => node.testId);
   /** The test ids of what Playwright's own locator matches. */
   const playwright = (locator: PwLocator) => locator.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-testid')));
 
   beforeAll(async () => {
-    await engine.init!({ runId: 'scoped', targetName: 'fixture', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
-    await engine.startAttempt!({ attemptId: 'attempt', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
-    await engine.session!.open!('about:blank', operation);
+    ({ worker } = await startWorker(engine, { app: appAt(undefined) }));
+    opened = await openHandle(worker);
+    handle = opened.handle;
+    await handle.navigate({ url: 'about:blank' }, operation);
     page = surfaceOf(engine)!.page();
     await page.setContent(PAGE);
     await page.frameLocator('#frame').locator('li').waitFor();
@@ -75,9 +77,8 @@ describe('a selector scoped inside a locator', () => {
   });
 
   afterAll(async () => {
-    await engine.endAttempt!(cleanup);
-    await engine.dispose!(cleanup);
-    rmSync(artifactsDir, { recursive: true, force: true });
+    await opened?.close();
+    await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
   });
 
   it.each([
@@ -114,7 +115,7 @@ describe('a selector scoped inside a locator', () => {
     const underSelector: LocatorExpression = { kind: 'query', query: { kind: 'role', value: exact('listitem') }, scope: css('ul', css('#a > li')) };
     expect(await located(underSelector)).toEqual(await playwright(page.locator('#a > li').locator('ul').getByRole('listitem')));
     expect(await located(underSelector)).toEqual(['a2-inner']);
-    const nested = css('li', css('ul', { kind: 'frame', selector: '#frame', source: css('body') }));
+    const nested = css('li', css('ul', { kind: 'custom', type: 'frame', value: '#frame', source: css('body') }));
     expect(await located(nested)).toEqual(await playwright(page.frameLocator('#frame').locator('body').locator('ul').locator('li')));
     expect(await located(nested)).toEqual(['f1']);
   });
@@ -130,16 +131,16 @@ describe('a selector scoped inside a locator', () => {
   });
 
   it('follows its scope into a frame, and finds nothing under a scope a hidden frame hides', async () => {
-    const framed: LocatorExpression = { kind: 'frame', selector: '#frame', source: byRole('list', 'Framed') };
-    const [fig] = await engine.locate!(css('li', framed), operation);
+    const framed: LocatorExpression = { kind: 'custom', type: 'frame', value: '#frame', source: byRole('list', 'Framed') };
+    const [fig] = await handle.locate(css('li', framed), operation);
     expect(fig?.testId).toBe('f1');
     // The match's box is in the top-level viewport, like any node in a frame.
     const box = (await page.frameLocator('#frame').locator('li').boundingBox())!;
     expect(fig?.rect?.y).toBeCloseTo(box.y, 3);
     // A role query never matches inside a hidden frame, so nothing is under it; a selector scope still reaches.
-    expect(await located(css('li', { kind: 'frame', selector: '#hidden', source: byRole('list', 'Hidden') }))).toEqual([]);
-    expect(await located(css('li', { kind: 'frame', selector: '#hidden', source: css('ul') }))).toEqual(['h1']);
-    await expect(engine.locate!(css('li', { kind: 'frame', selector: '#missing', source: css('ul') }), operation)).rejects.toMatchObject({
+    expect(await located(css('li', { kind: 'custom', type: 'frame', value: '#hidden', source: byRole('list', 'Hidden') }))).toEqual([]);
+    expect(await located(css('li', { kind: 'custom', type: 'frame', value: '#hidden', source: css('ul') }))).toEqual(['h1']);
+    await expect(handle.locate(css('li', { kind: 'custom', type: 'frame', value: '#missing', source: css('ul') }), operation)).rejects.toMatchObject({
       code: 'FRAME_NOT_FOUND',
     });
   });
@@ -152,7 +153,7 @@ describe('a selector scoped inside a locator', () => {
   });
 
   it('refuses a display-value scope, whose predicate lives outside Playwright', async () => {
-    await expect(engine.locate!(css('span', query({ kind: 'displayValue', value: exact('draft') })), operation)).rejects.toMatchObject({
+    await expect(handle.locate(css('span', query({ kind: 'displayValue', value: exact('draft') })), operation)).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
     });
   });

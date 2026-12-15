@@ -19,6 +19,7 @@
 import { describeAction, type DescribedAction, type PlacedPoint, type RecordableAction } from '../agent/actions.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
+import type { JsonValue } from '../types.ts';
 import { isRelocatableDescriptor } from './relocate.ts';
 import {
   DESCRIPTOR_FIELDS,
@@ -40,6 +41,7 @@ import {
 } from './trace.ts';
 import { readRecordedModel } from './trace-fields.ts';
 import { sha256Hex } from '../internal/ids.ts';
+import { toolOutputDigest, type ParamTemplate } from './template.ts';
 import { bound, boundIsAmbiguous } from '../internal/text.ts';
 
 /** The summary a run-time value gap records; the prose a project-tool gap would carry for a tool of that name. */
@@ -51,7 +53,16 @@ export interface TraceRecorderOptions {
   /** `redact` for a field cut at its observed limit (`SecretLedger.redactCut`). */
   readonly redactCut: (text: string) => string;
   readonly maxActions?: number;
+  /** The step's `unique()` values, which a tool's output digest holds as placeholders (`toolOutputDigest`). */
+  readonly templates?: readonly ParamTemplate[];
 }
+
+/** A read-only project-tool call that returned, its input and output already checked to be plain, secret-free JSON. */
+export type CompletedToolCall = {
+  readonly tool: string;
+  readonly input: JsonValue;
+  readonly output: JsonValue;
+};
 
 export class TraceRecorder {
   private readonly actions: RecordedAction[] = [];
@@ -59,10 +70,12 @@ export class TraceRecorder {
   private readonly redact: (text: string) => string;
   private readonly redactCut: (text: string) => string;
   private readonly maxActions: number;
+  private readonly templates: readonly ParamTemplate[];
 
   constructor(options: TraceRecorderOptions) {
     this.redact = options.redact;
     this.redactCut = options.redactCut;
+    this.templates = options.templates ?? [];
     this.maxActions = Math.min(options.maxActions ?? MAX_TRACE_ACTIONS, MAX_TRACE_ACTIONS);
   }
 
@@ -78,28 +91,49 @@ export class TraceRecorder {
     return this.lastActionAt;
   }
 
+  /**
+   * Whether the recording ends at a gap. Replay always stops at one, so
+   * nothing after it is recorded: it would never replay, and a value it
+   * could not keep would only mark the trace truncated.
+   */
+  private get endsAtGap(): boolean {
+    return this.actions.at(-1)?.name === 'tool';
+  }
+
   /** Records one committed grammar action. */
   record(action: RecordableAction): void {
-    // Past the cap after a gap, `push` drops the action anyway. Returning
-    // before `toRecorded` keeps it from marking the trace truncated for an
-    // action replay never reaches.
-    const merges = action.name === 'scroll' && this.actions.at(-1)?.name === 'scroll';
-    if (this.actions.length >= this.maxActions && this.actions.some((entry) => entry.name === 'tool') && !merges) {
-      this.lastActionAt = Date.now();
-      return;
+    if (!this.endsAtGap) {
+      const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
+      if (described.regrouped === true) this.truncated = true;
+      this.push(this.toRecorded(action, described));
     }
-    this.push(this.toRecorded(action, describeAction(action, { redact: this.redact, redactCut: this.redactCut })));
     this.lastActionAt = Date.now();
   }
 
   /**
-   * Records one project-tool call as a gap: a mutating one, or one that reads
-   * `services`. Replay ends here rather than skipping it: the grammar cannot
-   * reproduce the call, and a replay that silently dropped it would prove
-   * nothing.
+   * Records one project-tool call as a gap: a mutating one, one an executor
+   * ran through `runTool`, or one whose input or output cannot be stored,
+   * with the rule that made its input this run's data when one did.
+   * Replay ends here rather than skipping it: it cannot run the call again,
+   * and a replay that silently dropped it would prove nothing.
    */
-  recordGap(toolName: string): void {
-    this.push({ name: 'tool', summary: bound(`tool ${this.redact(toolName)}`, MAX_TRACE_SUMMARY_CHARS) });
+  recordGap(toolName: string, derived?: DerivedReason): void {
+    this.push({ name: 'tool', summary: toolSummary(toolName, this.redact), ...(derived === undefined ? {} : { derived }) });
+    this.lastActionAt = Date.now();
+  }
+
+  /**
+   * Records a read-only project-tool call that has ended: a replayable
+   * `callTool` when `completed` is given and its output has a digest
+   * (`toolOutputDigest`), else a gap.
+   */
+  recordToolCall(toolName: string, completed?: CompletedToolCall, derived?: DerivedReason): void {
+    const outputDigest = completed === undefined ? undefined : toolOutputDigest(completed.output, this.templates);
+    if (completed === undefined || outputDigest === undefined) {
+      this.recordGap(toolName, derived);
+      return;
+    }
+    this.push({ name: 'callTool', summary: toolSummary(toolName, this.redact), tool: completed.tool, input: completed.input, outputDigest });
     this.lastActionAt = Date.now();
   }
 
@@ -118,23 +152,17 @@ export class TraceRecorder {
    * `recordDerivedGap` records one: the actions there were the pieces of a
    * value the step derived (values typed in a row that join into a code the
    * screen showed), and none of them may replay, so they are dropped. A
-   * recording that never replays (truncated) is left as it is. When an
-   * earlier gap already ends replay before `index`, the pieces are dropped
-   * without a new gap, since replay hands off at that gap and never reaches
-   * them. When the piece at `index` is already a gap, from a one-time-code
-   * field that records each fill as its own gap, the run is left as it is.
-   * Later actions are recorded after the gap.
+   * recording that never replays (truncated) is left as it is. When the
+   * piece at `index` is already a gap, from a one-time-code field that
+   * records each fill as its own gap, the run is left as it is.
    */
   gapFrom(index: number, reason: DerivedReason): void {
     if (this.truncated || index < 0 || index >= this.actions.length) return;
     // The piece at `index` is itself a gap — a one-time-code field records each
     // fill as its own gap — so the run is already gaps, not the code: leave them.
     if (this.actions[index]?.name === 'tool') return;
-    // An earlier gap already ends replay before these pieces, so they never
-    // replay: drop them without a new gap rather than keep the code as `type`.
-    const handedOff = this.actions.slice(0, index).some((action) => action.name === 'tool');
     this.actions.length = index;
-    if (!handedOff) this.recordDerivedGap(reason);
+    this.recordDerivedGap(reason);
   }
 
   /**
@@ -161,7 +189,11 @@ export class TraceRecorder {
     if (this.actions.length === 0) return undefined;
     const source = conclusion.recordedBy;
     const recordedBy = source === undefined ? undefined : readRecordedModel({ provider: this.redact(source.provider), model: this.redact(source.model) }, MAX_TRACE_DESCRIPTOR_CHARS);
-    const summary = bound(this.redact(conclusion.summary), MAX_TRACE_SUMMARY_CHARS);
+    // A verdict can quote what a project tool returned, which may differ on
+    // the run that replays it, so a trace that called one stores the generic
+    // summary. A gap needs no check: a trace with one never replays whole.
+    const calledTool = this.actions.some((action) => action.name === 'callTool');
+    const summary = bound(this.redact(calledTool ? '' : conclusion.summary), MAX_TRACE_SUMMARY_CHARS);
     // Locations are replay preconditions, so they follow the input rule: a
     // path the redactor alters carried a secret (a token in a query string),
     // and one too long to keep whole cannot be compared, so either marks the
@@ -321,6 +353,7 @@ export class TraceRecorder {
   }
 
   private push(action: RecordedAction): void {
+    if (this.endsAtGap) return;
     // A scroll repeated in the same direction on the same target is one
     // action that ran several times, not several actions: a long list paged
     // to its end fits the trace, and replays with the same repeats.
@@ -333,14 +366,19 @@ export class TraceRecorder {
       this.actions[this.actions.length - 1] = { ...rest, times: (last.times ?? 1) + 1, ...(spans === undefined ? {} : { spans }) };
       return;
     }
-    if (this.actions.length >= this.maxActions) {
-      // An earlier gap already ends replay, so extra actions past the cap do
-      // not invalidate the replayable prefix.
-      if (!this.actions.some((entry) => entry.name === 'tool')) this.truncated = true;
+    // A read-only call takes no action from the step's budget, so only the trace's own cap bounds it.
+    const steps = this.actions.filter((recorded) => recorded.name !== 'callTool').length;
+    if (this.actions.length >= MAX_TRACE_ACTIONS || (action.name !== 'callTool' && steps >= this.maxActions)) {
+      this.truncated = true;
       return;
     }
     this.actions.push(action);
   }
+}
+
+/** The prose a project-tool entry carries, gap or call. */
+function toolSummary(toolName: string, redact: (text: string) => string): string {
+  return bound(`tool ${redact(toolName)}`, MAX_TRACE_SUMMARY_CHARS);
 }
 
 /**

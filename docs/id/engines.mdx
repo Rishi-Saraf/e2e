@@ -1,0 +1,33 @@
+---
+title: Engine
+description: "Tambahkan platform UI ke e2e, seperti aplikasi desktop atau TV, dengan menulis engine dalam TypeScript."
+---
+
+Engine mengendalikan antarmuka pengguna, seperti browser, simulator, atau TV,
+untuk `screen`, `app`, dan agen. `@e2e-dev/web`, `@e2e-dev/mobile`,
+`@e2e-dev/desktop`, dan `@e2e-dev/electron` adalah engine, dan Anda bisa
+menulis engine untuk platform lain. e2e memanggil engine secara langsung, di
+proses yang menjalankan tes.
+
+## Tulis engine
+
+Bangun engine dengan `defineEngine` dan pasang pada target.
+[Menulis engine](/writing-an-engine) menjelaskannya langkah demi langkah.
+Engine yang mengendalikan mesin lain atau perangkat membuka koneksinya
+sendiri ke sana, seperti `@e2e-dev/mobile`.
+
+## Cari tipe
+
+Setiap member, hook, tipe, dan kode error kontrak ada di
+[`e2e/engine`](/reference/engine).
+
+## Berikutnya
+
+<CardGroup cols={2}>
+  <Card title="Menulis engine" icon="code" href="/writing-an-engine">
+    Bangun engine dengan `defineEngine`, langkah demi langkah.
+  </Card>
+  <Card title="e2e/engine" icon="book" href="/reference/engine">
+    Cari member, hook, tipe, atau kode error.
+  </Card>
+</CardGroup>

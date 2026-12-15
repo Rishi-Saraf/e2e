@@ -5,7 +5,8 @@
 // "Controls..." opens a second window with one control per engine capability
 // the form does not reach (a scrolling list, a key handler, a context menu, a
 // slider, a disabled button), each writing what happened into that window's
-// status line.
+// status line. "Confirm..." opens a dialog over the form and disables the form
+// until it closes, as a modal dialog does.
 //
 // Written in C# 5, the language of the compiler every Windows ships with
 // .NET Framework 4 (scripts/build-windows.ps1), so building it needs no SDK.
@@ -97,9 +98,14 @@ class SignInForm : QuietForm
         more.Text = "Controls…";
         more.AutoSize = true;
         more.Click += delegate { OpenControls(); };
+        Button confirm = new Button();
+        confirm.Name = "open-confirm";
+        confirm.Text = "Confirm…";
+        confirm.AutoSize = true;
+        confirm.Click += delegate { OpenConfirm(); };
 
         FlowLayoutPanel stack = Column();
-        stack.Controls.AddRange(new Control[] { heading, username, password, remember, plan, signIn, status, more });
+        stack.Controls.AddRange(new Control[] { heading, username, password, remember, plan, signIn, status, more, confirm });
         Controls.Add(stack);
     }
 
@@ -113,6 +119,19 @@ class SignInForm : QuietForm
         // The password's length, never the password: a test proves the secret reached the field without the app showing it.
         string remembered = remember.Checked ? ", remembered" : "";
         status.Text = string.Format("Signed in as {0} on {1}{2} (password: {3} characters)", username.Text, plan.SelectedItem, remembered, password.Text.Length);
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool EnableWindow(IntPtr window, bool enable);
+
+    // Disables the form under the dialog as ShowDialog and Win32's DialogBox do, which leaves its controls enabled
+    // themselves. The dialog is shown without ShowDialog, which would take the foreground, so the app stays in the background.
+    void OpenConfirm()
+    {
+        ConfirmForm confirm = new ConfirmForm();
+        confirm.FormClosed += delegate { EnableWindow(Handle, true); };
+        EnableWindow(Handle, false);
+        confirm.Show(this);
     }
 
     void OpenControls()
@@ -194,6 +213,32 @@ class ControlsForm : QuietForm
 
         FlowLayoutPanel stack = Column();
         stack.Controls.AddRange(new Control[] { items, note, options, volume, disabled, status });
+        Controls.Add(stack);
+    }
+}
+
+/// <summary>The dialog "Confirm..." opens over the sign-in form; OK closes it.</summary>
+class ConfirmForm : QuietForm
+{
+    public ConfirmForm()
+    {
+        Text = "Confirm";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(240, 100);
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(660, 200);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+
+        Button ok = new Button();
+        ok.Name = "confirm-ok";
+        ok.Text = "OK";
+        ok.AutoSize = true;
+        ok.Click += delegate { Close(); };
+
+        FlowLayoutPanel stack = Column();
+        stack.Controls.Add(ok);
         Controls.Add(stack);
     }
 }

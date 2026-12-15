@@ -26,7 +26,7 @@ const TSC = path.join(PACKAGE_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
 const PROBE = `import { defineConfig, defineService, test, type E2EConfig } from 'e2e';
 import { defineTool } from 'e2e/agent';
-import { openHost } from 'e2e/runner';
+import { run } from 'e2e/runner';
 import { web } from '@e2e-dev/web';
 
 declare const ci: boolean;
@@ -56,21 +56,22 @@ const config = defineConfig({
 });
 
 config satisfies E2EConfig;
-void openHost({ config });
+void run({ config });
 
 const extended = test.extend<{}, {}, typeof config>();
-extended('types the fixtures', async ({ browser, services }) => {
+extended('types the fixtures', async ({ context, services }) => {
   const url: string | undefined = services.email?.url;
   void url;
-  void browser;
+  const base: string = context.app.baseUrl;
+  void base;
 });
 
 const agentsConfig = defineConfig({
   agents: ci ? { buyer: { system: 'buy' } } : {},
   targets: [{ engine: web() }],
 });
-void openHost({ config: agentsConfig });
-test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ browser }) => void browser);
+void run({ config: agentsConfig });
+test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ context }) => void context.app.baseUrl);
 
 defineConfig({
   // @ts-expect-error a secret is a string or a provider

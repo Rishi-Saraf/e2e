@@ -1,92 +1,87 @@
 {
   "nodes": [
     {
+      "index": 0,
+      "type": "Application",
+      "role": "UIApplication",
+      "label": "e2e Benchmark",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 402,
+        "height": 874
+      },
       "enabled": true,
       "depth": 0,
-      "label": "e2e Benchmark",
+      "pid": 13428,
       "hittable": false,
-      "type": "Application",
-      "rect": {
-        "y": 0,
-        "height": 874,
-        "x": 0,
-        "width": 402
-      },
-      "index": 0,
       "ref": "e1",
       "kind": "application"
     },
     {
+      "index": 1,
+      "parentIndex": 0,
+      "type": "NavigationBar",
+      "role": "UINavigationBar",
+      "identifier": "Vision Only",
+      "rect": {
+        "x": 0,
+        "y": 62,
+        "width": 402,
+        "height": 54
+      },
       "enabled": true,
       "depth": 1,
-      "label": "Benchmark Examples",
-      "parentIndex": 0,
+      "pid": 13428,
       "hittable": true,
-      "type": "Other",
-      "rect": {
-        "y": 0,
-        "height": 874,
-        "x": 0,
-        "width": 402
-      },
-      "index": 1,
       "ref": "e2",
-      "kind": "other"
-    },
-    {
-      "enabled": true,
-      "depth": 2,
-      "label": "Benchmark Examples",
-      "identifier": "Vision Only",
-      "parentIndex": 1,
-      "hittable": true,
-      "type": "NavigationBar",
-      "rect": {
-        "y": 62,
-        "height": 54,
-        "x": 0,
-        "width": 402
-      },
-      "index": 2,
-      "ref": "e3",
       "kind": "navigation-bar"
     },
     {
-      "enabled": true,
-      "depth": 3,
+      "index": 2,
+      "parentIndex": 1,
+      "type": "Button",
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
       "identifier": "BackButton",
-      "parentIndex": 2,
-      "hittable": true,
-      "type": "Button",
       "rect": {
-        "y": 62,
-        "height": 44,
         "x": 16.00000000000001,
-        "width": 219.66666666666666
+        "y": 62,
+        "width": 219.66666666666666,
+        "height": 44
       },
-      "index": 3,
-      "ref": "e4",
+      "enabled": true,
+      "depth": 2,
+      "pid": 13428,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
-      "rect": {
-        "height": 20.66666666666667,
-        "y": 73.66666666666666,
-        "x": 247.66666666666669,
-        "width": 89.66666666666669
-      },
-      "parentIndex": 2,
-      "hittable": true,
-      "label": "Vision Only",
-      "index": 4,
-      "enabled": true,
+      "index": 3,
+      "parentIndex": 1,
       "type": "StaticText",
-      "depth": 3,
-      "ref": "e5",
+      "role": "UILabel",
+      "label": "Vision Only",
+      "rect": {
+        "x": 247.66666666666669,
+        "y": 73.66666666666666,
+        "width": 89.66666666666669,
+        "height": 20.66666666666667
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 13428,
+      "hittable": true,
+      "ref": "e4",
       "kind": "text"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

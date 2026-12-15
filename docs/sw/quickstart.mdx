@@ -1,0 +1,324 @@
+---
+title: Mwanzo wa haraka
+description: "Sakinisha e2e na uendeshe test yako ya kwanza ya end-to-end ndani ya dakika chache, kwa prompt moja kwa ajenti wa kuandika code kama Claude Code au Cursor, au hatua kwa hatua kwa npx e2e init."
+"og:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
+"twitter:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
+---
+
+import { ModelProvider } from '../snippets/model-provider.jsx';
+import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';
+import { Video } from '../snippets/video.jsx';
+import { VideoCard } from '../snippets/video-card.jsx';
+
+export const setupPrompt = `Sanidi test za end-to-end za e2e katika mradi huu. Nyaraka: \`https://e2e.com/docs/quickstart.md\`
+
+1. Endesha \`npx e2e init --yes\` (au amri inayolingana ya pnpm au bun kwa mradi huu). Inaandika usanidi wa wavuti unaotumia Vercel AI Gateway, test ya mfano, skill ya e2e, mstari kwenye \`AGENTS.md\` na \`CLAUDE.md\` unaoelekeza kwenye skill, na usanidi wa MCP. Bado haisakinishi chochote.
+2. Soma skill ya e2e (\`npx e2e guide\` inaichapisha, \`npx e2e guide <topic>\` inachapisha mada moja) na uifuate kwa kila hatua iliyo hapa chini.
+3. Elekeza target kwenye programu hii. Kwa programu ya wavuti, weka URL yake na amri inayowasha dev server yake. Kwa programu ya iOS au Android, badilisha @e2e-dev/web kuwa @e2e-dev/mobile na uandike upya test ya mfano kwa engine ya simu.
+4. Niulize ni modeli gani nitumie kwa hatua za ajenti: usajili wa ChatGPT, GitHub Copilot, OpenCode Console, au SuperGrok, API key, au modeli ya ndani. Isanidi kwa kifurushi cha mtoa huduma wake. Ikihitaji kuingia, nipe amri ya \`npx e2e login\` na usubiri hadi nithibitishe.
+5. Sakinisha dependencies, endesha test ya mfano, na urekebishe hitilafu za usanidi hadi ipite.
+6. Andika test moja kwa mtiririko muhimu zaidi wa mtumiaji katika programu hii, iendeshe, na uendelee kuiboresha hadi ipite.`;
+
+<VideoCard
+  id="4_9z6QWShLc"
+  title="Anza na e2e ya maajenti ndani ya dakika 4"
+  subtitle="Katika video hii, Kacper anachukua programu rahisi ya Next.js kutoka mwanzo hadi kundi la test za ajenti linalofanya kazi."
+/>
+
+## Sanidi kwa ajenti wako wa kuandika code
+
+Bandika prompt hii kwenye Claude Code, Codex, Cursor, au ajenti mwingine wa
+kuandika code, ndani ya folda ya programu yako:
+
+<SetupPrompt>
+
+<Prompt description={setupPrompt} children={setupPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+Ajenti anasakinisha [skill ya e2e](/coding-agents), hivyo prompt za baadaye
+kama "add a test for checkout" hazihitaji usanidi wa ziada.
+
+<Note>
+Tumia Node.js 24.8 au mpya zaidi (22.22.3 au mpya zaidi kwenye Node.js 22), au [Bun](/reference/cli#bun) 1.4.3 au mpya zaidi kwa test za wavuti. Kwenye Windows, endesha ndani ya WSL. Test za simu pia
+zinahitaji Xcode yenye runtime ya simulator ya iOS, au Android SDK yenye emulator.
+</Note>
+
+## Sanidi kwa mkono
+
+### Endesha test yako ya kwanza
+
+<Steps>
+  <Step title="Unda mradi wa test">
+  Ndani ya folda ya programu yako:
+
+  <CodeGroup>
+  ```bash npm
+  npx e2e init
+  ```
+
+  ```bash pnpm
+  pnpm dlx e2e init
+  ```
+
+  ```bash bun
+  bunx e2e init
+  ```
+  </CodeGroup>
+
+  Chagua **Web** au **Mobile**, kisha
+  usajili, mtoa huduma wa modeli, au **Skip for now** kwa test zisizotumia AI.
+  Wizard inaandika usanidi na test ya mfano, inaongeza dependencies, na
+  inajitolea kusanidi ajenti wako wa kuandika code. Haiguse faili zilizopo.
+
+  <Tabs>
+    <Tab title="Web">
+    Washa dev server ya programu yako kwenye `http://localhost:3000`, au weka
+    anwani yake kwenye `e2e.config.ts`. Unaweza pia [kuiacha e2e iiwashe](/web#starting-your-app).
+
+    <Accordion title="Mfano wa usanidi na test ya wavuti">
+    Usanidi huu unatumia Vercel AI Gateway. Wizard inasanidi mtoa huduma uliyemchagua.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+} satisfies E2EConfig;
+```
+
+```ts title="tests/example.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('app opens', async ({ app, browser }) => {
+  await app.open('/');
+  await expect(browser.locator('body')).toBeVisible();
+});
+```
+    </Accordion>
+    </Tab>
+    <Tab title="Mobile">
+    Endesha `npx e2e doctor` kukagua usanidi wako. Wizard inachagua iOS kwenye
+    macOS na Android kwingineko. Mfano unafungua programu ya Settings.
+
+    <Accordion title="Mfano wa usanidi na test ya iOS">
+    Usanidi huu unatumia Vercel AI Gateway. Kwa Android, wizard inaweka
+    `platform: 'android'` na `app: { bundleId: 'com.android.settings' }`.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { gateway } from 'ai';
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [{ name: 'ios', engine: mobile({ platform: 'ios' }), app: { bundleId: 'Settings' } }],
+  workers: 1,
+} satisfies E2EConfig;
+```
+
+```ts title="tests/example.e2e.ts"
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('Settings opens', async ({ app, screen }) => {
+  await app.open();
+  await expect(screen.getByRole('button', 'General')).toBeVisible();
+});
+```
+    </Accordion>
+
+    Angalia [Simu](/mobile) ili kutumia programu yako mwenyewe.
+    </Tab>
+  </Tabs>
+  </Step>
+  <Step title="Endesha mfano">
+  <CodeGroup>
+  ```bash npm
+  npx e2e run
+  ```
+
+  ```bash pnpm
+  pnpm exec e2e run
+  ```
+
+  ```bash bun
+  bunx e2e run
+  ```
+  </CodeGroup>
+
+  e2e inapakua kivinjari (au inawasha simulator/emulator yako), inakagua kama
+  programu inafunguka, na inachapisha matokeo. Mfano hauiti modeli, hivyo
+  bado huhitaji kuingia wala API key.
+  </Step>
+</Steps>
+
+<Video>
+  <video src="/images/init.mp4" aria-label="npx e2e init inauliza engine, model gateway, na usanidi wa ajenti wa kuandika code, kisha inaorodhesha faili itakazoandika." muted loop playsInline controls />
+
+  `npx e2e init` inauliza maswali machache, kisha inaonyesha kila badiliko kabla ya kuandika chochote.
+</Video>
+
+### Tumia usajili au API key
+
+<Tabs>
+  <Tab title="Usajili">
+  | Mpango | Jinsi ya kuunganisha |
+  | --- | --- |
+  | ChatGPT Plus au Pro | `npx e2e login openai` |
+  | GitHub Copilot | `npx e2e login github-copilot` |
+  | OpenCode Console (OpenCode Zen na OpenCode Go) | `npx e2e login opencode-console` |
+  | SuperGrok au X Premium+ | `npx e2e login spacexsi` |
+  | Claude Max au Team (Claude Code) | API key kutoka kwenye API credits za kila mwezi za mpango. Angalia [Claude Max au Team](/subscriptions#claude-max-or-team). |
+
+  Copilot inatumia login yako ya GitHub CLI ikiwa unayo. Angalia
+  [Usajili](/subscriptions).
+  </Tab>
+  <Tab title="API key">
+  Chagua mtoa huduma wako. Sakinisha kifurushi chake na uweke variables
+  anazosoma, kama zipo, kwenye terminal unayoendeshea e2e.
+
+  <ModelProvider show="select" />
+
+  <ModelProvider show="install" />
+
+  <ModelProvider show="env" />
+
+  Wizard inaandika usanidi kwa Vercel AI Gateway, OpenRouter, endpoints
+  zinazooana na OpenAI, na kuanzia `e2e` 0.27.0 kwa
+  [Claude Code na Codex](/subscriptions#use-your-coding-agent). Kwa mtoa huduma mwingine, badilisha import ya modeli
+  na thamani ya `model` kwenye `e2e.config.ts`, na utumie `agent` kama `agents.default`:
+
+  <ModelProvider show="model" />
+
+  Angalia [Modeli](/models) kwa modeli za ndani na chaguo zaidi.
+  </Tab>
+</Tabs>
+
+### Ongeza hatua ya ajenti
+
+Mpe `agent.act` hatua za kufikia [lengo](/core-concepts#goals) moja, kisha
+ukague matokeo. Badilisha mfano ulingane na mtiririko wa programu yako:
+
+<Tabs>
+  <Tab title="Web">
+```ts title="tests/agent.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
+  await app.open('/');
+
+  await agent.act('sign up for a free trial as {name} with email {email}', {
+    params: { name: 'Ada Lovelace', email: 'ada@example.test' },
+  });
+
+  await agent.assert('the welcome screen greets Ada by name');
+  await expect(screen.getByRole('status')).toContainText('trial');
+});
+```
+  </Tab>
+  <Tab title="Mobile (iOS)">
+```ts title="tests/agent.e2e.ts"
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('the agent opens General', async ({ agent, app, device }) => {
+  await app.open();
+  await agent.act('open {section} settings', { params: { section: 'General' } });
+
+  await agent.assert('the General settings screen is showing');
+  await expect(device.locator('role=navigation-bar id=General')).toBeVisible();
+});
+```
+
+  `app.open()` inafungua programu upya ili kila test ianze safi badala ya
+  kuendelea pale test iliyotangulia ilipoishia. `device.locator` inakubali
+  [selector za agent-device](/mobile#control-the-device).
+  </Tab>
+</Tabs>
+
+`params` hujaza nafasi zilizoachwa kwenye lengo, `agent.assert` hukagua skrini
+kwa modeli, na `expect` hukagua thamani kamili.
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/agent.e2e.ts
+```
+
+```bash pnpm
+pnpm exec e2e run tests/agent.e2e.ts
+```
+
+```bash bun
+bunx e2e run tests/agent.e2e.ts
+```
+</CodeGroup>
+
+Ikiwa ulichagua **Skip for now** kwenye wizard, [ongeza modeli](/models) kwanza.
+Pitisha `--headed` kutazama test ya wavuti ikiendeshwa, au `--no-cache` kuita
+modeli badala ya kucheza tena vitendo vilivyo kwenye cache.
+
+### Sanidi mradi
+
+`e2e.config.ts` inashikilia mipangilio ya mradi wako. Miradi mingi hubadilisha
+haya baada ya `init`:
+
+| Ili | Weka |
+| --- | --- |
+| kuelekeza kwenye programu yako | [`app.url`](/reference/config#the-app-under-test), au `app.bundleId` kwenye simu |
+| kuwasha programu pamoja na uendeshaji | [`app.command`](/web#starting-your-app) |
+| kutumia modeli | [`agents.default.model`](/models) |
+| kufanya test kwenye vivinjari au vifaa kadhaa | ingizo moja la [`targets`](/reference/config#targets) kwa kila kimoja |
+
+[Marejeleo ya usanidi](/reference/config) yanaorodhesha kila key, kama timeout,
+retry, worker, kurekodi, na reporter.
+
+<Accordion title="Mfano wa usanidi wenye chaguo za kawaida">
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const app = {
+  url: process.env.APP_URL ?? 'http://localhost:3000',
+  command: { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
+};
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [
+    { name: 'chromium', engine: web({ viewport: { width: 1440, height: 900 } }), app },
+    { name: 'firefox', engine: web({ browser: 'firefox' }), app },
+  ],
+  timeout: 180_000,
+  workers: 4,
+  reporters: ['list', 'junit'],
+  video: 'retain-on-failure',
+} satisfies E2EConfig;
+```
+
+`--target firefox` inaendesha target moja. Target zinazoshiriki `command` moja
+zinashiriki mchakato mmoja wa seva.
+</Accordion>
+
+## Hatua zinazofuata
+
+<CardGroup cols={2}>
+  <Card title="Dhana za msingi" icon="pen-to-square" href="/core-concepts">
+    Malengo, assertion, na locator.
+  </Card>
+  <Card title="Uthibitishaji wa kuingia" icon="key" href="/authentication">
+    Tumia tena login ya programu na uweke nenosiri nje ya maingizo ya modeli.
+  </Card>
+  <Card title="Debugging" icon="bug" href="/debugging">
+    Soma makosa, picha za skrini, na trace.
+  </Card>
+  <Card title="Continuous integration" icon="code-branch" href="/ci">
+    Endesha test zako kwenye GitHub Actions, Expo Workflows, Bitrise, au Codemagic.
+  </Card>
+</CardGroup>

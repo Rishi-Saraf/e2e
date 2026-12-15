@@ -1,45 +1,25 @@
 ---
 title: Engines
-description: "Adicione uma plataforma de UI ao e2e, como um app desktop ou uma TV, escolhendo como construir uma engine, em TypeScript ou em qualquer outra linguagem pelo protocolo de engine."
+description: "Adicione uma plataforma de UI ao e2e, como um app desktop ou uma TV, escrevendo uma engine em TypeScript."
 ---
 
 Uma engine controla uma interface de usuário, como um navegador, um simulador
 ou uma TV, para `screen`, `app` e o agente. `@e2e-dev/web`, `@e2e-dev/mobile`,
 `@e2e-dev/desktop` e `@e2e-dev/electron` são engines, e você pode escrever uma
-para outra plataforma. O runner controla toda engine pelo
-[protocolo de engine](/reference/engine-protocol): mensagens JSON-RPC, uma por
-membro da engine.
+para outra plataforma. O e2e chama uma engine diretamente, no processo que
+roda o teste.
 
-```mermaid
-flowchart LR
-  R[e2e runner] -- engine protocol --> T{transport}
-  T -- in process --> A[defineEngine: web, mobile, yours]
-  T -- child process --> B[serveEngine, or a server in any language]
-  T -- socket --> C[a server on another machine or device]
-```
+## Escreva uma
 
-## Escolha como escrever uma
+Construa uma engine com `defineEngine` e defina-a em um alvo.
+[Escrevendo uma engine](/writing-an-engine) mostra o passo a passo. Uma
+engine que controla outra máquina ou um dispositivo abre a própria conexão
+com essa máquina ou dispositivo, como faz o `@e2e-dev/mobile`.
 
-| Você quer | Escreva | Comece por |
-| --- | --- | --- |
-| Uma engine em TypeScript | `defineEngine`, definida em um alvo | [Escrevendo uma engine](/writing-an-engine) |
-| Uma engine TypeScript em um processo próprio | `defineEngine`, servida com `serveEngine` | [Sirva uma engine TypeScript](/reference/engine-protocol#serve-a-typescript-engine) |
-| Uma engine em outra linguagem, ou em um dispositivo | Um servidor que responde às mensagens do protocolo | [Escreva um servidor em outra linguagem](/reference/engine-protocol#write-a-server-in-another-language) |
+## Encontre um tipo
 
-Uma engine criada com `defineEngine` roda no processo do runner. Mesmo assim,
-toda chamada atravessa o protocolo, então uma engine que passa na própria
-suíte de testes não precisa de nada que um servidor em outro lugar não poderia
-receber.
-
-## Encontre um tipo ou uma mensagem
-
-Todo caminho implementa um único contrato, e duas páginas reúnem o contrato
-inteiro:
-
-| Você precisa de | Página |
-| --- | --- |
-| Um membro, hook, capability, tipo ou código de erro do contrato | [`e2e/engine`](/reference/engine) |
-| Os parâmetros e o resultado de uma mensagem, um transporte, ou `connectEngine` e `serveEngine` | [Protocolo de engine](/reference/engine-protocol) |
+Todo membro, hook, tipo e código de erro do contrato está em
+[`e2e/engine`](/reference/engine).
 
 ## Próximos passos
 
@@ -47,7 +27,7 @@ inteiro:
   <Card title="Escrevendo uma engine" icon="code" href="/writing-an-engine">
     Construa uma engine com `defineEngine`, passo a passo.
   </Card>
-  <Card title="Servidores de engine" icon="network-wired" href="/reference/engine-protocol#engine-servers">
-    Rode uma engine em outro processo, outra máquina ou outra linguagem.
+  <Card title="e2e/engine" icon="book" href="/reference/engine">
+    Consulte um membro, hook, tipo ou código de erro.
   </Card>
 </CardGroup>

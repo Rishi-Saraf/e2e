@@ -17,8 +17,8 @@ import { expect } from 'e2e';
 import { PREFIX } from './helpers.ts';
 
 test.describe('frame goto', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should continue after client redirect', async ({ browser }) => {
-    await browser.route('**/frames/script.js', (route) => route.continue({ url: `${PREFIX}/never` }));
+  test('should continue after client redirect', async ({ context, browser }) => {
+    await context.route('**/frames/script.js', (route) => route.continue({ url: `${PREFIX}/never` }));
     const url = `${PREFIX}/frames/child-redirect.html`;
     const error = await browser.goto(url, { timeout: 5000, waitUntil: 'networkidle' }).catch((caught: unknown) => caught);
     expect(String(error)).toContain('timed out in browser.goto');

@@ -31,7 +31,7 @@ JSON 格式的已保存订阅登录信息，即 `oauth.json` 的内容，供无�
 
 - `e2e/oauth/*` 模型和 `e2e models` 会读取它，替代 `$XDG_CONFIG_HOME/e2e/oauth.json`。
 - `e2e login` 和 `e2e logout` 拒绝更改它。
-- 刷新后的令牌不会写回。
+- 刷新后的令牌不会写回。自 `e2e` 0.27.0 起，同一进程中的所有模型会共享这些令牌；更早版本按模型分别刷新，因此第二个模型可能会发送已被第一个模型轮换过的令牌。
 
 #### `OPENCODE_API_KEY`
 
@@ -88,7 +88,8 @@ OpenCode Console 服务账户 API 密钥或 OpenCode Go 订阅 API 密钥。`ope
 | `NO_COLOR` | `NO_COLOR=1` | set | CLI 使用纯文本输出。未设置时，TTY 或 CI 中启用颜色，通过管道输出时关闭颜色 |
 | `FORCE_COLOR` | `FORCE_COLOR=1` | set | 即使通过管道输出，CLI 也使用彩色输出 |
 | `TERM` | `TERM=dumb` | value | `dumb` 让 `e2e init` 显示静态标志，不播放动画，与 CI 中一样 |
-| `GITHUB_SHA`、`GITHUB_HEAD_REF`、`GITHUB_REF_NAME` | `GITHUB_REF_NAME=main` | value | 当 `git` 无法读取项目根目录时，报告在 `run.git` 下记录的提交和分支。`GITHUB_HEAD_REF` 优先于 `GITHUB_REF_NAME` |
+| `GITHUB_SHA`、`GITHUB_HEAD_REF`、`GITHUB_REF_NAME` | `GITHUB_REF_NAME=main` | value | 当 `git` 无法读取项目根目录时，报告在 `run.git` 下记录的提交和分支（`e2e` 0.27.0 之前为 `run.vcs`）。`GITHUB_HEAD_REF` 优先于 `GITHUB_REF_NAME` |
+| `GITHUB_ACTIONS`、`GITLAB_CI`、`CIRCLECI`、`BUILDKITE` | `GITLAB_CI=true` | `true` | 报告在 `run.ci` 下记录的 CI 提供方，包含从该提供方自身变量读取的运行 ID、作业、运行页面和拉取请求（PR），在 GitHub Actions 上还包含运行尝试次数。`run-started` 也会携带它。自 `e2e` 0.27.0 起可用 |
 | `NODE_DEBUG` | `NODE_DEBUG=child_process` | value | Node 自身的调试输出。启用 `child_process` 时，Node 会输出运行所启动的每个进程的环境变量；启用 `net` 时，会输出 `node:http` 请求的请求头（包括 API 密钥）。在 e2e 写入的输出中，机密值和[提供方密钥](/reference/security#provider-keys)会被脱敏，其余内容不会；调用 `openHost` 的程序保留自己的 stderr。`e2e run`、`e2e mcp` 和 `openHost` 会在 stderr 上警告一次并继续。`acp()` 启动的智能体绝不会收到此变量 |
 
 `--debug` 和 `--ai-trace` 是标志，不是变量；参阅 [CLI](/reference/cli#e2e-run)。

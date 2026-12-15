@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { failure } from './helpers.ts';
 
 test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/controls');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/controls');
   });
 
   test('a secondary tap opens the context menu', async ({ screen }) => {
@@ -128,9 +128,9 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).toBeFocused();
   });
 
-  test('blur removes focus only from the matched node', async ({ browser }) => {
-    const first = browser.locator('#first');
-    const second = browser.locator('#second');
+  test('blur removes focus only from the matched node', async ({ screen }) => {
+    const first = screen.locator('#first');
+    const second = screen.locator('#second');
 
     await first.focus();
     await expect(first).toBeFocused();
@@ -141,10 +141,10 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).not.toBeFocused();
   });
 
-  test('blur works on an input matched by its current value', async ({ browser, screen }) => {
+  test('blur works on an input matched by its current value', async ({ screen }) => {
     const first = screen.getByLabel('First');
     await first.fill('Find by value');
-    await browser.evaluate("() => { document.querySelector('#first').blur = () => {}; }");
+    await screen.evaluate("() => { document.querySelector('#first').blur = () => {}; }");
     await first.focus();
     await expect(first).toBeFocused();
 
@@ -152,8 +152,8 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).not.toBeFocused();
   });
 
-  test('blur removes focus from MathML matched by label', async ({ browser, screen }) => {
-    await browser.evaluate(`() => {
+  test('blur removes focus from MathML matched by label', async ({ screen }) => {
+    await screen.evaluate(`() => {
       document.body.insertAdjacentHTML('beforeend', '<math><mi tabindex="0" aria-label="Formula" id="term">x</mi></math>');
       document.querySelector('#term').focus();
     }`);
@@ -180,7 +180,7 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(log).toHaveText('Escape');
   });
 
-  test('a link reads back its attributes, accessible name, classes, and text', async ({ screen, browser }) => {
+  test('a link reads back its attributes, accessible name, classes, and text', async ({ screen }) => {
     const docs = screen.getByRole('link', 'Documentation');
     await expect(docs).toHaveAttribute('data-kind', 'external');
     await expect(docs).toHaveAttribute('href');
@@ -188,9 +188,9 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(docs).not.toHaveAttribute('hidden');
     await expect(docs).toHaveAccessibleName('Documentation');
     await expect(docs).toHaveText('Docs');
-    await expect(browser).toHaveClass(docs, 'link primary');
-    await expect(browser).toHaveClass(docs, /primary/);
-    await expect(browser).not.toHaveClass(docs, /secondary/);
+    await expect(screen).toHaveClass(docs, 'link primary');
+    await expect(screen).toHaveClass(docs, /primary/);
+    await expect(screen).not.toHaveClass(docs, /secondary/);
 
     expect(await docs.getAttribute('data-kind')).toBe('external');
     expect(await docs.getAttribute('data-missing')).toBeNull();

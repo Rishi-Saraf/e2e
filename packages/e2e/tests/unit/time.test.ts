@@ -4,6 +4,7 @@ import {
   budgetText,
   checkStepTimeout,
   Deadline,
+  MAX_TIMER_MS,
   stepTimeout,
   POLL_INTERVAL_MS,
   pollCondition,
@@ -314,6 +315,44 @@ describe('pollCondition', () => {
     await assertion;
   });
 
+  it('fails with its own error when its call\'s budget runs out at its deadline, and stays cancelled on a bare abort', async () => {
+    vi.useFakeTimers();
+    // An EngineCall's signal aborts with the call's timeout at the same moment a deadline of the same budget ends, its timer first.
+    const budget = new AbortController();
+    const deadline = new Deadline(500);
+    setTimeout(() => budget.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 500ms budget', { retryable: false })), 500);
+    const sleeping = pollCondition({ deadline, signal: budget.signal, negated: false, evaluate: async () => false, onTimeout: () => new Error('poll timed out') });
+    const slept = expect(sleeping).rejects.toThrow('poll timed out');
+    await vi.advanceTimersByTimeAsync(1000);
+    await slept;
+
+    // A read the budget's end cuts short after one completed ends the poll the same way, with that read as the cause.
+    const reading = new AbortController();
+    let reads = 0;
+    const cutShort = pollCondition({
+      deadline: new Deadline(5_000),
+      signal: reading.signal,
+      negated: false,
+      evaluate: async () => {
+        reads += 1;
+        if (reads === 1) return false;
+        reading.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false }));
+        throw new EngineError('NODE_STALE', 'the read was cut short', { retryable: true });
+      },
+      onTimeout: (cause) => new Error(`poll timed out: ${String((cause as Error | undefined)?.message)}`),
+    });
+    const cut = expect(cutShort).rejects.toThrow('poll timed out: the read was cut short');
+    await vi.advanceTimersByTimeAsync(1000);
+    await cut;
+
+    const cancelled = new AbortController();
+    const bare = pollCondition({ deadline: new Deadline(5_000), signal: cancelled.signal, negated: false, evaluate: async () => false, onTimeout: () => new Error('unused') });
+    const stays = expect(bare).rejects.toMatchObject({ code: 'CANCELLED' });
+    await vi.advanceTimersByTimeAsync(10);
+    cancelled.abort();
+    await stays;
+  });
+
   it('ends on the last sample when the deadline cuts a read off, and fails on a read the deadline did not cut', async () => {
     vi.useFakeTimers();
     const cut = new EngineError('OPERATION_TIMEOUT', 'locate timed out', { retryable: false });
@@ -523,5 +562,20 @@ describe('withTimeout', () => {
     const assertion = expect(promise).rejects.toThrow('too slow');
     await vi.advanceTimersByTimeAsync(250);
     await assertion;
+  });
+
+  it('waits out a finite timeout longer than one timer can hold, instead of firing at once', async () => {
+    const outcome = (pending: Promise<unknown>) => pending.then(() => 'settled', (error: unknown) => String(error));
+    const early = withTimeout(new Promise<never>(() => {}), MAX_TIMER_MS + 1, () => new Error('too slow'));
+    expect(await Promise.race([outcome(early), sleep(50).then(() => 'waiting')])).toBe('waiting');
+
+    vi.useFakeTimers();
+    const late = outcome(withTimeout(new Promise<never>(() => {}), MAX_TIMER_MS + 1000, () => new Error('too slow')));
+    let settled: string | undefined;
+    void late.then((value) => (settled = value));
+    await vi.advanceTimersByTimeAsync(MAX_TIMER_MS + 999);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe('Error: too slow');
   });
 });

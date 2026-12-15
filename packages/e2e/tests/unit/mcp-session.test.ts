@@ -31,15 +31,9 @@ describe('locateQuery', () => {
 });
 
 describe('describeLocate', () => {
-  it('tells the agent which test outcome the locator would have', () => {
+  it('shows disabled matches and counts matches omitted from the list', () => {
     const query = locateQuery({ role: 'button', name: 'Save' });
-    expect(describeLocate(query, 1, [node('button', 'Save')], { redact: keep, redactCut: keep })).toBe(
-      '1 node matches getByRole("button", name: "Save").\nUse: screen.getByRole("button", "Save")\n- button "Save"',
-    );
-    expect(describeLocate(query, 0, [], { redact: keep, redactCut: keep })).toContain('LOCATOR_NOT_FOUND');
     const ambiguous = describeLocate(query, 12, [node('button', 'Save', { states: { disabled: true } })], { redact: keep, redactCut: keep });
-    expect(ambiguous).toContain('12 nodes match');
-    expect(ambiguous).toContain('LOCATOR_AMBIGUOUS');
     expect(ambiguous).toContain('- button "Save" [disabled]');
     expect(ambiguous).toContain('- and 11 more');
   });

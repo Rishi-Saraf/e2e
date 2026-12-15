@@ -28,6 +28,11 @@ pub fn running(_path: Option<&str>, _target: Option<&str>) -> Outcome<Vec<serde_
     Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "attaching to a running copy of an app is not supported on Windows"))
 }
 
+/// Sends a running app the reopen event. Not on Windows, where no session attaches to a running copy.
+pub fn reopen(_pid: i32, _started: Option<u64>, _input_id: Option<u32>, _deadline: Instant) -> Outcome<serde_json::Value> {
+    Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "reopening a running copy of an app is not supported on Windows"))
+}
+
 /// What `launch` was asked to start.
 pub struct LaunchRequest {
     /// An `.exe` path, launched as it is.

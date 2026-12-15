@@ -95,7 +95,7 @@ interface PollOwner {
   /** Set inside one `expect.poll` read or `toPass` block: the steps it calls are part of the poll or block, which `e2e run --step` never holds. */
   readonly reading?: true;
   /** Signal for cancelling steps when a poll read or `toPass` try is cut short. */
-  readonly readSignal?: AbortSignal | undefined;
+  readonly readSignal?: AbortSignal;
   /** Set for work that outlives the test it started in, a worker fixture: what it opens is its own to end. */
   readonly outlives?: true;
 }
@@ -103,7 +103,7 @@ interface PollOwner {
 /** The runner's async context, shared through `globalThis` so a test module's copy of `expect` reads it. */
 interface PollScopes {
   current(): PollScope | undefined;
-  read<T>(run: () => T, signal?: AbortSignal): T;
+  read<T>(run: () => T, signal: AbortSignal): T;
   reading(): boolean;
   readSignal(): AbortSignal | undefined;
   outlives(): boolean;
@@ -164,25 +164,17 @@ export function currentPollScope(): PollScope | undefined {
   return slot.get(globalThis)?.current();
 }
 
-/**
- * Runs one `expect.poll` read or `toPass` block, marked so `insidePollRead` sees it in every
- * step the read or block calls. A runner from before the marker publishes a slot
- * without it, and the read or block then runs unmarked.
- */
+/** Runs one `expect.poll` read or `toPass` block, marked so `insidePollRead` sees it in every step the read or block calls. */
 export function pollRead<T>(run: () => T, signal: AbortSignal): T {
-  const shared: Partial<PollScopes> | undefined = slot.get(globalThis);
-  if (shared === undefined) return scopes.read(run, signal);
-  return typeof shared.read === 'function' ? shared.read(run, signal) : run();
+  return (slot.get(globalThis) ?? scopes).read(run, signal);
 }
 
 /**
  * Whether this async context is work that outlives the test it started in,
- * such as a worker fixture set up by the first test that names it. A runner
- * from before the marker publishes a slot without it, and nothing is then.
+ * such as a worker fixture set up by the first test that names it.
  */
 export function outlivesTest(): boolean {
-  const shared: Partial<PollScopes> | undefined = slot.get(globalThis);
-  return typeof shared?.outlives === 'function' && shared.outlives();
+  return slot.get(globalThis)?.outlives() === true;
 }
 
 /**
@@ -196,12 +188,10 @@ export function leftRunning(): boolean {
 
 /** Whether this async context is inside an `expect.poll` read or a `toPass` block. */
 export function insidePollRead(): boolean {
-  const shared: Partial<PollScopes> | undefined = slot.get(globalThis);
-  return typeof shared?.reading === 'function' && shared.reading();
+  return slot.get(globalThis)?.reading() === true;
 }
 
 /** Returns the signal for the poll read or `toPass` try in the current async context. */
 export function pollReadSignal(): AbortSignal | undefined {
-  const shared: Partial<PollScopes> | undefined = slot.get(globalThis);
-  return shared?.readSignal?.();
+  return slot.get(globalThis)?.readSignal();
 }

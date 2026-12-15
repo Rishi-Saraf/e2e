@@ -1,0 +1,189 @@
+---
+title: Resend से ईमेल टेस्ट करें
+sidebarTitle: Resend
+description: Resend SDK से वे ईमेल टेस्ट करें जो आपका ऐप भेजता है और रिसीव करता है।
+---
+
+आप अपने टेस्ट में [Resend SDK](https://resend.com/docs/send-with-nodejs) का
+इस्तेमाल करके वे ईमेल पढ़ सकते हैं जो आपका ऐप [Resend](https://resend.com) के
+ज़रिए भेजता है।
+
+इस गाइड में हम एक यूनीक टेस्ट ईमेल एड्रेस बनाते हैं और Resend SDK से ईमेल चेक
+करते हैं।
+
+## अपना अकाउंट कनेक्ट करें
+
+Resend SDK से ईमेल पढ़ने के लिए आपको फ़ुल-ऐक्सेस API key चाहिए। इसलिए टेस्ट
+चलाने से पहले एक फ़ुल-ऐक्सेस [Resend API key](https://resend.com/api-keys)
+बनाएँ और उसे `RESEND_API_KEY` एनवायरनमेंट वेरिएबल में सेट करें।
+
+## इंस्टॉलेशन
+
+SDK इंस्टॉल करने के लिए चलाएँ:
+
+<CodeGroup>
+```bash npm
+npm install --save-dev resend
+```
+
+```bash pnpm
+pnpm add -D resend
+```
+
+```bash bun
+bun add -d resend
+```
+
+</CodeGroup>
+
+## e2e कॉन्फ़िगर करें
+
+इसके बाद हम `registerProviderKey` से API key रजिस्टर करते हैं, ताकि e2e उसे
+रिपोर्ट, ट्रेस और मॉडल इनपुट से छिपा दे। फिर उसे `inheritEnv` से अपने ऐप को
+पास करें:
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { registerProviderKey } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+
+registerProviderKey('resend', process.env.RESEND_API_KEY);
+
+export default defineConfig({
+  projectId: 'dev.example.signup',
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          inheritEnv: ['RESEND_API_KEY'],
+          env: { PORT: '{port}' },
+        },
+      },
+    },
+  ],
+});
+```
+
+## भेजा गया ईमेल पढ़ें
+
+अब हम ऐसा टेस्ट लिख सकते हैं जो `delivered+<id>@resend.dev` जैसे यूनीक
+[Resend टेस्ट एड्रेस](https://resend.com/docs/dashboard/emails/send-test-emails)
+से साइन अप करता है। हमारा ऐप अभी भी अपने
+[वेरिफ़ाइड डोमेन](https://resend.com/docs/dashboard/domains/introduction) से ही
+भेजता है, लेकिन ईमेल किसी असली इनबॉक्स में नहीं जाता। डिलीवरी में थोड़ा वक़्त
+लगता है, इसलिए हम `toPass()` में ईमेल का इंतज़ार करते हैं और फिर उसे
+`emails.get()` से पढ़ते हैं:
+
+```ts title="tests/signup.e2e.ts"
+import { randomUUID } from 'node:crypto';
+import { expect, test } from 'e2e';
+import { Resend } from 'resend';
+
+const resend = new Resend(process.env.RESEND_API_KEY);
+
+test('signing up sends a welcome email', async ({ app, screen }) => {
+  const address = `delivered+${randomUUID()}@resend.dev`;
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Email' }).fill(address);
+  await screen.getByRole('button', { name: 'Sign up' }).click();
+
+  let id = '';
+
+  await expect(async () => {
+    const { data, error } = await resend.emails.list({ limit: 100 });
+
+    expect(error).toBeNull();
+
+    const sent = data?.data.find((email) => email.to.includes(address));
+
+    expect(sent?.last_event).toBe('delivered');
+    id = sent?.id ?? '';
+  }).toPass();
+
+  const { data: email, error } = await resend.emails.get(id);
+
+  expect(error).toBeNull();
+  expect(email?.subject).toMatch(/welcome/i);
+  expect(email?.html).toContain('Confirm your email');
+});
+```
+
+यहाँ हम हर Resend कॉल के बाद `error` चेक करते हैं, क्योंकि एरर थ्रो होने के
+बजाय हमें `{ data, error }` वापस मिलता है।
+
+यह टेस्ट करने के लिए कि हमारा ऐप बाउंस या स्पैम रिपोर्ट को कैसे संभालता है, हम
+इसकी जगह `bounced+<id>@resend.dev` या `complained+<id>@resend.dev` से साइन अप
+कर सकते हैं। फिर हम असर्ट करते हैं कि `last_event` `'delivered'` के बजाय
+`'bounced'` या `'complained'` हो।
+
+<Note>
+  डोमेन वेरिफ़ाई करने से पहले भी हमारा ऐप `onboarding@resend.dev` से इन टेस्ट
+  एड्रेस पर ईमेल भेज सकता है।
+</Note>
+
+## असली ईमेल रिसीव करें
+
+अगर हमें ईमेल को वैसे ही टेस्ट करना है जैसे रिसीपिएंट को दिखता है, तो हम इसे
+अपनी टीम के `<id>.resend.app` डोमेन के किसी एड्रेस पर या किसी ऐसे दूसरे डोमेन
+पर भेज सकते हैं जो
+[Resend से ईमेल रिसीव करता है](https://resend.com/docs/dashboard/receiving/introduction)।
+यहाँ हमारे ऐप को अपने वेरिफ़ाइड डोमेन से भेजना ज़रूरी है, क्योंकि
+`onboarding@resend.dev` सिर्फ़ टेस्ट एड्रेस पर ही भेजता है। इसके बाद हम ईमेल
+आने का इंतज़ार करते हैं और उसे `emails.receiving` से पढ़ते हैं:
+
+```ts
+const address = `${randomUUID()}@<id>.resend.app`;
+
+// Sign up with the address, then:
+
+let id = '';
+
+await expect(async () => {
+  const { data, error } = await resend.emails.receiving.list({ to: [address] });
+
+  expect(error).toBeNull();
+  expect(data?.data).toHaveLength(1);
+  id = data?.data[0]?.id ?? '';
+}).toPass();
+
+const { data: email, error } = await resend.emails.receiving.get(id);
+
+expect(error).toBeNull();
+expect(email?.subject).toMatch(/welcome/i);
+expect(email?.html).toContain('Confirm your email');
+```
+
+## सीमाएँ
+
+- हमें `emails.list` से एक पेज पर ज़्यादा से ज़्यादा 100 ईमेल ही मिलते हैं,
+  और हम रिसीपिएंट के हिसाब से फ़िल्टर नहीं कर सकते। हमें अपने टेस्ट एक
+  डेडिकेटेड Resend टीम पर चलाने चाहिए, ताकि बाकी ईमेल हमारे टेस्ट ईमेल को पहले
+  पेज से बाहर न धकेल दें।
+- हमारी टीम की सारी API keys, जिनमें हमारे ऐप की इस्तेमाल की हुई key भी शामिल
+  है, Resend की [रेट लिमिट](https://resend.com/docs/api-reference/rate-limit)
+  शेयर करती हैं। जब कोई टेस्ट ईमेल का इंतज़ार करता है, तो `toPass()` पहले सेकंड
+  में लगभग चार बार और उसके बाद हर सेकंड एक बार चेक करता है। इसलिए अगर हम कई
+  ईमेल टेस्ट पैरेलल में चलाएँ, तो ईमेल भेजते समय हमारे ऐप को `429` मिल
+  सकता है। ऐसा होने पर हम `workers` कम कर सकते हैं या कम ईमेल टेस्ट चला सकते
+  हैं।
+- टेस्ट ईमेल और रिसीव हुए ईमेल, दोनों हमारे Resend कोटा में गिने जाते हैं।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="Resend उदाहरण" icon="github" href="https://github.com/resend/resend-examples/tree/main/e2e-resend-examples/typescript">
+    Resend का मेंटेन किया हुआ एक Next.js ईमेल वेरिफ़िकेशन ऐप, जिसके टेस्ट हर कोड को असली इनबॉक्स से पढ़ते हैं।
+  </Card>
+  <Card title="ब्लॉक रीट्राई करना" href="/reference/expect#retrying-a-block">
+    `toPass()` असर्शन को पास होने या टेस्ट के टाइमआउट होने तक कैसे रीट्राई करता है।
+  </Card>
+  <Card title="कॉन्फ़िग रेफ़रेंस" href="/reference/config#command">
+    `app.command` पर `inheritEnv` और `env` से अपने ऐप को एनवायरनमेंट वेरिएबल कैसे पास करें।
+  </Card>
+</CardGroup>

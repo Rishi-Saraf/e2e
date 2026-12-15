@@ -84,11 +84,6 @@ describe('buildPrompt', () => {
     expect(promptAt('https://app.test/tasks', { withholdTree: true })).not.toContain('/tasks"');
   });
 
-  it('tells a judgment and an extraction what the location is evidence for', () => {
-    expect(JUDGMENT_REQUEST).toContain("The observation's location is the address of the screen: it is evidence only for an instruction about the address or route");
-    expect(EXTRACT_REQUEST).toContain("The observation's location is the address of the screen: take a value from it only when the instruction asks about the address or route.");
-  });
-
   it('cuts a long rejected response without splitting an emoji in half, wherever the emoji falls', () => {
     const responseLine = (before: number): string | undefined => {
       const rawText = `${'a'.repeat(before)}🙂${'b'.repeat(100)}`;

@@ -3,14 +3,29 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAgentDeviceClient } from 'agent-device';
 import { expect, it } from 'vitest';
-import type { EngineFixtureContext, OperationContext } from '@e2e-dev/core/engine';
-import type { Device } from '../../src/device.ts';
-import { buildEngine } from '../../src/engine.ts';
-import { AgentDeviceSurface } from '../../src/surface.ts';
+import type { EngineCall } from '@e2e-dev/core/engine';
+import { buildEngine, mobileRuntime } from '../../src/engine.ts';
+import type { AgentDeviceClient, MobileOptions } from '../../src/options.ts';
+import type { MobileHandle } from '../../src/handle.ts';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { boot } from '../helpers/harness.ts';
+import { deviceOn, PROJECT_ROOT, stepFactory } from '../helpers/harness.ts';
 
-it.each(['caller abort', 'input deadline', 'device fixture abort'] as const)('cancels a pending press at the SDK boundary after %s', async (reason) => {
+/** A worker on the one scripted device, its handle open, and a way to end both. */
+async function opened(options: MobileOptions, client: AgentDeviceClient, bundleId: string): Promise<{ handle: MobileHandle; dispose(): Promise<void> }> {
+  const engine = buildEngine(mobileRuntime(options, () => client));
+  const worker = await engine.start!({
+    app: { declared: { bundleId } },
+    projectRoot: PROJECT_ROOT,
+    worker: { binding: {}, session: 'input-cancel', runId: 'run', targetName: options.platform },
+    headed: false,
+    signal: new AbortController().signal,
+    onEvent: () => undefined,
+  });
+  const handle = await worker.open({ signal: new AbortController().signal });
+  return { handle, dispose: () => worker.dispose({ signal: AbortSignal.timeout(1_000) }) };
+}
+
+it.each(['caller abort', 'input deadline', 'context.device abort'] as const)('cancels a pending press at the SDK boundary after %s', async (reason) => {
   const stateDir = mkdtempSync(path.join(tmpdir(), 'e2e-input-cancel-'));
   let releaseRequest!: () => void;
   let markStarted!: () => void;
@@ -20,7 +35,7 @@ it.each(['caller abort', 'input deadline', 'device fixture abort'] as const)('ca
   const finished = new Promise<void>((resolve) => { markFinished = resolve; });
   const controller = new AbortController();
   let delivered = 0;
-  const snapshot = reason === 'device fixture abort'
+  const snapshot = reason === 'context.device abort'
     ? {
       ...SETTINGS_SNAPSHOT,
       nodes: [
@@ -45,23 +60,18 @@ it.each(['caller abort', 'input deadline', 'device fixture abort'] as const)('ca
       return { ok: true, data: {} };
     },
   });
-  const engine = buildEngine(new AgentDeviceSurface({ platform: 'ios', transition: 0, settle: false }, () => client));
-  const operation: OperationContext = { signal: controller.signal, timeoutMs: reason === 'input deadline' ? 100 : 30000, runId: 'run', attemptId: 'a1', origin: 'test' };
+  const operation: EngineCall = { signal: controller.signal, timeoutMs: reason === 'input deadline' ? 100 : 30000, origin: 'test' };
+  const { handle, dispose } = await opened({ platform: 'ios', transition: 0, settle: false }, client, 'Settings');
   try {
-    await boot({ engine, app: { bundleId: 'Settings' } });
-    await engine.session!.restart!(operation);
+    await handle.openApp!({ restart: true }, operation);
     let pressing: Promise<void>;
-    if (reason === 'device fixture abort') {
-      const device = engine.fixtures!['device']!({
-        fixture: (_name: string, value: object) => value,
-        signal: controller.signal,
-        timeouts: { action: 30_000 },
-      } as unknown as EngineFixtureContext) as Device;
+    if (reason === 'context.device abort') {
+      const device = deviceOn(handle, stepFactory(controller.signal));
       pressing = device.dismissKeyboard();
     } else {
-      const [target] = await engine.locate!({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'ABOUT', exact: true } } }, operation);
+      const [target] = await handle.locate!({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'ABOUT', exact: true } } }, operation);
       expect(target).toBeDefined();
-      pressing = engine.perform!(target!.ref, { kind: 'tap' }, operation);
+      pressing = handle.perform!(target!.ref, { kind: 'tap' }, operation);
     }
     const rejected = expect(pressing).rejects.toMatchObject({ code: reason === 'input deadline' ? 'ACTION_MAY_HAVE_COMMITTED' : 'CANCELLED' });
     await started;
@@ -73,7 +83,7 @@ it.each(['caller abort', 'input deadline', 'device fixture abort'] as const)('ca
     expect(delivered).toBe(0);
   } finally {
     releaseRequest();
-    await engine.dispose!({ signal: new AbortController().signal, timeoutMs: 1000 });
+    await dispose();
     rmSync(stateDir, { recursive: true, force: true });
   }
 });
@@ -100,16 +110,11 @@ it('cancels a hardware button press still pending when the input budget runs out
       return { ok: true, data: {} };
     },
   });
-  const engine = buildEngine(new AgentDeviceSurface({ platform: 'android', transition: 0, settle: false }, () => client));
-  const operation: OperationContext = { signal: new AbortController().signal, timeoutMs: 30000, runId: 'run', attemptId: 'a1', origin: 'test' };
+  const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 30000, origin: 'test' };
+  const { handle, dispose } = await opened({ platform: 'android', transition: 0, settle: false }, client, 'com.android.settings');
   try {
-    await boot({ engine, app: { bundleId: 'com.android.settings' } });
-    await engine.session!.restart!(operation);
-    const device = engine.fixtures!['device']!({
-      fixture: (_name: string, value: object) => value,
-      signal: new AbortController().signal,
-      timeouts: { action: 100 },
-    } as unknown as EngineFixtureContext) as Device;
+    await handle.openApp!({ restart: true }, operation);
+    const device = deviceOn(handle, stepFactory(new AbortController().signal, 100));
     const rejected = expect(device.pressButton('power')).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     await started;
     await rejected;
@@ -119,7 +124,7 @@ it('cancels a hardware button press still pending when the input budget runs out
     expect(delivered).toBe(0);
   } finally {
     releaseRequest();
-    await engine.dispose!({ signal: new AbortController().signal, timeoutMs: 1000 });
+    await dispose();
     rmSync(stateDir, { recursive: true, force: true });
   }
 });

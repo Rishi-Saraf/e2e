@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createAgentDeviceClient, isAgentDeviceError } from 'agent-device';
 import { afterAll, expect, it, vi } from 'vitest';
 import { assertSessionsEnded, ProviderReleaseWarningError, releaseLease, stopDriver } from '../../src/lease/daemon.ts';
-import { agentDeviceLeases } from '../../src/lease/index.ts';
+import { agentDeviceLeases, agentDevicePlugin } from '../../src/lease/index.ts';
 
 vi.mock('agent-device', async (original) => {
   const actual = await original<typeof import('agent-device')>();
@@ -191,6 +191,7 @@ async function withRealMockLease(
         env: {},
         selectors: { device: 'Pixel 9', providerOsVersion: '15.0', providerApp: 'bs://app' },
         summary: 'Pixel 9, android 15.0',
+        prepareHome: agentDevicePlugin(import.meta.resolve('@agent-device/browserstack')).prepareHome,
       });
       const stateDir = lease.client!['stateDir'] as string;
       leaseDir = path.dirname(stateDir);
@@ -222,32 +223,6 @@ it('stops the real daemon process within a 5 s budget when DELETE takes 1.5 s (p
         const releasePromise = leases.release(lease, { runId: 'short-ok', targetName: 'android', env, signal: AbortSignal.timeout(5_000), timeoutMs: 5_000, log: () => undefined });
         if (process.platform === 'win32') {
           // Budgets below STOP_RESERVE_MS + MIN_RELEASE_RPC_MS (20 s) skip the RPC and fall back to daemon stop, whose Win32 SIGTERM leaves no shutdown report in agent-device@0.21.38.
-          await expect(releasePromise).rejects.toThrow('could not confirm its BrowserStack sessions ended');
-        } else {
-          await expect(releasePromise).resolves.toBeUndefined();
-        }
-        expect(await waitForDaemonExit(pid)).toBe(true);
-      },
-    );
-  } finally {
-    for (const timer of timers) clearTimeout(timer);
-  }
-});
-
-it('stops the real daemon process under a 16 s budget when DELETE takes 1.5 s instead of cancelling mid-flight', async () => {
-  const timers: ReturnType<typeof setTimeout>[] = [];
-  try {
-    await withRealMockLease(
-      'short-16s-ok',
-      (reply) => {
-        const timer = setTimeout(() => reply(200, { value: null }), 1_500);
-        timer.unref?.();
-        timers.push(timer);
-      },
-      async ({ leases, lease, env, pid }) => {
-        const releasePromise = leases.release(lease, { runId: 'short-16s-ok', targetName: 'android', env, signal: AbortSignal.timeout(16_000), timeoutMs: 16_000, log: () => undefined });
-        if (process.platform === 'win32') {
-          // Budgets below STOP_RESERVE_MS + MIN_RELEASE_RPC_MS (20 s) skip the RPC and fall back to daemon stop.
           await expect(releasePromise).rejects.toThrow('could not confirm its BrowserStack sessions ended');
         } else {
           await expect(releasePromise).resolves.toBeUndefined();

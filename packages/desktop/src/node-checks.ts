@@ -4,7 +4,7 @@
  * is handed it.
  */
 
-import { OBSERVED_NAME_LIMIT, OBSERVED_TEXT_LIMIT, type SemanticNode } from '@e2e-dev/core/engine';
+import { OBSERVED_NAME_LIMIT, OBSERVED_TEXT_LIMIT, resolveExpression, type LocatorExpression, type SemanticNode } from '@e2e-dev/core/engine';
 import type { NodeBinding, Rect } from './nodes.ts';
 
 /**
@@ -80,4 +80,43 @@ export function sameRects(a: readonly Rect[] | undefined, b: readonly Rect[]): b
     const other = b[index]!;
     return rect.x === other.x && rect.y === other.y && rect.width === other.width && rect.height === other.height;
   });
+}
+
+/**
+ * Whether a locator's matches in a read that left out items of a long list
+ * out of view (`childrenOutOfView`) are all it would match in the whole
+ * window. Every item left out is hidden, so an expression whose matches are
+ * never hidden (a role query, or one asked to be `visible`) misses none of
+ * them, when its scope, if any, is whole too: a scope's missed match could
+ * change which nodes the query searches (the first match of a text scope
+ * could be an item left out). Nor does an index or a union of such
+ * expressions miss one. A filter on what a
+ * node holds is whole only when none of its candidates holds a list with
+ * items left out. Any other expression (a text or test id query, which match
+ * hidden nodes, or a selector) could miss one.
+ */
+export function wholeInReadWithItemsOutOfView(expression: LocatorExpression, root: SemanticNode): boolean {
+  switch (expression.kind) {
+    case 'query':
+      return (
+        (expression.query.kind === 'role' || expression.query.visible === true) &&
+        (expression.scope === undefined || wholeInReadWithItemsOutOfView(expression.scope, root))
+      );
+    case 'index':
+      return wholeInReadWithItemsOutOfView(expression.source, root);
+    case 'union':
+      return wholeInReadWithItemsOutOfView(expression.left, root) && wholeInReadWithItemsOutOfView(expression.right, root);
+    case 'filter': {
+      if (!wholeInReadWithItemsOutOfView(expression.source, root)) return false;
+      const conditions = [expression.has, expression.hasNot, expression.hasText, expression.hasNotText].some((condition) => condition !== undefined);
+      return !conditions || !resolveExpression(expression.source, [root]).some(holdsItemsOutOfView);
+    }
+    default:
+      return false;
+  }
+}
+
+/** Whether a node, or a node under it, left out children out of view. */
+function holdsItemsOutOfView(node: SemanticNode): boolean {
+  return (node.childrenOutOfView ?? 0) > 0 || (node.children ?? []).some(holdsItemsOutOfView);
 }

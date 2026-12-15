@@ -4,24 +4,20 @@ import { attemptBrand } from '../internal/brands.ts';
 import { InfrastructureError, type TestError } from '../internal/errors.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
 import type { AttemptBudget } from '../run/budget.ts';
-import type { AttemptGuests } from '../run/guest-steps.ts';
 import type { PassOptions } from '../types.ts';
 import type { TimeoutChange, TimeoutUpdate } from '../internal/test-timeout.ts';
 import type { SoftFailures } from './soft.ts';
-import type { PollScope } from './poll-scope.ts';
 
 export interface PublishedAttempt {
   readonly attemptId: string;
-  /** Host preparation may overlap a hosted attempt, but not a suite attempt. */
-  readonly owner: 'suite' | 'host';
   /** Setup tests owe their sessions and may not skip themselves. */
   readonly testKind: 'test' | 'setup';
   /** The config default for a poll's `timeout`. */
   readonly assertionTimeout: number;
-  /** Config defaults for `toPass`. Absent in an older runner's slot. */
-  readonly toPass?: Readonly<Required<PassOptions>>;
+  /** Config defaults for `toPass`. */
+  readonly toPass: Readonly<Required<PassOptions>>;
   /** Callback for the last failed assertion when the phase timeout is the primary error. */
-  readonly recordSecondaryError?: (error: TestError) => void;
+  readonly recordSecondaryError: (error: TestError) => void;
   /** Read at call time: the running phase's signal and deadline. */
   readonly budget: AttemptBudget;
   /** Where `expect.soft` keeps its failures until the body settles. */
@@ -31,21 +27,12 @@ export interface PublishedAttempt {
   /**
    * Gives the attempt the test timeout `update` makes of the one in force,
    * counted from its start (`test.setTimeout`, `test.slow`), and says what
-   * it did; core words any refusal. Absent in a hosted session, which runs
-   * no e2e test.
+   * it did; core words any refusal. Absent when the running phase cannot
+   * change the timeout.
    */
   readonly setTimeout?: (update: TimeoutUpdate) => TimeoutChange;
   /** Runs `body` as one named step of the attempt (`test.step`); absent where the attempt runs no e2e test. */
   readonly step?: <T>(title: string, body: () => T | Promise<T>) => Promise<T>;
-  /** Hosted callers have no runner-owned body lineage; their polls belong to the session. */
-  readonly polls?: PollScope;
-  /**
-   * Takes in the other sessions the test drives beside its own, the ones a
-   * `launch()` host opens: their steps are recorded with the attempt's own.
-   * A suite's attempt offers it; a hosted one (`openHost`, `e2e mcp`) does
-   * not yet, so a session used there tells nobody.
-   */
-  readonly guests?: AttemptGuests;
 }
 
 /**

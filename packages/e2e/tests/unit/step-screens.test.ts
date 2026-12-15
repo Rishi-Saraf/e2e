@@ -6,14 +6,14 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import type { EngineSnapshot } from '@e2e-dev/core/lib/engine/index';
 import type { Observation } from '@e2e-dev/core/lib/engine/surface';
 import type { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { compareScreens, traceScreen } from '@e2e-dev/core/lib/run/step-screens';
 import { normalizeBaseUrl } from '@e2e-dev/core/lib/internal/urls';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { stubEngine } from '../helpers/fake-engine.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
+import { createFakeEngine, stubEngine } from '../helpers/fake-engine.ts';
 
 /** A screen from listing-like lines, `#id description` each; the description is what the trace compares. */
 const screen = (...lines: string[]) => ({
@@ -168,32 +168,36 @@ describe('the session screen route and environment', () => {
     location: 'com.example.app',
   });
 
-  it('hands every engine screen to the routed sink as a semantic observation, and drops malformed ones', () => {
-    const session = createEngineSession({ engine: stubEngine('phone'), targetName: 'phone', traced: true });
+  it('hands every snapshot event to the routed sink as a semantic observation, and drops malformed ones', async () => {
+    const fake = createFakeEngine();
+    const session = await openEngineSession(fake.engine, { targetName: 'phone', traced: true });
+    expect(fake.opens[0]).toMatchObject({ traced: true });
     const heard: Observation[] = [];
-    session.screens.push(snapshot('before any sink'));
+    fake.emit(0, { type: 'snapshot', snapshot: snapshot('before any sink') });
     session.screens.route((observation) => heard.push(observation));
-    session.screens.push(snapshot('Add'));
-    session.screens.push({ viewport: { width: 1, height: 1 } } as unknown as EngineSnapshot);
-    session.screens.push({ ...snapshot('hidden'), treeUnavailable: true });
+    fake.emit(0, { type: 'snapshot', snapshot: snapshot('Add') });
+    fake.emit(0, { type: 'snapshot', snapshot: { viewport: { width: 1, height: 1 } } as unknown as EngineSnapshot });
+    fake.emit(0, { type: 'snapshot', snapshot: { ...snapshot('hidden'), treeUnavailable: true } });
     expect(heard).toHaveLength(1);
     expect(heard[0]).toMatchObject({ kind: 'semantic', location: 'com.example.app', revision: 's1' });
     session.screens.route(undefined);
-    session.screens.push(snapshot('after'));
+    fake.emit(0, { type: 'snapshot', snapshot: snapshot('after') });
     expect(heard).toHaveLength(1);
   });
 
-  it('takes no screen at all for an attempt that keeps no trace', () => {
-    const session = createEngineSession({ engine: stubEngine('phone'), targetName: 'phone' });
+  it('takes no screen at all for an attempt that keeps no trace', async () => {
+    const fake = createFakeEngine();
+    const session = await openEngineSession(fake.engine, { targetName: 'phone' });
+    expect(fake.opens[0]).not.toHaveProperty('traced');
     const heard: Observation[] = [];
     session.screens.route((observation) => heard.push(observation));
-    session.screens.push(snapshot('Add'));
+    fake.emit(0, { type: 'snapshot', snapshot: snapshot('Add') });
     expect(session.screens.traced).toBe(false);
     expect(heard).toEqual([]);
   });
 
-  it('merges environment facts, overwriting a name, dropping non-strings, and keeping a handful, redacted before they are clipped', () => {
-    const session = createEngineSession({ engine: stubEngine('web'), targetName: 'web' });
+  it('merges environment facts, overwriting a name, dropping non-strings, and keeping a handful, redacted before they are clipped', async () => {
+    const session = await openEngineSession(stubEngine('web'), { targetName: 'web' });
     expect(session.environment.read((text) => text)).toBeUndefined();
     session.environment.push({ browser: 'chromium 140' });
     // A secret that straddles the value's clip: redacted whole first, so no head of it is left.
@@ -207,8 +211,8 @@ describe('the session screen route and environment', () => {
     expect(Object.keys(facts)).toHaveLength(8);
   });
 
-  it('redacts a secret longer than anything held before, whole', () => {
-    const session = createEngineSession({ engine: stubEngine('web'), targetName: 'web' });
+  it('redacts a secret longer than anything held before, whole', async () => {
+    const session = await openEngineSession(stubEngine('web'), { targetName: 'web' });
     const secret = `sk-${'z'.repeat(6000)}`;
     session.environment.push({ token: secret });
     const facts = session.environment.read((text) => text.replaceAll(secret, '<secret:token>'))!;

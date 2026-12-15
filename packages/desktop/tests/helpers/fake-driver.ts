@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawWindow, RunningCopy } from '../../src/driver.ts';
+import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, Pressed, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 /** One scripted answer: an envelope, with what the fake does before it answers. */
@@ -19,6 +19,8 @@ export interface Answer {
   readonly error?: DriverError;
   /** How long the call takes before it answers. */
   readonly sleepMs?: number;
+  /** Holds the answer until this settles, so a test decides when a call ends. */
+  readonly until?: Promise<unknown>;
   /** For `snapshot`: the answer to the same call made with `interactive: true`. */
   readonly interactive?: Answer;
   /** For `screenshot`: writes an opaque black PNG of this size to the call's `path`. */
@@ -29,7 +31,7 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'runningCopies' | 'listWindows' | 'snapshot' | 'act' | 'press' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -127,6 +129,13 @@ export class FakeDriver implements DesktopDriver {
   }
 
 
+  /** What `inDock` answers: false for an app that runs as an accessory, such as a menu bar app. */
+  dock: boolean | null = true;
+
+  inDock(_pid: number): boolean | null {
+    return this.dock;
+  }
+
   processStarted(pid: number): number | null {
     if (this.startsUnreadable || !alive(pid)) return null;
     return this.startTimes.get(pid) ?? 1_000_000 + pid;
@@ -151,12 +160,22 @@ export class FakeDriver implements DesktopDriver {
     return this.answer('runningCopies', [options], ok([]));
   }
 
+  /** An app with a window already, so no event is sent, unless the scenario says otherwise. */
+  reopen(pid: number, started: number | null | undefined, inputId: number | null | undefined, timeoutMs: number): Promise<Envelope<Reopened>> {
+    return this.answer('reopen', [pid, started, inputId, timeoutMs], ok({ sent: false, window: true }));
+  }
+
   listWindows(pid: number): Promise<Envelope<readonly RawWindow[]>> {
     return this.answer('listWindows', [pid], (fake) => ok([{ id: 'w-mine', title: 'Spike Form', pid: fake.pid, is_focused: true }]));
   }
 
   snapshot(options: Parameters<DesktopDriver['snapshot']>[0]): Promise<Envelope<RawSnapshot>> {
     return this.answer('snapshot', [options], snapshotAnswer('macos/appkit-form'));
+  }
+
+  /** An app with no status items, unless the scenario scripts some. */
+  statusItems(options: Parameters<DesktopDriver['statusItems']>[0]): Promise<Envelope<RawSnapshot | null>> {
+    return this.answer('statusItems', [options], ok(null));
   }
 
   act(options: Parameters<DesktopDriver['act']>[0]): Promise<Envelope<unknown>> {
@@ -181,8 +200,12 @@ export class FakeDriver implements DesktopDriver {
     return Promise.resolve({ ok: true, data: {} });
   }
 
-  press(options: Parameters<DesktopDriver['press']>[0]): Promise<Envelope<unknown>> {
+  press(options: Parameters<DesktopDriver['press']>[0]): Promise<Envelope<Pressed>> {
     return this.answer('press', [options], ok({}));
+  }
+
+  releaseClipboard(holder: number): Promise<Envelope<{ readonly restored: boolean }>> {
+    return this.answer('releaseClipboard', [holder], ok({ restored: false }));
   }
 
   /** The input id and budget of each `focusWindow` call, in order. */
@@ -205,6 +228,19 @@ export class FakeDriver implements DesktopDriver {
     return this.answer('pointer', [x, y, kind], ok({}));
   }
 
+  /** The desktop engine never reads the menu bar (`@e2e-dev/electron` does): a call fails the test. */
+  menuBar(): Promise<Envelope<readonly RawMenuItem[]>> {
+    return Promise.reject(new Error('the desktop engine read the menu bar'));
+  }
+
+  menuLevel(): Promise<Envelope<readonly RawMenuLevelItem[]>> {
+    return Promise.reject(new Error('the desktop engine read a menu'));
+  }
+
+  menuClick(): Promise<Envelope<unknown>> {
+    return Promise.reject(new Error('the desktop engine pressed a menu item'));
+  }
+
   screenshot(options: Parameters<DesktopDriver['screenshot']>[0]): Promise<Envelope<{ readonly scale_factor: number }>> {
     return this.answer('screenshot', [options], ok({ scale_factor: 1 }));
   }
@@ -218,6 +254,7 @@ export class FakeDriver implements DesktopDriver {
     if (method === 'snapshot' && (args[0] as { interactive: boolean }).interactive && answer.interactive !== undefined) answer = answer.interactive;
     if (answer.writePng !== undefined) writeFileSync((args[0] as { path: string }).path, blackPng(answer.writePng.width, answer.writePng.height));
     if (answer.sleepMs !== undefined) await new Promise((resolve) => setTimeout(resolve, answer.sleepMs));
+    if (answer.until !== undefined) await answer.until;
     return (answer.ok ? { ok: true, data: answer.data } : { ok: false, error: answer.error ?? { code: 'INTERNAL', message: 'failed' } }) as Envelope<T>;
   }
 }

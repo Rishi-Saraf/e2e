@@ -6,7 +6,7 @@
     {
       "name": "e2e",
       "source": "./plugins/e2e",
-      "description": "Write, run, and debug end-to-end tests for web and mobile apps with e2e."
+      "description": "Write, run and debug tests. Installs the pinned e2e CLI in Claude's plugin cache and starts its MCP server. Asks before saving a telemetry ID, installing other tools or writing config, skills, tests or reports."
     }
   ]
 }

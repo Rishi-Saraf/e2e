@@ -36,7 +36,7 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 
 不运行 `init` 时，也可以用 `npx skills add e2e-inc/e2e` 安装技能并手动添加该行，或运行 `npx e2e guide [topic]` 输出技能内容。包中还在 `node_modules/e2e/docs/` 下附带了这些文档的离线副本。
 
-Claude Code、Codex 和 Cursor 也可以将这三个 e2e 技能作为[插件](/reference/cli#plugins-and-skill-registries)安装，pnpm 还可以[链接技能](/reference/cli#skills-linked-by-pnpm)，无需保留副本。
+Claude Code、Codex 和 Cursor 也可以将这四个 e2e 技能作为[插件](/reference/cli#plugins-and-skill-registries)安装，pnpm 还可以[链接技能](/reference/cli#skills-linked-by-pnpm)，无需保留副本。
 
 ## 让智能体使用应用
 
@@ -50,7 +50,7 @@ Claude Code、Codex 和 Cursor 也可以将这三个 e2e 技能作为[插件](/r
 | 修复失败的测试 | 从头再点一遍流程 | 运行测试并在失败处停下 |
 | 在拉取请求（PR）中展示改动 | 纯文字描述 | 录制视频 |
 
-该服务器不需要模型。只有在智能体运行包含未缓存智能体步骤的测试时才需要模型。
+该服务器不需要模型。只有在智能体运行包含未缓存智能体步骤的测试时才需要模型。要通过你编码智能体自身的登录状态运行这些步骤，请参阅[使用你的编码智能体](/subscriptions#use-your-coding-agent)。
 
 ### 注册服务器
 
@@ -136,7 +136,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 
 - **每个测试只测一种行为和一个[目标](/core-concepts#goals)。** 只有在后续步骤需要已知状态时，智能体才会[拆分长流程](/agent-steps#split-a-long-flow-into-goals)。结尾的检查同时也会确认[录制记录](/cache#when-a-recording-is-written)。
 - **命名定位器，不使用固定延时。** 像 `results` 这样在测试中复用两次的定位器会存为 `const`，控件改名时只需修改一处。定位器会自动轮询，操作会等待目标出现，`expect` 会持续重试直到超时。
-- **每个用户使用独立会话，测试中不写机密值。** [准备测试](/authentication)使用 `credentials.user(name)` 登录并保存该用户的会话。像聊天这样的多用户流程会[打开第二个会话](/core#open-a-host-inside-a-test)，并通过 `launch({ secrets })` 获取机密值。
+- **每个用户使用独立会话，测试中不写机密值。** [准备测试](/authentication)使用 `credentials.user(name)` 登录并保存该用户的会话。像聊天这样的多用户流程会[打开第二个会话](/reference/context#create)，并通过 `launch({ secrets })` 获取机密值。
 
 反复修改时，智能体会按行号只运行正在编辑的测试，例如 `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`，这样错误的定位器 5 秒就会失败，而不用等 30 秒。在此期间保持回放缓存开启，测试通过后再去掉 `--action-timeout` 并使用 `--no-cache` 运行一次：参阅[修复测试时重新运行](/cache#rerun-a-test-while-you-fix-it)。
 
@@ -161,6 +161,12 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 ## 迁移已有测试套件
 
 `migrate-to-e2e` 技能每次会话将 Playwright、Cypress、Selenium、Appium、Detox、Maestro 或 TesterArmy 测试套件迁移一部分到 e2e，同时保留旧测试套件继续运行。参阅[让智能体迁移测试套件](/migrate#let-an-agent-migrate-the-suite)。
+
+## 使用桌面应用
+
+`desktop-computer-use` 技能让智能体替你操作电脑上的原生应用，例如“打开计算器并计算 12 × 34”。智能体通过 `e2e mcp` 直接打开应用，无需项目或配置，以文本形式从无障碍树读取控件并对其执行操作；在大多数应用中，你的鼠标指针和键盘仍可自由使用。可通过插件安装，或运行 `npx skills add e2e-inc/e2e --skill desktop-computer-use` 安装。它运行在[桌面引擎](/desktop)支持的平台上，首次会话会指示智能体在 `~/.e2e/engines` 中安装一次该引擎。
+
+它适用于由控件构成的应用：按钮、列表、表单和设置界面。应用自行绘制的内容（例如电子表格的单元格网格或设计画布）不在无障碍树中。在 macOS 上，后台应用会停用“粗体”“保存”等命令，因此智能体在编辑文档时会将应用切到前台：你的鼠标指针仍可自由使用，但在应用处于前台期间，你的键盘输入会发送到该应用。
 
 ## 下一步
 

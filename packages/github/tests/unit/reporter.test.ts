@@ -195,6 +195,80 @@ describe('reportRun', () => {
     expect(gh.calls.map((call) => call.method)).toEqual(['GET', 'GET', 'POST']);
   });
 
+  it('writes the job summary and skips the pull request comment when the run was interrupted', async () => {
+    const interruptedRun = finished(
+      report({
+        status: 'interrupted',
+        results: [
+          result({ title: 'ran', status: 'passed', attempts: [attempt()] }),
+          result({ title: 'stopped', status: 'interrupted', attempts: [attempt({ status: 'interrupted' })] }),
+        ],
+      }),
+    );
+    const d = deps({ ...actionsEnv, GITHUB_TOKEN: 'ghs' });
+    await expect(reportRun(interruptedRun, signal, {}, d.deps)).resolves.toEqual([
+      { label: 'GitHub', text: 'not posted: run was interrupted; written to the job summary' },
+    ]);
+    expect(d.calls).toHaveLength(0);
+    expect(d.written['/summary.md']).toContain('### ⏹️ e2e: 1 interrupted, 1 passed');
+  });
+
+  it('skips the pull request comment when a --last-failed rerun was interrupted, even over a failed first pass', async () => {
+    const firstPass = report({
+      status: 'failed',
+      results: [result({ title: 'checkout', status: 'failed', attempts: [attempt({ status: 'failed', error: { code: 'ASSERTION_FAILED', message: 'no cart' } })] })],
+    });
+    const interruptedRerun = report({
+      status: 'interrupted',
+      results: [result({ title: 'checkout', status: 'interrupted', attempts: [attempt({ status: 'interrupted' })] })],
+    });
+    const d = deps({ ...actionsEnv, GITHUB_TOKEN: 'ghs' });
+    await expect(reportRun(finished(interruptedRerun, firstPass), signal, {}, d.deps)).resolves.toEqual([
+      { label: 'GitHub', text: 'not posted: run was interrupted; written to the job summary' },
+    ]);
+    expect(d.calls).toHaveLength(0);
+    expect(d.written['/summary.md']).toBeDefined();
+  });
+
+  it('posts a merged report when only some shards were interrupted, and skips when every shard was', async () => {
+    const partial = report({
+      status: 'interrupted',
+      results: [
+        result({ title: 'checkout', status: 'failed', attempts: [attempt({ status: 'failed', error: { code: 'ASSERTION_FAILED', message: 'no cart' } })] }),
+        result({ title: 'profile', status: 'interrupted', attempts: [attempt({ status: 'interrupted' })] }),
+      ],
+    });
+    partial.run.merge = {
+      shardDurationMs: 2_000,
+      shards: [
+        { index: 1, id: 'run-1', status: 'failed', exitCode: 1, configDigest: 'a' },
+        { index: 2, id: 'run-2', status: 'interrupted', exitCode: 130, configDigest: 'a' },
+      ],
+    };
+    const postedPartial = deps({ ...actionsEnv, GITHUB_TOKEN: 'ghs' });
+    await expect(reportRun(finished(partial), signal, {}, postedPartial.deps)).resolves.toEqual([
+      { label: 'GitHub', text: 'https://github.com/octo/app/pull/41#issuecomment-5' },
+    ]);
+    expect(postedBody(postedPartial.calls)).toContain('### 🔴 e2e: 1 failed, 1 interrupted');
+
+    const allCancelled = report({
+      status: 'interrupted',
+      results: [result({ title: 'profile', status: 'interrupted', attempts: [attempt({ status: 'interrupted' })] })],
+    });
+    allCancelled.run.merge = {
+      shardDurationMs: 1_000,
+      shards: [
+        { index: 1, id: 'run-1', status: 'interrupted', exitCode: 130, configDigest: 'a' },
+        { index: 2, id: 'run-2', status: 'interrupted', exitCode: 130, configDigest: 'a' },
+      ],
+    };
+    const skippedAll = deps({ ...actionsEnv, GITHUB_TOKEN: 'ghs' });
+    await expect(reportRun(finished(allCancelled), signal, {}, skippedAll.deps)).resolves.toEqual([
+      { label: 'GitHub', text: 'not posted: run was interrupted; written to the job summary' },
+    ]);
+    expect(skippedAll.calls).toHaveLength(0);
+  });
+
   it.each([
     ['a push', { GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: '/event/push.json', GITHUB_REF: 'refs/heads/main' }, 'push is not a pull request'],
     ['an issue_comment on a plain issue', { GITHUB_EVENT_NAME: 'issue_comment', GITHUB_EVENT_PATH: '/event/issue.json' }, 'issue_comment is not a pull request'],

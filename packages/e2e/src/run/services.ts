@@ -12,7 +12,7 @@ import { deserialize, serialize } from 'node:v8';
 import { errorMessage, InfrastructureError, ConfigurationError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
 import { holdSecretRegistry, type SecretRegistry } from '@e2e-dev/core/lib/secrets';
-import type { Service } from '@e2e-dev/core/lib/types';
+import type { Service } from '../types/services.ts';
 
 /** Marker returned when a wait ends because the runner stopped waiting. */
 const ABORTED = Symbol('aborted');
@@ -109,9 +109,9 @@ export const NO_SERVICES: RunServices = {
  * When `force` aborts (a second Ctrl+C), the active service's stop signal
  * aborts along with the signals of any remaining services.
  *
- * `e2e mcp` and `openHost` start services before a session holds the
- * config's secrets, so they pass `registry`, which is held while the start
- * and stop code run. `e2e run` installs it for the whole run instead.
+ * `e2e mcp` starts services before a session holds the config's secrets, so
+ * it passes `registry`, which is held while the start and stop code run.
+ * `e2e run` installs it for the whole run instead.
  */
 export async function startServices(
   services: readonly (readonly [string, Service])[],

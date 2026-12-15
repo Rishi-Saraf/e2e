@@ -1,18 +1,13 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { providerFailureMessage, setErrorRedactor } from '@e2e-dev/core/lib/internal/errors';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { startWith } from '../helpers/fake-engine.ts';
 
 runAgentStepsOnFakeTime();
 
@@ -34,33 +29,9 @@ async function thrownBy(model: ReturnType<typeof rejectingModel>): Promise<unkno
   throw new Error('the call did not fail');
 }
 
-/** A real fixture graph with an in-memory engine and no runner process. */
-function runtime(overrides: Partial<E2EConfig>) {
-  const engine = defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([]) });
-  const config = resolveConfig(
-    { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
-    { projectRoot: process.cwd(), env: {} },
-  );
-  const signal = new AbortController().signal;
-  const steps = new StepRecorder('attempt');
-  const { fixtures } = createFixtures({
-    config,
-    target: config.targets[0]!,
-    session: createEngineSession({ engine, targetName: 'fake' }),
-    steps,
-    budget: new AttemptBudget(signal, new Deadline(600_000)),
-    runId: 'run',
-    attemptId: 'attempt',
-    attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
-    priorSteps: () => steps.completed(),
-    agentContext: undefined,
-    saveSession: undefined,
-    models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
-  });
-  return { fixtures };
-}
+/** The fixtures of one attempt on a blank screen. */
+const runtime = (config: Partial<E2EConfig>) =>
+  attemptFixtures(defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) }), { config, budgetMs: 600_000 });
 
 describe('providerFailureMessage', () => {
   afterEach(() => {
@@ -97,7 +68,7 @@ describe('providerFailureMessage', () => {
   });
 
   it('names the status and the body in the failed agent step', async () => {
-    const { fixtures } = runtime({ agents: { default: { model: rejectingModel(400, DETAIL) } } });
+    const { fixtures } = await runtime({ agents: { default: { model: rejectingModel(400, DETAIL) } } });
 
     await expect(fixtures.agent.act('open the page')).rejects.toMatchObject({
       code: 'MODEL_PROVIDER_FAILED',
@@ -106,7 +77,7 @@ describe('providerFailureMessage', () => {
   });
 
   it('names the last attempt when a retryable failure spent its retries', async () => {
-    const { fixtures } = runtime({ agents: { default: { model: rejectingModel(502, '<html>bad gateway</html>') } } });
+    const { fixtures } = await runtime({ agents: { default: { model: rejectingModel(502, '<html>bad gateway</html>') } } });
 
     await expect(fixtures.agent.act('open the page')).rejects.toMatchObject({
       code: 'MODEL_PROVIDER_FAILED',
@@ -116,13 +87,13 @@ describe('providerFailureMessage', () => {
 
   it('fails a throttled step as a provider failure, even when the 429 says "too many tokens"', async () => {
     const body = '{"error":{"message":"Too many tokens, please wait before trying again."}}';
-    const { fixtures } = runtime({ agents: { default: { model: rejectingModel(429, body) } } });
+    const { fixtures } = await runtime({ agents: { default: { model: rejectingModel(429, body) } } });
 
     await expect(fixtures.agent.act('open the page')).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED' });
   });
 
   it('names the status and the body in a failed judgment', async () => {
-    const { fixtures } = runtime({ agents: { default: { model: rejectingModel(400, DETAIL) } } });
+    const { fixtures } = await runtime({ agents: { default: { model: rejectingModel(400, DETAIL) } } });
 
     await expect(fixtures.agent.assert('the page is open')).rejects.toMatchObject({
       code: 'MODEL_PROVIDER_FAILED',

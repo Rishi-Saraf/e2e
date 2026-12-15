@@ -1,12 +1,12 @@
 /** One observation transaction: settling, semantic capture, masked pixels, and staged refs. */
 
 import type { Page } from 'playwright-core';
-import { EngineError, type EngineObserveOptions, type EngineSnapshot, type OperationContext } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, type EngineObserveOptions, type EngineSnapshot, type EngineCall } from '@e2e-dev/core/engine';
 import { CaptureScope } from './capture-scope.ts';
-import { captureDocument, ROOT_NODE_ID } from './observation.ts';
+import { captureDocument, ROOT_NODE_ID, type CaptureDeps } from './observation.ts';
 import { capturePixels } from './observe.ts';
 import { RefRegistry, type CapturedObservation, type ListedTarget } from './refs.ts';
-import { cancelled, currentViewport } from './support.ts';
+import { currentViewport } from './support.ts';
 
 /** Shared node budget across the main document and its frames. */
 const MAX_OBSERVED_NODES = 3_000;
@@ -15,17 +15,14 @@ const SETTLE_TIMEOUT_MS = 5_000;
 /** Leave time for a fresh masked screenshot after semantic capture expires. */
 const PIXEL_FALLBACK_RESERVE_MS = 2_000;
 
-export interface CaptureSettings {
-  readonly testIdAttribute: string;
-  readonly site: string | undefined;
-}
+export type CaptureSettings = Pick<CaptureDeps, 'testIdAttribute' | 'site' | 'base64Transfer'>;
 
 /** Captures under one deadline, retaining no refs from a failed or abandoned document. */
 export async function captureObservation(
   page: Page,
   refs: RefRegistry,
   settings: CaptureSettings,
-  operation: OperationContext,
+  operation: EngineCall,
   options: EngineObserveOptions | undefined,
 ): Promise<CapturedObservation> {
   const deadline = Date.now() + operation.timeoutMs;
@@ -36,7 +33,7 @@ export async function captureObservation(
     await new CaptureScope(settleDeadline, operation.signal).run(() => page.waitForLoadState('domcontentloaded', {
       timeout: Math.max(1, settleDeadline - Date.now()),
     })).catch(() => undefined);
-    if (operation.signal.aborted) throw cancelled('observe cancelled');
+    if (operation.signal.aborted) throw callAborted(operation.signal, 'observe');
     const viewport = await currentViewport(page);
     const capture = { fullPage: options?.fullPage === true };
     const semanticDeadline = options?.pixelFallback === true
@@ -44,7 +41,7 @@ export async function captureObservation(
       : deadline;
     // The initial image is independent of the reader. A fallback always takes a fresh one.
     const pixelCapture = options?.pixels === true
-      ? capturePixels(page, { ...operation, timeoutMs: semanticDeadline - Date.now() }, viewport, capture).catch(() => undefined)
+      ? capturePixels(page, { ...operation, timeoutMs: semanticDeadline - Date.now() }, capture).catch(() => undefined)
       : Promise.resolve(undefined);
     let snapshot: EngineSnapshot;
     try {
@@ -63,7 +60,7 @@ export async function captureObservation(
         pixelCapture,
       ]);
       snapshot = {
-        location: page.url(),
+        location: captured.location,
         root: captured.tree,
         viewport: { width: viewport.width, height: viewport.height },
         ...(captured.truncated ? { truncated: true } : {}),
@@ -77,7 +74,7 @@ export async function captureObservation(
       const fallbackViewport = await currentViewport(page);
       const pixels = await capturePixels(page, {
         ...operation, timeoutMs: deadline - Date.now(),
-      }, fallbackViewport, capture);
+      }, capture);
       if (!pixels.maskingProven) throw cause;
       snapshot = {
         location: page.url(),

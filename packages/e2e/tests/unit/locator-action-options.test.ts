@@ -15,7 +15,7 @@ import {
   type LocatorExpression,
   LOCATOR_ACTION_KINDS,
 } from '@e2e-dev/core/lib/engine/index';
-import type { ActionOptions, Locator, Screen, TapOptions } from '@e2e-dev/core/lib/types';
+import type { ActionOptions, Locator, ScreenScope, TapOptions } from '@e2e-dev/core/lib/types';
 import { invalid } from '../helpers/invalid.ts';
 import { screenOver } from '../helpers/screen-over.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -27,7 +27,7 @@ const BOX = { ref: { id: 'agree', revision: '' }, role: 'checkbox' as const, nam
 const BIN = { ref: { id: 'bin', revision: '' }, role: 'region' as const, name: 'Bin' };
 const NODES = [BOX, BIN];
 
-type Call = (locator: Locator, options: ActionOptions, screen: Screen) => Promise<void>;
+type Call = (locator: Locator, options: ActionOptions, screen: ScreenScope) => Promise<void>;
 
 const CALLS: Record<string, Call> = {
   tap: (locator, options) => locator.tap(options),
@@ -52,11 +52,11 @@ const CALLS: Record<string, Call> = {
 };
 
 /** A screen over a checkbox and a drop region, logging every node lookup and every action the engine receives. */
-function boxScreen() {
+async function boxScreen() {
   const performed: string[] = [];
   const actions: LocatorAction[] = [];
   const locate = vi.fn(async (expression: LocatorExpression) => resolveExpression(expression, NODES));
-  const { screen, steps } = screenOver({
+  const { screen, steps } = await screenOver({
     locate,
     observe: () => snapshot(NODES),
     perform: (_ref, action) => {
@@ -70,7 +70,7 @@ function boxScreen() {
 
 describe('locator action options', () => {
   it.each(Object.entries(CALLS))('%s rejects an unknown option before any lookup, action, or step', async (verb, call) => {
-    const { screen, steps, performed, locate } = boxScreen();
+    const { screen, steps, performed, locate } = await boxScreen();
     await expect(
       Promise.resolve().then(() => call(screen.getByLabel('Agree'), invalid<ActionOptions>({ trial: true }), screen)),
     ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(`^${verb} options has no key "trial"`) });
@@ -80,23 +80,23 @@ describe('locator action options', () => {
   });
 
   it.each(Object.entries(CALLS))('%s performs with a timeout', async (verb, call) => {
-    const { screen, steps, performed } = boxScreen();
+    const { screen, steps, performed } = await boxScreen();
     await call(screen.getByLabel('Agree'), { timeout: 1_000 }, screen);
     expect(performed).toHaveLength(1);
     expect(steps.all()).toEqual([expect.objectContaining({ api: `locator.${verb}`, status: 'passed' })]);
   });
 
   describe('modifiers', () => {
-    /** A screen over the box whose engine declares `tapModifiers` or not, keeping every action it receives. */
-    function modifierScreen(tapModifiers: boolean | undefined) {
+    /** A screen over the box whose engine declares `actions.modifiers` or not, keeping every action it receives. */
+    async function modifierScreen(tapModifiers: boolean | undefined) {
       const received: LocatorAction[] = [];
-      const { screen, steps } = screenOver({
+      const { screen, steps } = await screenOver({
         locate: (expression) => resolveExpression(expression, NODES),
         observe: () => snapshot(NODES),
         perform: (_ref, action) => {
           received.push(action);
         },
-        ...(tapModifiers === undefined ? {} : { tapModifiers }),
+        ...(tapModifiers === undefined ? {} : { modifiers: tapModifiers }),
         timeoutMs: 1_000,
       });
       return { screen, steps, received };
@@ -108,8 +108,8 @@ describe('locator action options', () => {
       ['doubleTap', (locator: Locator) => locator.doubleTap({ modifiers: ['Shift'] })],
       ['dblclick', (locator: Locator) => locator.dblclick({ modifiers: ['Shift'] })],
       ['secondaryTap', (locator: Locator) => locator.secondaryTap({ modifiers: ['Shift'] })],
-    ] as const)('%s hands the held keys to an engine that declares tapModifiers', async (verb, call) => {
-      const { screen, steps, received } = modifierScreen(true);
+    ] as const)('%s hands the held keys to an engine that declares actions.modifiers', async (verb, call) => {
+      const { screen, steps, received } = await modifierScreen(true);
       await call(screen.getByLabel('Agree'));
       expect(received).toEqual([{ kind: verb === 'click' ? 'tap' : verb === 'dblclick' ? 'doubleTap' : verb, modifiers: ['Shift'] }]);
       expect(steps.all()).toEqual([
@@ -118,14 +118,14 @@ describe('locator action options', () => {
     });
 
     it('leaves the field off an action that names no modifier, an empty list included', async () => {
-      const { screen, received } = modifierScreen(undefined);
+      const { screen, received } = await modifierScreen(undefined);
       await screen.getByLabel('Agree').tap({ modifiers: [] });
       await screen.getByLabel('Agree').doubleTap();
       expect(received).toEqual([{ kind: 'tap' }, { kind: 'doubleTap' }]);
     });
 
-    it('refuses modifiers on an engine that does not declare tapModifiers, before it acts', async () => {
-      const { screen, received } = modifierScreen(undefined);
+    it('refuses modifiers on an engine that does not declare actions.modifiers, before it acts', async () => {
+      const { screen, received } = await modifierScreen(undefined);
       await expect(screen.getByLabel('Agree').tap({ modifiers: ['Shift'] })).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
         message: expect.stringContaining('modifiers on the "tap" action'),
@@ -134,7 +134,7 @@ describe('locator action options', () => {
     });
 
     it('refuses modifiers on such an engine before resolving, so a missing node is not LOCATOR_NOT_FOUND', async () => {
-      const { screen } = modifierScreen(undefined);
+      const { screen } = await modifierScreen(undefined);
       const started = Date.now();
       await expect(screen.getByLabel('Missing').secondaryTap({ modifiers: ['Alt'] })).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
@@ -147,7 +147,7 @@ describe('locator action options', () => {
       [invalid<readonly KeyModifier[]>('Shift'), /modifiers must be an array/],
       [['Shift', 'Shift'] as const, /names a modifier twice/],
     ])('rejects modifiers %j before any lookup', async (modifiers, message) => {
-      const { screen, received } = modifierScreen(true);
+      const { screen, received } = await modifierScreen(true);
       await expect(
         Promise.resolve().then(() => screen.getByLabel('Agree').tap({ modifiers })),
       ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(message) });
@@ -155,14 +155,14 @@ describe('locator action options', () => {
     });
 
     it('quotes a modifier JSON cannot serialize without throwing its own error', async () => {
-      const { screen } = modifierScreen(true);
+      const { screen } = await modifierScreen(true);
       await expect(
         Promise.resolve().then(() => screen.getByLabel('Agree').tap({ modifiers: invalid<readonly KeyModifier[]>([1n]) })),
       ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('modifier a bigint is not one of') });
     });
 
     it('refuses modifiers with a position, which the pointer path cannot hold yet', async () => {
-      const { screen } = modifierScreen(true);
+      const { screen } = await modifierScreen(true);
       await expect(
         Promise.resolve().then(() => screen.getByLabel('Agree').tap({ modifiers: ['Shift'], position: { x: 1, y: 1 } })),
       ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('modifiers with a position') });
@@ -171,24 +171,24 @@ describe('locator action options', () => {
 
   describe('tap count', () => {
     /** A screen over the box whose engine declares `actions`, keeping every action it receives. */
-    function countScreen(actions?: readonly LocatorActionKind[], tapModifiers?: boolean) {
+    async function countScreen(actions?: readonly LocatorActionKind[], tapModifiers?: boolean) {
       const received: LocatorAction[] = [];
       const locate = vi.fn(async (expression: LocatorExpression) => resolveExpression(expression, NODES));
-      const { screen, steps } = screenOver({
+      const { screen, steps } = await screenOver({
         locate,
         observe: () => snapshot(NODES),
         perform: (_ref, action) => {
           received.push(action);
         },
         ...(actions === undefined ? {} : { actions }),
-        ...(tapModifiers === undefined ? {} : { tapModifiers }),
+        ...(tapModifiers === undefined ? {} : { modifiers: tapModifiers }),
         timeoutMs: 1_000,
       });
       return { screen, steps, received, locate };
     }
 
     it('taps once for count 1, as with no count', async () => {
-      const { screen, steps, received } = countScreen();
+      const { screen, steps, received } = await countScreen();
       await screen.getByLabel('Agree').tap({ count: 1 });
       await screen.getByLabel('Agree').click({ count: 1 });
       expect(received).toEqual([{ kind: 'tap' }, { kind: 'tap' }]);
@@ -196,7 +196,7 @@ describe('locator action options', () => {
     });
 
     it('sends count 2 as the action doubleTap() sends, labelled with the count', async () => {
-      const { screen, steps, received } = countScreen(LOCATOR_ACTION_KINDS);
+      const { screen, steps, received } = await countScreen(LOCATOR_ACTION_KINDS);
       await screen.getByLabel('Agree').tap({ count: 2 });
       await screen.getByLabel('Agree').doubleTap();
       expect(received).toEqual([{ kind: 'doubleTap' }, { kind: 'doubleTap' }]);
@@ -210,7 +210,7 @@ describe('locator action options', () => {
       ['tap', (locator: Locator) => locator.tap({ count: 3 })],
       ['click', (locator: Locator) => locator.click({ count: 3 })],
     ] as const)('%s sends count 3 as one multiTap and names the count in the step', async (verb, call) => {
-      const { screen, steps, received } = countScreen();
+      const { screen, steps, received } = await countScreen();
       await call(screen.getByLabel('Agree'));
       expect(received).toEqual([{ kind: 'multiTap', count: 3 }]);
       expect(steps.all()).toEqual([
@@ -218,8 +218,8 @@ describe('locator action options', () => {
       ]);
     });
 
-    it('holds modifiers for a multiTap on an engine that declares tapModifiers', async () => {
-      const { screen, steps, received } = countScreen(undefined, true);
+    it('holds modifiers for a multiTap on an engine that declares actions.modifiers', async () => {
+      const { screen, steps, received } = await countScreen(undefined, true);
       await screen.getByLabel('Agree').tap({ count: 3, modifiers: ['Shift'] });
       await screen.getByLabel('Agree').tap({ count: 2, modifiers: ['Shift'] });
       expect(received).toEqual([
@@ -233,7 +233,7 @@ describe('locator action options', () => {
     });
 
     it('refuses count 3 on an engine without multiTap before resolving, while count 2 still works there', async () => {
-      const { screen, received, locate } = countScreen(LOCATOR_ACTION_KINDS);
+      const { screen, received, locate } = await countScreen(LOCATOR_ACTION_KINDS);
       await expect(screen.getByLabel('Missing').tap({ count: 3 })).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
         message: expect.stringContaining('the "multiTap" action is not available on this target'),
@@ -244,7 +244,7 @@ describe('locator action options', () => {
     });
 
     it('leaves the upper limit to the engine, sending the largest safe count as one multiTap', async () => {
-      const { screen, received } = countScreen();
+      const { screen, received } = await countScreen();
       await screen.getByLabel('Agree').tap({ count: Number.MAX_SAFE_INTEGER });
       expect(received).toEqual([{ kind: 'multiTap', count: Number.MAX_SAFE_INTEGER }]);
     });
@@ -252,7 +252,7 @@ describe('locator action options', () => {
     it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, '3', null])(
       'rejects count %j before any lookup, action, or step',
       async (count) => {
-        const { screen, steps, received, locate } = countScreen();
+        const { screen, steps, received, locate } = await countScreen();
         await expect(
           Promise.resolve().then(() => screen.getByLabel('Agree').tap(invalid<TapOptions>({ count }))),
         ).rejects.toMatchObject({
@@ -266,7 +266,7 @@ describe('locator action options', () => {
     );
 
     it('refuses a count above 1 with a position, which the pointer path cannot repeat yet', async () => {
-      const { screen, received } = countScreen();
+      const { screen, received } = await countScreen();
       await expect(
         Promise.resolve().then(() => screen.getByLabel('Agree').tap({ count: 2, position: { x: 1, y: 1 } })),
       ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('count with a position') });
@@ -277,7 +277,7 @@ describe('locator action options', () => {
       const box = { ...BOX, rect: { x: 10, y: 20, width: 100, height: 40 } };
       const received: LocatorAction[] = [];
       const at: string[] = [];
-      const { screen, steps } = screenOver({
+      const { screen, steps } = await screenOver({
         locate: async (expression) => resolveExpression(expression, [box]),
         observe: () => snapshot([box]),
         perform: (_ref, action) => {
@@ -298,7 +298,7 @@ describe('locator action options', () => {
   });
 
   it('longPress sends a duration from 100 through 10000 and none when unset, so the engine default holds', async () => {
-    const { screen, actions } = boxScreen();
+    const { screen, actions } = await boxScreen();
     const box = screen.getByLabel('Agree');
     await box.longPress();
     await box.longPress({ duration: 100 });
@@ -308,7 +308,7 @@ describe('locator action options', () => {
   });
 
   it.each([99, 10_001, 1.5, null])('longPress refuses a duration of %s before any action', async (duration) => {
-    const { screen, performed } = boxScreen();
+    const { screen, performed } = await boxScreen();
     await expect(Promise.resolve().then(() => screen.getByLabel('Agree').longPress({ duration: invalid<number>(duration) }))).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: expect.stringContaining('longPress duration must be an integer from 100 through 10000'),
@@ -317,14 +317,14 @@ describe('locator action options', () => {
   });
 
   it('setInputFiles hands an empty list to the engine, which clears the input', async () => {
-    const { screen, steps, actions } = boxScreen();
+    const { screen, steps, actions } = await boxScreen();
     await screen.getByLabel('Agree').setInputFiles([]);
     expect(actions).toEqual([{ kind: 'setInputFiles', paths: [] }]);
     expect(steps.all()).toEqual([expect.objectContaining({ api: 'locator.setInputFiles', status: 'passed' })]);
   });
 
   it('rejects payload size at or above 50 MiB before lookup, dispatch, or recording', async () => {
-    const { screen, actions, steps, locate } = boxScreen();
+    const { screen, actions, steps, locate } = await boxScreen();
     const limit = 50 * 1024 * 1024;
     const buffer = Buffer.alloc(limit + 1);
     const file = { name: 'large.bin', mimeType: 'application/octet-stream', buffer };
@@ -344,7 +344,7 @@ describe('locator action options', () => {
   });
 
   it('accepts payload size just below 50 MiB', async () => {
-    const { screen, actions } = boxScreen();
+    const { screen, actions } = await boxScreen();
     await screen.getByLabel('Agree').setInputFiles({
       name: 'large.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(50 * 1024 * 1024 - 1),
     });
@@ -355,7 +355,7 @@ describe('locator action options', () => {
   });
 
   it('rejects mixed file paths and buffers in either order', async () => {
-    const { screen, actions, locate } = boxScreen();
+    const { screen, actions, locate } = await boxScreen();
     const file = { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('a') };
     for (const files of [[file, 'a.txt'], ['a.txt', file]]) {
       await expect(Promise.resolve().then(() => screen.getByLabel('Agree').setInputFiles(
@@ -367,7 +367,7 @@ describe('locator action options', () => {
   });
 
   it('snapshots single files and arrays as bytes without putting contents in steps', async () => {
-    const { screen, steps, actions } = boxScreen();
+    const { screen, steps, actions } = await boxScreen();
     const file = { name: 'receipt.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 128, 255]) };
     const pending = screen.getByLabel('Agree').setInputFiles(file);
     file.buffer[0] = 99;
@@ -387,7 +387,7 @@ describe('locator action options', () => {
 
   it('uploads then clears on a payload-only engine', async () => {
     const perform = vi.fn(async () => undefined);
-    const { screen } = screenOver({
+    const { screen } = await screenOver({
       actions: ['setInputFilePayloads'],
       locate: async () => [BOX],
       observe: () => snapshot(NODES),
@@ -406,7 +406,7 @@ describe('locator action options', () => {
   it.each([{ actions: ['setInputFiles'] as const }, { actions: LOCATOR_ACTION_KINDS }])('rejects payload uploads when the engine declares no payload action', async ({ actions }) => {
     const locate = vi.fn(async () => [BOX]);
     const perform = vi.fn(async () => undefined);
-    const { screen } = screenOver({ locate, perform, actions, observe: () => snapshot(NODES), timeoutMs: 1_000 });
+    const { screen } = await screenOver({ locate, perform, actions, observe: () => snapshot(NODES), timeoutMs: 1_000 });
     await expect(screen.getByLabel('Agree').setInputFiles({
       name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('data'),
     })).rejects.toMatchObject({
@@ -422,7 +422,7 @@ describe('locator action options', () => {
   it('does not suggest file paths when the engine supports no uploads', async () => {
     const locate = vi.fn(async () => [BOX]);
     const perform = vi.fn(async () => undefined);
-    const { screen } = screenOver({ locate, perform, actions: ['tap'], observe: () => snapshot(NODES), timeoutMs: 1_000 });
+    const { screen } = await screenOver({ locate, perform, actions: ['tap'], observe: () => snapshot(NODES), timeoutMs: 1_000 });
     await expect(screen.getByLabel('Agree').setInputFiles({
       name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('data'),
     })).rejects.toMatchObject({
@@ -445,7 +445,7 @@ describe('locator action options', () => {
     [{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) }, 'a.txt'],
     { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0), typo: true },
   ])('refuses invalid file payload %j before lookup or recording', async (files) => {
-    const { screen, steps, actions, locate } = boxScreen();
+    const { screen, steps, actions, locate } = await boxScreen();
     await expect(Promise.resolve().then(() => screen.getByLabel('Agree').setInputFiles(
       invalid<Parameters<Locator['setInputFiles']>[0]>(files),
     ))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
@@ -457,7 +457,7 @@ describe('locator action options', () => {
   it.each([[''], ['  '], [['fixtures/a.txt', '']], [invalid<readonly string[]>(['fixtures/a.txt', 1])]])(
     'setInputFiles refuses %j before any lookup or action',
     async (paths) => {
-      const { screen, steps, performed, locate } = boxScreen();
+      const { screen, steps, performed, locate } = await boxScreen();
       await expect(Promise.resolve().then(() => screen.getByLabel('Agree').setInputFiles(paths))).rejects.toMatchObject({
         code: 'INVALID_ARGUMENT',
         message: 'setInputFiles paths must be non-empty strings',

@@ -16,7 +16,7 @@ import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import type { ArtifactStore } from '@e2e-dev/core/lib/types';
 import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev/core/lib/run/artifacts';
 import type { AttemptContext } from './execute.ts';
-import type { ClosingRecord, SessionClose, SessionPlan } from '@e2e-dev/core/lib/run/engine-sessions';
+import type { ClosingRecord, SessionClose, SessionPlan } from '@e2e-dev/core/lib/run/worker-engine';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
 import { isOwnStep, type StepRecord } from '@e2e-dev/core/lib/run/steps';
 import { findRegistered, type FileRef, type Realm, RealmManager } from './realm.ts';
@@ -59,12 +59,11 @@ export interface SerialHost {
   /** The configured artifact store, so group-owned artifacts (the shared trace) upload like any other. */
   readonly artifactStore: ArtifactStore | undefined;
   readonly interruptSignal: AbortSignal;
-  /** See `EngineSessions.canRetry`. */
+  /** See `WorkerEngine.canRetry`. */
   readonly canRetry: boolean;
   readonly realms: RealmManager;
   launchSession(
     plan: SessionPlan,
-    attemptId: string,
     artifactsDir: string,
     signal: AbortSignal,
   ): Promise<TargetSession>;
@@ -419,7 +418,7 @@ async function runSerialAttempt(
   try {
     shared = {
       // Members share the group's session and recordings, which selection resolved alike for each.
-      session: await host.launchSession({ session: first.options.session, recordings }, attemptId, artifacts.dir, host.interruptSignal),
+      session: await host.launchSession({ attemptId, session: first.options.session, recordings }, artifacts.dir, host.interruptSignal),
       attemptId,
       artifactSegments,
       priorSteps: [],
@@ -465,7 +464,7 @@ async function runSerialAttempt(
     // Suite scopes enter per member, exactly as for ordinary tests: a
     // beforeAll failure skips this member and, since later members build on
     // its screen, every member after it.
-    hookFailure = await host.realms.enterScopes(realm, registered, shared.session);
+    hookFailure = await host.realms.enterScopes(realm, registered);
     if (hookFailure !== undefined) {
       skipRemaining = { cause: 'hook-failed', reason: hookFailure.message };
       finishMember(skippedMember(attemptId, memberIndex, member.test.id, skipRemaining));
@@ -500,14 +499,13 @@ async function runSerialAttempt(
     // tests. A failed afterAll discards the suite instance, and the group
     // attempt is that instance: remaining members skip, as after a failed
     // beforeAll, and the attempt fails without a retry.
-    const teardownFailure = await host.realms.leaveFinished(realm, members.slice(memberIndex + 1), shared.session);
+    const teardownFailure = await host.realms.leaveFinished(realm, members.slice(memberIndex + 1));
     if (teardownFailure !== undefined && skipRemaining === undefined) {
       hookFailure = teardownFailure;
       skipRemaining = { cause: 'hook-failed', reason: teardownFailure.message };
     }
   }
-  // Suite hooks run on the group's session while it is open: an engine runs one attempt at a time.
-  await host.realms.leave(realm, shared.session);
+  await host.realms.leave(realm);
   // The group's verdict is reached before its session closes: the close reads
   // it to decide what the shared recording is worth.
   const failedMember = memberRecords.find(isFailedMember);
@@ -524,7 +522,7 @@ async function runSerialAttempt(
     record.status = failedMember.status;
     if (failedMember.error !== undefined) record.error = failedMember.error;
   }
-  await host.closeSession(shared.session, { attemptId, video: recordings.video }, record, artifacts.sink, record.secondaryErrors);
+  await host.closeSession(shared.session, { video: recordings.video }, record, artifacts.sink, record.secondaryErrors);
   await artifacts.settle();
   record.durationMs = Date.now() - startedMs;
   return finishedSerialAttempt(record, true);

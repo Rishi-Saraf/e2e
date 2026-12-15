@@ -117,9 +117,16 @@ describe('vision details', () => {
       if (id === 'x' || id === 'y') return { choice: '4' };
       return { choice: keys[0] ?? '' };
     }, { supported: ['choice', 'score'] });
-    const text = scriptedOutputs(Array.from({ length: 1 }, () => ({ target: 'the Add key' })));
+    const text = scriptedOutputs([{ target: 'the 3 key on the keypad' }]);
     const fixture = context({ tree: BUTTONS, observation: { pixels: whitePixels() }, model: text.model });
     await decisionExecutor({ model, textModel: text.model, vision: true }).runStep(fixture.ctx);
+    expect(text.prompts).toHaveLength(1);
+    expect(JSON.stringify(text.prompts[0])).toContain('Do the thing');
+    expect(requests[1]?.questions['x']?.instructions).toContain('The control to tap now: the 3 key on the keypad');
+    expect(requests[1]?.state).toMatchObject({ target: 'the 3 key on the keypad' });
+    expect(fixture.turns[0]?.calls[0]).toMatch(/^tap the 3 key on the keypad at \(\d+, \d+\)$/);
+    // Operation, sub-target, three looks, next operation: six model calls recorded.
+    expect(fixture.usage).toHaveLength(6);
     const sent = (index: number) => {
       const png = rgbaOf(requests[index]?.files[0]?.data as Uint8Array);
       return { png, at: (x: number, y: number) => [...png.data.subarray((y * png.width + x) * 4, (y * png.width + x) * 4 + 3)] };
@@ -170,23 +177,6 @@ describe('vision details', () => {
     const state = requests[4]?.state as { recentActions: { note?: string }[] } | undefined;
     expect(state?.recentActions.at(-1)?.note).toBe('landed on listed control n9');
     expect(requests[4]?.questions['operation']?.instructions).toContain('(landed on listed control n9)');
-  });
-  it('lets the text model name the drawn control the point looks locate', async () => {
-    const { model, requests } = scriptedDecision((id, keys, call) => {
-      if (id === 'operation') return { choice: call === 0 ? 'tap_at' : 'blocked' };
-      if (id === 'x' || id === 'y') return { choice: '0' };
-      return { choice: keys[0] ?? '' };
-    }, { supported: ['choice', 'score'] });
-    const text = scriptedOutputs([{ target: 'the 3 key on the keypad' }]);
-    const fixture = context({ tree: BUTTONS, observation: { pixels: whitePixels() }, model: text.model });
-    await decisionExecutor({ model, textModel: text.model, vision: true }).runStep(fixture.ctx);
-    expect(text.prompts).toHaveLength(1);
-    expect(JSON.stringify(text.prompts[0])).toContain('Do the thing');
-    expect(requests[1]?.questions['x']?.instructions).toContain('The control to tap now: the 3 key on the keypad');
-    expect(requests[1]?.state).toMatchObject({ target: 'the 3 key on the keypad' });
-    expect(fixture.turns[0]?.calls[0]).toMatch(/^tap the 3 key on the keypad at \(\d+, \d+\)$/);
-    // Operation, sub-target, three looks, next operation: six model calls recorded.
-    expect(fixture.usage).toHaveLength(6);
   });
   it('replays a landed point for the same control on the same page, and relocates one that missed', async () => {
     /** Two screenshots that differ only inside the tapped region. */
@@ -250,7 +240,7 @@ describe('vision details', () => {
     const text = scriptedOutputs(Array.from({ length: 25 }, () => ({ target: 'the Add key' })));
     const fixture = context({ tree: BUTTONS, observation: { pixels: whitePixels() }, model: text.model });
     await decisionExecutor({ model, textModel: text.model, vision: true, minProbability: 0.9 }).runStep(fixture.ctx);
-    expect(fixture.actions.tapAt).toHaveBeenCalled();
+    expect(fixture.actions.tapAt).toHaveBeenNthCalledWith(1, { x: 165, y: 150 });
     const { model: spread } = scriptedDecision((id, keys) => {
       if (id === 'operation') return { choice: 'tap_at' };
       // Mass split far apart: the weighted mean is 4, with nothing near it.

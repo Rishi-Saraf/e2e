@@ -282,6 +282,8 @@ translation moves or goes with it in the same change.
 | engine spec (`defineEngine`) | especificação (da engine) |
 | handle (`EngineHandle`), factory | handle, factory (keep in English, o handle, a factory) |
 | capability (an engine's) | capability (keep in English, a capability) |
+| capability group (a handle's members that come as a set) | grupo de capabilities |
+| narrow (a type, on `context.platform`) | restringir (o tipo) |
 | retryable (an error code) | que permite nova tentativa |
 | drive (an app or device) | controlar |
 | steering (hooks, methods) | de controle (hooks de controle) |
@@ -365,7 +367,7 @@ translation moves or goes with it in the same change.
 | consequential action (WebMCP) | ação com consequências |
 | stop at (a closed shadow root) | não atravessar |
 | abort signal | sinal de aborto |
-| factory form (`serveEngine`) | forma de factory |
+| factory form | forma de factory |
 | mixed in (agent steps among locator steps) | intercalados |
 | cloud browser | navegador em nuvem |
 | sandbox | sandbox (keep in English, o sandbox) |
@@ -426,3 +428,15 @@ translation moves or goes with it in the same change.
 | fold (repeated `observe` lines) | agrupar (agrupamento) |
 | drop (drag and drop) | soltura (ponto de soltura) |
 | virtual desktop (Windows) | área de trabalho virtual |
+| context (a test's `context`), second user | contexto, segundo usuário |
+| screen (a tab or window of a `context`), active screen | tela, tela ativa |
+| attach (to a desktop app you already have open) | se conectar a (a cópia conectada) |
+| sibling (an engine's `sibling()`), members | sibling (keep in English), membros |
+| digital twin (an API emulator) | gêmeo digital |
+| deprecated from X, removed no earlier than | obsoleto a partir do X, será removido não antes de |
+| locale (`device.setLocale`) | localidade |
+| frame (a window's next frame) | quadro |
+| system load | carga do sistema |
+| outline (macOS list control) | lista hierárquica (outline) |
+| cached run (a step replayed with its read-only tool calls) | execução em cache |
+| read-only (a tool) | somente leitura |

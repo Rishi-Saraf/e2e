@@ -19,7 +19,9 @@ import { grammarTools } from './primitives.ts';
 import { ScreenPresenter } from './screen-update.ts';
 import { compactScreenHistory, compactScreenshotHistory } from './transcript-compaction.ts';
 import { createToolLoopExecutor, type ToolLoopHelpers } from './tool-loop.ts';
-import { toolAppliesTo, withToolContext } from './tool.ts';
+import { executeProjectTool, replayCheck, toolAppliesTo } from './tool.ts';
+import { runProjectTool } from './step-execution.ts';
+import { RECORDED_BY_HARNESS } from './action-names.ts';
 import { boundToolResult } from './tool-output.ts';
 import type { AgentTool } from '../types.ts';
 
@@ -208,8 +210,7 @@ function openingPrompt(
 function formatReplayedPrefix(prefix: ReplayedPrefix): string {
   const lines = prefix.replayedActions.map((summary, index) => `${index + 1}. ${summary}`);
   return [
-    'Cached replay already performed these recorded actions for this step:',
-    ...lines,
+    ...(lines.length === 0 ? [] : ['Cached replay already performed these recorded actions for this step:', ...lines]),
     `Replay stopped (${prefix.stopReason}) after ${prefix.replayedActions.length} of ${prefix.totalActions} recorded actions.`,
     ...(prefix.stopReason === 'end-mismatch'
       ? [
@@ -223,7 +224,9 @@ function formatReplayedPrefix(prefix: ReplayedPrefix): string {
           `WARNING: the next action (${prefix.uncertainAction}) failed with an UNKNOWN commit state — ` +
             'its input may have reached the app. Verify the current state before doing anything like it again.',
         ]),
-    'Continue the step from the CURRENT screen state shown below — do NOT redo the actions above.',
+    lines.length === 0
+      ? 'Continue the step from the CURRENT screen state shown below.'
+      : 'Continue the step from the CURRENT screen state shown below — do NOT redo the actions above.',
   ].join('\n');
 }
 
@@ -245,37 +248,30 @@ export function createProjectTools(
     // A tool scoped to other platforms is not offered, so the model never
     // learns a verb the surface cannot honor.
     if (!toolAppliesTo(defined, context.target.platform)) continue;
-    // Config resolution admitted only defineTool values with an execute function.
     const tool = defined.tool as Tool;
-    const execute = tool.execute!.bind(tool);
     const mutates = defined.annotations.mutates;
     if (context.step.kind === 'assert' && mutates) continue;
-    wrapped[name] = {
-      ...tool,
-      execute: async (input: never, executionOptions: ToolExecutionOptions<unknown>) => {
-        const result: unknown = await context.budgets.runTool({ name, mutates }, async () =>
-          execute(input, withToolContext(executionOptions, {
-            observe: (options) => {
-              if (mutates) {
-                throw new AgentError('POLICY_DENIED', 'only read-only tools may request observations; observe in a separate tool call');
-              }
-              return context.observe(options);
-            },
-            attachScreenshot: (pixels, label) => context.attachScreenshot(pixels, label),
-            read: (target, options) => {
-              if (mutates) throw new AgentError('POLICY_DENIED', 'only read-only tools may read node properties');
-              return context.read(target, options);
-            },
-          })),
-        );
-        // Redact before cutting text so the cut cannot retain a secret prefix.
-        // A tool with its own `toModelOutput` decides what the model reads of
-        // a structured result; its text result is still cut.
-        const redacted = redactToolResult(context, result);
-        if (typeof redacted !== 'string' && tool.toModelOutput !== undefined) return redacted;
-        return boundToolResult(redacted);
-      },
-    } as ToolSet[string];
+    const check = replayCheck(defined);
+    const execute = async (input: unknown, executionOptions: ToolExecutionOptions<unknown>) => {
+      const run = async () => executeProjectTool(defined, input, executionOptions, context);
+      // Checked before the call, so a call no replay could run is recorded as a gap, never as a call that fails every replay.
+      const replay = check === undefined ? undefined : { input, replayable: check };
+      const result = await runProjectTool(context.budgets, { name, mutates, ...(replay === undefined ? {} : { replay }) }, run);
+      // Redact before cutting text so the cut cannot retain a secret prefix,
+      // numbers included. A tool with its own `toModelOutput` decides what
+      // the model reads of a structured result, so its numbers stay as they
+      // are until the request redacts what the converter rendered; its text
+      // result is still cut. A result with no converter reaches the model as
+      // JSON, so it is serialized first, class instances and `toJSON` hooks
+      // included: an executor that sends it on as JSON (ACP's) redacts nothing after this.
+      const json = tool.toModelOutput !== undefined || typeof result === 'string' ? undefined : JSON.stringify(result);
+      // oxlint-disable-next-line e2e/no-unchecked-json -- round-trips this process's own JSON.stringify of a tool result to honor toJSON before redacting
+      const serialized = json === undefined ? result : (JSON.parse(json) as unknown);
+      const redacted = redactToolResult(context, serialized, { numbers: tool.toModelOutput === undefined });
+      if (typeof redacted !== 'string' && tool.toModelOutput !== undefined) return redacted;
+      return boundToolResult(redacted);
+    };
+    wrapped[name] = Object.assign({ ...tool, execute } as ToolSet[string], { [RECORDED_BY_HARNESS]: execute });
   }
   return wrapped;
 }
@@ -284,12 +280,11 @@ export function createProjectTools(
 function guardedTools(helpers: ToolLoopHelpers, tools: ToolSet): ToolSet {
   const guarded: Record<string, ToolSet[string]> = {};
   for (const [name, tool] of Object.entries(tools)) {
-    const execute = tool.execute!.bind(tool);
-    guarded[name] = {
-      ...tool,
-      execute: (input: never, options: ToolExecutionOptions<unknown>) =>
-        helpers.guard(async () => execute(input, options), `Tool "${name}"`),
-    } as ToolSet[string];
+    const run = tool.execute!.bind(tool);
+    const execute = (input: never, options: ToolExecutionOptions<unknown>) => helpers.guard(async () => run(input, options), `Tool "${name}"`);
+    // The guard runs the tool it wraps, so a tool that records itself still does.
+    const records = (tool as { readonly [RECORDED_BY_HARNESS]?: unknown })[RECORDED_BY_HARNESS] === tool.execute;
+    guarded[name] = { ...tool, execute, ...(records ? { [RECORDED_BY_HARNESS]: execute } : {}) } as ToolSet[string];
   }
   return guarded;
 }

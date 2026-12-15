@@ -43,10 +43,14 @@ export interface TargetWorkPlan {
   readonly fileUnits: readonly WorkUnit[];
   /** Non-run ordinary pairs the scheduler reports without dispatching. */
   readonly immediate: readonly TestTargetPair[];
-  /** Worker cap the engine reported from `prepare`, over its declared `workers`. */
+  /** Worker cap from what the engine's `prepare` handed over: one worker per entry of `prepared`. */
   readonly workers?: number;
-  /** Variables the engine's `prepare` handed this target's workers; see `EnginePrepareResult.env`. */
-  readonly env?: Readonly<Record<string, string>>;
+  /**
+   * What the engine's `prepare` handed this target's workers, one entry per
+   * worker slot (`EnginePrepareResult.workers`); a worker starts its engine
+   * with its slot's entry.
+   */
+  readonly prepared?: readonly unknown[];
 }
 
 /**
@@ -64,7 +68,7 @@ export function buildWorkPlans(
   inMemoryFile?: string,
 ): TargetWorkPlan[] {
   return selection.perTarget.map(({ target, pairs }) => {
-    const parallelism = targetWorkers(target, workers);
+    const parallelism = workers;
     // One pass sorts every pair into its bucket; files are then visited in
     // collection order so unit order (and thus report order) is stable.
     const setupUnits: WorkUnit[] = [];
@@ -265,19 +269,15 @@ export function orderWorkPlans(plans: readonly TargetWorkPlan[], { relevanceOf, 
 
 /**
  * The worker slots the run will start for a plan, `0` to `slots - 1`: the
- * run's worker cap, the engine's declared `workers`, and the units to
- * dispatch, whichever is smallest. A strict bound: a worker retired after a
- * failing unit holds its slot until it exits, so its replacement may take a
- * higher one, but never more slots than there are units to fail on.
+ * run's worker cap or the units to dispatch, whichever is smaller. The
+ * engine's `prepare` learns it as `maxWorkers` and may hand over fewer. A
+ * strict bound: a worker retired after a failing unit holds its slot until
+ * it exits, so its replacement may take a higher one, but never more slots
+ * than there are units to fail on.
  */
 export function plannedSlots(plan: TargetWorkPlan, runWorkers: number): number {
   const units = plan.setupUnits.length + plan.fileUnits.length;
-  return Math.min(targetWorkers(plan.target, runWorkers), units);
-}
-
-/** The workers a target can have at once: the run's worker cap, or the fewer its engine declares. */
-function targetWorkers(target: ResolvedTarget, runWorkers: number): number {
-  return Math.min(runWorkers, target.engine.workers ?? runWorkers);
+  return Math.min(runWorkers, units);
 }
 
 /** Skip info for a pair whose session-producing setup did not pass. */

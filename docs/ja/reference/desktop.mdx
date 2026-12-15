@@ -1,17 +1,17 @@
 ---
 title: デスクトップ
-description: "ネイティブ macOS アプリ向けの実験的エンジン @e2e-dev/desktop の API リファレンス。オプション、desktop フィクスチャ、入力・キー・ウィンドウの挙動を説明します。"
-keywords: [macOS, Mac, native app]
+description: "ネイティブ macOS・Windows アプリ向けの実験的エンジン @e2e-dev/desktop の API リファレンス。オプション、desktop フィクスチャ、入力・キー・ウィンドウの挙動を説明します。"
+keywords: [macOS, Mac, Windows, native app]
 ---
 
-`@e2e-dev/desktop` はネイティブ macOS アプリ向けのエンジンです。アクセシビリティツリーを通じてアプリを読み取り・操作し、`desktop` フィクスチャを提供します。`agent`、`app`、`screen`、`expect` は他のプラットフォームと同様に動作します。このページではデスクトップターゲット固有の仕様を説明します。
+`@e2e-dev/desktop` はネイティブ macOS および Windows アプリ向けのエンジンです。アクセシビリティツリーを通じてアプリを読み取り・操作し、`desktop` フィクスチャを提供します。`agent`、`app`、`screen`、`expect` は他のプラットフォームと同様に動作します。このページではデスクトップターゲット固有の仕様を説明します。
 
 <Warning>
   **デスクトップサポートは実験的です。** 安定版になるまで、パッチを含むあらゆるリリースで `desktop()` のオプション、`desktop` フィクスチャ、エンジンの挙動が変更される可能性があります。`package.json` では `^` を付けずに `@e2e-dev/desktop` を厳密なバージョンに固定し、アップグレード前に
   [リリースノート](https://github.com/e2e-inc/e2e/releases) を確認してください。
 </Warning>
 
-このエンジンは macOS 13 以降でのみ動作します。デスクトップターゲットを含む設定ファイル自体は Windows や Linux でも読み込めるため、`--target` で他のターゲットを選べばそのまま実行できます。デスクトップターゲットを含めて実行した場合は、テスト開始前に `UNSUPPORTED_CAPABILITY` で停止します。
+このエンジンは macOS 13 以降、および x64 の Windows 10 以降で動作します。Mac では macOS のアクセシビリティツリー、Windows では UI Automation を読み取ります。プラットフォームは設定を読み込む OS に応じて `macos` または `windows` になります。デスクトップターゲットを含む設定ファイル自体は Linux でも読み込めるため、`--target` で他のターゲットを選べばそのまま実行できます。デスクトップターゲットを含めて実行した場合は、テスト開始前に `UNSUPPORTED_CAPABILITY` で停止します。
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -22,18 +22,18 @@ export default {
 } satisfies E2EConfig;
 ```
 
-`desktop` に型を付けるには、このパッケージから `test` をインポートします。
+`desktop`、`context`、`screen` に型を付けるには、このパッケージから `test` をインポートします。
 
 ```ts title="tests/settings.e2e.ts"
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/desktop';
 
-test('opens settings in its own window', async ({ app, desktop, screen }) => {
+test('opens settings in its own window', async ({ app, context, screen }) => {
   await app.open();
-  const settings = await desktop.waitForWindow(() =>
+  const settings = await context.waitForScreen(() =>
     screen.getByRole('button', 'Settings…').tap(),
   );
-  await expect(screen.getByRole('checkbox', 'Launch at login')).toBeVisible();
+  await expect(settings.getByRole('checkbox', 'Launch at login')).toBeVisible();
   await settings.close();
 });
 ```
@@ -54,6 +54,7 @@ desktop({ physicalInput: true, maxDepth: 32 });
 | [`physicalInput`](#physicalinput) | `boolean` | `false` |
 | [`settle`](#settle) | `number \| false` | `150` |
 | [`maxDepth`](#maxdepth) | `number` | `24` |
+| [`attach`](#attach) | `boolean` | `false` |
 
 すべての省略可能な値には `undefined` も渡せるため、未設定の `process.env` を渡す際に条件付きスプレッドは不要です。値が設定されている場合は先にパースしてください。真偽値や数値の代わりに文字列を渡すと `INVALID_CONFIG` になります。
 
@@ -64,6 +65,9 @@ desktop({ physicalInput: true, maxDepth: 32 });
 | `INVALID_CONFIG` | `physicalInput` が真偽値ではない。 |
 | `INVALID_CONFIG` | `settle` が 0 以上の整数（ミリ秒）または `false` ではない。 |
 | `INVALID_CONFIG` | `maxDepth` が 1 から 50 の整数ではない。 |
+| `INVALID_CONFIG` | `attach` が真偽値ではない。 |
+| `INVALID_CONFIG` | テスト実行で `attach` が `true` にされている（テストを実行しない `e2e mcp` セッションでのみ利用可能）。ワーカー起動時に失敗します。 |
+| `INVALID_CONFIG` | まだアタッチに対応していない Windows で `attach` が `true` にされている。ワーカー起動時に失敗します。 |
 
 #### `snapshot`
 
@@ -87,7 +91,7 @@ readonly physicalInput?: boolean | undefined;
 desktop({ physicalInput: true }); // default: false
 ```
 
-実際のポインターとキーボードを有効にします。`app.open()` はアプリを最前面に切り替え、キー操作や文字入力は実際のキーボード経由で行われます。また、`doubleTap`、`hover`、座標指定タップも利用できるようになります。各モードで送信される操作と拒否される操作は
+実際のポインターとキーボードを有効にします。`app.open()` は起動したアプリを最前面に切り替え（[アタッチ](#attach) したコピーはそのままの位置にとどまります）、キー操作や文字入力は実際のキーボード経由で行われます。また、`doubleTap`、`hover`、座標指定タップも利用できるようになります。各モードで送信される操作と拒否される操作は
 [入力](#input) を参照してください。
 
 #### `settle`
@@ -115,6 +119,40 @@ desktop({ maxDepth: 40 }); // default: 24
 読み取り時にたどるアクセシビリティツリーの階層の深さです。ネストが深いアプリでは値を上げてください。読み取りに関するその他の制限は
 [ウィンドウの読み取り](#reading-a-window) を参照してください。
 
+#### `attach`
+
+`@e2e-dev/desktop` 0.2.0 および `e2e` 0.27.0 から利用できます。
+
+```ts
+readonly attach?: boolean | undefined;
+```
+
+```json title="open_session"
+{
+  "engine": { "package": "@e2e-dev/desktop", "options": { "attach": true } },
+  "app": { "bundleId": "com.apple.Notes" }
+}
+```
+
+macOS の `e2e mcp` セッション専用です。`app.open()` が新しくアプリを起動する代わりに、ドキュメントやサインイン済みアカウントを保持したまま、すでに実行中のコピーへアタッチします。
+
+- 実行中のコピーはそのままの状態を保ちます。前面に出されることはなく、起動引数や環境変数も渡されません。
+- セッションを閉じてもそのコピーは実行を続けます。`desktop.closeApp()` はその終了を拒否し、後続の実行のクリーンアップでも終了されません。
+- 実行中のコピーがない場合、`app.open()` は `attach` なしのときと同様に新しく起動し、セッション終了時にそのコピーを終了します。
+- ウィンドウを 1 つも開いていないコピーは、空のスクリーンとして開きます。
+- 複数のコピーが実行中の場合は最前面のものにアタッチし、いずれも前面にない場合は `INVALID_STATE` で失敗します。
+- `appPath` ターゲットでは、そのバンドルから起動されたコピーだけが対象になります。`bundleId` ターゲットでは、そのバンドル ID を持つすべてのコピーが対象になります。
+- 別の e2e 実行やセッションが起動したコピーは対象になりません（その実行の終了時に終了されるためです）。
+- テスト実行（`e2e run`、`openHost`、`open_session {test}`）ではこのオプションは拒否されます。テストはエンジンが起動したコピーから開始するため、ユーザー自身のコピーやデータを読み取ったり変更したりすることはありません。
+
+| 送出エラー | 条件 |
+| --- | --- |
+| `INVALID_STATE` | `app.open()`: 複数のコピーが実行中でいずれも前面にない、またはコピーが実行中かつターゲットに `launchArguments` が宣言されている（実行中のコピーには起動引数を渡せないため）。 |
+| `ENGINE_FAILURE` | `app.open()`: 画面がロックされている、ウィンドウ待機中にコピーが終了した、または 10 秒以内にアクセシビリティで読み取れるウィンドウが表示されなかった。 |
+| `UNSUPPORTED_CAPABILITY` | セッションがアタッチしたコピーに対する `desktop.closeApp()`。 |
+
+エージェントが観測する他のスクリーンと同様、モデルはアタッチしたコピーに表示されている内容（メッセージやドキュメントなど）を読み取ります。詳細は [セキュリティ](/reference/security#attached-desktop-apps) を参照してください。
+
 #### テスト対象アプリ
 
 アプリはターゲットの `app` で指定します。詳細は
@@ -132,51 +170,59 @@ export default {
 } satisfies E2EConfig;
 ```
 
-- [`app.appPath`](/reference/config#apppath) にはビルド済みの `.app` バンドルをプロジェクトルートからの相対パスで指定します。[`app.bundleId`](/reference/config#bundleid) には `com.apple.calculator` のようにインストール済みアプリのバンドル ID または名前を指定します。
-- 両方を指定すると `appPath` のビルドが起動され、そのバンドル ID が `bundleId` と一致している必要があります。
-- [`app.launchArguments`](/reference/config#launcharguments) は毎回の起動に渡されます。オブジェクトのエントリーは iOS と同様に `-name value` に変換されるため、`{ AppleLanguages: ['fr'] }` を指定するとアプリがフランス語で起動します。
-- 毎回の起動では先頭に `-ApplePersistenceIgnoreState YES` も渡されるため、前回終了時にアプリが保存したウィンドウやドキュメントは復元されません。
+- [`app.appPath`](/reference/config#apppath) には、macOS ではビルド済みの `.app` バンドル、Windows では `.exe` をプロジェクトルートからの相対パスで指定します。設定読み込み時はどちらも受け付けますが、ワーカー起動時に別の OS 向けのビルドは拒否されます。
+- [`app.bundleId`](/reference/config#bundleid) にはインストール済みアプリを指定します。macOS では `com.apple.calculator` のようなバンドル ID または名前です。Windows では `mspaint` のような実行ファイル名（`.exe` の有無は不問）で、エンジンはレジストリの App Paths、次にアプリに渡される `PATH` から検索します。
+- 両方を指定すると `appPath` のビルドが起動され、`bundleId` がそれを指している必要があります（macOS ではバンドル ID、Windows では大文字・小文字を区別しないファイル名）。
+- Windows では、アプリを起動して終了するランチャーにも対応しています。エンジンは 50 ms ごとにウィンドウを探し、まず起動したプロセス自身、次にそのプロセスが直接または間接的に起動したプロセスを確認します。ウィンドウが見つかった最初のプロセスをアプリとして扱います。そのため、スプラッシュ画面など独自のウィンドウを表示するランチャーや、ウィンドウを表示する別プログラム（アップデーターなど）を起動するランチャーでは、そちらがアプリとみなされます。
+- [`app.launchArguments`](/reference/config#launcharguments) は毎回の起動に渡されます。オブジェクトのエントリーは iOS と同様に `-name value` に変換されるため、macOS では `{ AppleLanguages: ['fr'] }` を指定するとアプリがフランス語で起動します。
+- macOS では毎回の起動の先頭に `-ApplePersistenceIgnoreState YES` も渡されるため、前回終了時にアプリが保存したウィンドウやドキュメントは復元されません。Windows にはこのようなスイッチがないため、自前でウィンドウを復元するアプリはそのまま復元します。
 - `app.open()` はエンジンが前回起動したインスタンスを終了してから、アプリを新しく起動します。`--headed` を指定するか [`physicalInput`](#physicalinput) が有効でない限り、アプリはバックグラウンドのままにします。
-- ユーザーが自分で開いたインスタンスには触れず、エンジンは読み取りも操作も行いません。1 インスタンスのみ動作するアプリでは、すでに起動中のインスタンスに起動が引き渡されるため、`app.open()` はそのインスタンス名を挙げて失敗します。先に終了させてください。
-- 各テストの終了時にアプリが終了され、ヘルパーツールなどアプリが起動してまだ実行中のプロセスも一緒に終了されます。LaunchServices（`NSWorkspace`、`open`）経由で開かれた別アプリは対象外で、そのまま実行を続けます。
+- ユーザーが自分で開いたインスタンスには触れず、エンジンは読み取りも操作も行いません（[`attach`](#attach) を有効にした `e2e mcp` セッションを除く）。1 インスタンスのみ動作するアプリでは、すでに起動中のインスタンスに起動が引き渡されるため、`app.open()` はそのインスタンス名を挙げて失敗します。先に終了させるか、`launchArguments` を持たないターゲットで `e2e mcp` セッションからアタッチしてください。
+- 各テストの終了時にアプリが終了され、ヘルパーツールなどアプリが起動してまだ実行中のプロセスも一緒に終了されます。macOS で LaunchServices（`NSWorkspace`、`open`）経由で開かれた別アプリや、Windows で別の実行中プロセス経由で開かれたアプリは対象外で、そのまま実行を続けます。
 - `app.clearState()` と `app.back()` は未対応です。
 
 | 送出エラー | 条件 |
 | --- | --- |
-| `INVALID_CONFIG` | 設定読み込み時: `app.url` が指定されている、`app.bundleId` と `app.appPath` のどちらも指定されていない、`app.appPath` が `.app` で終わっていない、または `app.permissions` が指定されている。 |
-| `UNSUPPORTED_CAPABILITY` | macOS 以外の OS でこのターゲットを含む実行を行った場合。テスト開始前に失敗します。 |
-| `ENGINE_FAILURE` | ワーカー起動時: e2e を起動したアプリにアクセシビリティ権限がない、ネイティブドライバーを読み込めない、または `appPath` のバンドルを起動できない（バンドル ID が `bundleId` と異なる、ビルド中断で実行ファイルが欠けている、コピー時に実行権限が失われているなど）。 |
-| `ENGINE_FAILURE` | `app.open()` 実行時: ターゲットの `bundleId` や `appPath` に該当するアプリがない、起動直後にアプリが終了した、10 秒以内にウィンドウが表示されなかった、Mac の画面がロックされている、またはアクセシビリティ経由でウィンドウを読み取れない。 |
+| `INVALID_CONFIG` | 設定読み込み時: `app.url` が指定されている、`app.bundleId` と `app.appPath` のどちらも指定されていない、`app.appPath` が `.app` でも `.exe` でも終わっていない、または `app.permissions` が指定されている。 |
+| `UNSUPPORTED_CAPABILITY` | macOS と Windows 以外の OS でこのターゲットを含む実行を行った場合。テスト開始前に失敗します。 |
+| `ENGINE_FAILURE` | ワーカー起動時: e2e を起動したアプリにアクセシビリティ権限がない、ネイティブドライバーを読み込めない、または `appPath` のビルドを起動できない（別 OS 向けビルド、バンドル ID が `bundleId` と異なる、ビルド中断で実行ファイルが欠けている、コピー時に実行権限が失われている、ファイルではない `.exe`、またはファイル名が `bundleId` と異なる `.exe`）。 |
+| `ENGINE_FAILURE` | `app.open()` 実行時: ターゲットの `bundleId` や `appPath` に該当するアプリがない、起動直後にアプリが終了した、10 秒以内にウィンドウが表示されなかった、画面がロックされている、またはアクセシビリティ経由でウィンドウを読み取れない。 |
 
 #### 環境変数
 
-シークレット、モデルキー、CI トークンが漏えいしないよう、起動されたアプリには最小限の環境変数のみが渡されます。実行環境の `HOME`、`USER`、`LOGNAME`、`SHELL`、`PATH`、`TMPDIR`、`LANG`、`LC_*`、`__CF_USER_TEXT_ENCODING` と、エンジンが設定する `E2E_DESKTOP_LAUNCH` です。
+シークレット、モデルキー、CI トークンが漏えいしないよう、起動されたアプリには最小限の環境変数と、エンジンが設定する `E2E_DESKTOP_LAUNCH` のみが渡されます。
+
+| OS | 実行環境から引き継ぐ変数 |
+| --- | --- |
+| macOS | `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `TMPDIR`, `LANG`, `LC_*`, `__CF_USER_TEXT_ENCODING` |
+| Windows（大文字・小文字を区別しない） | `SystemRoot`, `windir`, `SystemDrive`, `ComSpec`, `PATH`, `PATHEXT`, `TEMP`, `TMP`, `USERPROFILE`, `USERNAME`, `USERDOMAIN`, `HOMEDRIVE`, `HOMEPATH`, `APPDATA`, `LOCALAPPDATA`, `ProgramData`, `ALLUSERSPROFILE`, `PUBLIC`, `ProgramFiles`, `ProgramFiles(x86)`, `ProgramW6432`, `CommonProgramFiles`, `CommonProgramFiles(x86)`, `CommonProgramW6432`, `COMPUTERNAME`, `OS`, `PROCESSOR_ARCHITECTURE`, `NUMBER_OF_PROCESSORS` |
 
 macOS 標準アプリ、Mac App Store アプリ、および `restrict` フラグ付きで署名されたビルドでは、最後の起動引数として `-E2EDesktopLaunch=<token>` も渡されます。
 
 #### セットアップと `e2e doctor`
 
-- npm はエンジンと一緒に Mac 用のドライバー（`@e2e-dev/desktop-darwin-arm64` または `@e2e-dev/desktop-darwin-x64`）をインストールします。Rust や Xcode は不要です。
-- e2e を起動するアプリ（ターミナル、IDE、CI エージェントなど）には、**システム設定 > プライバシーとセキュリティ** で 2 つの権限が必要です。アプリの読み取りと操作のための **アクセシビリティ** と、スクリーンショット取得のための **画面収録** です。
+- npm はエンジンと一緒にマシン向けのドライバー（`@e2e-dev/desktop-darwin-arm64`、`@e2e-dev/desktop-darwin-x64`、または `@e2e-dev/desktop-win32-x64`）をインストールします。Rust、Xcode、Visual Studio は不要です。
+- macOS では、e2e を起動するアプリ（ターミナル、IDE、CI エージェントなど）に **システム設定 > プライバシーとセキュリティ** で 2 つの権限が必要です。アプリの読み取りと操作のための **アクセシビリティ** と、スクリーンショット取得のための **画面収録** です。Windows では権限は不要ですが、サービスではなくサインイン済みのデスクトップセッション内で e2e を実行する必要があります。
 
 `npx e2e doctor` はデスクトップターゲットに対して以下のチェックを報告します。
 
 | チェック | 失敗または警告になる条件 |
 | --- | --- |
-| `platform` | macOS 以外の OS で失敗します。 |
+| `platform` | macOS と Windows 以外の OS で失敗します。 |
 | `desktop-driver` | ネイティブドライバーを読み込めない場合に失敗します。 |
-| `accessibility` | アクセシビリティ権限がない場合に失敗します。 |
-| `screen-recording` | 画面収録権限がない場合に警告を出します。 |
-| `app-path` | `app.appPath` が存在しない、またはエンジンが起動できるバンドルでない場合に失敗します。 |
+| `accessibility` | macOS 専用。アクセシビリティ権限がない場合に失敗します。 |
+| `screen-recording` | macOS 専用。画面収録権限がない場合に警告を出します。 |
+| `app-path` | `app.appPath` が存在しない、またはこの OS でエンジンが起動できるビルドでない場合に失敗します。 |
 
 #### 機能一覧
 
 | コントラクトメンバー | デスクトップターゲットでの対応 |
 | --- | --- |
-| `observe` | アクティブウィンドウのアクセシビリティツリー（シートや開いているコンテキストメニュー・ポップアップメニューを含む）。[ウィンドウの読み取り](#reading-a-window) を参照してください。 |
+| `observe` | ウィンドウのアクセシビリティツリー（シートや開いているコンテキストメニュー・ポップアップメニューを含む）。`screen` は最初のウィンドウ、エージェントはアクティブウィンドウを読み取ります。[ウィンドウの読み取り](#reading-a-window) を参照してください。 |
 | `perform` | `tap`、`secondaryTap`、`fill`、`clear`、`check`、`uncheck`、`focus`、`scrollIntoView`、`selectOption`、`swipe`、`press`。[`physicalInput`](#physicalinput) 有効時は `doubleTap` と `hover` も利用可能。`blur`、`longPress`、`dragTo`、`setInputFiles`、タップの `modifiers` は未宣言です。 |
 | `performAt` | `physicalInput` 有効時のみ: 座標指定の `tap`、`doubleTap`、`secondaryTap`、`hover`。 |
-| `keyboard` | フォーカスされている要素への `type` と `press`。[キー](#keys) を参照してください。 |
+| `keyboard` | フォーカスされている要素への `type` と `press`。[`screen.keyboard`](/reference/screen#keyboard) は先にそのスクリーンのウィンドウをアプリのキーウィンドウにします。[キー](#keys) を参照してください。 |
+| `screens` | 各ウィンドウは [テストの `context` のスクリーン](/reference/context) です。`context.screens()` と `context.waitForScreen()`、および各スクリーン上の `title`、`isClosed`、`isActive`、`activate`、`close` が使えます。テストごとに 1 アプリを実行するため、`newScreen` と `context.create()` はありません。 |
 | `locate` | `getByPlaceholder` を除くすべての `screen` クエリ。 |
 | `validateApp` | [テスト対象アプリ](#the-app-under-test) を参照してください。 |
 | `session` | `restart` のみ。`open` はなく、`app.open()` は新規起動の `restart` として処理されます。 |
@@ -199,7 +245,7 @@ test('quits and reopens', async ({ app, desktop, screen }) => {
 
 | メンバー | 戻り値 |
 | --- | --- |
-| [`platform`](#platform) | `'macos'` |
+| [`platform`](#platform) | `'macos' \| 'windows'` |
 | [`windows`](#windows) | `Promise<readonly DesktopWindow[]>` |
 | [`waitForWindow`](#waitforwindow) | `Promise<DesktopWindow>` |
 | [`window`](#window) | `Promise<DesktopWindow>` |
@@ -221,7 +267,7 @@ readonly platform: DesktopPlatform;
 ```
 
 ```ts
-expect(desktop.platform).toBe('macos');
+expect(desktop.platform).toBe('macos'); // 'windows' on Windows
 ```
 
 #### `windows`
@@ -230,11 +276,13 @@ expect(desktop.platform).toBe('macos');
 windows(): Promise<readonly DesktopWindow[]>;
 ```
 
+`@e2e-dev/desktop` 0.2.0 で非推奨になりました。代わりに [`context.screens()`](/reference/context#screens) を使用してください。2027 年 6 月 7 日より前に削除されることはありません。
+
 ```ts
 const windows = await desktop.windows();
 ```
 
-- エンジンが起動したアプリインスタンスのウィンドウを一覧します。アプリが起動していない間は空配列を返します。
+- エンジンが起動または [アタッチ](#attach) したアプリインスタンスのウィンドウを一覧します。アプリが起動していない間は空配列を返します。
 - 同じウィンドウは閉じられるまで同一のオブジェクトとして返されます。
 - ウィンドウが録画または共有されている間、macOS 27 はタイトルバーにウィンドウ共有ボタンとその専用小ウィンドウを表示しますが、どちらも読み取られません（ボタンはウィンドウクローム扱い、小ウィンドウは一覧対象外）。
 - ウィンドウでできる操作は [ウィンドウ](#windows-and-the-active-window) を参照してください。
@@ -245,6 +293,8 @@ const windows = await desktop.windows();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
 
+`@e2e-dev/desktop` 0.2.0 で非推奨になりました。代わりに [`context.waitForScreen()`](/reference/context#waitforscreen) を使用し、`desktop.keyboard` やエージェントにそのウィンドウを操作させる必要がある場合は返されたスクリーンで `activate()` を呼び出してください。2027 年 6 月 7 日より前に削除されることはありません。
+
 ```ts
 const settings = await desktop.waitForWindow(() =>
   screen.getByRole('button', 'Settings…').tap(),
@@ -252,7 +302,7 @@ const settings = await desktop.waitForWindow(() =>
 ```
 
 - トリガー実行前には開いていなかった最初のウィンドウを取得します。macOS がアプリの上に重ねて表示するダイアログは含まれません。
-- どのウィンドウにフォーカスがあるかにかかわらず、取得したウィンドウは閉じるまでアクティブのまま維持されます。
+- どのウィンドウにフォーカスがあるかにかかわらず、取得したウィンドウは閉じるまでアクティブのまま維持されます。`screen` は最初のウィンドウに留まるため、新しいウィンドウは [`context.waitForScreen()`](/reference/context#waitforscreen) または `context.screens()` 経由で読み取ってください。
 - 待機時間にはトリガー自身の実行時間も含まれます。トリガーが例外を投げた場合はそのエラーで失敗します。
 
 | 送出エラー | 条件 |
@@ -265,6 +315,8 @@ const settings = await desktop.waitForWindow(() =>
 ```ts
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
+
+`@e2e-dev/desktop` 0.2.0 で非推奨になりました。代わりに [`context.waitForScreen({ title })`](/reference/context#waitforscreen) を使用してください。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -300,9 +352,9 @@ await desktop.keyboard.type('hello');
 
 | 送出エラー | 条件 |
 | --- | --- |
-| `UNSUPPORTED_CAPABILITY` | `press`: キーが press 文法にない、macOS に該当キーがない（`Insert`、`+`、`!` や `é` などの文字）、またはエンジンが拒否するショートカットである。 |
+| `UNSUPPORTED_CAPABILITY` | `press`: キーが press 文法にない、この OS に該当キーがない（macOS での `Insert`、`+`、`!` や `é` などの文字）、Windows でアプリがバックグラウンドにある状態で実際のキーボードを必要とする、またはエンジンが拒否するショートカットである。 |
 | `APP_NOT_OPEN` | `press` または `type`: アプリが起動していない。`app.open()` で起動してください。 |
-| `ACTION_FAILED` | `press`: アプリは起動しているがウィンドウがない、または `physicalInput` 無効時にアクティブウィンドウがアプリのキーウィンドウではない。何も送信されていません。 |
+| `ACTION_FAILED` | `press`: アプリは起動しているがウィンドウがない、または `physicalInput` 無効時にアクティブウィンドウがアプリのキーウィンドウではない、あるいは（macOS の `@e2e-dev/desktop` 0.2.0 以降）アプリがバックグラウンドにある間にそのショートカットのメニュー項目が無効化されている。何も送信されていません。 |
 | `INVALID_ARGUMENT` | `type`: `text` が文字列ではない。 |
 | `ACTION_FAILED` | `type`: キーボードフォーカスを持つフィールドがない、フォーカス中のコントロールがテキストを受け付けない、またはテキストに NUL 文字が含まれている。何も送信されていません。 |
 
@@ -317,16 +369,22 @@ await desktop.closeApp();
 await app.open(); // launches it again
 ```
 
-テスト終了時と同様に、アプリとその子プロセスを直ちに終了します。アプリが LaunchServices 経由で開いた別アプリや、`sudo` など別ユーザーとして起動したプロセスはそのまま実行を続けます。アプリのプロセス一覧を取得できない場合、`closeApp()` はどのプロセスも終了する前に `ENGINE_FAILURE` を投げるため、再度呼び出してください。アプリの終了ハンドラーは実行されないため、通常の終了時のような状態保存や未保存変更の確認は行われません。終了時の挙動をテストしたい場合は、アプリ自身のコントロールから終了を実行してください（エンジンは `ControlOrMeta+q` を拒否します）。
+テスト終了時と同様に、アプリとその子プロセスを直ちに終了します。アプリが LaunchServices 経由で開いた別アプリや、`sudo` など別ユーザーとして起動したプロセスはそのまま実行を続けます。アプリのプロセス一覧を取得できない場合、`closeApp()` はどのプロセスも終了する前に `ENGINE_FAILURE` を投げるため、再度呼び出してください。アプリの終了ハンドラーは実行されないため、通常の終了時のような状態保存や未保存変更の確認は行われません。終了時の挙動をテストしたい場合は、アプリ自身のコントロールから終了を実行してください（エンジンは `ControlOrMeta+q` を拒否します）。`e2e mcp` セッションが [アタッチ](#attach) したコピーに対しては、`closeApp()` は `UNSUPPORTED_CAPABILITY` を投げ、コピーは実行を続けます。
 
 #### ウィンドウとアクティブウィンドウ
 
-`screen`、`expect`、エージェントは以下の優先順で決まる 1 つのアクティブウィンドウを対象に動作します。
+`@e2e-dev/desktop` 0.2.0 および `e2e` 0.27.0 から利用できます。それ以前のリリースでは `screen` がアクティブウィンドウを読み取ります。
+
+`screen` はテスト全体を通じてアプリの最初のウィンドウ（起動時に表示されたウィンドウ）を読み取ります。他のウィンドウはすべてテストの [`context`](/reference/context) のスクリーンとなり、`context.screens()` は最初のウィンドウを先頭に一覧を返します。
+
+`desktop` フィクスチャとエージェントは以下の優先順で決まる 1 つのアクティブウィンドウを対象に動作します。
 
 1. テストが `waitForWindow` または `activate()` でアクティブにしたウィンドウ（閉じるかアプリが終了するまで）。
-2. それ以外の場合はアプリのフォーカス中ウィンドウ。フォーカスを奪うダイアログも追加ステップなしで読み取れます。シートを開いているウィンドウもフォーカス中として扱われます。
+2. それ以外の場合はアプリのフォーカス中ウィンドウ。フォーカスを奪うダイアログも追加ステップなしでエージェントが読み取れます。シートを開いているウィンドウもフォーカス中として扱われます。
 3. それ以外の場合はアプリのメインウィンドウ。
 4. それ以外の場合は最初に表示されているウィンドウ。
+
+以下のウィンドウハンドル `DesktopWindow` は `@e2e-dev/desktop` 0.2.0 で非推奨になりました。ウィンドウの [スクリーン](/reference/context#which-screen-a-call-goes-to) が同じメソッドをすべて備えています。2027 年 6 月 7 日より前に削除されることはありません。
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -343,10 +401,10 @@ expect(await main.isActive()).toBe(true);
 | `close()` | `Promise<void>` |
 
 - 各メソッドは `window.<method>` という名前のステップとして記録され、`actionTimeout` で制限されます。
-- `close()` はウィンドウの閉じるボタンを押すため、未保存変更の確認などで開いたまま残るウィンドウでは失敗します。すでに閉じているウィンドウに対しては何もしません。
-- アクティブウィンドウが閉じると、`screen` は再びフォーカス中ウィンドウを読み取ります。
+- `close()` はウィンドウの閉じるボタンを押す（Windows ではウィンドウの Close コマンドを送信する）ため、未保存変更の確認などで開いたまま残るウィンドウでは失敗します。すでに閉じているウィンドウに対しては何もしません。
+- アクティブウィンドウが閉じると、再びフォーカス中ウィンドウがアクティブになります。
 - macOS 27 がアプリの上に表示することがある Siri ダイアログは、テストが明示的にアクティブにした場合のみ読み取られます。
-- 別の macOS 操作スペース（Space）にあるウィンドウも読み取れます。
+- 別の macOS 操作スペース（Space）にあるウィンドウも読み取れます。Windows では、別の仮想デスクトップ上にあるウィンドウは一覧に含まれません。
 - 型宣言は [`DesktopWindow`](#types) を参照してください。
 
 | 送出エラー | 条件 |
@@ -362,6 +420,7 @@ expect(await main.isActive()).toBe(true);
 - `check` または `uncheck` で要求された状態にすでになっているチェックボックスには何もしません。
 - 非表示ノードに対するタップ、セカンダリタップ、`check`、`uncheck` は、まず表示位置までスクロールするか拒否されます。そのスクロールのあとに失敗した場合は、操作がすでに反映された可能性があるものとして `ACTION_FAILED` で失敗し、リトライされません。
 - `scrollTo(edge)` は `UNSUPPORTED_CAPABILITY` で失敗します。代わりに `scrollUntilVisible` を使用してください。
+- Windows では、アプリのウィンドウはタイトルバーがグレーの非アクティブ状態のままになり、ユーザーのウィンドウがフォアグラウンドとキーボードを保持します（ただし、開いた位置によってはアプリのウィンドウが前面に重なって表示されることはあります）。Windows のアクセシビリティプロキシ経由で提供されるコントロール（Win32 および .NET Framework の Windows Forms）は、ウィンドウメッセージと `IAccessible` 経由で操作されます。独自のウィンドウを持たない要素へのフォーカス、管理者権限で動作するアプリ内でのフォーカス、スクロールメッセージを無視するコントロールのスクロールなど一部のケースでは UI Automation 経由となり、アプリのウィンドウが前面に出ることがあります。独自に UI Automation を実装しているアプリ（WPF、WinUI、.NET 8 Windows Forms）も UI Automation 経由で操作されるため、前面に出る場合があります。
 
 ### 物理入力
 
@@ -376,11 +435,18 @@ expect(await main.isActive()).toBe(true);
 
 `press` と文字入力は、アプリのキーウィンドウ内でフォーカスされているコントロールにのみ送信されます。`physicalInput` が無効な場合、`activate()` でアクティブにしてもキーウィンドウではないウィンドウにはキーが届きません。
 
-- `press` は名前付きキー、英字、数字、および `` , . / ; ' [ ] \ - = ` `` に対応します。Mac キーボードには `Insert` キーがありません。`!` や `é` などその他の文字は拒否されます。
-- エンジンは終了・ログアウト・強制終了・画面ロックを行うショートカット（`ControlOrMeta+q`、`ControlOrMeta+Alt+Escape`、`ControlOrMeta+Shift+Backspace`、追加の修飾キー付きも含む）を拒否します。アプリの終了には [`desktop.closeApp()`](#closeapp) を使用してください。
+- `press` は名前付きキー、英字、数字、および `` , . / ; ' [ ] \ - = ` `` に対応します。Mac キーボードには `Insert` キーがないため、Windows でのみ押下できます。`!` や `é` などその他の文字は拒否されます。
+- `ControlOrMeta` は macOS では Command、Windows では Control になります。`Meta` は macOS では Command、Windows では Windows キーになります。
+- エンジンは終了・ログアウト・強制終了・画面ロックを行うショートカット、および Windows でアプリからフォーカスを切り替えるショートカット（追加の修飾キー付きも含む）を拒否します。アプリの終了には [`desktop.closeApp()`](#closeapp) を使用してください。
+
+  | OS | 拒否されるショートカット |
+  | --- | --- |
+  | macOS | `ControlOrMeta+q`, `ControlOrMeta+Alt+Escape`, `ControlOrMeta+Shift+Backspace` |
+  | Windows | `Meta`（Windows キー）を含むすべてのショートカット、`Alt+F4`, `Alt+Tab`, `Alt+Escape`, `Control+Alt+Delete`, `Control+Shift+Escape` |
 - 大文字を単独で指定すると `Shift+a` と同様に大文字が入力されます。`ControlOrMeta`、`Meta`、`Control`、`Alt` の下では Web と同様に大文字・小文字は区別されず、`ControlOrMeta+A` は `ControlOrMeta+a` と同じです。Shift が必要なショートカットでは明示的に `Shift` を付けてください。
-- ショートカットの英字は Mac のキーボード配列に従うため、AZERTY でも `ControlOrMeta+a` は「すべて選択」になります。数字や記号を含むショートカットでは Shift なしで入力できる配列が必要です。AZERTY では `ControlOrMeta+2` は未対応として失敗します。
-- `physicalInput` が無効な場合、`ControlOrMeta` ショートカットはアプリのメニューバーにのみ届きます。メニュー項目のショートカットは動作しますが、フォーカス中のコントロールやキーウィンドウが処理するショートカット（コピー、ペースト、すべて選択、SwiftUI ボタンの `.keyboardShortcut` など）は何も起きず、`press` は成功を返します。これらには `physicalInput: true` を使用してください。
+- macOS では、ショートカットの英字は Mac のキーボード配列に従うため、AZERTY でも `ControlOrMeta+a` は「すべて選択」になります。数字や記号を含むショートカットでは Shift なしで入力できる配列が必要です。AZERTY では `ControlOrMeta+2` は未対応として失敗します。
+- macOS で `physicalInput` が無効な場合、`ControlOrMeta` ショートカットはアプリのメニューバーにのみ届きます。メニュー項目のショートカットはその項目が有効な間だけ動作します。バックグラウンドにあるアプリは Bold、Close、Save などウィンドウ内容に作用するメニュー項目を無効化するため、`press` は項目名を挙げて `ACTION_FAILED` で失敗し、何も送信しません。先に最大 1 秒間メニューバーを読み取り、その時間内に全体を読み取れない場合やチェック対象より多くのメニュー・項目がある場合はキーを送信します。この挙動は `@e2e-dev/desktop` 0.2.0 から利用できます（それ以前のリリースではキーを送信し、効果がないまま `press` が成功します）。ポインターを自由に保ったままアプリを前面に出す `--headed` で実行するか、`physicalInput: true` を使用してください。フォーカス中のコントロールやキーウィンドウが処理するショートカット（コピー、ペースト、すべて選択、SwiftUI ボタンの `.keyboardShortcut` など）は何も起きず、`press` は成功を返します。これらには `physicalInput: true` を使用してください。
+- Windows で `physicalInput` が無効な場合、キーと文字入力はフォーカス中コントロールのメッセージキューに送られるため、アプリはバックグラウンドのままになります。修飾キー付きショートカットには実際のキーボードが必要なため、アプリが前面にあっても何も送信せず `UNSUPPORTED_CAPABILITY` で失敗します。唯一の例外は `Shift` と英字の組み合わせで、大文字として送信されます。`physicalInput: true` を指定するとアプリが前面に出て、ショートカット送信直前にウィンドウが確認されるため、その瞬間に前面へ出たウィンドウでもショートカット全体を受け取れます。
 
 ### 選択
 
@@ -396,12 +462,13 @@ expect(await main.isActive()).toBe(true);
 
 ## ウィンドウの読み取り
 
-読み取りはアクティブウィンドウの 1 回のスナップショットです。シートや開いているコンテキストメニュー・ポップアップメニューも含まれるため、`getByRole('menuitem', 'Copy')` でメニュー項目を見つけられます。ウィンドウクローム（閉じる、最小化、ズーム）は除外されます。
+読み取りは 1 つのウィンドウの 1 回のスナップショットです（`screen` は最初のウィンドウ、他のスクリーンはそのウィンドウ自身、エージェントはアクティブウィンドウ）。シートや開いているコンテキストメニュー・ポップアップメニューも含まれるため、`getByRole('menuitem', 'Copy')` でメニュー項目を見つけられます。ウィンドウクローム（閉じる、最小化、ズーム）は除外されます。
 
 - 空として読み取られるのは、ウィンドウを 1 つも開いていないアプリだけです。読み取れないウィンドウが空として返されることはないため、`not.toBeVisible()` が誤って通ることはありません。
 - `app.open()` の前や [`desktop.closeApp()`](#closeapp) のあとでは、ロケーターは即座に `APP_NOT_OPEN` で失敗するため、起動していないアプリに対して否定アサーションが誤って通ることはありません。
 - 1 回の読み取りは [`maxDepth`](#maxdepth) 階層までたどり、最大 8,000 要素を取得します。
-- 画面がロックされている、ウィンドウツリーが `maxDepth` より深い、または 8,000 要素を超えている場合、ロケーターは誤った否定を返さずタイムアウトまでリトライし続け、そのウィンドウのスクリーンショットは拒否されます。
+- 画面がロックされていることを検出した読み取りは、空のスクリーンを返すことなく即座に `ENGINE_FAILURE` で失敗します。ロックを解除して再実行してください。
+- ウィンドウツリーが `maxDepth` より深い、または 8,000 要素を超えている場合、ロケーターは誤った否定を返さずタイムアウトまでリトライし続け、そのウィンドウのスクリーンショットは拒否されます。
 - アプリのメニューバーはまだ読み取れません。メニュー項目はキーショートカット（`press`）で実行してください。
 - ブラウザウィンドウ、Electron アプリ、WebView は未対応です。Web アプリには [`@e2e-dev/web`](/reference/web)、Electron アプリには [`@e2e-dev/electron`](/reference/electron) を使用してください。
 
@@ -422,10 +489,28 @@ expect(await main.isActive()).toBe(true);
 | テーブル列 | `columnheader` |
 | Web エリア | `document` |
 
-- コントロールの名前は macOS のアクセシビリティが付与するもの（タイトルまたはアクセシビリティラベル）です。
+Windows では UI Automation のコントロール種別からロールが決まります。
+
+| コントロール種別 | ロール |
+| --- | --- |
+| Text | macOS と同じく `text`。見出しレベルがある場合は `heading` |
+| Edit | `textbox` |
+| List | 項目を選択できる場合は `listbox`、それ以外は `list` |
+| List item | `option` |
+| Split button | `button` |
+| Data item | `row` |
+| Calendar、data grid | `grid` |
+| Pane、header | `group` |
+| Spinner | `spinbutton` |
+| Tree | `tree` |
+
+- macOS のウィンドウクロームと同様、タイトルバーとそのボタンは除外されます。
+- Windows では、アプリが表示するメニュー、ドロップダウンリスト、ツールチップは独立したウィンドウになりますが、macOS で開いているメニューが含まれるのと同様、それらが属するウィンドウの読み取りに含まれます。
+
+- コントロールの名前は OS のアクセシビリティが付与するもの（macOS ではタイトルまたはアクセシビリティラベル、Windows では UI Automation の `Name`）です。
 - ボタンのタイトルはその名前かつテキストでもあるため、`getByText('Sign in')` は同じ文字列の静的テキストだけでなくボタンにも一致します。ボタンだけを探すには `getByRole('button', 'Sign in')` を使ってください。
 - `getByPlaceholder` は未対応です。ラベルのないフィールドにはプレースホルダーが名前として付くため、`getByRole('textbox', 'Username')` または `getByLabel('Username')` で検索してください。
-- `getByTestId` はコントロールの `AXIdentifier`（AppKit の `accessibilityIdentifier`、SwiftUI の `.accessibilityIdentifier`）に一致します。
+- `getByTestId` は macOS ではコントロールの `AXIdentifier`（AppKit の `accessibilityIdentifier`、SwiftUI の `.accessibilityIdentifier`）、Windows では `AutomationId`（Windows Forms の `Name`、WPF・WinUI の `AutomationProperties.AutomationId`）に一致します。
 - `getByText` と `getByTestId` はそのテキストまたは識別子を持つノード自身を返すため、`getByText('Item 40')` は行ではなく行内のラベルに一致します。
 
 ### 可視性
@@ -444,14 +529,14 @@ expect(await main.isActive()).toBe(true);
 
 ## 型定義
 
-`@e2e-dev/desktop` からは `DesktopEngine`、`DesktopOptions`、`DesktopPlatform`、`Desktop`、`DesktopFixtures`、`DesktopWindow`、`WindowMatcher` がエクスポートされます。ランタイムのエクスポートは `desktop`（デフォルトエクスポートも兼ねる）と、`desktop` フィクスチャで型付けされた `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。
+`@e2e-dev/desktop` からは `DesktopEngine`、`DesktopOptions`、`DesktopPlatform`、`Desktop`、`DesktopFixtures`、`DesktopContext`、`DesktopWindow`、`WindowMatcher` がエクスポートされます。ランタイムのエクスポートは `desktop`（デフォルトエクスポートも兼ねる）と、`desktop` フィクスチャおよび [`WindowContext` と `WindowScreen`](/reference/context#types) としての `context`・`screen` で型付けされた `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。
 
 `@e2e-dev/desktop/engine` は [`@e2e-dev/core`](/reference/core) でデスクトップアプリを操作するプログラム向けに、`test` を除いた `desktop` と型定義をエクスポートします。`e2e` がインストールされていなくても `desktop()` は読み込め、メインエントリーの `test` は使用時に `RUNNER_NOT_INSTALLED` を投げます。
 
-`DesktopOptions` の各メンバーは [オプション](#options) に、`Desktop` の各メンバーは [フィクスチャ](#the-desktop-fixture) にそれぞれ宣言があります。
+`DesktopOptions` の各メンバーは [オプション](#options) に、`Desktop` の各メンバーは [フィクスチャ](#context-members) にそれぞれ宣言があります。
 
 ```ts
-export type DesktopPlatform = 'macos';
+export type DesktopPlatform = 'macos' | 'windows';
 
 export interface DesktopWindow {
   title(): Promise<string>;

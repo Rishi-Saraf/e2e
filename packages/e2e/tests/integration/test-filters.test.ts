@@ -139,7 +139,7 @@ function recording(filter: TestFilter) {
  * leaves a file behind.
  */
 async function markedTarget(dir: string): Promise<Target> {
-  const fake = createFakeEngine({ state: true }).engine;
+  const fake = createFakeEngine({ storage: true }).engine;
   const port = await freePort();
   return {
     name: 'fake',
@@ -147,6 +147,7 @@ async function markedTarget(dir: string): Promise<Target> {
       ...fake,
       async prepare() {
         writeFileSync(path.join(dir, 'prepared'), '');
+        return {};
       },
     },
     app: { url: `http://127.0.0.1:${port}`, command: { executable: process.execPath, args: ['server.cjs', String(port)] } },
@@ -191,7 +192,7 @@ import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
   workers: 1,
   cache: 'off',
   filters: ${filters},
@@ -273,7 +274,7 @@ describe('test filters on a run', () => {
   it('calls no filter without changedSince through the public e2e/runner run(), and applies them with it', async () => {
     const project = fixture(THREE_TESTS);
     const { filter, calls } = recording(keepOnly('areas', ['alpha']));
-    const config = { targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }], filters: [filter] } satisfies E2EConfig;
+    const config = { targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }], filters: [filter] } satisfies E2EConfig;
 
     const unfiltered = await publicRunner.run({ cwd: project.dir, config });
     expect(unfiltered.exitCode).toBe(0);

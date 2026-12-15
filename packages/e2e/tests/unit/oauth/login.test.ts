@@ -74,6 +74,7 @@ describe('login and logout during a refresh', () => {
         started();
         return new Promise<OAuthCredentials>((resolve) => (finish = resolve));
       },
+      models: async () => [],
     };
     const request = createOAuthFetch(provider, { store, userAgent: 'p' })(api.url);
     await refreshing;

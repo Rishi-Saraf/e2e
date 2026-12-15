@@ -1,14 +1,15 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
+import { openInteractiveExample } from './support.ts';
 
 test.describe('native dialogs', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/native-dialogs');
+  test.beforeEach(async ({ screen }) => {
+    await openInteractiveExample(screen, '/e/native-dialogs');
   });
 
-  test('answers the confirm, prompt, and alert chain', async ({ screen, browser }) => {
+  test('answers the confirm, prompt, and alert chain', async ({ screen, context }) => {
     const seen: string[] = [];
-    const dispose = await browser.onDialog(async (dialog) => {
+    const dispose = await context.onDialog(async (dialog) => {
       seen.push(dialog.message);
       if (dialog.message === 'Enter your gift code') {
         await dialog.accept('GIFT-7');
@@ -22,15 +23,15 @@ test.describe('native dialogs', () => {
     await dispose();
   });
 
-  test('dismissing the confirm cancels the order', async ({ screen, browser }) => {
-    const dispose = await browser.onDialog('dismiss');
+  test('dismissing the confirm cancels the order', async ({ screen, context }) => {
+    const dispose = await context.onDialog('dismiss');
     await screen.getByRole('button', 'Place order').tap();
     await expect(screen.getByTestId('error-message')).toHaveText('Order was cancelled');
     await dispose();
   });
 
-  test('a wrong gift code is rejected', async ({ screen, browser }) => {
-    const dispose = await browser.onDialog(async (dialog) => {
+  test('a wrong gift code is rejected', async ({ screen, context }) => {
+    const dispose = await context.onDialog(async (dialog) => {
       await dialog.accept(dialog.message === 'Enter your gift code' ? 'GIFT-9' : undefined);
     });
     await screen.getByRole('button', 'Place order').tap();

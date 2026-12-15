@@ -175,7 +175,7 @@ await agent.act('Connect Stripe with the given key', {
 
 `secrets` のエントリーは編集可能な任意の入力欄に入力でき、未設定のシークレットを要求するとステップが失敗します。通常の入力欄はパスワードフィールドのようにマスキングされないため、入力欄に値が表示されている間はスクリーンショット（モデルに渡すスクリーンショットを含む）に値が写ります。`credentials.admin` と `secrets.admin` は別の名前空間です。
 
-[`basicAuth`](/web#protected-previews) など対応するエンジンオプションにも `secrets.get()` を渡せます。[エンジンオプションのシークレット](/reference/security#secrets-in-engine-options)を参照してください。
+[`basicAuth`](/web#protected-previews) など対応するエンジンオプションにも `secrets.get()` を渡せます。[エンジンオプションのシークレット](/reference/security#secrets-in-app-basicauth)を参照してください。
 
 ## 実行ごとに値を上書きする
 
@@ -251,6 +251,34 @@ for (const persona of ['buyer', 'admin'] as const) {
 </Tabs>
 
 それぞれの名前は、`agents` のエントリー、`credentials` のエントリー、保存済みセッションを指します。ペルソナごとにセッションを分ける必要がなければ、[同じフローを複数のエージェントで実行する](/agents#one-flow-several-personas)方法を使います。
+
+## 1 つのテストで 2 人のユーザーを使う
+
+`e2e` 0.27.0 と `@e2e-dev/web` 0.18.0 から利用できます。
+
+`context.create()` はテストに 2 人目のユーザーを追加します。同じブラウザ内に、独自の Cookie、`app`、`screen`、`agent` を持つ別のブラウザコンテキストを作成します。開始元となる保存済みセッションの名前を指定し、そのセットアップテストが先に実行されるようにテストの `sessions` オプションにもそのセッションを列挙してください。
+
+```ts title="tests/review.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ app, screen, context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await app.open('/documents/42');
+  await reviewer.app.open('/documents/42');
+
+  await screen.getByLabel('Comment').fill('Ready for review');
+  await screen.getByRole('button', 'Post').tap();
+
+  await expect(reviewer.screen.getByText('Ready for review')).toBeVisible();
+});
+```
+
+- `session` を省略すると、新しいコンテキストはサインアウト状態で開始します。
+- レポートにはそのステップと動画が `name` 配下に記録され、テストの終了とともに閉じられます。
+- Web と Electron の ターゲットで動作します。Electron はセッションを保存しないため、2 つ目のアプリプロセスは空のデータで開始します。デスクトップやモバイルターゲットでは、代わりに[テスト内で 2 つ目のホストを開いてください](/core)。
+
+名前の規則とエラーについては [`context.create`](/reference/context#create) を参照してください。
 
 ## 次のステップ
 

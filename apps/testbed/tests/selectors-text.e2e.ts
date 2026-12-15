@@ -32,25 +32,25 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('selectors text', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('text-is() should ignore comments', async ({ screen, browser }) => {
-    await browser.goto(content(`<div id=me>hel<!-- comment -->lo
+  test('text-is() should ignore comments', async ({ screen }) => {
+    await screen.navigate(content(`<div id=me>hel<!-- comment -->lo
     <!-- comment -->
     world</div>`));
-    expect(await browser.locator('div').filter({ hasText: 'hello world' }).getAttribute('id')).toBe('me');
+    expect(await screen.locator('div').filter({ hasText: 'hello world' }).getAttribute('id')).toBe('me');
     expect(await screen.getByText('hello world').getAttribute('id')).toBe('me');
   });
 
-  test('hasText and internal:text should match full node text in strict mode', async ({ screen, browser }) => {
-    await browser.goto(content(`
+  test('hasText and internal:text should match full node text in strict mode', async ({ screen }) => {
+    await screen.navigate(content(`
       <div id=div1>hello<span>world</span></div>
       <div id=div2>hello</div>
     `));
     await expect(screen.getByText('helloworld')).toHaveAttribute('id', 'div1');
     await expect(screen.getByText('hello')).toHaveAttribute('id', 'div2');
-    await expect(browser.locator('div').filter({ hasText: /^helloworld$/ })).toHaveAttribute('id', 'div1');
-    await expect(browser.locator('div').filter({ hasText: /^hello$/ })).toHaveAttribute('id', 'div2');
+    await expect(screen.locator('div').filter({ hasText: /^helloworld$/ })).toHaveAttribute('id', 'div1');
+    await expect(screen.locator('div').filter({ hasText: /^hello$/ })).toHaveAttribute('id', 'div2');
 
-    await browser.goto(content(`
+    await screen.navigate(content(`
       <div id=div1><span id=span1>hello</span>world</div>
       <div id=div2><span id=span2>hello</span></div>
     `));
@@ -58,7 +58,7 @@ test.describe('selectors text', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByText('hello').nth(0).getAttribute('id')).toBe('span1');
     expect(await screen.getByText('hello').nth(1).getAttribute('id')).toBe('span2');
     await expect(screen.getByText('hello')).toHaveCount(2);
-    await expect(browser.locator('div').filter({ hasText: /^helloworld$/ })).toHaveAttribute('id', 'div1');
-    await expect(browser.locator('div').filter({ hasText: /^hello$/ })).toHaveAttribute('id', 'div2');
+    await expect(screen.locator('div').filter({ hasText: /^helloworld$/ })).toHaveAttribute('id', 'div1');
+    await expect(screen.locator('div').filter({ hasText: /^hello$/ })).toHaveAttribute('id', 'div2');
   });
 });

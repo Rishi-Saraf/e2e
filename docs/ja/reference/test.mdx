@@ -274,12 +274,11 @@ test('imports a large file', async ({ app }) => {
 - すでに経過した時間より短いタイムアウトを指定すると、テストはその場でタイムアウトします。
 - `beforeAll` フックの中では、そのフックのタイムアウト（設定の `timeout`）を置き換え、フックの開始から数えます。テストは自身のタイムアウトのままです。
 - `afterEach` フック、`afterAll` フック、フィクスチャの後処理は `cleanupTimeout` で動くため、タイムアウトを変更できません。
-- [`host.openSession`](/reference/runner#host-opensession) のセッションは e2e のテストを実行しないため、変更できません。`host.openSession` に `timeout` を渡してください。
 - タイムアウトなしを意味する `0` はありません。代わりに大きな値を渡してください。
 
 | エラー | 発生条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | タイムアウトがミリ秒の正の安全な整数でない場合、2147483647 を超える場合、または `afterEach` フック、`afterAll` フック、フィクスチャの後処理、ホストされたセッションから呼び出した場合。テストやフックの終了後も動き続けているコードから呼び出した場合も同様です。 |
+| `INVALID_ARGUMENT` | タイムアウトがミリ秒の正の安全な整数でない場合、2147483647 を超える場合、または `afterEach` フック、`afterAll` フック、フィクスチャの後処理から呼び出した場合。テストやフックの終了後も動き続けているコードから呼び出した場合も同様です。 |
 | `COLLECTION_ERROR` | 実行中のテストやフックの外で呼び出した場合。そこでは `timeout` オプションを使ってください。 |
 
 #### `test.slow`
@@ -303,7 +302,7 @@ test('renders the report', async ({ platform }) => {
 
 | エラー | 発生条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | `afterEach` フック、`afterAll` フック、フィクスチャの後処理、ホストされたセッションから呼び出した場合。テストやフックの終了後も動き続けているコードから呼び出した場合も同様です。 |
+| `INVALID_ARGUMENT` | `afterEach` フック、`afterAll` フック、フィクスチャの後処理から呼び出した場合。テストやフックの終了後も動き続けているコードから呼び出した場合も同様です。 |
 | `COLLECTION_ERROR` | 実行中のテストやフックの外で呼び出した場合（条件が偽でも同様）、または `test.slow(title, fn)`。そこでは `timeout` オプションを使ってください。 |
 
 #### `test.step`
@@ -323,7 +322,7 @@ test('buys a ticket', async ({ screen }) => {
 - 関数の戻り値をそのまま返します。
 - ステップはネストできます。別の `test.step` の中にある `test.step` は、その下に一覧表示されます。
 - 関数が例外をスローすると、ステップは失敗になり、エラーはテストに伝わります。続行したい場合はキャッチしてください。
-- テスト本体、`beforeEach` や `afterEach` フック、またはフィクスチャから呼び出します。`beforeAll` や `afterAll` フック、ワーカーフィクスチャ、`openHost()` セッションでは関数は実行されますが、レポートにステップは記録されません。
+- テスト本体、`beforeEach` や `afterEach` フック、またはフィクスチャから呼び出します。`beforeAll` や `afterAll` フック、ワーカーフィクスチャでは関数は実行されますが、レポートにステップは記録されません。
 - フィクスチャ内では、`use()` の前または後に呼び出します。テストスコープのフィクスチャで `use()` を囲むように `test.step` を呼ぶと、テストは `STEP_NOT_AWAITED` で失敗します。
 - 内部で [`expect.soft`](/reference/expect#soft-assertions) が失敗しても、ステップ自体は失敗になりません。内部で `test.skip()` を呼ぶとテストがスキップされ、ステップは成功になります。
 - [`e2e run --step`](/reference/cli#e2e-run) は `test.step` 自体ではなく、その内部の各呼び出しの前で停止します。
@@ -332,7 +331,7 @@ test('buys a ticket', async ({ screen }) => {
 | --- | --- |
 | `INVALID_ARGUMENT` | タイトルが空でない文字列でない場合、または関数が渡されなかった場合。 |
 | `CANCELLED` | タイムアウトを過ぎたテスト本体やフックなど、そのフェーズの終了後も動き続けている処理から呼び出した場合。 |
-| `COLLECTION_ERROR` | 収集時など、実行中のテスト、フック、フィクスチャ、`openHost()` セッションの外から呼び出した場合。 |
+| `COLLECTION_ERROR` | 収集時など、実行中のテスト、フック、フィクスチャの外から呼び出した場合。 |
 
 #### `test.only`
 
@@ -364,7 +363,7 @@ test.setup('authenticate', { sessions: ['member'] }, async ({ app, screen, sessi
 
 - `test.setup` は `describe` 内ではなく、トップレベルに置きます。
 - [`sessions`](#sessions) オプションで名前を宣言します。
-- テストは [`session`](#session) オプションで保存済みセッションを利用します。
+- テストは `session` オプションで保存済みセッションを利用します。
 - セットアップの本体には、追加のフィクスチャ `session` が渡されます。
 
 ```ts
@@ -592,16 +591,16 @@ afterAll(async () => {
 | [`only`](#only) | `boolean` | - |
 | [`platforms`](#platforms) | `readonly string[]` | - |
 | [`targets`](#targets) | `readonly string[]` | すべてのターゲット |
-| [`session`](#session) | `string` | - |
+| `session` | `string` | - |
 | [`agentContext`](#agentcontext) | `string` | - |
 | [`agent`](#agent) | `string \| readonly string[]` | 実行全体のエージェント |
 | [`trace`](#trace) | `RecordingMode` | 実行全体の設定 |
 | [`video`](#video) | `RecordingMode` | 実行全体の設定 |
 | [`serial`](#serial) | `boolean` | - |
 | [`parallel`](#parallel) | `boolean` | - |
-| [`sessions`](#sessions) | `readonly string[]` | 必須 |
+| [`sessions`](#sessions) | `readonly string[]` | - |
 
-`test` は `serial`、`parallel`、`sessions` 以外を受け付けます。`describe` は `sessions` 以外を受け付けます。`test.setup` では `sessions` が必須で、`session`、`only`、`skip`、`fail` は受け付けません。
+`test` は `serial` と `parallel` 以外を受け付けます。`describe` はすべてのオプションを受け付けます。`test.setup` では保存するセッションを列挙する `sessions` が必須で、`session`、`only`、`skip`、`fail` は受け付けません。
 
 優先順位は、テスト、最も近いグループ、外側のグループ、設定、組み込みのデフォルト値の順です。[直列実行グループ](#serial)内では、グループの `retries`、`trace`、`video` を適用します。
 
@@ -674,6 +673,8 @@ test('uses Face ID', { platforms: ['ios'] }, async ({ app }) => {});
 ```
 
 #### `targets`
+
+`e2e` 0.27.0 から利用できます。
 
 テストを実行する、設定内の[ターゲット](/reference/config#targets)の名前です。それ以外のターゲットではスキップします。最も内側の指定を優先します。2 つのブラウザや同じアプリの 2 つのビルドなど、`platforms` では区別できないターゲットを分けるときに使います。
 
@@ -771,7 +772,7 @@ describe('checkout', { serial: true }, () => {
 
 | エラー | 発生条件 |
 | --- | --- |
-| `COLLECTION_ERROR` | メンバーが `retries`、`trace`、`video`、`session`、`platforms`、`targets`、`skip`、`only`、または入れ子の `serial` を指定した場合。 |
+| `COLLECTION_ERROR` | メンバーが `retries`、`trace`、`video`、`session`、`sessions`、`platforms`、`targets`、`skip`、`only`、または入れ子の `serial` を指定した場合。 |
 | `COLLECTION_ERROR` | グループ内の `describe` が `targets` を指定した場合。 |
 | `COLLECTION_ERROR` | メンバーが `test.skip(title, fn)`、`test.todo(title)`、`test.skipIf`、`test.runIf`、または `test.fixme(title, fn)` で登録された場合。 |
 
@@ -804,23 +805,40 @@ describe('reports', { parallel: true }, () => {
 
 #### `sessions`
 
-`test.setup` 専用です。セットアップテストが保存しなければならないセッション名を指定します。
+同じ名前で 2 つの用途があります。`test` ではテストが追加のコンテキストを開始するセッションを列挙し、`test.setup` ではセットアップが保存するセッションを列挙します。
+
+`test` と `describe` での `sessions` は `e2e` 0.27.0 から利用できます。それ以前のリリースでは `test.setup` 専用です。
+
+`test` と `describe` では、[`context.create({ name, session })`](/reference/context#create) で追加のコンテキストを開始するための保存済みセッションを指定します。`session` と同様に、それらのセットアップテストが先に実行されます。最も内側の指定を優先します。
+
+```ts
+test('reviews a draft', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+});
+```
+
+`test.setup` では、セットアップテストが保存しなければならないセッション名を指定します。必須かつ空にできません。
 
 ```ts
 test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }) => {});
 ```
 
-静的な空でない配列で、名前は重複できません。各名前は `/^[A-Za-z0-9_.-]{1,128}$/` に一致する必要があります。[`test.setup`](#test-setup) を参照してください。
+静的な配列で、名前は重複できません。各名前は `/^[A-Za-z0-9_.-]{1,128}$/` に一致する必要があります。[`test.setup`](#test-setup) を参照してください。
+
+| エラー | 発生条件 |
+| --- | --- |
+| `COLLECTION_ERROR` | セッション名の配列でない値、重複した名前、またはどのセットアップテストも保存しない名前が指定された場合。 |
 
 ### フィクスチャ
 
-組み込みフィクスチャは、`test.extend` なしで `test` が持つフィクスチャです。すべてのエンジンに共通する 6 つと、ターゲットのエンジンが提供するものがあります。それぞれに、エンジンごとのスコープがあります。
+組み込みフィクスチャは、`test.extend` なしで `test` が持つフィクスチャです。すべてのエンジンに共通する 7 つと、ターゲットのエンジンが提供するものがあります。それぞれに、エンジンごとのスコープがあります。
 
 | 組み込みフィクスチャ | 型 | Web | モバイル |
 | --- | --- | --- | --- |
 | [`agent`](/reference/agent) | `Agent` | テスト | テスト |
 | [`app`](/reference/app) | `App` | テスト | ワーカー |
 | [`screen`](/reference/screen) | `Screen` | テスト | ワーカー |
+| [`context`](/reference/context) | `Context` | テスト | テスト |
 | `platform` | `string` | ワーカー | ワーカー |
 | [`request`](/reference/request) | `APIRequest` | テスト | テスト |
 | [`services`](#services) | `Record<string, unknown>` | ワーカー | ワーカー |
@@ -833,7 +851,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 - テストフィクスチャは、1 回のテスト試行に属します。テスト本体、`beforeEach`、`afterEach` が受け取ります。
 - ワーカーフィクスチャは、テストより長く存続します。`beforeAll`、`afterAll`、[ワーカーフィクスチャ](#worker-fixtures)も受け取ります。
 
-独自のエンジンでは、[`isolation`](/reference/engine#fixture-isolation) でスコープを設定します。
+独自のエンジンでは、[`isolation`](/reference/engine#lifecycle) でスコープを設定します。
 
 `session` は `test.setup` の本体だけに渡されます。コアのフィクスチャの説明は [`TestFixtures`](#testfixtures) にあります。それ以外のフィクスチャは、[独自のフィクスチャ](#your-own-fixtures)です。
 
@@ -852,7 +870,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 
 #### `services`
 
-設定の [`services`](/reference/config#services) が yield した値を、名前をキーにして保持します。各ワーカー、`e2e mcp` セッション、または `openHost` ホストはデータのコピーを受け取ります。yield された各関数は、サービスを起動したプロセス（ランナー、`e2e mcp` サーバー、または `openHost` ホスト）で元の関数を呼び出し、結果のコピーを返す非同期関数になります。
+設定の [`services`](/reference/config#services) が yield した値を、名前をキーにして保持します。各ワーカーまたは `e2e mcp` セッションはデータのコピーを受け取ります。yield された各関数は、サービスを起動したプロセス（ランナーまたは `e2e mcp` サーバー）で元の関数を呼び出し、結果のコピーを返す非同期関数になります。
 
 ```ts
 import { expect, test as base } from 'e2e';
@@ -1112,6 +1130,7 @@ export interface TestOptions {
   platforms?: readonly string[];
   targets?: readonly string[];
   session?: string;
+  sessions?: readonly string[];
   agentContext?: string;
   agent?: string | readonly string[];
   trace?: RecordingMode;
@@ -1127,7 +1146,7 @@ export interface DescribeConfigureOptions {
   parallel?: boolean;
 }
 
-export interface SetupOptions extends Omit<TestOptions, 'session' | 'only' | 'skip' | 'fail' | 'agent'> {
+export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' | 'only' | 'skip' | 'fail' | 'agent'> {
   sessions: readonly string[];
   agent?: string;
 }
@@ -1140,6 +1159,7 @@ export interface TestFixtures {
   readonly agent: Agent;
   readonly app: App;
   readonly screen: Screen;
+  readonly context: Context;
   readonly platform: string;
   readonly request: APIRequest;
   readonly services: Readonly<Record<string, unknown>>;
@@ -1163,10 +1183,11 @@ export type SuiteFixtures = WorkerFixtures;
 | --- | --- |
 | `agent` | エージェントのステップ。モデルを設定せずに組み込みエージェントを取得すると `MODEL_UNAVAILABLE` になります。 |
 | `app` | アプリのライフサイクル（open、restart、clearState、back、screenshot、録画）。 |
-| `screen` | セマンティッククエリと、一致した要素へのアクション。 |
+| `screen` | セマンティッククエリと、一致した要素へのアクション。テスト全体を通して、テストのコンテキストの最初の画面を対象にします。 |
+| `context` | テスト自身の[コンテキスト](/reference/context)。その `app`、`screen`、`agent` に加え、タブやウィンドウをサポートするエンジンではほかの画面も扱います。 |
 | `platform` | ターゲットのプラットフォームラベル（`web`、`ios`、`android`、またはエンジン独自の文字列）。 |
 | `request` | それぞれが 1 つのステップになる HTTP 呼び出し。パスはアプリの URL に対して解決されます。 |
-| `services` | [`services`](#services) を参照してください。1 つの `openHost` ホスト上のセッションは同じコピーを共有します。 |
+| `services` | [`services`](#services) を参照してください。 |
 
 `SuiteFixtures` は非推奨です。代わりに `WorkerFixtures` を使ってください。
 

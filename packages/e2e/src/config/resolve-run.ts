@@ -8,7 +8,7 @@ import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import { optionalBoolean, timerMs } from '@e2e-dev/core/lib/config/validate';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
-import type { Service } from '@e2e-dev/core/lib/types';
+import type { Service } from '../types/services.ts';
 import { BUILTIN_REPORTER_LIST, builtinReporter } from '../report/builtin.ts';
 import { BUILTIN_REPORTERS, builtinMark, isBuiltinReporter } from '../report/builtin-id.ts';
 import { ellipsize } from '../report/format.ts';
@@ -98,8 +98,6 @@ function resolveServices(raw: E2EConfig['services']): readonly (readonly [string
  * interactive reporter at most shows the run. A `list`, `dot`, or `line` id, or
  * its factory called without a `stream`, prints to stderr beside `json`,
  * leaving stdout to the report. An id named twice runs once.
- * Workers resolve this too and never call a reporter, which the factories
- * allow: constructing one has no side effects.
  */
 export function resolveReporters(raw: Pick<E2EConfig, 'reporters'>, cli: RunCliOverrides): readonly Reporter[] {
   const configured = raw.reporters ?? ['list'];

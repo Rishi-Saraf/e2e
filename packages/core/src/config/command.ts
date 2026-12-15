@@ -45,7 +45,7 @@ function commandString(value: unknown, label: string): string {
   if (isSecret(value)) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `${label} must be a string, got secrets.get(${JSON.stringify(value.name)}): only an engine option that declares secrets accepts a handle, such as web({ basicAuth: { password } }); pass the value itself, read from process.env`,
+      `${label} must be a string, got secrets.get(${JSON.stringify(value.name)}): only a target's app.basicAuth.password accepts a handle; pass the value itself, read from process.env`,
     );
   }
   throw new ConfigurationError('INVALID_CONFIG', `${label} must be a string, got ${describeValue(value)}`);

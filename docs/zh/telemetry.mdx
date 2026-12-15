@@ -31,7 +31,7 @@ export DO_NOT_TRACK=1                    # the cross-tool convention
 ```
 </CodeGroup>
 
-要为整个项目关闭遥测（在每台机器和 CI 上都生效），请在 `e2e.config.ts` 中设置 [`telemetry: false`](/reference/config#telemetry)。所有加载配置的命令都会读取它。对于不加载配置的命令（例如 `upgrade` 和 `guide`），请设置 `E2E_TELEMETRY_DISABLED=1`。
+要为整个项目关闭遥测（在每台机器和 CI 上都生效），请在 `e2e.config.ts` 中设置 [`telemetry: false`](/reference/config#telemetry)（自 `e2e` 0.27.0 起可用）。所有加载配置的命令都会读取它。对于不加载配置的命令（例如 `upgrade` 和 `guide`），请设置 `E2E_TELEMETRY_DISABLED=1`。
 
 环境变量和配置优先于已保存的设置。`e2e telemetry enable` 会撤销已保存的 `disable`。`e2e telemetry` 输出状态，并在关闭时说明原因，包括项目配置中的 `telemetry`。如果设置了 XDG_CONFIG_HOME，偏好设置文件就位于 `$XDG_CONFIG_HOME/e2e/`；Windows 上则位于 `%APPDATA%\e2e\`。
 
@@ -99,7 +99,7 @@ CLI 会以 `[telemetry] {...}` 格式将确切的载荷输出到标准错误，�
 | `result` | `scaffolded`、`already-initialized`、`cancelled`、`install-failed`、`not-interactive`、`invalid-project` 或 `example-failed` |
 | `yes`, `existing_config` | 是否传入 `--yes`，以及是否已存在配置，因此无需询问引擎或网关 |
 | `example` | `--example` 名称（`with-vite`、`with-expo` 等），未提供该参数时为 `null` |
-| `engine`, `gateway` | 为新配置选择的引擎和模型网关 ID（`web`、`mobile`、`electron`、`desktop`，或逗号分隔的列表如 `web,mobile`；`vercel`、`openrouter`、`openai-compatible`、`chatgpt`、`copilot`、`opencode-console`、`grok`、`none`），未询问时为 `null`。绝不包含为兼容 OpenAI 的网关输入的端点 |
+| `engine`, `gateway` | 为新配置选择的引擎和模型网关 ID（`web`、`mobile`、`electron`、`desktop`，或逗号分隔的列表如 `web,mobile`；[`--gateway`](/reference/cli#e2e-init) ID 如 `vercel` 或 `claude-code`、你所用版本之后新增提供方的 ID，或 `none`），未询问时为 `null`。绝不包含为兼容 OpenAI 的网关输入的端点 |
 | `skill`, `mcp`, `install` | 是否选择了智能体技能、MCP 注册和依赖项安装 |
 | `ci` | 选择的 CI 流水线（`github-actions`、`gitlab` 或 `none`），未询问时为 `null` |
 
@@ -193,7 +193,7 @@ CLI 会以 `[telemetry] {...}` 格式将确切的载荷输出到标准错误，�
 
 CI 运行按 CI 厂商计数，而不是按机器计数，不使用偏好设置文件，也不显示通知。如果编码智能体在 Shell 中设置了 `CI`，但周围没有 CI 厂商环境，则按它所在的机器计数。
 
-在 CI 中，环境变量和配置都可以关闭遥测。在作业的 `env` 中设置 `E2E_TELEMETRY_DISABLED: '1'`，或在配置中设置 [`telemetry: false`](/reference/config#telemetry)。
+在 CI 中，环境变量和配置都可以关闭遥测。在作业的 `env` 中设置 `E2E_TELEMETRY_DISABLED: '1'`，或在配置中设置 [`telemetry: false`](/reference/config#telemetry)（自 `e2e` 0.27.0 起可用）。
 
 ## 在机群中
 

@@ -51,7 +51,7 @@ export interface ActionContext {
   readonly devtools: DevTools;
   readonly windows: Windows;
   readonly projectRoot: string;
-  /** The window the operation names (`OperationContext.screen`), which a ref the action carries is bound in. */
+  /** The window the operation names (`EngineCall.screenId`), which a ref the action carries is bound in. */
   readonly screen: string | undefined;
 }
 
@@ -70,7 +70,7 @@ interface Size {
 
 /** Performs a locator action on a node of the shown window. */
 export function performOnNode(context: ActionContext, window: AppWindow, backendNodeId: number, action: LocatorAction, budget: Budget): Promise<void> {
-  const step: Step = { context, devtools: context.devtools, window, backendNodeId, operation: budget.operation, deadline: budget.waits, budget };
+  const step: Step = { context, devtools: context.devtools, window, backendNodeId, operation: budget.call, deadline: budget.waits, budget };
   switch (action.kind) {
     case 'tap':
     case 'doubleTap':
@@ -155,7 +155,7 @@ export async function typeText(context: ActionContext, window: AppWindow, text: 
 export async function typeKeys(window: AppWindow, text: string, delayMs: number, budget: Budget): Promise<void> {
   let first = true;
   for (const character of text) {
-    if (!first && delayMs > 0) await sleep(delayMs, budget.operation.signal);
+    if (!first && delayMs > 0) await sleep(delayMs, budget.call.signal);
     first = false;
     await budget.send(() => window.page.keyboard.type(character));
   }
@@ -488,7 +488,7 @@ async function longPress(budget: Budget, window: AppWindow, at: ViewportPoint, d
   // The release lands before the operation's bound fires, so a press its budget cuts short is up when the step fails.
   const held = Math.min(durationMs, Math.max(0, budget.deadline.remaining() - RELEASE_MARGIN_MS));
   try {
-    await sleep(held, budget.operation.signal);
+    await sleep(held, budget.call.signal);
   } finally {
     await mouse.up('left', 1, { local: true });
   }
@@ -511,7 +511,7 @@ async function drag(budget: Budget, window: AppWindow, from: ViewportPoint, targ
     const steps = durationMs === undefined ? 2 : Math.max(2, Math.round(durationMs / FRAME_MS));
     for (let step = 1; step <= steps; step += 1) {
       await budget.send(() => mouse.move(Math.round(from.x + ((to.x - from.x) * step) / steps), Math.round(from.y + ((to.y - from.y) * step) / steps)));
-      if (durationMs !== undefined) await sleep(durationMs / steps, budget.operation.signal);
+      if (durationMs !== undefined) await sleep(durationMs / steps, budget.call.signal);
     }
     // An HTML drag drops only once the target has seen a move after the one that entered it: a release right after the
     // first move over the target ends the drag with no drop.
@@ -528,6 +528,17 @@ async function swipe(budget: Budget, window: AppWindow, at: ViewportPoint, box: 
   const distance = Math.max(1, Math.round(extent * WHEEL_SHARE[action.momentum ?? 'none']));
   const [deltaX, deltaY] = direction === 'down' ? [0, distance] : direction === 'up' ? [0, -distance] : direction === 'right' ? [distance, 0] : [-distance, 0];
   await budget.send(() => window.page.mouse.move(at.x, at.y));
+  await sendWheel(budget, window, deltaX, deltaY);
+}
+
+/**
+ * A wheel turn where the pointer is, then a frame. Chromium answers the send
+ * once the compositor took the event, and the page gets it with its next
+ * frame. Wait for that frame even in a `show: false` window that reports
+ * visible. A document that reports hidden might never render a frame, so
+ * the send alone is enough there.
+ */
+export async function sendWheel(budget: Budget, window: AppWindow, deltaX: number, deltaY: number): Promise<void> {
   await budget.send(() => window.page.mouse.wheel(deltaX, deltaY));
   await window.page.evaluate(nextFrame);
 }
@@ -544,7 +555,7 @@ export async function withModifiers(budget: Budget, window: AppWindow, modifiers
   const pinned: string[] = [];
   try {
     for (const modifier of modifiers) {
-      // One the test already holds (`electron.keyboard.down('Shift')`) stays the test's to release, and is pinned here in case another window closes.
+      // One the test already holds (`screen.keyboard.down('Shift')`) stays the test's to release, and is pinned here in case another window closes.
       if (keyboard.holds(modifier)) {
         keyboard.pinModifier(modifier);
         pinned.push(modifier);

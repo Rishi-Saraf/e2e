@@ -1,0 +1,326 @@
+---
+title: प्रोजेक्ट टूल
+description: "defineTool से AI एजेंट को कस्टम टूल दें, जैसे आपके टेस्ट API को कॉल, डेटा सेटअप, और डिवाइस ऑपरेशन, जिन्हें वह किसी लक्ष्य पर काम करते समय इस्तेमाल कर सके।"
+"og:image": "https://e2e.com/docs/images/og/tools.png?v=8747047102"
+"twitter:image": "https://e2e.com/docs/images/og/tools.png?v=8747047102"
+---
+
+प्रोजेक्ट टूल एक AI SDK टूल है जिसे एजेंट किसी लक्ष्य के दौरान कॉल कर सकता है,
+जैसे आपके टेस्ट API को कोई रिक्वेस्ट या डेटा सेटअप का कोई स्टेप।
+
+## टूल जोड़ें
+
+टूल को `defineTool` में रैप करें और एजेंट के `tools` में रखें:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { defineTool } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+import { gateway, tool } from 'ai';
+import { z } from 'zod';
+
+const APP_URL = process.env.APP_URL ?? 'http://localhost:3000';
+
+const seedCart = defineTool(
+  tool({
+    description: 'Seed the cart with a SKU via the store test API',
+    inputSchema: z.object({ sku: z.string() }),
+    execute: async ({ sku }) => {
+      const response = await fetch(`${APP_URL}/api/test/cart?sku=${encodeURIComponent(sku)}`);
+      if (!response.ok) throw new Error(`Cart seeding failed: HTTP ${response.status}`);
+      return response.text();
+    },
+  }),
+  { mutates: true },
+);
+
+export default {
+  targets: [{ engine: web(), app: { url: APP_URL } }],
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast'), tools: { seedCart } } },
+} satisfies E2EConfig;
+```
+
+अब एजेंट चेकआउट करने से पहले कार्ट में आइटम डाल सकता है:
+
+```ts
+await agent.act('seed the cart with SKU {sku}, then check out', {
+  params: { sku: 'SHIRT-BLUE-M' },
+});
+await expect(screen.getByText('Order confirmed')).toBeVisible();
+```
+
+एजेंट किसी टूल के रिज़ल्ट की ज़्यादा से ज़्यादा 400 लाइनें या 16 KiB पढ़ता है, और
+उसे बताया जाता है कि क्या काटा गया। इससे बड़ा ऑब्जेक्ट रिज़ल्ट उस तक 16 KiB पर
+कटे हुए JSON टेक्स्ट की तरह पहुँचता है, सिवाय तब के जब टूल का `toModelOutput` उसे
+रेंडर करे।
+
+<Note>
+कस्टम टूल का नाम बिल्ट-इन एक्शन (`tap`, `screenshot`, `complete_step`, `locate`,
+`run_code`, `test_lines`, `start_recording`, `stop_recording`, या
+`report_finding`) के नाम पर न रखें, क्योंकि रिज़र्व किए गए नाम कॉन्फ़िग वैलिडेशन में
+फ़ेल हो जाते हैं। टूल को हमेशा `defineTool` में रैप करें, और किसी एजेंट के `tools`
+को कस्टम `executor` के साथ न जोड़ें।
+</Note>
+
+टूल की डेफ़िनिशन में सीक्रेट वैल्यू न रखें। टूल के डिस्क्रिप्शन में और उसके इनपुट
+स्कीमा के `description`, `title` और `$comment` टेक्स्ट में किसी वैल्यू की जगह एजेंट
+`<secret:name>` पढ़ता है। डेफ़िनिशन का बाकी हिस्सा, जैसे नाम, फ़ील्ड के नाम, अलाउड
+वैल्यू और उदाहरण, वैसे ही भेजा जाता है जैसे लिखा है।
+[रेडैक्शन कहाँ रुकता है](/reference/security#where-redaction-stops) देखें।
+
+## एक कॉल को टूल दें
+
+किसी एक स्टेप को टूल देने के लिए उसे उस `agent.act` कॉल के `tools` में पास करें। यह
+`e2e` 0.27.0 से उपलब्ध है:
+
+```ts
+await agent.act('seed the cart with SKU {sku}, then check out', {
+  params: { sku: 'SHIRT-BLUE-M' },
+  tools: { seedCart },
+});
+```
+
+सिर्फ़ उस कॉल के लिए एजेंट को कॉन्फ़िगर किए गए टूल के साथ ये टूल भी मिलते हैं। यहाँ
+दिया गया टूल उसी नाम के कॉन्फ़िगर किए गए टूल की जगह ले लेता है, चाहे वह
+टूल [सर्विस फ़ैक्टरी](#use-a-service-from-a-tool) ही क्यों न हो। यहाँ `defineTool` से
+बनी वैल्यू पास करें, फ़ैक्टरी नहीं: टेस्ट सर्विसों को अपने `services` फ़िक्स्चर से
+पढ़ता है। इन्हें लेने के लिए कस्टम एक्ज़ीक्यूटर को
+[`tools: true` डिक्लेयर](/executors#what-the-executor-handles) करना होगा।
+यहाँ पास किए गए रीड-ओनली टूल [कैश्ड रन](#cached-runs) में कॉन्फ़िगर किए गए टूल की तरह
+रीप्ले होते हैं।
+
+## बताएँ कि टूल क्या करता है
+
+`defineTool` AI SDK टूल और ये एनोटेशन लेता है:
+
+| एनोटेशन | मतलब |
+| --- | --- |
+| `mutates: true` | स्टेट बदलता है। यह कॉल चलने से पहले स्टेप के एक्शन बजट से एक स्लॉट लेती है, चाहे वह फ़ेल हो या न हो, और बाकी एक्शन के साथ क्रम में चलती है। [रीप्ले कैश](/cache) इसे रीप्ले नहीं कर सकता, इसलिए एजेंट स्टेप के उस हिस्से को लाइव चलाता है। |
+| `mutates: false` | रीड-ओनली। यह बिना एक्शन स्लॉट लिए चलता है और स्क्रीन ऑब्ज़र्व कर सकता है। [कैश्ड रन](#cached-runs) इसे फिर से चलाता है। |
+| `platforms: ['ios', 'android']` | टूल को सिर्फ़ उन्हीं प्लेटफ़ॉर्म पर देता है। हर टारगेट पर टूल देने के लिए इसे छोड़ दें। |
+
+## कैश्ड रन
+
+जो स्टेप किसी रीड-ओनली टूल (`mutates: false`) को कॉल करता है, वह मॉडल को कॉल किए बिना
+[कैश](/cache#limits-and-gaps) से रीप्ले हो सकता है। `e2e` 0.27.0 से उपलब्ध। पहले के
+रिलीज़ रीप्ले के दौरान रीड-ओनली टूल छोड़ देते हैं।
+
+रीप्ले के समय e2e टूल को रिकॉर्ड किए गए इनपुट के साथ फिर से चलाता है और नए आउटपुट की
+तुलना रिकॉर्ड किए गए आउटपुट से करता है। अगर आउटपुट मैच हो, तो रीप्ले आगे बढ़ता है,
+जिसमें वह रिकॉर्ड किया गया टेक्स्ट भी शामिल है जो एजेंट ने उस आउटपुट से टाइप किया था।
+अगर आउटपुट बदल जाए, टूल थ्रो करे, या आउटपुट कैश न हो सके, तो रीप्ले स्टेप का बाकी
+हिस्सा एजेंट को सौंप देता है, या [`cache.strict`](/cache#fail-on-a-stale-recording) में
+`REPLAY_MISSING` से फ़ेल होता है। अगर रिकॉर्ड किए गए टूल का नाम बदल गया हो, उसे हटा दिया
+गया हो, उसे `mutates: true` कर दिया गया हो, या उसका स्कीमा रिकॉर्ड किए गए इनपुट को
+रिजेक्ट करे, तो रीप्ले रिकॉर्डिंग को पुरानी पड़ चुकी मानकर रुक जाता है (`action-failed`)।
+रन पास होने और स्टेप कन्फ़र्म होने पर `read-write` रन रिकॉर्डिंग को बदल देता है।
+
+हैंड-ऑफ़ पर एजेंट को हर उस रीड-ओनली टूल का आउटपुट मिलता है जो पहले ही चल चुका है,
+बदला हुआ आउटपुट भी। एजेंट को ऐसा कोई टूल आउटपुट कभी नहीं मिलता जिसमें कोई सीक्रेट हो,
+भले ही वह वैल्यू रीप्ले में बाद में सीक्रेट बने। अगर लौटाते समय ही किसी टूल के आउटपुट में
+कोई कॉन्फ़िगर किया गया सीक्रेट हो, तो रीप्ले उसी कॉल पर रुक जाता है। `read-write`
+मोड में, रन पास होने और स्टेप कन्फ़र्म होने पर बदला हुआ आउटपुट रिकॉर्डिंग की जगह ले
+लेता है। अगर रिकॉर्ड किया गया कोई टूल रीप्ले के दौरान थ्रो करे, तो स्टेप फ़ेल होने पर,
+या एजेंट के उस टूल को दोबारा कॉल किए बिना स्टेप पास होने पर, e2e मौजूदा एंट्री रखता
+है। अगर हैंड-ऑफ़ के बाद एजेंट खुद उस टूल को कॉल करे, तो `read-write` मोड में रन पास
+होने और स्टेप कन्फ़र्म होने पर नई रिकॉर्डिंग एंट्री की जगह ले लेती है। अगर रिकॉर्डिंग
+के दौरान कोई टूल थ्रो करे, या ऐसा आउटपुट लौटाए जो कैश न हो सके, तो e2e उस कॉल तक
+रिकॉर्ड करता है।
+
+रीड-ओनली टूल को बिना साइड-इफ़ेक्ट के रखें (न कोई कर्सर, न "पढ़ा हुआ मार्क करें", न आगे
+बढ़ने वाला कोई स्टेट) और उन्हें सिर्फ़ अपने इनपुट पर निर्भर रखें। रीप्ले `execute` को
+खाली `messages` ऐरे पास करता है और पिछला एक्शन खत्म होते ही टूल को कॉल करता है, इसलिए
+किसी दूसरे सिस्टम को पढ़ने वाले टूल को उस डेटा का इंतज़ार करना चाहिए जो उस एक्शन की
+वजह से आना है। जो टूल हर रन में नई वैल्यू लौटाता है (जैसे वन-टाइम कोड), वह हर रन में
+एजेंट को हैंड-ऑफ़ करता है, और `read-write` मोड में रन पास होने और स्टेप कन्फ़र्म होने
+पर रिकॉर्डिंग बदल देता है।
+
+<Accordion title="उदाहरण: वन-टाइम कोड का इंतज़ार">
+```ts
+const readCode = defineTool(
+  tool({
+    description: 'Read the sign-in code last sent to an address',
+    inputSchema: z.object({ address: z.string() }),
+    execute: async ({ address }) => {
+      const message = await inbox.waitForCodeSince(address, inbox.lastSendTime(address));
+      return { code: message.code };
+    },
+  }),
+  { mutates: false },
+);
+```
+
+यह इनबॉक्स सर्विस रिकॉर्ड करती है कि उसने आखिरी कोड कब भेजा, और उसके बाद आए मैसेज का
+इंतज़ार करती है, इसलिए इसका इनपुट एड्रेस ही रहता है और इसे फिर से कॉल करने पर वही
+मैसेज मिलता है। जो टूल उसे मिला सबसे नया ईमेल लौटाता है, वह इसकी जगह पिछले रन का
+ईमेल लौटा सकता है।
+</Accordion>
+
+रीड-ओनली टूल को रीप्ले होने लायक रखने के लिए:
+
+- **स्थिर, सादे JSON इनपुट इस्तेमाल करें।** ऐसी वैल्यू पास करें जो अलग-अलग रन में एक
+  जैसी रहें, जैसे निर्देश का टेक्स्ट या कोई [`unique()`](/reference/agent#unique) पैरामीटर।
+  नंबर के रूप में पास की गई `unique()` वैल्यू कॉल को गैप बना देती है, इसलिए स्टेप को
+  रीप्ले होता रखने के लिए उसे टेक्स्ट के रूप में पास करें। इनपुट ज़्यादा से ज़्यादा 16 KB
+  का सादा JSON होना चाहिए: हर स्ट्रिंग ज़्यादा से ज़्यादा 4,096 कैरेक्टर की हो, कोई क्लास
+  इंस्टेंस (जैसे `Date`) न हो, और स्क्रीन, स्क्रीनशॉट, या मौजूदा तारीख़ से पढ़ी गई कोई
+  वैल्यू न हो। वरना e2e कॉल को गैप के रूप में रिकॉर्ड करता है और वहीं रिकॉर्डिंग रोक देता
+  है।
+- **स्थिर, सादे JSON आउटपुट लौटाएँ।** ऐसे फ़ील्ड छोड़ दें जो हर रन में बदलते हैं और स्टेप
+  के लिए मायने नहीं रखते, जैसे टाइमस्टैम्प या जनरेट की गई ID। टूल आउटपुट में कोई
+  [`unique()`](/reference/agent#unique) वैल्यू अलग-अलग रन में तभी मैच होती है जब वह पूरी
+  स्ट्रिंग हो, `order-<id>` जैसी किसी लंबी स्ट्रिंग का हिस्सा नहीं। जिस आउटपुट में कोई
+  कॉन्फ़िगर किया गया सीक्रेट हो, या ऐसी वैल्यू हो जिसे JSON नहीं रख सकता (जैसे साइकिल या
+  `bigint`), वह कॉल को गैप बना देता है।
+- **ऐसे ऑप्शन और पैटर्न से बचें जो गैप बनाते हैं।** इन मामलों में e2e कॉल को गैप के रूप
+  में रिकॉर्ड करता है और वहीं रिकॉर्डिंग रोक देता है: `needsApproval` या `toModelOutput`
+  वाला टूल, बिना `inputSchema` वाला टूल, बिना `validate` वाला `jsonSchema()` स्कीमा, ऐसी
+  कॉल जो किसी एक्शन या स्टेट बदलने वाले टूल के साथ-साथ चली हो, या ऐसा टूल जो कोई
+  [कस्टम एक्ज़ीक्यूटर](/executors#replay-cache) खुद लाता है।
+
+<Accordion title="इनपुट, आउटपुट, और स्कीमा के एज केस">
+- **सिर्फ़ सादा JSON।** सादा JSON पास करें और लौटाएँ, ताकि e2e कॉल को स्टोर कर सके।
+  `undefined` लौटाने पर वह `null` के रूप में स्टोर होता है।
+- **ऐसी कॉल जो स्टोर नहीं हो सकतीं।** अगर इनपुट जाँचते समय `inputSchema` थ्रो करे, तो
+  कॉल फिर भी चलती है, और e2e वहीं रिकॉर्डिंग रोक देता है। e2e जो भी कॉल स्टोर नहीं कर
+  सकता, वह रिकॉर्डिंग को एक गैप पर खत्म कर देती है और वहीं स्टेप मॉडल को सौंप देती है।
+</Accordion>
+
+## टूल से सर्विस इस्तेमाल करें
+
+किसी टूल से [सर्विस](/services) कॉल करने के लिए `tools` की एंट्री को एक फ़ंक्शन बना
+दें। यह `e2e` 0.27.0 से उपलब्ध है। इस फ़ंक्शन को आपके कॉन्फ़िग के `services` मिलते
+हैं और यह टूल लौटाता है:
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { defineTool } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+import { gateway, tool } from 'ai';
+import { z } from 'zod';
+import { email } from './services/email.ts';
+
+export default defineConfig({
+  services: { email },
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: {
+      model: gateway('openai/gpt-6-luna-fast'),
+      tools: {
+        readInbox: ({ services }) =>
+          defineTool(
+            tool({
+              description: 'Read the subjects of emails sent to an address',
+              inputSchema: z.object({ address: z.string() }),
+              execute: async ({ address }) =>
+                (await services.email.received(address)).map((message) => message.subject),
+            }),
+            { mutates: false },
+          ),
+      },
+    },
+  },
+});
+```
+
+`defineTool` वैल्यू सिंक्रोनस तरीके से लौटाएँ और सर्विस को `execute` के अंदर कॉल
+करें। e2e इस फ़ंक्शन को एक से ज़्यादा बार कॉल कर सकता है, इसलिए इसके अंदर कुछ शुरू न
+करें और कोई स्टेट न रखें।
+
+[कैश्ड रन](#cached-runs) टूल को फिर से चलाता है, इसलिए वह सर्विस से ताज़ा डेटा पढ़ता
+है।
+
+सिर्फ़ वही लौटाएँ जिसकी स्टेप को ज़रूरत है, जैसे पूरे ईमेल के बजाय सिर्फ़ उनके
+सब्जेक्ट। कॉन्फ़िगर किए गए सीक्रेट जहाँ भी मैच करते हैं, टूल के रिज़ल्ट से छिपा दिए
+जाते हैं, लेकिन सर्विस का बाकी डेटा मॉडल तक प्लेन टेक्स्ट में पहुँचता है।
+
+<Accordion title="टूल को अपनी अलग फ़ाइल में डिफ़ाइन करें">
+  पैरामीटर को `e2e` से मिलने वाले `ServiceValues` के साथ टाइप करें, ताकि
+  `defineConfig` जाँच ले कि आपका कॉन्फ़िग वे सर्विसें शुरू करता है जिन्हें टूल पढ़ता
+  है:
+
+  ```ts title="tools/inbox.ts"
+  import type { ServiceValues } from 'e2e';
+  import { defineTool } from 'e2e/agent';
+  import { tool } from 'ai';
+  import { z } from 'zod';
+  import type { email } from '../services/email.ts';
+
+  export const readInbox = ({ services }: { services: ServiceValues<{ email: typeof email }> }) =>
+    defineTool(
+      tool({
+        description: 'Read the subjects of emails sent to an address',
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) =>
+          (await services.email.received(address)).map((message) => message.subject),
+      }),
+      { mutates: false },
+    );
+  ```
+</Accordion>
+
+## टूल से ऑब्ज़र्व करें
+
+रीड-ओनली टूल `getToolContext` के ज़रिए रेडैक्शन के बाद वाली स्क्रीन को ऑब्ज़र्व कर
+सकता है। यह उदाहरण पिक्सल उपलब्ध होने पर एक मास्क्ड स्क्रीनशॉट को रिपोर्ट के सबूत के
+तौर पर सेव करता है:
+
+```ts
+import { defineTool, getToolContext } from 'e2e/agent';
+import { tool } from 'ai';
+import { z } from 'zod';
+
+const captureEvidence = defineTool(
+  tool({
+    description: 'Save a screenshot as evidence in the report',
+    inputSchema: z.object({}),
+    execute: async (_input, executionOptions) => {
+      const context = getToolContext(executionOptions);
+      const observation = await context.observe({ pixels: true });
+      const pixels = observation.pixels;
+      if (pixels === undefined) {
+        return { withheld: observation.pixelsWithheld ?? 'UNSUPPORTED_CAPABILITY' };
+      }
+      const id = await context.attachScreenshot(pixels, 'evidence');
+      return { evidence: id };
+    },
+  }),
+  { mutates: false },
+);
+```
+
+- `observe()` रेडैक्शन के बाद वाला टेक्स्ट स्नैपशॉट लौटाता है। बिल्ट-इन एजेंट के
+  नियमों के तहत `tree: true` नोड ट्री जोड़ता है और `pixels: true` एक मास्क्ड
+  स्क्रीनशॉट।
+- `mutates: true` वाले टूल में `observe()` `POLICY_DENIED` के साथ फ़ेल हो जाता है।
+  ऑब्ज़र्व करने के लिए अलग रीड-ओनली टूल बनाएँ।
+- `attachScreenshot(pixels, label)` इमेज को स्टेप के आर्टिफ़ैक्ट में जोड़ता है और
+  उसकी आर्टिफ़ैक्ट id लौटाता है। दोबारा इस्तेमाल हुए लेबल को नंबर वाली फ़ाइल मिलती है
+  (`evidence-2.png`)।
+- [कैश्ड रन](#cached-runs) इस टूल को फिर से चलाता है, और इसकी लौटाई `evidence` ID हर
+  रन में बदल जाती है, इसलिए रीप्ले वहीं रुक जाता है। स्टेप को रीप्ले होता रखने के लिए
+  कोई स्थिर वैल्यू लौटाएँ, जैसे `{ saved: true }`।
+
+## डिवाइस टूलकिट
+
+`@e2e-dev/mobile` में एक तैयार टूल पैक `mobileTools` है, जिसमें `open_app` और `alert`
+हैं। इसके साथ अपने टूल जोड़ने के लिए इसे स्प्रेड करें:
+
+```ts
+tools: { ...mobileTools(iphone, pixel), seedCart },
+```
+
+सेटअप के लिए [एजेंट टूल](/mobile#agent-tools) देखें। आपके किसी टूल को अगर रॉ ड्राइवर
+सेशन चाहिए, तो उसे चल रहे डिवाइस का क्लाइंट
+[`unstable_deviceSession`](/reference/mobile#unstable_devicesession) से मिलता है।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="कस्टम एक्ज़ीक्यूटर" icon="gears" href="/executors">
+    प्रॉम्प्ट या डिसीज़न लूप बदलें।
+  </Card>
+  <Card title="एजेंट स्टेप कैसे काम करते हैं" icon="stairs" href="/agent-steps">
+    मॉडल क्या देखता है और क्या कर सकता है।
+  </Card>
+</CardGroup>

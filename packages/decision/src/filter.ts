@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { TestFilter, TestFilterCandidate, TestFilterChanges, TestFilterContext, TestFilterResult } from 'e2e';
 import { ConfigurationError } from 'e2e/engine';
-import { decideBooleans, requireDecide } from './decide.ts';
+import { decideBooleans } from './decide.ts';
 import { checkModel, checkProviderOptions } from './model.ts';
 import type { DecisionFilterOptions } from './types.ts';
 const exec = promisify(execFile);
@@ -90,7 +90,6 @@ export function decisionFilter(options: DecisionFilterOptions): TestFilter {
   if (typeof options !== 'object' || options === null) {
     throw new ConfigurationError('INVALID_CONFIG', `decisionFilter() takes an options object; ${EXAMPLE}`);
   }
-  requireDecide('decisionFilter');
   checkModel(options.model, { caller: 'decisionFilter', questionType: 'boolean', example: EXAMPLE });
   checkProviderOptions(options.providerOptions, 'decisionFilter');
   const { model, providerOptions } = options;

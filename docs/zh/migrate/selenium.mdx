@@ -78,12 +78,12 @@ test('signs in', async ({ app, screen, browser }) => {
 | --- | --- |
 | `driver.get(url)`、`navigate().back()`、`.forward()`、`.refresh()` | `app.open(path)`、`app.back()`、`browser.forward()`、`browser.reload()` |
 | `getCurrentUrl()`、`getTitle()`、`manage().addCookie`、`getScreenshotAs` | `browser.url()`、`browser.title()`、`browser.setCookies`、`app.screenshot('label')` |
-| `element.getScreenshotAs()`、`getFullPageScreenshotAs()` | `locator.screenshot('label')`、`app.screenshot('label', { fullPage: true })` |
+| `element.getScreenshotAs()`、`getFullPageScreenshotAs()` | `locator.screenshot('label')`、`app.screenshot('label', { fullPage: true })`。`fullPage` 自 `e2e` 0.27.0 起可用，且需要 `@e2e-dev/web` 0.18.0 |
 | `By.id('x')` | `browser.locator('#x')`，ID 包含 `:`、`.`、`$` 或以数字开头时使用 `'[id="x"]'` |
 | `By.name`、`By.cssSelector`、`By.xpath` | `browser.locator('[name="x"]')`、`browser.locator('css or xpath')` |
 | `By.linkText`、`By.partialLinkText` | `screen.getByRole('link', { name })`、`name: /part/` |
 | `findElements(...).size()`、`.get(n)` | `await locator.count()`、`locator.nth(n)` |
-| `element.findElement(By.cssSelector)`、WebdriverIO 的 `$('a').$('b')` | `browser.locator('b', { within: a })`，其中 `a` 是一个定位器 |
+| `element.findElement(By.cssSelector)`、WebdriverIO 的 `$('a').$('b')` | `browser.locator('b', { within: a })`，其中 `a` 是一个定位器，自 `e2e` 0.27.0 和 `@e2e-dev/web` 0.18.0 起可用。更早版本接受单个选择器：`browser.locator('a >> b')` |
 | `.click()`、`.clear()`、`Actions.moveToElement`、`Actions.dragAndDrop` | `.tap()`、`.clear()`、`.hover()`、`.dragTo(target)` |
 | `.sendKeys('text')` | `.fill('text')` 替换内容，`.pressSequentially('text')` 追加内容 |
 | `.sendKeys(Keys.ENTER)`、`Actions.keyDown(CONTROL).sendKeys('a')` | `.press('Enter')`、`.press('ControlOrMeta+a')` |
@@ -92,7 +92,8 @@ test('signs in', async ({ app, screen, browser }) => {
 | `.getAttribute('value')`、`.getAttribute('checked')` | `.inputValue()`、`.isChecked()`。e2e 的 `.getAttribute()` 读取 DOM 特性，而非属性 |
 | `wait.until(visibilityOf(...))`、`textToBe(...)`、`urlContains(...)` | `expect(locator).toBeVisible()`、`.toHaveText(...)`、`expect(browser).toHaveURL(/.../)` |
 | `switchTo().frame()`、`switchTo().alert().accept()` | `browser.frameLocator('#frame')`、在操作前调用 `browser.onDialog('accept')` |
-| `switchTo().window(handle)`、`getWindowHandles()`、`switchTo().newWindow()` | `tab.activate()`、`browser.tabs()`、`browser.newTab()`；对于应用打开的标签页使用 `browser.waitForPopup(() => trigger)`，参阅[标签页](/reference/web#tabs) |
+| `switchTo().window(handle)`、`getWindowHandles()`、`switchTo().newWindow()` | 无需切换：每个标签页都是可以直接驱动的屏幕。使用 `context.screens()`、`context.newScreen()`，对于应用打开的标签页使用 `context.waitForScreen(() => trigger)`，参阅[标签页](/reference/web#tabs) |
+| 一个测试中使用两个驱动、WebdriverIO 的 `multiremote` | 在测试上设置 `sessions: ['reviewer']`，然后调用 `await context.create({ name: 'reviewer', session: 'reviewer' })`，参阅[在一个测试中模拟两个用户](/authentication#two-users-in-one-test) |
 | `executeScript(script, args)` | `browser.evaluate(fn, arg)`，输入和输出仅限 JSON |
 | 页面对象 | 通过 `test.extend` 定义的测试夹具，或 `agent.act` 的目标，参阅[页面对象](/page-object-model) |
 
@@ -116,7 +117,6 @@ test('signs in', async ({ app, screen, browser }) => {
 | Selenium | 当前替代方式 |
 | --- | --- |
 | `new RemoteWebDriver(gridUrl)`、远程节点上的 Firefox 或 Safari | 使用 `web({ connect })` 连接 CDP 端点。在本地运行 `firefox` 和 `webkit` 测试目标 |
-| 一个测试中使用两个驱动、WebdriverIO 的 `multiremote` | 通过应用的 API 操作第二个用户 |
 | `getPageSource()`、`getLocalStorage()`、`getSessionStorage()` | `browser.evaluate`，例如 `() => localStorage.getItem('k')` |
 | Java、Python、C# 或 Ruby 绑定 | 测试使用 TypeScript 或 JavaScript |
 

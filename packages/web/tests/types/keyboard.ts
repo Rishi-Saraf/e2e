@@ -1,4 +1,4 @@
-/** Compile-time assertions for held keys: `browser.keyboard.down` and `up` take a key name. */
+/** Compile-time assertions for held keys: `context.keyboard.down` and `up` take a key name. */
 import type { Browser } from '../../src/index.ts';
 
 declare const browser: Browser;

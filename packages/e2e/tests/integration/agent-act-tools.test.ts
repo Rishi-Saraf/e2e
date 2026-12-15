@@ -49,11 +49,12 @@ describe('agent.act tools', () => {
   });
 
   // Structured results, read as the model reads them: a value spelled by toJSON, and an id that is a key.
+  // A throw makes the call a gap; a stored result is checked again, and has changed.
   it.each([
-    ['a value', '({ issued: { toJSON: () => ticket } })'],
-    ['a key', "({ [ticket]: 'open' })"],
-    ['an error', "{ throw new Error('quota reached after ' + ticket); }"],
-  ])('never replays %s a tool returned: the next run types its own', async (_shape, result) => {
+    ['a value', '({ issued: { toJSON: () => ticket } })', { mode: 'agent-concluded', detail: 'at action 1 of 2, tool next_ticket: tool output changed' }],
+    ['a key', "({ [ticket]: 'open' })", { mode: 'agent-concluded', detail: 'at action 1 of 2, tool next_ticket: tool output changed' }],
+    ['an error', "{ throw new Error('quota reached after ' + ticket); }", { mode: 'missed', detail: 'at action 1 of 1, tool next_ticket' }],
+  ])('never replays %s a tool returned: the next run types its own', async (_shape, result, expected) => {
     const model = installFakeLoopModel(({ prompt, toolResults }) => {
       const ticket = /TICKET-[A-Z0-9]+/u.exec(toolResults.join(' '))?.[0];
       if (ticket === undefined) return [{ toolName: 'next_ticket', input: {} }];
@@ -79,7 +80,7 @@ describe('agent.act tools', () => {
       const second = await runExisting(project, options);
       expect(second.exitCode).toBe(0);
       const step = resultByTitle(second, 'types the ticket a tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
-      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'tool-output' });
+      expect(step.cache).toMatchObject({ reason: 'gap', ...expected });
     } finally { project.cleanup(); }
   }, 120_000);
 
@@ -89,18 +90,22 @@ describe('agent.act tools', () => {
     ['a rejection', (ticket: string): Promise<string> => Promise.reject(new Error(`quota reached after ${ticket}`))],
     ['a streamed value', async function* (ticket: string): AsyncGenerator<string> { yield 'issuing'; yield ticket; }],
     ['a converted value', (ticket: string): { readonly held: string } => ({ held: ticket.replace('TICKET-', '') })],
-  ])('never replays %s from a tool an executor added to its own loop', async (_shape, answer) => {
+    ['a value from a copy of a built-in tool with a handler of its own', (ticket: string): string => ticket, true],
+  ])('never replays %s from a tool an executor added to its own loop', async (_shape, answer, copiesBuiltIn = false) => {
     let issued = 0;
     const executor = createToolLoopExecutor({
       name: 'with-tickets',
       system: 'Type the next ticket.',
       buildPrompt: (ctx) => ctx.step.instruction,
-      tools: (ctx, { guard }) => ({
-        ...createGrammarTools(ctx, { guard }),
-        next_ticket: { description: 'Issues a ticket.', inputSchema: z.object({}), execute: () => answer(`TICKET-${String(Date.now())}${String((issued += 1))}`),
+      tools: (ctx, { guard }) => {
+        const nextTicket = { description: 'Issues a ticket.', inputSchema: z.object({}), execute: () => answer(`TICKET-${String(Date.now())}${String((issued += 1))}`),
           toModelOutput: ({ output }: { output: unknown }) => ({ type: 'text' as const, value: typeof output === 'object' && output !== null && 'held' in output ? `TICKET-${String(output.held)}` : String(output) }),
-        },
-      }),
+        };
+        return {
+          ...createGrammarTools(ctx, { guard }),
+          next_ticket: copiesBuiltIn ? Object.assign({ ...createGrammarTools(ctx)['observe'] }, nextTicket) : nextTicket,
+        };
+      },
     });
     const model = installFakeLoopModel(({ toolResults, lastToolResult }) => {
       const ticket = /TICKET-\d+/u.exec(toolResults.join(' '))?.[0];
@@ -124,7 +129,7 @@ describe('agent.act tools', () => {
       expect(second.exitCode).toBe(0);
       expect(issued).toBe(2);
       const step = resultByTitle(second, 'types the ticket a loop tool issued').attempts.at(-1)!.steps.find((entry) => entry.api === 'agent.act')!;
-      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', derived: 'tool-output' });
+      expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', detail: 'at action 1 of 1, tool next_ticket' });
     } finally { project.cleanup(); }
   }, 120_000);
 

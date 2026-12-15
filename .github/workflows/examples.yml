@@ -35,6 +35,9 @@ on:
 env:
   # The repository's own runs are not usage: the CLI sends no telemetry from CI here.
   E2E_TELEMETRY_DISABLED: '1'
+  # No Turborepo remote cache: the snapshot versions change every package's
+  # manifest, so no build of main could match.
+  TURBO_TELEMETRY_DISABLED: '1'
 
 permissions:
   contents: read
@@ -364,14 +367,17 @@ jobs:
           APP: ${{ matrix.app }}
         # Maven Central sometimes answers Gradle with 429 Too Many Requests;
         # a build that failed on it gets one more try once the limit passes.
-        # A Gradle cache would not help: entries written once a night are
-        # evicted from the repository's full Actions cache by the next one.
+        # In a `plugins {}` block Gradle drops the status and reports the
+        # plugin as "not found in any of the following sources", so that
+        # counts too. A Gradle cache would not help: entries written once a
+        # night are evicted from the repository's full Actions cache by the
+        # next one.
         run: &build-app |
           set -euo pipefail
           LOG="$RUNNER_TEMP/build.log"
           if ! eval "$BUILD" 2>&1 | tee "$LOG"; then
-            grep -q 'Too Many Requests' "$LOG" || exit 1
-            echo "::warning::rate limited by a package repository; building again in 2 minutes"
+            grep -qE 'Too Many Requests|status code 429|was not found in any of the following sources' "$LOG" || exit 1
+            echo "::warning::a package repository failed the build; building again in 2 minutes"
             sleep 120
             eval "$BUILD"
           fi

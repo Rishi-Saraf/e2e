@@ -1,63 +1,55 @@
 /**
  * A web target's `app.permissions` in a real browser: headless Chromium
  * refuses the clipboard to a page unless the target grants it, by name or
- * with `'all'`, and a grant holds on every context the attempt opens. Driven through the engine hooks,
- * as the attempt executor drives them.
+ * with `'all'`, and a grant holds on every context a handle opens. Driven through the engine,
+ * as core drives it.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { BrowserContext } from 'playwright-core';
-import type { AppPermissionState, EngineCleanupContext, EngineHandle, OperationContext } from '@e2e-dev/core/engine';
-import { web, surfaceOf } from '../../src/index.ts';
+import type { AppPermissionState } from '@e2e-dev/core/engine';
+import { surfaceOf, type WebEngine } from '../../src/index.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
-function cleanup(): EngineCleanupContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000 };
-}
+const operation = () => call({ timeoutMs: 30_000 });
 
-function operation(): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000, runId: 'run-permissions', attemptId: 'p1', origin: 'test' };
+/** One worker for a target granting some permissions, and the handle it opened. */
+interface Booted {
+  readonly engine: WebEngine;
+  readonly worker: WebWorker;
+  opened: OpenedHandle;
 }
 
 describe('app permissions', () => {
   let app: FixtureApp;
-  let artifactsDir: string;
 
   beforeAll(async () => {
     app = await startFixtureApp();
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-permissions-'));
   });
 
   afterAll(async () => {
     await app.close();
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
-  /** Boots one engine into a running attempt for a target granting `permissions`. */
-  async function boot(permissions?: Readonly<Record<string, AppPermissionState>> | 'all'): Promise<EngineHandle> {
-    const engine = web();
-    await engine.init!({
-      runId: 'run-permissions', targetName: 'web', projectRoot: process.cwd(),
-      app: { site: new URL(app.url).hostname, ...(permissions === undefined ? {} : permissions === 'all' ? { allPermissions: true as const } : { permissions }) }, env: {}, headed: false,
-      workerSlot: 0, log: () => undefined, signal: new AbortController().signal,
-    });
-    await engine.startAttempt!({ attemptId: 'p1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-    return engine;
+  /** Starts one worker for a target granting `permissions` and opens a handle. */
+  async function boot(permissions?: Readonly<Record<string, AppPermissionState>> | 'all'): Promise<Booted> {
+    const declared = permissions === undefined ? {} : { permissions };
+    const { engine, worker } = await startWorker({}, { app: appAt(app.url, { declared }) });
+    return { engine, worker, opened: await openHandle(worker) };
   }
 
-  async function shutdown(engine: EngineHandle): Promise<void> {
-    await engine.endAttempt!(cleanup());
-    await engine.dispose!(cleanup());
+  async function shutdown(booted: Booted): Promise<void> {
+    await booted.opened.close();
+    await booted.worker.dispose({ signal: AbortSignal.timeout(30_000) });
   }
 
   /** Opens the app and copies `text` through the async clipboard, reading it back: the text, or the error the page got. */
-  async function copy(engine: EngineHandle, text: string): Promise<string> {
-    await engine.session!.open!(app.url, operation());
-    return surfaceOf(engine)!.page().evaluate(async (value) => {
+  async function copy(booted: Booted, text: string): Promise<string> {
+    const { handle } = booted.opened;
+    await handle.navigate({ url: app.url }, operation());
+    return surfaceOf(handle)!.page().evaluate(async (value) => {
       try {
         await navigator.clipboard.writeText(value);
         return await navigator.clipboard.readText();
@@ -68,54 +60,54 @@ describe('app permissions', () => {
   }
 
   it('gives every page the clipboard the target grants, after a restart and a context reset too', async () => {
-    const engine = await boot({ 'clipboard-read': 'grant', 'clipboard-write': 'grant' });
+    const booted = await boot({ 'clipboard-read': 'grant', 'clipboard-write': 'grant' });
     try {
-      expect(await copy(engine, 'first')).toBe('first');
-      await engine.session!.restart!(operation());
-      expect(await copy(engine, 'second')).toBe('second');
-      await engine.session!.reset!(operation());
-      expect(await copy(engine, 'third')).toBe('third');
+      expect(await copy(booted, 'first')).toBe('first');
+      await booted.opened.handle.openApp({ restart: true }, operation());
+      expect(await copy(booted, 'second')).toBe('second');
+      await booted.opened.handle.reset(operation());
+      expect(await copy(booted, 'third')).toBe('third');
     } finally {
-      await shutdown(engine);
+      await shutdown(booted);
     }
   });
 
   it('grants every permission the browser grants for \'all\', the clipboard among them', async () => {
-    const engine = await boot('all');
+    const booted = await boot('all');
     try {
-      expect(await copy(engine, 'everything')).toBe('everything');
+      expect(await copy(booted, 'everything')).toBe('everything');
     } finally {
-      await shutdown(engine);
+      await shutdown(booted);
     }
   });
 
-  it("starts an attempt under 'all' on a browser that refuses one name as unknown, granting the rest", async () => {
-    const engine = await boot('all');
-    // Every context of every attempt from here on answers like an older Chrome over CDP that does not know localNetworkAccess.
-    const prototype = Object.getPrototypeOf(surfaceOf(engine)!.context()) as BrowserContext;
+  it("opens a handle under 'all' on a browser that refuses one name as unknown, granting the rest", async () => {
+    const booted = await boot('all');
+    // Every context from here on answers like an older Chrome over CDP that does not know localNetworkAccess.
+    const prototype = Object.getPrototypeOf(surfaceOf(booted.opened.handle)!.context()) as BrowserContext;
     const grant = prototype.grantPermissions;
     const spy = vi.spyOn(prototype, 'grantPermissions').mockImplementation(async function (this: BrowserContext, names, options) {
       if (names.includes('local-network-access')) throw new Error('browserContext.grantPermissions: Unknown permission type: localNetworkAccess');
       return grant.call(this, names, options);
     });
     try {
-      await engine.endAttempt!(cleanup());
-      await engine.startAttempt!({ attemptId: 'p2', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+      await booted.opened.close();
+      booted.opened = await openHandle(booted.worker);
       // Refused with the whole list, then granted without the unknown name.
       expect(spy.mock.calls.map(([names]) => names.includes('local-network-access'))).toEqual([true, false]);
-      expect(await copy(engine, 'the rest')).toBe('the rest');
+      expect(await copy(booted, 'the rest')).toBe('the rest');
     } finally {
       spy.mockRestore();
-      await shutdown(engine);
+      await shutdown(booted);
     }
   });
 
   it('leaves the clipboard refused when the target grants nothing', async () => {
-    const engine = await boot();
+    const booted = await boot();
     try {
-      expect(await copy(engine, 'denied')).toMatch(/NotAllowedError/);
+      expect(await copy(booted, 'denied')).toMatch(/NotAllowedError/);
     } finally {
-      await shutdown(engine);
+      await shutdown(booted);
     }
   });
 });

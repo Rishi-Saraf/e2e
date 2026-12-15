@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('team directory', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/team-directory');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/team-directory');
   });
 
   test('two members share the name and every row has the same button names', async ({ screen }) => {

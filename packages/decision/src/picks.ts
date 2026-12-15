@@ -24,6 +24,7 @@ export function pick<T>(answer: Decision | undefined, offered: ReadonlyMap<strin
     throw invalid(`The decision model returned no ${what} answer.`);
   }
   if (answer.choice === NONE) return { blocked: `The decision model chose ${operation} but no ${what} for it (${describe(answer)}).` };
+  if (answer.choice === undefined) throw invalid(`The decision model chose an unavailable ${what}.`);
   const value = offered.get(answer.choice);
   if (value === undefined) throw invalid(`The decision model chose an unavailable ${what}.`);
   if (!gated(answer, gates)) return { blocked: `The ${what} is uncertain (${describe(answer)}).` };
@@ -35,7 +36,7 @@ const VERDICTS: ReadonlySet<string> = new Set<Verdict>(['holds', 'fails', 'incon
 /** The verdict answer, typed, or `below gate` when it fails the gates; a verdict never offered is MODEL_OUTPUT_INVALID. */
 export function verdictOf(answer: Decision | undefined, gates: Gates): Verdict | 'below gate' {
   const verdict = need(answer, 'verdict');
-  if (!VERDICTS.has(verdict.choice)) throw invalid('The decision model chose an unavailable verdict.');
+  if (verdict.choice === undefined || !VERDICTS.has(verdict.choice)) throw invalid('The decision model chose an unavailable verdict.');
   return gated(verdict, gates) ? (verdict.choice as Verdict) : 'below gate';
 }
 /** A model answer the request never offered: our validation, never the provider's text. */

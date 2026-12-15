@@ -97,7 +97,7 @@ describe('agentDevicePins', () => {
   it('names the untagged release being cut as the fix, not the patch after it', () => {
     const { problems } = agentDevicePins([{ ...engine, version: '0.12.10' }, provider('@e2e-dev/limrun', 'agent-device', '0.21.44', '0.12.9')], history);
     assert.equal(problems.length, 1);
-    assert.match(problems[0]!, /set it to >=0\.12\.10,/);
+    assert.match(problems[0]!, /set it to >=0\.12\.10, .*\(if 0\.12\.10 is already released, git fetch --tags first\)/);
   });
 
   it('flags a floor past the release being cut', () => {
@@ -203,11 +203,6 @@ describe('agentDevicePins', () => {
     const { problems, notes } = agentDevicePins([ahead, provider('@e2e-dev/e2b', 'agent-device', '0.21.44', '0.12.6')], history);
     assert.deepEqual(problems, []);
     assert.match(notes[0]!, /tags stop at 0\.12\.9, releases before 0\.13\.1 \(git fetch --tags\)/);
-  });
-
-  it('says to fetch tags before trusting an untagged current version as the floor', () => {
-    const { problems } = agentDevicePins([{ ...engine, version: '0.12.10' }, provider('@e2e-dev/limrun', 'agent-device', '0.21.44', '0.12.9')], history);
-    assert.match(problems[0]!, /if 0\.12\.10 is already released, git fetch --tags first/);
   });
 
   it('reports a missing engine pin instead of passing', () => {

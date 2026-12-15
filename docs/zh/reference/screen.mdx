@@ -7,6 +7,8 @@ description: "e2e 中 screen 测试夹具与 Locator 的 API 参考，涵盖查�
 
 `screen` 测试夹具用于构建定位器。`Locator` 存储查询，并在操作、读取或断言运行时解析。所有查询也都可以在定位器上运行，作用域限定为其子树。
 
+`screen` 是测试 [`context`](/reference/context) 的第一个屏幕：网页端的第一个标签页、Electron 和桌面端的第一个窗口、设备上的应用。它在整个测试期间始终指向该屏幕。弹窗或第二个窗口是独立的屏幕，可通过 [`context.waitForScreen()`](/reference/context#waitforscreen) 或 [`context.screens()`](/reference/context#screens) 获取，并拥有本页介绍的所有功能。
+
 ```ts title="tests/invoices.e2e.ts"
 import { expect, test } from 'e2e';
 
@@ -53,7 +55,7 @@ screen.getByRole('button', { name: 'Save', disabled: true }); // the object form
 screen.getByRole('heading', /welcome/i, { level: 1 });
 ```
 
-无障碍名称放在第二个参数，可以是字符串或 `RegExp`，其他选项放在它后面。对象形式 `{ name: 'Save' }` 表示相同查询。选项见 [`RoleOptions`](#types)：`pressed` 表示切换按钮的按下状态，`level` 表示标题级别（1 到 6）。对于未命名列表项或状态内的可见内容，请按文本过滤，例如 `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })`。
+无障碍名称放在第二个参数，可以是字符串或 `RegExp`，其他选项放在它后面。对象形式 `{ name: 'Save' }` 表示相同查询。选项见 [`RoleOptions`](#types)：`pressed` 表示切换按钮的按下状态，`level` 表示标题级别（1 到 6），或列表项、行、树节点的 `aria-level`。`expanded: false` 匹配处于折叠状态的节点，例如收起的菜单按钮；没有报告展开状态的节点（因为它无法展开，或其平台未报告，例如移动端引擎上的 Android 下拉框）既不匹配 `expanded: true` 也不匹配 `expanded: false`，但 [`.not.toBeExpanded()`](/reference/expect#tobechecked-tobeselected-and-tobeexpanded) 会对其通过。缺失的 `checked`、`disabled`、`selected` 或 `pressed` 状态按 `false` 处理（在网页端引擎上，Playwright 会拒绝在不支持这些状态的角色上使用 `checked`、`selected` 或 `pressed`）。对于未命名列表项或状态内的可见内容，请按文本过滤，例如 `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })`。
 
 <Note>
 角色查询从不匹配无障碍树中隐藏的节点：未渲染的节点，或位于 `aria-hidden` 下的节点。其他查询类型的 `visible: true` 只保留会渲染的节点，与 `toBeVisible()` 的检查相同，因此带有 `aria-hidden` 但仍绘制的节点算作可见。参阅[隐藏的重复元素](#hidden-duplicates)。在设备或桌面端应用中，角色查询会跳过引擎标记为隐藏的所有节点，其中可能包括已滚出视口的节点：具体标记规则参阅[移动端](/reference/mobile#visibility)和[桌面端](/reference/desktop#visibility)。
@@ -121,6 +123,10 @@ getByPlaceholder(text: TextMatch, options?: TextMatchOptions): Locator;
 ```ts
 await screen.getByPlaceholder('Search memory...').fill('launch');
 ```
+
+<Note>
+在网页端引擎上，`RegExp` 测试的是原始的 `placeholder` 属性，而非规范化空白后的文本，并且 `{ exact: false }` 使用 Unicode `RegExp`（`iu`）规则折叠大小写，而非 `toLowerCase()`。
+</Note>
 
 #### `getByText`
 
@@ -402,7 +408,9 @@ scrollUntilVisible(
 
 ```ts
 await screen.scrollUntilVisible(screen.getByRole('button', 'Accept'));
-await screen.getByTestId('feed').scrollUntilVisible(row);
+
+const feed = screen.getByTestId('feed');
+await feed.scrollUntilVisible(feed.getByText('Design review'));
 ```
 
 | 选项 | 类型 | 默认值 |
@@ -560,6 +568,61 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
 | `ASSERTION_FAILED` | 在 [`expect.poll`](/reference/expect#polling-a-value) 读取内调用。读取会重试，直到轮询超时。请在读取之外调用。 |
 | `STEP_NOT_AWAITED` | 测试体返回时，它未 await 的 `screen.pause()` 仍在等待。测试会在暂停所在行失败。请在调用前加上 `await`。 |
 | `RUNNER_BUSY` | 运行没有终端，而该目录中的另一个运行已受 `e2e run --step` 控制。请用 `e2e run --step stop` 结束那个运行，或在终端中运行这个测试。另一个运行结束后，测试会在本次运行的下一个 `screen.pause()` 处暂停。 |
+
+### 键盘
+
+| 方法 | 返回值 |
+| --- | --- |
+| [`screen.keyboard.type`](#screen-keyboard-type) | `Promise<void>` |
+| [`screen.keyboard.press`](#screen-keyboard-press) | `Promise<void>` |
+| [`screen.keyboard.dismiss`](#screen-keyboard-dismiss) | `Promise<void>` |
+
+自 `e2e` 0.27.0 起可用。
+
+`screen.keyboard` 将按键发送到该屏幕中当前持有焦点的元素。`type` 和 `press` 在所有带键盘的引擎上均可用，每次调用都会作为步骤记录。当有具体元素可定位时，请优先使用 [`locator.fill`](#fill) 和 [`locator.press`](#press)。定位器没有 `keyboard`。
+
+在后台标签页或 Electron 窗口上，按键会在不将其设为活动屏幕的情况下送达。在桌面端，窗口会先置前，因为操作系统只向最前方的窗口发送按键。
+
+#### `screen.keyboard.type`
+
+将纯文本作为击键输入。
+
+```ts
+await screen.getByRole('textbox', 'Note').focus();
+await screen.keyboard.type('order 7', { timeout: 10_000 }); // default: actionTimeout
+```
+
+| 抛出的错误 | 触发条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `text` 不是字符串，或者是 `Secret`：填入机密值请使用 [`locator.fill`](#fill)，它绝不会以击键方式输入机密值。传入了除 `timeout` 以外的选项。 |
+| `UNSUPPORTED_CAPABILITY` | 引擎未声明键盘。 |
+
+#### `screen.keyboard.press`
+
+发送单个按键或组合键：`Enter`、`Escape`、`Shift+Tab` 或单个字符。
+
+```ts
+await screen.keyboard.press('Escape');
+```
+
+| 抛出的错误 | 触发条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `key` 不是字符串或未指定有效按键，或传入了除 `timeout` 以外的选项。 |
+| `UNSUPPORTED_CAPABILITY` | 引擎未声明键盘。 |
+
+#### `screen.keyboard.dismiss`
+
+仅移动端可用。收起屏幕键盘，与 [`device.dismissKeyboard`](/reference/mobile#dismisskeyboard) 行为一致，失败条件也相同。
+
+```ts
+await screen.keyboard.dismiss({ timeout: 10_000 }); // default: actionTimeout
+```
+
+当 `test` 来自 `@e2e-dev/mobile` 时，`screen` 会提供该方法。
+
+| 抛出的错误 | 触发条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | 传入了除 `timeout` 以外的选项。 |
 
 ### 定位器操作
 
@@ -1296,4 +1359,4 @@ export type Momentum = 'none' | 'slow' | 'fast';
 
 ## 相关内容
 
-[`expect`](/reference/expect) 等待定位器的状态。[`browser`](/reference/web) 测试夹具添加了 CSS 定位器和框架支持。
+[`expect`](/reference/expect) 等待定位器的状态。[`browser`](/reference/web) 测试夹具添加了 CSS 定位器和框架支持。[`context`](/reference/context) 包含测试的其他屏幕。

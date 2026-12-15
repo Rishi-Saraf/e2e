@@ -339,7 +339,6 @@ describe('artifact redaction labels', () => {
       }],
       serialGroups: [],
       runErrors: [],
-      targetProvenance: new Map(),
     });
     assertValidReport(report);
   });

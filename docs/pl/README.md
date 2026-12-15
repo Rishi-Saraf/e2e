@@ -64,6 +64,8 @@ translation moves or goes with it in the same change.
 - Keep product, package, and API names in English: e2e, Playwright,
   `@e2e-dev/web`, MCP, CI, GitHub Actions. Keep literal CLI option labels
   such as **None** unchanged so readers can find them in the terminal.
+- Product names inflect like other English terms: „Cursora”, „Codexa”, „w Codexie”, „na Vercelu”. *Claude Code*, *Bitrise*, *Codemagic*, and *Norrix* stay uninflected.
+- Address the reader without gendered past-tense forms: „to, co jest w teście”, not „to, co napisałeś”.
 - Inflect English terms that stay in English by Polish rules. No apostrophe
   when the last letter is pronounced (`workera`, `runnera`, `targetu`,
   `commita`); an apostrophe when it is silent (`cache'u`, `trace'a`,
@@ -110,7 +112,7 @@ translation moves or goes with it in the same change.
 | device | urządzenie |
 | simulator, emulator | symulator, emulator |
 | real device | fizyczne urządzenie |
-| lease (a device) | wypożyczenie, wypożyczać |
+| lease (a device, a browser) | rezerwacja, rezerwować |
 | launch arguments | argumenty uruchomieniowe |
 | warm-up | wstępne uruchomienie (warm-up) |
 | daemon | daemon („daemona”) |
@@ -121,9 +123,10 @@ translation moves or goes with it in the same change.
 | deep link | deep link |
 | worker | worker |
 | retry | ponowna próba |
+| rerun | ponowne uruchomienie (the action; its result is a „przebieg”) |
 | flaky test | niestabilny test (flaky); *flaky* as a report status |
 | attempt | próba |
-| run (noun) | uruchomienie |
+| run (noun, a test run) | przebieg („przebieg testów”); „uruchomienie” only for launching an app, device, server, or command |
 | trace | trace („trace'a”, „trace'y”) |
 | report, reporter | raport, reporter |
 | secret | sekret |
@@ -141,7 +144,7 @@ translation moves or goes with it in the same change.
 | visual testing | testy wizualne |
 | self-healing | samonaprawiające się testy (self-healing) |
 | user flow | ścieżka użytkownika |
-| flow | przepływ |
+| flow | scenariusz |
 | pull request | pull request |
 | commit (verb) | commitować, zacommitować |
 | mock | mock, mockować |
@@ -163,6 +166,59 @@ translation moves or goes with it in the same change.
 | exit code | kod wyjścia |
 | subscription | subskrypcja |
 | sign in | zalogować się |
+| setup test | test przygotowujący |
+| handle (opaque value) | referencja |
+| persona | persona („persony”) |
+| findings (exploration) | wykryte problemy |
+| route (URL path in the app) | trasa |
+| merge base | merge base („merge base'u”) |
+| branch (git) | branch („brancha”, „na branchu”) |
+| checkout (a copy of the repo) | kopia repozytorium |
+| cache store | store („store'u”) |
+| baseline (screenshot) | zrzut referencyjny |
+| strict mode | tryb strict |
+| release gate | testy blokujące wydanie |
+| serial group | grupa sekwencyjna (serial) |
+| credentials | dane logowania (user sign-in); dane uwierzytelniające (API keys, tokens, headers) |
+| secret fill | wypełnienie pola sekretem |
+| seed data | dane testowe (seed), seedować |
+| test collection | zbieranie testów |
+| checkbox, radio button | checkbox („checkboxy”), radio button („radio buttony”) |
 | dev server | serwer deweloperski |
 | reference (docs) | Referencja (tab, cards); dokumentacja / opis API (prose) |
 | Next (closing heading) | Co dalej |
+| tool (agent tool) | narzędzie, własne narzędzie |
+| service (`services`) | usługa |
+| hook (`beforeEach`, …) | hook („hooka”, „w hooku”, „hooki”) |
+| yield (a fixture or service value) | przekazywać przez yield (not „zwracać”, which suggests `return`) |
+| cached run | przebieg z cache'u |
+| agent loop | pętla agenta |
+| system prompt | prompt systemowy |
+| text model | model tekstowy |
+| gate (decision model threshold) | próg („progi”) |
+| vision | vision („tryb vision”) |
+| fallback | fallback; „model zapasowy” for a fallback model |
+| node (UI tree) | węzeł |
+| computed style | obliczony styl (computed style) |
+| zero data retention | polityka zero data retention (nieprzechowywanie danych) |
+| type argument (TypeScript) | argument typu |
+| setup, teardown (fixture) | przygotowanie (setup), sprzątanie (teardown) |
+| name (a fixture a test uses) | używać, odwoływać się do, pobierać (not „wymieniać”) |
+| string (JS value) | string („stringa”, „stringi”) |
+| gateway (AI gateway) | gateway („gatewaya”, „w gatewayu”) |
+| workspace (provider account) | obszar roboczy (workspace) |
+| accuracy | dokładność |
+| pipeline (CI) | pipeline („pipeline'u”, „w pipelinie”, „pipeline'y”) |
+| artifact | artefakt |
+| matrix (CI) | macierz (`matrix` in code) |
+| environment variable | zmienna środowiskowa |
+| repository secret | sekret repozytorium |
+| fork | fork („forka”, „z forka”) |
+| merge request (GitLab) | merge request („merge requesta”, „w merge requeście”) |
+| self-hosted runner | runner self-hosted; GitLab's „self-managed” stays as GitLab's term |
+| model key | klucz do modelu („klucze do modeli”) |
+| evidence (of a failure) | dowody |
+| gate (verb: block a release) | blokować („Blokuj wydanie…”) |
+| popup, browser tab | popup („w popupie”), karta |
+| accessibility tree | drzewo dostępności |
+| read-only tool | narzędzie tylko do odczytu |

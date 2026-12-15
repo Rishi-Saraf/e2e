@@ -223,7 +223,7 @@ interface WebConnectOptions {
 要跨文件复用一次登录，请保留隔离上下文（不设置 `reconnectEndpoint`，提供方不使用 `scope: 'attempt'`），并[在准备测试中登录一次](/authentication#reuse-authenticated-sessions)。
 
 <Note>
-持久化上下文不支持 `headers`、`basicAuth`、`userAgent`、`locale`、`timezoneId`、`deviceScaleFactor`（参阅[选项](#options)）、`app.clearState`，以及会话状态的捕获和恢复。`app.clearState` 会以 `UNSUPPORTED_CAPABILITY` 失败。`app.restart` 仍然可用。
+持久化上下文不支持 `headers`、`basicAuth`、`userAgent`、`locale`、`timezoneId`、`deviceScaleFactor`（参阅[选项](#options)）、`app.clearState`、[`context.create()`](/reference/context#create)，以及会话状态的捕获和恢复。`app.clearState` 和 `context.create()` 会以 `UNSUPPORTED_CAPABILITY` 失败。`app.restart` 仍然可用。
 </Note>
 
 #### `headers`
@@ -275,7 +275,7 @@ WebKit 无法将凭据限定到使用其协议默认端口（`https://staging.ex
 </Note>
 
 <Warning>
-机密值保护只针对文本。如果页面在屏幕上渲染密码，截图或模型像素中的密码不会被遮盖（[安全规则](/reference/security#secrets-in-engine-options)）。
+机密值保护只针对文本。如果页面在屏幕上渲染密码，截图或模型像素中的密码不会被遮盖（[安全规则](/reference/security#secrets-in-app-basicauth)）。
 </Warning>
 
 #### `credentialOrigins`
@@ -379,7 +379,9 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 
 `browser` 表示整个浏览器，并显示一个活动标签页。它负责浏览器专属操作：路由、对话框、下载、cookie 以及在页面中运行的代码。导航、交互和检查请使用 `screen`、`app` 和 `expect`。
 
-- 读取或操作页面的方法作用于活动标签页：`goto`、`reload`、`back`、`forward`、`url`、`title`、`waitForURL`、`locator`、`frameLocator`、`evaluate`、`waitForResponse`、`waitForRequest`、`waitForDownload`、`keyboard`、`mouse`、`expect(browser)` 匹配器，以及所有 `screen` 查询。
+- 读取或操作页面的方法作用于活动标签页：`goto`、`reload`、`back`、`forward`、`url`、`title`、`waitForURL`、`locator`、`frameLocator`、`evaluate`、`keyboard`、`mouse` 和 `expect(browser)` 匹配器。
+- `waitForResponse`、`waitForRequest` 和 `waitForDownload` 会监听浏览器中的所有标签页。
+- `screen` 和 `app` 不会跟随活动标签页。它们始终停留在第一个标签页上，其他每个标签页都是[各自的屏幕](#tabs)。
 - 属于浏览器本身的操作覆盖所有标签页：`cookies`、`setCookies`、`clearCookies`、`route`、`unroute`、`unrouteAll`、`onDialog`、`addInitScript` 和 [`clock`](#clock)。
 - `setViewport` 设置活动标签页及之后打开的所有标签页的尺寸。
 - [`emulateMedia`](#media-emulation) 更改所有已打开和将来打开的标签页的媒体特性。
@@ -392,8 +394,8 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 
 | 成员 | 返回值 |
 | --- | --- |
-| [`name`](#name-version) | `BrowserName` |
-| [`version`](#name-version) | `string` |
+| [`name`](#metadata) | `BrowserName` |
+| [`version`](#metadata) | `string` |
 | [`goto`](#goto) | `Promise<void>` |
 | [`reload`](#reload-back-forward) | `Promise<void>` |
 | [`back`](#reload-back-forward) | `Promise<void>` |
@@ -526,7 +528,7 @@ const conditions = browser.locator(
 - 只有在角色、标签和测试 ID 查询无法找到元素时才使用选择器。如果因为隐藏的重复元素导致匹配不唯一，先尝试 `{ visible: true }`。
 - `locator` 会在封闭 Shadow Root 处停止，而 `screen` 查询可以进入其中。参阅 [Shadow DOM](#shadow-dom)。
 
-传入 `within` 可以在另一个定位器内部运行选择器，与 Playwright 的 `within.locator(selector)` 相同：
+传入 `within` 可以在另一个定位器内部运行选择器，与 Playwright 的 `within.locator(selector)` 相同。该功能自 `e2e` 0.27.0 和 `@e2e-dev/web` 0.18.0 起可用：
 
 ```ts
 const row = screen.getByRole('row', { name: /Ada Lovelace/ });
@@ -722,7 +724,7 @@ await browser.unrouteAll();
 
 #### `waitForResponse`
 
-在活动标签页上等待匹配 [`route`](#route) 模式或谓词函数的响应。
+在浏览器的任意标签页中等待匹配 [`route`](#route) 模式或谓词函数的响应。它只监听页面请求，不监听 Service Worker 自身的请求。
 
 ```ts
 const [created] = await Promise.all([
@@ -780,7 +782,7 @@ export interface PageResponse extends WebResponse {
 
 #### `waitForRequest`
 
-在活动标签页上等待匹配 [`route`](#route) 模式或谓词函数的请求。它在页面发出请求时（收到任何响应之前）完成。
+等待浏览器任意标签页发出的匹配 [`route`](#route) 模式或谓词函数的请求。它在页面发出请求时（收到任何响应之前）完成。它只监听页面请求，不监听 Service Worker 自身的请求。
 
 ```ts
 const [order] = await Promise.all([
@@ -955,20 +957,36 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 #### 标签页
 
-应用通过 `target="_blank"` 链接或 `window.open` 打开的标签页会在后台打开。活动标签页保持不变，`screen`、`expect` 和 `browser` 的页面方法继续操作它。活动标签页关闭时，打开它的标签页会重新成为活动标签页；如果打开它的标签页也已关闭，则使用最近处于活动状态的仍打开标签页。
+自 `@e2e-dev/web` 0.18.0 搭配 `e2e` 0.27.0 起可用：早期版本中 `screen` 会跟随活动标签页。
+
+每个标签页都是测试 [`context`](/reference/context) 的一个屏幕。`screen` 在整个测试期间始终指向第一个标签页，而 [`context.waitForScreen()`](/reference/context#waitforscreen) 会将应用通过 `target="_blank"` 链接或 `window.open` 打开的标签页作为可直接驱动的屏幕返回：
+
+```ts
+const popup = await context.waitForScreen(() =>
+  screen.getByRole('button', 'Open verification tab').tap(),
+);
+const code = await popup.getByText(/^TAB-/).textContent();
+await popup.close();
+await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
+```
+
+每个屏幕都具有完整的 [`screen` API](/reference/screen) 以及 `title()`、`url()`、`goto()`、`locator()`、`evaluate()`、`isClosed()`、`activate()` 和 `close()`。除 `activate()` 之外的所有调用都在后台运行，除非关闭了当前活动标签页，否则不会改变活动标签页。[`context.screens()`](/reference/context#screens) 列出所有已打开的标签页，[`context.newScreen()`](/reference/context#newscreen) 打开一个空白标签页。
+
+`browser` 页面方法、`expect(browser)` 和智能体则作用于活动标签页。应用打开的标签页留在后台，活动标签页保持不变。活动标签页关闭时，打开它的标签页会重新成为活动标签页；如果打开它的标签页也已关闭，则使用最近处于活动状态的仍打开标签页。
+
+自 `@e2e-dev/web` 0.18.0 起，`browser` 的标签页方法和 `BrowserTab` 已弃用：请改用 [`context.screens()`](/reference/context#screens)、[`context.waitForScreen()`](/reference/context#waitforscreen) 和 [`context.newScreen()`](/reference/context#newscreen)，并在屏幕上调用 `activate()` 将其设为活动标签页。它们最早将于 2027 年 6 月 7 日移除。这些旧方法会改变活动标签页：
 
 ```ts
 const popup = await browser.waitForPopup(() =>
   screen.getByRole('button', 'Open verification tab').tap(),
 );
-const code = await screen.getByText(/^TAB-/).textContent();
+await expect(browser).toHaveTitle('Verification'); // the popup is active
 await popup.close(); // the opener is active again
-await screen.getByRole('textbox', 'Verification code').fill(code);
 ```
 
-- `waitForPopup(trigger)` 运行触发函数，待其打开的标签页成为活动标签页后返回该标签页。它选择等待开始后应用打开的第一个标签页，这可能是先前操作打开、但直到此时页面才加载的标签页。
+- `waitForPopup(trigger)` 运行触发函数，待其打开的标签页成为活动标签页后返回该标签页。`screen` 仍读取第一个标签页：如需读取弹窗，请通过 `context.waitForScreen()` 获取。它选择等待开始后应用打开的第一个标签页，这可能是先前操作打开、但直到此时页面才加载的标签页。
 - `tabs()` 按打开顺序返回已打开标签页，同一标签页在整个尝试期间对应同一个 `BrowserTab`。标签页在首个页面加载后加入列表，因此同一操作打开的两个标签页按页面加载顺序排列。始终没有页面的标签页不会列出，例如指向下载、`mailto:` 地址或无内容响应的 `target="_blank"` 链接。
-- `tab.activate()` 将标签页设为活动，不关闭其他标签页。`tab.close()` 关闭该标签页；如果它原本是活动标签页，则等待下一个标签页成为活动。
+- `tab.activate()` 将标签页设为活动，不关闭其他标签页，也不会移动 `screen`。`tab.close()` 关闭该标签页；如果它原本是活动标签页，则等待下一个标签页成为活动。
 - `newTab()` 在同一浏览器上下文中打开空白标签页，共享 Cookie 和存储，并将其设为活动。使用 `goto` 进行导航。
 - 在 Chromium 上，即使打开它的标签页在其加载前已关闭，该标签页也会列出。测试通过 `surfaceOf(engine)` 打开的页面不会列出。
 - 屏幕录制记录活动标签页，每次切换生成一个视频片段。自行关闭的标签页不会保留片段。提供方自身的录制覆盖所有标签页。
@@ -1440,9 +1458,9 @@ live!.context();                  // its BrowserContext
 
 ## 类型
 
-该包导出以下类型，用于为配置辅助函数和测试夹具提供类型：`WebEngine`、`WebOptions`、`WebMedia`、`WebScreencastOptions`、`WebConnectOptions`、`WebBasicAuth`、`WebInitScript`、`BrowserName`、`BrowserProvider`、`BrowserProviderScope`、`BrowserRequest`、`BrowserLease`、`BrowserReleaseContext`、`BrowserProviderDownloads`、`BrowserDownloadContext`、`PlaywrightLiveSurface`、`Browser`、`FrameScreen`、`BrowserExpectation`、`BrowserClock`、`ClockTime`、`ClockTicks`、`WebRoute`、`RouteFulfillResponse`、`RouteContinueOverrides`、`RouteMatcher`、`WebRequest`、`WebResponse`、`PageResponse`、`Cookie`、`CookieFields`、`CookieFilter`、`Dialog` 和 `DialogHandler`。
+该包导出以下类型，用于为配置辅助函数和测试夹具提供类型：`WebEngine`、`WebOptions`、`WebMedia`、`WebScreencastOptions`、`WebConnectOptions`、`WebBasicAuth`、`WebInitScript`、`BrowserName`、`BrowserProvider`、`BrowserProviderScope`、`BrowserRequest`、`BrowserLease`、`BrowserReleaseContext`、`BrowserProviderDownloads`、`BrowserDownloadContext`、`PlaywrightLiveSurface`、`Browser`、`FrameScreen`、`BrowserExpectation`、`BrowserClock`、`ClockTime`、`ClockTicks`、`WebRoute`、`RouteFulfillResponse`、`RouteContinueOverrides`、`RouteMatcher`、`WebRequest`、`WebResponse`、`PageResponse`、`Cookie`、`CookieFields`、`CookieFilter`、`Dialog`、`DialogHandler`、`WebContext` 和 `WebScreen`。
 
-运行时导出为 `web`、[`surfaceOf`](#surfaceof)，以及带有 `browser` 测试夹具类型的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。
+运行时导出为 `web`、[`surfaceOf`](#surfaceof)，以及带有 `browser` 测试夹具类型、并将 `context` 和 `screen` 类型化为 [`WebContext` 和 `WebScreen`](/reference/context#types) 的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。
 
 ### `WebOptions`
 

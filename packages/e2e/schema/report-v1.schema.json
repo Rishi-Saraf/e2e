@@ -256,7 +256,7 @@
             "end-mismatch"
           ]
         },
-        "derived": { "enum": ["pixels", "whole-node", "minted-token", "tool-output", "date"] },
+        "derived": { "enum": ["pixels", "whole-node", "minted-token", "date"] },
         "notRecorded": { "enum": ["param-collision"] },
         "replayedActions": { "type": "integer", "minimum": 0 },
         "totalActions": { "type": "integer", "minimum": 0 },
@@ -653,7 +653,7 @@
     "target": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "index", "platform", "environment", "engine", "capabilities", "artifactCapabilities", "stateCapability"],
+      "required": ["id", "index", "platform", "environment", "engine"],
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "index": { "type": "integer", "minimum": 0 },
@@ -663,11 +663,11 @@
         "engine": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["name", "version", "spiVersion"],
+          "required": ["name", "version"],
           "properties": {
             "name": { "type": "string", "minLength": 1, "maxLength": 256 },
             "version": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "spiVersion": { "const": 1 }
+            "spiVersion": { "enum": [1, 2] }
           }
         },
         "capabilities": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
@@ -789,6 +789,7 @@
           }
         },
         "merge": { "$ref": "#/$defs/merge" },
+        "systemLoad": { "$ref": "#/$defs/systemLoad" },
         "targets": { "type": "array", "items": { "$ref": "#/$defs/target" } },
         "serialGroups": { "type": "array", "items": { "$ref": "#/$defs/serialGroup" } },
         "results": { "type": "array", "items": { "$ref": "#/$defs/result" } },
@@ -816,7 +817,30 @@
         "configDigest": { "$ref": "#/$defs/sha256" },
         "ci": { "$ref": "#/$defs/ci" },
         "changes": { "$ref": "#/$defs/changes" },
-        "filters": { "type": "array", "items": { "$ref": "#/$defs/filter" } }
+        "filters": { "type": "array", "items": { "$ref": "#/$defs/filter" } },
+        "systemLoad": { "$ref": "#/$defs/systemLoad" }
+      }
+    },
+    "systemLoad": {
+      "description": "Host and container resource pressure sampled while tests executed. Present when at least one sample was recorded. warning is set when load was high enough to risk timeouts and flaky tests.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workers", "cpus", "samples", "saturatedPercent", "peakCpuPercent", "peakEventLoopDelayMs"],
+      "properties": {
+        "workers": { "description": "Peak concurrent workers observed while tests executed.", "type": "integer", "minimum": 1 },
+        "cpus": { "type": "integer", "minimum": 1 },
+        "samples": { "type": "integer", "minimum": 1 },
+        "saturatedPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "peakCpuPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "peakEventLoopDelayMs": { "description": "Highest per-sample p99 event-loop lag in milliseconds.", "type": "integer", "minimum": 0 },
+        "peakMemoryPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "peakCgroupThrottledPercent": {
+          "description": "Highest share of cgroup CPU quota periods throttled. Present on Linux containers with a CPU quota.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "warning": { "type": "string", "minLength": 1, "maxLength": 1024 }
       }
     },
     "ci": {

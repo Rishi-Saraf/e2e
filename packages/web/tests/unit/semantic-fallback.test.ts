@@ -1,12 +1,11 @@
-import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Browser, JSHandle, Page } from 'playwright-core';
-import { EngineError, TestError, type OperationContext } from '@e2e-dev/core/engine';
+import { EngineError, TestError, type EngineCall } from '@e2e-dev/core/engine';
 import { ElementList } from '../../src/element-list.ts';
 import { captureDocument, ROOT_NODE_ID } from '../../src/observation.ts';
-import { PlaywrightSurface } from '../../src/surface.ts';
 import { BrowserConnection } from '../../src/browser-connection.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { call, openHandle, startWorker } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 vi.mock('../../src/observation.ts', async (original) => ({
   ...await original<typeof import('../../src/observation.ts')>(),
@@ -14,12 +13,10 @@ vi.mock('../../src/observation.ts', async (original) => ({
 }));
 
 const TIMEOUT = new EngineError('OPERATION_TIMEOUT', 'semantic reader timed out', { retryable: false });
-const surfaces = new Set<PlaywrightSurface>();
-const operation = (signal = new AbortController().signal): OperationContext => ({
-  signal, timeoutMs: 1_000, runId: 'run', attemptId: 'attempt', origin: 'agent',
-});
+const workers = new Set<WebWorker>();
+const operation = (signal = new AbortController().signal): EngineCall => call({ signal, timeoutMs: 1_000, origin: 'agent' });
 
-/** Opens an actual attempt whose independent mask probes can fail without a semantic reader. */
+/** Opens an actual handle whose independent mask probes can fail without a semantic reader. */
 async function setup() {
   const masks = [
     { count: vi.fn(async () => 1) },
@@ -54,14 +51,9 @@ async function setup() {
     }),
   } as unknown as Browser;
   vi.spyOn(BrowserConnection.prototype, 'acquire').mockResolvedValue(browser);
-  const surface = new PlaywrightSurface({});
-  surfaces.add(surface);
-  const signal = new AbortController().signal;
-  await surface.init({
-    runId: 'run', targetName: 'fixture', projectRoot: process.cwd(), app: {}, env: {},
-    headed: false, workerSlot: 0, signal, log: () => undefined,
-  });
-  await surface.startAttempt({ attemptId: 'attempt', artifactsDir: tmpdir(), signal, resolveSecret: noSecrets, ...ignoreTrace });
+  const { worker } = await startWorker();
+  workers.add(worker);
+  const { handle: surface } = await openHandle(worker);
   await surface.ensurePage();
   vi.mocked(captureDocument).mockRejectedValue(TIMEOUT);
   return { surface, masks, screenshot };
@@ -69,8 +61,8 @@ async function setup() {
 
 afterEach(async () => {
   vi.useRealTimers();
-  await Promise.all([...surfaces].map((surface) => surface.dispose({ signal: new AbortController().signal, timeoutMs: 1_000 })));
-  surfaces.clear();
+  await Promise.all([...workers].map((worker) => worker.dispose({ signal: AbortSignal.timeout(1_000) })));
+  workers.clear();
   vi.restoreAllMocks();
 });
 
@@ -80,10 +72,10 @@ describe('semantic capture fallback', () => {
     const dispose = vi.fn(async () => undefined);
     vi.mocked(captureDocument).mockImplementationOnce(async (deps) => {
       deps.commit('old', { kind: 'listed', list: new ElementList({ dispose } as unknown as JSHandle), index: 0 });
-      return { tree: { ref: { id: ROOT_NODE_ID, revision: '' } }, truncated: false, nodeCount: 1 };
+      return { tree: { ref: { id: ROOT_NODE_ID, revision: '' } }, truncated: false, nodeCount: 1, location: 'https://app.test/current' };
     });
-    await surface.observe(operation());
-    const result = await surface.observe(operation(), { pixels: true, pixelFallback: true });
+    await surface.observe({}, operation());
+    const result = await surface.observe({ pixels: true, pixelFallback: true }, operation());
     expect(result.treeUnavailable).toBe(true);
     expect(result.truncated).toBe(true);
     expect(result.root).toEqual({ ref: { id: ROOT_NODE_ID, revision: '' } });
@@ -96,19 +88,19 @@ describe('semantic capture fallback', () => {
 
   it('recovers the initial tree-only capture when the caller permits pixels', async () => {
     const { surface, screenshot } = await setup();
-    expect((await surface.observe(operation(), { pixelFallback: true })).treeUnavailable).toBe(true);
+    expect((await surface.observe({ pixelFallback: true }, operation())).treeUnavailable).toBe(true);
     expect(screenshot).toHaveBeenCalledOnce();
   });
 
   it('fails closed when a mask probe cannot prove coverage', async () => {
     const { surface, masks } = await setup();
     masks[0]!.count.mockRejectedValue(new Error('frame detached'));
-    await expect(surface.observe(operation(), { pixelFallback: true })).rejects.toBe(TIMEOUT);
+    await expect(surface.observe({ pixelFallback: true }, operation())).rejects.toBe(TIMEOUT);
   });
 
   it('does not turn an ordinary tree-only request into a screenshot', async () => {
     const { surface, screenshot } = await setup();
-    await expect(surface.observe(operation())).rejects.toBe(TIMEOUT);
+    await expect(surface.observe({}, operation())).rejects.toBe(TIMEOUT);
     expect(screenshot).not.toHaveBeenCalled();
   });
 
@@ -121,7 +113,7 @@ describe('semantic capture fallback', () => {
       await new Promise((resolve) => setTimeout(resolve, Math.max(1, options.deadline - Date.now())));
       throw TIMEOUT;
     });
-    const captured = await surface.observe(operation(), { pixels: true, pixelFallback: true });
+    const captured = await surface.observe({ pixels: true, pixelFallback: true }, operation());
     expect(captured.treeUnavailable).toBe(true);
     expect(screenshot).toHaveBeenCalledOnce();
   });
@@ -130,14 +122,14 @@ describe('semantic capture fallback', () => {
     const { surface, screenshot } = await setup();
     const error = new TestError('POLICY_DENIED', 'pixels denied');
     screenshot.mockRejectedValue(error);
-    await expect(surface.observe(operation(), { pixelFallback: true })).rejects.toBe(error);
+    await expect(surface.observe({ pixelFallback: true }, operation())).rejects.toBe(error);
   });
 
   it.each(['POLICY_DENIED', 'CANCELLED'] as const)('preserves %s instead of falling back', async (code) => {
     const { surface, screenshot } = await setup();
     const error = code === 'POLICY_DENIED' ? new TestError(code, 'stop') : new EngineError(code, 'stop', { retryable: false });
     vi.mocked(captureDocument).mockRejectedValue(error);
-    await expect(surface.observe(operation(), { pixelFallback: true })).rejects.toBe(error);
+    await expect(surface.observe({ pixelFallback: true }, operation())).rejects.toBe(error);
     expect(screenshot).not.toHaveBeenCalled();
   });
 
@@ -145,6 +137,6 @@ describe('semantic capture fallback', () => {
     const { surface, screenshot } = await setup();
     const controller = new AbortController();
     screenshot.mockImplementation(async () => { controller.abort(); return Buffer.from([1]); });
-    await expect(surface.observe(operation(controller.signal), { pixelFallback: true })).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(surface.observe({ pixelFallback: true }, operation(controller.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
   });
 });

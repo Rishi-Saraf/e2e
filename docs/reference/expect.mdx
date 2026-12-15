@@ -16,7 +16,8 @@ structural comparison.
 ```ts title="tests/checkout.e2e.ts"
 import { expect, test } from 'e2e';
 
-test('checkout summary', async ({ screen }) => {
+test('checkout summary', async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('heading', 'Checkout')).toBeVisible();
   await expect(screen.getByTestId('line-item')).toHaveCount(2);
   const total = await screen.getByTestId('total').textContent();
@@ -29,8 +30,7 @@ test('checkout summary', async ({ screen }) => {
 | Call | Returns |
 | --- | --- |
 | [`expect(locator, message?)`](#locator-matchers) | `AsyncExpectation` |
-| [`expect(screen, message?)`](#screenshot-matchers) | `ScreenExpectation` |
-| [`expect(fixture)`](#browser-matchers) | The engine's matcher set |
+| [`expect(screen, message?)`](#screenshot-matchers) | `ScreenExpectation`, with the engine's [browser matchers](#browser-matchers) |
 | [`expect(value, message?)`](#value-matchers) | `ValueExpectation<T>` |
 | [`expect.poll(read, options?)`](#polling-a-value) | `PollExpectation<T>` |
 | [`expect(fn).toPass(options?)`](#retrying-a-block) | `Promise<void>` |
@@ -39,9 +39,10 @@ test('checkout summary', async ({ screen }) => {
 
 `expect` tells the argument apart by what it is:
 
-- A built-in fixture an engine contributes can provide matchers, such as
-  `expect(browser).toHaveURL()`. Its engine attaches them through
-  [`expectable`](/reference/engine#contributed-fixtures).
+- `screen` gets the screenshot matchers and the ones its engine attaches,
+  such as `expect(screen).toHaveURL()` on a browser, through
+  [`expectable`](/reference/engine#expectations). Web also supports the
+  deprecated `expect(browser)` on the active tab.
 - Every other argument gets the value matchers, a promise included. Await a
   promise before passing its result to `expect`, or check what it settles
   with through [`resolves` and `rejects`](#resolves-and-rejects).
@@ -130,7 +131,7 @@ on the engine:
 
 It fails at once with `UNSUPPORTED_CAPABILITY`, `.not` included, if the target's
 engine does not implement
-[`viewportIntersection`](/reference/engine#viewport-intersection), or if the
+[`measureViewportIntersection`](/reference/engine#viewport-intersection), or if the
 engine cannot report a node's bounds or screen position.
 
 #### `toBeAttached`
@@ -300,6 +301,9 @@ await expect(screen.getByRole('link', 'Help')).toHaveAttribute('target');
 await expect(screen.getByRole('link', 'Help')).toHaveAttribute('href', '/help');
 ```
 
+The name matches in any letter case, as
+[`getAttribute`](/reference/screen#getattribute) reads it.
+
 #### `toHaveCount`
 
 Waits for an exact match count.
@@ -381,7 +385,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | Before the screen is read: a name with a path separator, an option the matcher does not take (Playwright's `animations`, `caret`, `scale`), `fullPage` or `clip` on a locator, a value out of range, or `expect` on a screen scoped to a frame. Compare a locator inside the frame instead. After the first read: a `clip` with nothing of the viewport inside it |
-| `UNSUPPORTED_CAPABILITY` | `fullPage` on an engine that doesn't declare [`fullPageScreenshots`](/reference/engine#capabilities), before the screen is read |
+| `UNSUPPORTED_CAPABILITY` | `fullPage` on an engine that can't capture beyond the viewport, such as mobile and desktop |
 | `ASSERTION_FAILED` | A missing, different, or same-run stored screenshot, as in the table above |
 | `POLICY_DENIED` | The engine can't prove every secure field on screen is masked |
 
@@ -425,8 +429,10 @@ The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
 
 ### browser matchers
 
-Contributed by `@e2e-dev/web`; the `BrowserExpectation` type is exported
-from that package. Every matcher call is a recorded `expect.<matcher>`
+`expect(screen)` on a web or Electron target, on that screen's tab
+or window. Contributed by the engine; the `BrowserExpectation` type is
+exported from `@e2e-dev/web`. The deprecated `expect(browser)`
+asserts on the active tab. Every matcher call is a recorded `expect.<matcher>`
 assertion step.
 
 | Matcher | Description |
@@ -443,13 +449,13 @@ Any other option key is `INVALID_ARGUMENT`, such as `ignoreCase` on
 Waits for the current URL to match.
 
 ```ts
-await expect(browser).toHaveURL('/dashboard');
-await expect(browser).toHaveURL(/\/orders\/\d+$/);
+await expect(screen).toHaveURL('/dashboard');
+await expect(screen).toHaveURL(/\/orders\/\d+$/);
 ```
 
 - A relative string resolves against the base URL and matches exactly after
   normalization. As in Playwright, `*` and `{` are literal here; a glob is for
-  [`browser.waitForURL`](/reference/web#waitforurl).
+  [`screen.waitForURL`](/reference/web#waitforurl).
 - A `RegExp` tests the full URL.
 - Anything else, such as a predicate function, is `INVALID_ARGUMENT`.
 - It takes Playwright's `ignoreCase`, as the locator matchers do
@@ -460,7 +466,7 @@ await expect(browser).toHaveURL(/\/orders\/\d+$/);
 Waits for the current title to match.
 
 ```ts
-await expect(browser).toHaveTitle(/Dashboard/);
+await expect(screen).toHaveTitle(/Dashboard/);
 ```
 
 #### `toHaveClass`
@@ -469,9 +475,10 @@ Waits for the target's `class` attribute to match: a string is the whole
 normalized class list, a `RegExp` is tested against it.
 
 ```ts
-await expect(browser).toHaveClass(browser.locator('.card'), 'card active');
+await expect(screen).toHaveClass(screen.locator('.card'), 'card active');
 ```
 
+- A locator from another screen or context fails with `INVALID_LOCATOR`.
 - It polls for the node too: a target that matches nothing yet is one more
   poll, not a failure, until the assertion timeout runs out.
 - An ambiguous target still fails at once with `LOCATOR_AMBIGUOUS`.
@@ -568,6 +575,13 @@ expect(order).toMatchObject({ customer: { name: 'Ada' }, lines: [{ sku: 'a' }, {
 - Properties `expected` does not name are ignored.
 - An array in `expected` matches an array of the same length, element by
   element, each element again as a subset.
+- A `RegExp` in `expected` matches another `RegExp` with the same source
+  and flags. To test a string, use `expect.stringMatching(/^paid$/)`.
+  Available from `e2e` 0.27.0; earlier releases could accept any value
+  for a `RegExp` property.
+- A `URL` in `expected` matches another `URL` with the same `href`.
+  Available from `e2e` 0.27.0; earlier releases could accept any value
+  for a `URL` property.
 - Both sides must be objects; a primitive on either side is refused.
 
 #### `toBeTruthy` and `toBeFalsy`
@@ -789,7 +803,7 @@ expect(users.map((user) => user.name)).toContain('Ada');
 #### `toBeOK`
 
 Requires a [`WebResponse`](/reference/request#webresponse) whose status is
-2xx, from 200 to 299. It takes what `request`, `browser.waitForResponse`, and
+2xx, from 200 to 299. It takes what `request`, `context.waitForResponse`, and
 `route.fetch()` return.
 
 ```ts
@@ -821,7 +835,7 @@ expect(created, 'the company exists through the API').toBeTruthy();
 ```
 
 A [locator](#locator-matchers) or `screen` expectation takes a message the
-same way. A `browser` expectation takes none; its failure names the matcher.
+same way. A browser matcher on `expect(screen)` takes none; its failure names the matcher.
 
 #### Not included
 
@@ -859,6 +873,10 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 expect(response).toHaveProperty('body.total', expect.any(Number));
 ```
 
+- You can reuse `expect.stringMatching(/paid/g)` across fields and poll
+  reads. Each comparison starts at index 0, even with `g` or `y`.
+  Available from `e2e` 0.27.0; earlier releases could start where the
+  last match ended.
 - In a failure message a matcher prints as its description: `Any<Number>`,
   `ObjectContaining {"name":"Ada"}`, `CloseTo 59.99 (2 digits)`.
 - `expect.closeTo` with a `number` that is not a number, or `digits` that is
@@ -873,7 +891,8 @@ and returns the same matchers. A soft matcher that fails does not throw: the
 failure is kept on the running attempt and the body continues.
 
 ```ts
-test('checkout summary', async ({ agent, screen }) => {
+test('checkout summary', async ({ app, agent, screen }) => {
+  await app.open();
   await agent.act('add the "Pro" plan to the cart and open the summary');
   expect.soft(await screen.getByTestId('subtotal').textContent()).toBe('$40.00');
   expect.soft(await screen.getByTestId('tax').textContent()).toBe('$8.00');
@@ -894,7 +913,7 @@ ASSERTION_FAILED: 2 soft assertions failed
 - Once the body has settled, and before `afterEach`, the attempt fails with
   one `ASSERTION_FAILED` that lists every kept failure in order. The error's
   source line is the first soft matcher that failed.
-- A soft locator or `browser` matcher is still a recorded `expect.<matcher>`
+- A soft locator or browser matcher is still a recorded `expect.<matcher>`
   step, marked failed, so the report shows where in the flow it landed.
 - A soft value matcher is not a step, the same as a hard one; its failure
   appears in the attempt's error records.
@@ -943,9 +962,7 @@ await expect.poll(() => readStatus(), { message: 'the batch never finished' }).n
   capped by the test deadline in the body, or the hook's `cleanupTimeout`
   during `afterEach`. In `beforeAll`, `afterAll`, and worker fixture teardown,
   it is capped by the hook deadline. `0` polls until that cap, so outside a
-  test, hook, or hosted session it is `INVALID_CONFIG`. The maximum timeout
-  is 2147483647 ms. A hosted session (`openHost()`) defaults to
-  `config.expect.timeout` too.
+  test or hook it is `INVALID_CONFIG`. The maximum timeout is 2147483647 ms.
 - `interval` is the pause between reads in milliseconds, a finite number
   above 0. It is deprecated: pass `intervals: [<ms>]`. It will be removed no
   earlier than April 1, 2027.
@@ -962,9 +979,9 @@ Every value matcher is available, returning a promise.
   ends the poll and marks the test skipped.
 - `toMatchSchema` resolves to the schema's output for the passing read.
 - When the attempt is cancelled, the loop stops with `CANCELLED`. At the
-  attempt's deadline the test or hosted session fails with `TEST_TIMEOUT`.
+  attempt's deadline the test fails with `TEST_TIMEOUT`.
   If a sample failed, the last failure is recorded under `secondaryErrors`
-  for a test body or hosted session. For a suite hook or worker fixture
+  for a test body. For a suite hook or worker fixture
   teardown, the last failure is included in the timeout message.
   A `read` in flight is abandoned, not stopped: work it started can go on,
   except that running steps are cancelled and later step calls are refused.
@@ -1024,8 +1041,7 @@ await expect(async () => {
 
 - `timeout` is the deadline in milliseconds, from 0 through 2147483647. At
   `0` there is no timeout, and the block is retried until the test or hook
-  deadline. Outside a test, hook, or hosted session (`openHost()`), a
-  positive `timeout` is required.
+  deadline. Outside a test or hook, a positive `timeout` is required.
 - `intervals` is the list of pauses between tries, in milliseconds. Each
   entry must be a positive safe integer. The last entry repeats.
 
@@ -1069,7 +1085,7 @@ The last line is `last: no try completed` when no try finished, and
 With no `timeout`, a block that never passes runs until the test times out.
 The error is then `TEST_TIMEOUT`, or the hook's timeout error in a hook.
 If a try failed, the block's last error is recorded under `secondaryErrors`
-for a test body or hosted session. For a suite hook or worker fixture
+for a test body. For a suite hook or worker fixture
 teardown, the last error is included in the timeout message.
 
 | Throws | When |
@@ -1088,7 +1104,7 @@ teardown, the last error is included in the timeout message.
 | Property | Value |
 | --- | --- |
 | Default timeout | [`config.expect.timeout`](/reference/config#expect-timeout) |
-| Override | `{ timeout }` in milliseconds, on every locator and `browser` matcher |
+| Override | `{ timeout }` in milliseconds, on every locator and browser matcher |
 | Unknown option | `INVALID_ARGUMENT`; see [Option validation](#option-validation) |
 | Failure code | `ASSERTION_FAILED`, exit code 1 |
 

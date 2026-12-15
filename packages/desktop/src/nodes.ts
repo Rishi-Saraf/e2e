@@ -31,12 +31,14 @@ export interface RawNode {
   readonly native_id?: { readonly kind: string; readonly value: string };
   readonly states?: readonly string[];
   readonly available_actions?: readonly string[];
-  /** The axes a node offered `Scroll` scrolls along; absent from an older driver, which scrolled any way. */
+  /** The axes a node offered `Scroll` scrolls along; the driver sends them whenever it offers `Scroll`. */
   readonly scroll_axes?: readonly string[];
   readonly bounds?: Rect;
   readonly subtree_truncated?: boolean;
   /** How many children the element has, when the read stopped at the depth limit and listed none of them. */
   readonly children_count?: number;
+  /** How many children of a long list the read left out because each lies wholly out of view, so none is drawn. */
+  readonly elided?: number;
   readonly children?: readonly RawNode[];
 }
 
@@ -51,6 +53,7 @@ export interface RawSnapshot {
   readonly root_unread?: boolean;
   readonly truncated?: boolean;
   readonly tree: RawNode;
+  /** The window read; absent from a read of the app's status items. */
   readonly window?: { readonly id: string; readonly title?: string };
 }
 
@@ -86,6 +89,8 @@ export interface NodeBinding {
   readonly testId?: string;
   /** Read with `-i`, whose ids and look-alike counts a check of the same control must read the same way to compare. */
   readonly interactive: boolean;
+  /** Read with the out-of-view items of long lists listed (a locator's read), which a check of the same control must read the same way to compare. */
+  readonly offscreenItems: boolean;
   /**
    * Hidden only because a scroll area holds it out of view, which a scroll into view can undo; one in a minimized
    * window, under a hidden ancestor, or with no size stays hidden whatever scrolls.
@@ -103,8 +108,12 @@ export interface ProjectedScreen {
   /** Rects of the secure fields, in the viewport's points, for masking. Undefined when a secure field has no bounds to mask. */
   readonly secureRects: readonly Rect[] | undefined;
   readonly truncated: boolean;
+  /** A long list in the window lists only some of its items: the rest lie out of view, so the read still holds everything the window shows. */
+  readonly elided: boolean;
   /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), which the next read may not be; a tree cut only at its depth limit is cut the same way every time. */
   readonly cutShort: boolean;
+  /** The window as it was read, before the app's status items joined it: a screenshot is of the window alone, so only its own read says whether it can be masked. */
+  readonly windowRead?: ProjectedScreen;
   /** The deadline stopped the read: the caller's time ran out before the window was read whole. */
   readonly timedOut: boolean;
   /** The app did not answer for the window itself (`root_unread`). */
@@ -153,6 +162,7 @@ const ROLE_MAP: Readonly<Record<string, string>> = {
   marquee: 'marquee',
   math: 'math',
   menu: 'menu',
+  menubar: 'menubar',
   menubutton: 'button',
   menuitem: 'menuitem',
   navigation: 'navigation',
@@ -218,7 +228,7 @@ function shownText(node: RawNode): string | undefined {
 
 /** A control collapsed to no width or height draws nothing. Only a leaf: a container with no box can still hold drawn children, listed or cut off at the depth limit. */
 function collapsed(node: RawNode): boolean {
-  return node.bounds !== undefined && (node.bounds.width <= 0 || node.bounds.height <= 0) && (node.children ?? []).length === 0 && (node.children_count ?? 0) === 0;
+  return node.bounds !== undefined && (node.bounds.width <= 0 || node.bounds.height <= 0) && (node.children ?? []).length === 0 && (node.children_count ?? 0) === 0 && (node.elided ?? 0) === 0;
 }
 
 /** Whether a node, and so everything inside it, is off screen by its own account, whatever its ancestors are. */
@@ -275,6 +285,16 @@ function identityOf(node: RawNode, named = false): string {
   return JSON.stringify(named ? ['id+name', node.role, id, name] : ['id', node.role, id]);
 }
 
+/** What `projectSnapshot` takes beside the snapshot and the ids. */
+export interface ProjectOptions {
+  readonly minimized?: boolean;
+  readonly interactive?: boolean;
+  readonly offscreenItems?: boolean;
+  readonly origin?: Rect;
+  readonly onLookAlike?: (identity: string) => void;
+  readonly priorIdOf?: (identity: string) => string | undefined;
+}
+
 /**
  * Projects one snapshot. `idFor` turns a node's identity (its parent's id,
  * and its own role and developer id or name) into the id the harness sees:
@@ -289,10 +309,14 @@ function identityOf(node: RawNode, named = false): string {
  * of a `minimized` window is hidden: accessibility still reads its controls,
  * but nothing of it is on screen. `interactive` marks the bindings of a read
  * the driver pruned (`interactive`), whose tree, and so whose ids and look-alike
- * counts, differ from a whole read's. `onLookAlike` hears each identity a
+ * counts, differ from a whole read's; `offscreenItems` marks those of a read
+ * that listed the items of long lists out of view, which an observation leaves
+ * out. `onLookAlike` hears each identity a
  * look-alike sibling made shared, for a caller that must retire it, keyed by
  * the id the parent held before (`priorIdOf` looks it up without handing one
- * out), since a read cut short gives that parent a fresh one.
+ * out), since a read cut short gives that parent a fresh one. `origin` is
+ * the point every rect is measured from, where it is not the tree's own
+ * root: the window a read of the status items is shown beside.
  */
 export function projectSnapshot(
   raw: RawSnapshot,
@@ -300,11 +324,13 @@ export function projectSnapshot(
   {
     minimized = false,
     interactive = false,
+    offscreenItems = false,
+    origin,
     onLookAlike,
     priorIdOf,
-  }: { readonly minimized?: boolean; readonly interactive?: boolean; readonly onLookAlike?: (identity: string) => void; readonly priorIdOf?: (identity: string) => string | undefined } = {},
+  }: ProjectOptions = {},
 ): ProjectedScreen {
-  const window = raw.tree.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
+  const window = origin ?? raw.tree.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
   const bindings = new Map<string, NodeBinding>();
   const secureRects: Rect[] = [];
   let unmaskable = false;
@@ -326,6 +352,8 @@ export function projectSnapshot(
     // A mixed checkbox is neither checked nor unchecked: no state, so check() and uncheck() always reach the control.
     if (CHECKABLE_ROLES.has(node.role) && !rawStates.has('indeterminate')) states.checked = rawStates.has('checked') || node.value === '1';
     else if (rawStates.has('checked')) states.checked = true;
+    // A status item with a menu says so while the menu is closed too.
+    if (rawStates.has('collapsed')) states.expanded = false;
     if (node.role === 'combobox' || node.role === 'disclosure' || node.role === 'menubutton' || node.role === 'treeitem') {
       if (node.available_actions?.includes('Expand') === true || node.available_actions?.includes('Collapse') === true) states.expanded = rawStates.has('expanded');
     }
@@ -361,7 +389,7 @@ export function projectSnapshot(
     if (node.native_id !== undefined) attributes['native-id-kind'] = node.native_id.kind;
     // A swipe on the window scrolls the first node the driver offers Scroll along the swipe's axis, which it scrolls only then and only while visible and enabled: a list with no scroll mechanism, a pane off screen, or a carousel for a swipe down would refuse it.
     if (node.ref_id !== undefined && node.available_actions?.includes('Scroll') === true && states.hidden !== true && states.disabled !== true) {
-      const axes = node.scroll_axes ?? ['vertical', 'horizontal'];
+      const axes = node.scroll_axes ?? [];
       if (scrollTargets.vertical === undefined && axes.includes('vertical')) scrollTargets.vertical = id;
       if (scrollTargets.horizontal === undefined && axes.includes('horizontal')) scrollTargets.horizontal = id;
     }
@@ -377,6 +405,7 @@ export function projectSnapshot(
       stable,
       likeness,
       interactive,
+      offscreenItems,
       ...(scrolledOut ? { scrolledOut } : {}),
       ...(node.native_id === undefined || node.native_id.value === '' ? {} : { testId: node.native_id.value }),
     });
@@ -395,6 +424,10 @@ export function projectSnapshot(
       }
     };
     for (const child of node.children ?? []) collect(child, false);
+    // A row read without its content (`unread`) has lost the name its content gives it, so it could take the identity
+    // another row held while that one was the scrolled-out row: it gets none. It still counts toward its siblings'
+    // look-alikes, so a sibling it shares an identity with does not take that identity over while it is unread.
+    const unread = (child: RawNode): boolean => child.states?.includes('unread') === true;
     const tally = (named: boolean): Map<string, number> => {
       const counts = new Map<string, number>();
       for (const child of kept) counts.set(identityOf(child, named), (counts.get(identityOf(child, named)) ?? 0) + 1);
@@ -409,7 +442,7 @@ export function projectSnapshot(
     // A node whose children the read cut off lists only some of them: one that looks unique may have a twin the read did not reach, so none takes an id.
     const cut = childrenCut(node) || wrapperCut;
     const children = kept.map((child) => {
-      const seen = plain.get(identityOf(child)) === 1 ? identityOf(child) : named.get(identityOf(child, true)) === 1 ? identityOf(child, true) : undefined;
+      const seen = unread(child) ? undefined : plain.get(identityOf(child)) === 1 ? identityOf(child) : named.get(identityOf(child, true)) === 1 ? identityOf(child, true) : undefined;
       const identity = cut ? undefined : seen;
       // An identity two siblings share may pass on to neither, even where their names tell them apart now.
       if (prior !== undefined && (plain.get(identityOf(child)) ?? 0) > 1) onLookAlike?.(`${prior}/${identityOf(child)}`);
@@ -432,6 +465,7 @@ export function projectSnapshot(
       ...(node.role === 'heading' ? headingLevel(node) : {}),
       ...(Object.keys(attributes).length === 0 ? {} : { attributes }),
       ...(rect === undefined ? {} : { rect }),
+      ...(node.elided === undefined || node.elided <= 0 ? {} : { childrenOutOfView: node.elided }),
       ...(children.length === 0 ? {} : { children }),
     };
   };
@@ -445,6 +479,7 @@ export function projectSnapshot(
     viewport: { width: window.width, height: window.height },
     secureRects: unmaskable ? undefined : secureRects,
     truncated: raw.complete === false || raw.truncated === true || hasTruncatedSubtree(raw.tree),
+    elided: hasElided(raw.tree),
     cutShort: raw.complete === false || raw.truncated === true,
     timedOut: raw.timed_out === true,
     rootUnread: raw.root_unread === true,
@@ -455,6 +490,33 @@ export function projectSnapshot(
   };
 }
 
+/**
+ * A window's screen with the app's status items beside it: their `menubar`
+ * is the last child of the window, and their nodes keep bindings with no
+ * window. A read of either cut short cuts the screen short, and a list
+ * either left out items of makes the screen one that did.
+ */
+export function withStatusItems(screen: ProjectedScreen, items: ProjectedScreen): ProjectedScreen {
+  const bindings = new Map(screen.bindings);
+  for (const [id, binding] of items.bindings) if (id !== ROOT_ID) bindings.set(id, binding);
+  // An open popover can scroll on an axis the window has nothing for: a swipe on the screen then scrolls it.
+  const vertical = screen.scrollTargets?.vertical ?? items.scrollTargets?.vertical;
+  const horizontal = screen.scrollTargets?.horizontal ?? items.scrollTargets?.horizontal;
+  return {
+    ...screen,
+    ...(vertical === undefined && horizontal === undefined
+      ? {}
+      : { scrollTargets: { ...(vertical === undefined ? {} : { vertical }), ...(horizontal === undefined ? {} : { horizontal }) } }),
+    windowRead: screen,
+    root: { ...screen.root, children: [...(screen.root.children ?? []), ...(items.root.children ?? [])] },
+    bindings,
+    truncated: screen.truncated || items.truncated,
+    elided: screen.elided || items.elided,
+    cutShort: screen.cutShort || items.cutShort,
+    timedOut: screen.timedOut || items.timedOut,
+  };
+}
+
 /** A heading's level: the one the app reports, else one its description names (`heading level 2`). */
 function headingLevel(node: RawNode): { level?: number } {
   if (node.level !== undefined) return { level: node.level };
@@ -462,11 +524,26 @@ function headingLevel(node: RawNode): { level?: number } {
   return match === null ? {} : { level: Number(match[1]) };
 }
 
-/** Whether the read listed only some of a node's children: the driver flags the node, or counts more children than it listed at the depth limit. */
+/**
+ * Whether the read listed only some of a node's children: it cut them off,
+ * or left out items of a long list that are out of view. Either way, one
+ * that looks unique may have a twin the read did not list.
+ */
 function childrenCut(node: RawNode): boolean {
+  return cutOff(node) || (node.elided ?? 0) > 0;
+}
+
+/** Whether the read cut a node's children off: the driver flags the node, or counts more children than it listed at the depth limit. */
+function cutOff(node: RawNode): boolean {
   return node.subtree_truncated === true || (node.children_count !== undefined && node.children_count > (node.children?.length ?? 0));
 }
 
+/** Whether the read cut off part of the tree, which can hold what the window shows. Items left out of view are not a cut. */
 function hasTruncatedSubtree(node: RawNode): boolean {
-  return childrenCut(node) || (node.children ?? []).some(hasTruncatedSubtree);
+  return cutOff(node) || (node.children ?? []).some(hasTruncatedSubtree);
+}
+
+/** Whether the read left out items of a long list out of view anywhere in the tree. */
+function hasElided(node: RawNode): boolean {
+  return (node.elided ?? 0) > 0 || (node.children ?? []).some(hasElided);
 }

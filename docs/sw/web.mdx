@@ -1,0 +1,352 @@
+---
+title: Wavuti
+description: "Fanyia test programu ya wavuti kwenye Chromium, Firefox, au WebKit kwa @e2e-dev/web, ikielekezwa kwenye URL yako au kwenye dev server ambayo runner inaiwasha, kwa ukubwa kadhaa wa viewport."
+"og:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
+"twitter:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
+keywords: [browser, Chromium, Firefox, WebKit, Safari]
+---
+
+`@e2e-dev/web` huendesha test ndani ya kivinjari dhidi ya URL ya programu
+yako. Kwa [routes](/reference/web#route), [cookies](/reference/web#setcookies),
+[dialogs](/reference/web#ondialog), na
+[downloads](/reference/web#waitfordownload), angalia
+[marejeleo ya engine ya wavuti](/reference/web).
+
+## Kuwasha programu yako
+
+Weka URL ya programu yako kwenye `app` ya target. `app.open('/path')`
+hutafsiriwa kulingana nayo:
+
+```ts title="Target fragment"
+engine: web(),
+app: { url: process.env.APP_URL ?? 'http://localhost:3000' },
+```
+
+URL isiyo na scheme hutumia HTTPS, au HTTP kwa host ya loopback. HTTP ya
+kawaida hufanya kazi kwenye host ya loopback pekee. URL ya `file:` hufungua
+[faili moja kutoka kwenye diski](/reference/config#a-file-as-the-app), bila
+seva.
+
+### Mwache runner aiwashe
+
+Ongeza `app.command` na e2e itawasha dev server yako, itasubiri hadi
+`app.url` ijibu, na itaizima uendeshaji ukiisha (hata kukiwa na kushindwa
+au Ctrl-C):
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{
+    engine: web(),
+    app: {
+      url: process.env.APP_URL ?? 'http://localhost:3000',
+      command: {
+        executable: 'npm',
+        args: ['run', 'dev'],
+        reuseExisting: true,
+        log: '.e2e/logs/app.log',
+      },
+    },
+  }],
+} satisfies E2EConfig;
+```
+
+```text
+ ✓ target "web" command at http://localhost:3000/ ready 1.20s
+```
+
+| Chaguo | Kazi yake |
+| --- | --- |
+| `reuseExisting: true` | Tumia tena seva kwenye port isiyobadilika, kama ile iliyowashwa na [session ya MCP](/reference/mcp#running-tests-beside-a-session). Kwenye CI, e2e hupuuza chaguo hili na hushindwa ikiwa URL ya utayari tayari inajibu. Kwa checkout nyingi, [mwache runner achague port](#let-the-runner-pick-the-port). |
+| `log` | Hifadhi stdout na stderr kwenye faili inayohusiana na mradi. Kukiwa na startup timeout au kuondoka kusikotarajiwa, e2e hunukuu matokeo ya hivi karibuni kwa kuficha kwa kiasi. Faili iliyohifadhiwa haijafichwa chochote. |
+| `env` | Pitisha variables kwa programu, au zirudishe kutoka kwenye function inayosoma [huduma](/services) zako. |
+| `inheritEnv` | e2e haipitishi mazingira yote ya host. Nakili variables zilizowekwa kwa jina au kiambishi: `['DATABASE_URL', 'STRIPE_*']`. `env` hushinda. |
+| `startupTimeout` | Ongeza muda ambao e2e husubiri programu ya polepole ijibu. |
+| `app.readyUrl` | Weka kando ya `command` ili kukagua endpoint ya afya badala ya `app.url`. |
+
+Angalia [marejeleo ya command](/reference/config#command) kwa kanuni za
+utekelezaji, mazingira na timeout za chaguo-msingi, na kile ambacho vipande
+vya log hujumuisha na kuficha.
+
+<Note>
+Ili kuwasha database, mock ya API, au dependency nyingine kabla ya programu,
+iongeze kama [huduma](/services).
+</Note>
+
+### Mwache runner achague port
+
+Tumia port `0` kuendesha checkout nyingi bila migongano ya port. e2e
+huchagua port iliyo wazi na huweka `{port}` ndani ya `args` na `env`:
+
+```ts title="Target fragment"
+engine: web(),
+app: {
+  url: 'http://127.0.0.1:0',
+  command: { executable: 'pnpm', args: ['dev', '--port', '{port}'], env: { PORT: '{port}' } },
+},
+```
+
+- Andika `127.0.0.1` au `[::1]`, anwani ambayo amri inaifunga.
+  `localhost:0` inakataliwa.
+- Test husoma URL yenye port halisi kutoka `app.baseUrl`.
+- Maingizo ya cache hubaki halali port ikibadilika.
+- `reuseExisting` haifanyi kazi na port `0`.
+- Dev server ya Next.js inahitaji ingizo la `allowedDevOrigins` kwa host.
+  Angalia [Next.js](/frameworks/nextjs#fix-next-js-problems).
+
+Angalia [port huru](/reference/config#free-ports).
+
+## Preview zilizolindwa
+
+Tumia `headers` kufungua preview iliyolindwa au kuruka ukurasa wa onyo wa
+tunnel. Kwa mfano, preview ya Vercel hupokea header ya kupita ulinzi:
+
+```ts title="Target fragment"
+engine: web({
+  headers: {
+    'x-vercel-protection-bypass': process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? '',
+  },
+}),
+app: {
+  url: process.env.PREVIEW_URL ?? 'http://localhost:3000',
+  identity: 'storefront',
+},
+```
+
+Kivinjari hutuma `headers` kwenye maombi yanayoanzia kwenye origin ya
+`app.url` pekee, na huziendeleza kwenye redirect kwenda origin yoyote. Ili
+kujumuisha origin nyingine, kama host ya API iliyo nyuma ya lango lile lile,
+iorodheshe kwenye `credentialOrigins` (angalia
+[vitambulisho vya maombi](/reference/security#request-credentials)). Kwa
+ngrok, tumia `'ngrok-skip-browser-warning': '1'`. Kuweka `app.identity`
+huweka key za replay cache bila kubadilika URL za preview zikibadilika.
+
+<Note>
+Kuweka `headers` huzima HTTP cache ya kivinjari na huzuia service workers.
+</Note>
+
+Kwa HTTP basic auth, tumia `basicAuth`. Hujibu `401` kutoka `app.url` na
+origin yoyote iliyo kwenye `credentialOrigins` (kwenye WebKit, kutoka origin
+yoyote ikiwa mojawapo inatumia port ya chaguo-msingi au host ya IPv6). Tangaza
+nenosiri chini ya `secrets` na upitishe `secrets.get(name)` ili e2e iliweke
+nje ya ripoti, log, na maingizo ya modeli:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { secrets } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [
+    {
+      engine: web({
+        basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
+      }),
+      app: { url: 'https://staging.example.com' },
+    },
+  ],
+  secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
+} satisfies E2EConfig;
+```
+
+Manenosiri ya string ya kawaida pia hufanya kazi, ingawa ni manenosiri ya
+`secrets.get()` pekee ndiyo hufichwa.
+
+## Viewport
+
+Weka viewport kwenye target ili kuendesha kundi la test kwa ukubwa huo, au
+ita `browser.setViewport()` wakati wa test. Ajenti hubadilisha ukubwa kwa
+tool yake ya [`resize_viewport`](/reference/agent#action-tools).
+
+### Ukubwa mmoja kwa kila target
+
+`viewport` huweka ukubwa wa mwanzo wa kila jaribio, kwa pikseli. Chaguo-msingi
+ni 1280 kwa 720. Ongeza target moja kwa kila ukubwa:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+const app = { url: 'http://localhost:3000' };
+
+export default {
+  targets: [
+    { name: 'desktop', engine: web(), app },
+    { name: 'tablet', engine: web({ viewport: { width: 820, height: 1180 } }), app },
+    { name: 'phone', engine: web({ browser: 'webkit', viewport: { width: 390, height: 844 } }), app },
+  ],
+} satisfies E2EConfig;
+```
+
+Kila test huendeshwa kwenye kila target, ikiwa na matokeo tofauti kwa kila
+jina la target, isipokuwa chaguo lake la
+[`targets`](#scoping-a-test-to-one-size) litaje baadhi. Kila retry huanza kwa
+ukubwa wa target.
+
+- Endesha ukubwa mmoja kwa `npx e2e run --target phone`. Orodhesha jozi za
+  test na target kwa `npx e2e list`.
+- Target zinazotangaza `app.command` ile ile hushiriki dev server moja.
+- Target ya kifaa inaweza kukaa kwenye orodha ile ile. Angalia
+  [Marejeleo ya engine ya simu](/reference/mobile).
+
+### Skrini zenye msongamano mkubwa
+
+`deviceScaleFactor` huweka ni pikseli ngapi za kifaa huchora pikseli moja ya
+CSS. Ikiwa 2, ukurasa huonyeshwa kama kwenye skrini ya Retina, na picha za
+skrini zinazohifadhiwa huwa mara mbili ya ukubwa wa viewport kila upande:
+
+```ts title="Target fragment"
+{ name: 'retina', engine: web({ deviceScaleFactor: 2 }), app }
+```
+
+Kipimo hicho hakibadilishi picha ambayo modeli husoma wala ile ambayo
+`toHaveScreenshot` hulinganisha.
+
+### Jaza dirisha
+
+`viewport: null` haiweki ukubwa wowote, hivyo ukurasa hujaza dirisha la
+kivinjari, na ajenti, picha za skrini, na video hutumia ukubwa huo. Itumie
+katika uendeshaji wa headed, au kwa hosted browser ambayo mwonekano wake hai
+ungeonyesha ukurasa wa 1280 kwa 720 kwenye kona moja:
+
+```ts title="Target fragment"
+{ name: 'window', engine: web({ viewport: null }), app }
+```
+
+Kuwasha kivinjari cha headed kwenye kompyuta yako hufungua dirisha dogo.
+Hosted browser hutumia ukubwa wa dirisha ulioomba kutoka kwenye huduma.
+`browser.setViewport` bado hufanya kazi.
+
+### Badilisha ukubwa ndani ya test
+
+`browser.setViewport` hubadilisha ukubwa wa ukurasa kwa sehemu iliyobaki ya
+jaribio, hata baada ya `app.restart()` na `app.clearState()`. Itumie pale
+test moja inapokagua mpangilio kabla na baada ya kubadilisha ukubwa:
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('the menu collapses on a narrow screen', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('navigation')).toBeVisible();
+
+  await browser.setViewport({ width: 390, height: 844 });
+  await expect(screen.getByRole('button', 'Menu')).toBeVisible();
+  await expect(screen.getByRole('navigation')).toBeHidden();
+});
+```
+
+Iite kabla ya `app.open` ili kupakia ukurasa wa kwanza kwa ukubwa huo, bila
+kuonyesha toleo la desktop kwanza.
+
+### Kile ajenti anachoona
+
+Ajenti hupokea ukubwa wa sasa wa viewport pamoja na kila uchunguzi, hivyo
+badilisha ukubwa kabla ya kuita `agent.act`. Picha za skrini hunasa viewport
+inayoonekana, huku element zilizo nje ya skrini bado zikiweza kuonekana
+kwenye accessibility tree (kugusa huzisogeza kiotomatiki hadi zionekane, na
+ajenti anaweza kusogeza ukurasa ili kuanzisha lazy loading).
+
+Checkbox na radio zilizopambwa ambazo input yake asilia imefichwa chini ya
+label bado huonekana kwa ajenti (na kuzigusa hubofya label), isipokuwa label
+hiyo pia inazunguka kiungo au kidhibiti kingine. Kwa locator, zikague kwa
+`toBeChecked()` badala ya `toBeVisible()`.
+
+### Kuweka test kwa ukubwa mmoja
+
+`platforms` haiwezi kuchagua viewport, kwa sababu kila target ya kivinjari
+ina platform `web`. Taja target kwenye
+[`targets`](/reference/test#targets) badala yake, kwenye test au `describe`.
+Inapatikana kuanzia `e2e` 0.27.0:
+
+```ts
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen.getByRole('complementary')).toBeVisible();
+});
+```
+
+### Mipaka
+
+Viewport nyembamba hufanyia test mpangilio unaojibadilisha (responsive
+layout) pekee. Kivinjari bado ni kivinjari cha desktop: scale factor 1,
+pointer ya desktop, na user agent yake ya kawaida. Hakiigi mguso (touch).
+Ili kufanya test kwenye simulator au emulator, tumia
+[engine ya simu](/mobile). Kwa dark mode na reduced motion, angalia
+[media emulation](/reference/web#media-emulation).
+
+Video huhifadhi ukubwa ambao ukurasa ulikuwa nao kurekodi kulipoanza. Weka
+`web({ screencast: { size } })` kwa ukubwa mmoja usiobadilika. Mtoa huduma
+wa kivinjari anayerekodi, kama [Kernel](/integrations/kernel#recordings),
+hurekodi skrini nzima badala yake.
+
+## Kutoa ruhusa za kivinjari
+
+Chromium ya headless hukataa ruhusa ambayo target haijatoa, hivyo
+`navigator.clipboard.writeText` hushindwa hata baada ya kubofya. Ili
+kuiruhusu programu kutumia clipboard, toa ruhusa hiyo kwenye target:
+
+```ts
+{
+  engine: web(),
+  app: {
+    url: 'http://localhost:3000',
+    permissions: { 'clipboard-read': 'grant', 'clipboard-write': 'grant' },
+  },
+}
+```
+
+- Ruhusa hutumika kwa kila ukurasa na origin ya target hiyo.
+- Target za wavuti hukubali `'grant'` pekee (acha ruhusa nje badala ya
+  kupitisha `'deny'` au `'reset'`).
+- Majina ya ruhusa hufuata orodha ya Playwright na hutofautiana kulingana na
+  kivinjari. Angalia [`permissions`](/reference/config#permissions).
+- `permissions: 'all'` hutoa kila ruhusa ambayo kivinjari cha target
+  kinaiunga mkono.
+
+## Fanya kazi na popup au tab mpya
+
+Inapatikana kuanzia `e2e` 0.27.0 pamoja na `@e2e-dev/web` 0.18.0: matoleo
+ya awali huhamisha `screen` kwenda kwenye tab mpya.
+
+`screen` ni tab ya kwanza kwa test nzima. Tab ambayo programu inaifungua ni
+screen yake yenyewe: `context.waitForScreen()` huendesha hatua inayoifungua
+na huirudisha.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+Popup ina kila query na kitendo cha `screen`, pamoja na `title()`, `url()`,
+`goto()`, `evaluate()`, na `close()`. Huendeshwa chinichini: hakuna
+kinachobadilisha tab. `context.screens()` huorodhesha tab zilizo wazi, na
+`context.newScreen()` hufungua tab tupu.
+
+Ajenti na `browser` hutenda kwenye tab iliyo hai, ambayo bado ni ya kwanza.
+Ita `checkout.activate()` kabla ya `agent.act` inayopaswa kufanya kazi ndani
+ya popup. Angalia [marejeleo ya `context`](/reference/context).
+
+## Hatua zinazofuata
+
+<CardGroup cols={2}>
+  <Card title="Marejeleo ya engine ya wavuti" icon="masks-theater" href="/reference/web">
+    Kila chaguo la `web()` na kila method ya `browser`: routes, cookies, dialogs, na downloads.
+  </Card>
+  <Card title="Hosted browsers" icon="globe" href="/reference/web#hosted-browsers">
+    Kodi vivinjari kutoka kwenye huduma badala ya kuviwasha kwenye kompyuta yako.
+  </Card>
+</CardGroup>

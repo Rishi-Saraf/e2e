@@ -1,7 +1,7 @@
 /** Host-side secret fill authorization. */
 
 import type { SemanticNode } from '../engine/surface.ts';
-import { unavailableCode } from '../secrets.ts';
+import { isSecretReference, lookupSecret, missingSecretMessage, unavailableCode } from '../secrets.ts';
 import type { Secret } from '../types.ts';
 import { AgentError, toAgentError } from './error.ts';
 import type { AgentContext } from './invocation.ts';
@@ -27,11 +27,14 @@ export async function authorizeSecretFill(
   secret: Secret,
   node: SemanticNode,
 ): Promise<string> {
-  const registered = runtime.config.allSecrets.get(secret.name);
+  const registered = lookupSecret(secret, runtime.config);
   if (registered === undefined) {
     const code = unavailableCode(secret);
     host.recordPolicy('secret.registered', 'denied', code);
-    throw new AgentError(code, `secret "${secret.name}" is not configured`);
+    const message = isSecretReference(secret) && runtime.config.credentials !== undefined
+      ? missingSecretMessage(secret.name, runtime.config.credentials)
+      : `secret "${secret.name}" is not configured`;
+    throw new AgentError(code, message);
   }
 
   if (node.states?.disabled === true) {

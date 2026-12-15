@@ -66,7 +66,7 @@ export default {
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
-test('signs in and opens settings', async ({ app, screen, electron }) => {
+test('signs in and opens settings', async ({ app, screen, context, electron }) => {
   const ada = credentials.user('ada');
   await app.open();
   await screen.getByRole('textbox', 'Username').fill(ada.username);
@@ -74,8 +74,8 @@ test('signs in and opens settings', async ({ app, screen, electron }) => {
   await screen.getByRole('button', 'Sign in').tap();
   await expect(screen.getByTestId('status')).toContainText('Signed in as ada');
 
-  await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
-  await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
+  const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
+  await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
 
   const userData = await electron.evaluate(({ app: main }) => main.getPath('userData'));
   expect(userData).toContain('e2e-electron-');
@@ -84,7 +84,7 @@ test('signs in and opens settings', async ({ app, screen, electron }) => {
 
 ## electron 测试夹具
 
-`electron` 测试夹具用于控制应用本身：启动、窗口、主进程、按键、对话框和下载。下文逐一演示各项用法。[Electron 引擎参考](/reference/electron#the-electron-fixture)列出了每个成员的参数、默认值和错误码。
+`electron` 测试夹具用于控制应用本身：启动、窗口、主进程、按键、对话框和下载。下文逐一演示各项用法。[Electron 引擎参考](/reference/electron#context-members)列出了每个成员的参数、默认值和错误码。
 
 ## 使用按测试定制的参数启动
 
@@ -110,27 +110,26 @@ test('opens on saved settings', async ({ electron, screen }) => {
 
 ## 处理多个窗口
 
-窗口的行为类似于[浏览器测试中的标签页](/reference/web#tabs)。`screen` 只读取当前活动窗口，默认从第一个加载的窗口开始。应用自行打开的新窗口不会自动成为活动窗口：`electron.waitForWindow()` 会执行触发打开窗口的步骤，并将其设为活动窗口。当活动窗口关闭时，打开它的窗口会重新成为活动窗口，否则恢复为之前处于活动状态的窗口。
+自 `e2e` 0.27.0 与 `@e2e-dev/electron` 0.2.0 起提供：更早的版本通过 `screen` 读取当前活动窗口。
+
+每个窗口都是测试 [`context`](/reference/context) 中的一个屏幕。`screen` 在整个测试期间始终指向第一个窗口。`context.waitForScreen()` 会执行打开另一个窗口的步骤，并将其作为独立的屏幕返回：
 
 ```ts
-const settings = await electron.waitForWindow(() =>
+const settings = await context.waitForScreen(() =>
   screen.getByRole('button', 'Open settings').tap(),
 );
-await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
-
-const [main] = electron.windows();
-await main.activate();
+await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
 await settings.close();
+await expect(screen.getByRole('button', 'Open settings')).toBeVisible();
 ```
 
-对于应用自行打开的窗口（例如启动画面之后出现的主窗口），可以用 `electron.window()` 查找：
+每个屏幕都拥有 `screen` 的全部能力，此外还有 `title()`、`url()`、`locator()`、`evaluate()`、`reload()`、`isClosed()`、`isActive()`、`activate()` 和 `close()`。无论哪个窗口处于活动状态，它都会在后台被驱动。对于应用自行打开的窗口，可以按标题或 URL 等待它出现：
 
 ```ts
-const main = await electron.window({ title: 'My App' });
-await main.activate();
+const updates = await context.waitForScreen({ title: 'Updates' });
 ```
 
-`title` 和 `url` 接受精确字符串或 `RegExp`。智能体会将窗口视作标签页，并在需要时自行切换。全部窗口方法（包括 [`evaluate()`](#run-code-in-a-window)）请参阅[窗口与活动窗口](/reference/electron#windows-and-the-active-window)。
+而 `electron` 测试夹具、`expect(electron)` 和智能体则操作单一的活动窗口，默认从第一个加载的窗口开始。应用自行打开的窗口不会自动成为活动窗口：调用其屏幕上的 `activate()` 或由智能体切换才会使其成为活动窗口。智能体会将窗口视作标签页，并在需要时自行切换。全部 `electron` 窗口方法（包括 [`evaluate()`](#run-code-in-a-window)）请参阅[窗口与活动窗口](/reference/electron#windows-and-the-active-window)。
 
 ## 在主进程中运行代码
 
@@ -275,7 +274,7 @@ expect(file.suggestedFilename).toBe('report.csv');
 
 通过 Squirrel 安装程序（`electron-winstaller`，Electron Forge 的默认方式）安装的应用会在 `app-<version>` 目录旁边保留一个同名启动器。请指向版本目录里面的 `.exe`。
 
-- 如果构建禁用了 `EnableNodeCliInspectArguments` fuse，`screen`、`expect` 和智能体仍能正常工作，但 `electron.evaluate()` 和 `electron.waitForDownload()` 会失败，且 `electron.window({ title })` 仅匹配文档标题。在 Windows 和 Linux 上，对应用调用 `hide()` 隐藏的窗口进行截图也会超时，且录制结果没有画面帧。
+- 如果构建禁用了 `EnableNodeCliInspectArguments` fuse，`screen`、`expect` 和智能体仍能正常工作，但 `electron.evaluate()` 和 `electron.waitForDownload()` 会失败，且屏幕的 `title()` 仅返回文档标题。在 Windows 和 Linux 上，对应用调用 `hide()` 隐藏的窗口进行截图也会超时，且录制结果没有画面帧。
 - 在 macOS 上，读取钥匙串（`safeStorage`）的未签名构建可能会卡在系统弹窗上。请在 `app.launchArguments` 中添加 `--use-mock-keychain`。
 
 ## 在 Linux CI 中运行
@@ -302,13 +301,14 @@ xvfb-run --auto-servernum bunx e2e run
 
 | 类别 | Electron 上的行为 |
 | --- | --- |
-| 查找元素 | 位于 `inert` 子树内的元素（例如模态框背后的页面）没有角色或标签：`getByRole` 和 `getByLabel` 找不到它。`getByText`、`getByTestId` 和 `electron.locator()` 可以找到它，但对其执行 `tap()` 或 `fill()` 等输入会以 `it is inert` 失败 |
+| 查找元素 | 所有查询都能找到位于 `inert` 子树内的元素（例如模态框背后的页面）。但对其执行 `tap()` 或 `fill()` 等输入会以 `it is inert` 失败 |
 | 启动参数 | 引擎会添加[自带的开关参数](/reference/electron#launch-arguments)，例如 `--inspect=0` 和 `--user-data-dir=...`。严格的参数解析器必须允许它们 |
 | 并行工作进程 | 每个测试都有独立的用户数据目录，因此测试可以并行运行。如果你的应用覆盖了 `app.setPath('userData', ...)`，请设置 `workers: 1` |
 | 剪贴板 | 应用使用操作系统的剪贴板，因此测试中的复制会覆盖你的剪贴板。涉及剪贴板的测试请设置 `workers: 1` |
 | 主题与语言区域 | `prefers-color-scheme` 跟随 `nativeTheme` 和操作系统。Chromium UI 文本跟随系统语言区域；在 `app.launchArguments` 中添加 `--lang=en-US` 可固定为英文 |
 | 长按 | 默认按住 800 ms，而网页端为 500 ms |
-| CSS 选择器 | `electron.locator()` 会在窗口文档和各个开放的 shadow root 中逐根查找，但不会进入 iframe |
+| CSS 选择器 | `electron.locator()` 会在窗口文档及其 shadow root 中逐根查找，但不会进入 iframe。通过脚本附加的关闭 shadow root 会被查找；声明式关闭 shadow root（`shadowrootmode="closed"`）不会被查找，在应用启动期间附加的也可能漏查 |
+| 大型窗口 | 窗口中元素超过 50,000 个时，定位器会失败 |
 | 渲染进程崩溃 | 窗口崩溃后，读取操作会持续失败，直到你使用 `electron.evaluate()` 重新加载该窗口或重启应用 |
 
 完整列表请参阅 [Electron 上的行为](/reference/electron#behavior-on-electron)。
@@ -328,7 +328,7 @@ xvfb-run --auto-servernum bunx e2e run
 
 ### 暂不支持
 
-- `iframe` 或 `webview` 内部的内容（`webview` 客体页会作为窗口列出，因此可以通过 `electron.window()` 访问）
+- `iframe` 或 `webview` 内部的内容（`webview` 客体页会作为窗口列出，因此可以通过 `context.screens()` 访问）
 - 路由拦截和 Cookie（请改在 `electron.evaluate()` 中使用 `session.defaultSession`）
 - 会话保存与恢复
 - 在测试中读取应用控制台输出

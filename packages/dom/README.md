@@ -1,9 +1,7 @@
 # @e2e-dev/dom
 
-Internal to the [`e2e`](https://www.npmjs.com/package/e2e) browser engines. It
-holds the code `@e2e-dev/web`, `@e2e-dev/bidi`, and `@e2e-dev/electron` share
-for a DOM: the function that reads a page, the types of what it returns, the
-code that builds a tree from it, and the screenshot masks.
+The [`e2e`](https://www.npmjs.com/package/e2e) browser engines use this
+internal package to read pages, build the observation tree, and mask screenshots.
 
 Do not depend on it. It has no documented API and no stability promise; any
 release can change or remove anything. An engine depends on one exact version

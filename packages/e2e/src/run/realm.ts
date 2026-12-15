@@ -1,5 +1,6 @@
 /** Suite realm lifecycle: module re-import, beforeAll/afterAll scope tracking. */
 
+import type { ActiveConfigContext } from '../config/config-identity.ts';
 import { collectFile, inLoadOf } from '../collect/collect-file.ts';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import {
@@ -26,7 +27,6 @@ import {
   type TestHook,
 } from '../collect/registry.ts';
 import type { TestTargetPair } from '../collect/select.ts';
-import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import type { RunError } from '@e2e-dev/core/lib/run/records';
 
 /** The test module a realm imports: the project-relative path its results carry, and where it is on disk. */
@@ -82,27 +82,22 @@ export async function runHook(
   if (notAwaited !== undefined) throw notAwaited;
 }
 
-/** What one pass of suite hooks runs on; see `TargetExecutor.openSuiteAttempt`. */
-export interface SuiteHookSession {
+/** What suite hooks run on; see `SuiteHooks`. */
+export interface SuiteHookRunner {
   /** Runs one suite hook with its worker fixtures, within `timeoutMs`. */
   run(hook: SuiteHook, timeoutMs: number): Promise<void>;
-  /** Ends what the pass opened for its hooks; never rejects. */
-  close(): Promise<void>;
 }
 
 export interface RealmManagerOptions {
   readonly targetName: string;
-  /**
-   * Opens a pass of suite hooks; `shared` is the attempt already open on the
-   * engine, which the hooks then run on.
-   */
-  readonly openSuiteHooks: (shared: TargetSession | undefined) => SuiteHookSession;
+  readonly suiteHooks: SuiteHookRunner;
   readonly timeout: number;
   readonly cleanupTimeout: number;
   /** Run-level error sink for hook failures. */
   readonly runErrors: RunError[];
   /** What collection rewrites titles with (`collectModule`), so a realm's tests match the collected ids. */
   readonly redactTitle: (title: string) => string;
+  readonly activeConfig?: ActiveConfigContext | undefined;
   readonly debug?: DebugTrace;
 }
 
@@ -126,7 +121,7 @@ export class RealmManager {
   async create(file: FileRef): Promise<Realm> {
     this.realmCounter += 1;
     const registration = await this.debug.time('realm.import', () =>
-      collectFile(file.absolutePath, `${this.options.targetName}-${this.realmCounter}`, this.options.redactTitle),
+      collectFile(file.absolutePath, `${this.options.targetName}-${this.realmCounter}`, this.options.redactTitle, undefined, this.options.activeConfig),
     );
     return this.adopt(registration, file);
   }
@@ -167,13 +162,9 @@ export class RealmManager {
     return kind === 'beforeEach' ? ordered : ordered.toReversed();
   }
 
-  /**
-   * Enters suite scopes for a test, running pending beforeAll hooks. `shared`
-   * is the attempt already open on the engine (a serial group's, a hosted
-   * test's), which the hooks run on.
-   */
-  async enterScopes(realm: Realm, test: RegisteredTest, shared?: TargetSession): Promise<SerializedError | undefined> {
-    return this.withSuiteHooks(realm, shared, async (hooks) => {
+  /** Enters suite scopes for a test, running pending beforeAll hooks. */
+  async enterScopes(realm: Realm, test: RegisteredTest): Promise<SerializedError | undefined> {
+    return this.inRealm(realm, async (hooks) => {
       for (const scope of scopeChain(test)) {
         const entered = realm.entered.get(scope);
         if (entered !== undefined) {
@@ -210,7 +201,6 @@ export class RealmManager {
   async leaveFinished(
     realm: Realm,
     remaining: readonly TestTargetPair[],
-    shared?: TargetSession,
   ): Promise<SerializedError | undefined> {
     const needed = new Set<Scope>();
     for (const pair of remaining) {
@@ -218,7 +208,7 @@ export class RealmManager {
       const registered = findRegistered(realm, pair.test);
       if (registered !== undefined) for (const scope of scopeChain(registered)) needed.add(scope);
     }
-    return this.withSuiteHooks(realm, shared, async (hooks) => {
+    return this.inRealm(realm, async (hooks) => {
       let failure: SerializedError | undefined;
       for (const scope of [...realm.entered.keys()].toReversed()) {
         if (needed.has(scope)) continue;
@@ -237,18 +227,13 @@ export class RealmManager {
   }
 
   /** Closes every entered scope: the realm ends here. */
-  async leave(realm: Realm, shared?: TargetSession): Promise<void> {
-    await this.leaveFinished(realm, [], shared);
+  async leave(realm: Realm): Promise<void> {
+    await this.leaveFinished(realm, []);
   }
 
-  /** Runs `work` with a pass of suite hooks, closed after it. Opening one costs nothing until a hook needs the engine. */
-  private async withSuiteHooks<T>(realm: Realm, shared: TargetSession | undefined, work: (hooks: SuiteHookSession) => Promise<T>): Promise<T> {
-    const hooks = this.options.openSuiteHooks(shared);
-    try {
-      return await inLoadOf(realm.registration, () => work(hooks));
-    } finally {
-      await hooks.close();
-    }
+  /** Runs `work` with the suite hook runner, inside the realm's module load. */
+  private async inRealm<T>(realm: Realm, work: (hooks: SuiteHookRunner) => Promise<T>): Promise<T> {
+    return inLoadOf(realm.registration, () => work(this.options.suiteHooks));
   }
 
   /**

@@ -20,6 +20,15 @@ describe('screenshot masking', () => {
     expect(at(7, 7)).toEqual([255, 255, 255, 200]);
   });
 
+  it('scales logical points to a device-scale screenshot by its width over the screen width', async () => {
+    const masked = decodePng(await maskPng(encodePng(solid(10, 10, 4, 255)), [{ x: 1, y: 1, width: 1, height: 1 }], 5));
+    const at = (x: number, y: number) => [...masked.pixels.subarray((y * 10 + x) * 4, (y * 10 + x) * 4 + 4)];
+    expect(at(2, 2)).toEqual([0, 0, 0, 255]);
+    expect(at(3, 3)).toEqual([0, 0, 0, 255]);
+    expect(at(1, 1)).toEqual([255, 255, 255, 200]);
+    expect(at(4, 4)).toEqual([255, 255, 255, 200]);
+  });
+
   /** A 4 by 4 screenshot whose every pixel has the same `samples`, as the color type and bit depth pack them. */
   function filled(depth: number, colorType: number, samples: readonly number[]): Uint8Array {
     const row = Array.from({ length: 4 }, () => samples).flat();

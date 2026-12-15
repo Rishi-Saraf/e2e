@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { engineAppInfo } from '@e2e-dev/core/lib/config/app';
+import { engineApp } from '@e2e-dev/core/lib/config/app';
 import { assignPorts, type PortAssignments } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
+import { stubEngine } from '../helpers/fake-engine.ts';
 import type { TargetApp } from '@e2e-dev/core/lib/types';
 import { allocateAppPorts, allocateTargetPorts } from '../../src/run/app-ports.ts';
-import { snapshot } from '../helpers/snapshot.ts';
 
 const ROOT = '/tmp/e2e-app-ports';
 
@@ -15,7 +14,7 @@ function configOf(apps: Readonly<Record<string, TargetApp>>, ports: PortAssignme
     {
       targets: Object.entries(apps).map(([name, app]) => ({
         name,
-        engine: defineEngine({ name: 'fake', version: '1.0.0', spiVersion: 1, platform: 'web', observe: async () => snapshot([]) }),
+        engine: stubEngine('web', 'fake'),
         app,
       })),
     },
@@ -51,8 +50,11 @@ describe('an app URL on a free port', () => {
     expect(app.portRequest).toEqual({ host: '127.0.0.1', port: 4321 });
     expect(app.readyUrl).toBe('http://127.0.0.1:4321/shop/');
     // Engines scope injected credentials to the origin on the assigned port, never the declared :0.
-    expect(engineAppInfo(app).origin).toBe('http://127.0.0.1:4321');
-    expect(engineAppInfo(pending.targets[0]!.app).origin).toBeUndefined();
+    expect(engineApp(app).origin).toBe('http://127.0.0.1:4321');
+    expect(engineApp(app).base?.href).toBe('http://127.0.0.1:4321/shop/');
+    expect(engineApp(pending.targets[0]!.app).origin).toBeUndefined();
+    // Unassigned, the :0 URL resolves nothing: a relative URL needs the port the run gives it.
+    expect(engineApp(pending.targets[0]!.app).base).toBeUndefined();
     expect(app.identity).toBe(pending.targets[0]!.app.identity);
     expect(app.identity).toBe('http://127.0.0.1:0/shop/');
     expect(assigned.configDigest).toBe(pending.configDigest);

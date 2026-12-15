@@ -13,7 +13,7 @@ import type { ResolvedCredential, ResolvedSecret } from '@e2e-dev/core/lib/confi
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { secretBrand } from '@e2e-dev/core/lib/internal/brands';
 import type { Secret } from '@e2e-dev/core/lib/types';
-import { credentials, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
+import { credentials, secrets, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 
 const adminPassword: ResolvedSecret = { name: 'admin.password', purpose: 'password', value: 'hunter2' };
 const admin: ResolvedCredential = { name: 'admin', username: 'admin@example.com', password: adminPassword };
@@ -103,6 +103,30 @@ describe('authorizeSecretFill', () => {
       message: 'field purpose none is incompatible with secret purpose password',
     });
     expect(recorder.decisions).toEqual(['secret.purpose:denied:POLICY_DENIED']);
+    expect(resolved).toEqual([]);
+  });
+
+  it('refuses a secrets.get() reference that names a credential password with SECRET_UNAVAILABLE', async () => {
+    const recorder = host();
+    const resolved: string[] = [];
+    const fullRuntime = {
+      config: {
+        credentials: new Map([[admin.name, admin]]),
+        secrets: new Map(),
+        allSecrets: new Map([[adminPassword.name, adminPassword]]),
+      },
+      secrets: {
+        resolve: async (secret: Secret) => {
+          resolved.push(secret.name);
+          return adminPassword.value;
+        },
+      },
+    } as unknown as AgentContext;
+    await expect(authorizeSecretFill(recorder, fullRuntime, secrets.get('admin.password'), androidPasswordField)).rejects.toMatchObject({
+      code: 'SECRET_UNAVAILABLE',
+      message: expect.stringContaining('credential "admin"\'s password is credentials.user("admin").password'),
+    });
+    expect(recorder.decisions).toEqual(['secret.registered:denied:SECRET_UNAVAILABLE']);
     expect(resolved).toEqual([]);
   });
 

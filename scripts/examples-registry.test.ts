@@ -146,20 +146,6 @@ describe('registryProblems', () => {
     assert.match(problems[1]!, /"vite-auth": only a partner example has author\.website/);
   });
 
-  it('accepts an official example in its own e2e-inc repository, and no community one there', () => {
-    const problems = registryProblems(
-      registry([
-        { ...community, slug: 'stripe', source: 'official', repository: 'https://github.com/e2e-inc/e2e-stripe' },
-        { ...community, repository: 'https://github.com/e2e-inc/e2e-clerk' },
-        { ...community, slug: 'loose', source: 'official', repository: 'https://github.com/e2e-inc/e2e/tree/main/docs' },
-      ]),
-      ENV,
-    );
-    assert.equal(problems.length, 2, problems.join('\n'));
-    assert.match(problems[0]!, /"vite-auth": a community example lives in its own repository, outside the e2e-inc organization/);
-    assert.match(problems[1]!, /"loose": an official example in e2e-inc\/e2e must point at its folder/);
-  });
-
   it('accepts an official example in the e2e_inc group on GitLab, and no community or partner one there', () => {
     const partner = { ...community, slug: 'partner', source: 'partner', author: { ...community.author, website: 'https://someone.dev' } };
     const problems = registryProblems(

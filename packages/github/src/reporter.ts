@@ -145,7 +145,15 @@ function sourceUrl(context: ActionsContext, projectRoot: string, deps: ReportDep
 /** What posting needs, or the one reason this job cannot post. */
 type Posting = { readonly token: string; readonly pullRequest: number } | { readonly skipped: string };
 
-function posting(context: ActionsContext): Posting {
+/** Whether the run finished solely because it was interrupted (or every merged shard was). */
+function isInterrupted(run: FinishedRun): boolean {
+  if (run.report.run.status !== 'interrupted') return false;
+  const shards = run.report.run.merge?.shards;
+  return shards === undefined || (shards.length > 0 && shards.every((shard) => shard.status === 'interrupted'));
+}
+
+function posting(context: ActionsContext, run: FinishedRun): Posting {
+  if (isInterrupted(run)) return { skipped: 'run was interrupted' };
   if (context.pullRequest === undefined) return { skipped: `${context.eventName} is not a pull request` };
   if (context.token === undefined) {
     return { skipped: "set GITHUB_TOKEN in the step's env (GITHUB_TOKEN: ${{ github.token }})" };
@@ -187,7 +195,7 @@ export async function reportRun(
     title: options.key,
   });
   const summary = await writeSummary(context, page, deps);
-  const post = posting(context);
+  const post = posting(context, run);
   const marker = commentMarker(run, context, options.key);
   const lead =
     'skipped' in post

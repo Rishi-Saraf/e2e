@@ -8,6 +8,7 @@
  * execution.
  */
 
+import { testIdentity } from '../collect/collect.ts';
 import { consumedSessions, type TestTargetPair } from '../collect/select.ts';
 import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
@@ -104,6 +105,8 @@ export interface SchedulerEvents {
   onDebug?(snapshot: DebugSnapshot): void;
   /** Model calls a child-process worker drained after one unit. */
   onAiTrace?(snapshot: AiTraceSnapshot): void;
+  /** Count of workers currently executing a unit, fired whenever a worker starts or finishes one. */
+  onActiveWorkers?(active: number): void;
 }
 
 export interface RunUnitsOptions {
@@ -118,6 +121,11 @@ export interface RunUnitsOptions {
   /** Budget for a worker to finish an in-flight unit after an interrupt. */
   readonly interruptGraceMs: number;
   readonly interruptSignal: AbortSignal;
+  /**
+   * Aborts only on external cancellation (Ctrl-C or a CI signal), not on an
+   * internal run abort. Defaults to `interruptSignal` when omitted.
+   */
+  readonly externalInterruptSignal?: AbortSignal | undefined;
   /**
    * A forced interrupt: every busy worker is told to dispose its engine at
    * once instead of finishing its unit, and is killed after `forceGraceMs`.
@@ -185,6 +193,8 @@ interface TargetState {
   readonly failedSessions: Map<string, string>;
   initFailures: number;
   unavailable: TargetUnavailable | undefined;
+  /** The per-target notices already printed, so the target's other workers do not repeat them. */
+  readonly notices: Set<string>;
 }
 
 /** The attempts of one pair heard ahead of its result. */
@@ -276,7 +286,7 @@ class SchedulerWorker {
     this.inFlightPair = undefined;
     this.sawFailure = false;
     const pairs: WirePair[] = unit.pairs.map((pair) => ({
-      test: pair.test,
+      test: testIdentity(pair.test),
       agent: pair.agent,
       repeat: pair.repeat,
       options: pair.options,
@@ -527,6 +537,7 @@ class Scheduler {
         failedSessions: new Map(),
         initFailures: 0,
         unavailable: undefined,
+        notices: new Set(),
       });
       // Every pair a plan holds leaves through `report` exactly once, an
       // interrupt included: the non-run ones now, the queued ones when they
@@ -822,9 +833,15 @@ class Scheduler {
       }
       if (worker.state === 'idle') {
         worker.dispatch(unit, this.answersFailures);
+        this.reportActiveWorkers();
         this.updateHeldTime();
       } else worker.queued = unit;
     }
+  }
+
+  /** Reports how many workers are currently executing a unit. */
+  private reportActiveWorkers(): void {
+    this.options.events.onActiveWorkers?.(this.workers.filter((candidate) => candidate.unit !== undefined).length);
   }
 
   /** The first target that has a dispatchable unit and could accept a worker. */
@@ -914,13 +931,14 @@ class Scheduler {
 
   /**
    * Whether the target may start another worker: fewer of its workers exist
-   * than its engine serves at once, the run cap when it declares no bound.
+   * than its engine's `prepare` handed entries for, the run cap when it
+   * handed none.
    * Derived from the live worker list, like setup gating: a retired worker
    * counts until its exit is observed, because its surface is in use until
    * it is gone.
    */
   private hasCapacity(state: TargetState): boolean {
-    const capacity = state.workers ?? state.target.engine.workers ?? this.options.workers;
+    const capacity = state.workers ?? this.options.workers;
     return this.workersOf(state.target.name).length < capacity;
   }
 
@@ -1020,6 +1038,7 @@ class Scheduler {
         worker.queued = undefined;
         if (queued !== undefined) {
           worker.dispatch(queued, this.answersFailures);
+          this.reportActiveWorkers();
           this.updateHeldTime();
         }
         this.wakeUp();
@@ -1082,6 +1101,11 @@ class Scheduler {
         break;
       }
       case 'notice': {
+        if (message.perTarget === true) {
+          const { notices } = this.targetState(worker);
+          if (notices.has(message.message)) break;
+          notices.add(message.message);
+        }
         this.options.events.onNotice?.(message.message, worker.targetName);
         break;
       }
@@ -1131,6 +1155,7 @@ class Scheduler {
         worker.unit = undefined;
         worker.inFlightPair = undefined;
         worker.endUnitGrace();
+        this.reportActiveWorkers();
         this.updateHeldTime();
         if (unit !== undefined && unit.id !== message.unitId) {
           this.options.events.onRunError({
@@ -1192,6 +1217,7 @@ class Scheduler {
     const state = this.targetState(worker);
     const unit = worker.unit;
     worker.unit = undefined;
+    if (unit !== undefined) this.reportActiveWorkers();
 
     // A queued unit never reached the worker. Requeue it before any handling
     // below, so that failing the target drains it along with the rest.
@@ -1201,9 +1227,15 @@ class Scheduler {
     }
 
     if (unit !== undefined) {
-      // A worker the scheduler told to stop and then killed when its grace
-      // ran out exited as asked; only an exit nobody asked for is an error.
-      if (!worker.terminated && !worker.killed && state.unavailable?.kind !== 'app-exit') {
+      // A worker the scheduler told to stop, killed when its grace ran out,
+      // or that a CI/OS cancellation signal killed while the run was already
+      // externally cancelled exited from the stop; only another exit is an error.
+      const externalInterrupt = (this.options.externalInterruptSignal ?? this.options.interruptSignal).aborted;
+      const asked =
+        worker.terminated ||
+        worker.killed ||
+        (externalInterrupt && (isInterruptSignal(signal) || signal === 'SIGKILL'));
+      if (!asked && state.unavailable?.kind !== 'app-exit') {
         this.options.events.onRunError({
           error: serializeError(
             new InfrastructureError(
@@ -1213,7 +1245,7 @@ class Scheduler {
           ),
         });
       }
-      this.synthesizeCrashResults(state, worker, unit, active);
+      this.synthesizeCrashResults(state, worker, unit, active, asked);
     } else if (tracked && !worker.becameReady && state.unavailable === undefined && !this.interrupting && !this.excusedSignal(worker, signal)) {
       // The interrupt retires every worker still starting; those exits were
       // asked for and say nothing about whether the target can boot.
@@ -1260,9 +1292,10 @@ class Scheduler {
     worker: SchedulerWorker,
     unit: WorkUnit,
     active: WatchedAttempt | undefined,
+    asked: boolean,
   ): void {
     const appExited = state.unavailable?.kind === 'app-exit';
-    const interrupted = appExited || (this.interrupting && (worker.terminated || worker.killed));
+    const interrupted = appExited || (this.interrupting && asked);
     const skip = state.unavailable?.skip ?? this.stopSkip ?? INTERRUPTED_BEFORE_START;
     const crash = serializeError(new InfrastructureError('WORKER_CRASH', 'worker process exited during this test'));
     const hung = appExited ? undefined : worker.hung;

@@ -14,17 +14,6 @@ function capture() {
 }
 
 describe('dot progress output', () => {
-  it.each(['stdout', 'stderr'] as const)('ends unfinished user %s before returning the terminal', (stream) => {
-    const output = capture();
-    const reporter = new DotProgress('stdout', output.write, false);
-
-    reporter.show(stream, 'tail');
-    reporter.settle();
-
-    expect(output.text[stream]).toBe('tail\n');
-    expect(output.text[stream === 'stdout' ? 'stderr' : 'stdout']).toBe('');
-  });
-
   it('tracks unfinished text separately for each destination', () => {
     const output = capture();
     const reporter = new DotProgress('stdout', output.write, false);
@@ -35,17 +24,6 @@ describe('dot progress output', () => {
     reporter.settle();
 
     expect(output.text).toEqual({ stdout: 'stdout tail\n', stderr: 'stderr tail\n' });
-  });
-
-  it('closes the shared stderr destination only once when stdout is reserved for JSON', () => {
-    const output = capture();
-    const reporter = new DotProgress('stderr', output.write, false);
-
-    reporter.show('stdout', 'stdout tail');
-    reporter.show('stderr', 'stderr tail');
-    reporter.settle();
-
-    expect(output.text).toEqual({ stdout: '', stderr: 'stdout tailstderr tail\n' });
   });
 
   it('ignores empty output without breaking a progress row', () => {

@@ -9,7 +9,7 @@ import {
   type LocatorActionKind,
   type LocatorExpression,
   type NodeRef,
-  type OperationContext,
+  type EngineCall,
 } from '@e2e-dev/core/lib/engine/index';
 import { createScopedScreen, screenInternals } from '@e2e-dev/core/lib/locator/screen';
 import type { ScrollEdge } from '@e2e-dev/core/lib/types';
@@ -22,9 +22,9 @@ const TITLE = { ref: { id: 'title', revision: '' }, role: 'heading' as const, na
 const NODES = [TITLE, FEED];
 
 /** A screen over one list, keeping every action and the ref it was addressed to. */
-function feedScreen(options: {
+async function feedScreen(options: {
   actions?: readonly LocatorActionKind[];
-  perform?: (action: LocatorAction, operation: OperationContext) => Promise<void>;
+  perform?: (action: LocatorAction, operation: EngineCall) => Promise<void>;
   /** Answers the locate after the first; every locate resolves the list when absent. */
   relocate?: () => Promise<never>;
   observeMs?: number;
@@ -37,7 +37,7 @@ function feedScreen(options: {
     if (locates > 1 && options.relocate !== undefined) return options.relocate();
     return resolveExpression(expression, NODES);
   });
-  const { screen, steps } = screenOver({
+  const { screen, steps } = await screenOver({
     locate,
     observe: async () => {
       if (options.observeMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.observeMs));
@@ -55,7 +55,7 @@ function feedScreen(options: {
 
 describe('scrollTo', () => {
   it('scrolls the screen through the observation root, one step named by the edge', async () => {
-    const { screen, steps, received } = feedScreen();
+    const { screen, steps, received } = await feedScreen();
     await screen.scrollTo('bottom');
     expect(received).toEqual([{ ref: 'root', action: { kind: 'scrollTo', edge: 'bottom' } }]);
     expect(steps.all()).toEqual([expect.objectContaining({ api: 'screen.scrollTo', label: 'bottom', status: 'passed' })]);
@@ -63,13 +63,13 @@ describe('scrollTo', () => {
 
   it('gives the scroll only what the first observation left of the timeout', async () => {
     let budget = 0;
-    const { screen } = feedScreen({ observeMs: 300, perform: async (_action, operation) => { budget = operation.timeoutMs; } });
+    const { screen } = await feedScreen({ observeMs: 300, perform: async (_action, operation) => { budget = operation.timeoutMs; } });
     await screen.scrollTo('bottom', { timeout: 1_000 });
     expect(budget).toBeLessThanOrEqual(720);
   });
 
   it('keeps a first observation that outlasts the timeout as what it is, and scrolls nothing', async () => {
-    const { screen, received } = feedScreen({ observeMs: 300 });
+    const { screen, received } = await feedScreen({ observeMs: 300 });
     const failure = await screen.scrollTo('bottom', { timeout: 100 }).catch((cause: unknown) => cause);
     expect(failure).toMatchObject({ code: 'ACTION_FAILED', message: 'operation timed out before the scrollTo was sent: the screen' });
     expect(received).toEqual([]);
@@ -77,7 +77,7 @@ describe('scrollTo', () => {
 
   it('keeps a locate that times out after a stale retry as the locate failure, not the edge not reached', async () => {
     let performs = 0;
-    const { screen } = feedScreen({
+    const { screen } = await feedScreen({
       perform: async () => {
         performs += 1;
         if (performs === 1) throw new EngineError('NODE_STALE', 'replaced', { retryable: true });
@@ -93,21 +93,21 @@ describe('scrollTo', () => {
 
   it('gives a first screen swipe only what the observation left of the timeout', async () => {
     let budget = 0;
-    const { screen } = feedScreen({ observeMs: 300, perform: async (_action, operation) => { budget = operation.timeoutMs; } });
+    const { screen } = await feedScreen({ observeMs: 300, perform: async (_action, operation) => { budget = operation.timeoutMs; } });
     await screen.swipe({ direction: 'down' });
     expect(budget).toBeGreaterThan(0);
     expect(budget).toBeLessThanOrEqual(720);
   });
 
   it('sends no screen swipe once the first observation spent the timeout', async () => {
-    const { screen, received } = feedScreen({ observeMs: 300, timeoutMs: 100 });
+    const { screen, received } = await feedScreen({ observeMs: 300, timeoutMs: 100 });
     await expect(screen.swipe({ direction: 'down' })).rejects.toBeDefined();
     expect(received).toEqual([]);
   });
 
   it('scrolls a located node, its step naming the node and the edge', async () => {
     let budget = Infinity;
-    const { screen, steps, received } = feedScreen({ perform: async (_action, operation) => { budget = operation.timeoutMs; } });
+    const { screen, steps, received } = await feedScreen({ perform: async (_action, operation) => { budget = operation.timeoutMs; } });
     await screen.getByTestId('feed').scrollTo('left', { timeout: 500 });
     expect(budget).toBeLessThanOrEqual(500);
     expect(received).toEqual([{ ref: 'feed', action: { kind: 'scrollTo', edge: 'left' } }]);
@@ -117,7 +117,7 @@ describe('scrollTo', () => {
   });
 
   it.each(['middle', 'bottomRight', 0, undefined])('refuses the edge %j before any lookup, action, or step', async (edge) => {
-    const { screen, steps, received, locate } = feedScreen();
+    const { screen, steps, received, locate } = await feedScreen();
     for (const call of [() => screen.scrollTo(invalid<ScrollEdge>(edge)), () => screen.getByTestId('feed').scrollTo(invalid<ScrollEdge>(edge))]) {
       await expect(Promise.resolve().then(call)).rejects.toMatchObject({
         code: 'INVALID_ARGUMENT',
@@ -130,7 +130,7 @@ describe('scrollTo', () => {
   });
 
   it('refuses an option it does not take on the screen', async () => {
-    const { screen, steps } = feedScreen();
+    const { screen, steps } = await feedScreen();
     await expect(Promise.resolve().then(() => screen.scrollTo('top', invalid({ behavior: 'smooth' })))).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: expect.stringMatching(/^scrollTo options has no key "behavior"/),
@@ -139,7 +139,7 @@ describe('scrollTo', () => {
   });
 
   it('is UNSUPPORTED_CAPABILITY on an engine that does not declare it, before any lookup', async () => {
-    const { screen, received, locate } = feedScreen({ actions: LOCATOR_ACTION_KINDS });
+    const { screen, received, locate } = await feedScreen({ actions: LOCATOR_ACTION_KINDS });
     await expect(screen.scrollTo('bottom')).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: expect.stringContaining('the "scrollTo" action is not available on this target'),
@@ -152,11 +152,11 @@ describe('scrollTo', () => {
   it.each(['OPERATION_TIMEOUT', 'ACTION_MAY_HAVE_COMMITTED'] as const)(
     'says the edge was not reached when the engine reports its cut budget as %s',
     async (code) => {
-      const perform = async (_action: LocatorAction, operation: OperationContext): Promise<void> => {
+      const perform = async (_action: LocatorAction, operation: EngineCall): Promise<void> => {
         await new Promise((resolve) => setTimeout(resolve, operation.timeoutMs + 20));
         throw new EngineError(code, 'still moving', { retryable: false });
       };
-      const { screen } = feedScreen({ perform, timeoutMs: 50 });
+      const { screen } = await feedScreen({ perform, timeoutMs: 50 });
       await expect(screen.scrollTo('bottom')).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         message: expect.stringMatching(/^scrollTo\('bottom'\) did not reach the edge within \d+ms \(still moving\)$/),
@@ -172,7 +172,7 @@ describe('scrollTo', () => {
     const perform = async (): Promise<void> => {
       throw new EngineError('OPERATION_TIMEOUT', 'the content was still moving after 4 drags when the budget ran out', { retryable: false });
     };
-    const { screen } = feedScreen({ perform });
+    const { screen } = await feedScreen({ perform });
     await expect(screen.getByTestId('feed').scrollTo('bottom')).rejects.toMatchObject({
       code: 'ACTION_FAILED',
       message: expect.stringMatching(/^scrollTo\('bottom'\) did not reach the edge within 1000ms \(the content was still moving after 4 drags when the budget ran out\): getByTestId\("feed"\)$/),
@@ -180,14 +180,14 @@ describe('scrollTo', () => {
   });
 
   it('keeps a locate that timed out before anything was sent as the locate failure', async () => {
-    const { screen, received } = feedScreen({ timeoutMs: 50 });
+    const { screen, received } = await feedScreen({ timeoutMs: 50 });
     const failure = await screen.getByTestId('missing').scrollTo('bottom').catch((cause: unknown) => cause);
     expect(failure).toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
     expect(received).toEqual([]);
   });
 
   it('refuses a frame\'s screen, whose root is the screen around the frame', async () => {
-    const { screen, received } = feedScreen();
+    const { screen, received } = await feedScreen();
     const frame = createScopedScreen(screenInternals(screen)!.context, (expression) => expression);
     await expect(Promise.resolve().then(() => frame.scrollTo('bottom'))).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
@@ -200,7 +200,7 @@ describe('scrollTo', () => {
     const perform = async (): Promise<void> => {
       throw new EngineError('NOT_ACTIONABLE', 'the soft keyboard covers everything there is to scroll', { retryable: false });
     };
-    const { screen } = feedScreen({ perform });
+    const { screen } = await feedScreen({ perform });
     await expect(screen.scrollTo('bottom')).rejects.toMatchObject({
       code: 'ACTION_FAILED',
       message: 'the soft keyboard covers everything there is to scroll',

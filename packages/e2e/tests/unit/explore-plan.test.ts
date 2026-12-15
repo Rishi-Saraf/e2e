@@ -129,17 +129,4 @@ describe('planInstruction', () => {
     expect(plan({ accounts: accounts.slice(0, 1) })).not.toContain('another account or role');
     expect(plan({ accounts, session: 'admin' })).not.toContain('another account or role');
   });
-
-  it('plans from the change the context holds only when the run explores one', () => {
-    const without = planInstruction(fresh(), { mustFinish: false, remainingMs: 300_000, timeoutMs: 60_000 });
-    expect(without).not.toContain('<change>');
-    const text = planInstruction(fresh(), { mustFinish: false, change: { skippable: false }, remainingMs: 300_000, timeoutMs: 60_000 });
-    expect(text).toContain('Plan from the code change between <change> and </change> in the context.');
-    expect(text).toContain('never plan a step that expects it');
-    expect(text).toContain('(server code, configuration, build or CI files, tests, docs), cover the main\n  flows that rely on it briefly and finish early');
-    expect(text).not.toContain('"skip"');
-    const skippable = planInstruction(fresh(), { mustFinish: false, change: { skippable: true }, remainingMs: 300_000, timeoutMs: 60_000 });
-    expect(skippable).toContain('Anything else, or any doubt, is a step');
-    expect(skippable).toContain('or {"decision": "skip", "title": "", "instruction": "", "summary": "..."}.');
-  });
 });

@@ -7,7 +7,7 @@ Service adalah dependensi yang dibutuhkan aplikasi Anda, seperti API email,
 provider OAuth, atau database. Saat Anda menjalankan `e2e run` atau
 `e2e explore`, setiap service dimulai sebelum perintah aplikasi dan berhenti
 di akhir eksekusi. Service juga dimulai di
-[`e2e mcp` dan `openHost`](#services-in-e2e-mcp-and-openhost).
+[`e2e mcp`](#services-in-e2e-mcp).
 
 ## Definisikan service
 
@@ -157,13 +157,11 @@ Setiap worker mendapat salinan data yang di-yield. Fungsi apa pun yang Anda
 yield menjadi fungsi async di tes, sehingga `services.email.createInbox()`
 mengembalikan promise. Saat tes memanggilnya, proses yang memulai service
 menjalankan fungsi yang sebenarnya dan mengirim kembali salinan hasilnya.
-Proses itu adalah proses runner di `e2e run`, server di `e2e mcp`, dan proses
-host di `openHost`.
+Proses itu adalah proses runner di `e2e run` dan server di `e2e mcp`.
 
 Di `e2e run` dan `e2e explore`, semua worker berbagi instance service yang
-sama, sehingga satu tes dapat melihat email yang dikirim oleh tes lain. Dengan
-`openHost`, setiap host memulai instance-nya sendiri. Jika Anda mereset
-service bersama di antara tes (misalnya menghapus semua email di
+sama, sehingga satu tes dapat melihat email yang dikirim oleh tes lain. Jika
+Anda mereset service bersama di antara tes (misalnya menghapus semua email di
 `afterEach`), Anda juga menghapus data untuk tes yang berjalan di worker lain
 pada saat yang sama. Sebagai gantinya, minta service memberi setiap tes ID
 unik dan pisahkan data setiap tes berdasarkan ID itu. Pada tes di atas,
@@ -215,7 +213,6 @@ Startup dibatalkan ketika:
 - Ctrl+C ditekan di `e2e run`, `e2e explore`, atau `e2e mcp`.
 - Panggilan `open_session` dibatalkan di `e2e mcp` dan tidak ada sesi lain
   yang menunggu service yang sama.
-- Opsi `signal` yang diberikan ke `openHost` dibatalkan.
 
 Saat startup dibatalkan atau batas waktunya habis, `signal` yang diteruskan ke
 `start` akan dibatalkan. Lihat
@@ -225,11 +222,11 @@ Saat startup dibatalkan atau batas waktunya habis, `signal` yang diteruskan ke
 
 | Kode | Kapan |
 | --- | --- |
-| [`SERVICE_START_FAILED`](/reference/errors#runner-codes) | `start` melempar error, selesai tanpa melakukan yield, bukan async generator, atau tidak melakukan yield dalam `startupTimeout`-nya. Service yang sudah dimulai dihentikan, dan eksekusi gagal. Di `e2e mcp`, `open_session` yang gagal. `openHost()` menolak dengan error ini. |
+| [`SERVICE_START_FAILED`](/reference/errors#runner-codes) | `start` melempar error, selesai tanpa melakukan yield, bukan async generator, atau tidak melakukan yield dalam `startupTimeout`-nya. Service yang sudah dimulai dihentikan, dan eksekusi gagal. Di `e2e mcp`, `open_session` yang gagal. |
 | [`INVALID_SERVICE_VALUE`](/reference/errors#runner-codes) | Nilai yang di-yield bukan objek biasa, atau berisi nilai yang tidak dapat disalin. |
-| [`SERVICE_STOP_FAILED`](/reference/errors#runner-codes) | Kode setelah `yield` melempar error, melakukan yield kedua kalinya, atau tidak selesai dalam `shutdownTimeout` service. Eksekusi gagal dengan error pembersihan. Di `e2e mcp`, ringkasan penutupan sesi terakhir menyertakannya sebagai baris pembersihan. `openHost` mengembalikannya dari `host.close()`. |
+| [`SERVICE_STOP_FAILED`](/reference/errors#runner-codes) | Kode setelah `yield` melempar error, melakukan yield kedua kalinya, atau tidak selesai dalam `shutdownTimeout` service. Eksekusi gagal dengan error pembersihan. Di `e2e mcp`, ringkasan penutupan sesi terakhir menyertakannya sebagai baris pembersihan. |
 
-## Service di e2e mcp dan openHost
+## Service di e2e mcp
 
 `e2e mcp` memulai service milik file konfigurasi saat sesi pertama pada file
 itu dibuka dan menghentikannya saat sesi terakhir ditutup. Semua sesi pada
@@ -237,9 +234,6 @@ file itu berbagi service tersebut. Jika Anda mengedit konfigurasi saat sesi
 pada file itu masih terbuka, service yang berjalan tidak berubah. Perubahan
 Anda pada service berlaku setelah sesi terakhir pada file itu ditutup dan
 sesi baru dibuka.
-
-[`openHost`](/reference/runner#openhost) memulai service saat host dibuka.
-`host.close()` menghentikannya setelah proses aplikasi berhenti.
 
 ## Jalankan emulator API lokal
 

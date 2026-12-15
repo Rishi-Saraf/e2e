@@ -1,39 +1,39 @@
 /**
- * The `browser` fixture: the browser-shaped deterministic surface this engine
- * contributes. It lives here, not in core, because the harness knows the
- * engine contract and never a platform's fixture shape. Every async method
- * runs as a harness-recorded `browser.<method>` step; `expect(browser)` reaches the
- * matchers attached through `context.expectable`.
+ * The browser members on `context`: what a test asks of the browser rather than of a
+ * control on the page. It lives here, not in core, because the harness knows
+ * the engine contract and never a platform's shape. Every async method runs
+ * as a `browser.<method>` step bounded by the action timeout, or by the
+ * test's for a navigation; `expect(browser)` reaches the matchers
+ * attached through `expectable`.
  *
- * Layering rule: validation (`resolveUrl`, JSON checks, cookie URLs, the
+ * Layering rule: validation (URL resolution, JSON checks, cookie URLs, the
  * download trigger) runs outside `surface.guard`, so a runner error keeps its
  * classification and only Playwright faults are translated. The URL rule is
- * never re-implemented here: `context.app.resolveUrl` is the one place that
+ * never re-implemented here: `resolveNavigationUrl` is the one place that
  * says which URLs a test may open.
  */
 
-import type { Download, Request, Response, Route } from 'playwright-core';
-import type { ActionOptions, Expectable, JsonValue, Locator, Screen, TextMatch, WebResponse } from '@e2e-dev/core';
+import { openAsBlob } from 'node:fs';
+import { copyFile, mkdtemp } from 'node:fs/promises';
+import path from 'node:path';
+import type { Download, Page, Request, Response, Route } from 'playwright-core';
+import type { ActionOptions, JsonValue, Locator, TextMatch } from '@e2e-dev/core';
 import {
-  Deadline,
-  describePattern,
-  EngineError,
-  matchesText,
-  obj,
-  pollCondition,
+  guardKeyboard,
+  timeoutOption,
+  expectable,
   raceAbort,
-  stepTimeout,
+  waitDeadline,
   rejectUnknownOptions,
   TestError,
-  toTextPattern,
-  urlMatches,
   withTimeout,
-  type EngineFixtureContext,
-  type FixtureOperation,
-  type FixtureOperations,
-  type LocatorExpression,
+  type EngineCall,
+  type Expectable,
+  type WebResponse,
+  type EngineStepFactory,
+  type ViewportSize,
 } from '@e2e-dev/core/engine';
-import { classifyInputError } from './actions.ts';
+import { obj } from './objects.ts';
 import {
   clockInstallLabel,
   clockTicks,
@@ -49,8 +49,9 @@ import { cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies }
 import type { AttemptTab } from './attempt-session.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
-import { isTestErrorCode, message as causeMessage, translatePwError } from './support.ts';
-import { createPageMembers, requireSelector, type GotoOptions } from './page-members.ts';
+import { message as causeMessage, sanitizeFilename, translatePwError, traverseHistory } from './support.ts';
+import { callTimedOut } from './operation-budget.ts';
+import { gotoStep, historyStep, pageMembers, tabKeyboard, tabMouse, type GotoOptions } from './page-members.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type WebMedia } from './media.ts';
 import { lowercaseNames } from './protected-app.ts';
@@ -63,7 +64,8 @@ import {
   toWaitPattern,
   type NormalizedRoutePattern,
 } from './route-pattern.ts';
-import { describeExpectedUrl, urlPattern } from './url-glob.ts';
+import { urlPattern } from '@e2e-dev/dom';
+import { pageExpectation, readUrl, waitForUrlStep } from './expectation.ts';
 import type { BrowserName } from './browser-connection.ts';
 import type { PlaywrightSurface } from './surface.ts';
 import { createWebMcp, type WebMcp } from './webmcp.ts';
@@ -148,7 +150,7 @@ export interface RouteMatcher {
 }
 
 /** The response type `request` returns too, defined in core so the shapes cannot drift. */
-export type { WebResponse } from '@e2e-dev/core';
+export type { WebResponse } from '@e2e-dev/core/engine';
 
 /**
  * Reads the body once the response is known and keeps the outcome: a body
@@ -292,20 +294,6 @@ export interface BrowserExpectation {
 }
 
 /**
- * The screen scope `browser.frameLocator` returns. Every `Screen` query answers
- * from inside the frame, and because the frame's document is Playwright's,
- * the web-only escape hatches follow it in: `locator` for a CSS or XPath
- * selector on a control with no accessible name, `frameLocator` for a frame
- * nested inside this one.
- */
-export interface FrameScreen extends Screen {
-  /** Creates a web-only CSS or XPath locator inside this frame. */
-  locator(selector: string): Locator;
-  /** Creates a screen query scope inside an iframe nested in this frame. */
-  frameLocator(selector: string): FrameScreen;
-}
-
-/**
  * One tab of the browser the attempt drives: the attempt's own, one the app
  * opened, or one `browser.newTab` opened. The same tab is the same object for
  * the whole attempt.
@@ -330,8 +318,11 @@ export interface BrowserTab {
 }
 
 /**
- * The browser the attempt drives, showing one active tab. Navigation, reads,
- * `locator`, `frameLocator`, `evaluate`, the keyboard and mouse, and
+ * The deprecated `browser` fixture: the browser a context drives, showing
+ * one active tab. Its members are on `context` itself (`context.cookies()`)
+ * and on `screen` (`screen.navigate()`), and `name` and `version` are in `context.metadata`
+ * (`browser`, `version`).
+ * Navigation, reads, `evaluate`, the keyboard and mouse, and
  * `expect(browser)` act on the active tab, while `screen` stays on the first
  * one; cookies, routes, dialog handlers, `waitForResponse`, `waitForRequest`,
  * and `waitForDownload` cover the whole browser, every tab included. A tab the app opens (a `target="_blank"` link,
@@ -342,7 +333,7 @@ export interface BrowserTab {
  */
 export interface Browser extends Expectable<BrowserExpectation> {
   /**
-   * The browser the attempt drives, as the driver names it: the
+   * The browser the context drives, as the driver names it: the
    * `web({ browser })` value, and `chromium` for every browser the engine
    * attaches to over CDP (`connect`, a provider), whatever it is.
    */
@@ -353,7 +344,7 @@ export interface Browser extends Expectable<BrowserExpectation> {
    * `userAgent` does not change it.
    */
   readonly version: string;
-  /** Navigates to an allowed URL. */
+  /** @deprecated Use screen.navigate() to open a URL and wait for load. */
   goto(url: string, options?: GotoOptions): Promise<void>;
   /** Reloads the current document. */
   reload(options?: ActionOptions): Promise<void>;
@@ -367,14 +358,6 @@ export interface Browser extends Expectable<BrowserExpectation> {
   title(): Promise<string>;
   /** Waits for the current URL to match. */
   waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
-  /**
-   * Creates a web-only CSS or XPath locator. With `within`, the selector runs
-   * from each element that locator matches, like Playwright's
-   * `within.locator(selector)`, and inside its frame.
-   */
-  locator(selector: string, options?: { within?: Locator }): Locator;
-  /** Creates a screen query scope inside one iframe. */
-  frameLocator(selector: string): FrameScreen;
   /** Evaluates trusted test code in the page: a function, or a string expression whose value is returned, called first if it is a function. */
   evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
   /** Evaluates trusted test code with one required JSON-safe argument. */
@@ -464,7 +447,7 @@ export interface Browser extends Expectable<BrowserExpectation> {
    * opens after it starts, which can be one an earlier action opened whose
    * page loaded only now. Rejects with `ACTION_FAILED` when no tab opens
    * within the timeout, naming the page when a tab was still loading it.
-   * @deprecated Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `browser` must act on it. Removed no earlier than June 7, 2027.
+   * @deprecated Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `context` must act on it. Removed no earlier than June 7, 2027.
    */
   waitForPopup(trigger: () => Promise<void>, options?: { timeout?: number }): Promise<BrowserTab>;
   /**
@@ -476,12 +459,12 @@ export interface Browser extends Expectable<BrowserExpectation> {
   waitForDownload(
     trigger: () => Promise<void>,
     options?: { timeout?: number },
-  ): Promise<{ path: string; absolutePath: string; suggestedFilename: string }>;
+  ): Promise<DownloadedFile>;
   /** Runs one trigger and waits for the requested number of completed downloads, in whichever tabs they start. */
   waitForDownloads(
     trigger: () => Promise<void>,
     options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; absolutePath: string; suggestedFilename: string }[]>;
+  ): Promise<readonly DownloadedFile[]>;
   /** Viewport-level keyboard, for whatever has focus. */
   readonly keyboard: {
     /** Sends one key. */
@@ -523,7 +506,7 @@ export interface Browser extends Expectable<BrowserExpectation> {
    * Controls time in the attempt's pages, as Playwright's `page.clock` does:
    * `Date`, timers, and `requestAnimationFrame` in every tab and frame, the
    * ones the app opens included. It covers the whole browser, survives
-   * navigation, `app.restart()`, and `app.clearState()`, and ends with the
+   * navigation, `app.open({ restart: true })`, and `context.storage.clear()`, and ends with the
    * attempt.
    */
   readonly clock: BrowserClock;
@@ -535,28 +518,50 @@ interface StoredRoute {
   readonly predicate: (url: URL) => boolean;
 }
 
-/** A saved download as `waitForDownload` and `waitForDownloads` return it. */
-type DownloadedFile = { path: string; absolutePath: string; suggestedFilename: string };
+/** A saved download as `waitForDownload` and `waitForDownloads` return it: the absolute path of the file, and the name the app suggested. */
+export interface DownloadedFile {
+  readonly path: string;
+  readonly suggestedFilename: string;
+}
+
+type Options = { timeout?: number } | undefined;
+
+/** The error a trigger threw, so a wait's translation keeps its classification: the trigger is test code. */
+function keepTriggerFailure(failure: () => { cause: unknown } | undefined): (cause: unknown, label: string) => Error {
+  return (cause, label) => {
+    const trigger = failure();
+    if (trigger !== undefined && Object.is(cause, trigger.cause)) throw cause;
+    return translatePwError(cause, label);
+  };
+}
+
+/**
+ * What a trigger wait that failed throws: the trigger's own failure as it
+ * was, else its timeout message when the call's budget ran out first.
+ */
+function timeoutUnlessTrigger(call: EngineCall, cause: unknown, triggerFailure: { cause: unknown } | undefined, timedOut: () => TestError): unknown {
+  if (triggerFailure !== undefined && Object.is(cause, triggerFailure.cause)) return cause;
+  return callTimedOut(call) ? timedOut() : cause;
+}
 
 /**
  * Runs `trigger` once and saves the first `count` downloads it starts, in
- * start order, each attached as a `download` artifact. One budget bounds the
- * start, completion and save of every file; on failure the unfinished
- * downloads are canceled and nothing is attached after it.
+ * start order, into the handle's directory, and reports each as a
+ * `download` event, a blob of the saved file, for the attempt's folder. One budget bounds the start,
+ * completion and save of every file; on failure the unfinished downloads are
+ * canceled and nothing is reported after it.
  */
 async function collectDownloads(
   surface: PlaywrightSurface,
-  context: EngineFixtureContext,
+  call: EngineCall,
   trigger: () => Promise<void>,
   count: number,
-  timeout: number | undefined,
-  api: 'browser.waitForDownload' | 'browser.waitForDownloads',
+  api: 'context.waitForDownload' | 'context.waitForDownloads',
 ): Promise<DownloadedFile[]> {
-  const operation = context.operation(stepTimeout(timeout, api));
-  const waitMs = operation.timeoutMs;
-  const deadline = new Deadline(waitMs);
+  const deadline = waitDeadline(call.timeoutMs);
+  const waitMs = Math.round(deadline.remaining());
   const scope = new AbortController();
-  const signal = AbortSignal.any([operation.signal, scope.signal]);
+  const signal = AbortSignal.any([call.signal, scope.signal]);
   const started: Download[] = [];
   let triggerFailure: { cause: unknown } | undefined;
   let triggerMs: number | undefined;
@@ -574,7 +579,7 @@ async function collectDownloads(
     if (scope.signal.aborted || deadline.expired()) throw timedOut();
   };
   try {
-    return await withTimeout(surface.guard({ ...operation, signal }, 'download', async (currentOperation) => {
+    return await withTimeout(surface.guard({ ...call, signal }, 'download', async (currentOperation) => {
       requireOpen();
       const browserContext = surface.requireContext();
       const remote = surface.remoteDownloads();
@@ -597,25 +602,36 @@ async function collectDownloads(
       }
       triggerMs = Date.now() - triggerStart;
       await raceAbort(received, currentOperation.signal, 'download');
+      const dir = await mkdtemp(path.join(surface.dir, 'download-'));
       const files: DownloadedFile[] = [];
-      for (const download of started) {
+      for (const [index, download] of started.entries()) {
         const suggestedFilename = download.suggestedFilename();
-        const { relative, absolute } = surface.artifactPath('downloads', suggestedFilename, '');
-        if (remote === undefined) await saveLocally(download, absolute, surface.unservedDownloads());
-        else await saveFromBrowser(download, remote, absolute, currentOperation.signal);
+        const file = path.join(dir, `${String(index + 1)}-${sanitizeFilename(suggestedFilename)}`);
+        if (remote === undefined) await saveLocally(download, file, surface.unservedDownloads());
+        else await saveFromBrowser(download, remote, file, currentOperation.signal);
         if (currentOperation.signal.aborted) throw timedOut();
-        context.attachArtifact('download', relative);
-        files.push({ path: relative, absolutePath: absolute, suggestedFilename });
+        files.push({ path: file, suggestedFilename });
       }
+      // Every file is opened before any is reported, and none is once the wait gave up: a late one reports nothing into a later step.
+      // The report reads a copy of its own, so a test that moves or deletes its file right away loses nothing.
+      const copies = await mkdtemp(path.join(surface.dir, 'download-report-'));
+      const opened: Blob[] = [];
+      for (const [index, { path: saved }] of files.entries()) {
+        requireOpen();
+        const copy = path.join(copies, path.basename(saved) || String(index + 1));
+        await copyFile(saved, copy);
+        opened.push(await openAsBlob(copy));
+      }
+      requireOpen();
+      if (currentOperation.signal.aborted) throw timedOut();
       finished = true;
+      for (const [index, { suggestedFilename }] of files.entries()) surface.emit({ type: 'download', data: opened[index]!, suggestedFilename });
       return files;
-    }, (cause, label) => {
-      // The trigger is test code, so its errors keep their original classification.
-      if (triggerFailure !== undefined && Object.is(cause, triggerFailure.cause)) throw cause;
-      return translatePwError(cause, label);
-    }, 'test-code'), deadline.remaining(), timedOut);
+    }, keepTriggerFailure(() => triggerFailure), 'test-code'), deadline.remaining(), timedOut);
+  } catch (cause) {
+    throw timeoutUnlessTrigger(call, cause, triggerFailure, timedOut);
   } finally {
-    // The owner closes even when a trigger never settles; late work cannot attach artifacts.
+    // The owner closes even when a trigger never settles; late work cannot report a download.
     scope.abort();
     stopListening();
     if (!finished) {
@@ -630,16 +646,10 @@ async function collectDownloads(
  * wait for the tab is bounded apart from it. A timeout names the page a tab
  * was still loading, if any, as such a tab has no page to show yet.
  */
-async function waitForTab(
-  surface: PlaywrightSurface,
-  context: EngineFixtureContext,
-  trigger: () => Promise<void>,
-  timeout: number | undefined,
-): Promise<AttemptTab> {
+async function waitForTab(surface: PlaywrightSurface, call: EngineCall, trigger: () => Promise<void>): Promise<AttemptTab> {
   const api = 'browser.waitForPopup';
-  const operation = context.operation(stepTimeout(timeout, api));
-  const waitMs = operation.timeoutMs;
-  const deadline = new Deadline(waitMs);
+  const deadline = waitDeadline(call.timeoutMs);
+  const waitMs = Math.round(deadline.remaining());
   const scope = new AbortController();
   let triggerFailure: { cause: unknown } | undefined;
   let triggerMs: number | undefined;
@@ -655,7 +665,7 @@ async function waitForTab(
     );
   };
   try {
-    return await withTimeout(surface.guard({ ...operation, signal: AbortSignal.any([operation.signal, scope.signal]) }, 'popup', async (current) => {
+    return await withTimeout(surface.guard({ ...call, signal: AbortSignal.any([call.signal, scope.signal]) }, 'popup', async (current) => {
       const popup = surface.nextPopup(current.signal);
       ({ loading } = popup);
       const { opened } = popup;
@@ -669,50 +679,79 @@ async function waitForTab(
       }
       triggerMs = Date.now() - triggerStart;
       return await opened;
-    }, (cause, label) => {
-      // The trigger is test code, so its errors keep their original classification.
-      if (triggerFailure !== undefined && Object.is(cause, triggerFailure.cause)) throw cause;
-      return translatePwError(cause, label);
-    }, 'test-code'), deadline.remaining(), timedOut);
+    }, keepTriggerFailure(() => triggerFailure), 'test-code'), deadline.remaining(), timedOut);
+  } catch (cause) {
+    throw timeoutUnlessTrigger(call, cause, triggerFailure, timedOut);
   } finally {
     scope.abort();
   }
 }
 
-/** Builds the `browser` fixture for one attempt over the shared surface. */
-export function createBrowserFixture(surface: PlaywrightSurface, context: EngineFixtureContext): Browser {
-  const latch = surface.latch;
+/** The `Browser` members that are deprecated on arrival, kept on the deprecated `browser` only: screens replace them on `context`. */
+type DeprecatedBrowserMember = 'tabs' | 'newTab' | 'waitForPopup';
+
+/** What `screen` holds on a web target instead of `context`: the tab's navigation, reads, keyboard, and mouse. */
+type ScreenBrowserMember = 'goto' | 'reload' | 'back' | 'forward' | 'url' | 'title' | 'waitForURL' | 'evaluate' | 'keyboard' | 'mouse';
+
+/**
+ * What a web context adds to `context`, flat: every `Browser` member but
+ * `name` and `version`, which `context.metadata` holds, the tab calls
+ * `context.screens()`, `context.newScreen()`, and `context.waitForScreen()`
+ * replace, and what `screen` holds.
+ */
+export type BrowserMembers = Omit<Browser, 'name' | 'version' | DeprecatedBrowserMember | ScreenBrowserMember | keyof Expectable<BrowserExpectation>>;
+
+/** What `context.metadata` reads on a web target. */
+export interface WebMetadata {
+  /** The browser the context drives, as `Browser.name` names it. */
+  readonly browser: BrowserName;
+  /** The version the running browser reports, as `Browser.version`. */
+  readonly version: string;
+}
+
+/** What a web handle adds over a context: its flat members, its metadata, and the deprecated `browser` fixture. */
+export interface WebBrowserParts {
+  readonly members: BrowserMembers;
+  readonly metadata: WebMetadata;
+  readonly browser: Browser;
+}
+
+/** Builds what a web handle adds over a context: the members `context` and the deprecated `browser` share. */
+export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): WebBrowserParts {
+  const { handlers } = surface;
   const routes: StoredRoute[] = [];
-  /** One handle per tab, so the same tab is the same object for the attempt. */
+  /** One handle per tab, so the same tab is the same object for the context. */
   const tabHandles = new WeakMap<AttemptTab, BrowserTab>();
-  const tabAction: FixtureOperation = { kind: 'resource' };
-  /** The handle a test holds for one of the attempt's tabs. */
+  /** The handle a test holds for one of the context's tabs. */
   const tabHandle = (tab: AttemptTab): BrowserTab => {
     const known = tabHandles.get(tab);
     if (known !== undefined) return known;
-    const handle = context.fixture<BrowserTab>('tab', {
-      url: () => surface.guard(context.operation(), 'url', async () => tab.page.url()),
-      title: () => surface.guard(context.operation(), 'title', () => tab.page.title()),
+    const handle: BrowserTab = {
+      url: step({ name: 'tab.url' }, (call) => surface.guard(call, 'url', async () => tab.page.url())),
+      title: step({ name: 'tab.title' }, (call) => surface.guard(call, 'title', () => tab.page.title())),
       isActive: () => surface.shownTab() === tab,
       isClosed: () => tab.page.isClosed(),
-      activate: () => surface.showTab(tab, context.operation()),
-      close: () => surface.closeTab(tab, context.operation()),
-    }, { url: tabAction, title: tabAction, activate: tabAction, close: tabAction });
+      activate: step({ name: 'tab.activate' }, (call) => surface.showTab(tab, call)),
+      close: step({ name: 'tab.close' }, (call) => surface.closeTab(tab, call)),
+    };
     tabHandles.set(tab, handle);
     return handle;
   };
 
   /**
-   * Runs one checked clock call as the step's operation. `pauseAt` is
-   * compared with the page clock first: Playwright logs a call for the next
-   * documents before it runs it, so a time it refused would still move them.
+   * One checked clock call as a step. `pauseAt` is compared with the page
+   * clock first: Playwright logs a call for the next documents before it
+   * runs it, so a time it refused would still move them.
    */
-  const runClock = (call: ClockCall): Promise<void> => {
-    const label = `browser.clock.${call.method}`;
-    return surface.guard(context.operation(), label, async () => {
-      if (call.method === 'pauseAt' && call.ms < ((await surface.clockNow()) ?? -Infinity)) throw pausedInThePast(label);
-      await surface.clock(call);
-    }, (cause) => translateClockError(cause, label, call.method));
+  const clockStep = <Args extends unknown[]>(method: ClockCall['method'], label: ((...args: Args) => string) | undefined, build: (...args: Args) => ClockCall) => {
+    const name = `context.clock.${method}`;
+    return step<Args, void>({ name, ...(label === undefined ? {} : { label }) }, (call, ...args) => {
+      const clockCall = build(...args);
+      return surface.guard(call, name, async () => {
+        if (clockCall.method === 'pauseAt' && clockCall.ms < ((await surface.clockNow()) ?? -Infinity)) throw pausedInThePast(name);
+        await surface.clock(clockCall);
+      }, (cause) => translateClockError(cause, name, clockCall.method));
+    });
   };
 
   /** Unregisters the stored routes `match` selects, newest first. */
@@ -727,23 +766,16 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
 
   /**
    * Relative URLs and URL matching need the configured base. Resolving the
-   * empty reference yields the base itself, and lets the harness raise
-   * `APP_URL_REQUIRED` when there is none.
+   * empty reference yields the base itself, and raises `APP_URL_REQUIRED`
+   * when there is none.
    */
-  const baseHref = (): string => context.app.resolveUrl('');
+  const baseHref = (): string => resolveUrl('');
 
-  /** The calls each `screen` has too, here on the tab shown. */
-  const tabCalls = createPageMembers(surface, context, 'browser');
-  const { navigation } = tabCalls;
+  const currentTitle = (call: EngineCall): Promise<string> => surface.guard(call, 'title', () => surface.requirePage().title());
 
-  /** An assertion-style budget: the given timeout or the assertion timeout, clamped to the test. */
-  const deadlineFor = (timeout: number | undefined, api: string): Deadline =>
-    new Deadline(context.operation(stepTimeout(timeout, api) ?? context.timeouts.assertion).timeoutMs);
+  /** A navigation step of the shown tab: the navigation budget unless its options name one. */
+  const navigation = (name: 'reload' | 'back' | 'forward', run: (page: Page, call: EngineCall) => Promise<unknown>) => historyStep(surface, step, `context.${name}`, run);
 
-  const currentUrl = tabCalls.url;
-  /** The page title, read within the action timeout or, for a matcher poll, within the poll's deadline. */
-  const currentTitle = (deadline?: Deadline) =>
-    surface.guard(context.operation(deadline?.remaining()), 'title', () => surface.requirePage().title());
   /**
    * What Playwright's waiter calls with each candidate of `waitForResponse`
    * or `waitForRequest`: the test's predicate over the candidate's view, or
@@ -765,6 +797,15 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
     };
   };
 
+  const readBody = step({ name: 'context.waitForResponse.body' }, (call, start: () => Promise<() => Promise<Buffer>>) => {
+    const waitMs = Math.round(waitDeadline(call.timeoutMs).remaining());
+    return raceAbort(
+      withTimeout(start(), waitMs, () => new TestError('ACTION_FAILED', `waitForResponse: response body did not finish within ${waitMs}ms`)),
+      call.signal,
+      'waitForResponse body',
+    );
+  });
+
   /**
    * The `PageResponse` over one response a wait saw. Its body is read once,
    * when first asked for. While the wait runs, a read is bounded by
@@ -772,10 +813,9 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
    * that reads it; a read still pending when the wait ends is cancelled with
    * it, unless its response is the one the wait returns. `settle` starts
    * reading that response at once, while the browser still holds the body. A
-   * read that starts after the wait, on any response it saw, and a read of the
-   * returned response the predicate left pending, wait on a budget of their
-   * own: the timeout bounds the match, never a body still streaming in behind
-   * headers that already arrived.
+   * read that starts after the wait is a step of its own on the action
+   * budget: the wait's timeout bounds the match, never a body still
+   * streaming in behind headers that already arrived.
    */
   const responseView = (response: Response, waitSignal: AbortSignal) => {
     let started: Promise<() => Promise<Buffer>> | undefined;
@@ -791,14 +831,7 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
         });
         if (inWait) return inWait();
       }
-      const { signal, timeoutMs } = context.operation();
-      const bytes = await raceAbort(
-        withTimeout(start(), timeoutMs, () =>
-          new TestError('ACTION_FAILED', `waitForResponse: response body did not finish within ${timeoutMs}ms`)),
-        signal,
-        'waitForResponse body',
-      );
-      return bytes();
+      return (await readBody(start))();
     };
     const view: PageResponse = { ...webResponse(response, read), request: webRequest(response.request()) };
     return {
@@ -812,208 +845,195 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
     };
   };
 
-  const expectationDeps: ExpectationDeps = { currentUrl, currentTitle, baseHref, deadlineFor, context };
-  const expectation = createBrowserExpectation(expectationDeps);
+  const expectation = pageExpectation(step, { url: (call) => readUrl(surface, call), title: currentTitle, baseHref });
 
-  const identity = surface.browserIdentity(() => context.signal);
-
-  const browser: Omit<Browser, keyof Expectable<BrowserExpectation>> = {
-    get name() {
-      return identity().name;
-    },
-    get version() {
-      return identity().version;
-    },
-    goto: tabCalls.goto,
-    reload: (options) =>
-      navigation('browser.reload', options, (operation) => surface.navigating(operation, (page) => page.reload({ waitUntil: 'load', timeout: operation.timeoutMs }))),
-    back: (options) =>
-      navigation('browser.back', options, (operation) => surface.navigating(operation, (page) => page.goBack({ waitUntil: 'load', timeout: operation.timeoutMs }))),
-    forward: (options) =>
-      navigation('browser.forward', options, (operation) => surface.navigating(operation, (page) => page.goForward({ waitUntil: 'load', timeout: operation.timeoutMs }))),
-    url: () => currentUrl(),
-    title: () => currentTitle(),
-    waitForURL: (url, options) => {
-      rejectUnknownOptions('browser.waitForURL', options, ['timeout']);
-      return waitForUrl(expectationDeps, url, options?.timeout);
-    },
-    locator: tabCalls.locator,
-    frameLocator: (selector) => frameScreen(context, [requireSelector('browser.frameLocator', selector)]),
-    evaluate: tabCalls.evaluate,
-    async addInitScript(script: unknown, ...rest: unknown[]) {
-      const source = await testInitScriptSource(script, rest.length === 0 ? undefined : { arg: rest[0] }, (file) => surface.projectPath(file));
-      await surface.guard(context.operation(), 'addInitScript', () => surface.addInitScript(source));
-    },
-    route(pattern, handler) {
-      const wirePattern = toRoutePattern('browser.route', pattern);
-      const { matches } = urlPattern(wirePattern.url, baseHref);
-      const predicate = (url: URL) => matches(url.href);
-      // Playwright never surfaces a throwing route handler to the test, so a
-      // contract violation (no decision, two decisions) or a failing handler
-      // is latched on the surface and fails the next step with its real cause.
-      const handleRoute = async (route: Route): Promise<void> => {
-        let decided = false;
-        const request = route.request();
-        // Noted before the abort, so a navigation it fails reads as aborted by the test.
-        const abort = async (): Promise<void> => {
-          surface.noteRouteAbort(request);
-          await route.abort();
-        };
-        const decide = (name: string) => {
-          if (decided) {
-            throw new TestError('ACTION_FAILED', `route handler already decided; ${name} called twice`);
-          }
-          decided = true;
-        };
-        // Validation runs before `decide`, so a rejected option leaves the
-        // request to the abort below. A Playwright call that fails after the
-        // decision aborts too, rather than leaving the page's request pending.
-        const decideWith = async (name: string, act: () => Promise<void>): Promise<void> => {
-          decide(name);
-          try {
-            await act();
-          } catch (cause) {
-            await abort().catch(() => undefined);
-            throw cause;
-          }
-        };
-        const publicRoute: WebRoute = {
-          request: webRequest(request),
-          fetch: async (...args: unknown[]) => {
-            requireNoArguments('route.fetch', args);
-            return surface.guard(context.operation(), 'route.fetch', async currentOperation => {
-              const configured = surface.configuredHeaders(request.url());
-              const response = await route.fetch({
-                headers: { ...lowercaseNames(request.headers()), ...configured },
-                timeout: currentOperation.timeoutMs,
-                maxRedirects: 0,
-              });
-              try {
-                return webResponse(response, await readResponseBody('route.fetch', () => response.body()));
-              } finally {
-                await response.dispose();
-              }
-            });
-          },
-          fulfill: async (response) => {
-            const decision = parseFulfill(response, (file) => surface.projectPath(file));
-            await decideWith('fulfill', () => route.fulfill({
-              ...decision,
-              ...(decision.json === undefined && decision.path === undefined && decision.body === undefined
-                ? { body: '' }
-                : {}),
-            }));
-          },
-          continue: async (overrides) => {
-            const { headers, ...decision } = parseContinue(overrides, request.url(), context.app.resolveUrl);
-            // `continue` skips every route registered before this one, the
-            // configured-headers route included, so it merges those headers itself.
-            const configured = surface.configuredHeaders(decision.url ?? request.url());
-            await decideWith('continue', () => route.continue({
-              ...decision,
-              ...(headers === undefined && configured === undefined
-                ? {}
-                : { headers: { ...lowercaseNames(headers ?? request.headers()), ...configured } }),
-            }));
-          },
-          fallback: async (...args: unknown[]) => {
-            requireNoArguments('route.fallback', args);
-            await decideWith('fallback', () => route.fallback());
-          },
-          abort: async (...args: unknown[]) => {
-            requireNoArguments('route.abort', args);
-            await decideWith('abort', abort);
-          },
-        };
+  const route = (pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>, call: EngineCall): Promise<void> => {
+    const wirePattern = toRoutePattern('context.route', pattern);
+    const { matches } = urlPattern(wirePattern.url, baseHref);
+    const predicate = (url: URL) => matches(url.href);
+    /** `route.fetch`, bounded by the action timeout of the step that registered the route, as no step awaits a handler. */
+    const fetchMs = call.timeoutMs;
+    // Playwright never surfaces a throwing route handler to the test, so a
+    // contract violation (no decision, two decisions) or a failing handler
+    // goes out as the handle's error event, which fails the next step with its real cause.
+    const handleRoute = async (pwRoute: Route): Promise<void> => {
+      let decided = false;
+      const request = pwRoute.request();
+      // Noted before the abort, so a navigation it fails reads as aborted by the test.
+      const abort = async (): Promise<void> => {
+        surface.noteRouteAbort(request);
+        await pwRoute.abort();
+      };
+      const decide = (name: string) => {
+        if (decided) {
+          throw new TestError('ACTION_FAILED', `route handler already decided; ${name} called twice`);
+        }
+        decided = true;
+      };
+      // Validation runs before `decide`, so a rejected option leaves the
+      // request to the abort below. A Playwright call that fails after the
+      // decision aborts too, rather than leaving the page's request pending.
+      const decideWith = async (name: string, act: () => Promise<void>): Promise<void> => {
+        decide(name);
         try {
-          await handler(publicRoute);
-          if (!decided) {
-            throw new TestError(
-              'ACTION_FAILED',
-              'route handler returned without calling fulfill, continue, fallback, or abort',
-            );
-          }
+          await act();
         } catch (cause) {
-          latch.latch(
-            cause instanceof Error
-              ? cause
-              : new TestError('ACTION_FAILED', `route handler failed: ${causeMessage(cause)}`),
-          );
-          if (!decided) await abort().catch(() => undefined);
+          await abort().catch(() => undefined);
+          throw cause;
         }
       };
-      // Tracked so the attempt end waits for a handler still running and
-      // collects what it latched.
-      const pwHandler = (route: Route): Promise<void> => {
-        // A route narrowed to another method steps aside for the routes
-        // registered before it, exactly as if its URL predicate had not
-        // matched: the request still reaches an older route, or the network.
-        if (!routeMethodMatches(wirePattern, route.request().method())) {
-          // Nothing awaits a route handler; a fallback that fails because the
-          // page closed under the request is dropped, as the configured
-          // headers route drops its own.
-          return route.fallback().catch(() => undefined);
-        }
-        const work = handleRoute(route);
-        latch.track('route', work);
-        return work;
+      const publicRoute: WebRoute = {
+        request: webRequest(request),
+        fetch: async (...args: unknown[]) => {
+          requireNoArguments('route.fetch', args);
+          const operation = { signal: AbortSignal.timeout(fetchMs), timeoutMs: fetchMs, origin: call.origin };
+          return surface.guard(operation, 'route.fetch', async (currentOperation) => {
+            const configured = surface.configuredHeaders(request.url());
+            const response = await pwRoute.fetch({
+              headers: { ...lowercaseNames(request.headers()), ...configured },
+              timeout: currentOperation.timeoutMs,
+              maxRedirects: 0,
+            });
+            try {
+              return webResponse(response, await readResponseBody('route.fetch', () => response.body()));
+            } finally {
+              await response.dispose();
+            }
+          });
+        },
+        fulfill: async (response) => {
+          const decision = parseFulfill(response, (file) => surface.projectPath(file));
+          await decideWith('fulfill', () => pwRoute.fulfill({
+            ...decision,
+            ...(decision.json === undefined && decision.path === undefined && decision.body === undefined
+              ? { body: '' }
+              : {}),
+          }));
+        },
+        continue: async (overrides) => {
+          const { headers, ...decision } = parseContinue(overrides, request.url(), resolveUrl);
+          // `continue` skips every route registered before this one, the
+          // configured-headers route included, so it merges those headers itself.
+          const configured = surface.configuredHeaders(decision.url ?? request.url());
+          await decideWith('continue', () => pwRoute.continue({
+            ...decision,
+            ...(headers === undefined && configured === undefined
+              ? {}
+              : { headers: { ...lowercaseNames(headers ?? request.headers()), ...configured } }),
+          }));
+        },
+        fallback: async (...args: unknown[]) => {
+          requireNoArguments('route.fallback', args);
+          await decideWith('fallback', () => pwRoute.fallback());
+        },
+        abort: async (...args: unknown[]) => {
+          requireNoArguments('route.abort', args);
+          await decideWith('abort', abort);
+        },
       };
-      return surface.guard(context.operation(), 'route', async () => {
-        routes.push({ pattern: wirePattern, pwHandler, predicate });
-        await surface.route(predicate, pwHandler);
-      });
-    },
-    unroute(pattern) {
-      const wirePattern = toRoutePattern('browser.unroute', pattern);
-      return surface.guard(context.operation(), 'unroute', () =>
-        removeRoutes(stored => routePatternsEqual(stored.pattern, wirePattern)));
-    },
-    unrouteAll() {
-      return surface.guard(context.operation(), 'unrouteAll', () => removeRoutes(() => true));
-    },
-    waitForResponse(pattern, options) {
-      rejectUnknownOptions('browser.waitForResponse', options, ['timeout']);
-      const failures = predicateFailures();
-      const match = waitMatcher(toWaitPattern('browser.waitForResponse', pattern), (response: Response) => response.request(), failures);
-      const operation = context.operation(stepTimeout(options?.timeout, 'browser.waitForResponse'));
-      return surface.guard(operation, 'waitForResponse', async (currentOperation) => {
-        // On the context: the tab that answers need not be the active one, as `screen` stays on the first.
-        const browserContext = surface.requireContext();
-        // Ends the body reads of the responses the wait passed over once it settles,
-        // so a predicate still reading one stops instead of holding it for the attempt.
-        const waited = new AbortController();
-        const reads = AbortSignal.any([currentOperation.signal, waited.signal]);
-        try {
-          const view = viewOnce((response: Response) => responseView(response, reads));
-          const response = await browserContext.waitForEvent('response', {
-            predicate: match((candidate) => view(candidate).response),
+      try {
+        await handler(publicRoute);
+        if (!decided) {
+          throw new TestError('ACTION_FAILED', 'route handler returned without calling fulfill, continue, fallback, or abort');
+        }
+      } catch (cause) {
+        handlers.fail(cause instanceof Error ? cause : new TestError('ACTION_FAILED', `route handler failed: ${causeMessage(cause)}`));
+        if (!decided) await abort().catch(() => undefined);
+      }
+    };
+    // Tracked so `flush` waits for a handler still running.
+    const pwHandler = (pwRoute: Route): Promise<void> => {
+      // A route narrowed to another method steps aside for the routes
+      // registered before it, exactly as if its URL predicate had not
+      // matched: the request still reaches an older route, or the network.
+      if (!routeMethodMatches(wirePattern, pwRoute.request().method())) {
+        // Nothing awaits a route handler; a fallback that fails because the
+        // page closed under the request is dropped, as the configured
+        // headers route drops its own.
+        return pwRoute.fallback().catch(() => undefined);
+      }
+      const work = handleRoute(pwRoute);
+      handlers.track('route', work);
+      return work;
+    };
+    return surface.guard(call, 'route', async () => {
+      routes.push({ pattern: wirePattern, pwHandler, predicate });
+      await surface.route(predicate, pwHandler);
+    });
+  };
+
+  const resize = step<[size: ViewportSize], void>(
+    { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: surface.worker.settings.deviceScaleFactor ?? 1 }) },
+    (call, size) => surface.guard(call, 'setViewport', () => surface.setViewport(size)),
+  );
+
+  const members: Omit<Browser, 'name' | 'version' | keyof Expectable<BrowserExpectation>> = {
+    ...pageMembers(surface, step, 'browser'),
+    goto: gotoStep(surface, step),
+    reload: navigation('reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),
+    back: navigation('back', (page, call) => traverseHistory(page, 'back', surface.browserName, call)),
+    forward: navigation('forward', (page, call) => traverseHistory(page, 'forward', surface.browserName, call)),
+    title: step({ name: 'browser.title' }, (call) => currentTitle(call)),
+    waitForURL: waitForUrlStep(surface, step, 'browser.waitForURL', resolveUrl),
+    addInitScript: step({ name: 'context.addInitScript', label: (script) => initScriptLabel(script) }, async (call, script: unknown, ...rest: unknown[]) => {
+      const source = await testInitScriptSource(script, rest.length === 0 ? undefined : { arg: rest[0] }, (file) => surface.projectPath(file));
+      await surface.guard(call, 'addInitScript', () => surface.addInitScript(source));
+    }) as Browser['addInitScript'],
+    route: step<[pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>], void>({ name: 'context.route', label: (pattern) => patternLabel(pattern) }, (call, pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>) => route(pattern, handler, call)),
+    unroute: step({ name: 'context.unroute', label: (pattern) => patternLabel(pattern) }, (call, pattern: string | RegExp | RouteMatcher) => {
+      const wirePattern = toRoutePattern('context.unroute', pattern);
+      return surface.guard(call, 'unroute', () => removeRoutes((stored) => routePatternsEqual(stored.pattern, wirePattern)));
+    }),
+    unrouteAll: step({ name: 'context.unrouteAll' }, (call) => surface.guard(call, 'unrouteAll', () => removeRoutes(() => true))),
+    waitForResponse: step<[pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>), options?: Options], PageResponse>(
+      { name: 'context.waitForResponse', label: (pattern) => patternLabel(pattern), timeout: (_pattern, options) => timeoutOption(options) },
+      (call, pattern: string | RegExp | RouteMatcher | ((response: PageResponse) => boolean | Promise<boolean>), options?: Options) => {
+        rejectUnknownOptions('context.waitForResponse', options, ['timeout']);
+        const failures = predicateFailures();
+        const match = waitMatcher(toWaitPattern('context.waitForResponse', pattern), (response: Response) => response.request(), failures);
+        const wait = { ...call, timeoutMs: waitDeadline(call.timeoutMs).remaining() };
+        return surface.guard(wait, 'waitForResponse', async (currentOperation) => {
+          // On the context: the tab that answers need not be the active one, as `screen` stays on the first.
+          const browserContext = surface.requireContext();
+          // Ends the body reads of the responses the wait passed over once it settles,
+          // so a predicate still reading one stops instead of holding it for the context.
+          const waited = new AbortController();
+          const reads = AbortSignal.any([currentOperation.signal, waited.signal]);
+          try {
+            const view = viewOnce((response: Response) => responseView(response, reads));
+            const response = await browserContext.waitForEvent('response', {
+              predicate: match((candidate) => view(candidate).response),
+              timeout: currentOperation.timeoutMs,
+              signal: currentOperation.signal,
+            });
+            return view(response).settle();
+          } finally {
+            waited.abort();
+          }
+        }, failures.translate);
+      },
+    ),
+    waitForRequest: step<[pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>), options?: Options], WebRequest>(
+      { name: 'context.waitForRequest', label: (pattern) => patternLabel(pattern), timeout: (_pattern, options) => timeoutOption(options) },
+      (call, pattern: string | RegExp | RouteMatcher | ((request: WebRequest) => boolean | Promise<boolean>), options?: Options) => {
+        rejectUnknownOptions('context.waitForRequest', options, ['timeout']);
+        const failures = predicateFailures();
+        const match = waitMatcher(toWaitPattern('context.waitForRequest', pattern), (request: Request) => request, failures);
+        const wait = { ...call, timeoutMs: waitDeadline(call.timeoutMs).remaining() };
+        return surface.guard(wait, 'waitForRequest', async (currentOperation) => {
+          const view = viewOnce(webRequest);
+          const request = await surface.requireContext().waitForEvent('request', {
+            predicate: match(view),
             timeout: currentOperation.timeoutMs,
             signal: currentOperation.signal,
           });
-          return view(response).settle();
-        } finally {
-          waited.abort();
-        }
-      }, failures.translate);
-    },
-    waitForRequest(pattern, options) {
-      rejectUnknownOptions('browser.waitForRequest', options, ['timeout']);
-      const failures = predicateFailures();
-      const match = waitMatcher(toWaitPattern('browser.waitForRequest', pattern), (request: Request) => request, failures);
-      const operation = context.operation(stepTimeout(options?.timeout, 'browser.waitForRequest'));
-      return surface.guard(operation, 'waitForRequest', async (currentOperation) => {
-        const view = viewOnce(webRequest);
-        const request = await surface.requireContext().waitForEvent('request', {
-          predicate: match(view),
-          timeout: currentOperation.timeoutMs,
-          signal: currentOperation.signal,
-        });
-        return view(request);
-      }, failures.translate);
-    },
-    cookies(urls) {
-      const targets = resolveCookieUrls(urls, context.app.resolveUrl);
-      return surface.guard(context.operation(), 'cookies', async () => {
+          return view(request);
+        }, failures.translate);
+      },
+    ),
+    cookies: step({ name: 'context.cookies', label: cookieUrlsLabel }, (call, urls?: string | readonly string[]) => {
+      const targets = resolveCookieUrls(urls, resolveUrl);
+      return surface.guard(call, 'cookies', async () => {
         // The driver reads an empty list as no filter; a list that came out
         // empty must not widen to every site's cookies.
         const cookies = targets?.length === 0 ? [] : await surface.requireContext().cookies(targets);
@@ -1030,8 +1050,8 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
           }),
         );
       });
-    },
-    setCookies(cookies) {
+    }),
+    setCookies: step({ name: 'context.setCookies' }, (call, cookies: readonly Cookie[]) => {
       validateCookies(cookies);
       const scheme = new URL(baseHref()).protocol === 'https:' ? 'https' : 'http';
       // The harness's URL rule decides which cookie targets are admitted; a
@@ -1040,15 +1060,10 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
       // cookie is set on the URL the rule resolved, so a relative one lands
       // on the base URL the way `goto` would.
       const targets = cookies.map((cookie) => {
-        const target = resolveCookieUrl(
-          cookie.url === undefined ? `${scheme}://${cookie.domain.replace(/^\./, '')}` : cookie.url,
-          context.app.resolveUrl,
-        );
-        return cookie.url === undefined
-          ? { domain: cookie.domain, path: cookie.path ?? '/' }
-          : { url: target };
+        const target = resolveCookieUrl(cookie.url === undefined ? `${scheme}://${cookie.domain.replace(/^\./, '')}` : cookie.url, resolveUrl);
+        return cookie.url === undefined ? { domain: cookie.domain, path: cookie.path ?? '/' } : { url: target };
       });
-      return surface.guard(context.operation(), 'setCookies', async () => {
+      return surface.guard(call, 'setCookies', async () => {
         await surface.requireContext().addCookies(
           cookies.map((cookie, index) => ({
             name: cookie.name,
@@ -1061,321 +1076,107 @@ export function createBrowserFixture(surface: PlaywrightSurface, context: Engine
           })),
         );
       });
-    },
-    clearCookies(options) {
-      rejectUnknownOptions('browser.clearCookies', options, ['name', 'domain', 'path']);
+    }),
+    clearCookies: step({ name: 'context.clearCookies' }, (call, options?: CookieFilter) => {
+      rejectUnknownOptions('context.clearCookies', options, ['name', 'domain', 'path']);
       for (const field of ['name', 'domain', 'path'] as const) {
         const value = options?.[field];
         if (value !== undefined && typeof value !== 'string' && !(value instanceof RegExp)) {
-          throw new TestError('INVALID_ARGUMENT', `browser.clearCookies ${field} must be a string or RegExp`);
+          throw new TestError('INVALID_ARGUMENT', `context.clearCookies ${field} must be a string or RegExp`);
         }
       }
-      return surface.guard(context.operation(), 'clearCookies', () => surface.requireContext().clearCookies(options));
-    },
-    setViewport: (size) =>
-      surface.guard(context.operation(), 'setViewport', async () => {
-        await surface.setViewport(size);
-        context.attachViewport({ width: size.width, height: size.height, scale: 1 });
-      }),
-    async emulateMedia(media) {
+      return surface.guard(call, 'clearCookies', () => surface.requireContext().clearCookies(options));
+    }),
+    setViewport: (size) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
+    emulateMedia: step({ name: 'context.emulateMedia', label: (media) => mediaLabel(media) }, async (call, media: WebMedia) => {
       if (typeof media !== 'object' || media === null) {
-        throw new TestError('INVALID_ARGUMENT', 'browser.emulateMedia takes { colorScheme?, reducedMotion? }');
+        throw new TestError('INVALID_ARGUMENT', 'context.emulateMedia takes { colorScheme?, reducedMotion? }');
       }
-      rejectUnknownOptions('browser.emulateMedia', media, MEDIA_KEYS);
+      rejectUnknownOptions('context.emulateMedia', media, MEDIA_KEYS);
       for (const key of MEDIA_KEYS) {
-        const problem = mediaProblem((name) => `browser.emulateMedia({ ${name} })`, key, media[key]);
+        const problem = mediaProblem((name) => `context.emulateMedia({ ${name} })`, key, media[key]);
         if (problem !== undefined) throw new TestError('INVALID_ARGUMENT', problem);
       }
       // Read once, so a test that changes its object later changes nothing here.
       const requested = obj({ colorScheme: media.colorScheme, reducedMotion: media.reducedMotion });
-      await surface.guard(context.operation(), 'emulateMedia', () => surface.emulateMedia(requested));
-    },
-    async setNetwork(state) {
+      await surface.guard(call, 'emulateMedia', () => surface.emulateMedia(requested));
+    }),
+    setNetwork: step({ name: 'context.setNetwork', label: (state) => String(state) }, async (call, state: 'online' | 'offline') => {
       if (state !== 'online' && state !== 'offline') {
-        throw new TestError('INVALID_ARGUMENT', `browser.setNetwork takes "online" or "offline", got ${JSON.stringify(state)}`);
+        throw new TestError('INVALID_ARGUMENT', `context.setNetwork takes "online" or "offline", got ${JSON.stringify(state)}`);
       }
-      await surface.guard(context.operation(), 'setNetwork', () => surface.setOffline(state === 'offline'));
-    },
-    // Async so the harness records the registration as a `browser.onDialog` step.
-    async onDialog(handler: DialogHandler) {
+      await surface.guard(call, 'setNetwork', () => surface.setOffline(state === 'offline'));
+    }),
+    // A step, so the registration is recorded as `context.onDialog`.
+    onDialog: step({ name: 'context.onDialog' }, async (_call, handler: DialogHandler) => {
       const unsubscribe = surface.dialogs.add(handler);
       return async () => unsubscribe();
-    },
+    }),
     tabs: () => surface.tabs().map(tabHandle),
-    async waitForPopup(trigger, options) {
-      rejectUnknownOptions('browser.waitForPopup', options, ['timeout']);
-      return tabHandle(await waitForTab(surface, context, trigger, options?.timeout));
-    },
-    newTab: async () => tabHandle(await surface.newTab(context.operation())),
-    async waitForDownload(trigger, options) {
-      const [file] = await collectDownloads(surface, context, trigger, 1, options?.timeout, 'browser.waitForDownload');
-      return file!;
-    },
-    async waitForDownloads(trigger, options) {
-      rejectUnknownOptions('browser.waitForDownloads', options, ['count', 'timeout']);
-      const count = options?.count;
-      if (!Number.isSafeInteger(count) || count < 1) {
-        throw new TestError('INVALID_ARGUMENT', 'waitForDownloads: count must be a positive safe integer');
-      }
-      return collectDownloads(surface, context, trigger, count, options.timeout, 'browser.waitForDownloads');
-    },
-    keyboard: {
-      down: (key) =>
-        surface.guard(context.operation(), 'keyboard.down', () => surface.requirePage().keyboard.down(key), classifyInputError),
-      up: (key) =>
-        surface.guard(context.operation(), 'keyboard.up', () => surface.requirePage().keyboard.up(key), classifyInputError),
-      press: (key) =>
-        surface.guard(context.operation(), 'keyboard.press', () => surface.requirePage().keyboard.press(key), classifyInputError),
-      type: (text) =>
-        surface.guard(context.operation(), 'keyboard.type', () => surface.requirePage().keyboard.type(text), classifyInputError),
-    },
-    mouse: {
-      move: (x, y) =>
-        surface.guard(context.operation(), 'mouse.move', () => surface.requirePage().mouse.move(x, y), classifyInputError),
-      wheel: (deltaX, deltaY) =>
-        surface.guard(context.operation(), 'mouse.wheel', () => surface.requirePage().mouse.wheel(deltaX, deltaY), classifyInputError),
-      down: () => surface.guard(context.operation(), 'mouse.down', () => surface.requirePage().mouse.down(), classifyInputError),
-      up: () => surface.guard(context.operation(), 'mouse.up', () => surface.requirePage().mouse.up(), classifyInputError),
-    },
-    webmcp: createWebMcp(surface, context),
-    // Async, so an argument a check refuses rejects like a failed call.
-    clock: {
-      async install(options) {
-        rejectUnknownOptions('browser.clock.install', options, ['time']);
-        const time = options?.time;
-        await runClock({ method: 'install', ms: time === undefined ? Date.now() : clockTime('browser.clock.install', time) });
+    waitForPopup: step(
+      { name: 'browser.waitForPopup', timeout: (_trigger, options) => timeoutOption(options) },
+      async (call, trigger: () => Promise<void>, options?: Options) => {
+        rejectUnknownOptions('browser.waitForPopup', options, ['timeout']);
+        return tabHandle(await waitForTab(surface, call, trigger));
       },
-      fastForward: async (ticks) => runClock({ method: 'fastForward', ms: clockTicks('browser.clock.fastForward', ticks) }),
-      runFor: async (ticks) => runClock({ method: 'runFor', ms: clockTicks('browser.clock.runFor', ticks) }),
-      pauseAt: async (time) => runClock({ method: 'pauseAt', ms: clockTime('browser.clock.pauseAt', time) }),
-      resume: () => runClock({ method: 'resume' }),
-      setFixedTime: async (time) => runClock({ method: 'setFixedTime', ms: clockTime('browser.clock.setFixedTime', time) }),
-      setSystemTime: async (time) => runClock({ method: 'setSystemTime', ms: clockTime('browser.clock.setSystemTime', time) }),
-    },
-  };
-
-  const action: FixtureOperation = { kind: 'resource' };
-  const navigationCall = { kind: 'resource', timeout: false } as const;
-  const matchers: FixtureOperations<BrowserExpectation> = {
-    toHaveURL: { kind: 'assertion', timeout: false, label: (expected) => String(expected) },
-    toHaveTitle: { kind: 'assertion', timeout: false, label: (expected) => String(expected) },
-    toHaveClass: { kind: 'assertion', timeout: false, label: (_target, expected) => String(expected) },
-    get not() { return matchers; },
-  };
-  return context.fixture('browser', context.expectable(browser, () => context.fixture('expect', expectation, matchers)), {
-    goto: { ...navigationCall, label: (url) => url },
-    reload: navigationCall,
-    back: navigationCall,
-    forward: navigationCall,
-    url: action,
-    title: action,
-    waitForURL: { ...navigationCall, verifies: true, label: patternLabel },
-    evaluate: action,
-    addInitScript: { ...action, label: (script) => initScriptLabel(script) },
-    route: { ...action, label: patternLabel },
-    unroute: { ...action, label: patternLabel },
-    unrouteAll: action,
-    waitForResponse: { ...action, timeout: (_pattern, options) => options?.timeout, label: patternLabel },
-    waitForRequest: { ...action, timeout: (_pattern, options) => options?.timeout, label: patternLabel },
-    cookies: { ...action, label: cookieUrlsLabel },
-    setCookies: action,
-    clearCookies: action,
-    setViewport: action,
-    emulateMedia: { ...action, label: (media) => mediaLabel(media) },
-    setNetwork: { ...action, label: (state) => String(state) },
-    onDialog: action,
-    waitForPopup: { ...action, timeout: false },
-    newTab: action,
-    waitForDownload: { ...action, timeout: false },
-    waitForDownloads: { ...action, timeout: false },
-    keyboard: { down: { ...action, label: (key) => key }, up: { ...action, label: (key) => key }, press: { ...action, label: (key) => key }, type: { ...action, label: (text) => `${text.length} chars` } },
-    mouse: { move: action, wheel: action, down: action, up: action },
-    webmcp: { tools: action, callTool: { ...action, label: (name) => String(name) } },
+    ),
+    newTab: step({ name: 'browser.newTab' }, async (call) => tabHandle(await surface.newTab(call))),
+    waitForDownload: step(
+      { name: 'context.waitForDownload', timeout: (_trigger, options) => timeoutOption(options) },
+      async (call, trigger: () => Promise<void>, _options?: Options) => {
+        const [file] = await collectDownloads(surface, call, trigger, 1, 'context.waitForDownload');
+        return file!;
+      },
+    ),
+    waitForDownloads: step(
+      { name: 'context.waitForDownloads', timeout: (_trigger, options) => timeoutOption(options) },
+      (call, trigger: () => Promise<void>, options: { count: number; timeout?: number }) => {
+        rejectUnknownOptions('context.waitForDownloads', options, ['count', 'timeout']);
+        const count = options?.count;
+        if (!Number.isSafeInteger(count) || count < 1) {
+          throw new TestError('INVALID_ARGUMENT', 'waitForDownloads: count must be a positive safe integer');
+        }
+        return collectDownloads(surface, call, trigger, count, 'context.waitForDownloads');
+      },
+    ),
+    keyboard: guardKeyboard(tabKeyboard(surface, step, 'browser'), 'browser'),
+    mouse: tabMouse(surface, step, 'browser'),
+    webmcp: createWebMcp(surface, step),
+    // Steps, so an argument a check refuses rejects like a failed call.
     clock: {
-      install: { ...action, label: clockInstallLabel },
-      fastForward: { ...action, label: clockTicksLabel },
-      runFor: { ...action, label: clockTicksLabel },
-      pauseAt: { ...action, label: clockTimeLabel },
-      resume: action,
-      setFixedTime: { ...action, label: clockTimeLabel },
-      setSystemTime: { ...action, label: clockTimeLabel },
-    },
-  });
-}
-
-interface ExpectationDeps {
-  currentUrl(deadline: Deadline): Promise<string>;
-  currentTitle(deadline: Deadline): Promise<string>;
-  baseHref(): string;
-  deadlineFor(timeout: number | undefined, api: string): Deadline;
-  readonly context: EngineFixtureContext;
-}
-
-/** One read of a browser matcher poll: whether the condition holds (undefined: not evaluable yet), and what was seen. */
-interface BrowserSample {
-  readonly matches: boolean | undefined;
-  readonly observed: string;
-}
-
-/**
- * Polls one browser condition against the assertion budget and fails with the
- * last read when it times out: the loop behind `expect(browser)` and
- * `browser.waitForURL`. `api` names the call to its timeout, and `name`
- * heads the failure (`expect.not.toHaveURL`, `browser.waitForURL`).
- */
-async function pollBrowser(
-  deps: ExpectationDeps,
-  call: { readonly api: string; readonly name: string; readonly negated: boolean },
-  label: string,
-  read: (deadline: Deadline) => Promise<BrowserSample>,
-  timeout: number | undefined,
-): Promise<void> {
-  const deadline = deps.deadlineFor(timeout, call.api);
-  // pollCondition calls onTimeout only after a read completed, so a sample is always there.
-  let last: BrowserSample | undefined;
-  await pollCondition({
-    deadline,
-    signal: deps.context.signal,
-    negated: call.negated,
-    evaluate: async () => {
-      last = await read(deadline);
-      return last.matches;
-    },
-    onTimeout: (cause) =>
-      new TestError(
-        'ASSERTION_FAILED',
-        `${call.name} failed\nexpected: ${call.negated ? 'not ' : ''}${label}\nobserved: ${last?.observed ?? 'nothing'}`,
-        cause === undefined ? undefined : { cause },
-      ),
-  });
-}
-
-/**
- * `browser.waitForURL`: the poll `expect(browser).toHaveURL` runs, except
- * that a string is a URL glob (`url-glob.ts`), printed resolved against the
- * base URL when the wait fails. Playwright's `toHaveURL` never reads a glob,
- * so the matcher keeps its exact comparison.
- */
-function waitForUrl(deps: ExpectationDeps, expected: string | RegExp, timeout: number | undefined): Promise<void> {
-  const { matches, label } = urlPattern(toTextPattern(expected), () => deps.baseHref());
-  const call = { api: 'browser.waitForURL', name: 'browser.waitForURL', negated: false };
-  return pollBrowser(deps, call, `URL ${label}`, async (deadline) => {
-    const url = await deps.currentUrl(deadline);
-    return { matches: matches(url), observed: `URL ${url}` };
-  }, timeout);
-}
-
-/**
- * `expect(browser)` matchers: URL, title, and class polling against the
- * assertion budget. Every read is bounded by the poll's deadline, so a page
- * that stops answering ends the assertion at its own timeout, and the
- * failure reports the last read instead of reading a hung page again.
- */
-function createBrowserExpectation(deps: ExpectationDeps, negated = false): BrowserExpectation {
-  const poll = (
-    api: string,
-    label: string,
-    read: (deadline: Deadline) => Promise<BrowserSample>,
-    timeout: number | undefined,
-  ): Promise<void> => pollBrowser(deps, { api, name: `expect.${negated ? 'not.' : ''}${api}`, negated }, label, read, timeout);
-  const validate = (api: string, options: object | undefined, keys: readonly string[] = ['timeout']): void =>
-    rejectUnknownOptions(`expect.${negated ? 'not.' : ''}${api}`, options, keys);
-  return {
-    get not() {
-      return createBrowserExpectation(deps, !negated);
-    },
-    toHaveURL(expected, options) {
-      validate('toHaveURL', options, ['ignoreCase', 'timeout']);
-      const ignoreCase = options?.ignoreCase;
-      if (ignoreCase !== undefined && typeof ignoreCase !== 'boolean') {
-        throw new TestError('INVALID_ARGUMENT', `expect.${negated ? 'not.' : ''}toHaveURL option ignoreCase must be a boolean`);
-      }
-      const target = deps.baseHref();
-      return poll(
-        'toHaveURL',
-        `URL ${describeExpectedUrl(expected, target)}${ignoreCase === true ? ' (ignoring case)' : ''}`,
-        async (deadline) => {
-          const url = await deps.currentUrl(deadline);
-          return { matches: urlMatches(url, expected, target, ignoreCase), observed: `URL ${url}` };
-        },
-        options?.timeout,
-      );
-    },
-    toHaveTitle(expected, options) {
-      validate('toHaveTitle', options);
-      const pattern = toTextPattern(expected, { exact: true });
-      return poll(
-        'toHaveTitle',
-        `title ${describePattern(pattern)}`,
-        async (deadline) => {
-          const title = await deps.currentTitle(deadline);
-          return { matches: matchesText(title, pattern), observed: `title ${JSON.stringify(title)}` };
-        },
-        options?.timeout,
-      );
-    },
-    toHaveClass(target, expected, options) {
-      validate('toHaveClass', options);
-      const pattern = toTextPattern(expected, { exact: true });
-      return poll(
-        'toHaveClass',
-        `class ${describePattern(pattern)}`,
-        async (deadline) => {
-          let value: string | null | undefined;
-          try {
-            // A locator read takes the action timeout; the poll's deadline is the tighter bound.
-            value = await withTimeout(
-              readClass(target),
-              deadline.remaining(),
-              () => new EngineError('OPERATION_TIMEOUT', 'class read timed out', { retryable: false }),
-            );
-          } catch (error) {
-            if (isTestErrorCode(error, 'LOCATOR_NOT_FOUND')) return { matches: undefined, observed: 'no node' };
-            throw error;
-          }
-          if (value === undefined) return { matches: undefined, observed: 'no node' };
-          if (value === null) return { matches: false, observed: 'no class attribute' };
-          return {
-            matches: matchesText(value.trim().split(/\s+/).join(' '), pattern),
-            observed: `class ${JSON.stringify(value)}`,
-          };
-        },
-        options?.timeout,
-      );
+      install: clockStep('install', (value) => clockInstallLabel(value), (options?: { time?: number | string | Date }) => {
+        rejectUnknownOptions('context.clock.install', options, ['time']);
+        const time = options?.time;
+        return { method: 'install', ms: time === undefined ? Date.now() : clockTime('context.clock.install', time) };
+      }),
+      fastForward: clockStep('fastForward', (value) => clockTicksLabel(value), (ticks: number | string) => ({ method: 'fastForward', ms: clockTicks('context.clock.fastForward', ticks) })),
+      runFor: clockStep('runFor', (value) => clockTicksLabel(value), (ticks: number | string) => ({ method: 'runFor', ms: clockTicks('context.clock.runFor', ticks) })),
+      pauseAt: clockStep('pauseAt', (value) => clockTimeLabel(value), (time: number | string | Date) => ({ method: 'pauseAt', ms: clockTime('context.clock.pauseAt', time) })),
+      resume: clockStep('resume', undefined, () => ({ method: 'resume' })),
+      setFixedTime: clockStep('setFixedTime', (value) => clockTimeLabel(value), (time: number | string | Date) => ({ method: 'setFixedTime', ms: clockTime('context.clock.setFixedTime', time) })),
+      setSystemTime: clockStep('setSystemTime', (value) => clockTimeLabel(value), (time: number | string | Date) => ({ method: 'setSystemTime', ms: clockTime('context.clock.setSystemTime', time) })),
     },
   };
-}
-
-/**
- * The class attribute of one match, `undefined` while nothing matches. A
- * read waits for its match until the action timeout, so the poll samples
- * absence first: a node that never arrives stays an assertion failure.
- */
-async function readClass(target: Locator): Promise<string | null | undefined> {
-  if ((await target.count()) === 0) return undefined;
-  return target.getAttribute('class');
-}
-
-/**
- * The scope for the innermost of `frames` (outermost first). Every query and
- * both escape hatches compile through the same `frame` chain, so a `locator`
- * inside it resolves against the innermost document.
- */
-function frameScreen(context: EngineFixtureContext, frames: readonly string[]): FrameScreen {
-  const scope = (expression: LocatorExpression): LocatorExpression =>
-    frames.reduceRight<LocatorExpression>((source, selector) => ({ kind: 'frame', selector, source }), expression);
-  return Object.assign(context.screen(scope), {
-    // TypeScript allows no second argument, but JavaScript and `run_code` can pass one: refuse it rather than drop a `within`.
-    locator: (selector: string, options?: unknown) => {
-      if (options !== undefined) {
-        throw new TestError(
-          'INVALID_LOCATOR',
-          "locator() on a frameLocator takes no options; to run a selector inside a locator in the frame, use browser.locator(selector, { within })",
-        );
-      }
-      return context.locator(scope({ kind: 'selector', selector: requireSelector('locator', selector) }));
+  const metadata: WebMetadata = {
+    get browser() {
+      return surface.browserIdentity().name;
     },
-    frameLocator: (selector: string) =>
-      frameScreen(context, [...frames, requireSelector('frameLocator', selector)]),
-  });
+    get version() {
+      return surface.browserIdentity().version;
+    },
+  };
+  const browser = expectable(
+    {
+      get name() {
+        return metadata.browser;
+      },
+      get version() {
+        return metadata.version;
+      },
+      ...members,
+    },
+    () => expectation(false),
+  );
+  const { tabs: _tabs, newTab: _newTab, waitForPopup: _waitForPopup, goto: _goto, reload: _reload, back: _back, forward: _forward, keyboard: _keyboard, mouse: _mouse, url: _url, title: _title, waitForURL: _waitForURL, evaluate: _evaluate, ...contextMembers } = members;
+  return { members: contextMembers, metadata, browser };
 }

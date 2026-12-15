@@ -12,7 +12,7 @@ import path from 'node:path';
 import { modelLabel } from '@e2e-dev/core/lib/config/agent';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { isLoopbackHost } from '@e2e-dev/core/lib/internal/urls';
-import type { AppLogSource } from '@e2e-dev/core/lib/engine/index';
+import type { AppLogSource } from '@e2e-dev/core/lib/engine/surface';
 import type { AppLogRecord, StepCacheInfo, StepCacheRecord, StepEvent, StepTurn } from '@e2e-dev/core/lib/run/steps';
 import type { Report1Document, ReportError, ReportResult, ReportSource, ReportStep } from './build.ts';
 import { cell, code, formatDuration, link, MAX_CELL_CHARS, MAX_ID_CHARS, MAX_LABEL_CHARS, MAX_PATH_CHARS, MAX_TITLE_CHARS, plural } from './markdown-text.ts';
@@ -31,8 +31,6 @@ const MAX_SCREEN_CHARS = 24_000;
 const MAX_SUMMARY_CANDIDATES = 3;
 
 export interface TracePageOptions {
-  /** The page is the whole record of a hosted session: there is no `report.json` to point at. */
-  readonly standalone?: true | undefined;
   /** A link to a source line, when the commit is known. */
   readonly sourceUrl?: ((file: string, line: number) => string) | undefined;
   /** Where the run's artifacts can be fetched; evidence links there. */
@@ -488,7 +486,7 @@ function shortenLoopback(text: string): string {
   return text.replaceAll(/https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?=\/)/g, '');
 }
 
-/** A video artifact with the span it covers; a recording a step stopped (`app.stopRecording`) ends with that step. */
+/** A video artifact with the span it covers; a recording a step stopped (`screen.stopRecording`) ends with that step. */
 interface TimedVideo {
   readonly artifact: ReportArtifact;
   readonly startsAt: number;
@@ -696,6 +694,6 @@ export function renderTracePage(report: Report1Document, result: ReportResult, f
   }
 
   const footer = `e2e ${cell(run.runner.version, MAX_ID_CHARS)} · run ${code(run.id, MAX_ID_CHARS)}`;
-  lines.push(`<sub>${options.standalone === true ? footer : `${footer} · the whole run is in \`report.json\``}</sub>`);
+  lines.push(`<sub>${footer} · the whole run is in \`report.json\`</sub>`);
   return `${lines.join('\n')}\n`;
 }

@@ -155,7 +155,7 @@ await expect(screen.getByRole('status')).toHaveText('10% off');
 
 - **テストする画面の近くから始める。** 各テストは独立した試行で実行されるため、
   [フィクスチャ](/fixtures) でデータを作成したり、[保存済みセッション](/authentication) を
-  復元したり、直接 URL を開いたり、モバイルの [ディープリンク](/mobile#the-device-fixture) を
+  復元したり、直接 URL を開いたり、モバイルの [ディープリンク](/mobile#control-the-device) を
   使ったりしてください。
 - **繰り返しを共有する。** 繰り返し使うロケーターは `const` に、セットアップはフックやフィクスチャに、
   複数のテストで操作する画面は [ページオブジェクト](/page-object-model) にまとめます。

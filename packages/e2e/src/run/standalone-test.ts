@@ -16,20 +16,20 @@ import { collect, type CollectedFile } from '../collect/collect.ts';
 import type { TestIdentity } from '@e2e-dev/core/lib/run/records';
 import { consumedSessions, select, type TestTargetPair } from '../collect/select.ts';
 import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import type { OperationContext, TargetSession } from '@e2e-dev/core/lib/engine/surface';
+import type { EngineCall, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import {
   classifyError, ConfigurationError, E2EError, InfrastructureError, serializeError, TestError, TestTimeoutError, type ErrorPhase, type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
-import type { ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
+import { lateExpectedFailureError, type ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
 import { attemptStep, isRuntimeSkip, type CaughtRuntimeSkip } from '../internal/skip.ts';
 import { settleExpectedFailure } from './expected-failure.ts';
 import { withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { AttemptTimeout, type AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import type { TargetExecutor } from './execute.ts';
-import { classifyAttemptStatus } from '@e2e-dev/core/lib/run/engine-sessions';
+import { classifyAttemptStatus } from '@e2e-dev/core/lib/run/worker-engine';
 import { planAttemptFixtures, type AttemptCleanup, type TestAttemptFixtures } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
 import type { ArtifactSink, AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
@@ -111,8 +111,8 @@ export async function selectStandaloneTest(
     const agents = [pair, ...otherAgents].map((each) => `"${each.agent}"`).join(', ');
     throw unsupported(`${named} runs as agents ${agents}; a session runs one, so run it with npx e2e run`);
   }
-  const file = collection.files.find((candidate) => candidate.file === pair.test.file);
-  if (file === undefined) throw new ConfigurationError('NO_TESTS', `the file of ${named} was not collected`);
+  // Selection pairs only the tests of collected files.
+  const file = collection.files.find((candidate) => candidate.file === pair.test.file)!;
   return { pair, file };
 }
 
@@ -160,7 +160,6 @@ export interface StandaloneTestOutcome {
 }
 
 export interface StandaloneTestRun {
-  readonly test: StandaloneTest;
   /** Runs the test's hooks and body, once; the attempt stays where the body stopped. */
   run(): Promise<StandaloneTestOutcome>;
   /**
@@ -177,12 +176,10 @@ type RunPhase = 'beforeAll' | 'beforeEach' | 'body';
 
 /**
  * What a run leaves for its teardown: the realm whose scopes it entered, and
- * its fixtures with what they leave to clean up, when it got as far as
- * binding them.
+ * what its fixtures leave to clean up, when it got as far as binding them.
  */
 interface Started {
   readonly realm: Realm;
-  readonly fixtures?: TestAttemptFixtures | undefined;
   readonly teardowns: readonly AttemptCleanup[];
 }
 
@@ -237,14 +234,14 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       lateErrors.push(serialize(error, 'body'));
     },
   };
-  const operation = (signal: AbortSignal, timeoutMs: number): OperationContext => ({ signal, timeoutMs, runId: env.runId, attemptId, origin: 'test' });
+  const operation = (signal: AbortSignal, timeoutMs: number): EngineCall => ({ signal, timeoutMs, origin: 'test' });
 
-  const execute = async (): Promise<{ started: Started | undefined; outcome: StandaloneTestOutcome }> => {
+  const execute = async (): Promise<{ started: Started; outcome: StandaloneTestOutcome }> => {
     const startedMs = Date.now();
     const { pair } = test;
     const realm = executor.realms.adopt(test.file.registration, test.file);
-    const registered = findRegistered(realm, pair.test);
-    if (registered === undefined) throw new ConfigurationError('COLLECTION_ERROR', `test ${pair.test.id} is no longer registered by ${pair.test.file}`);
+    // The realm adopts the registration collection made the test from.
+    const registered = findRegistered(realm, pair.test)!;
     const secondaryErrors: SerializedError[] = [];
     let failure: E2EError | undefined;
     let failurePhase: RunPhase = 'beforeAll';
@@ -274,8 +271,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
     // A rejection nobody handled is charged to this turn, as a run's worker charges the attempt in flight.
     strayInTurn = (cause) => (cutBody === undefined ? fail(cause, phase) : cutBody(cause));
 
-    // The suite hooks run on this attempt: an engine runs one at a time.
-    const hookFailure = await executor.realms.enterScopes(realm, registered, env.session);
+    const hookFailure = await executor.realms.enterScopes(realm, registered);
     let fixtures: TestAttemptFixtures | undefined;
     if (hookFailure !== undefined) {
       fail(new E2EError('test', hookFailure.code, hookFailure.message), 'beforeAll');
@@ -295,7 +291,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       publishAttempt(
         {
           attemptId,
-          owner: 'host',
           testKind: 'test',
           assertionTimeout: config.assertionTimeout,
           toPass: config.toPass,
@@ -303,7 +298,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
           step: attemptStep(steps, budget),
           budget,
           soft,
-          polls,
           expectFailure: (reason) => (expectedFailure ??= reason),
           setTimeout: (update) => {
             if (phase !== 'beforeEach' && phase !== 'body') return 'teardown';
@@ -312,8 +306,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         },
         publication.signal,
       );
-      // Worker fixtures read their built-ins off this attempt while its code runs.
-      const leaveWorkerFixtures = attemptFixtures.enter();
       // The session's recorder is the test's while it runs, and the session's again after.
       const sessionOwner = steps.owner;
       // Whatever happens below, the slot is free for the next test once the body is done.
@@ -342,13 +334,13 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
           } catch (cause) {
             const notAwaited = await abandonNotAwaited();
             if (isRuntimeSkip(cause)) throw cause;
-            for (const secondary of [...notAwaited, soft.close()]) if (secondary !== undefined) secondaryErrors.push(serialize(secondary, 'body'));
+            for (const secondary of [...notAwaited, soft.close(env.redact)]) if (secondary !== undefined) secondaryErrors.push(serialize(secondary, 'body'));
             throw cause;
           }
           const [notAwaited, ...moreNotAwaited] = await abandonNotAwaited();
           for (const secondary of moreNotAwaited) secondaryErrors.push(serialize(secondary, 'body'));
           if (notAwaited !== undefined) throw notAwaited;
-          const softFailure = soft.close();
+          const softFailure = soft.close(env.redact);
           if (softFailure !== undefined) throw softFailure;
         };
         const work = runInPollScope(polls, mainWork);
@@ -382,11 +374,11 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         await withTimeout(work, config.cleanupTimeout, () => new Error('the test body did not stop')).catch(() => undefined);
         // A rejection the body left unawaited lands once the microtasks drain.
         await new Promise<void>((resolve) => setImmediate(resolve));
-        const lateSoft = soft.close();
+        const lateSoft = soft.close(env.redact);
         if (lateSoft !== undefined) fail(lateSoft, 'body');
         // A callback the engine ran for the body (a route handler) fails on a path no step awaits.
         try {
-          await executor.settleAttempt(env.session, attemptId);
+          await executor.settleAttempt(env.session);
         } catch (cause) {
           fail(cause, 'body');
         }
@@ -394,7 +386,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         steps.phase = undefined;
         steps.owner = sessionOwner;
         publication.abort();
-        leaveWorkerFixtures();
       }
     }
 
@@ -408,7 +399,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       evidence = await captureFailureEvidence({
         session: env.session,
         error: failure,
-        // A hosted attempt takes in no session beside its own.
+        // An e2e mcp test attempt takes in no session beside its own.
         ownStep: true,
         ledger: sessionLedger(env.session, config.allSecrets),
         config,
@@ -449,11 +440,10 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       durationMs: Date.now() - startedMs,
       steps: steps.all().slice(0, stepsRan),
     };
-    return { started: { realm, fixtures, teardowns: fixtures?.cleanup() ?? [] }, outcome };
+    return { started: { realm, teardowns: fixtures?.cleanup() ?? [] }, outcome };
   };
 
   const run = (): Promise<StandaloneTestOutcome> => {
-    if (ran !== undefined) return Promise.reject(new ConfigurationError('WORKER_PROTOCOL', 'the session already ran its test'));
     const executed = takeTurn(async () => {
       // A session closed or cancelled while it waited for its turn runs none of the test's code.
       if (tearingDown !== undefined || env.signal.aborted) throw new InfrastructureError('CANCELLED', 'the session ended before its test ran');
@@ -461,7 +451,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       lastTest = test.pair.test.titlePath.join(' › ');
       try {
         const result = await inLoadOf(test.file.registration, execute);
-        if (result.started !== undefined) liveRuns.push(self);
+        liveRuns.push(self);
         return result;
       } finally {
         strayInTurn = undefined;
@@ -482,13 +472,13 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         strayInTurn = (cause) => errors.push(serialize(cause, 'afterEach'));
         const soft = new SoftFailures();
         // As after a run's body: a soft matcher in a teardown hook finds the collection closed.
-        soft.close();
+        soft.close(env.redact);
         const publication = new AbortController();
-        const leaveWorkerFixtures = started.fixtures?.enter();
         try {
           publishAttempt({
-            attemptId, owner: 'host', testKind: 'test', assertionTimeout: config.assertionTimeout, toPass: config.toPass,
-            budget, soft, polls: new PollScope('the test teardown'), setTimeout: () => 'teardown',
+            attemptId, testKind: 'test', assertionTimeout: config.assertionTimeout, toPass: config.toPass,
+            budget, soft, setTimeout: () => 'teardown',
+            expectFailure: () => { throw lateExpectedFailureError(); },
             step: attemptStep(steps, budget),
             recordSecondaryError: (error) => { retryErrors.push(serialize(error, 'afterEach')); },
           }, publication.signal);
@@ -502,11 +492,10 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
               errors.push(serialize(cause, 'afterEach'));
             }
           }
-          await executor.settleAttempt(env.session, attemptId).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
+          await executor.settleAttempt(env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
           publication.abort();
-          await executor.realms.leave(started.realm, env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
+          await executor.realms.leave(started.realm).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
         } finally {
-          leaveWorkerFixtures?.();
           budget.end();
           steps.phase = undefined;
           publication.abort();
@@ -520,5 +509,5 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
     return tearingDown;
   };
 
-  return { test, run, teardown };
+  return { run, teardown };
 }

@@ -6,14 +6,13 @@ import type {
   TestTargetPair,
 } from '../../src/collect/select.ts';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import { protocolEngine } from '@e2e-dev/core/lib/engine/protocol/client';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import {
   buildWorkPlans,
   failureLimitSkip,
   interruptedInPhase,
   nonRunResult,
   orderWorkPlans,
+  plannedSlots,
   timeLimitSkip,
   unstartedResult,
   withWorkerCap,
@@ -29,31 +28,27 @@ const EMPTY_APP: ResolvedTarget['app'] = {
   site: undefined,
   environment: 'test',
   identity: undefined,
-  bundleId: undefined,
-  appPath: undefined,
-  linkBase: undefined,
-  launchArguments: undefined,
-  permissions: undefined,
+  basicAuth: undefined,
+  appIdentity: undefined,
+  declared: {},
   command: undefined,
   readyUrl: undefined,
 };
 const EMPTY_DECLARED: ResolvedTarget['declaredApp'] = {
   url: undefined,
-  bundleId: undefined,
-  appPath: undefined,
-  linkBase: undefined,
+  basicAuth: undefined,
   identity: undefined,
   environment: undefined,
-  launchArguments: undefined,
-  permissions: undefined,
   command: undefined,
   readyUrl: undefined,
+  appIdentity: undefined,
+  declared: {},
 };
 const target: ResolvedTarget = {
   name: 'web',
   index: 0,
   platform: 'web',
-  engine: protocolEngine(stubEngine('web')),
+  engine: stubEngine('web'),
   app: EMPTY_APP,
   declaredApp: EMPTY_DECLARED,
   trace: { mode: 'off', source: 'default' },
@@ -63,7 +58,6 @@ const target: ResolvedTarget = {
   ownTests: false,
   grep: undefined,
   grepInvert: undefined,
-  fixtureScopes: new Map(),
 };
 
 function makeTest(
@@ -399,8 +393,18 @@ describe('buildWorkPlans with parallel scopes', () => {
     ];
     const cut = [['plain'], ['one'], ['two'], ['hooked 1', 'hooked 2']];
     expect(unitsOf(tests, { workers: 1 })).toEqual(cut);
-    const single: ResolvedTarget = { ...target, engine: protocolEngine(defineEngine({ name: 'pool', version: '1.0.0', spiVersion: 1, platform: 'web', workers: 1 })) };
-    expect(unitsOf(tests, { target: single })).toEqual(cut);
+  });
+
+  it('plans a worker slot per unit up to the run\'s workers, whatever the engine', () => {
+    const tests = Array.from({ length: 3 }, (_, index) => makeTest(FILE, `test ${index}`, index, { parallel: inParallel }));
+    const pairs = tests.map((test) => makePair(test));
+    const collection: Collection = { files: [makeFile(FILE, tests)], tests, nearMisses: [], unmatchedPositionals: [], uncollected: [] };
+    const [plan] = buildWorkPlans({ pairs, perTarget: [{ target, pairs }] }, collection, '/project', 4);
+    expect(plan!.fileUnits).toHaveLength(3);
+    expect(plannedSlots(plan!, 8)).toBe(3);
+    expect(plannedSlots(plan!, 2)).toBe(2);
+    // What prepare hands over caps the workers through withWorkerCap, not the plan's slots.
+    expect(plannedSlots({ ...plan!, workers: 1, prepared: [{ device: 'a' }] }, 8)).toBe(3);
   });
 });
 
@@ -522,9 +526,9 @@ describe('orderWorkPlans', () => {
 
   it('keeps each plan\'s setup units, immediate pairs, and everything else it carries', () => {
     const [plan] = plansFor({ web: ['tests/a.e2e.ts', 'tests/b.e2e.ts'] });
-    const withExtras: TargetWorkPlan = { ...plan!, workers: 2, env: { A: '1' } };
+    const withExtras: TargetWorkPlan = { ...plan!, workers: 2, prepared: [{ device: 'a' }, { device: 'b' }] };
     const [ordered] = orderWorkPlans([withExtras], { relevanceOf: (testId) => (testId === idOf('tests/b.e2e.ts') ? 1 : 0), durationOf: untimed });
-    expect(ordered).toMatchObject({ target: withExtras.target, setupUnits: withExtras.setupUnits, immediate: withExtras.immediate, workers: 2, env: { A: '1' } });
+    expect(ordered).toMatchObject({ target: withExtras.target, setupUnits: withExtras.setupUnits, immediate: withExtras.immediate, workers: 2, prepared: [{ device: 'a' }, { device: 'b' }] });
     expect(ordered!.fileUnits.map((unit) => unit.file)).toEqual(['tests/b.e2e.ts', 'tests/a.e2e.ts']);
   });
 });

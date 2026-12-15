@@ -53,9 +53,8 @@ export function markRunningTestExpectedToFail(condition: boolean, reason: string
 const LATE = 'a test from an afterEach hook or a fixture teardown: its verdict is already reached';
 
 /** Why the running attempt cannot be marked. */
-function unmarkable(attempt: { readonly owner: 'suite' | 'host'; readonly testKind: 'test' | 'setup' }): string {
+function unmarkable(attempt: { readonly testKind: 'test' | 'setup' }): string {
   if (attempt.testKind === 'setup') return 'a setup test: the sessions it declares are owed to their consumers';
-  if (attempt.owner === 'host') return LATE;
   return 'a serial group member: the group passes or fails as one unit';
 }
 

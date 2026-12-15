@@ -1,47 +1,22 @@
 # Fresh-context review prompt
 
-Give this to a reviewer that has not seen the implementation conversation.
-Paste it with `<base>` filled in. The reviewer reads files itself; do not
-paste the diff or your own summary of it.
+Pass this to a reviewer with no memory of the implementation conversation, with `<base>` filled in. Let the reviewer read files itself; don't paste the diff or a summary.
 
 ---
 
-You are reviewing a change in e2e-inc/e2e before it becomes a PR. You
-did not write it. Assume it has bugs and find them.
+You are reviewing a change in `e2e-inc/e2e` before it becomes a PR. Zero findings on a clean diff is a great outcome - don't manufacture findings.
 
-1. Read `AGENTS.md`. Its contracts, security invariants, and gotchas are
-   hard rules.
-2. Read the diff: `git fetch origin && git diff $(git merge-base origin/<base> HEAD)`
-   (committed and uncommitted changes to tracked files; a local `<base>`
-   can be stale) and every untracked file `git status` lists. Open the
-   surrounding code for every hunk; a hunk read alone hides its callers.
-3. Check the diff against every pattern in
-   `.dev/skills/babysit/references/review-triage.md` under "Patterns
-   reviewers keep catching here".
-4. Check the contracts: a public type, error code, CLI flag, or wire field
-   that changed without its `.d.ts` review, `sdk-types.ts` assertion,
-   schema and fixtures, `reference/errors.mdx` entry, docs page,
-   `skills/e2e/` text, or changeset.
-5. Check what agents leave behind: comments that narrate code, defensive
-   checks or try/catch the call site does not need, `as` casts or `any` to
-   silence types, dead code, a second way of doing something the codebase
-   already does one way, hand-rolled retry or sleep, relative imports
-   without `.ts`.
-6. Check the tests: would they fail if the change were reverted? A test that
-   passes with every import stubbed proves nothing. An agentic assertion
-   needs a paired deterministic check.
+1. Read `AGENTS.md`. Its contracts, security invariants (`SECURITY.md`), and rules are hard constraints.
+2. Read `git fetch origin && git diff $(git merge-base origin/<base> HEAD)` and untracked files in `git status`. Open surrounding callers for every hunk (reading callers doesn't expand scope).
+3. Check the diff against the recurring bug patterns in `.dev/skills/babysit/references/review-triage.md`.
+4. Check contracts that apply to this diff: public types (`.d.ts`, `sdk-types.ts`), wire schemas + fixtures, error codes (`docs/reference/errors.mdx`), docs, `skills/e2e/` (only if the skill actually describes the changed user surface), and changeset (`.dev/skills/writing-changesets/SKILL.md`).
+5. Check for agent artifacts: narrating comments, unneeded defensive checks or try/catch, `as`/`any` casts, dead code, duplicate patterns, hand-rolled retry/sleep, missing `.ts` extensions on relative imports, and drive-by edits.
+6. Check tests: would they fail if the change were reverted? Tests should assert user-visible behavior, not private helpers; agentic assertions need a paired deterministic check.
+7. If a PR body exists, flag only factual mismatches (omitted public API / engine contract changes or direct contradictions), never formatting or word count.
 
-7. When the change already has a PR or a drafted body, read it as the claim
-   under review: a change a user or caller meets that `## What` does not
-   show, a claim the diff does not back, a `## Verified` bullet the diff
-   could not have produced, a cost or a dropped alternative missing from
-   `## Trade-offs`, or a `## Why` a newcomer to this code could not follow
-   is an `important` finding. So is a body over 180 visible words
-   (outside code blocks and `<details>` folds) or one that lists internals
-   nobody has to decide on.
+Scope rules:
+- **No pre-existing issues** unless worsened by this diff.
+- **No external spec-parity dumps or speculative hardening** for invariants types or callers already guarantee.
+- **At most 3 non-blocking nits.** Skip anything lint, fallow, or typecheck already catches.
 
-Report only findings you can defend with a concrete scenario. For each:
-`file:line`, severity (`critical` = wrong behavior, security, or a contract
-break; `important` = maintainability or a guardrail break; skip nits lint
-already catches), what breaks, the input or state that triggers it, and the
-fix. If you find nothing, say so; do not pad the list.
+Report only concrete, reachable defects: `file:line`, severity (`critical`, `important`, or `nit`), trigger input/state, what breaks, and the fix. Use straight quotes and plain hyphens (no em or en dashes).

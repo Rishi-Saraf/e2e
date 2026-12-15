@@ -1,0 +1,281 @@
+---
+title: Modele decyzyjne
+description: "Wykonuj agent.act i agent.assert przez model decyzyjny i mały model tekstowy z pakietem @e2e-dev/decision zamiast pełnego agenta LLM."
+"og:image": "https://e2e.com/docs/images/og/decision-models.png?v=bc0d69c206"
+"twitter:image": "https://e2e.com/docs/images/og/decision-models.png?v=bc0d69c206"
+---
+
+`@e2e-dev/decision` wykonuje `agent.act` i `agent.assert` za pomocą modelu
+decyzyjnego zamiast agenta LLM. Przy każdej akcji model decyzyjny wybiera
+operację, a potem element, na podstawie celu, ostatnich akcji i najnowszego
+drzewa semantycznego. Nigdy nie generuje swobodnego tekstu: wartości pól pisze
+mały model tekstowy. Runner nadal autoryzuje każdą akcję.
+
+Działa każdy model decyzyjny AI SDK, który odpowiada na pytania `choice`
+z prawdopodobieństwami, na przykład TypeSafe Jev albo OpenAI `gpt-6-luna`
+(także instancje `evaluationModel()`). Zwykły string albo standardowy model
+językowy nie przechodzi walidacji konfiguracji.
+
+`decisionFilter()` z tego samego pakietu uruchamia tylko te testy, na które
+pull request może wpłynąć. Zobacz [Filtry testów](/filters).
+
+## Zainstaluj i skonfiguruj
+
+Zainstaluj pakiet, dostawcę modelu decyzyjnego i dostawcę modelu
+tekstowego. Modele decyzyjne wymagają `ai` w wersji 7.0.134 lub nowszej.
+
+<CodeGroup>
+```bash npm
+npm install -D @e2e-dev/decision @ai-sdk/typesafe-ai @openrouter/ai-sdk-provider
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/decision @ai-sdk/typesafe-ai @openrouter/ai-sdk-provider
+```
+
+```bash bun
+bun add -d @e2e-dev/decision @ai-sdk/typesafe-ai @openrouter/ai-sdk-provider
+```
+</CodeGroup>
+
+Ustaw executor we wpisie agenta:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { decisionExecutor } from '@e2e-dev/decision';
+import { typeSafeAi } from '@ai-sdk/typesafe-ai';
+import { openrouter } from '@openrouter/ai-sdk-provider';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: {
+      executor: decisionExecutor({
+        model: typeSafeAi.decisionModel('jev-latest'),
+        textModel: openrouter('inception/mercury-2.5'),
+      }),
+    },
+  },
+} satisfies E2EConfig;
+```
+
+Testy to zwykłe wywołania `agent.act` i `agent.assert`:
+
+```ts title="tests/todos.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('adds a todo', async ({ app, screen, agent }) => {
+  await app.open('/todos');
+  await agent.act('Add a todo named Buy coffee.');
+  await expect(screen.getByTestId('todo')).toContainText('Buy coffee');
+  await agent.assert('The todo list contains Buy coffee.');
+});
+```
+
+<Accordion title="Użyj OpenAI gpt-6-luna">
+
+Użyj `@ai-sdk/openai` w wersji 4.0.90 lub nowszej, która przyjmuje zrzut
+ekranu dla [trybu vision](#vision). Ustaw `OPENAI_API_KEY`.
+
+<CodeGroup>
+```bash npm
+npm install -D @ai-sdk/openai
+```
+
+```bash pnpm
+pnpm add -D @ai-sdk/openai
+```
+
+```bash bun
+bun add -d @ai-sdk/openai
+```
+</CodeGroup>
+
+```ts title="e2e.config.ts"
+import { openai } from '@ai-sdk/openai';
+
+const executor = decisionExecutor({
+  model: openai.decisionModel('gpt-6-luna'),
+  textModel: openai('gpt-6-luna-fast'),
+  vision: true,
+});
+```
+
+</Accordion>
+
+## Co może robić model
+
+W każdej turze model dostaje operacje, które silnik obsługuje na elementach
+najnowszego ekranu: `tap`, `type`, `typeSecret`, `submit`, `select`, `check`,
+`upload`, `hover`, `secondary_tap` (kliknięcie prawym przyciskiem),
+`double_tap`, `long_press`, `drag`, `scroll_to`, `scroll_up`, `scroll_down`
+i `back`. Najechanie kursorem, kliknięcie prawym przyciskiem, przeciąganie
+i przewijanie do elementu działają też na węzłach z etykietą, które nie są
+kontrolkami, na przykład na karcie, która po najechaniu kursorem otwiera
+menu. Przeciągany element można też upuścić na dowolny z takich węzłów.
+`tap` działa też na polach tekstowych, żeby otworzyć kalendarz (date picker)
+albo listę podpowiedzi. Gdy widać klawiaturę ekranową, a silnik może ją schować, jak
+silnik mobilny, executor oferuje też `dismiss_keyboard`, nawet jeśli
+klawiatury nie ma w drzewie.
+
+Każda operacja na elemencie pyta o element docelowy, nawet gdy pasuje do
+niej tylko jeden element. Każde pytanie o element docelowy ma opcję `none`,
+więc dostawca, który nie ma pasującego elementu, odpowiada `none` zamiast
+odmówić odpowiedzi. `none` blokuje krok.
+
+## Jak wpisywany jest tekst
+
+Gdy model decyzyjny wybierze `type`, model tekstowy pisze wartość na
+podstawie celu, parametrów, etykiety pola i tekstu strony. Executor wpisuje
+dokładnie ten string. Jeśli w celu nie ma wartości, executor nic nie wpisuje,
+a model decyzyjny wybiera ponownie. Przy `upload` model tekstowy wypisuje
+ścieżki względem katalogu projektu podane w celu albo parametrach, a runner
+autoryzuje każdą z nich. Odpowiedź modelu nigdy nie staje się selektorem,
+URL-em ani klawiszem.
+
+Pola haseł nigdy nie trafiają do modelu tekstowego, chyba że skrypt strony
+ukryje któreś z nich przed e2e. Wtedy model tekstowy widzi wartość tego pola,
+a `type` może je wypełnić
+([gdzie kończy się maskowanie](/reference/security#where-redaction-stops)).
+Tylko `typeSecret` wypełnia pole skonfigurowanym sekretem, korzystając
+z referencji zadeklarowanej dla tego sekretu.
+
+Model tekstowy odpowiada też na `waitFor` i `extract`. Zamiast `textModel`
+możesz ustawić `model` we wpisie agenta. Bez żadnego z nich executor nigdy
+nie oferuje `type`, `upload`, `tap_at` ani `type_at`.
+
+## Zakończenie kroku
+
+Gdy model decyzyjny odpowie `done` albo `failed`, executor sprawdza jeszcze
+raz, na świeżo odczytanym ekranie, czy zadanie naprawdę zostało wykonane
+(nie widząc przy tym rozumowania modelu ani sekretów). Potwierdzony wynik
+kończy krok. Niepotwierdzona deklaracja wraca raz do modelu, zanim krok
+zakończy się błędem albo zostanie zablokowany.
+
+## Progi
+
+Oba progi są domyślnie wyłączone, więc executor wybiera
+najbardziej prawdopodobną opcję. Ustaw `minProbability` albo
+`minConfidence`, żeby blokować słabsze akcje, odrzucać słabsze sprawdzenia
+ukończenia, a słabsze asercje kończyć błędem jako nierozstrzygnięte:
+
+```ts title="Executor setup"
+const executor = decisionExecutor({ model, minProbability: 0.9, minConfidence: 0.8 });
+```
+
+Prawdopodobieństwo to udział wybranej opcji w rozkładzie odpowiedzi.
+Pewność (confidence) to własna statystyka dostawcy, równa 0, gdy dostawca
+jej nie podaje. OpenAI zaokrągla obie wartości do dwóch miejsc po przecinku.
+Zanim ustawisz próg, zmierz dokładność na własnych testach.
+
+## Tryb vision
+
+`vision: true` dodaje do każdej obserwacji zamaskowany zrzut ekranu.
+Asercje i sprawdzenia ukończenia widzą ten zrzut, więc model może ocenić
+narysowaną treść, której nie pokazuje drzewo. Pytania o operację i element docelowy
+korzystają tylko z drzewa. Działają też `agent.assert(..., { vision: true })`
+i `vision: 'only'`.
+
+Model musi przyjmować obrazy i odpowiadać na pytania `score`. TypeSafe Jev
+spełnia te warunki, jeśli używasz `@ai-sdk/typesafe-ai` w wersji 3.0.19
+lub nowszej i klucza API TypeSafe w `TYPESAFE_AI_API_KEY`:
+
+```ts title="e2e.config.ts"
+import { typeSafeAi } from '@ai-sdk/typesafe-ai';
+import { openrouter } from '@openrouter/ai-sdk-provider';
+
+const executor = decisionExecutor({
+  model: typeSafeAi.decisionModel('jev-latest'),
+  textModel: openrouter('inception/mercury-2.5'),
+  vision: true,
+});
+```
+
+`openai.decisionModel('gpt-6-luna')` też przyjmuje obrazy. Vercel AI Gateway
+odrzuca zrzut ekranu dla każdego modelu decyzyjnego, więc przy Vercel AI
+Gateway zostaw `vision` wyłączone.
+
+Gdy ustawiony jest model tekstowy, tryb vision oferuje też `tap_at` dla kontrolki, której
+nie ma w drzewie. Model tekstowy nazywa kontrolkę, na przykład „klawisz 3
+na klawiaturze numerycznej”, a model decyzyjny znajduje tę kontrolkę na zrzucie
+ekranu, następnie na dwóch powiększonych wycinkach. Tapnięcie w punkt
+kosztuje cztery wywołania modelu decyzyjnego i jedno modelu tekstowego,
+a powtórzenie tapnięcia na tej samej stronie po jednym wywołaniu każdego
+z nich.
+
+Gdy silnik może wpisywać tekst do elementu z fokusem, tryb vision oferuje
+też `type_at` dla narysowanego pola. Model tekstowy nazywa pole i podaje
+wartość z celu, model decyzyjny znajduje pole na zrzucie ekranu, a executor
+tapuje to pole i wpisuje wartość w miejscu kursora, za tekstem, który już tam
+jest. Kosztuje to dwa wywołania modelu decyzyjnego i jedno modelu
+tekstowego.
+
+## Opcje dostawcy
+
+`providerOptions` executora trafiają do każdego wywołania modelu
+decyzyjnego, łącznie ze sprawdzeniami ukończenia, i tylko do modelu
+decyzyjnego. Używaj ich do opcji takich jak zero data retention (nieprzechowywanie
+danych) w Vercel AI Gateway:
+
+```ts title="Executor setup"
+import { gateway } from 'ai';
+
+const executor = decisionExecutor({
+  model: gateway.decisionModel('typesafe-ai/jev'),
+  textModel: gateway('openai/gpt-6-luna-fast'),
+  providerOptions: { gateway: { zeroDataRetention: true } },
+});
+```
+
+Model tekstowy dostaje `providerOptions` z wpisu agenta, więc ustawienie
+dla jednego modelu, na przykład lista modeli zapasowych (fallback)
+gatewaya, nigdy nie trafia do drugiego.
+
+AI Gateway może powtórzyć niepewną decyzję na innym modelu. Dodaj
+wpis warunkowy do `gateway.models`. Trafia on do każdego wywołania modelu
+decyzyjnego, a uruchomiony fallback nalicza opłaty za oba modele:
+
+```ts title="Executor setup"
+const executor = decisionExecutor({
+  model: gateway.decisionModel('typesafe-ai/jev'),
+  textModel: gateway('openai/gpt-6-luna-fast'),
+  providerOptions: {
+    gateway: { models: [{ model: 'openai/gpt-6-luna-decisions', when: { confidenceBelow: 0.6 } }] },
+  },
+});
+```
+
+Fallback na model decyzyjny zachowuje progi: executor odczytuje
+prawdopodobieństwa i pewność modelu zapasowego. Fallback na model językowy,
+taki jak `openai/gpt-6-luna-fast`, odpowiada samym wyborem, bez rozkładu.
+Executor przyjmuje ten wybór z prawdopodobieństwem 1 i pewnością 0, więc
+próg `minConfidence` blokuje każdą odpowiedź po eskalacji.
+
+## Ograniczenia
+
+- Brak narzędzia `navigate`: klikaj linki w aplikacji, a URL-e umieszczaj
+  w kodzie testu (`app.open`, `browser.goto`).
+- Brak wielokrotnego wyboru w `listbox` i brak `scrollUntil`, a `type_at`
+  nigdy nie czyści najpierw narysowanego pola (nadaje się do pustych pól).
+- Model tekstowy nie widzi zrzutów ekranu, więc nie odczyta instrukcji,
+  które istnieją tylko jako narysowane piksele (na przykład polecenia na
+  canvasie).
+- Każde wywołanie modelu decyzyjnego i modelu tekstowego wlicza się do
+  `maxModelCalls`.
+- Trzy kolejne akcje, które kończą się błędem albo niczego nie zmieniają,
+  blokują krok.
+- Każde pytanie ma najwyżej 255 opcji (limit TypeSafe). Na bardzo dużych
+  stronach widoczne elementy są pierwsze, więc model może przewinąć stronę,
+  żeby dotrzeć do reszty.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Własne executory" icon="gears" href="/executors">
+    Jak executor podłącza się do runnera.
+  </Card>
+  <Card title="Modele" icon="brain" href="/models">
+    Zamiast tego użyj agenta LLM z wywołaniami narzędzi.
+  </Card>
+</CardGroup>

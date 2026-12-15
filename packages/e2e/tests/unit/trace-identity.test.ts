@@ -17,7 +17,6 @@ const target: CacheTargetIdentity = {
   targetId: 'web',
   platform: 'web',
   engineName: 'playwright',
-  spiVersion: 1,
   appIdentity: 'a'.repeat(64),
 };
 
@@ -74,7 +73,6 @@ describe('traceCacheKeyHash', () => {
     ['test', { testId: 'other test' }],
     ['target', { target: { ...target, targetId: 'web-b' } }],
     ['engine name', { target: { ...target, engineName: 'other' } }],
-    ['engine SPI version', { target: { ...target, spiVersion: 2 } }],
     ['policy version', { policyVersion: 'replay-policy/1' }],
     ['agent', { agent: { ...parts.agent, name: 'admin' } }],
     ['agent context', { agent: { ...parts.agent, context: 'The billing period is Daily.' } }],
@@ -87,14 +85,14 @@ describe('traceCacheKeyHash', () => {
   // Every committed .e2e/cache entry is filed under this hash, so a change here misses all of them after an upgrade.
   // Change it only with a changeset saying so, and re-key the recordings committed under apps/.
   it('hashes a fixed key to the same value across releases', () => {
-    expect(traceCacheKeyHash(buildTraceCacheKey(parts))).toBe('a108ef464ccf8c316bc7ae7766c586eae6a3bb2cc482654246854e58793c070a');
+    expect(traceCacheKeyHash(buildTraceCacheKey(parts))).toBe('188b2eac7970db5ddd1a3f5c43c7ec3dc39324f4982f657384e0ef86367cfe60');
     const withParams = {
       ...parts,
       signature: traceCallSignature('act', 'upgrade to {{plan}}', { plan: 'Pro', seats: 3 }),
       callIndex: 2,
       agent: { name: 'buyer', context: undefined },
     };
-    expect(traceCacheKeyHash(buildTraceCacheKey(withParams))).toBe('400b6e2625b0feb2483a87adcd90ab7ddb03a83ef47ed5409e57680cbb1d0caf');
+    expect(traceCacheKeyHash(buildTraceCacheKey(withParams))).toBe('c59a3889ac4fb971f6e0b813d5e137988e42f2cf1f73dd83c23bf01b7b13b062');
   });
 
   it('keys the agent context by digest, never by its text', () => {
@@ -112,14 +110,13 @@ describe('keyContextChanges', () => {
     project: 'p'.repeat(64),
     platform: 'web',
     engineName: 'web',
-    engineSpiVersion: 1,
     appIdentity: 'a'.repeat(64),
     agentContextDigest: 'c'.repeat(64),
   } as const;
 
   it('names what changed since the recording, with the values a reader can act on', () => {
-    expect(keyContextChanges({ ...context, engineSpiVersion: 0, appIdentity: 'b'.repeat(64) }, context)).toEqual([
-      'the engine contract (0 -> 1)',
+    expect(keyContextChanges({ ...context, engineName: 'bidi', appIdentity: 'b'.repeat(64) }, context)).toEqual([
+      'the engine (bidi -> web)',
       "the app's identity (app.identity, else its URL) or environment",
     ]);
   });

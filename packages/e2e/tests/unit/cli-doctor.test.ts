@@ -18,37 +18,28 @@ afterEach(() => {
   for (const project of projects.splice(0)) project.cleanup();
 });
 
-/** A project whose one target's engine checks until aborted, then closes its connection 200 ms later, marking `closed`. */
+/** A project whose one target's engine checks until aborted, then settles 200 ms later, marking `closed`. */
 function slowProject(): FixtureProject {
   const project = createProject({
     'e2e.config.ts': `import { writeFileSync } from 'node:fs';
-import { connectEngine, defineEngine, describeEngine, loopbackTransport, type EngineTransport } from '../../../src/engine/index.ts';
+import { defineEngine } from '../../../src/engine/index.ts';
 import { FAKE_APP } from '../../helpers/fake-engine.ts';
 
-const hanging = defineEngine({
+const slow = defineEngine({
   name: 'slow',
   version: '1.0.0',
-  spiVersion: 1,
   platform: 'fake',
-  observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'root' }, viewport: { width: 1, height: 1 } }),
-  doctor: (info) => new Promise((resolve) => info.signal.addEventListener('abort', () => resolve([]))),
+  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+  doctor: (options) =>
+    new Promise((resolve) =>
+      options.signal.addEventListener('abort', () =>
+        setTimeout(() => {
+          writeFileSync(\`\${options.projectRoot}/closed\`, '');
+          resolve([]);
+        }, 200),
+      ),
+    ),
 });
-const inner = loopbackTransport(hanging);
-const transport: EngineTransport = {
-  label: 'slow to close',
-  async open(context) {
-    const streams = await inner.open(context);
-    return {
-      ...streams,
-      async close(timeoutMs) {
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        writeFileSync(\`\${context.cwd}/closed\`, '');
-        await streams.close(timeoutMs);
-      },
-    };
-  },
-};
-const slow = connectEngine({ manifest: describeEngine(hanging), transport });
 
 export default { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'slow', engine: slow, app: FAKE_APP }] };
 `,
@@ -65,7 +56,7 @@ function run(project: FixtureProject, signal: AbortSignal, extra: Partial<Doctor
 }
 
 describe('doctor', () => {
-  it('waits for a cancelled engine to close its connection before it reports', async () => {
+  it('waits for a cancelled engine to settle before it reports', async () => {
     const project = slowProject();
     const controller = new AbortController();
     setTimeout(() => controller.abort(cancelledError()), 200);
@@ -74,7 +65,7 @@ describe('doctor', () => {
     expect(report.checks.find((check) => check.target === 'slow')).toMatchObject({ id: 'engine', status: 'fail', code: 'CANCELLED' });
   });
 
-  it('fails an engine that outlives its budget as ENGINE_FAILURE, after its connection closed', async () => {
+  it('fails an engine that outlives its budget as ENGINE_FAILURE, after it settled', async () => {
     const project = slowProject();
     const report = await run(project, new AbortController().signal, { engineTimeoutMs: 100 });
     expect(existsSync(path.join(project.dir, 'closed'))).toBe(true);

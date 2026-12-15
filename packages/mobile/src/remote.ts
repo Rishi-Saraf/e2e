@@ -34,7 +34,7 @@ const REMOTE_BUTTONS = {
   previous: 'media-previous',
 } as const satisfies Record<string, TvRemoteButton>;
 
-/** A TV remote key `device.pressRemote` takes. */
+/** A TV remote key `context.pressRemote` takes. */
 export type RemoteKey = keyof typeof REMOTE_BUTTONS;
 
 /** Every remote key, in the order the docs and the agent tool list them. */
@@ -48,5 +48,5 @@ export function pressRemote(client: AgentDeviceClient, key: RemoteKey, selection
 /** Throws `INVALID_ARGUMENT` unless `key` is one of the remote keys. */
 export function requireRemoteKey(key: unknown): asserts key is RemoteKey {
   if (typeof key === 'string' && Object.hasOwn(REMOTE_BUTTONS, key)) return;
-  throw new TestError('INVALID_ARGUMENT', `device.pressRemote(${JSON.stringify(key)}): not a remote key; press one of ${REMOTE_KEYS.join(', ')}`);
+  throw new TestError('INVALID_ARGUMENT', `context.pressRemote(${JSON.stringify(key)}): not a remote key; press one of ${REMOTE_KEYS.join(', ')}`);
 }

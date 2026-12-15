@@ -356,7 +356,7 @@ menjawab `401` dari origin mana pun, seperti Playwright secara bawaan.
 <Warning>
 Perlindungan secret hanya berlaku untuk teks. Halaman yang merender kata sandi
 di layar tidak disamarkan di screenshot atau piksel model
-([Aturan keamanan](/reference/security#secrets-in-engine-options)).
+([Aturan keamanan](/reference/security#secrets-in-app-basicauth)).
 </Warning>
 
 #### `credentialOrigins`
@@ -514,8 +514,8 @@ berjalan di halaman. Untuk navigasi, interaksi, dan pemeriksaan, gunakan
 
 | Anggota | Mengembalikan |
 | --- | --- |
-| [`name`](#name-version) | `BrowserName` |
-| [`version`](#name-version) | `string` |
+| [`name`](#metadata) | `BrowserName` |
+| [`version`](#metadata) | `string` |
 | [`goto`](#goto) | `Promise<void>` |
 | [`reload`](#reload-back-forward) | `Promise<void>` |
 | [`back`](#reload-back-forward) | `Promise<void>` |

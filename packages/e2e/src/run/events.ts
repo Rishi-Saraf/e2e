@@ -21,7 +21,7 @@
 import type { ExploreProgress } from '../explore/progress.ts';
 import { errorMessage, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { timestamp } from '@e2e-dev/core/lib/internal/ids';
-import type { FilterOutcome } from '../report/build.ts';
+import type { FilterOutcome, ReportSystemLoad } from '../report/build.ts';
 import type { MachineInfo, RunnerInfo } from '../report/run-context.ts';
 import type { CiInfo } from '../internal/ci.ts';
 import type { GitInfo } from '../internal/git-info.ts';
@@ -401,6 +401,8 @@ export type RunEventFact =
        * result id, as a path from the project root.
        */
       readonly traces?: Readonly<Record<string, string>>;
+      /** How hard the runner machine worked while tests ran, as in `report.json`. */
+      readonly systemLoad?: ReportSystemLoad | undefined;
     };
 
 /** Envelope stamped by the emitter: monotonic order and wall-clock time. */

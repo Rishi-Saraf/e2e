@@ -88,7 +88,11 @@ export class ModelOutputInvalidError extends AgentError {
   }
 }
 
-/** Fence tags read as JSON in any case, longest first so `jsonc` isn't read as `json`. */
+/**
+ * Fence tags read as JSON, in any case. Their order doesn't matter:
+ * `fenceTagLength` requires the tag to end there, so `json` never matches the
+ * start of `jsonc`.
+ */
 const JSON_FENCE_TAGS = ['jsonc', 'json'];
 
 /**

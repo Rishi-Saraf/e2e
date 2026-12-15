@@ -3,11 +3,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { stripVTControlCharacters } from 'node:util';
+import { StringDecoder } from 'node:string_decoder';
 import type { Readiness, SpawnedCommand } from '../config/command.ts';
 import { InfrastructureError } from '../internal/errors.ts';
-import { createRedactor } from '../internal/redact.ts';
+import { SecretLedger, StreamRedactor, type SecretList } from '../internal/redact.ts';
 import { sleep } from '../internal/time.ts';
+import { processSecrets, processSecretsBeside } from './secrecy.ts';
 
 const INHERITED_ENV = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot', 'COMSPEC'] as const;
 
@@ -24,11 +25,23 @@ const READY_PROBE_TIMEOUT_MS = 2_000;
  * stays quiet: half of it is not long enough to call a stall.
  */
 const PROGRESS_NOTICE_MIN_MS = 5_000;
-/** How much of the process's own output a startup failure quotes. */
+/** How much of the process's own output a startup failure quotes, from each end of it. */
 const OUTPUT_WINDOW_LINES = 20;
 const OUTPUT_WINDOW_BYTES = 4_096;
+/** How much of each end of a long log the quote reads; a log within twice this is read whole. */
+const OUTPUT_SCAN_BYTES = 1_048_576;
+/** What a read that has ended is looked past as: a noncharacter, which no value is spelled with, so no occurrence runs into it. */
+const ENDED = '\uffff';
+/** The longest OSC payload stripped whole (`TERMINAL_CONTROL`), and the room for a sequence a read starts inside, which stripping no longer recognizes, so it stays as text. */
+const CUT_SEQUENCE_SLACK = 1_024;
+/** How much of the log one read takes in as the quote streams through it. */
+const READ_CHUNK_BYTES = 65_536;
+/** Every line break a log may hold, `\r\n` first so it counts once. */
+const LINE_BREAK = /\r\n|\n|\r/;
 /** Stands between the first and last lines of a log too long to quote whole. */
 const OUTPUT_OMITTED = '[startup output omitted]';
+/** Stands for the whole quote when a terminal sequence in it could not be stripped (`StrippedLines.unstripped`). */
+const OUTPUT_WITHHELD = '[startup output withheld: it holds a terminal sequence that could not be stripped]';
 /**
  * `command.env` and `inheritEnv` values this long are redacted from the quoted
  * output; shorter ones (a port, a flag) would blank ordinary text without
@@ -162,8 +175,8 @@ export class ManagedProcess {
   private watching = false;
   private reusedExisting = false;
   private spawnedProcess = false;
-  /** Hides `command.env` and `inheritEnv` values in a quoted startup failure; built at spawn. */
-  private redact: (text: string) => string = (text) => text;
+  /** The `command.env` and `inheritEnv` values a quote of the log redacts, taken at spawn. */
+  private envSecrets: SecretList = [];
 
   constructor(
     private readonly label: string,
@@ -238,9 +251,7 @@ export class ManagedProcess {
       if (aborted()) return;
     }
     const { env, inherited } = childEnv(this.command, this.hooks.env ?? process.env);
-    this.redact = createRedactor(
-      [...inherited, ...Object.entries(this.command.env ?? {})].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH),
-    );
+    this.envSecrets = [...inherited, ...Object.entries(this.command.env ?? {})].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH);
 
     const logFd = this.openLog();
     // The log appends across commands and runs; a failure quotes what landed
@@ -353,7 +364,7 @@ export class ManagedProcess {
     if (logOffset === undefined) {
       return new InfrastructureError('APP_UNREACHABLE', `${message}\nset log on this command to keep its output`);
     }
-    const lines = this.outputSince(logOffset).map(this.redact);
+    const lines = this.outputSince(logOffset);
     const detail =
       lines.length === 0
         ? `no output in ${this.logDisplayPath()}`
@@ -362,40 +373,53 @@ export class ManagedProcess {
   }
 
   /**
-   * The lines appended to the log past `offset`, terminal controls stripped,
-   * bounded in bytes before lines so a chatty process cannot turn the message
-   * into the whole log. A log longer than the two windows is quoted as its
-   * first and last lines with an omission marker between them: a service that
-   * fails early and then keeps logging, a watcher for instance, would otherwise
-   * bury the error that matters under its own tail.
+   * The lines appended to the log past `offset`, redacted, terminal controls
+   * stripped, bounded so a chatty process cannot turn the message into the
+   * whole log (`OutputQuote`). What is read passes through the redactor
+   * before any line is dropped or cut (`readQuoted`), so a value that spans
+   * lines, or one a bound falls inside, is a marker in every line it
+   * reached. A log past twice `OUTPUT_SCAN_BYTES` is read at its two ends
+   * only, so a failure never reads more than that however long the process
+   * logged; the gap is one line the quote never shows.
    */
   private outputSince(offset: number): string[] {
     let fd: number | undefined;
     try {
       fd = fs.openSync(this.logPath(), 'r');
       const end = fs.fstatSync(fd).size;
-      if (end <= offset) return [];
-      if (end - offset <= OUTPUT_WINDOW_BYTES * 2) {
-        // The two windows cover everything the command appended: quote it
-        // whole, and reach for the marker only when the line cap drops some.
-        const lines = readLines(fd, offset, end, UNCLIPPED);
-        return lines.length <= OUTPUT_WINDOW_LINES * 2
-          ? lines
-          : [...lines.slice(0, OUTPUT_WINDOW_LINES), OUTPUT_OMITTED, ...lines.slice(-OUTPUT_WINDOW_LINES)];
+      const ledgers = this.quoteLedgers();
+      const quote = new OutputQuote();
+      let stripped: boolean;
+      if (end - offset <= OUTPUT_SCAN_BYTES * 2) {
+        stripped = readQuoted(fd, offset, end, ledgers, quote, 'whole');
+      } else {
+        stripped = readQuoted(fd, offset, offset + OUTPUT_SCAN_BYTES, ledgers, quote, 'head');
+        quote.skip();
+        stripped = readQuoted(fd, end - OUTPUT_SCAN_BYTES, end, ledgers, quote, 'tail') && stripped;
       }
-      // The head starts at `offset` without clipping the start: a previous run
-      // that left the log mid-line leaves the command's own first line behind
-      // it, and that line is the one a startup failure is usually about.
-      const head = readLines(fd, offset, offset + OUTPUT_WINDOW_BYTES, { start: false, end: true });
-      const tail = readLines(fd, end - OUTPUT_WINDOW_BYTES, end, { start: true, end: false });
-      // Both windows are capped at the line budget, and the marker stays even
-      // when a single huge first line leaves nothing to quote above it.
-      return [...head.slice(0, OUTPUT_WINDOW_LINES), OUTPUT_OMITTED, ...tail.slice(-OUTPUT_WINDOW_LINES)];
+      // What a sequence left in the text could hide, a later strip (serializeError's) would join back up after redaction.
+      return stripped ? quote.finish() : [OUTPUT_WITHHELD];
     } catch {
       return [];
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
+  }
+
+  /**
+   * What the quote redacts with, in order. One ledger holds every value the
+   * quote masks: the command's own values, and every secret the process
+   * knows, since the quote's indentation keeps a later pass from matching
+   * one that spans lines. Holding them together, where two overlap the
+   * longer one wins, as it does anywhere else. A ledger leaves the markers
+   * of the names it knows as they are, so a command value that holds marker
+   * text is matched first, on its own, and stays whole.
+   */
+  private quoteLedgers(): readonly SecretLedger[] {
+    const all = new SecretLedger([...this.envSecrets, ...processSecrets.entries()], processSecretsBeside);
+    // The ledger matches values whatever their case, marker text included.
+    const marked = this.envSecrets.filter(([, value]) => value.toLowerCase().includes('<secret:'));
+    return marked.length === 0 ? [all] : [new SecretLedger(marked), all];
   }
 
   private logPath(): string {
@@ -478,32 +502,362 @@ export class ManagedProcess {
   }
 }
 
-/** Which edges of a read window the log runs past; a cut edge drops the fragment it left. */
-interface WindowClip {
-  readonly start: boolean;
-  readonly end: boolean;
+/**
+ * Reads `[from, to)` of the log into `quote`: decoded, each line stripped of
+ * terminal controls, then redacted as one stream, so a control sequence
+ * inside a value cannot hide it and a value split across reads or lines is
+ * still matched whole. A `head` read stops where the log runs on past it:
+ * what is held there goes out redacted as text cut short (`flushCut`). A
+ * `tail` read starts partway into the log, where an occurrence that began
+ * before it may still run, so redaction starts past its reach
+ * (`alignedStart`).
+ */
+function readQuoted(fd: number, from: number, to: number, ledgers: readonly SecretLedger[], quote: OutputQuote, part: 'whole' | 'head' | 'tail'): boolean {
+  const decoder = new StringDecoder('utf8');
+  const lines = new StrippedLines();
+  // Each ledger's redactor takes what the one before it released.
+  const redactors = ledgers.map((ledger) => new StreamRedactor(ledger));
+  const redact = (text: string): string => redactors.reduce((piece, redactor) => redactor.push(piece), text);
+  const flush = (): string => redactors.reduce((piece, redactor) => redactor.push(piece) + redactor.flush(), '');
+  const flushCut = (text: string): string => redactors.reduce((piece, redactor) => redactor.push(piece) + redactor.flushCut(), text);
+  // The tail's text until it is aligned; undefined once redaction has started.
+  let unaligned: string | undefined = part === 'tail' ? '' : undefined;
+  const take = (text: string, ended = false): void => {
+    if (unaligned === undefined) {
+      quote.push(redact(text));
+      return;
+    }
+    unaligned += text;
+    const start = alignedStart(ledgers, unaligned, ended);
+    if (start === undefined) return;
+    // Starting on a line of its own, the text has already ended the line the gap fell in.
+    if (unaligned[start - 1] === '\n') quote.push('\n');
+    const aligned = unaligned.slice(start);
+    unaligned = undefined;
+    quote.push(redact(aligned));
+  };
+  const buffer = Buffer.alloc(Math.max(Math.min(READ_CHUNK_BYTES, to - from), 0));
+  for (let at = from; at < to; ) {
+    const read = fs.readSync(fd, buffer, 0, Math.min(buffer.length, to - at), at);
+    if (read === 0) break;
+    at += read;
+    take(lines.push(decoder.write(buffer.subarray(0, read))));
+  }
+  // The head stops partway into a line: what the redactors hold goes out as text cut short there, the line the stop fell in
+  // with it, which the quote drops (`OutputQuote.skip`). Held back for good, the lines before it would never be quoted.
+  if (part === 'head') {
+    quote.push(flushCut(lines.cut()));
+    return !lines.unstripped;
+  }
+  take(lines.end(decoder.end()), true);
+  if (unaligned === undefined) quote.push(flush());
+  return !lines.unstripped;
 }
 
-/** Both edges of the window are line boundaries: neither fragment needs dropping. */
-const UNCLIPPED: WindowClip = { start: false, end: false };
+/**
+ * Where text read from partway into the log can start to be redacted: the
+ * earliest cut every ledger can start at (`alignedFor`), found by moving it
+ * on until none moves it further. Undefined until there is enough text to
+ * tell.
+ */
+function alignedStart(ledgers: readonly SecretLedger[], text: string, ended: boolean): number | undefined {
+  let cut = 0;
+  for (;;) {
+    let next: number | undefined = cut;
+    for (const ledger of ledgers) {
+      next = alignedFor(ledger, text, next, ended);
+      if (next === undefined) return undefined;
+    }
+    if (next === cut) return cut;
+    cut = next;
+  }
+}
 
 /**
- * The non-empty lines in `[from, to)` of `fd`, terminal controls stripped. A
- * window the log runs past yields a fragment at that edge, which says nothing
- * and goes. The fragment is dropped before empty lines are filtered out, so a
- * trailing indent the cut landed in cannot take the complete line above it.
+ * The earliest cut at or past `from` where `ledger` can start redacting text
+ * read from partway into the log. The line the read began inside is never
+ * quoted, so with no value that spans lines the cut is a line start past it,
+ * and past the line a terminal sequence the read began inside ends on.
+ * Otherwise an occurrence that started before the read runs on at most
+ * `maxFormLength` characters, past any deeper indentation of a continued
+ * string (`reachFrom`), plus whatever the read cut into that stripping no
+ * longer recognizes (part of a terminal sequence, through its terminator
+ * (`cutSequenceEnd`), or half a character): the cut is the earliest past that
+ * which no occurrence runs across (`holdFrom` of a prefix holds whatever
+ * follows it), wherever lines break. Once the read has `ended`, nothing
+ * follows the text, so it is looked past as `ENDED`.
  */
-function readLines(fd: number, from: number, to: number, clip: WindowClip): string[] {
-  const readFrom = clip.start ? from - 1 : from;
-  const readTo = clip.end ? to + 1 : to;
-  if (readTo <= readFrom) return [];
-  const buffer = Buffer.alloc(readTo - readFrom);
-  fs.readSync(fd, buffer, 0, buffer.length, readFrom);
-  const text = buffer.toString('utf8');
-  const parts = stripVTControlCharacters(text).split(/\r\n|\n|\r/);
-  if (clip.start && !/^[\r\n]/.test(text)) parts.shift();
-  if (clip.end && !/[\r\n]$/.test(text)) parts.pop();
-  return parts.map((line) => line.trimEnd()).filter((line) => line.length > 0);
+function alignedFor(ledger: SecretLedger, text: string, from: number, ended: boolean): number | undefined {
+  const firstLine = text.indexOf('\n');
+  if (firstLine === -1) return ended ? text.length : undefined;
+  const sequenceEnd = cutSequenceEnd(text, firstLine);
+  if (!ledger.spansLines) {
+    // What follows the terminator is the rest of whatever the sequence split, so its line is not quoted either.
+    const lineEnd = sequenceEnd > firstLine + 1 ? text.indexOf('\n', sequenceEnd - 1) : firstLine;
+    if (lineEnd === -1) return ended ? text.length : undefined;
+    const least = Math.max(from, lineEnd + 1);
+    if (text[least - 1] === '\n') return least;
+    const nextEnd = text.indexOf('\n', least);
+    if (nextEnd !== -1) return nextEnd + 1;
+    return ended ? text.length : undefined;
+  }
+  const cutSequence = Math.max(OSC_LONGEST, sequenceEnd);
+  const reach = ledger.maxFormLength;
+  const least = Math.max(from, ledger.reachFrom(text, reach + cutSequence));
+  if (ended && least >= text.length) return text.length;
+  const seen = ended ? text + ENDED.repeat(reach) : text;
+  for (let span = Math.max(reach - 1, 1); ; span *= 2) {
+    const end = least + span;
+    const cut = ledger.holdFrom(seen.slice(0, end));
+    if (cut >= least) return Math.min(cut, text.length);
+    if (end >= seen.length) return undefined;
+  }
+}
+
+/**
+ * Where a terminal sequence the read may have begun inside ends at the
+ * latest, or 0 when nothing shows one: it lost its introducer, so its rest
+ * stayed as text up to its terminator (BEL, ST, or `ESC \\`), on the read's
+ * first line, or within `OSC_LONGEST` where its payload runs across lines.
+ */
+function cutSequenceEnd(text: string, firstLine: number): number {
+  const within = Math.max(firstLine, OSC_LONGEST);
+  return Math.max(0, ...OSC_TERMINATORS.map((terminator) => {
+    const at = text.indexOf(terminator);
+    return at !== -1 && at < within ? at + terminator.length : 0;
+  }));
+}
+
+/** What ends an OSC sequence: BEL, the one-byte ST, or `ESC \`. */
+const OSC_TERMINATORS = ['\u0007', '\u009c', '\u001b\\'];
+/** The most an OSC sequence that is stripped whole spans: its introducer, `CUT_SEQUENCE_SLACK` of payload, and the longest terminator. */
+const OSC_LONGEST = CUT_SEQUENCE_SLACK + 4;
+/**
+ * Terminal control sequences as Node 26.14's `stripVTControlCharacters`
+ * reads them, but with an OSC payload of at most `CUT_SEQUENCE_SLACK`
+ * characters. Node's runs on to the next terminator however far, through
+ * line breaks, which earlier versions never cross, and costs the rest of the
+ * text for each `ESC ]` no terminator follows. This one reads the same on
+ * every Node, in time linear in the text.
+ */
+// oxlint-disable-next-line no-control-regex -- the control characters are the point
+const TERMINAL_CONTROL = new RegExp(
+  `\\u001B\\][\\s\\S]{0,${String(CUT_SEQUENCE_SLACK)}}?(?:\\u0007|\\u001B\\\\|\\u009C)|[\\u001B\\u009B][[\\]()#;?]*(?:\\d{1,4}(?:[;:]\\d{0,4})*)?[\\dA-PR-TZcf-nq-uy=><~]`,
+  'g',
+);
+/** A sequence a text ends inside, before its final character: an introducer and what parameters follow it. */
+// oxlint-disable-next-line no-control-regex -- the control characters are the point
+const UNFINISHED_CONTROL = /[\u001B\u009B][[\]()#;?]*(?:\d{1,4}(?:[;:]\d{0,4})*)?$/;
+
+/**
+ * Text arriving in pieces, as whole lines with terminal controls stripped,
+ * each ended by `\n`; an unfinished line waits for its end. Lines go out
+ * stripped as one block, never one by one: an OSC sequence whose payload
+ * holds line breaks is stripped whole (`TERMINAL_CONTROL`), and a value it
+ * sits inside reads whole only once the sequence is gone. So the lines such a
+ * sequence spans wait for its terminator too (`oscSpans`).
+ */
+class StrippedLines {
+  private partial = '';
+  /** Whether stripping left part of a sequence in the text: an OSC sequence it could not strip whole (`OSC_LONGEST`), or an introducer it does not know. */
+  unstripped = false;
+
+  push(text: string): string {
+    const joined = this.partial + text;
+    // A `\r` that ends the piece may be the first half of a `\r\n`, which is one break.
+    const whole = joined.endsWith('\r') ? joined.length - 1 : joined.length;
+    const release = releasable(joined, whole);
+    this.partial = joined.slice(release);
+    if (release === 0) return '';
+    return `${this.strip(joined.slice(0, release - lineBreakBefore(joined, release)))}\n`;
+  }
+
+  /**
+   * The unfinished line as it stands, where the read stops partway into the
+   * log: no more of it will be read. A sequence still open there may close
+   * past the stop and take everything after its introducer with it, so the
+   * text is cut short at the introducer, as it is at a sequence the stop
+   * falls inside before its final character.
+   */
+  cut(): string {
+    const open = oscSpans(this.partial).find(([, end]) => end === Infinity)?.[0];
+    const rest = this.strip((open === undefined ? this.partial : this.partial.slice(0, open)).replace(UNFINISHED_CONTROL, ''));
+    this.partial = '';
+    return rest;
+  }
+
+  /** What is left once nothing more follows, the unfinished line included. */
+  end(text: string): string {
+    const rest = this.strip(this.partial + text);
+    this.partial = '';
+    return rest;
+  }
+
+  /** `text` with terminal controls stripped as one string (`TERMINAL_CONTROL`), then every line break written as `\n`. */
+  private strip(text: string): string {
+    if (!text.includes('\u001b') && !text.includes('\u009b')) return text.split(LINE_BREAK).join('\n');
+    const plain = text.replace(TERMINAL_CONTROL, (sequence) => {
+      // An OSC sequence taken out short of a terminator, past `OSC_LONGEST` or never ended, leaves its payload in the text.
+      if (sequence.startsWith('\u001b]') && !OSC_TERMINATORS.some((terminator) => sequence.endsWith(terminator))) this.unstripped = true;
+      return '';
+    });
+    if (plain.includes('\u001b') || plain.includes('\u009b')) this.unstripped = true;
+    return plain.split(LINE_BREAK).join('\n');
+  }
+}
+
+/**
+ * How much of `text`'s first `whole` characters can be stripped now: up to
+ * the last line break, or the start of the line an OSC sequence that runs
+ * past it opens on (`oscSpans`).
+ */
+function releasable(text: string, whole: number): number {
+  let release = whole === 0 ? 0 : Math.max(text.lastIndexOf('\n', whole - 1), text.lastIndexOf('\r', whole - 1)) + 1;
+  for (const [open, end] of oscSpans(text).toReversed()) {
+    if (open < release && end > release) release = Math.max(text.lastIndexOf('\n', open - 1), text.lastIndexOf('\r', open - 1)) + 1;
+  }
+  return release;
+}
+
+/**
+ * The OSC sequences in `text` that `TERMINAL_CONTROL` strips whole, as
+ * `[start, end)`: from `ESC ]` to the first terminator after it, within
+ * `OSC_LONGEST`. One no terminator has ended yet, while it is still that
+ * short, ends at `Infinity`: what follows may close it.
+ */
+function oscSpans(text: string): Array<readonly [number, number]> {
+  const spans: Array<readonly [number, number]> = [];
+  const terminatorEnd = terminatorEnds(text);
+  for (let open = text.indexOf('\u001b]'); open !== -1; ) {
+    const end = terminatorEnd(open + 2);
+    if (end === -1) {
+      if (text.length - open <= OSC_LONGEST) {
+        spans.push([open, Infinity]);
+        break;
+      }
+    } else if (end - open <= OSC_LONGEST) {
+      spans.push([open, end]);
+      open = text.indexOf('\u001b]', end);
+      continue;
+    }
+    // Too long to be stripped whole: a later introducer may still start a sequence that is.
+    open = text.indexOf('\u001b]', open + 2);
+  }
+  return spans;
+}
+
+/**
+ * Finds the end of the first OSC terminator at or after `from` in `text`, or
+ * -1 when none has come. Asked with `from` that only grows, it looks for
+ * each terminator again only once passed, so many sequences in one text cost
+ * one scan per terminator.
+ */
+function terminatorEnds(text: string): (from: number) => number {
+  const terminators = OSC_TERMINATORS.map((terminator) => ({ terminator, at: -2 }));
+  return (from) => {
+    let end = -1;
+    for (const next of terminators) {
+      if (next.at !== -1 && next.at < from) next.at = text.indexOf(next.terminator, from);
+      if (next.at !== -1 && (end === -1 || next.at + next.terminator.length < end)) end = next.at + next.terminator.length;
+    }
+    return end;
+  };
+}
+
+/** The length of the line break that ends `text` at `end`: 2 for `\r\n`, else 1. */
+function lineBreakBefore(text: string, end: number): number {
+  return text[end - 1] === '\n' && text[end - 2] === '\r' ? 2 : 1;
+}
+
+/**
+ * The lines a startup failure quotes, taken from redacted text that arrives
+ * in pieces: every non-empty line, trailing whitespace gone. A log of up to
+ * `2 * OUTPUT_WINDOW_LINES` lines inside two byte windows is quoted whole,
+ * and a longer one as its first and last `OUTPUT_WINDOW_LINES`. Past two
+ * windows the quote is the complete lines that fit the first window and the
+ * last, with `OUTPUT_OMITTED` between them even when one huge line leaves
+ * nothing to quote at an end: a service that fails early and then keeps
+ * logging, a watcher for instance, would otherwise bury the error that
+ * matters under its own tail. Bytes are counted on the quoted lines, with
+ * the line break that ended each, and a line longer than both windows is
+ * never kept, so what is held stays bounded however long the log runs.
+ */
+class OutputQuote {
+  private line = '';
+  private lineTooLong = false;
+  /** Every line so far, while they fit both windows. */
+  private all: string[] | undefined = [];
+  private allBytes = 0;
+  private readonly head: string[] = [];
+  private headBytes = 0;
+  private headOpen = true;
+  private tail: string[] = [];
+  private tailBytes = 0;
+
+  /** Takes the next piece of redacted text. */
+  push(text: string): void {
+    text.split(LINE_BREAK).forEach((part, index) => {
+      if (index > 0) this.endLine();
+      if (this.lineTooLong) return;
+      this.line += part;
+      // Trailing whitespace is trimmed when the line ends, so only what stays counts toward a line too long to quote.
+      if (this.line.length > OUTPUT_WINDOW_BYTES * 2 && this.line.trimEnd().length > OUTPUT_WINDOW_BYTES * 2) {
+        this.line = '';
+        this.lineTooLong = true;
+      }
+    });
+  }
+
+  /** The gap between the two ends of a log read only at its ends: the line it falls in is cut on both sides, and never quoted. */
+  skip(): void {
+    this.line = '';
+    this.lineTooLong = true;
+  }
+
+  /** The quote, the unfinished last line included; nothing more will follow. */
+  finish(): string[] {
+    this.endLine(false);
+    if (this.all === undefined) return [...this.head, OUTPUT_OMITTED, ...this.tail];
+    return this.all.length <= OUTPUT_WINDOW_LINES * 2
+      ? this.all
+      : [...this.all.slice(0, OUTPUT_WINDOW_LINES), OUTPUT_OMITTED, ...this.all.slice(-OUTPUT_WINDOW_LINES)];
+  }
+
+  /** Ends the line being read; `broken` says whether a line break ended it, which it is charged for. */
+  private endLine(broken = true): void {
+    const line = this.lineTooLong ? undefined : this.line.trimEnd();
+    this.line = '';
+    this.lineTooLong = false;
+    if (line === '') return;
+    // A line too long to quote costs more than any window holds.
+    const bytes = line === undefined ? Number.POSITIVE_INFINITY : quotedBytes(line) - (broken ? 0 : 1);
+    this.allBytes += bytes;
+    if (this.all !== undefined) {
+      if (line !== undefined && this.allBytes <= OUTPUT_WINDOW_BYTES * 2) this.all.push(line);
+      else this.all = undefined;
+    }
+    if (this.headOpen && line !== undefined && this.head.length < OUTPUT_WINDOW_LINES && this.headBytes + bytes <= OUTPUT_WINDOW_BYTES) {
+      this.head.push(line);
+      this.headBytes += bytes;
+      return;
+    }
+    this.headOpen = false;
+    if (line === undefined) {
+      this.tail = [];
+      this.tailBytes = 0;
+      return;
+    }
+    this.tail.push(line);
+    this.tailBytes += bytes;
+    while (this.tail.length > OUTPUT_WINDOW_LINES || this.tailBytes > OUTPUT_WINDOW_BYTES) {
+      this.tailBytes -= quotedBytes(this.tail.shift() ?? '');
+    }
+  }
+}
+
+/** What one quoted line takes of a window: its bytes and its line break. */
+function quotedBytes(line: string): number {
+  return Buffer.byteLength(line) + 1;
 }
 
 /** What one started process, or everything a run or a session started, is released by. */

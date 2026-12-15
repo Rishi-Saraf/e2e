@@ -4,14 +4,13 @@
  * every clipping ancestor, a scroll container or a frame included, cut it.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import type { Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorExpression, NodeRef } from '@e2e-dev/core/engine';
 import { surfaceOf, web } from '../../src/index.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 const BOX = 'position: absolute; width: 100px; height: 100px';
 
@@ -38,36 +37,37 @@ const DOCUMENT = `
 
 describe('viewport intersection on the web engine', () => {
   const engine = web({});
-  const artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-viewport-'));
+  let worker: WebWorker;
+  let opened: OpenedHandle;
+  let handle: PlaywrightSurface;
   const signal = new AbortController().signal;
-  const operation = { signal, timeoutMs: 5_000, runId: 'viewport', attemptId: 'attempt', origin: 'test' as const };
-  const cleanup = { signal, timeoutMs: 30_000 };
+  const operation = call({ signal, timeoutMs: 5_000 });
   let page: Page;
 
   /** The one element `selector` names, inside `frame` when given. */
   async function locate(selector: string, frame?: string): Promise<NodeRef> {
-    const source: LocatorExpression = { kind: 'selector', selector };
-    const [node, ...rest] = await engine.locate!(frame === undefined ? source : { kind: 'frame', selector: frame, source }, operation);
+    const source: LocatorExpression = { kind: 'custom', type: 'selector', value: selector };
+    const [node, ...rest] = await handle.locate(frame === undefined ? source : { kind: 'custom', type: 'frame', value: frame, source }, operation);
     expect(rest).toEqual([]);
     return node!.ref;
   }
 
   const measure = async (selector: string, frame?: string) =>
-    engine.viewportIntersection!(await locate(selector, frame), operation);
+    handle.measureViewportIntersection(await locate(selector, frame), operation);
 
   beforeAll(async () => {
-    await engine.init!({ runId: 'viewport', targetName: 'fixture', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
-    await engine.startAttempt!({ attemptId: 'attempt', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
-    await engine.session!.open!('about:blank', operation);
+    ({ worker } = await startWorker(engine, { app: appAt(undefined) }));
+    opened = await openHandle(worker);
+    handle = opened.handle;
+    await handle.navigate({ url: 'about:blank' }, operation);
     page = surfaceOf(engine)!.page();
     await page.setContent(DOCUMENT);
     await page.frameLocator('#frame').locator('#framed').waitFor({ state: 'attached' });
   });
 
   afterAll(async () => {
-    await engine.endAttempt!(cleanup);
-    await engine.dispose!(cleanup);
-    rmSync(artifactsDir, { recursive: true, force: true });
+    await opened?.close();
+    await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
   });
 
   it('measures the share of the box the viewport and clipping ancestors leave', async () => {
@@ -93,11 +93,11 @@ describe('viewport intersection on the web engine', () => {
   it('follows scrolling, and a removed element is stale', async () => {
     const below = await locate('#below');
     await page.evaluate(() => window.scrollTo(0, 1950));
-    expect(await engine.viewportIntersection!(below, operation)).toEqual({ intersects: true, ratio: 1 });
+    expect(await handle.measureViewportIntersection(below, operation)).toEqual({ intersects: true, ratio: 1 });
     await page.evaluate(() => window.scrollTo(0, 0));
 
     await page.locator('#below').evaluate((element) => element.remove());
-    await expect(engine.viewportIntersection!(below, operation)).rejects.toMatchObject({ code: 'NODE_STALE' });
+    await expect(handle.measureViewportIntersection(below, operation)).rejects.toMatchObject({ code: 'NODE_STALE' });
   });
 
   it('reads an element the page replaces every frame as stale, never as outside', async () => {
@@ -118,7 +118,7 @@ describe('viewport intersection on the web engine', () => {
     });
     for (let round = 0; round < 5; round += 1) {
       const ticker = await locate('#ticker');
-      await expect(engine.viewportIntersection!(ticker, operation)).rejects.toMatchObject({ code: 'NODE_STALE' });
+      await expect(handle.measureViewportIntersection(ticker, operation)).rejects.toMatchObject({ code: 'NODE_STALE' });
     }
   });
 });

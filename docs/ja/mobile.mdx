@@ -15,7 +15,7 @@ import { Video } from '../snippets/video.jsx';
 ## セットアップする
 
 iOS シミュレーターのランタイムを含む Xcode、またはエミュレーターを含む Android SDK をインストールします。
-次に [クイックスタート](/quickstart) に従い、**Mobile (iOS/Android)** を選んでください。
+次に [クイックスタート](/quickstart) に従い、**Mobile** を選んでください。
 ウィザードは macOS では iOS、それ以外では Android を選び、1 ワーカーで設定アプリをターゲットにします。
 自分のアプリを指定する前にテストを実行できます。
 デバイスの起動はテストの時間計測より前に行われ、`launchTimeout` に含まれません。
@@ -502,17 +502,14 @@ bunx agent-device devices --platform ios
 ```
 </CodeGroup>
 
-一覧にある名前を `device` に指定します。
+一覧にある名前または ID を `device` に指定します。
 
 ```ts
 mobile({ platform: 'ios', device: 'QA iPhone' })
+mobile({ platform: 'ios', device: '00008030-001A2B3C0E12802E' })
 ```
 
-ID ではなく名前を使ってください。
-エンジンが `device` の文字列を ID とみなすのは、シミュレーターの UDID か `emulator-<port>` のシリアルだけです。
-名前が一致する最初のデバイスを選ぶため、各スマートフォンに一意の名前を付けてください。
-`device` がない場合、ペアリング済みで USB・ネットワーク経由で到達できる iPhone や iPad、
-接続した Android 端末は起動済みとみなされ、起動済みシミュレーターと同じプールに入ります。
+ID には、その一覧に表示される値を使います。iOS ではスマートフォンのハードウェア UDID（別の ID である `xcrun devicectl list devices` の Identifier 列ではありません）、Android では `adb devices` が一覧表示するシリアルです。同じモデルのスマートフォンが 2 台あるときは、ID で見分けてください。名前で指定すると、一致する最初のデバイスが選ばれます。`device` がない場合、ペアリング済みで USB・ネットワーク経由で到達できる iPhone や iPad、接続した Android 端末は起動済みとみなされ、起動済みシミュレーターと同じプールに入ります。
 
 スマートフォンを一度セットアップします。
 

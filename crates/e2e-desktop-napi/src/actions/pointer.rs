@@ -112,7 +112,7 @@ pub(super) fn aimed(aim: Result<Aim, AXError>, clicks: bool, when: &str) -> Outc
 
 /// Physical pointer input at the element's center, once its window is forward and nothing covers it.
 pub(super) fn physical(entry: &Entry, action: Pointer) -> Outcome<()> {
-    let window = windows::find(entry.pid, entry.window)?;
+    let window = window_of(entry, "the pointer")?;
     go("pointer")?;
     raise(entry.pid, &window)?;
     let (x, y) = center(&entry.element)?;

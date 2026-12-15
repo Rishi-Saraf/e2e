@@ -119,7 +119,7 @@ export async function startSession(
   launch: AgentLaunch,
   tools: readonly ServedTool[],
   signal: AbortSignal,
-  onOwnTool: (title: string) => void = () => undefined,
+  onOwnTool: (title: string) => void,
 ): Promise<AcpSession> {
   signal.throwIfAborted();
   // Loaded when the first session starts, not when the config imports this package: a process that never runs an ACP step never loads it.

@@ -108,7 +108,7 @@ describe('todos', () => {
 | `.should($el => ...)` | Use [`expect(fn).toPass()`](/reference/expect#retrying-a-block) para várias asserções. Use [`expect.poll`](/reference/expect#polling-a-value) para um único valor que muda |
 | `have.text`, `contain`, `have.value`, `have.attr`, `have.length`, `not.exist` | `toHaveText`, `toContainText`, `toHaveValue`, `toHaveAttribute`, `toHaveCount(n)`, `toHaveCount(0)` |
 | `cy.url().should('include', p)`, `cy.title()` | `expect(browser).toHaveURL(/p/)`, `expect(browser).toHaveTitle(t)` |
-| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`browser.name`](/reference/web#name-version), `browser.name === 'firefox'`, `browser.version`. Chrome, Edge e Electron são todos `chromium`. Para pular, `test.skip(browser.name === 'firefox', reason)` no corpo |
+| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`browser.name`](/reference/web#metadata), `browser.name === 'firefox'`, `browser.version`. Chrome, Edge e Electron são todos `chromium`. Para pular, `test.skip(browser.name === 'firefox', reason)` no corpo |
 | `Cypress.platform`, `Cypress.arch` | `process.platform`, `process.arch`. Os testes rodam no Node |
 | `cy.intercept('/api/users', body)` | `browser.route('**/api/users', route => route.fulfill({ json: body }))`, um glob de URL resolvido em relação à URL do app |
 | `cy.intercept('POST', '/api/users', body)` | `browser.route({ method: 'POST', url: '**/api/users' }, route => route.fulfill({ json: body }))` |
@@ -176,7 +176,7 @@ As lacunas em “Planejado” estão no roadmap, e as lacunas em “Ainda não�
 | Configuração | Cypress | e2e |
 | --- | --- | --- |
 | Viewport | 1000 por 660 | 1280 por 720 |
-| Tempos limite de ação e de asserção | `defaultCommandTimeout`, 4 s | `actionTimeout` 30 s, `assertionTimeout` 5 s |
+| Tempos limite de ação e de asserção | `defaultCommandTimeout`, 4 s | `actionTimeout` 30 s, [`expect.timeout`](/reference/config#expect-timeout) 5 s |
 | Novas tentativas na CI | `0` | `1` |
 
 ## Próximos passos
@@ -185,7 +185,7 @@ As lacunas em “Planejado” estão no roadmap, e as lacunas em “Ainda não�
   <Card title="Conceitos principais" icon="pen-to-square" href="/core-concepts">
     Objetivos, asserções e localizadores em vez de seletores roteirizados.
   </Card>
-  <Card title="Referência da engine web" icon="globe" href="/reference/web#the-browser-fixture">
+  <Card title="Referência da engine web" icon="globe" href="/reference/web#the-browser">
     Rotas, diálogos, downloads, iframes e avaliação na página.
   </Card>
 </CardGroup>

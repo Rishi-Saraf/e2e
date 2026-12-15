@@ -5,7 +5,7 @@
  * and observation race-hardening cannot drift between the two paths.
  */
 
-import type { Observation, OperationContext } from '../engine/surface.ts';
+import type { Observation, EngineCall } from '../engine/surface.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { asEngineError, isE2EError } from '../internal/errors.ts';
 import { timestamp } from '../internal/ids.ts';
@@ -24,7 +24,7 @@ export function boundedOperation(
   engine: LocatorEngine,
   actionTimeout: number,
   deadline: Deadline,
-): OperationContext {
+): EngineCall {
   return { ...engine.operation(Math.max(1, Math.min(actionTimeout, deadline.remaining()))), origin: 'agent' };
 }
 
@@ -50,6 +50,8 @@ export function recordPolicyEvent(
 export interface PhaseHost {
   readonly steps: StepRecorder;
   readonly debug?: DebugTrace | undefined;
+  /** The run's secret redactor: a failure's message passes it whole, before any part of it is kept. */
+  readonly redact: (text: string) => string;
 }
 
 /** One instrumented phase: the event kind it records and the debug bucket it feeds. */
@@ -108,7 +110,8 @@ export async function instrumentPhase<Value>(
       ...(spec.name === undefined ? {} : { name: spec.name }),
       code: phaseErrorCode(cause),
       // What went wrong, not only its code: the tool result the model read said it too.
-      ...(error.message.trim() === '' ? {} : { detail: `${spec.name === undefined ? '' : `${spec.name}: `}${error.message.split('\n')[0]!.trim()}` }),
+      // Redacted whole before the cut: a secret split over lines keeps no line of itself.
+      ...(error.message.trim() === '' ? {} : { detail: `${spec.name === undefined ? '' : `${spec.name}: `}${host.redact(error.message).split('\n')[0]!.trim()}` }),
     });
     throw error;
   } finally {

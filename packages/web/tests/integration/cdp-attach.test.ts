@@ -1,50 +1,43 @@
 /**
  * The CDP-attach seam end to end: a real Chrome is launched out-of-band with
  * remote debugging, the engine attaches to it through `connect.cdpEndpoint`
- * instead of launching its own, drives a full attempt over that connection,
+ * instead of launching its own, drives a context over that connection,
  * and on dispose detaches without killing the remote the host owns. This is
  * the exact shape a hosted-browser engine (a per-run cloud session) uses.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EngineCleanupContext, EngineHandle, OperationContext } from '@e2e-dev/core/engine';
+import type { EngineDisposeOptions } from '@e2e-dev/core/engine';
 import { web } from '../../src/index.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 
-function cleanup(): EngineCleanupContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000 };
+function cleanup(): EngineDisposeOptions {
+  return { signal: AbortSignal.timeout(30_000) };
 }
 
-function operation(attemptId: string): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000, runId: 'run-cdp', attemptId, origin: 'test' };
-}
+const operation = () => call({ timeoutMs: 30_000 });
 
 describe('web engine over CDP', () => {
   let app: FixtureApp;
   let chrome: RemoteChrome;
-  let artifactsDir: string;
 
   beforeAll(async () => {
     app = await startFixtureApp();
     chrome = await launchRemoteChrome();
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-cdp-artifacts-'));
   }, 60_000);
 
   afterAll(async () => {
     // beforeAll may have failed part-way; tear down only what exists.
     await app?.close();
     if (chrome !== undefined) await closeRemoteChrome(chrome);
-    if (artifactsDir !== undefined) rmSync(artifactsDir, { recursive: true, force: true });
   });
 
-  it('attaches to the remote, drives an attempt, and detaches on dispose without killing it', async () => {
+  it('attaches to the remote, drives a context, and detaches on dispose without killing it', async () => {
     let resolved = 0;
-    const engine: EngineHandle = web({
+    const engine = web({
       connect: {
         cdpEndpoint: () => {
           resolved += 1;
@@ -53,42 +46,53 @@ describe('web engine over CDP', () => {
       },
     });
 
-    await engine.init!({
-      runId: 'run-cdp',
-      targetName: 'web',
-      projectRoot: process.cwd(),
-      app: { site: new URL(app.url).hostname },
-      env: {},
-      headed: false,
-      workerSlot: 0,
-      log: () => undefined,
-      signal: new AbortController().signal,
-    });
+    const { worker } = await startWorker(engine, { app: appAt(app.url) });
     expect(resolved).toBe(1);
 
     try {
-      await engine.startAttempt!({ attemptId: 'a1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-      await engine.session!.open!(`${app.url}/`, operation('a1'));
-      const headings = await engine.locate!(
-        { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'heading', exact: true } } },
-        operation('a1'),
+      const { handle, close } = await openHandle(worker);
+      await handle.navigate({ url: `${app.url}/` }, operation());
+      const headings = await handle.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'heading', exact: true } } },
+        operation(),
       );
-      // Proof the attempt ran over the attached remote, not a local launch.
+      // Proof the context ran over the attached remote, not a local launch.
       expect(headings[0]?.name).toBe('Home');
-      expect((await engine.observe!(operation('a1'))).location).toBe(`${app.url}/`);
-      await engine.endAttempt!(cleanup());
+      expect((await handle.observe({}, operation())).location).toBe(`${app.url}/`);
+      await close();
     } finally {
-      await engine.dispose!(cleanup());
+      await worker.dispose(cleanup());
     }
 
     // Dispose detaches the CDP session; the remote the host owns is still alive.
     expect(chrome.proc.exitCode).toBeNull();
   }, 60_000);
 
-  it('reacquires a dropped remote at the next attempt by resolving the endpoint again', async () => {
+  it('moves through history on the attached remote, and refuses a forward with no page after the current one', async () => {
+    const { worker } = await startWorker(web({ connect: { cdpEndpoint: () => chrome.endpoint } }), { app: appAt(app.url) });
+    try {
+      const { handle, close } = await openHandle(worker);
+      const browser = browserOf(handle, [], { action: 30_000, test: 30_000 });
+      await browser.goto('/');
+      await browser.evaluate(() => {
+        history.pushState({}, '', '/next');
+        return null;
+      });
+      await handle.back(operation());
+      expect(await browser.url()).toBe(`${app.url}/`);
+      await browser.forward();
+      expect(await browser.url()).toBe(`${app.url}/next`);
+      await expect(browser.forward()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: 'the tab has no page to go forward to' });
+      expect(await browser.url()).toBe(`${app.url}/next`);
+      await close();
+    } finally {
+      await worker.dispose(cleanup());
+    }
+  }, 60_000);
+
+  it('reacquires a dropped remote at the next context by resolving the endpoint again', async () => {
     let current = chrome;
     let resolved = 0;
-    const engine: EngineHandle = web({
+    const engine = web({
       connect: {
         cdpEndpoint: () => {
           resolved += 1;
@@ -96,21 +100,11 @@ describe('web engine over CDP', () => {
         },
       },
     });
-    await engine.init!({
-      runId: 'run-cdp',
-      targetName: 'web',
-      projectRoot: process.cwd(),
-      app: { site: new URL(app.url).hostname },
-      env: {},
-      headed: false,
-      workerSlot: 0,
-      log: () => undefined,
-      signal: new AbortController().signal,
-    });
+    const { worker } = await startWorker(engine, { app: appAt(app.url) });
     try {
-      await engine.startAttempt!({ attemptId: 'r1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-      await engine.session!.open!(`${app.url}/`, operation('r1'));
-      await engine.endAttempt!(cleanup());
+      const first = await openHandle(worker);
+      await first.handle.navigate({ url: `${app.url}/` }, operation());
+      await first.close();
       expect(resolved).toBe(1);
 
       // The host's session goes away: kill the remote and stand up a fresh one
@@ -121,58 +115,47 @@ describe('web engine over CDP', () => {
       current = replacement;
       chrome = replacement;
 
-      // The next attempt must not fail on the dead browser: it reacquires,
+      // The next context must not fail on the dead browser: it reacquires,
       // running the resolver again, and works over the new session.
-      await engine.startAttempt!({ attemptId: 'r2', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+      const second = await openHandle(worker);
       expect(resolved).toBe(2);
-      await engine.session!.open!(`${app.url}/`, operation('r2'));
-      const headings = await engine.locate!(
-        { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'heading', exact: true } } },
-        operation('r2'),
+      await second.handle.navigate({ url: `${app.url}/` }, operation());
+      const headings = await second.handle.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'heading', exact: true } } },
+        operation(),
       );
       expect(headings[0]?.name).toBe('Home');
-      await engine.endAttempt!(cleanup());
+      await second.close();
     } finally {
-      await engine.dispose!(cleanup());
+      await worker.dispose(cleanup());
     }
   }, 90_000);
 
-  it('never caches a browser that connects after the init was cancelled', async () => {
+  it('never caches a browser that connects after the start was cancelled', async () => {
     let resolved = 0;
     const controller = new AbortController();
-    const engine: EngineHandle = web({
+    const engine = web({
       connect: {
         cdpEndpoint: () => {
           resolved += 1;
           // Cancel right after the endpoint is handed back, so the attach
-          // completes into an already-aborted init.
+          // completes into an already-aborted start.
           queueMicrotask(() => controller.abort());
           return chrome.endpoint;
         },
       },
     });
-    const info = {
-      runId: 'run-cdp',
-      targetName: 'web',
-      projectRoot: process.cwd(),
-      app: { site: new URL(app.url).hostname },
-      env: {},
-      headed: false,
-      workerSlot: 0,
-      log: () => undefined,
-    };
-    await expect(engine.init!({ ...info, signal: controller.signal })).rejects.toMatchObject({
+    await expect(startWorker(engine, { app: appAt(app.url), signal: controller.signal })).rejects.toMatchObject({
       code: 'CANCELLED',
     });
     expect(resolved).toBe(1);
 
-    // A fresh init must provision again. Were the late browser cached, the pool
+    // A fresh start must provision again. Were the late browser cached, the pool
     // would hand it back without consulting the resolver.
-    await engine.init!({ ...info, signal: new AbortController().signal });
+    const { worker } = await startWorker(engine, { app: appAt(app.url) });
     try {
       expect(resolved).toBe(2);
     } finally {
-      await engine.dispose!(cleanup());
+      await worker.dispose(cleanup());
     }
     // And the remote the host owns was detached, not killed.
     expect(chrome.proc.exitCode).toBeNull();

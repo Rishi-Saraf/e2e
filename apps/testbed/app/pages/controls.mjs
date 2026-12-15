@@ -1,6 +1,6 @@
 /**
  * Surfaces for the deterministic matchers and the fixtures around them: one
- * control per state the matchers read, a scroll page, the browser fixture's
+ * control per state the matchers read, a scroll page, `context.browser`'s
  * own page, a counter for the speed floor, and the about page navigation
  * verbs land on.
  */
@@ -244,7 +244,7 @@ const pages = {
        </script>`,
   }),
 
-  // The browser fixture's own surface: navigation with a delay, the viewport
+  // `context.browser`'s own surface: navigation with a delay, the viewport
   // size, the media its own @media rules see, the cookies the page sees, and
   // a load counter for reload.
   '/browser': () => ({

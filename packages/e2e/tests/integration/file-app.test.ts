@@ -15,20 +15,20 @@ import { contentsUnder, createProject, resultByTitle, runExisting, type FixtureP
 const SUITE = `import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('opens the file and a page beside it', async ({ app, browser, screen }) => {
+test('opens the file and a page beside it', async ({ app, context, screen }) => {
   await app.open();
   await expect(screen.getByRole('heading', 'Home')).toBeVisible();
-  await app.open('pages/about.html');
+  await screen.navigate('pages/about.html');
   await expect(screen.getByRole('heading', 'About')).toBeVisible();
   await screen.getByRole('link', 'Home').tap();
   await expect(screen.getByRole('heading', 'Home')).toBeVisible();
-  expect(await browser.url()).toMatch(/^file:.*\\/site\\/index\\.html$/);
+  expect(await screen.url()).toMatch(/^file:.*\\/site\\/index\\.html$/);
 });
 
 for (const target of ['../secret.html', '/etc/hosts', 'file:///etc/hosts', '..%2fsecret.html', 'pages']) {
-  test('app.open refuses ' + JSON.stringify(target), async ({ app }) => {
+  test('screen.navigate refuses ' + JSON.stringify(target), async ({ app, screen }) => {
     await app.open();
-    await app.open(target);
+    await screen.navigate(target);
   });
 }
 
@@ -37,10 +37,10 @@ test('browser.goto refuses a file outside the directory', async ({ app, browser 
   await browser.goto('../secret.html');
 });
 
-test('a failure after the page left the directory', async ({ app, browser, screen }) => {
+test('a failure after the page left the directory', async ({ app, context, screen }) => {
   await app.open();
   await screen.getByRole('link', 'Notes').tap();
-  await browser.waitForURL(/secret\\.html$/);
+  await screen.waitForURL(/secret\\.html$/);
   throw new Error('failed on the page outside');
 });
 `;
@@ -73,10 +73,10 @@ test('refuses a judgment from pixels alone', async ({ app, agent }) => {
 
 const EXECUTOR_SUITE = `import { test } from '@e2e-dev/web';
 
-test('an executor judgment after the page left the directory', async ({ app, agent, browser, screen }) => {
+test('an executor judgment after the page left the directory', async ({ app, agent, context, screen }) => {
   await app.open();
   await screen.getByRole('link', 'Notes').tap();
-  await browser.waitForURL(/secret\\.html$/);
+  await screen.waitForURL(/secret\\.html$/);
   await agent.assert('the notes are shown');
 });
 
@@ -137,10 +137,10 @@ describe('a file app', () => {
 
   it('refuses a file outside the directory, however it is spelled, and a directory', () => {
     for (const target of ['../secret.html', '/etc/hosts', 'file:///etc/hosts', '..%2fsecret.html']) {
-      const error = resultByTitle(outcome, `app.open refuses ${JSON.stringify(target)}`).attempts[0]!.error;
+      const error = resultByTitle(outcome, `screen.navigate refuses ${JSON.stringify(target)}`).attempts[0]!.error;
       expect(error, target).toMatchObject({ code: 'POLICY_DENIED', message: expect.stringContaining("stays in the directory of the app's file") });
     }
-    expect(resultByTitle(outcome, 'app.open refuses "pages"').attempts[0]!.error).toMatchObject({
+    expect(resultByTitle(outcome, 'screen.navigate refuses "pages"').attempts[0]!.error).toMatchObject({
       code: 'POLICY_DENIED',
       message: expect.stringContaining('opens a file, not a directory'),
     });

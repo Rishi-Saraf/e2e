@@ -76,7 +76,7 @@ describe('tap modifiers in the grammar tools', () => {
     }
   });
 
-  it('keeps modifiers out of the vocabulary when the engine does not declare tapModifiers', () => {
+  it('keeps modifiers out of the vocabulary when the engine does not declare actions.modifiers', () => {
     const plain = createGrammarTools(fakeExecutorContext().context);
     for (const name of TAP_FAMILY) {
       const schema = schemaOf(plain, name);
@@ -155,6 +155,9 @@ describe('tap modifiers in the grammar tools', () => {
     const host: ReplayHost = {
       traceEligible: true,
       observe: async () => shot(),
+      settle: async () => undefined,
+      callTool: async () => ({ status: 'failed', why: 'no project tools' }),
+      commitReplayedTool: () => undefined,
       actions: {
         ...fakeExecutorContext().context.actions,
         tap: async (target, options) => {

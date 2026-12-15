@@ -44,11 +44,11 @@ e2e 可以在同一个项目中与 Playwright 并行运行，让你逐个文件�
 | `projects` | `targets`，每项一个引擎实例 |
 | `testDir`, `testMatch`, `testIgnore` | `tests`，相对于项目根目录的 glob 模式；前缀 `!` 表示排除 |
 | `retries`, `workers`, `timeout` | 名称相同，但[默认值不同](#defaults-that-differ)；`workers` 为整数 |
-| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`、`actionTimeout`、`maxDuration`；`maxDuration` 从测试开始时计时，不包含应用启动 |
-| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass) |
-| `snapshotPathTemplate`, `snapshotDir` | [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)，相对于项目根目录；用 `{target}` 替代 `{projectName}`，不支持 `{testDir}`、`{snapshotDir}` 或 `{testName}` |
+| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`、`actionTimeout`、`maxDuration`；`maxDuration` 从测试开始时计时，不包含应用启动。`expect` 自 `e2e` 0.27.0 起提供；更早的版本使用 `assertionTimeout` |
+| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass)，自 `e2e` 0.27.0 起提供；更早的版本使用顶层 `toPass` |
+| `snapshotPathTemplate`, `snapshotDir` | [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)，相对于项目根目录；用 `{target}` 替代 `{projectName}`，不支持 `{testDir}`、`{snapshotDir}` 或 `{testName}`。自 `e2e` 0.27.0 起提供 |
 | `maxFailures`, `use.headless: false` | CLI 上的 `--max-failures <n>` 和 `--headed` |
-| `ignoreSnapshots` | 相同，参阅 [`ignoreSnapshots`](/reference/config#ignoresnapshots) |
+| `ignoreSnapshots` | 相同，参阅 [`ignoreSnapshots`](/reference/config#ignoresnapshots)，自 `e2e` 0.27.0 起提供；更早的版本通过标签和 `--exclude-tag` 跳过视觉测试 |
 | `reporter`, `outputDir` | `reporters: ['list', 'junit', htmlReporter()]`，其中 `htmlReporter` 来自 `@e2e-dev/html-reporter`；也支持 `dot`、`line`、`json`、`markdown` 和 `ctrf`；`output` 默认为 `.e2e` |
 | `use.viewport`, `deviceScaleFactor`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `userAgent`, `testIdAttribute` | `web({ ... })` 中的同名键 |
 | `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, basicAuth, headers })`；`basicAuth` 和 `headers` 仅作用于应用的源，可通过 [`credentialOrigins`](/reference/web#credentialorigins) 添加更多源 |
@@ -121,7 +121,7 @@ bunx e2e run --last-failed --action-timeout 5000
 | `getByAltText(alt)` | `getByRole('image', alt)` |
 | `filter({ hasText, hasNotText, has, hasNot })`, `first()`, `last()`, `nth(i)`, `count()`, `or()`, `all()` | 相同 |
 | `page.locator(selector)`, `page.frameLocator(selector)` | `browser` 上的同名方法；支持 CSS、`xpath=` 和 `>>` 链 |
-| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`；`getBy*` 查询可以直接链式调用在定位器上 |
+| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`，自 `e2e` 0.27.0 与 `@e2e-dev/web` 0.18.0 起提供；`getBy*` 查询可以直接链式调用在定位器上，更早的版本使用单个选择器，例如 `'.card >> .close'` |
 | `page.click(selector)`, `page.fill(selector, value)`, `page.waitForSelector(selector)` | `browser.locator(selector).tap()`、`.fill(value)`、`.waitFor()` |
 
 </Accordion>
@@ -150,8 +150,8 @@ bunx e2e run --last-failed --action-timeout 5000
 | 定位器或 `expect(page)` 匹配器上的 `.not` | 定位器或 `expect(browser)` 匹配器上相同：在首次读取满足否定条件时即通过 |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`、`toHaveAttribute('class', RegExp)` |
 | `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(browser).toHaveURL()`、`toHaveTitle()` |
-| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`（支持 `{ fullPage, clip }`）及定位器形式，参阅[视觉比较](/visual-testing) |
-| `expect(value)` 配合 `toBe()`、`toEqual()`、`toStrictEqual()`、`toMatchObject()`、`toContain()`、`toContainEqual()`、`toHaveLength()`、`toHaveProperty()`、`toMatch()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects`、`expect.closeTo()`，以及真值和数值匹配器 | 相同，参阅[值匹配器](/reference/expect#value-matchers)。集合上的 `toContain()` 按深度相等比较元素，与 `toContainEqual()` 相同。`toBeNaN()` 为 `toBe(NaN)` |
+| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`（支持 `{ fullPage, clip }`）及定位器形式，参阅[视觉比较](/visual-testing)。这些选项自 `e2e` 0.27.0 起提供，`fullPage` 还需要 `@e2e-dev/web` 0.18.0 或 `@e2e-dev/electron` 0.2.0 |
+| `expect(value)` 配合 `toBe()`、`toEqual()`、`toStrictEqual()`、`toMatchObject()`、`toContain()`、`toContainEqual()`、`toHaveLength()`、`toHaveProperty()`、`toMatch()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects`、`expect.closeTo()`，以及真值和数值匹配器 | 相同，参阅[值匹配器](/reference/expect#value-matchers)。集合上的 `toContain()` 按深度相等比较元素，与 `toContainEqual()` 相同。`toBeNaN()` 为 `toBe(NaN)`。`toStrictEqual()`、`toContainEqual()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects` 和 `expect.closeTo()` 自 `e2e` 0.27.0 起提供 |
 | `expect(locator, 'message')`, `expect(page, 'message').toHaveScreenshot()`, `expect(value, 'message')` | 相同，页面使用 `expect(screen, 'message')`；消息出现在失败信息的开头，参阅[定位器匹配器](/reference/expect#locator-matchers) |
 | `expect.any()`, `anything()`, `objectContaining()`, `arrayContaining()`, `stringMatching()`, `stringContaining()`, `expect.poll()`, `expect.soft()` | 相同 |
 | `expect.poll(read, { intervals })` | 相同。参阅[轮询值](/reference/expect#polling-a-value) |
@@ -166,7 +166,7 @@ bunx e2e run --last-failed --action-timeout 5000
 | `page.goto(path)` | `app.open(path)`；需要选项时使用 `browser.goto(url, { waitUntil, timeout })` |
 | `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `browser.back()`、`forward()`、`reload()`、`url()`、`title()`、`setViewport()` |
 | `page.waitForURL(url)` | `browser.waitForURL(url)`，使用 glob、`RegExp` 或精确 URL |
-| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })`，附加到报告；`fullPage` 仅限网页端和 Electron |
+| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })`，附加到报告；`fullPage` 仅限网页端和 Electron。这些选项自 `e2e` 0.27.0 起提供，`fullPage` 还需要 `@e2e-dev/web` 0.18.0 或 `@e2e-dev/electron` 0.2.0 |
 | `locator.screenshot()` | `locator.screenshot(label)`，截取匹配元素在视口内的部分，附加到报告 |
 | 每个测试使用全新的 `context` | 每次尝试同样如此；`app.restart()` 重新创建上下文，`app.clearState()` 还会清除存储 |
 
@@ -179,14 +179,15 @@ bunx e2e run --last-failed --action-timeout 5000
 | `route.fulfill()`, `continue()`, `fallback()`, `abort()`, `fetch()` | 相同，各方法接受的选项见 [`route`](/reference/web#route) |
 | `page.waitForResponse(urlOrPredicate)`, `page.waitForRequest(urlOrPredicate)` | `browser.waitForResponse` 和 `browser.waitForRequest`，支持 URL glob、`RegExp`、`{ method, url }` 或谓词函数。只有 `body()`、`text()` 和 `json()` 是方法；`response.status`、`response.request.method` 和 `request.postData` 是属性。仅支持 `timeout` 选项 |
 | `page.on('dialog')`, `page.waitForEvent('download')` | `browser.onDialog('accept')` 或处理函数；`browser.waitForDownload(() => trigger)` |
-| `page.waitForEvent('popup')` | `browser.waitForPopup(() => trigger)`，会激活新标签页，参阅[标签页](/reference/web#tabs) |
-| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `browser.tabs()`、`browser.newTab()`、`tab.activate()`；没有 `context.on('page')` 事件 |
+| `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)`，然后 `popup.getByRole(...)`。`screen` 保持在第一个标签页上，参阅[标签页](/reference/web#tabs) |
+| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`、`context.newScreen()`、`popup.activate()`；没有 `context.on('page')` 事件。e2e 的 `context` 没有 Cookie 或路由；它们在 `browser` 上 |
+| 为第二个用户使用 `browser.newContext()` | `await context.create({ name: 'reviewer', session: 'reviewer' })`，参阅[在一个测试中使用两个用户](/authentication#two-users-in-one-test) |
 | `page.evaluate(fn, arg)` | `browser.evaluate(fn, arg)`，输入和输出均为 JSON |
 | `page.webmcp.tools()`、`page.webmcp.callTool(name, input)` | 在 `browser.webmcp` 上用法相同，用 `web({ webmcp: true })` 代替启动参数或首选项；仅覆盖主框架，见 [WebMCP](/reference/web#webmcp) |
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `browser.addInitScript()` 或 `web({ initScripts })`；`browser.emulateMedia()` |
 | `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `browser.clock`，方法和参数相同；作用于所有标签页，类似 `context.clock` |
 | `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `browser.setCookies()`、`browser.cookies(urls)`、`browser.clearCookies()` |
-| `browserName` 测试夹具、`browser.browserType().name()`、`browser.version()` | [`browser.name`](/reference/web#name-version)、`browser.version`；在测试体中使用 `test.skip(browser.name === 'firefox', reason)` |
+| `browserName` 测试夹具、`browser.browserType().name()`、`browser.version()` | [`browser.name`](/reference/web#metadata)、`browser.version`；在测试体中使用 `test.skip(browser.name === 'firefox', reason)` |
 | `context.setOffline(true)` | [`browser.setNetwork('offline')`](/reference/web#setnetwork)，用 `'online'` 恢复 |
 | `request` 测试夹具：`get()`、`post()`、`put()`、`patch()`、`delete()`、`head()`、`fetch()` | [`request`](/reference/request) 上相同：用 `{ json }` 代替 `data`（拒绝 `undefined` 值或 `Date`），将 `params` 写入 URL 查询字符串，用 `{ redirect: 'manual' }` 代替 `maxRedirects: 0`，`status` 和 `headers` 为属性。调用之间不保留 Cookie：请在 `headers` 中传入令牌或会话 Cookie |
 | 共享页面 Cookie 的 `page.request` | `request` 配合从 `browser.cookies(url)` 构造的 `cookie` 请求头，参阅[已登录请求](/api-testing#signed-in-requests) |
@@ -337,7 +338,6 @@ export const test = base.extend<{ accountPage: AccountPage }>({
 | 选项测试夹具，在 `extend` 中覆盖 `page` 或 `context` | 测试夹具中的 `process.env`；使用独立名称的新测试夹具 |
 | `const response = await page.goto()` | 在导航前启动 `browser.waitForResponse` |
 | Playwright `Reporter` 类、第三方报告器 | 带有 `onEvent` 和 `onRunFinished` 的[自定义报告器](/reference/reporters#custom-reporters)；供仪表盘使用的 `junit.xml` |
-| 为第二个用户使用 `browser.newContext()` | 使用 `request` 通过 API 操作第二个用户 |
 | `page.exposeFunction()`, `addStyleTag()`, `innerHTML()`, `page.viewportSize()` | `browser.evaluate` |
 | `routeFromHAR()`, `routeWebSocket()`, `page.setExtraHTTPHeaders()` | 为每个端点或请求头设置 `browser.route`；通过 `browser.addInitScript` 替换 `WebSocket` 实现 |
 | `emulateMedia({ media, forcedColors, contrast })` | - |
@@ -410,7 +410,7 @@ export const test = base.extend<{ accountPage: AccountPage }>({
 | `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(electron).toHaveURL(url)`、`toHaveTitle(title)` |
 | `expect(locator).toHaveClass(cls)` | `expect(electron).toHaveClass(locator, cls)` |
 | `expect(locator).toHaveCSS(name, value)` | 在 `electron.activeWindow().evaluate()` 上使用 `expect.poll` 和 `getComputedStyle` |
-| `electronApp.waitForEvent('window')` | `await electron.waitForWindow(() => screen.getByRole('button', 'Open').tap())`，会激活新窗口。对于应用自行打开的窗口，使用 `await electron.window({ title: 'Settings' })` |
+| `electronApp.waitForEvent('window')` | `const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap())`，然后 `settings.getByRole(...)`。`screen` 保持在第一个窗口上。对于应用自行打开的窗口，使用 `await electron.window({ title: 'Settings' })`，然后 `const [settings] = await context.screens({ title: 'Settings' })` |
 | `page.on('dialog')` | `await electron.onDialog('accept')`、`'dismiss'` 或处理函数 |
 | `page.waitForEvent('close')` | `await expect.poll(() => window.isClosed()).toBe(true)` |
 | `page.getByRole`, `getByLabel`, `getByTestId`, `locator(css)` | `screen.getByRole`、`getByLabel`、`getByTestId`，以及 `electron.locator(css)`，仅接受 CSS：不支持 `text=`、`:has-text()`、`:visible` 或 `>>`。请使用 `.filter({ hasText })` 和 `.filter({ has })` |

@@ -9,10 +9,11 @@ use crate::failure::{Failure, Outcome, codes};
 use serde::Serialize;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
-    GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, WS_CAPTION,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
+    EnumWindows, GA_PARENT, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::BOOL;
 
@@ -182,6 +183,22 @@ pub fn focus_window(thread: u32) -> Option<HWND> {
 /// The top-level window a window is part of.
 pub fn root(hwnd: HWND) -> HWND {
     unsafe { GetAncestor(hwnd, GA_ROOT) }
+}
+
+/// Whether a window takes the user's input. Windows gives none to a disabled window or to any window inside one, as a
+/// window is while a dialog is open over it; the controls in it still read as enabled themselves.
+pub fn takes_input(hwnd: HWND) -> bool {
+    let top = root(hwnd);
+    let mut window = hwnd;
+    loop {
+        if !unsafe { IsWindowEnabled(window) }.as_bool() {
+            return false;
+        }
+        if window == top {
+            return true;
+        }
+        window = unsafe { GetAncestor(window, GA_PARENT) };
+    }
 }
 
 /// The window that owns a popup, followed to the window no other owns.

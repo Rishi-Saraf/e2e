@@ -30,8 +30,8 @@ bunx e2e init
 | `.agents/skills/e2e/` | Codex, Cursor, OpenCode, and other agents that read `.agents/skills` |
 | `.claude/skills/e2e/` | Claude Code. A symlink to `.agents/skills/e2e/` when both are installed. |
 
-`init` writes `SKILL.md` and topic references there, and
-[`e2e upgrade`](/reference/cli#e2e-upgrade) keeps them up to date. It also
+`init` writes `SKILL.md` there, and
+[`e2e upgrade`](/reference/cli#e2e-upgrade) keeps it up to date. It also
 adds a pointer to `AGENTS.md` (and to `CLAUDE.md`, with the `.claude/skills`
 path), creating the file if needed, so a prompt like "add a test for
 checkout" picks up the skill:
@@ -41,10 +41,11 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 ```
 
 Without `init`, install the skill with `npx skills add e2e-inc/e2e` and add
-that line yourself, or print the skill with `npx e2e guide [topic]`. The
-package also ships these docs offline in `node_modules/e2e/docs/`.
+that line yourself, or read `node_modules/e2e/skills/e2e/SKILL.md` directly.
+The skill holds the non-obvious rules and points into the full docs that ship
+offline in `node_modules/e2e/docs/`.
 
-Claude Code, Codex, and Cursor can also install the three e2e skills as a
+Claude Code, Codex, and Cursor can also install the two e2e skills and MCP server as a
 [plugin](/reference/cli#plugins-and-skill-registries), and pnpm can
 [link the skill](/reference/cli#skills-linked-by-pnpm) instead of keeping a
 copy.
@@ -145,12 +146,13 @@ Each test checks one behavior: arrange the starting state, act toward one
 goal, then check the outcome at the end.
 
 ```ts title="tests/shop.e2e.ts"
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
-test('filters the shop to items under $20', { session: 'customer' }, async ({ app, agent, screen }) => {
+test('filters the shop to items under $20', { session: 'customer' }, async ({ agent, screen }) => {
   const results = screen.getByRole('status', 'Results');
   const products = screen.getByRole('list', 'Products').getByRole('listitem');
-  await app.open('/shop');
+  await screen.navigate('/shop');
   await results.waitFor();
   await products.filter({ hasText: 'Leather Backpack, $90' }).waitFor();
 
@@ -170,9 +172,9 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
   actions wait for their target, and `expect` retries until its timeout.
 - **A separate session for each user, and no secrets in the test.** A
   [setup test](/authentication) signs in with `credentials.user(name)` and
-  saves that user's session. A flow like chat
-  [opens a second session](/core#open-a-host-inside-a-test), which gets its
-  secrets through `launch({ secrets })`.
+  saves that user's session. A flow like chat adds the second user with
+  [`context.create()`](/reference/context#create), starting from that
+  user's saved session.
 
 While iterating, the agent runs only the test it's editing, by line number,
 as in `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`, so a
@@ -209,12 +211,13 @@ last turns, and the screen at failure.
 
 The `e2e` skill teaches the framework, not your app. The
 `create-verification-skill` skill writes a project-local
-`.agents/skills/verify-<app>/` skill for your app and tests it once before
+`.agents/skills/verify-<app>/` skill for your app and proves it once before
 finishing. Install it with the plugin or with
 `npx skills add e2e-inc/e2e --skill create-verification-skill`, then ask the
 agent for `/create-verification-skill`. Installed with the plugin, it is
 `/e2e:create-verification-skill` in Claude Code and
-`$e2e:create-verification-skill` in Codex.
+`$e2e:create-verification-skill` in Codex. It sets
+`disable-model-invocation: true`, so it loads only when invoked.
 
 The generated skill holds the launch and doctor commands from your config,
 the two ways to drive the app (a live `e2e mcp` session and a test), the
@@ -226,10 +229,28 @@ from poteto's pstack, with e2e in place of a hand-rolled harness.
 
 ## Migrate an existing suite
 
-The `migrate-to-e2e` skill moves a Playwright, Cypress, Selenium, Appium,
-Detox, Maestro, or TesterArmy suite to e2e one slice per session, while the
-old suite keeps running. See
+The `e2e` skill points your agent straight at the runner's bundled migration
+guide under `node_modules/e2e/docs/migrate/` and keeps the old suite running
+beside e2e while you port one slice at a time. See
 [Let an agent migrate the suite](/migrate#let-an-agent-migrate-the-suite).
+
+## Use a desktop app
+
+With `e2e mcp` registered (through the plugin or your client config), an agent
+can operate a native app on your computer with no e2e project or config, such
+as "open the calculator and compute 12 x 34". The MCP server instructions tell
+the agent to call `open_session {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}`,
+read controls as text from the accessibility tree, and act on them while your
+pointer and keyboard stay free in most apps. It runs where the
+[desktop engine](/desktop) does, and the first session tells the agent to
+install the engine once in `~/.e2e/engines`.
+
+It suits apps made of controls: buttons, lists, forms, and settings screens.
+Content an app draws itself, such as a spreadsheet's cell grid or a design
+canvas, is not in the accessibility tree. On macOS, an app in the background
+turns off commands such as Bold and Save, so the agent brings the app to the
+front to edit a document: your pointer stays free, but your typing goes to
+that app while it is in front.
 
 ## Next
 

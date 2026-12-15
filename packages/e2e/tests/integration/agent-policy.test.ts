@@ -22,8 +22,8 @@ import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine
 
 const SUITE = `import { test, credentials } from 'e2e';
 
-test('fills a secret into a field the page echoes', async ({ app, agent, screen }) => {
-  await app.open('/echo');
+test('fills a secret into a field the page echoes', async ({ agent, screen }) => {
+  await screen.navigate('/echo');
   await screen.getByLabel('Token').fill(credentials.user('member').password);
   await agent.assert('the token echo shows a value');
 });
@@ -428,7 +428,7 @@ describe('a secret the observed screen shows', () => {
     const revealed: SemanticNode = { ref: { id: 'out', revision: '' }, role: 'status', name: cutName, text: cutText, testId: probe };
     const fake = createFakeEngine({
       tree: { ref: { id: 'root', revision: '' }, role: 'document', children },
-      onStartAttempt: () => {
+      onOpen: () => {
         children.splice(2);
       },
       perform: (ref) => {

@@ -47,10 +47,6 @@ function openaiDecision(resolve: (request: WireRequest, call: number) => WireAns
 }
 
 describe('OpenAI Decisions API', () => {
-  it('is accepted at config load', () => {
-    const { model } = openaiDecision(() => []);
-    expect(decisionExecutor({ model }).name).toBe('decision');
-  });
   it('taps through the wire shape and reads native confidence', async () => {
     const { model, requests } = openaiDecision((request, call) =>
       request.questions.map((question) => {

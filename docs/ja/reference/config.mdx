@@ -167,6 +167,8 @@ actionTimeout: 10_000, // default: 30000
 
 #### `expect`
 
+`e2e` 0.27.0 から利用できます。それ以前のリリースではトップレベルで [`assertionTimeout`](#assertiontimeout) と [`toPass`](#topass) を指定します。
+
 マッチャーのデフォルト値です。
 
 ```ts
@@ -187,12 +189,16 @@ expect: {
 
 #### `expect.timeout`
 
+`e2e` 0.27.0 から利用できます（それ以前は `assertionTimeout`）。
+
 `expect` のデフォルトの期限をミリ秒で指定します。
 
 - マッチャー自身の `timeout` オプションが優先されます。`timeout: 0` はそのマッチャー固有の期限をなくしますが、テストのタイムアウト、または `afterEach` 内の `cleanupTimeout` は引き続き適用します。
 - `--assertion-timeout <ms>` で 1 回の実行について上書きできます。
 
 #### `expect.toPass`
+
+`e2e` 0.27.0 から利用できます（それ以前はトップレベルの `toPass`）。
 
 [ブロックのリトライ](/reference/expect#retrying-a-block)のデフォルトのタイムアウトと待機間隔です。各呼び出しのオプションが、対応する設定フィールドより優先されます。
 
@@ -207,6 +213,8 @@ expect: {
 `beforeAll`、`afterAll`、およびワーカーフィクスチャの後処理では、設定したデフォルト値が `expect.poll` と `toPass` に適用されます。リトライはフックの期限で上限が決まります。
 
 #### `expect.toHaveScreenshot`
+
+`e2e` 0.27.0 から利用できます。
 
 すべての [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 呼び出しのデフォルト許容誤差です。
 
@@ -246,7 +254,7 @@ retries: 2, // default: 1 in CI, else 0
 ```
 
 - 0〜10 です。
-- 失敗またはタイムアウトした試行は、テスト、エンジン、デバイス、アプリ、モデルプロバイダーのいずれが失敗したかにかかわらずリトライされます。その後にパスしたテストは `flaky` になります。
+- 失敗またはタイムアウトした試行は、テスト、エンジン、デバイス、アプリ、モデルプロバイダーのいずれが失敗したかにかかわらずリトライされます。その後にパスしたテストは `flaky` になります。エンジン、デバイス、アプリ、モデルプロバイダーの失敗に対するリトライは `e2e` 0.27.0 から利用できます（それ以前のリリースではテストの失敗とタイムアウトのみリトライします）。
 - リトライされないもの: 同じように再失敗する設定エラー（終了コード 2）、ワーカー上で起動できなかったエンジン、[`HOOK_FAILED`](/reference/test#hooks) のスイートフック失敗、[想定内の失敗](/reference/test#test-fail)、ワーカープロセスがクラッシュまたはハングした試行。
 
 #### `failOnSkippedFailure`
@@ -328,6 +336,8 @@ ID は、そのファクトリーをオプションなしで呼び出したも�
 
 #### `snapshotPathTemplate`
 
+`e2e` 0.27.0 から利用できます。
+
 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) が保存済みスクリーンショットを置く場所を、プロジェクトルートからのパスで指定します。
 
 ```ts
@@ -354,6 +364,8 @@ snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
 
 #### `telemetry`
 
+`e2e` 0.27.0 から利用できます。
+
 プロジェクト全体の匿名利用状況[テレメトリ](/telemetry)を、すべてのマシンおよび CI で無効にします。
 
 ```ts
@@ -367,6 +379,8 @@ telemetry: false, // default: true
 - リプレイキャッシュには影響しません。
 
 #### `ignoreSnapshots`
+
+`e2e` 0.27.0 から利用できます。
 
 保存済みスクリーンショットを持たないマシン向けに、すべての [`toHaveScreenshot`](/reference/expect#screenshot-matchers) を比較せずにパスさせます。
 
@@ -471,7 +485,7 @@ targets: [
 
 - `web()` ターゲットは `app.url` が必要で、`bundleId`、`appPath`、`launchArguments` を拒否します。
 - `mobile()` ターゲットは `app.bundleId` または `app.appPath` が必要です。モバイルターゲットの `app.url` はまだ未対応です。
-- `desktop()` ターゲットは `app.bundleId` または `app.appPath` が必要で、`app.url` と `app.permissions` を拒否します。両方指定した場合は `appPath` のビルドを起動し、そのバンドル ID は `bundleId` と一致している必要があります。
+- `desktop()` ターゲットは `app.bundleId` または `app.appPath` が必要で、`app.url` と `app.permissions` を拒否します。両方指定した場合は `appPath` のビルドを起動し、`bundleId` でそのビルドを指定している必要があります（macOS ではバンドル ID、Windows では `.exe` の有無や大文字・小文字を問わない実行ファイル名）。
 - `app.linkBase` には `mobile()` など、リンクを開けるエンジンが必要です。
 - `app` または `app.command` の未知のキーは、近い候補を示して失敗します。
 
@@ -503,7 +517,7 @@ url: 'http://localhost:3000',
 
 #### `bundleId`
 
-デバイスが起動するインストール済みアプリです。バンドル ID、Android のパッケージ名、またはデバイスが解決する表示名（`Settings`）を指定します。`desktop()` ターゲットでは、インストール済み macOS アプリのバンドル ID または名前です。
+デバイスが起動するインストール済みアプリです。バンドル ID、Android のパッケージ名、またはデバイスが解決する表示名（`Settings`）を指定します。`desktop()` ターゲットでは、インストール済み macOS アプリのバンドル ID または名前、あるいはインストール済み Windows アプリの実行ファイル名（`mspaint`）です。
 
 ```ts
 bundleId: 'com.example.app',
@@ -513,7 +527,7 @@ bundleId: 'com.example.app',
 
 #### `appPath`
 
-スイートの実行対象となるビルドです。iOS の `.app` バンドルまたは Android の `.apk` を、プロジェクトルートを基準に解決します。`desktop()` ターゲットでは macOS の `.app` バンドルです。
+スイートの実行対象となるビルドです。iOS の `.app` バンドルまたは Android の `.apk` を、プロジェクトルートを基準に解決します。`desktop()` ターゲットでは macOS の `.app` バンドルまたは Windows の `.exe` です。
 
 ```ts
 appPath: './build/App.app',
@@ -753,10 +767,6 @@ output: 'test-results/e2e', // default: '.e2e'
 
 パスはシンボリックリンクを解決して比較します。リンク先がまだ存在しないシンボリックリンクも含みます。
 
-<Note>
-削除済みの `--artifacts <dir>` フラグは、対応する `--output` を示して失敗します。
-</Note>
-
 ### artifacts
 
 `artifacts` は何を作るかではなく、成果物の保存先を指定します。`{ store }` は生成するすべての成果物をホストのストアへ渡します。指定しなければ、ファイルはローカルにだけ残ります。
@@ -780,7 +790,7 @@ artifacts: {
 - 記録するものは [`trace` と `video`](#recording) で選びます。失敗時のスクリーンショットと画面テキストは、エンジンが対応していればランナーが取得します。
 - 各ワーカーは設定モジュールから自身のストアを作成します。
 - `put` や `putLink` が失敗しても、実行を失敗にはしません。
-- 試行は各呼び出しを最大 5 分待ちます。その後は呼び出しの `signal` を中止し、`ref` を記録せず次へ進むため、ハングしたストアがテストを遅延させるのは最大 5 分です。リトライはその時間内で行います。
+- 試行は各呼び出しを最大 5 分待ちます。その後は呼び出しの `signal` を中止し、`ref` を記録せず次へ進むため、ハングしたストアがテストを遅延させるのは最大 5 分です。リトライはその時間内で行います。この上限と `signal` は `e2e` 0.27.0 から利用できます。
 
 削除済みの形式（種類のリスト、`artifacts.kinds`、`artifacts.trace`、`artifacts.video`）は、置き換え先の `trace` モードや `video` オプションを示して `INVALID_CONFIG` で失敗します。
 
@@ -797,7 +807,7 @@ async put(artifact, { signal }) {
 ```
 
 - すべてのストアで必須です。
-- `artifact.file` はファイルの絶対パスです。長い動画がメモリに載らないよう、ここからストリームで読み取ります。
+- `artifact.file` はファイルの絶対パスです。長い動画がメモリに載らないよう、ここからストリームで読み取ります。`e2e` 0.27.0 から利用できます（それ以前のリリースでは内容を `artifact.bytes` として渡します）。
 - `artifact.bytes` は非推奨です。初回アクセス時にファイル全体を同期的に読み込みます。削除は 2027 年 4 月 1 日以降です。
 - `artifact.redaction` はレポートのラベルです。ランナーが秘匿を保証できるものだけを外部に出すストアでは、`incomplete` の成果物（動画や、ランナーが書き換えていないダウンロード）を渡さないようにします。
 
@@ -977,7 +987,7 @@ export default {
 | [`judge`](#judge) | `ModelInstance` | `model` |
 | [`context`](#context) | `string` | - |
 | [`system`](#system) | `string` | - |
-| [`tools`](#tools) | `Record<string, AgentTool \| undefined>` | - |
+| [`tools`](#tools) | `Record<string, AgentToolEntry \| undefined>` | - |
 | [`executor`](#executor) | `StepExecutor` | 組み込みエージェント |
 | [`maxSteps`](#maxsteps) | `number` | `25` |
 | [`maxModelCalls`](#maxmodelcalls) | `number` | `25` |
@@ -1015,7 +1025,7 @@ model: gateway('openai/gpt-6-luna-fast'),
 | ゲートウェイ | コンストラクター | パッケージ | 読み取るもの |
 | --- | --- | --- | --- |
 | [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | `gateway('openai/gpt-6-luna-fast')` | `ai` | `AI_GATEWAY_API_KEY`、なければ Vercel OIDC トークン |
-| [OpenRouter](https://openrouter.ai/models) | `openrouter('openai/gpt-6-luna-fast')` | `@openrouter/ai-sdk-provider` | `OPENROUTER_API_KEY` |
+| [OpenRouter](https://openrouter.ai/models) | `openrouter('openai/gpt-6-luna')` | `@openrouter/ai-sdk-provider` | `OPENROUTER_API_KEY` |
 | 任意の OpenAI 互換エンドポイント | `createOpenAICompatible({ name, baseURL, apiKey? }).chatModel('llama3.2')` | `@ai-sdk/openai-compatible` | エンドポイントが必要とする場合の `apiKey` |
 | プロバイダーへの直接接続 | `openai('gpt-6-luna')`、`anthropic(...)` など | `@ai-sdk/openai`、`@ai-sdk/anthropic` など | プロバイダー固有の環境変数 |
 
@@ -1061,13 +1071,30 @@ system: 'You are a first-time buyer.',
 
 #### `tools`
 
-`defineTool`（`e2e/agent`）で作成したプロジェクトツールです。組み込みツールと一緒に提供します。
+組み込みアクションと並んでエージェントが呼び出せるカスタムツールです。各エントリーには `defineTool` の値（`e2e/agent`）、または設定済みの[サービス](#services)を読み取るための同期関数 `({ services }) => defineTool(...)` を指定します。関数エントリーは `e2e` 0.27.0 から利用できます。
 
 ```ts
-tools: { lookupOrder },
+tools: {
+  lookupOrder,
+  readInbox: ({ services }) =>
+    defineTool(
+      tool({
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) => (await services.email.received(address)).length,
+      }),
+      { mutates: false },
+    ),
+},
 ```
 
-`executor` は自身のツールを持つため、併用は `INVALID_CONFIG` です。`undefined` を設定したエントリーは、そのツールを省略した扱いになります。
+- 副作用なしで同期的に `defineTool` の値を返し、サービスは `execute` の中で呼び出してください。不正な関数は、アプリコマンドが起動する前に実行を失敗させます。
+- `executor` は自身のツールを持つため、併用は `INVALID_CONFIG` です。`undefined` を設定したエントリーは、そのツールを省略した扱いになります。
+
+| 投げるエラー | 発生条件 |
+| --- | --- |
+| `INVALID_CONFIG` | ツールが予約語の名前を使っている、エントリーが `defineTool` の値でも関数でもない、または関数が例外を投げる・`Promise` を返す・`execute` を持つ `defineTool` の値以外を返す場合。 |
+
+[プロジェクトツール](/tools#use-a-service-from-a-tool)を参照してください。
 
 #### `executor`
 
@@ -1133,6 +1160,7 @@ maxInputTokens: 128_000, // default: 64000
 
 - 1〜1000000 です。
 - 情報の多い画面は、この上限に収まるように切り詰めます。
+- ステップの指示と `params` もこの上限に計上されるため、画面に使える枠がその分少なくなります。`agent.act` ステップ、および探索を行うかカスタムエグゼキューターで実行される `agent.assert` は、`e2e` 0.27.0 から `params` を計上します（それ以前のリリースでは指示のみ計上します）。
 
 #### `maxContextBytes`
 
@@ -1229,7 +1257,7 @@ export default defineConfig({
 
 サービスの起動に失敗した場合、すでに起動済みのサービスはすべて停止されます。`undefined` を設定したエントリーは何も起動せず、テスト内での値も `undefined` になります。
 
-各サービスのインスタンスは 1 つだけ作成され、全ワーカーで共有されます。値はテスト内の [`services` フィクスチャ](/reference/test#services)と、`app.command` の [`env` 関数](#command)の引数から利用できます。完全な例は[サービス](/services)を参照してください。
+各サービスのインスタンスは 1 つだけ作成され、全ワーカーで共有されます。値はテスト内の [`services` フィクスチャ](/reference/test#services)、`app.command` の [`env` 関数](#command)の引数、および [`tools`](#tools) 関数から利用できます。完全な例は[サービス](/services)を参照してください。
 
 | 投げるエラー | 発生条件 |
 | --- | --- |
@@ -1414,6 +1442,7 @@ cache: { strict: true }, // default: false
 
 - `--strict-cache` で 1 回の実行について有効にできます。
 - 有効な場合、その実行はキャッシュに書き込みません。
+- `REPLAY_MISSING` は `e2e` 0.27.0 から利用できます（それ以前のリリースでは、リプレイ可能な記録がないステップをライブ実行します）。
 - `mode: 'off'` との併用は `INVALID_CONFIG` です。`--no-cache` は引き続き、このオプションを設定した設定ファイルより優先されます。
 - `agent.assert`、`agent.waitFor`、`agent.extract` は引き続きモデルを呼び出します。
 - キャッシュが使われる場面にのみ適用されます。`e2e explore`、`e2e mcp` セッション（[`open_session {test}`](/reference/mcp#running-a-test) を除く）、`openHost` セッションはキャッシュを使わないため、引き続き `agent.act` をライブ実行します。
@@ -1548,8 +1577,6 @@ e2e は自身で TypeScript と JSX をコンパイルします。これらの�
 
 ### `E2EConfig`
 
-`Services` は `env` 関数に渡される `services` の型で、`defineConfig` によって推論されます。
-
 ```ts
 export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   projectId?: string;
@@ -1579,7 +1606,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   output?: string;
   snapshotPathTemplate?: string;
   reporters?: readonly (BuiltinReporter | Reporter)[];
-  agents?: Readonly<Record<string, AgentConfig | undefined>>;
+  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
   filters?: readonly TestFilter[];
   services?: Readonly<Record<string, Service | undefined>>;
   cache?: CacheMode | CacheConfig;
@@ -1706,6 +1733,8 @@ export interface StoredArtifactLink {
 
 ### `AgentConfig`
 
+`AgentToolFactory` と `AgentToolEntry` は `e2e` 0.27.0 から利用できます。
+
 ```ts
 export interface AgentTool {
   readonly tool: object;
@@ -1725,11 +1754,19 @@ export interface AgentOptions {
   providerOptions?: Readonly<Record<string, ProviderOptions[string] | undefined>>;
 }
 
-export type AgentConfig = AgentOptions &
+export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = (
+  context: { readonly services: Services },
+) => AgentTool;
+
+export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> =
+  | AgentTool
+  | AgentToolFactory<Services>;
+
+export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentOptions &
   (
     | {
         system?: string;
-        tools?: Readonly<Record<string, AgentTool | undefined>>;
+        tools?: Readonly<Record<string, AgentToolEntry<Services> | undefined>>;
       }
     | {
         executor: StepExecutor;
@@ -1764,6 +1801,7 @@ interface TestFilterCandidate {
   readonly titlePath: readonly string[];
   readonly tags: readonly string[];
   readonly setupFile?: string;
+  readonly setupFiles?: readonly string[];
 }
 
 interface TestFilterContext {
@@ -1796,6 +1834,7 @@ interface TestFilterResult {
 | `TestFilterCandidate.titlePath` | describe のタイトル群、続いてテストのタイトル。 |
 | `TestFilterCandidate.tags` | describe チェーンのタグ、続いてテスト自身のタグ。 |
 | `TestFilterCandidate.setupFile` | テストのセッションを保存するセットアップテストファイルの、プロジェクトルートからの相対パス。ない場合は省略されます。 |
+| `TestFilterCandidate.setupFiles` | テストの `session` および各 [`sessions`](/reference/test#sessions) を保存するセットアップテストファイルの、プロジェクトルートからの相対パス。ない場合は省略されます。`e2e` 0.27.0 から利用できます。 |
 | `TestFilterContext.projectRoot` | プロジェクトルートの絶対パス（`changes.root` と同じくディスク上の表記）。 |
 | `TestFilterContext.configFile` | 実行が読み込んだ設定ファイル（`changes.files` と同じく `changes.root` からの相対パス）。設定オブジェクトやリポジトリ外のファイルでは `undefined`。 |
 | `TestFilterContext.signal` | 実行が中断されたとき、または 5 分後に `TimeoutError` で中断します。 |

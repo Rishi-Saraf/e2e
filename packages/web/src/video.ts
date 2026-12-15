@@ -12,30 +12,28 @@
  * since the page closed before the screencast could flush.
  * Each segment is captured at `web({ screencast: { size } })`
  * when set, else at its page's viewport size when it starts (the window's
- * under `viewport: null`, so a page `browser.setViewport` sized is recorded at
+ * under `viewport: null`, so a page `context.setViewport` sized is recorded at
  * that size), and carries the instant it began, so a consumer can place step
- * timestamps on it. The first segment is `video/video.webm`; later ones are
- * `video/video-part<n>.webm`. Without a recording, every hook here is a no-op.
+ * timestamps on it. The first segment is `video.webm` in the handle's own
+ * video directory; later ones are `video-part<n>.webm`, each handed over as a blob of its file. Without a recording, every hook here is a no-op.
  */
 
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, openAsBlob } from 'node:fs';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
 import { EngineError, type VideoFile, type VideoSegment } from '@e2e-dev/core/engine';
-import type { WebScreencastOptions } from './surface.ts';
+import type { WebScreencastOptions } from './options.ts';
 import { currentViewport, message } from './support.ts';
 
 /**
- * An attempt's video as its session drives it: armed once the attempt's page
- * is open, told when pages open and close, stopped for its segments when the
+ * An attempt's video as its session drives it: armed before or after the first page
+ * opens, told when pages open and close, stopped for its segments when the
  * attempt collects its video, and abandoned when the attempt ends without
  * collecting. `VideoRecorder` is the screencast; `ProviderVideo` is the
  * browser provider's own recording.
  */
 export interface AttemptVideo {
-  /** True while pages the attempt opens start segments of their own. */
-  readonly isArmed: boolean;
-  arm(page: Page, signal: AbortSignal): Promise<void>;
+  arm(page: Page | null, signal: AbortSignal): Promise<void>;
   pageOpened(page: Page): Promise<void>;
   pageClosing(): Promise<void>;
   /** The recorded page closed on its own (a tab the app closed): what its segment wrote is kept, and one that could not flush is dropped, not reported lost. */
@@ -68,26 +66,21 @@ export class VideoRecorder implements AttemptVideo {
   /** Set by `arm`, cleared by `stop`; pages the attempt opens in between start segments. */
   private armed = false;
   private current: Segment | null = null;
-  /** Segments finished this attempt, in order; `stop` hands them over. */
-  private finished: VideoFile[] = [];
+  /** Segments finished this attempt, in order, by file; `stop` hands them over. */
+  private finished: { readonly path: string; readonly startedAt: string }[] = [];
   /** Segments started this attempt, for their file names. */
   private count = 0;
   /** The first segment whose stop failed and left no file; `stop` reports it. */
   private lost: { readonly relative: string; readonly cause: unknown } | undefined;
 
   constructor(
-    private readonly artifactsDir: string,
+    private readonly dir: string,
     private readonly options: WebScreencastOptions = {},
   ) {}
 
-  /** True between `arm` and `stop`: a page the attempt opens then starts a segment. */
-  get isArmed(): boolean {
-    return this.armed;
-  }
-
   /** Starts the recording on `page`, unless a segment already records, and arms it. */
-  async arm(page: Page): Promise<void> {
-    if (this.current === null) await this.begin(page);
+  async arm(page: Page | null): Promise<void> {
+    if (page !== null && this.current === null) await this.begin(page);
     this.armed = true;
   }
 
@@ -116,7 +109,8 @@ export class VideoRecorder implements AttemptVideo {
    * Ends the recording and returns every segment written this attempt, in
    * order. A segment that was lost (its stop failed and left no file) is
    * reported instead: the harness records that as a cleanup failure, and the
-   * segments that did finalize stay on disk.
+   * segments that did finalize stay on disk. Each file stays in the handle's
+   * directory until the handle is disposed, so the harness can read its blob.
    */
   async stop(): Promise<readonly VideoFile[]> {
     await this.end();
@@ -130,7 +124,7 @@ export class VideoRecorder implements AttemptVideo {
         { retryable: false, cause: lost.cause },
       );
     }
-    return this.finished.splice(0);
+    return Promise.all(this.finished.splice(0).map(async ({ path: file, startedAt }) => ({ data: await openAsBlob(file, { type: 'video/webm' }), startedAt })));
   }
 
   /**
@@ -141,8 +135,8 @@ export class VideoRecorder implements AttemptVideo {
     await this.end();
     this.count += 1;
     const name = this.count === 1 ? 'video' : `video-part${String(this.count)}`;
-    const relative = path.posix.join('video', `${name}.webm`);
-    const absolute = path.join(this.artifactsDir, relative);
+    const relative = `${name}.webm`;
+    const absolute = path.join(this.dir, relative);
     mkdirSync(path.dirname(absolute), { recursive: true });
     const { quality } = this.options;
     const size = this.options.size ?? await currentViewport(page);
@@ -180,7 +174,7 @@ export class VideoRecorder implements AttemptVideo {
       }
     }
     if (existsSync(segment.absolute)) {
-      this.finished.push({ path: segment.relative, startedAt: segment.startedAt });
+      this.finished.push({ path: segment.absolute, startedAt: segment.startedAt });
     }
   }
 }

@@ -236,11 +236,11 @@ test('a later try passes after a failed try cancels its pending assertion', asyn
   }).toPass({ timeout: 2000, intervals: [10] });
 });
 
-test('a cut try can leave unawaited steps without failing the body', async ({ screen, app }) => {
+test('a cut try can leave unawaited steps without failing the body', async ({ screen }) => {
   const result = await expect(async () => {
     expect(screen.getByRole('button', 'Submit')).toHaveCount(2, { timeout: 0 });
     await new Promise((resolve) => setTimeout(resolve, 125));
-    app.open('/late-unawaited');
+    screen.navigate('/late-unawaited');
   }).toPass({ timeout: 50 }).catch((error: unknown) => error);
   expect(result).toHaveProperty('code', 'ASSERTION_FAILED');
 });
@@ -256,12 +256,12 @@ test('a passing try still needs to await its steps', async ({ screen }) => {
 });
 
 for (const kind of ['poll', 'toPass']) {
-  test(kind + ' refuses navigation started after its cutoff', async ({ app }) => {
+  test(kind + ' refuses navigation started after its cutoff', async ({ screen }) => {
     const resume = Promise.withResolvers<void>();
     const late = Promise.withResolvers<unknown>();
     const block = async () => {
       await resume.promise;
-      late.resolve(await app.open('/late-' + kind).catch((error: unknown) => error));
+      late.resolve(await screen.navigate('/late-' + kind).catch((error: unknown) => error));
       return true;
     };
 
@@ -271,7 +271,7 @@ for (const kind of ['poll', 'toPass']) {
     expect(await assertion.catch((error: unknown) => error)).toHaveProperty('code', 'ASSERTION_FAILED');
     resume.resolve();
     expect(await late.promise).toHaveProperty('code', 'CANCELLED');
-    await app.open('/live-' + kind);
+    await screen.navigate('/live-' + kind);
   });
 }
 `;
@@ -333,6 +333,17 @@ test.setup('a cut save leaves the declared session missing', { sessions: ['cut']
 
 const NOT_AWAITED = /returned before expect\.poll\(\.\.\.\)\.toBe\(\.\.\.\) finished; put `await` in front of every expect\.poll, resolves, rejects, and toPass matcher$/;
 
+/** The fake config with a slow capture and a log of every navigation; throws if the helper's engine options moved. */
+const CONFIG = (() => {
+  const plain = workerFakeConfigSource(1);
+  const options = '{ storage: true }';
+  if (!plain.includes(options)) throw new Error(`workerFakeConfigSource no longer passes ${options}`);
+  return plain.replace(
+    options,
+    `{ storage: true, onCapture: () => new Promise((resolve) => setTimeout(resolve, 150)), onNavigate(url) { appendFileSync(new URL('./navigations.txt', import.meta.url), url + '\\n'); } }`,
+  );
+})();
+
 describe('expect.poll not awaited, in a run', () => {
   let outcome: RunOutcome;
   let project: FixtureProject;
@@ -351,10 +362,7 @@ describe('expect.poll not awaited, in a run', () => {
         'tests/g-cut-save.setup.e2e.ts': CUT_SAVE_SUITE,
         'tests/g-uses-cut.e2e.ts': "import { test } from 'e2e';\ntest('needs the cut session', { session: 'cut' }, async () => {});",
       },
-      { configSource: `import { appendFileSync } from 'node:fs';\n${workerFakeConfigSource(1).replace(
-        '{ state: true }',
-        `{ state: true, onCapture: () => new Promise((resolve) => setTimeout(resolve, 150)), onNavigate(url) { appendFileSync(new URL('./navigations.txt', import.meta.url), url + '\\n'); } }`,
-      )}` },
+      { configSource: `import { appendFileSync } from 'node:fs';\n${CONFIG}` },
     ));
   }, 180_000);
 
@@ -476,7 +484,7 @@ describe('expect.poll not awaited, in a run', () => {
   it.each(['poll', 'toPass'])('refuses a %s step started after its cutoff before it can navigate', (kind) => {
     const result = resultByTitle(outcome, `${kind} refuses navigation started after its cutoff`);
     expect(result.status).toBe('passed');
-    expect(result.attempts[0]?.steps).toMatchObject([{ api: 'app.open', status: 'passed' }]);
+    expect(result.attempts[0]?.steps).toMatchObject([{ api: 'screen.navigate', status: 'passed' }]);
     const navigations = readFileSync(path.join(project.dir, 'navigations.txt'), 'utf8');
     expect(navigations).toContain(`/live-${kind}\n`);
     expect(navigations).not.toContain(`/late-${kind}`);

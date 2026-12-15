@@ -34,11 +34,11 @@ test.describe('sign-in form on Windows', () => {
     await expect(screen.getByTestId('status')).toHaveText('Signed in as Ada on Pro (password: 7 characters)');
   });
 
-  test('puts the keyboard in the password field when it is tapped', async ({ screen, desktop }) => {
+  test('puts the keyboard in the password field when it is tapped', async ({ screen }) => {
     await screen.getByRole('textbox', 'Username').tap();
     await screen.getByRole('textbox', 'Password').tap();
     await expect(screen.getByRole('textbox', 'Password')).toBeFocused();
-    await desktop.keyboard.press('x');
+    await screen.keyboard.press('x');
     await expect(screen.getByRole('textbox', 'Username')).toHaveValue('');
     await screen.getByRole('button', 'Sign in').tap();
     await expect(screen.getByTestId('status')).toHaveText('Signed in as  on Pro (password: 1 characters)');
@@ -69,16 +69,39 @@ test.describe('sign-in form on Windows', () => {
     await expect(username).toHaveValue('adagrace');
   });
 
-  test('starts every test from a fresh launch', async ({ screen, desktop }) => {
-    expect(desktop.platform).toBe('windows');
+  test('starts every test from a fresh launch', async ({ screen, context }) => {
+    expect(context.platform).toBe('windows');
     await expect(screen.getByTestId('username')).toHaveValue('');
     await expect(screen.getByRole('checkbox', 'Remember me')).not.toBeChecked();
     await expect(screen.getByRole('combobox', 'Plan')).toHaveValue('Pro');
-    const windows = await desktop.windows();
+    const windows = await context.screens();
     expect(await Promise.all(windows.map((window) => window.title()))).toEqual(['Sign In']);
   });
 
-  test('takes a screenshot of the window with the password field painted over', async ({ app, screen }) => {
+  test('reads the form as disabled while a dialog is open over it, and taps it only once the dialog closes', async ({ screen, context }) => {
+    const dialog = await context.waitForScreen(() => screen.getByRole('button', 'Confirm…').tap());
+    const signIn = screen.getByRole('button', 'Sign in');
+    await expect(signIn).toBeDisabled();
+    const refused = await signIn.tap({ timeout: 1_000 }).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(refused).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('a dialog is open over it') });
+    // A box that already shows the state asked for is left alone, with no wait.
+    await screen.getByRole('checkbox', 'Remember me').uncheck({ timeout: 1_000 });
+    // The tap waits while the dialog is open, and goes once it closes.
+    const tap = signIn.tap().then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await expect(screen.getByTestId('status')).toHaveText('Not signed in');
+    await dialog.getByRole('button', 'OK').tap();
+    expect(await tap).toBeUndefined();
+    await expect(screen.getByTestId('status')).toHaveText('Password is required');
+  });
+
+  test('takes a screenshot of the window with the password field painted over', async ({ screen }) => {
     const password = screen.getByRole('textbox', 'Password');
     await screen.getByRole('textbox', 'Username').fill('ada');
     await password.fill(credentials.user('ada').password);
@@ -86,7 +109,7 @@ test.describe('sign-in form on Windows', () => {
     const beside = await screen.getByRole('textbox', 'Username').boundingBox();
     expect(field).not.toBeNull();
     expect(beside).not.toBeNull();
-    const file = await app.screenshot('filled');
+    const file = await screen.screenshot('filled');
     // Windows measures boxes and captures in the same physical pixels.
     const image = decode(new Uint8Array(readFileSync(file)));
     expect(blackShare(image, field!)).toBe(1);

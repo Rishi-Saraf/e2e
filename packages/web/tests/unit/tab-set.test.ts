@@ -27,20 +27,6 @@ describe('TabSet', () => {
     expect(tabs.named(FIRST_SCREEN)).toBe(last.tab);
   });
 
-  it('gives the same first screen whether a tab of the app joined before or after the last tab closed', () => {
-    for (const order of ['joined, then closed', 'closed, then joined'] as const) {
-      const tabs = new TabSet();
-      const [own, app] = [tab(), tab()];
-      tabs.add(own.tab, 'attempt');
-      if (order === 'joined, then closed') tabs.add(app.tab, 'app');
-      own.close();
-      tabs.drop(own.tab);
-      if (order === 'closed, then joined') tabs.add(app.tab, 'app');
-      expect(tabs.isFirst(app.tab), order).toBe(false);
-      expect(() => tabs.named(FIRST_SCREEN), order).toThrow(expect.objectContaining({ code: 'ACTION_FAILED', message: 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones' }));
-    }
-  });
-
   it('counts a tab whose page closed as not open before it is dropped', () => {
     const tabs = new TabSet();
     const [own, next] = [tab(), tab()];

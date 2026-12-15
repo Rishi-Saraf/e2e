@@ -4,31 +4,17 @@ import { DialogRouter, type Dialog, type OpenedDialog } from '../../src/dialogs.
 const opened = (message: string): OpenedDialog => ({ type: 'alert', message, defaultValue: '', answer: () => Promise.resolve() });
 
 describe('DialogRouter', () => {
-  it('latches an unhandled dialog for the next step, once', () => {
-    const router = new DialogRouter();
+  it('reports every unhandled dialog through onError as it is dismissed', () => {
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     router.dispatch(opened('hello'));
-    expect(router.take()?.message).toMatch(/unhandled alert dialog: hello/);
-    expect(router.take()).toBeUndefined();
-  });
-
-  it('sends one answer per dialog, and fails a second one the handler gives', async () => {
-    const router = new DialogRouter();
-    const answers: boolean[] = [];
-    router.add(async (dialog) => {
-      await dialog.accept();
-      await dialog.dismiss();
-    });
-    router.dispatch({ ...opened('twice'), answer: (accept) => {
-      answers.push(accept);
-      return Promise.resolve();
-    } });
-    await router.settled();
-    expect(answers).toEqual([true]);
-    expect(router.take()?.message).toMatch(/already answered/);
+    router.dispatch(opened('again'));
+    expect(reported.map(({ message }) => message)).toEqual([expect.stringMatching(/unhandled alert dialog: hello/), expect.stringMatching(/unhandled alert dialog: again/)]);
   });
 
   it('sends one answer when a handler calls accept and dismiss at once', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     router.add(async (dialog) => {
       await Promise.all([dialog.accept(), dialog.dismiss()]);
@@ -39,11 +25,13 @@ describe('DialogRouter', () => {
     } });
     await router.settled();
     expect(answers).toEqual([true]);
-    expect(router.take()?.message).toMatch(/already answered/);
+    // The refused second call and the handler failing with it are one error, reported once.
+    expect(reported.map(({ message }) => message)).toEqual([expect.stringMatching(/already answered/)]);
   });
 
   it('reports an answer a handler started without awaiting it, once that answer failed', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     router.add((dialog) => {
       void dialog.accept();
@@ -55,11 +43,12 @@ describe('DialogRouter', () => {
     } });
     await router.settled();
     expect(answers).toEqual([true, false]);
-    expect(router.take()?.message).toMatch(/refused/);
+    expect(reported.at(0)?.message).toMatch(/refused/);
   });
 
   it('reports a second answer a handler started without awaiting either', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     router.add((dialog) => {
       void dialog.accept();
@@ -71,11 +60,12 @@ describe('DialogRouter', () => {
     } });
     await router.settled();
     expect(answers).toEqual([true]);
-    expect(router.take()?.message).toMatch(/already answered/);
+    expect(reported.at(0)?.message).toMatch(/already answered/);
   });
 
   it('refuses a kept callback once the router dismissed the dialog itself', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     let kept: Dialog | undefined;
     router.add((dialog) => {
@@ -86,13 +76,14 @@ describe('DialogRouter', () => {
       return Promise.resolve();
     } });
     await router.settled();
-    expect(router.take()?.message).toMatch(/returned without calling accept or dismiss/);
+    expect(reported.at(0)?.message).toMatch(/returned without calling accept or dismiss/);
     await expect(kept!.accept('late')).rejects.toThrow(/already answered/);
     expect(answers).toEqual([false]);
   });
 
   it('refuses a kept callback once the router dismissed the dialog of a failed handler', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     let kept: Dialog | undefined;
     router.add((dialog) => {
@@ -104,23 +95,27 @@ describe('DialogRouter', () => {
       return Promise.resolve();
     } });
     await router.settled();
-    expect(router.take()?.message).toMatch(/the handler broke/);
+    expect(reported.at(0)?.message).toMatch(/the handler broke/);
     await expect(kept!.dismiss()).rejects.toThrow(/already answered/);
     expect(answers).toEqual([false]);
   });
 
-  it('keeps a handler of an earlier attempt out of the next one', async () => {
-    const router = new DialogRouter();
-    let fail: (error: Error) => void = () => undefined;
-    router.add(() => new Promise<void>((_resolve, reject) => {
-      fail = reject;
-    }));
-    router.dispatch(opened('slow'));
-    router.reset();
-    // The next attempt's settle does not wait on the earlier attempt's handler.
+  it('reports nothing once the handle closed, from a handler still running', async () => {
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
+    let release: () => void = () => undefined;
+    router.add(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      throw new Error('late handler failure');
+    });
+    router.dispatch(opened('late'));
+    router.close();
+    release();
     await router.settled();
-    fail(new Error('late failure'));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(router.take()).toBeUndefined();
+    router.dispatch(opened('after'));
+    await router.settled();
+    expect(reported).toEqual([]);
   });
 });

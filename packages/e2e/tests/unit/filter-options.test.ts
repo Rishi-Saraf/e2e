@@ -17,9 +17,9 @@ const DUE: SemanticNode = { ref: { id: 'due', revision: '' }, role: 'row', text:
 const ROWS: readonly SemanticNode[] = [PAID, DUE];
 
 /** A screen over the two invoice rows, logging every expression it is asked to locate. */
-function invoiceScreen() {
+async function invoiceScreen() {
   const expressions: LocatorExpression[] = [];
-  const { screen } = screenOver({
+  const { screen } = await screenOver({
     observe: () => snapshot(ROWS),
     locate: (expression) => {
       expressions.push(expression);
@@ -34,14 +34,14 @@ type FilterOptions = Parameters<Locator['filter']>[0];
 
 describe('locator.filter options', () => {
   it('keeps hasText as the only predicate when it is the only key', async () => {
-    const { screen } = invoiceScreen();
+    const { screen } = await invoiceScreen();
     const rows = screen.getByRole('row').filter({ hasText: 'Invoice' });
     expect(await rows.allTextContents()).toEqual(['Invoice 41 Paid', 'Invoice 42 Due']);
     expect(await screen.getByRole('row').filter({ hasText: 'Due' }).textContent()).toBe('Invoice 42 Due');
   });
 
   it('excludes rows by hasNotText, alone, beside hasText, and as a RegExp', async () => {
-    const { screen } = invoiceScreen();
+    const { screen } = await invoiceScreen();
     const rows = screen.getByRole('row');
     expect(await rows.filter({ hasNotText: 'paid' }).allTextContents()).toEqual(['Invoice 42 Due']);
     expect(await rows.filter({ hasText: 'invoice', hasNotText: /paid$/i }).allTextContents()).toEqual(['Invoice 42 Due']);
@@ -56,7 +56,7 @@ describe('locator.filter options', () => {
       { ...PAID, children: [badge('paid-badge', 'Paid')] },
       { ...DUE, children: [badge('due-badge', 'Due')] },
     ];
-    const { screen } = screenOver({
+    const { screen } = await screenOver({
       observe: () => snapshot(rows),
       locate: (expression) => resolveExpression(expression, rows),
       timeoutMs: 300,
@@ -76,8 +76,8 @@ describe('locator.filter options', () => {
       () => Object.defineProperty({ hasText: 'Invoice' }, 'visible', { value: true }),
       'key "visible"',
     ],
-  ])('rejects %s with INVALID_LOCATOR before any engine call', (_, options, named) => {
-    const { screen, expressions } = invoiceScreen();
+  ])('rejects %s with INVALID_LOCATOR before any engine call', async (_, options, named) => {
+    const { screen, expressions } = await invoiceScreen();
     const paid = screen.getByText('Paid');
     expect(() => screen.getByRole('row').filter(invalid<FilterOptions>(options(paid)))).toThrow(
       expect.objectContaining({
@@ -91,15 +91,23 @@ describe('locator.filter options', () => {
   it.each([
     ['null', null],
     ['an object inheriting hasNotText', Object.assign(Object.create({ hasNotText: 'Paid' }), { hasText: 'Invoice' })],
-  ])('rejects %s in place of the options object', (_, options) => {
-    const { screen } = invoiceScreen();
+  ])('rejects %s in place of the options object', async (_, options) => {
+    const { screen } = await invoiceScreen();
     expect(() => screen.getByRole('row').filter(invalid<FilterOptions>(options))).toThrow(
       expect.objectContaining({ code: 'INVALID_LOCATOR', message: 'filter options must be a plain object' }),
     );
   });
 
-  it('rejects absent options as an empty filter', () => {
-    const { screen } = invoiceScreen();
+  it.each(['has', 'hasNot'] as const)('refuses a %s that is not an e2e locator before any engine call', async (key) => {
+    const { screen, expressions } = await invoiceScreen();
+    expect(() => screen.getByRole('row').filter({ [key]: invalid<Locator>({}) })).toThrow(
+      expect.objectContaining({ code: 'INVALID_LOCATOR', message: `filter({ ${key} }) requires an e2e locator` }),
+    );
+    expect(expressions).toEqual([]);
+  });
+
+  it('rejects absent options as an empty filter', async () => {
+    const { screen } = await invoiceScreen();
     expect(() => screen.getByRole('row').filter(invalid<FilterOptions>(undefined))).toThrow(
       expect.objectContaining({ code: 'INVALID_LOCATOR', message: 'filter() requires hasText, hasNotText, has, and/or hasNot' }),
     );
@@ -107,12 +115,12 @@ describe('locator.filter options', () => {
 });
 
 describe('query options', () => {
-  it.each<[string, (screen: ReturnType<typeof invoiceScreen>['screen']) => unknown, string]>([
+  it.each<[string, (screen: Awaited<ReturnType<typeof invoiceScreen>>['screen']) => unknown, string]>([
     ['getByRole', (screen) => screen.getByRole('row', invalid({ nam: 'Invoice 42 Due' })), 'getByRole options has no key "nam"; it takes name, exact, visible, checked, disabled, selected, expanded, pressed, level'],
     ['getByText', (screen) => screen.getByText('Due', invalid({ exac: false })), 'getByText options has no key "exac"; it takes exact, visible'],
     ['getByTestId', (screen) => screen.getByTestId('row', invalid({ exact: true })), 'getByTestId options has no key "exact"; it takes visible'],
-  ])('%s rejects a key it does not know with INVALID_LOCATOR before any engine call', (_, query, message) => {
-    const { screen, expressions } = invoiceScreen();
+  ])('%s rejects a key it does not know with INVALID_LOCATOR before any engine call', async (_, query, message) => {
+    const { screen, expressions } = await invoiceScreen();
     expect(() => query(screen)).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR', message }));
     expect(expressions).toEqual([]);
   });

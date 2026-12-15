@@ -395,7 +395,7 @@ describe('Codex requests', () => {
     });
     const store = new MemoryCredentialStore({ openai: { access: 'tok', refresh: 'r', expires: 0, accountId: 'acct_9' } as CodexCredentials });
     const provider = createCodexProvider({ apiUrl: `${backend.url}/codex/responses` });
-    const models = await provider.models!(async (input, init) => {
+    const models = await provider.models(async (input, init) => {
       const request = new Request(input, init);
       return sendCodexRequest(request, (await store.get('openai')) as CodexCredentials, fetch, { originator: 'e2e', apiUrl: `${backend.url}/codex/responses` });
     });
@@ -412,7 +412,7 @@ describe('Codex requests', () => {
 
   it('lists past an entry it cannot read, and fails on a list that is not one', async () => {
     const provider = createCodexProvider({ apiUrl: 'https://chatgpt.com/backend-api/codex/responses' });
-    const list = (body: string) => provider.models!(async () => new Response(body));
+    const list = (body: string) => provider.models(async () => new Response(body));
     const models = [null, { slug: 'gpt-6-astra', display_name: 7, supported_reasoning_levels: [7, { effort: 'low' }, 'high'] }];
     expect(await list(JSON.stringify({ models }))).toEqual([{ id: 'gpt-6-astra', detail: 'reasoning low/high' }]);
     await expect(list(JSON.stringify({ models: 'gpt-6-astra' }))).rejects.toMatchObject({ code: 'FLOW_FAILED', message: 'the ChatGPT model list is malformed' });

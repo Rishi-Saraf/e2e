@@ -6,11 +6,11 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
-import type { AppLogEntry } from '@e2e-dev/core/lib/engine/index';
-import type { AppEvent } from '@e2e-dev/core/lib/engine/surface';
+import type { EngineEvent } from '@e2e-dev/core/lib/engine/index';
+import type { AppEvent, AppLogEntry } from '@e2e-dev/core/lib/engine/surface';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { stubEngine } from '../helpers/fake-engine.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
+import { createFakeEngine } from '../helpers/fake-engine.ts';
 
 const ERROR: AppLogEntry = { source: 'console', level: 'error', text: 'boom' };
 const log = (entry: AppLogEntry): AppEvent => ({ kind: 'log', entry });
@@ -81,29 +81,66 @@ describe('StepRecorder.recordAppEvent', () => {
 });
 
 describe('the session app log route', () => {
-  it('holds lines and navigations until a sink is routed, drops malformed ones, and sends later ones straight through', () => {
-    const session = createEngineSession({ engine: stubEngine('web'), targetName: 'web' });
-    session.appLog.push(ERROR);
-    session.appLog.navigated('navigated to /login');
-    session.appLog.push({ source: 'stdout', level: 'error', text: 'not a source' } as unknown as AppLogEntry);
-    session.appLog.push({ source: 'navigation', level: 'info', text: 'no longer a source' } as unknown as AppLogEntry);
-    session.appLog.push({ source: 'console', level: 'error', text: '   ' });
-    session.appLog.navigated('  ');
+  it('holds lines and navigations until a sink is routed, drops malformed ones, and sends later ones straight through', async () => {
+    const fake = createFakeEngine();
+    const session = await openEngineSession(fake.engine, { targetName: 'web' });
+    fake.emit(0, { type: 'console', level: 'error', text: 'boom' });
+    fake.emit(0, { type: 'navigation', line: 'navigated to /login' });
+    fake.emit(0, { type: 'stdout', text: 'not an event' } as unknown as EngineEvent);
+    fake.emit(0, { type: 'network', url: '/no-method' } as unknown as EngineEvent);
+    fake.emit(0, { type: 'console', level: 'error', text: '   ' });
+    fake.emit(0, { type: 'navigation', line: '  ' });
     const heard: string[] = [];
-    session.appLog.route((event) => heard.push(event.kind === 'log' ? event.entry.text : `↪ ${event.line}`));
-    session.appLog.push({ source: 'network', level: 'warning', text: 'late' });
-    expect(heard).toEqual(['boom', '↪ navigated to /login', 'late']);
+    session.appLog.route((event) => heard.push(event.kind === 'log' ? event.entry.text : `to: ${event.line}`));
+    fake.emit(0, { type: 'network', method: 'GET', url: '/late', status: 404 });
+    expect(heard).toEqual(['boom', 'to: navigated to /login', 'GET /late 404']);
   });
 
-  it('holds each kind within its own quota before a sink is routed, so chatter never crowds out an error', () => {
-    const session = createEngineSession({ engine: stubEngine('web'), targetName: 'web' });
-    for (let index = 0; index < 400; index += 1) session.appLog.push({ source: 'console', level: 'info', text: `tick ${index}` });
-    for (let index = 0; index < 80; index += 1) session.appLog.navigated(`navigated to /${index}`);
-    session.appLog.push(ERROR);
+  it('turns each typed log event into an entry of its own source, a request\'s level from its status or error', async () => {
+    const fake = createFakeEngine();
+    const session = await openEngineSession(fake.engine, { targetName: 'web' });
     const heard: AppEvent[] = [];
     session.appLog.route((event) => heard.push(event));
-    expect(heard.filter((event) => event.kind === 'log' && event.entry.level === 'info')).toHaveLength(100);
+    fake.emit(0, { type: 'console', level: 'warning', text: 'deprecated' });
+    fake.emit(0, { type: 'pageError', text: 'TypeError: x is undefined' });
+    fake.emit(0, { type: 'system', level: 'info', text: 'app moved to the background' });
+    fake.emit(0, { type: 'network', method: 'GET', url: '/ok', status: 200 });
+    fake.emit(0, { type: 'network', method: 'POST', url: '/broken', status: 503 });
+    fake.emit(0, { type: 'network', method: 'GET', url: '/gone', error: 'net::ERR_FAILED' });
+    expect(heard).toEqual([
+      { kind: 'log', entry: { source: 'console', level: 'warning', text: 'deprecated' } },
+      { kind: 'log', entry: { source: 'error', level: 'error', text: 'TypeError: x is undefined' } },
+      { kind: 'log', entry: { source: 'system', level: 'info', text: 'app moved to the background' } },
+      { kind: 'log', entry: { source: 'network', level: 'info', text: 'GET /ok 200' } },
+      { kind: 'log', entry: { source: 'network', level: 'error', text: 'POST /broken 503' } },
+      { kind: 'log', entry: { source: 'network', level: 'error', text: 'GET /gone net::ERR_FAILED' } },
+    ]);
+  });
+
+  it('keeps the HTTP reason phrase and redacts its secrets in both the app log and onEvent', async () => {
+    const fake = createFakeEngine();
+    const redact = (text: string) => text.replaceAll('private-token', '[secret]');
+    const events: EngineEvent[] = [];
+    const session = await openEngineSession(fake.engine, { redact, onEvent: (event) => events.push(event) });
+    const steps = new StepRecorder('attempt', { redact });
+    session.appLog.route((event, at) => steps.recordAppEvent(event, at));
+    fake.emit(0, { type: 'network', method: 'GET', url: '/api', status: 503, statusText: 'Upstream maintenance: private-token' });
+    expect(steps.appLog().map((entry) => entry.text)).toEqual(['GET /api 503 Upstream maintenance: [secret]']);
+    expect(events).toMatchObject([{ type: 'network', statusText: 'Upstream maintenance: [secret]' }]);
+  });
+
+  it('holds each kind within its own quota before a sink is routed, dropping its oldest, so chatter never crowds out an error', async () => {
+    const fake = createFakeEngine();
+    const session = await openEngineSession(fake.engine, { targetName: 'web' });
+    for (let index = 0; index < 600; index += 1) fake.emit(0, { type: 'console', level: 'info', text: `tick ${index}` });
+    for (let index = 0; index < 80; index += 1) fake.emit(0, { type: 'navigation', line: `navigated to /${index}` });
+    fake.emit(0, { type: 'pageError', text: 'boom' });
+    const heard: AppEvent[] = [];
+    session.appLog.route((event) => heard.push(event));
+    const info = heard.filter((event) => event.kind === 'log' && event.entry.level === 'info');
+    expect(info).toHaveLength(500);
+    expect(info[0]).toMatchObject({ entry: { text: 'tick 100' } });
     expect(heard.filter((event) => event.kind === 'navigation')).toHaveLength(50);
-    expect(heard.at(-1)).toEqual({ kind: 'log', entry: ERROR });
+    expect(heard.at(-1)).toEqual({ kind: 'log', entry: { source: 'error', level: 'error', text: 'boom' } });
   });
 });

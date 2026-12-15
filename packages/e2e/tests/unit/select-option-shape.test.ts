@@ -16,9 +16,9 @@ import { snapshot } from '../helpers/snapshot.ts';
 const FREQUENCY: SemanticNode = { ref: { id: 'frequency', revision: '' }, role: 'listbox', name: 'Frequency' };
 
 /** A screen over one select, logging every action the engine is asked to perform. */
-function selectScreen() {
+async function selectScreen() {
   const performed: LocatorAction[] = [];
-  const { screen } = screenOver({
+  const { screen } = await screenOver({
     observe: () => snapshot([FREQUENCY]),
     locate: () => [FREQUENCY],
     perform: (_, action) => {
@@ -34,13 +34,13 @@ describe('locator.selectOption shape', () => {
     ['{ value }', { value: 'daily' }],
     ['{ index }', { index: 0 }],
   ])('hands %s to the engine unchanged', async (_, value) => {
-    const { select, performed } = selectScreen();
+    const { select, performed } = await selectScreen();
     await select.selectOption(value);
     expect(performed).toEqual([{ kind: 'selectOption', value }]);
   });
 
   it('rejects an array of options before the engine acts', async () => {
-    const { select, performed } = selectScreen();
+    const { select, performed } = await selectScreen();
     await expect(select.selectOption(invalid<SelectOption>(['daily', 'weekly']))).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: 'selectOption takes one option per call; an array of options is not supported',
@@ -58,7 +58,7 @@ describe('locator.selectOption shape', () => {
     ['a label inheriting an index', Object.assign(Object.create({ index: 2 }), { label: 'Daily' })],
     ['a label beside a non-enumerable value', Object.defineProperty({ label: 'Daily' }, 'value', { value: 'weekly' })],
   ])('rejects %s before the engine acts', async (_, value) => {
-    const { select, performed } = selectScreen();
+    const { select, performed } = await selectScreen();
     await expect(select.selectOption(invalid<SelectOption>(value))).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: 'selectOption takes a label string or exactly one of { label }, { value }, { index } with a nonnegative integer index',

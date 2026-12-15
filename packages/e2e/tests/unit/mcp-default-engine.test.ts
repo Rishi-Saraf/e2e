@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadEngine } from '../../src/mcp/default-engine.ts';
 
-/** A module whose default export returns what `defineEngine` brands, carrying the options it was called with. */
-const FACTORY = `export default (options) => ({ [Symbol.for('e2e.engine.v1')]: true, spiVersion: 1, name: 'fake', options });\n`;
+const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+
+/** A module whose default export returns an Engine, carrying the options it was called with. */
+const FACTORY = `export default (options) => ({ name: 'fake', version: '1.0.0', platform: 'test', options });\n`;
 
 let root: string;
 let lookup: { cwd: string; enginesDir: string };
@@ -120,12 +122,21 @@ describe('loadEngine', () => {
   it('names the install command for a package that is nowhere, the engine or one of its options', async () => {
     await expect(loadEngine({ package: '@acme/absent/web' }, lookup)).rejects.toMatchObject({
       code: 'ENGINE_NOT_INSTALLED',
-      message: expect.stringContaining(`npm install --prefix ${JSON.stringify(lookup.enginesDir)} @acme/absent;`),
+      message: expect.stringContaining(`npm install --prefix ${JSON.stringify(lookup.enginesDir)} @acme/absent e2e@${version} @e2e-dev/core@${version}\``),
     });
     install(lookup.cwd, 'engine', FACTORY);
     await expect(loadEngine({ package: 'engine', options: { device: { package: 'absent-cloud' } } }, lookup)).rejects.toMatchObject({
       code: 'ENGINE_NOT_INSTALLED',
       message: expect.stringContaining('is read as a factory call, and package absent-cloud is not installed'),
+    });
+  });
+
+  it('names the pinned reinstall command when an import from the engines directory fails', async () => {
+    install(lookup.enginesDir, '@acme/stale', FACTORY, { web: `throw new Error('incompatible core');\n` });
+    await expect(loadEngine({ package: '@acme/stale/web' }, lookup)).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      cause: expect.objectContaining({ message: 'incompatible core' }),
+      message: expect.stringContaining(`npm install --prefix ${JSON.stringify(lookup.enginesDir)} @acme/stale e2e@${version} @e2e-dev/core@${version}\``),
     });
   });
 
@@ -143,17 +154,15 @@ describe('loadEngine', () => {
     await expect(loadEngine({ package: name }, lookup)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
-  it('refuses an export that is no factory, one that returns no engine, and an engine on another contract', async () => {
+  it('refuses an export that is no factory and one that returns no engine', async () => {
     install(lookup.cwd, 'named-only', `export const engine = () => ({});\nexport const limit = 3;\n`);
     install(lookup.cwd, 'not-an-engine', `export default () => ({ name: 'plain object' });\n`);
-    install(lookup.cwd, 'old-contract', FACTORY.replace('spiVersion: 1', 'spiVersion: 0'));
     await expect(loadEngine({ package: 'named-only' }, lookup)).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringContaining('is not a function, so there is nothing to call; its functions: engine. Name one with export'),
     });
     await expect(loadEngine({ package: 'named-only', export: 'constructor.prototype' }, lookup)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(loadEngine({ package: 'not-an-engine' }, lookup)).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('did not return an engine') });
-    await expect(loadEngine({ package: 'old-contract' }, lookup)).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('engine contract 0') });
   });
 });
 

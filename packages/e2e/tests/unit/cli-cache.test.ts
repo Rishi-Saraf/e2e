@@ -24,7 +24,7 @@ function writeConfig(body: string): void {
 }
 
 /** The config line that declares `engine`, the one web target's engine. */
-const ENGINE = `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nconst engine = defineEngine({ name: 'stub', version: '1.0.0', spiVersion: 1, platform: 'web' });\n`;
+const ENGINE = `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nconst engine = defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });\n`;
 
 /** The default config of these tests: one target, cache in `store/`. */
 function writeDefaultConfig(): void {

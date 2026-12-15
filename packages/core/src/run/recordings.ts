@@ -1,6 +1,6 @@
 /**
  * The engine's one video recorder, shared by the attempt's `video` and the
- * spans a test records with `app.startRecording()` / `app.stopRecording()`.
+ * spans a test records with `screen.startRecording()` / `screen.stopRecording()`.
  * Both ride the engine's `startVideo` / `stopVideo`, so only one may hold the
  * recorder at a time: a span refuses to start while the attempt's video
  * records, and the attempt's video never collects a span's segments. A span
@@ -10,14 +10,14 @@
 
 import { mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
-import { hostedVideoUrl } from '../engine/recording.ts';
-import { EngineError, type OperationContext, type TargetSession, type VideoSegment } from '../engine/surface.ts';
+import { hostedVideoUrl } from '../internal/urls.ts';
+import { diagnosticCall, EngineError, type EngineCall, type SessionVideoSegment, type TargetSession } from '../engine/surface.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
 import type { ArtifactSink } from './fixtures.ts';
 
-/** A span `app.startRecording` started: its number in the attempt and its file name stem. */
+/** A span `screen.startRecording` started: its number in the attempt and its file name stem. */
 interface Span {
   readonly index: number;
   readonly stem: string;
@@ -41,17 +41,18 @@ class SessionRecordings {
   /**
    * Starts the attempt's video. The recorder counts as held from the call
    * on, even when the start fails: the engine may still be recording, and
-   * the attempt's close stops it either way.
+   * the attempt's close stops it either way. The harness's own call, not a
+   * step, so a failure the engine reported on open stays for the first step.
    */
-  async startAttemptVideo(operation: OperationContext): Promise<void> {
+  async startAttemptVideo(operation: EngineCall): Promise<void> {
     this.holder = 'attempt';
-    await this.session.artifacts.startVideo!(operation);
+    await this.session.artifacts.startVideo!(diagnosticCall(operation));
   }
 
-  /** Stops the attempt's video and returns its segments. */
-  async stopAttemptVideo(operation: OperationContext): Promise<readonly VideoSegment[]> {
+  /** Stops the attempt's video and returns its segments; with `discard`, a recording handed over as data is never written. */
+  async stopAttemptVideo(operation: EngineCall, options?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> {
     if (this.holder === 'attempt') this.holder = undefined;
-    return this.session.artifacts.stopVideo!(operation);
+    return this.session.artifacts.stopVideo!(operation, options);
   }
 
   /**
@@ -59,19 +60,19 @@ class SessionRecordings {
    * attempt's video records, and while another span records. A start that
    * fails is stopped, so the next one begins from nothing.
    */
-  async startSpan(name: string | undefined, operation: OperationContext): Promise<void> {
+  async startSpan(name: string | undefined, operation: EngineCall): Promise<void> {
     const { startVideo, stopVideo } = this.session.artifacts;
     if (startVideo === undefined || stopVideo === undefined) {
-      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `app.startRecording: target "${this.targetName}" has an engine that records no video`);
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `screen.startRecording(): target "${this.targetName}" has an engine that records no video`);
     }
     if (this.holder === 'attempt') {
       throw new ConfigurationError(
         'UNSUPPORTED_CAPABILITY',
-        `app.startRecording cannot record while the test's video records, since the engine has one recorder; set video: 'off' on the test: test('...', { video: 'off' }, ...)`,
+        `screen.startRecording() cannot record while the test's video records, since the engine has one recorder; set video: 'off' on the test: test('...', { video: 'off' }, ...)`,
       );
     }
     if (this.holder !== undefined) {
-      throw new TestError('INVALID_ARGUMENT', 'app.startRecording: a recording is already running; await app.stopRecording() before starting another');
+      throw new TestError('INVALID_ARGUMENT', 'screen.startRecording(): a recording is already running; await screen.stopRecording() before starting another');
     }
     const index = this.spans + 1;
     const span: Span = { index, stem: `${String(index).padStart(3, '0')}-${fileStem(name)}` };
@@ -91,10 +92,10 @@ class SessionRecordings {
    * registers each file or link as a video artifact; returns their artifact
    * ids and what the test sees, absolute paths and links in play order.
    */
-  async stopSpan(operation: OperationContext, sink: ArtifactSink): Promise<{ readonly ids: readonly string[]; readonly videos: readonly [RecordedVideo, ...RecordedVideo[]] }> {
+  async stopSpan(operation: EngineCall, sink: ArtifactSink): Promise<{ readonly ids: readonly string[]; readonly videos: readonly [RecordedVideo, ...RecordedVideo[]] }> {
     const span = this.holder;
     if (span === undefined || span === 'attempt') {
-      throw new TestError('INVALID_ARGUMENT', 'app.stopRecording: no recording is running; call app.startRecording() first');
+      throw new TestError('INVALID_ARGUMENT', 'screen.stopRecording(): no recording is running; call screen.startRecording() first');
     }
     this.holder = undefined;
     const segments = await this.session.artifacts.stopVideo!(operation);
@@ -108,7 +109,7 @@ class SessionRecordings {
         if (url === undefined) {
           throw new EngineError('ENGINE_FAILURE', `the engine returned a video link that is not an http(s) URL: ${JSON.stringify(segment.url)}`, { retryable: false });
         }
-        ids.push(sink.link(url, { mediaType: segment.mediaType, startedAt: segment.startedAt }));
+        ids.push(sink.link(url, { mediaType: segment.mediaType, startedAt: segment.startedAt, recording: true }));
         videos.push({ url, mediaType: segment.mediaType, startedAt: segment.startedAt });
         continue;
       }
@@ -122,7 +123,7 @@ class SessionRecordings {
     }
     const [first, ...rest] = videos;
     if (first === undefined) {
-      throw new EngineError('ENGINE_FAILURE', `recording ${String(span.index)} stopped, but the engine wrote no video for it`, { retryable: false });
+      throw new TestError('ACTION_FAILED', 'nothing was shown while recording');
     }
     return { ids, videos: [first, ...rest] };
   }
@@ -146,7 +147,7 @@ export function sessionRecordings(session: TargetSession, targetName: string): S
 /** A recording name as a file name stem: letters, digits, `-`, and `_`, at most 64 characters. */
 function fileStem(name: string | undefined): string {
   if (name !== undefined && typeof name !== 'string') {
-    throw new TestError('INVALID_ARGUMENT', 'app.startRecording: name must be a string');
+    throw new TestError('INVALID_ARGUMENT', 'screen.startRecording(): name must be a string');
   }
   return (name ?? 'recording').replaceAll(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'recording';
 }

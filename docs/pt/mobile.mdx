@@ -15,11 +15,11 @@ mesmas APIs `agent`, `screen` e `expect` dos testes de navegador.
 ## Configuração
 
 Instale o Xcode com um runtime de simulador iOS, ou o Android SDK com um
-emulador. Depois siga o [Início rápido](/quickstart) e escolha **Mobile
-(iOS/Android)**. O assistente seleciona iOS no macOS e Android nos demais
-sistemas, e aponta o alvo para o app Settings com um worker, para que um teste
-rode antes de você apontá-lo para o seu app. O boot do dispositivo acontece
-antes de começar a contagem de tempo dos testes e não conta para o
+emulador. Depois siga o [Início rápido](/quickstart) e escolha **Mobile**.
+O assistente seleciona iOS no macOS e Android nos demais sistemas, e aponta
+o alvo para o app Settings com um worker, para que um teste rode antes de
+você apontá-lo para o seu app. O boot do dispositivo acontece antes de
+começar a contagem de tempo dos testes e não conta para o
 `launchTimeout`. Veja os [projetos de exemplo](/example-projects) para
 configurações prontas.
 
@@ -117,30 +117,32 @@ await device.openApp('com.example.app', { relaunch: true, permissions: { camera:
 
 ### Rode o app em outro idioma
 
-No iOS, os argumentos de inicialização definem o idioma e a região do app para
-aquela inicialização. O dispositivo mantém o próprio idioma. Adicione um alvo
-por idioma:
+`device.setLocale` define o idioma e a região do dispositivo em um simulador
+iOS ou em um dispositivo Android, e o e2e restaura os anteriores quando o
+teste termina. Chame esse método antes de `app.open()`, já que um app iOS lê a
+localidade quando é iniciado. Disponível a partir do `@e2e-dev/mobile` 0.14.0.
 
 ```ts
-{
-  name: 'ios-fr',
-  engine: mobile({ platform: 'ios' }),
-  app: {
-    bundleId: 'com.example.app',
-    launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' },
-  },
-}
+test('opens Settings in French', async ({ app, device, screen }) => {
+  await device.setLocale('fr-FR');
+  await app.open();
+  await expect(screen.getByText('Réglages')).toBeVisible();
+});
 ```
 
-- Como lista, a mesma inicialização é
-  `['-AppleLanguages', '(fr)', '-AppleLocale', 'fr_FR']`.
-- O app precisa incluir o idioma. Se não incluir, o iOS mostra o idioma de
-  desenvolvimento do app.
-- O Android não tem argumento de inicialização para o idioma.
-  `AppleLanguages` ou `AppleLocale` em um objeto, em um alvo Android, faz a
-  configuração falhar ao carregar. Em um dispositivo hospedado, defina
-  `language` e `locale` em `browserstack()` ou `testmu()`. Em um dispositivo
-  local, defina o idioma do dispositivo antes da execução.
+- O dispositivo inteiro muda, então todo app nele mostra o novo idioma. Veja
+  [`setLocale`](/reference/mobile#setlocale) para as tags aceitas e a
+  restauração.
+- O app precisa incluir o idioma. Se não incluir, ele mostra o idioma de
+  desenvolvimento.
+- No iOS, os argumentos de inicialização definem o idioma para uma
+  inicialização de um app e não mexem no dispositivo:
+  `app.launchArguments: { AppleLanguages: ['fr'],
+  AppleLocale: 'fr_FR' }`. O Android não tem um argumento assim, e
+  `AppleLanguages` ou `AppleLocale` em um alvo Android faz a configuração
+  falhar ao carregar.
+- Em um dispositivo hospedado, defina `language` e `locale` em
+  `browserstack()` ou `testmu()`.
 
 ### Builds de desenvolvimento do Expo
 
@@ -577,16 +579,18 @@ bunx agent-device devices --platform ios
 ```
 </CodeGroup>
 
-Depois, nomeie o aparelho em `device` como ele aparece na lista:
+Depois, nomeie o aparelho em `device` pelo nome ou pelo id:
 
 ```ts
 mobile({ platform: 'ios', device: 'QA iPhone' })
+mobile({ platform: 'ios', device: '00008030-001A2B3C0E12802E' })
 ```
 
-Use o nome, não o id. A engine lê uma string `device` como id somente quando
-ela é um UDID de simulador ou um serial `emulator-<port>`. O primeiro
-dispositivo com nome correspondente vence, então dê a cada aparelho um nome
-único. Sem `device`, um iPhone ou iPad pareado que esteja acessível (USB ou
+O id é o que essa lista mostra: no iOS, o UDID de hardware do aparelho (não a
+coluna Identifier de `xcrun devicectl list devices`, que é outro id); no
+Android, o serial que `adb devices` lista. Use o id para distinguir dois
+aparelhos do mesmo modelo. Pelo nome, o primeiro dispositivo correspondente
+vence. Sem `device`, um iPhone ou iPad pareado que esteja acessível (USB ou
 rede), ou um aparelho Android conectado, conta como inicializado e entra no
 pool ao lado dos simuladores inicializados.
 
@@ -626,10 +630,10 @@ um aparelho, eles falham com a mensagem do agent-device.
 
 - Em um iPhone, toda configuração de dispositivo é exclusiva do simulador:
   `app.permissions`, `device.setPermission`, `app.clearState()`,
-  `device.setLocation`, `device.clearLocation`, `device.setAppearance`, os
-  métodos de biometria e `device.clearKeychain`. O mesmo vale para
-  `device.clipboard`, `device.setClipboard`, `device.fold`, `device.lock` e
-  `device.unlock`.
+  `device.setLocation`, `device.clearLocation`, `device.setAppearance`,
+  `device.setLocale`, os métodos de biometria e `device.clearKeychain`. O
+  mesmo vale para `device.clipboard`, `device.setClipboard`, `device.fold`,
+  `device.lock` e `device.unlock`.
 - Para começar do zero em um iPhone, reinstale com
   `device.installApp(path, { reinstall: true })`. Defina `app.bundleId` ou a
   opção `app` para que o agent-device saiba qual app remover.

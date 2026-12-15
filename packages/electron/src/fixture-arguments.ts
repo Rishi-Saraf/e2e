@@ -1,11 +1,12 @@
-/** What the `electron` fixture and each screen's members check of a test's arguments alike. */
+/** Argument checks shared by Electron app, context, and screen operations. */
 
-import { isSecret, TestError, type EngineFixtureContext, type Locator } from '@e2e-dev/core/engine';
+import { customLocator, isSecret, TestError, type Locator, type ScreenScope } from '@e2e-dev/core/engine';
+import { selectorExpression } from './locate.ts';
 
-/** A locator for a CSS selector, in the window the context's operations go to. */
-export function selectorLocator(context: EngineFixtureContext, selector: string, api: string): Locator {
-  if (typeof selector !== 'string' || selector.trim() === '') throw new TestError('INVALID_ARGUMENT', `${api} takes a CSS selector string`);
-  return context.locator({ kind: 'selector', selector });
+/** A locator for a CSS selector, in the window `screen` reads. */
+export function selectorLocator(screen: ScreenScope, selector: string): Locator {
+  if (typeof selector !== 'string' || selector.trim() === '') throw new TestError('INVALID_ARGUMENT', 'screen.locator() takes a CSS selector string');
+  return customLocator(screen, selectorExpression(selector));
 }
 
 /** Whether a value is a secret handle or holds one in an array or a plain object, at any depth. */

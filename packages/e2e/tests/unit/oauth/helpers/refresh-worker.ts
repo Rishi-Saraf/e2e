@@ -22,6 +22,9 @@ const fetch = createOAuthFetch<OAuthCredentials>(
       const tokens = await requestTokens('Test', tokenUrl, { grant_type: 'refresh_token', refresh_token: credentials.refresh }, 'LOGIN_REQUIRED');
       return { access: tokens.access_token, refresh: tokens.refresh_token ?? '', expires: expiryFrom(tokens.expires_in) };
     },
+    async models() {
+      return [];
+    },
   },
   { store: new FileCredentialStore(file), userAgent: 'test' },
 );

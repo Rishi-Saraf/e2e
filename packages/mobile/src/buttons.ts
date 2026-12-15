@@ -21,7 +21,7 @@ const HARDWARE_BUTTONS = {
   power: 'power',
 } as const satisfies Record<string, HardwareButtonName>;
 
-/** A hardware button `device.pressButton` takes. */
+/** A hardware button `context.pressButton` takes. */
 export type HardwareButton = keyof typeof HARDWARE_BUTTONS;
 
 /** Every hardware button, in the order the docs list them. */
@@ -40,5 +40,5 @@ export function pressButton(client: AgentDeviceClient, button: HardwareButton, s
 /** Throws `INVALID_ARGUMENT` unless `button` is one of the hardware buttons. */
 export function requireHardwareButton(button: unknown): asserts button is HardwareButton {
   if (typeof button === 'string' && Object.hasOwn(HARDWARE_BUTTONS, button)) return;
-  throw new TestError('INVALID_ARGUMENT', `device.pressButton(${JSON.stringify(button)}): not a hardware button; press one of ${HARDWARE_BUTTON_NAMES.join(', ')}`);
+  throw new TestError('INVALID_ARGUMENT', `context.pressButton(${JSON.stringify(button)}): not a hardware button; press one of ${HARDWARE_BUTTON_NAMES.join(', ')}`);
 }

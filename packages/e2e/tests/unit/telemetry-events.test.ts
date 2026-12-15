@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import type { McpSessionSummary } from '../../src/mcp/usage.ts';
 import type { ReportExplore } from '../../src/report/build.ts';
 import {
@@ -19,7 +18,6 @@ import {
 import type { StepEvent } from '@e2e-dev/core/lib/run/steps';
 import { REPORT_AT, reportAttempt, reportDocument, reportError, reportResult, reportStep } from '../helpers/report.ts';
 import { SAMPLE_REPORT_SECRETS, sampleReport } from '../helpers/sample-report.ts';
-import { snapshot } from '../helpers/snapshot.ts';
 import { stubEngine } from '../helpers/fake-engine.ts';
 
 /** A structurally valid AI SDK model that is never called. */
@@ -455,7 +453,7 @@ describe('telemetry events', () => {
   });
 
   it('reports which config features a run used by count and option id, never a name the project chose', () => {
-    const engine = defineEngine({ name: 'acme-engine', version: '1.0.0', spiVersion: 1, platform: 'web', observe: async () => snapshot([]) });
+    const engine = stubEngine('web', 'acme-engine');
     const config = resolveConfig(
       {
         targets: [

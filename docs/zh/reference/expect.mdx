@@ -33,7 +33,7 @@ test('checkout summary', async ({ screen }) => {
 
 `expect` 根据参数本身的类型进行区分：
 
-- 引擎提供的内置测试夹具可以提供匹配器，例如 `expect(browser).toHaveURL()`。引擎通过 [`expectable`](/reference/engine#contributed-fixtures) 附加这些匹配器。
+- 引擎提供的内置测试夹具可以提供匹配器，例如 `expect(browser).toHaveURL()`。引擎通过 [`expectable`](/reference/engine#extensions) 附加这些匹配器。
 - 其他所有参数都使用值匹配器，包括 Promise。请先等待 Promise 完成，再将其结果传给 `expect`，或通过 [`resolves` 和 `rejects`](#resolves-and-rejects) 检查其结算结果。
 
 声明见[类型](#types)。
@@ -229,6 +229,8 @@ await expect(screen.getByRole('link', 'Help')).toHaveAttribute('href', '/help');
 await expect(screen.getByTestId('todo')).toHaveCount(3);
 ```
 
+不是非负整数的计数会导致 `INVALID_ARGUMENT`。
+
 #### `toHaveAccessibleName`
 
 等待无障碍名称。
@@ -262,7 +264,7 @@ await expect(screen.getByTestId('wifi')).not.toHaveRole('checkbox');
 
 #### `toHaveScreenshot`
 
-等待屏幕或定位器的唯一匹配项与已存储截图一致：截图名称由 `name` 指定，或采用测试名称。
+等待屏幕或定位器的唯一匹配项与已存储截图一致：截图名称由 `name` 指定，或采用测试名称。在由 [`context.create()`](/reference/context) 创建的上下文中，默认名称包含测试标题和上下文名称。
 
 ```ts
 await expect(screen).toHaveScreenshot('home.png');
@@ -283,7 +285,7 @@ await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
 | `--update-snapshots`、`-u` | 从保持静止的屏幕写入缺失或不同的已存储截图，匹配器通过 |
 | `.not` | 屏幕出现差异时通过；没有已存储截图时触发 `ASSERTION_FAILED` |
 | 容差 | 同时设置 `maxDiffPixels` 和 `maxDiffPixelRatio` 时，采用较小的限制 |
-| [`ignoreSnapshots`](/reference/config#ignoresnapshots)、`--ignore-snapshots` | 匹配器及其 `.not` 仅校验参数后即通过，不读取屏幕或已存储的截图 |
+| [`ignoreSnapshots`](/reference/config#ignoresnapshots)、`--ignore-snapshots` | 匹配器及其 `.not` 仅校验参数后即通过，不读取屏幕或已存储的截图。自 `e2e` 0.27.0 起提供 |
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -308,13 +310,14 @@ await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
 - `threshold` 表示单个像素颜色可偏移且仍视为相同的程度，范围为 0（完全一致）到 1。
 - `maxDiffPixels` 表示允许存在差异的像素数量。
 - `maxDiffPixelRatio` 表示允许存在差异的像素比例，范围为 0 到 1。
-- [`config.expect.toHaveScreenshot`](/reference/config#expect-tohavescreenshot) 设置默认的 `threshold`，以及在调用两者都未指定时的默认 `maxDiffPixels` 和 `maxDiffPixelRatio`。
+- [`config.expect.toHaveScreenshot`](/reference/config#expect-tohavescreenshot) 设置默认的 `threshold`，以及在调用两者都未指定时的默认 `maxDiffPixels` 和 `maxDiffPixelRatio`。自 `e2e` 0.27.0 起提供。
 - `mask` 列出在比较前涂抹遮挡的定位器，适用于每次运行都会变化的内容。
 - `maskColor` 是 `mask` 遮挡框的颜色，格式为 `#rrggbb`。
 - `timeout` 是断言的时间预算，单位为毫秒。
 
 类型为 [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions)。
 
+- `fullPage` 和 `clip` 自 `e2e` 0.27.0 起提供。`fullPage` 还需要 `@e2e-dev/web` 0.18.0 或 `@e2e-dev/electron` 0.2.0。
 - `fullPage` 比较整个可滚动页面。网页端和 Electron 引擎声明了该能力；移动端和桌面端引擎未声明。无论页面滚动多远，遮挡框都会落在其定位器在页面上的实际位置。
 - `clip` 以 CSS 像素比较一个矩形区域，从视口左上角起算；配合 `fullPage` 时从页面左上角起算。超出截图范围的部分会被忽略。区域内不包含视口任何部分的 `clip` 会立即触发 `INVALID_ARGUMENT`；超出页面底部的区域会持续重试直到超时，因为页面可能仍在增长。
 
@@ -414,6 +417,8 @@ expect(payload).toEqual({ ok: true, items: [{ sku: 'a' }] });
 
 #### `toStrictEqual`
 
+自 `e2e` 0.27.0 起提供。
+
 执行 [`toEqual`](#toequal) 的相等性比较，并同时比较 `toEqual` 忽略的内容。
 
 ```ts
@@ -463,6 +468,8 @@ expect(row).toBeDefined();
 expect(items).toHaveLength(3);
 ```
 
+`expected` 不是非负整数时，会导致 `INVALID_ARGUMENT`。
+
 #### `toHaveProperty`
 
 要求 `path` 处的属性存在；传入 `expected` 时，还要求按 `toEqual` 规则与其相等。
@@ -490,6 +497,8 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 - 对于集合，必须有一个元素等于 `expected`。这种形式接受[非对称匹配器](#asymmetric-matchers)。
 
 #### `toContainEqual`
+
+自 `e2e` 0.27.0 起提供。
 
 要求集合中存在一个按 [`toEqual`](#toequal) 规则等于 `expected` 的元素。
 
@@ -520,6 +529,8 @@ expect(count).toBeGreaterThan(1);
 expect(count).toBeLessThanOrEqual(10);
 ```
 
+边界值既不是数字也不是 bigint 时，会导致 `INVALID_ARGUMENT`，取反时也如此。
+
 #### `toBeCloseTo`
 
 要求数值与 `expected` 的差值在 `10 ** -digits / 2` 范围内。
@@ -528,9 +539,11 @@ expect(count).toBeLessThanOrEqual(10);
 expect(totals.lineTotal).toBeCloseTo(60); // digits default: 2
 ```
 
-`toBeCloseTo(60)` 接受 59.996，拒绝 59.99。无穷值只有与同一个无穷值比较时才会通过。
+`toBeCloseTo(60)` 接受 59.996，拒绝 59.99。无穷值只有与同一个无穷值比较时才会通过。`expected` 不是数字时，会导致 `INVALID_ARGUMENT`。
 
 #### `toBeInstanceOf`
+
+自 `e2e` 0.27.0 起提供。
 
 要求值是指定类的实例（按 `instanceof` 判断）。
 
@@ -541,6 +554,8 @@ expect(error).toBeInstanceOf(TypeError);
 参数不是类时，会导致 `INVALID_ARGUMENT`。
 
 #### `toThrow`
+
+自 `e2e` 0.27.0 起提供。
 
 调用函数一次，并要求其抛出异常。
 
@@ -569,6 +584,8 @@ expect(() => parsePrice('abc')).toThrow(new Error('abc is not a price'));
 - 在函数内部调用 `test.skip()` 会跳过该测试。
 
 #### `resolves` 和 `rejects`
+
+自 `e2e` 0.27.0 起提供。
 
 `expect(promise).resolves` 等待 Promise 完成，并在其结果值上运行值匹配器。`expect(promise).rejects` 在其拒绝原因上运行值匹配器。所有值匹配器都可用，且每个都返回 Promise。请使用 `await` 等待它。
 
@@ -648,7 +665,7 @@ expect(created, 'the company exists through the API').toBeTruthy();
 | `expect.arrayContaining(sample)` | 包含 `sample` 每个元素的数组，顺序不限，各元素按 `toEqual` 规则比较 |
 | `expect.stringContaining(text)` | 包含子串 `text` 的字符串 |
 | `expect.stringMatching(text \| RegExp)` | 使 RegExp 测试为真的字符串；文本样本会编译为 RegExp，因此 `'a.b'` 会匹配 `'axb'` |
-| `expect.closeTo(number, digits?)` | 与 `number` 的差值在 `10 ** -digits / 2` 范围内的数字，规则同 [`toBeCloseTo`](#tobecloseto)；`digits` 默认为 2 |
+| `expect.closeTo(number, digits?)` | 与 `number` 的差值在 `10 ** -digits / 2` 范围内的数字，规则同 [`toBeCloseTo`](#tobecloseto)；`digits` 默认为 2。自 `e2e` 0.27.0 起提供 |
 
 ```ts
 expect(created).toEqual({

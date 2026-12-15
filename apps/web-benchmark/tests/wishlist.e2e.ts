@@ -12,8 +12,8 @@ function saveButton(screen: Screen, product: string): Locator {
 }
 
 test.describe('wishlist', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/wishlist');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/wishlist');
   });
 
   test('saving toggles the button and the tab badge', async ({ screen }) => {

@@ -1,8 +1,8 @@
 /**
  * Gives a pull request one `size:*` label from its changed lines
- * (`.github/workflows/pr-size.yml`, on every open and push).
+ * (`.github/workflows/pr-triage.yml`, on every open and push).
  *
- * Finds the PR from the `workflow_run` event (`../workflow-run/pull-request.ts`)
+ * Uses the matched PR from `../workflow-run/pull-request.ts`
  * and reads the changed files and labels live, over `fetch`
  * with `GITHUB_TOKEN` against `GITHUB_REPOSITORY`. Never checks out or runs
  * the PR's code. `--dry-run` prints the size and changes nothing.

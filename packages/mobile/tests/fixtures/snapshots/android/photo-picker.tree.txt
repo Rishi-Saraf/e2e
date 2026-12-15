@@ -10,11 +10,11 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Photo Picker"
                     group
                       group
                         text "Expense report"
                         text "Attach the receipt photo from your photo library to submit this expense."
-                        group "Choose photo" #choose-photo
+                        group "Choose photo" #choose-photo content-desc="Choose photo"
                           text "Choose photo"

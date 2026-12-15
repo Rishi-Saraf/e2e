@@ -202,11 +202,6 @@ export function requestsFreePort(base: NormalizedBaseUrl): boolean {
   return new URL(base.href).port === '0';
 }
 
-/** The base URL as a test reads it: `href` without its trailing slash, so `${baseUrl}/path` joins with one slash. */
-export function baseUrlOf(base: NormalizedBaseUrl): string {
-  return base.href.endsWith('/') ? base.href.slice(0, -1) : base.href;
-}
-
 /** The port the base URL is served on: the explicit one, else the scheme's default; none for a file. */
 export function portOf(base: NormalizedBaseUrl): number | undefined {
   if (isFileBase(base)) return undefined;
@@ -240,17 +235,168 @@ function withScheme(raw: string): string {
   return `${isLoopbackHost(probe.hostname) ? 'http' : 'https'}://${raw}`;
 }
 
-/** True for loopback hosts where plain HTTP is allowed. */
 /** `url` without userinfo, query, or fragment, any of which may carry a credential: safe to print. */
 export function printableUrl(url: string): string {
   const parsed = new URL(url);
-  return `${parsed.origin}${parsed.pathname}`;
+  parsed.username = '';
+  parsed.password = '';
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.href;
 }
 
 // A final DNS root dot does not change a hostname's reserved-domain status.
 // Keep the URL itself unchanged so origin serialization remains WHATWG-based.
 const withoutRootDot = (hostname: string): string => hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
 
+const SCHEME_CHAR = /[a-zA-Z0-9+.-]/;
+const SCHEME_START = /[a-zA-Z]/;
+
+/** Finds the start of the RFC 3986 scheme immediately preceding `sep` (`://`), advancing past leading digits/punctuation. */
+function schemeStartBefore(text: string, sep: number, floor: number): number | undefined {
+  let start = sep;
+  while (start > floor && SCHEME_CHAR.test(text[start - 1]!)) start -= 1;
+  while (start < sep && !SCHEME_START.test(text[start]!)) start += 1;
+  return start < sep ? start : undefined;
+}
+
+/**
+ * Finds `scheme://...` URL spans in `text` in linear time (`indexOf('://')`),
+ * avoiding regex backtracking on long messages while preserving apostrophes,
+ * backticks, and nested `scheme://` values inside query strings and fragments.
+ */
+function findUrlSpans(text: string): { readonly start: number; readonly end: number; readonly raw: string }[] {
+  const spans: { readonly start: number; readonly end: number; readonly raw: string }[] = [];
+  let search = 0;
+  while (search < text.length) {
+    const sep = text.indexOf('://', search);
+    if (sep === -1) break;
+    const start = schemeStartBefore(text, sep, search);
+    if (start === undefined) {
+      search = sep + 3;
+      continue;
+    }
+    const openQuote = start > 0 ? text[start - 1] : undefined;
+    // Cap before a subsequent scheme marker only while still outside query/fragment so nested redirect URLs stay inside the outer span.
+    const nextSep = text.indexOf('://', sep + 3);
+    let cap = text.length;
+    if (nextSep !== -1) {
+      const nextStart = schemeStartBefore(text, nextSep, sep + 3);
+      if (nextStart !== undefined) {
+        let hasQueryOrHash = false;
+        for (let i = sep + 3; i < nextStart; i += 1) {
+          const c = text[i]!;
+          if (c === '?' || c === '#') {
+            hasQueryOrHash = true;
+            break;
+          }
+          if (/\s/.test(c) || c === '"' || c === '<' || c === '>') break;
+        }
+        if (!hasQueryOrHash) cap = nextStart;
+      }
+    }
+    let end = sep + 3;
+    while (end < cap) {
+      const ch = text[end]!;
+      if (/\s/.test(ch) || ch === '"' || ch === '<' || ch === '>') break;
+      // Only treat `'` or `\`` as a closing delimiter when the URL opened with that quote and is followed by whitespace/end.
+      if ((ch === "'" || ch === '`') && ch === openQuote && (end + 1 === cap || /\s/.test(text[end + 1]!))) break;
+      end += 1;
+    }
+    const advanceTo = end;
+    while (end > sep + 3 && /[),.;:!?]/.test(text[end - 1]!)) end -= 1;
+    spans.push({ start, end, raw: text.slice(start, end) });
+    search = advanceTo > sep + 3 ? advanceTo : sep + 3;
+  }
+  return spans;
+}
+
+/** True when a parsed URL carries userinfo, a query string, or a fragment. */
+function isSensitiveParsedUrl(parsed: URL): boolean {
+  return parsed.username !== '' || parsed.password !== '' || parsed.search !== '' || parsed.hash !== '';
+}
+
+/** Fallback check when a candidate URL fails `URL.parse` (e.g. malformed brackets with credentials or query). */
+function isSensitiveRawUrl(raw: string): boolean {
+  const sep = raw.indexOf('://');
+  if (sep === -1) return false;
+  const body = raw.slice(sep + 3);
+  const slash = body.indexOf('/');
+  const authority = slash === -1 ? body : body.slice(0, slash);
+  return authority.includes('@') || body.includes('?') || body.includes('#');
+}
+
+/** Residual query/fragment token (`callback?code=...`, `/cb?token=...`, `.//cb?t=1`) or protocol-relative userinfo (`//user:pass@host`) after `scheme://` redaction. */
+const RESIDUAL_QUERY_OR_HASH = /\S[?#]\S/;
+const PROTOCOL_RELATIVE_USERINFO = /(?:^|[\s"'`(,=<:])\/\/[^\s"<>/?#]+@/;
+
+/**
+ * True when `text` still contains an unredacted query/fragment marker or
+ * protocol-relative userinfo after `redactUrlsInText`. Navigation failure
+ * paths fail closed to a generic fallback when this triggers.
+ */
+export function hasResidualSensitiveUrl(text: string): boolean {
+  return RESIDUAL_QUERY_OR_HASH.test(text) || PROTOCOL_RELATIVE_USERINFO.test(text);
+}
+
+/** True when free-form text contains a sensitive `scheme://` URL or residual query/fragment/protocol-relative userinfo. */
+export function containsSensitiveUrl(text: string): boolean {
+  for (const { raw } of findUrlSpans(text)) {
+    const parsed = URL.parse(raw);
+    if (parsed !== null ? isSensitiveParsedUrl(parsed) : isSensitiveRawUrl(raw)) return true;
+  }
+  return hasResidualSensitiveUrl(text);
+}
+
+/** Strips userinfo, query strings, and fragments from `scheme://` URLs inside free-form error text. */
+export function redactUrlsInText(text: string): string {
+  const spans = findUrlSpans(text);
+  if (spans.length === 0) return text;
+  let out = '';
+  let cursor = 0;
+  for (const { start, end, raw } of spans) {
+    const parsed = URL.parse(raw);
+    if (parsed !== null) {
+      if (!isSensitiveParsedUrl(parsed)) continue;
+      parsed.username = '';
+      parsed.password = '';
+      parsed.search = '';
+      parsed.hash = '';
+      out += text.slice(cursor, start) + parsed.href;
+    } else {
+      if (!isSensitiveRawUrl(raw)) continue;
+      out += text.slice(cursor, start) + '<redacted-url>';
+    }
+    cursor = end;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
+}
+
+/**
+ * Shared redaction rule for HTTP(S) URLs and custom-scheme deep links:
+ * strips credentials, query strings, and fragments; keeps relative paths as
+ * written unless joined to a bare custom-scheme base or carrying userinfo.
+ */
+export function navigationLabel(input: unknown, base?: string): string {
+  if (typeof input !== 'string') return '';
+  const trimmed = input.trim();
+  // A device without an HTTP base may join the first segment onto a bare scheme as userinfo.
+  if (base === undefined && /^\/[^/?#]*:[^/?#]*@/.test(trimmed)) return '';
+  const bareSchemeBase = base !== undefined && base.endsWith('://');
+  const joined = bareSchemeBase && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed) ? `${base}${trimmed.replace(/^\/+/, '')}` : trimmed;
+  const parsed = URL.parse(joined, base !== undefined && !bareSchemeBase ? base : 'https://example.invalid/');
+  if (parsed === null) return '';
+  if (parsed.username !== '' || parsed.password !== '' || bareSchemeBase) {
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.href;
+  }
+  return joined.split(/[?#]/, 1)[0] ?? '';
+}
+
+/** True for loopback hosts where plain HTTP is allowed. */
 export function isLoopbackHost(hostname: string): boolean {
   const host = withoutRootDot(hostname);
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
@@ -383,14 +529,21 @@ function serializeForComparison(url: string): string {
 }
 
 
-/** The schemes a device link may not take: the ones that read local content or inline a document, and the browser wrappers that carry one inside. */
-const REFUSED_LINK_SCHEMES: ReadonlySet<string> = new Set(['file:', 'data:', 'javascript:', 'view-source:', 'blob:', 'filesystem:']);
+/** The longest URL the report admits for a hosted video, as for a failure's `url`. */
+const MAX_VIDEO_URL_CHARS = 2048;
 
 /**
- * Whether a link's scheme (`URL.protocol`, with its colon) is one no app
- * link may take. A device link is any app's custom scheme, so links are
- * checked against this list rather than the http(s) rule navigation follows.
+ * The parsed form of an `http(s)` URL with a host, at most 2048 characters,
+ * the one shape the report admits for a video a hosted service keeps;
+ * undefined for anything else.
  */
-export function isRefusedLinkScheme(protocol: string): boolean {
-  return REFUSED_LINK_SCHEMES.has(protocol.toLowerCase());
+export function hostedVideoUrl(url: unknown): string | undefined {
+  if (typeof url !== 'string') return undefined;
+  try {
+    const parsed = new URL(url);
+    const hosted = (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.host !== '';
+    return hosted && parsed.href.length <= MAX_VIDEO_URL_CHARS ? parsed.href : undefined;
+  } catch {
+    return undefined;
+  }
 }

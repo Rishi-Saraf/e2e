@@ -119,7 +119,9 @@ test('asks for the email', async ({ app, agent, screen }) => {
 | プラットフォーム固有のセレクター | `device.locator('role=text label="..."')`。agent-device のセレクター項目 |
 | `tapOn: { point: "x,y" }` | `screen.tapAt({ x, y })`。ノード内では `.tap({ position: { x, y } })` |
 | `doubleTapOn`, `longPressOn` | `.doubleTap()`、`.longPress({ duration })` |
-| `tapOn` 後の `inputText`、`eraseText`、`pressKey: Enter` | フィールドのロケーターに対する `.fill('text')`、`.clear()`、`.press('Enter')` |
+| `tapOn` 後の `inputText`、`pressKey: Enter` | フィールドのロケーターに対する `.fill('text')`、`.press('Enter')` |
+| `eraseText: N`, `pressKey: backspace` | フィールドのロケーターに対する `.press('Backspace')`（`eraseText: N` は N 回）。引数なしの `eraseText` は最大 50 文字を削除します。`.clear()` はフィールド全体を空にします。BrowserStack、TestMu AI、Revyl の Android デバイスおよび Revyl の iOS では、Backspace は [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard) になるため、代わりに短くしたテキストを `.fill()` で入力してください |
+| フィールド指定なしの `inputText`、`pressKey` | `device.keyboard.type('text')`、`device.keyboard.press('Enter')`、`device.keyboard.press('Backspace')` |
 | `inputRandomEmail`, `inputRandomText`, `faker` | `act` の params の値を `unique()` で囲むと、キャッシュを引き続き再生できます。それ以外は任意の npm の faker |
 | `copyTextFrom`, `pasteText` | `await locator.textContent()` の後に `.fill(text)` |
 | `swipe: { direction: UP }`, `scroll` | `screen.swipe({ direction: 'down' })`。Maestro は指が動く方向、e2e はコンテンツをスクロールする方向を指定 |
@@ -167,8 +169,8 @@ test('asks for the email', async ({ app, agent, screen }) => {
 | --- | --- |
 | `permissions: { all }`、すべて付与するデフォルト動作、`bluetooth` や `storage` などの名前 | `app.permissions` に権限を個別に指定するか、`device.alert('accept')` でプロンプトを許可 |
 | `point: "50%,50%"`、`swipe` の割合指定の `start` と `end` | 全画面ノードの `boundingBox()` からピクセル値を計算 |
-| フィールド指定なしの `inputText` と `pressKey: Enter`、`eraseText: N`、`pressKey: backspace`、`tab` | フィールドのロケーターに `fill` または `press`。削除は短くした `inputValue()` を `fill`。Tab は次のフィールドをタップ |
-| `addMedia` | iOS シミュレーターでは `app.open()` の前に `xcrun simctl addmedia`。Android は未検証。[device フィクスチャ](/mobile#the-device-fixture)の「ピッカーのテスト用の写真」を参照 |
+| `pressKey: tab` | 次のフィールドをタップ |
+| `addMedia` | iOS シミュレーターでは `app.open()` の前に `xcrun simctl addmedia`。Android は未検証。[device フィクスチャ](/mobile#control-the-device)の「ピッカーのテスト用の写真」を参照 |
 | コマンドの `label` | `-`。各ステップ名は呼び出しから付けられます |
 | `scrollUntilVisible: { centerElement, visibilityPercentage }` | 完全に対応する機能はありません。完了後に `boundingBox()` を読み、ノードが中央からずれていれば `screen.swipe({ direction, momentum: 'slow' })` |
 | 失敗に添付されるデバイスログやクラッシュレポート | フィクスチャで `adb logcat` または `xcrun simctl spawn <udid> log stream` を収集 |

@@ -102,7 +102,7 @@ describe('SpaceXSI login', () => {
     });
     const store = new MemoryCredentialStore({ spacexsi: { access: 'xai-tok', refresh: 'rt', expires: 0 } });
     const provider = createXaiProvider({ modelsUrl: `${api.url}/v1/language-models` });
-    const models = await provider.models!(createOAuthFetch(provider, { store, userAgent: 'test' }));
+    const models = await provider.models(createOAuthFetch(provider, { store, userAgent: 'test' }));
     expect(seen!.headers['authorization']).toBe('Bearer xai-tok');
     expect(models).toEqual([
       { id: 'grok-4', detail: 'vision; also grok-4-latest' },
@@ -111,7 +111,7 @@ describe('SpaceXSI login', () => {
   });
 
   it('lists past an entry it cannot read, and fails on a list that is not one', async () => {
-    const list = (body: string) => createXaiProvider().models!(async () => new Response(body));
+    const list = (body: string) => createXaiProvider().models(async () => new Response(body));
     expect(await list(JSON.stringify({ models: [null, { id: 'grok-4', aliases: 'grok', input_modalities: ['image'] }] }))).toEqual([{ id: 'grok-4', detail: 'vision' }]);
     await expect(list(JSON.stringify({ models: 'grok-4' }))).rejects.toMatchObject({ code: 'FLOW_FAILED', message: 'the SpaceXSI model list is malformed' });
     await expect(list('<html>')).rejects.toMatchObject({ code: 'FLOW_FAILED', message: 'the SpaceXSI model list is not JSON' });

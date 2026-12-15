@@ -7,7 +7,7 @@ use super::*;
 pub(super) fn pointer_on(entry: &Entry, kind: Pointer, guard: &Guard) -> Outcome<()> {
     let (x, y) =
         bounds(&entry.element).map(|rect| rect.center()).ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "the control has no place on screen"))?;
-    let target = PointTarget { pid: entry.pid, window: entry.window, sheet: Sheet::None, content: false };
+    let target = PointTarget { pid: entry.pid, window: entry.home.window(), sheet: Sheet::None, content: false };
     point(x, y, kind, guard, Some(target))
 }
 

@@ -1,14 +1,14 @@
 /** Opaque secret and credential handles. */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { credentialBrand, secretBrand } from './internal/brands.ts';
+import { credentialBrand, secretBrand, secretReferenceBrand } from './internal/brands.ts';
 import { ConfigurationError } from './internal/errors.ts';
 import { realmSlot } from './internal/realm-slot.ts';
 import { credentialNamed, envName } from './config/secrets.ts';
 import type { Credential, Credentials, Secret, SecretPurpose, Secrets } from './types.ts';
 
 /** One secret as the registry knows it: its name and what it is for. */
-interface RegisteredSecret {
+export interface RegisteredSecret {
   readonly name: string;
   readonly purpose: SecretPurpose;
 }
@@ -20,16 +20,18 @@ interface RegisteredSecret {
  * public `secrets` surface pulls no config module, and none of its imports,
  * into a consumer's types.
  */
-export interface SecretRegistry {
-  readonly credentials: ReadonlyMap<string, { readonly name: string; readonly username: string; readonly password: RegisteredSecret }>;
-  readonly secrets: ReadonlyMap<string, RegisteredSecret>;
-  readonly allSecrets: ReadonlyMap<string, RegisteredSecret>;
+export interface SecretStore<Entry extends RegisteredSecret = RegisteredSecret> {
+  readonly credentials: ReadonlyMap<string, { readonly name: string; readonly username: string; readonly password: Entry }>;
+  readonly secrets: ReadonlyMap<string, Entry>;
+  readonly allSecrets: ReadonlyMap<string, Entry>;
 }
+
+export type SecretRegistry = SecretStore<RegisteredSecret>;
 
 /** Global slot so test modules in an isolated realm reach the runner's registry. */
 const registrySlot = realmSlot<SecretRegistry>('e2e.secrets.v1');
 
-/** Config evaluation creates references, never handles bound to another run's registry. */
+/** Config evaluation hides any active run's registry so `credentials.user()` never reads another host's accounts. */
 const configReferences = realmSlot<AsyncLocalStorage<true>>('e2e.secrets.config-references.v1');
 
 /** Async-local and realm-shared: concurrent attempts keep their own registry untouched. */
@@ -48,26 +50,24 @@ export function setSecretRegistry(registry: SecretRegistry | undefined): void {
   else registrySlot.set(globalThis, registry);
 }
 
-/** The registries standalone attempts hold, oldest first; the newest is the one installed. */
-const holds: { readonly registry: SecretRegistry; readonly live: boolean }[] = [];
+/** The registries standalone workers hold, oldest first; the newest is the one installed. */
+const holds: { readonly registry: SecretRegistry }[] = [];
 
-/** The newest live hold's registry, else the newest hold's, else none. */
+/** Installs the newest outstanding hold's registry, or clears the slot when none remain. */
 function installHeld(): void {
-  const newest = holds.findLast((hold) => hold.live) ?? holds.at(-1);
+  const newest = holds.at(-1);
   if (newest === undefined) registrySlot.delete(globalThis);
   else registrySlot.set(globalThis, newest.registry);
 }
 
 /**
- * Installs `registry` for a standalone worker or attempt until the returned
- * release runs. Several may hold one at once, as live sessions do: releasing
+ * Installs `registry` for a standalone worker until the returned release runs.
+ * Several may hold one at once, as parallel `e2e mcp` sessions do: releasing
  * one installs the newest registry still held, and releasing the last clears
- * the slot, so closing one session never leaves another resolving against
- * none. A `live` hold is an attempt's: it outranks a worker that opens while
- * the attempt runs, whose config would otherwise capture the attempt's handles.
+ * the slot, so closing one session never leaves another resolving against none.
  */
-export function holdSecretRegistry(registry: SecretRegistry, options: { readonly live?: boolean } = {}): () => void {
-  const hold = { registry, live: options.live === true };
+export function holdSecretRegistry(registry: SecretRegistry): () => void {
+  const hold = { registry };
   holds.push(hold);
   installHeld();
   return () => {
@@ -88,7 +88,7 @@ export function unavailableCode(secret: Pick<Secret, 'purpose'>): 'AUTH_CREDENTI
   return secret.purpose === 'password' ? 'AUTH_CREDENTIAL_UNAVAILABLE' : 'SECRET_UNAVAILABLE';
 }
 
-/** The installed registry, unless a config is being evaluated: its handles stay references. */
+/** The installed registry, unless a config is being evaluated. */
 function currentRegistry(): SecretRegistry | undefined {
   if (configReferences.get(globalThis)?.getStore() === true) return undefined;
   return registrySlot.get(globalThis);
@@ -102,34 +102,34 @@ function requireRegistry(caller: string, code: 'AUTH_CREDENTIAL_UNAVAILABLE' | '
   return registry;
 }
 
-/** The opaque handle of a secret the registry holds, for a host that hands every configured secret to a step (`e2e mcp`). */
+/** The opaque handle of a secret the registry holds, for credentials and hosts that hand configured secrets to a step (`e2e mcp`, `launch`). */
 export function secretHandle({ name, purpose }: RegisteredSecret): Secret {
   return Object.freeze({ name, purpose, [secretBrand]: true as const });
 }
 
 /**
- * The handle `secrets.get()` returns before any run installed a registry: at
- * config evaluation, where an engine option holds it until the engine
- * resolves it during an attempt. Only the resolved config knows whether the
- * name is a credential's password (`admin.password`), so the purpose is read
- * from the run's registry when asked; the config load checks the name. Turned into a string
- * (a template literal, `String()`, `+`, `JSON.stringify`) it throws: the
- * config holds a name, not the value, and a string would pass the name off
- * as the value where only a string fits, a command's env or an agent's context.
+ * The opaque reference `secrets.get()` always returns: pure and independent of
+ * any installed registry, so evaluating a config or helper module at any point
+ * (before a run, during test collection, or under `--config <other>`) never
+ * reads or fails against another config's registry. The name is checked where
+ * the handle is used: `resolveConfig` for `app.basicAuth`, and `locator.fill`,
+ * `agent.*` params, or `resolveSecret` during an attempt. Turned into a string
+ * (a template literal, `String()`, `+`, `JSON.stringify`) it throws: the handle
+ * carries a name, never the value, and coercing it would pass the reference off
+ * as a string where only a value fits.
  */
-function deferredSecret(name: string): Secret {
+function secretReference(name: string): Secret {
   const notAValue = (): never => {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `secrets.get(${JSON.stringify(name)}) is a reference to a secret, not its value: only an engine option that declares secrets accepts it, such as web({ basicAuth: { password } }); where a string is needed, such as a command's env or an agent's context, read the value yourself (process.env)`,
+      `secrets.get(${JSON.stringify(name)}) is a reference to a secret, not its value: pass it to locator.fill, agent.act params, or a target's app.basicAuth.password; where a string is needed, such as a command's env or an agent's context, read the value yourself (process.env)`,
     );
   };
   const handle = {
     name,
-    get purpose(): SecretPurpose {
-      return currentRegistry()?.allSecrets.get(name)?.purpose ?? 'generic-secret';
-    },
+    purpose: 'generic-secret' as const,
     [secretBrand]: true as const,
+    [secretReferenceBrand]: true as const,
   };
   Object.defineProperties(handle, {
     toString: { value: notAValue },
@@ -146,6 +146,47 @@ export function isSecret(value: unknown): value is Secret {
     value !== null &&
     (value as Record<PropertyKey, unknown>)[secretBrand] === true
   );
+}
+
+/** Whether `secret` came from `secrets.get()`, so it resolves only from `config.secrets`, never from `config.credentials`. */
+export function isSecretReference(secret: Secret): boolean {
+  return Reflect.get(secret, secretReferenceBrand) === true;
+}
+
+/** Error message for a `secrets.get(name)` absent from `config.secrets` and `launch({ secrets })`, naming the credential when one matches. */
+export function missingSecretMessage(name: string, configuredCredentials: SecretStore['credentials']): string {
+  const credential = credentialNamed(name, configuredCredentials);
+  const hint = credential === undefined
+    ? ''
+    : `; credential "${credential.name}"'s password is credentials.user(${JSON.stringify(credential.name)}).password`;
+  return `secret "${name}" is not configured; add it to config.secrets (launch({ secrets }) in a program) or set ${envName('E2E_SECRET', name)}${hint}`;
+}
+
+/**
+ * Looks up `secret` in `store`, keeping `secrets.get()` references in the
+ * `config.secrets` namespace so they never resolve a credential's password.
+ */
+export function lookupSecret<Entry extends RegisteredSecret>(
+  secret: Secret,
+  store: Pick<SecretStore<Entry>, 'allSecrets'> & Partial<Pick<SecretStore<Entry>, 'secrets'>>,
+): Entry | undefined {
+  if (isSecretReference(secret)) {
+    return store.secrets?.get(secret.name);
+  }
+  return store.allSecrets.get(secret.name);
+}
+
+/** Resolves `secret` in `store`, throwing `SECRET_UNAVAILABLE` or `AUTH_CREDENTIAL_UNAVAILABLE` when absent. */
+export function requireSecret<Entry extends RegisteredSecret>(
+  secret: Secret,
+  store: SecretStore<Entry>,
+): Entry {
+  const registered = lookupSecret(secret, store);
+  if (registered !== undefined) return registered;
+  if (isSecretReference(secret)) {
+    throw new ConfigurationError('SECRET_UNAVAILABLE', missingSecretMessage(secret.name, store.credentials));
+  }
+  throw new ConfigurationError(unavailableCode(secret), `secret "${secret.name}" is not configured`);
 }
 
 /** The account `name` in `registry`, its password as a handle. */
@@ -165,29 +206,14 @@ export function credentialIn(registry: SecretRegistry, name: string): Credential
   });
 }
 
-/** The handle of the `config.secrets` entry `name` in `registry`. */
-export function secretIn(registry: SecretRegistry, name: string): Secret {
-  const resolved = registry.secrets.get(name);
-  if (resolved === undefined) {
-    const credential = credentialNamed(name, registry.credentials);
-    const hint = credential === undefined ? '' : `; credential "${credential.name}"'s password is credentials.user(${JSON.stringify(credential.name)}).password`;
-    throw new ConfigurationError(
-      'SECRET_UNAVAILABLE',
-      `secret "${name}" is not configured; add it to config.secrets or set ${envName('E2E_SECRET', name)}${hint}`,
-    );
-  }
-  return secretHandle(resolved);
-}
-
-export const credentials: Credentials = {
+export const credentials: Credentials = Object.freeze({
   user(name: string): Credential {
     return credentialIn(requireRegistry('credentials.user()', 'AUTH_CREDENTIAL_UNAVAILABLE'), name);
   },
-};
+});
 
-export const secrets: Secrets = {
+export const secrets: Secrets = Object.freeze({
   get(name: string): Secret {
-    const registry = currentRegistry();
-    return registry === undefined ? deferredSecret(name) : secretIn(registry, name);
+    return secretReference(name);
   },
-};
+});

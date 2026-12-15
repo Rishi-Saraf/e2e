@@ -5,8 +5,8 @@
  * includes the file) and which candidate files exist.
  *
  * Both are kept with the module graph that read them, the way the graph's
- * modules are: a fresh graph (a config loaded with `graph: true`, which
- * carries `e2e-graph` on every project file) reads its tsconfig.json and
+ * modules are: a named graph (a config loaded with `graph`, which carries
+ * `e2e-graph` on every project file) reads its tsconfig.json and
  * file lookups once, as they are when it loads. Every other load in the
  * process shares one view, whose tsconfig.json is read once (collecting
  * fifty test files reads the `extends` chain once) and whose file lookups

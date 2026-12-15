@@ -14,10 +14,10 @@ afterAll(async () => {
 });
 
 /** One assertion against the real browser, with caller-supplied options. */
-function suite(options: string): string {
+function suite(options: string, path?: string): string {
   return `import { test } from 'e2e';
-  test('explores', async ({ app, agent }) => {
-    await app.open();
+  test('explores', async ({ app, agent, screen }) => {
+    await ${path === undefined ? 'app.open()' : `screen.navigate(${JSON.stringify(path)})`};
     await agent.assert('the counter shows zero', ${options});
   });`;
 }
@@ -257,10 +257,7 @@ it.each(['', ', vision: false'])('keeps a noninteractive assertion tree-only by 
     { toolName: 'complete_step', input: { status: 'passed', summary: 'read semantic evidence' } },
   ]);
   const files = {
-    'tests/explore.e2e.ts': suite(`{ explore: true${vision} }`).replace(
-      'await app.open();',
-      "await app.open('/canvas-bare');",
-    ),
+    'tests/explore.e2e.ts': suite(`{ explore: true${vision} }`, '/canvas-bare'),
   };
   const { outcome, project } = await runProject(files, { appUrl: app.url, config: { agents: { default: { model } } } });
   try {

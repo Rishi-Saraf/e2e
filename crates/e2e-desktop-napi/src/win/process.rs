@@ -132,7 +132,6 @@ fn read_usize(process: &Process, address: usize) -> Option<usize> {
 /// A process's environment block, as `NAME=value` entries; `None` when it cannot be read. The offsets are those of a
 /// 64-bit process (`PEB.ProcessParameters`, and `RTL_USER_PROCESS_PARAMETERS.Environment` and `.EnvironmentSize`),
 /// which a 32-bit process under WOW64 has too.
-#[cfg(target_pointer_width = "64")]
 fn environment(process: &Process) -> Option<Vec<String>> {
     const PARAMETERS_IN_PEB: usize = 0x20;
     const ENVIRONMENT_IN_PARAMETERS: usize = 0x80;
@@ -153,11 +152,6 @@ fn environment(process: &Process) -> Option<Vec<String>> {
     let bytes = read(process, block, size & !1)?;
     let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_ne_bytes(*pair)).collect();
     Some(parse_environment(&units))
-}
-
-#[cfg(not(target_pointer_width = "64"))]
-fn environment(_process: &Process) -> Option<Vec<String>> {
-    None
 }
 
 /// The entries of a UTF-16 environment block: NUL-terminated strings, ended by an empty one.

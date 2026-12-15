@@ -21,6 +21,7 @@ export const RUNTIME_EXPORTS: readonly string[] = [
   'afterEach',
   'beforeAll',
   'afterAll',
+  'createTest',
   'defineConfig',
   'defineService',
   'expect',

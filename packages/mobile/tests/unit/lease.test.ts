@@ -132,12 +132,6 @@ describe('agentDeviceLeases()', () => {
     expect(mocks.heartbeat).toHaveBeenCalledWith(driver().stateDir, { tenant: 'cloud', runId: 'run-1', leaseId: 'lease-1', leaseBackend: 'android-instance', leaseProvider: 'cloud' }, req.log);
   });
 
-  it('logs the granted lease with its summary', async () => {
-    const lines: string[] = [];
-    await leases().acquire(request({ log: (line) => lines.push(line) }), allocation);
-    expect(lines).toEqual(['lease lease-1: Google Pixel 9, android 16.0']);
-  });
-
   it('releases a granted lease when the run\'s log throws, instead of losing it', async () => {
     await expect(leases().acquire(request({ log: () => { throw new Error('log closed'); } }), allocation)).rejects.toThrow('log closed');
     expect(mocks.releaseLease).toHaveBeenCalledWith(driver().stateDir, { tenant: 'cloud', runId: 'run-1', leaseId: 'lease-1', leaseBackend: 'android-instance', leaseProvider: 'cloud' }, expect.any(AbortSignal));

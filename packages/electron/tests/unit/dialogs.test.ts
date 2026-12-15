@@ -1,24 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { DialogRouter } from '../../src/dialogs.ts';
 
+const dialog = (message: string, answers: boolean[]) => ({ type: 'confirm' as const, message, answer: (accept: boolean) => Promise.resolve(void answers.push(accept)) });
+
 describe('DialogRouter', () => {
-  it('keeps a handler that outlives its attempt from failing the next one', async () => {
-    const router = new DialogRouter();
-    let release: () => void = () => undefined;
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve;
+  it('reports a handler that failed, answering the dialog all the same, and survives a listener that throws', async () => {
+    const answers: boolean[] = [];
+    const router = new DialogRouter(() => {
+      throw new Error('listener broke');
     });
-    router.add(async () => {
-      await blocked;
-      throw new Error('failed in the earlier attempt');
+    router.add(() => {
+      throw new Error('handler broke');
     });
-    router.dispatch({ type: 'confirm', message: 'Delete?', answer: () => Promise.resolve() });
-    const earlier = router.settled();
-    // The attempt ended while its handler still ran.
-    router.reset();
-    await router.settled();
-    release();
-    await earlier;
-    expect(router.take()).toBeUndefined();
+    expect(() => router.dispatch(dialog('Delete?', answers))).not.toThrow();
+    await expect(router.settled()).resolves.toBeUndefined();
+    expect(answers).toEqual([false]);
   });
 });

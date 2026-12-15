@@ -93,7 +93,9 @@ test('a description without the template heading counts', () => {
 });
 
 test('one filled description section is enough, placeholders are not', () => {
-  const body = template.replace('\n-\n', '\n- The reload handler restores the saved selection.\n').replace('yes | no - <why>', 'yes');
+  const body = template
+    .replace('\n-\n', '\n- The reload handler restores the saved selection.\n')
+    .replace(/\n-\n$/, '\n- Tested locally.\n');
   assert.deepEqual(problems({ title: 'feat: x', body, closingIssues: 0 }), []);
   assert.match(problems({ title: 'feat: x', body: body.replace('- The reload handler restores the saved selection.', '-'), closingIssues: 0 })[0] ?? '', /description is empty/);
 });

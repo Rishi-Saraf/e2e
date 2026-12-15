@@ -90,7 +90,7 @@ const BADGE_COLORS = ['bgYellowBright', 'bgCyanBright', 'bgGreenBright', 'bgMage
 
 /** Indentation of the `→ first error line` under a failed test in a file block. */
 const ERROR_GLANCE_INDENT = 7;
-/** How many `app.screenshot` files the summary names before it counts the rest. */
+/** How many `screen.screenshot` files the summary names before it counts the rest. */
 const SHOWN_SCREENSHOTS = 10;
 
 export interface ListReporterOutput {
@@ -127,7 +127,7 @@ interface ResultDetails {
   readonly error: SerializedError | undefined;
   /** Where the recordings the attempts kept are, in attempt order: report-relative paths, or hosted URLs. */
   readonly videos: readonly string[];
-  /** Report-relative paths of the screenshots `app.screenshot` took, in attempt order. */
+  /** Report-relative paths of the screenshots `screen.screenshot` took, in attempt order. */
   readonly screenshots: readonly string[];
   /** What the runner saw when the last failure landed, with the screen text's report path when it kept one. */
   readonly failure: FailureEvidence | undefined;
@@ -213,11 +213,11 @@ function videoPaths(attempts: readonly { readonly artifacts: readonly ArtifactRe
   return paths;
 }
 
-/** Report-relative paths of the screenshots the `app.screenshot` and `locator.screenshot` steps among `steps` attached, in step order. */
+/** Report-relative paths of the screenshots the `screen.screenshot` and `locator.screenshot` steps among `steps` attached, in step order. */
 function requestedScreenshots(steps: readonly StepRecord[], artifacts: readonly ArtifactRecord[]): string[] {
   const paths: string[] = [];
   for (const step of steps) {
-    if (step.api !== 'app.screenshot' && step.api !== 'locator.screenshot') continue;
+    if (step.api !== 'screen.screenshot' && step.api !== 'locator.screenshot') continue;
     for (const id of step.artifacts) {
       const where = artifacts.find((artifact) => artifact.id === id && artifact.kind === 'screenshot')?.path;
       if (where !== undefined) paths.push(where);
@@ -378,7 +378,7 @@ export class ListReporter {
   private readonly leftOut: { readonly testId: string; readonly skip: SkipInfo | undefined }[] = [];
   /** Passed or flaky tests whose cleanup failed, for the summary's `Cleanup` row. */
   private readonly cleanupFailures: { readonly title: string; readonly error: SerializedError }[] = [];
-  /** Report-relative paths of every `app.screenshot` file, in result order, for the `Screenshots` row. */
+  /** Report-relative paths of every `screen.screenshot` file, in result order, for the `Screenshots` row. */
   private readonly screenshots: string[] = [];
   /** Every finished test's run, for the `Repeats` summary of a `--repeat-each` run. */
   private readonly runs: { key: string; label: string; run: RepeatRun }[] = [];
@@ -1126,7 +1126,7 @@ export class ListReporter {
    * there (a config or collection failure, a failed download) counts from
    * the launch instead, so the time it took to fail is still on record.
    */
-  private summaryRows(final: boolean, durationMs?: number): string[] {
+  private summaryRows(final: boolean, durationMs?: number, loadWarning?: string): string[] {
     const { pc } = this;
     const files = this.fileCounters();
     const tests = this.testCounters();
@@ -1145,9 +1145,11 @@ export class ListReporter {
     const cache = cacheText(pc, this.runCache);
     if (cache !== undefined) rows.push(padTitle(pc, 'Cache') + cache);
     if (final) rows.push(...this.repeatRows());
-    if (this.skippedFailures.length > 0) {
-      rows.push(padTitle(pc, 'Warnings') + pc.yellow(`${this.skippedFailures.length} skipped after failure`));
-    }
+    const warnings = [
+      ...(this.skippedFailures.length > 0 ? [`${this.skippedFailures.length} skipped after failure`] : []),
+      ...(loadWarning === undefined ? [] : [loadWarning]),
+    ];
+    rows.push(...warnings.map((warning, index) => padTitle(pc, index === 0 ? 'Warnings' : '') + pc.yellow(bounded(warning))));
     if (this.errors.length > 0) {
       const count = this.errors.length;
       rows.push(padTitle(pc, 'Errors') + pc.bold(pc.red(`${count} error${count === 1 ? '' : 's'}`)));
@@ -1364,7 +1366,7 @@ export class ListReporter {
     }
   }
 
-  /** The `Screenshots` row: each `app.screenshot` file, so a caller never has to search the results directory. */
+  /** The `Screenshots` row: each `screen.screenshot` file, so a caller never has to search the results directory. */
   private printScreenshots(): void {
     const { pc } = this;
     const shown = this.screenshots.slice(0, SHOWN_SCREENSHOTS).map((relative) =>
@@ -1452,7 +1454,7 @@ export class ListReporter {
     this.printFailures('Skipped After Failure', this.skippedFailures, pages);
     this.printErrors();
     this.print('');
-    for (const row of this.summaryRows(true, event.durationMs)) this.print(row);
+    for (const row of this.summaryRows(true, event.durationMs, event.systemLoad?.warning)) this.print(row);
     // The report is for scripts, so a run names it only when it is missing: `--last-failed` reads it next.
     if (event.reportPath === undefined) this.print(padTitle(pc, 'Report') + pc.dim('(not written)'));
     const paged = Object.values(pages);

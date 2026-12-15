@@ -68,7 +68,6 @@ $ npx e2e --version
 | [`e2e login`](#e2e-login) | Faz login em uma assinatura de modelo |
 | [`e2e logout`](#e2e-logout) | Remove um login salvo |
 | [`e2e models`](#e2e-models) | Lista os modelos de um login salvo |
-| [`e2e guide`](#e2e-guide) | Imprime a skill do agente |
 | [`e2e mcp`](#e2e-mcp) | Serve sessões ao vivo por MCP |
 | [`e2e run`](#e2e-run) | Roda os testes |
 | [`e2e explore`](#e2e-explore) | Explora o app rumo a um objetivo |
@@ -111,7 +110,8 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 | `-y`, `--yes` | Pula as perguntas. Cada resposta não dada como flag assume o padrão: engine Web, Vercel AI Gateway, skill e configuração do MCP nos dois locais, sem pipeline de CI, sem instalação. |
 | `--example [name]` | Começa a partir de um app de exemplo: `with-vite`, `with-next`, `with-astro`, `with-angular`, `with-expo`, `with-swiftui`, `with-compose`, `with-kotlin-multiplatform`, `with-flutter`, `with-maui` ou `with-electron`. O prefixo `with-` é opcional. Sem um nome, lista os exemplos para você escolher. Veja [Começar a partir de um exemplo](#starting-from-an-example). |
 | `--engine <ids>` | As engines de uma configuração nova: `web`, `mobile`, `electron` ou `desktop`. Separadas por vírgula ou repetidas; `web,mobile` escreve um alvo para cada uma. Padrão: o assistente pergunta. |
-| `--gateway <id>` | O gateway de modelo para os passos do agente em uma configuração nova: `vercel`, `openrouter`, `openai-compatible`, `chatgpt`, `copilot`, `opencode-console`, `grok` ou `none`. Padrão: o assistente pergunta. |
+| `--gateway <id>` | Quem roda os passos do agente em uma configuração nova: `vercel`, `openrouter`, `openai-compatible`, `claude-code`, `codex`, `chatgpt`, `copilot`, `opencode-console`, `grok` ou `none`. `claude-code` e `codex` escrevem um [agente de código](/subscriptions#use-your-coding-agent) como `executor` e estão disponíveis a partir do `e2e` 0.27.0. Padrão: o assistente pergunta. |
+| `--model <id>` | O id do modelo para o gateway, como `anthropic/claude-sonnet-5`. Ignorada para `claude-code` e `codex`. Padrão: escolhido em uma lista pesquisável dos modelos que o `vercel` ou o `openrouter` disponibiliza; nos outros casos, o modelo padrão do gateway, também com `--yes`. Disponível a partir do `e2e` 0.27.0. |
 | `--endpoint <url>` | URL base para `--gateway openai-compatible`, e implica esse gateway. HTTPS, ou HTTP em um host de loopback. Padrão: o assistente pergunta; `http://127.0.0.1:11434/v1` com `--yes`. |
 | `--skills <dirs>` | Onde instalar a skill do agente: `.agents/skills`, `.claude/skills` ou `none`. `.agents/skills` também adiciona a linha da skill ao `AGENTS.md`, e `.claude/skills`, ao `CLAUDE.md`; `none` não mexe em nenhum dos dois arquivos. Separados por vírgula ou repetidos. Padrão: o assistente pergunta. |
 | `--mcp <files>` | Onde registrar o servidor MCP: `.mcp.json`, `.cursor/mcp.json`, `.codex/config.toml` ou `none`. Separados por vírgula ou repetidos. Padrão: o assistente pergunta. |
@@ -119,8 +119,8 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 | `--install`, `--no-install` | Se as dependências devem ser instaladas. Padrão: o assistente pergunta; `--no-install` com `--yes`. |
 
 - Uma flag responde à pergunta correspondente, que deixa de aparecer.
-- `--engine`, `--gateway` e `--endpoint` valem só para uma configuração nova.
-  Com `--example`, elas são um erro de uso.
+- `--engine`, `--gateway`, `--endpoint` e `--model` valem só para uma
+  configuração nova. Com `--example`, elas são um erro de uso.
 
 | Código de saída | Quando |
 | --- | --- |
@@ -137,21 +137,25 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 
 Para um projeto novo, o assistente pergunta:
 
-- **As engines.** Selecione pelo menos uma. **Web** (Playwright, o
-  padrão) adiciona `@e2e-dev/web`. **Mobile (iOS/Android)** adiciona
+- **As engines.** Selecione pelo menos uma. **Web** (o padrão)
+  adiciona `@e2e-dev/web`. **Mobile** adiciona
   `@e2e-dev/mobile`, usa iOS por padrão no macOS e Android nos outros
   sistemas, e abre o app Settings. **Electron** adiciona `@e2e-dev/electron`
-  e um alvo cujo `app.appPath` é o diretório do projeto. **Desktop (macOS)**
+  e um alvo cujo `app.appPath` é o diretório do projeto. **Desktop**
   adiciona `@e2e-dev/desktop` e abre a Calculadora; fora do macOS, o `init`
   avisa que o alvo não roda ali.
-- **Um provedor de modelo ou uma assinatura para os passos do agente:** Vercel
-  AI Gateway, OpenRouter, um endpoint compatível com a OpenAI ou local,
-  ChatGPT, GitHub Copilot, OpenCode Console, SuperGrok ou **Skip for now**
-  (para testes que usam só localizadores). O assistente não pede nenhuma
-  chave de API. Quem usa assinatura faz login depois com
-  [`e2e login`](#e2e-login). Veja [Modelos](/models) e
-  [Assinaturas](/subscriptions).
-- **Onde instalar a skill do agente** (veja [e2e guide](#e2e-guide)).
+- **Quem roda os passos do agente:** Vercel AI Gateway, OpenRouter, um
+  endpoint compatível com a OpenAI ou local, Claude Code, Codex, ChatGPT,
+  GitHub Copilot, OpenCode Console, SuperGrok ou **Skip for now** (para
+  testes que usam só localizadores). O assistente não pede nenhuma chave de
+  API. Quem usa assinatura faz login depois com [`e2e login`](#e2e-login), e
+  quem usa Claude Code ou Codex, com `claude` ou `codex login`. Veja
+  [Modelos](/models) e [Assinaturas](/subscriptions).
+- **O modelo,** para o Vercel AI Gateway e o OpenRouter: uma lista
+  pesquisável dos modelos que aceitam chamadas de ferramenta e imagens. Os
+  outros provedores de modelo recebem o modelo padrão deles; o Claude Code e
+  o Codex escolhem o próprio modelo.
+- **Onde instalar a skill do agente** (veja [Coding agents](/coding-agents)).
   `.agents/skills/` atende Codex, Cursor, Copilot, Gemini CLI, OpenCode e
   Zed; `.claude/skills/` atende o Claude Code. Os dois vêm pré-selecionados.
 - **Onde registrar o [servidor MCP](/reference/mcp).** `.mcp.json` para o
@@ -166,6 +170,13 @@ Para um projeto novo, o assistente pergunta:
 
 Em um app Next.js ou Vite, o alvo web inicia o app. Veja
 [Apps Next.js](#nextjs-apps) e [Apps Vite](#vite-apps).
+
+As duas perguntas sobre o modelo consultam a rede: a lista de provedores vem
+de `raw.githubusercontent.com`, então um provedor adicionado depois da sua
+release aparece entre as opções, e a lista de modelos vem de
+`ai-gateway.vercel.sh` ou `openrouter.ai`. Offline ou atrás de um firewall, o
+assistente oferece os provedores que vêm com ele e escreve o modelo padrão.
+`--gateway` pula a primeira consulta, `--model` a segunda, e `--yes` as duas.
 
 Depois que você confirma as mudanças nos arquivos, o assistente pergunta se deve
 instalar as dependências selecionadas. O instalador segue o campo
@@ -619,11 +630,11 @@ Guide for e2e 0.24.0, but package.json declares e2e 0.23.0 and no installed copy
 
 ##### Plugins e registries de skills
 
-O plugin do e2e instala as skills `e2e`, `create-verification-skill` e
-`migrate-to-e2e` para todos os projetos, não o pacote npm. O repositório do
-e2e é um marketplace de plugins para Claude Code e Codex, e para o Grok Build,
-que lê os arquivos do Claude Code. O Cursor carrega o plugin da própria pasta
-de plugins locais.
+O plugin do e2e instala as skills `e2e`, `create-verification-skill`,
+`migrate-to-e2e` e `desktop-computer-use` para todos os projetos, não o pacote
+npm. O repositório do e2e é um marketplace de plugins para Claude Code e
+Codex, e para o Grok Build, que lê os arquivos do Claude Code. O Cursor
+carrega o plugin da própria pasta de plugins locais.
 
 <CodeGroup>
 ```bash Claude
@@ -650,7 +661,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 - No Cursor Teams e Enterprise, plugins locais precisam da configuração de
   administrador **Allow Local Plugin Imports**, ou um administrador importa
   `e2e-inc/e2e` como marketplace da equipe.
-- Invoque as outras duas skills sob o nome do plugin: `/e2e:<skill>` no
+- Invoque as outras skills sob o nome do plugin: `/e2e:<skill>` no
   Claude Code, `$e2e:<skill>` no Codex e `/<skill>` no Cursor.
 - O plugin também adiciona o [servidor MCP](/reference/mcp#setup).
 
@@ -669,14 +680,16 @@ codex plugin marketplace upgrade e2e
 ```
 </CodeGroup>
 
-As três skills também estão publicadas no [ClawHub](https://clawhub.ai/) sob
-`@e2e`, para o OpenClaw. O Hermes Agent lê o repositório como um tap:
+As skills também estão publicadas no [ClawHub](https://clawhub.ai/) sob
+`@e2e`, para o OpenClaw (a `desktop-computer-use` a partir do `e2e` 0.27.0).
+O Hermes Agent lê o repositório como um tap:
 
 <CodeGroup>
 ```bash OpenClaw
 openclaw skills install @e2e/e2e
 openclaw skills install @e2e/create-verification-skill
 openclaw skills install @e2e/migrate-to-e2e
+openclaw skills install @e2e/desktop-computer-use
 ```
 
 ```bash Hermes
@@ -846,7 +859,7 @@ Arquivos de teste, diretórios ou globs relativos à raiz do projeto:
 | `--workers <n>` | Substitui `config.workers`; um inteiro de 1 a 1024. Padrão: a configuração. |
 | `--fully-parallel` | Roda os testes de um arquivo em paralelo em todo alvo, prevalecendo sobre [`fullyParallel`](/reference/config#fullyparallel) na configuração e em um alvo. |
 | `--action-timeout <ms>` | Substitui [`actionTimeout`](/reference/config#actiontimeout) nesta execução; um inteiro de 1 a 2147483647, e qualquer outro valor é um erro de uso, código de saída 2. Padrão: a configuração, senão `30000`. O `timeout` da própria chamada ainda prevalece. |
-| `--assertion-timeout <ms>` | Substitui [`assertionTimeout`](/reference/config#assertiontimeout) nesta execução; um inteiro de 1 a 2147483647, e qualquer outro valor é um erro de uso, código de saída 2. Padrão: a configuração, senão `5000`. O `timeout` do próprio matcher ainda prevalece. |
+| `--assertion-timeout <ms>` | Substitui [`expect.timeout`](/reference/config#expect-timeout) nesta execução; um inteiro de 1 a 2147483647, e qualquer outro valor é um erro de uso, código de saída 2. Padrão: a configuração, senão `5000`. O `timeout` do próprio matcher ainda prevalece. |
 | `--max-failures <n>` | Interrompe a execução quando esse número de testes (pelo menos 1) falhou ou excedeu o tempo limite. Os testes que estão rodando em outros workers terminam `interrupted`. Os testes não iniciados, incluindo o resto do arquivo cujo teste atingiu o limite, são pulados com a causa `failure-limit` e o motivo `run stopped after 3 failures (--max-failures 3)`. Sai com código 1, o código das próprias falhas, não com 130. |
 | `--max-duration <ms>` | Substitui [`maxDuration`](/reference/config#maxduration) em uma execução; um inteiro de 1 a 2147483647. Padrão: a configuração. Sai com código 1, não com 130. |
 | `--repeat-each <n>` | Roda cada teste selecionado esse número de vezes, pelo menos 1. Padrão: `1`. Cada rodada é um resultado próprio, com `repeat` de 0 a `n - 1` e um `id` próprio. O reporter list dá às rodadas seguintes os títulos `(repeat #1)`, `(repeat #2)` e coloca os artefatos delas em um diretório `repeat-<n>`. Os testes de preparação rodam uma vez. Com o cache de replay ligado, a primeira rodada grava e as demais reproduzem; adicione `--no-cache` para chamar o modelo a cada vez. O resumo do `list` ganha uma linha `Repeats` (`1 of 2 tests passed all 5 runs`) e uma linha por teste que não passou em todas as rodadas, nomeando as rodadas que falharam. A página `markdown` traz a mesma contagem. |
@@ -876,9 +889,6 @@ valor é `on`: `--trace` sozinha mantém uma página para cada teste. O valor é
 opcional e guloso: `--trace tests/a.e2e.ts` lê o arquivo como um modo e
 falha. Escreva `--trace=<mode>` ou coloque os arquivos de teste antes da
 flag.
-
-A flag removida `--artifacts <dir>` falha e indica o `--output` a passar no
-lugar dela.
 
 <a id="since-last-run" />
 
@@ -1509,7 +1519,7 @@ bunx e2e list --since-last-run
 | Opção | Descrição |
 | --- | --- |
 | `[files...]` | Como em [`run`](#positional-arguments). |
-| `--config`, `--target`, `--tag`, `--tag-mode`, `--exclude-tag`, `--grep`, `--grep-invert`, `--changed-since`, `--since-last-run`, `--last-failed`, `--shard`, `--pass-with-no-tests` | Como em [`run`](#flags). `--last-failed` lê o `report.json` no diretório [`output`](/reference/config#output) da configuração. Os [filtros de testes](/filters) configurados rodam como em `run`, e as linhas deles vão para o stderr. |
+| `--config`, `--target`, `--tag`, `--tag-mode`, `--exclude-tag`, `--grep`, `--grep-invert`, `--changed-since`, `--since-last-run`, `--last-failed`, `--shard`, `--pass-with-no-tests` | Como em [`run`](#flags). `--last-failed` lê o `report.json` no diretório [`output`](/reference/config#output) da configuração. Com `--changed-since`, os [filtros de testes](/filters) rodam como em `run`, e as linhas deles vão para o stderr. [`--since-last-run`](#since-last-run) não chama nenhum filtro configurado. |
 | `--reporter <id>` | `list` ou `json`. Padrão: `list`. |
 
 | Reporter | Escreve |

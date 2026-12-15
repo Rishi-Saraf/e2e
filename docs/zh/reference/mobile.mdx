@@ -32,7 +32,7 @@ test('General opens in dark mode', async ({ app, device, screen }) => {
 ```
 
 - 从 `@e2e-dev/mobile` 导入 `test`，为 `device` 提供类型。在同时运行于网页端的测试套件中声明 `platforms: ['ios', 'android']`。
-- 在 `e2e init` 中选择 **Mobile (iOS/Android)**，添加此包及“设置”应用示例。iOS 需要 Xcode 和模拟器；Android 需要 Android SDK 和模拟器。
+- 在 `e2e init` 中选择 **Mobile**，添加此包及“设置”应用示例。iOS 需要 Xcode 和模拟器；Android 需要 Android SDK 和模拟器。
 - 此包包含兼容版本的 `agent-device`，无需单独安装。
 
 ## 参考
@@ -111,7 +111,7 @@ mobile({ platform: 'android', device: 'emulator-5554' });
 mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
 ```
 
-- 传入名称时，按名称、模拟器 UDID 或模拟器序列号（`emulator-5554`）选择模拟器，或按名称选择已连接的手机。
+- 传入名称时，按名称、模拟器 UDID 或模拟器序列号（`emulator-5554`）选择模拟器，或按名称或 `agent-device devices --platform <platform>` 列出的 ID（iOS 为 UDID，Android 为 adb 序列号）选择已连接的手机。
 - 传入列表时表示设备池：引擎会为每个条目声明一个工作进程，工作进程槽位 `n` 驱动第 `n` 个设备，因此将 `workers` 设为不小于设备池大小即可在所有设备上并行运行该测试目标的测试文件。
 - 省略 `device` 时，设备池为 [`prepare`](#boot-and-prepare) 阶段该平台上所有已启动且未被其他 agent-device 会话占用的设备，数量不超过运行拥有的槽位数。已配对且可访问（通过 USB 或网络）的 iPhone 或 iPad 也视为已启动设备。如果所有已启动设备都被占用，`prepare` 会失败。
 - 如果没有已启动的设备，agent-device 会启动一台已关闭的设备：iOS 按 iPhone 优先于 iPad 优先于 Apple TV，Android 按手机或平板优先于 TV，其次按最新系统版本，最后按名称排序。已停止的 Android 模拟器不上报系统版本，因此按名称决定。
@@ -179,7 +179,7 @@ mobile({ platform: 'ios', transition: 800 }); // default: 500
 
 如果控件在等待期间变化，操作会在自身超时范围内重新查找控件，再执行操作。
 
-[`device`](#device) 上的 `back`、`home`、`pressRemote`、`pressButton`、`shake`、`lock`、`unlock`、`alert`、`dismissKeyboard`、`setOrientation` 和 `fold` 会改变屏幕，因此在此预算中与点击一样计为操作。随它们打开的屏幕一起出现的控件，会等待该预算耗尽后才接受下一次操作。
+[`device`](#device) 上的 `back`、`home`、`pressRemote`、`pressButton`、`shake`、`lock`、`unlock`、`alert`、`dismissKeyboard`、`keyboard.type`、`keyboard.press`、`setOrientation` 和 `fold` 会改变屏幕，因此在此预算中与点击一样计为操作。随它们打开的屏幕一起出现的控件，会等待该预算耗尽后才接受下一次操作。
 
 对缺失、安全状态发生变化或捕获不完整的字段调用 `fill` 和 `clear` 时，会在输入前返回 `NODE_STALE`，然后在重新观察后重试。非输入测试目标返回 `UNSUPPORTED_CAPABILITY`。iOS 的 `other` 是平台未分类元素的类型；当它包含值或仅包含文本时，可以向其中输入，自绘字段（Compose Multiplatform、Flutter）就可能以这种形式呈现。
 
@@ -193,7 +193,7 @@ readonly videoTouches?: boolean | undefined;
 mobile({ platform: 'ios', videoTouches: true }); // default: false
 ```
 
-控制引擎通过 agent-device 录制的视频是否在测试点击位置绘制触控指示器。设为 `true` 会在停止录制时增加一次绘制指示器的处理过程。该过程对每次以这种方式录制的尝试都会执行，即使视频随后会被 [`retain-on-failure`](/reference/config#video) 丢弃，且耗时计入尝试的 `cleanupTimeout`。设备提供方自带的录制会忽略此选项。
+控制引擎通过 agent-device 录制的视频是否在测试点击位置绘制触控指示器。设为 `true` 会在停止录制时增加一次绘制指示器的处理过程。该过程对每次以这种方式录制的尝试都会执行，即使视频随后会被 [`retain-on-failure`](/reference/config#video) 丢弃，且耗时计入尝试的 `cleanupTimeout`。设备提供方自带的录制会忽略此选项。默认值为 `false` 自 `@e2e-dev/mobile` 0.14.0 起生效：更早版本默认为 `true`。
 
 #### 被测应用
 
@@ -292,7 +292,7 @@ export default {
 | 契约成员 | 设备上的行为 |
 | --- | --- |
 | `observe` | 带矩形边界的无障碍树。元素类型按[角色](#roles)中的列表映射；`Switch` 或 `CheckBox`，以及 Android `RadioButton`，携带设备报告的 `checked` 状态；`SecureTextField` 或被 Android 标记为 `password` 的字段是安全的 `textbox`。iOS 字段保留与标签相同的值（无标签字段以其文本命名）；Android 将文本视图标签重复作为值的情况会被去除。无障碍标识符（iOS）或资源 ID（Android）是节点的 `testId`。Android 节点优先使用应用设置的内容描述命名（React Native 的 `accessibilityLabel`），或使用文本；它的 `text` 是显示的内容，因此带标签的文本视图或已填写字段会用标签响应 `getByLabel`，用文本响应 `getByText`。节点还带有 `label`、`resource-id`、`class` 以及 Android 的 `content-desc` 属性（参阅 [`getAttribute`](/reference/screen#getattribute)）。字段提示是其 `placeholder` 属性，无论当前是否显示。Compose Multiplatform 在 iOS 上不报告占位符：空字段会将绘制的文本追加到标签中（`Name, Ada Lovelace`），其下有一个 `StaticText` 子节点，因此该文本被视为字段的 `placeholder`，子节点则省略。空字段没有值：值与占位符去除首尾空白后相同的 iOS 字段会被视为空，即使输入的文本恰好与占位符一致也是如此。在 Android 上，`rect` 和所有坐标点都是屏幕物理像素；显示密度尚未应用。Android 的状态栏和导航栏会被省略；通知栏、系统对话框，以及两侧留有边距的悬浮通知或其他弹出层会保留。按需提供像素，并将每个安全节点的边界区域涂黑。 |
-| `perform` | 支持 `tap`、`doubleTap`、`multiTap`、`longPress`、`fill`、`clear`、`hover`、`check`、`uncheck`、`press`（`Enter`、`Space` 或单个字符）、`swipe`、`scrollTo`、`dragTo`，以及可编辑字段上的 `focus`。`scrollTo` 会拖动节点（在根节点上则拖动屏幕），直到内容不再变化。点击 `switch` 或 `checkbox` 时会落在最内层的控件上。`check` 和 `uncheck` 需要 `checked` 状态。两个平台上的开关都会报告此状态，原生 Android `CheckBox` 也是如此；React Native 复选框或单选按钮只有在应用设置 `accessibilityState.checked` 时才会报告。没有状态的控件会产生 `UNSUPPORTED_CAPABILITY`，请改为点击。`doubleTap` 是两次按下，在 iOS 上间隔 284 至 285 ms。时间窗口为 300 ms 或更短的检测器可能会将这两次按下视为两次单击。`multiTap` 是以与 `doubleTap` 相同的节奏按下 `count` 次，因此同样适用上述短时间窗口的注意事项；`count` 超过 200 时，会在按下前产生 `UNSUPPORTED_CAPABILITY`。在 iOS 上每次按下约需 285 ms，200 次约需一分钟，超过默认的操作超时（30 秒），因此较大的 `count` 需要传入更长的 `timeout`。`longPress` 默认按住一秒，除非测试传入 `duration`。未声明 `blur`、`selectOption`、`setInputFiles`、`scrollIntoView` 和 `secondaryTap`，也未声明 `tapModifiers`，因此带 `modifiers` 的 `tap`、`doubleTap` 或 `multiTap` 会产生 `UNSUPPORTED_CAPABILITY`。 |
+| `perform` | 支持 `tap`、`doubleTap`、`multiTap`、`longPress`、`fill`、`clear`、`hover`、`check`、`uncheck`、`press`（`Enter`、`Space`、`Backspace` 或单个字符）、`swipe`、`scrollTo`、`dragTo`，以及可编辑字段上的 `focus`。`scrollTo` 会拖动节点（在根节点上则拖动屏幕），直到内容不再变化。点击 `switch` 或 `checkbox` 时会落在最内层的控件上。`check` 和 `uncheck` 需要 `checked` 状态。两个平台上的开关都会报告此状态，原生 Android `CheckBox` 也是如此；React Native 复选框或单选按钮只有在应用设置 `accessibilityState.checked` 时才会报告。没有状态的控件会产生 `UNSUPPORTED_CAPABILITY`，请改为点击。`doubleTap` 是两次按下，在 iOS 上间隔 284 至 285 ms。时间窗口为 300 ms 或更短的检测器可能会将这两次按下视为两次单击。`multiTap` 是以与 `doubleTap` 相同的节奏按下 `count` 次，因此同样适用上述短时间窗口的注意事项；`count` 超过 200 时，会在按下前产生 `UNSUPPORTED_CAPABILITY`。在 iOS 上每次按下约需 285 ms，200 次约需一分钟，超过默认的操作超时（30 秒），因此较大的 `count` 需要传入更长的 `timeout`。`longPress` 默认按住一秒，除非测试传入 `duration`。未声明 `blur`、`selectOption`、`setInputFiles`、`scrollIntoView` 和 `secondaryTap`，也未声明 `tapModifiers`，因此带 `modifiers` 的 `tap`、`doubleTap` 或 `multiTap` 会产生 `UNSUPPORTED_CAPABILITY`。 |
 | `performAt` | 支持在屏幕坐标点执行 `tap`、`doubleTap`、`longPress` 和 `swipeTo`，因此 `screen.tapAt`、`screen.doubleTapAt`、`tap({ position })`、`screen.swipe({ from, to })` 以及智能体的 `tap_at` 能操作树中未列出的控件，智能体的 `swipe_at` 也能在两个裸坐标点之间滑动。在 iOS 上，当软键盘打开时，不带 `duration` 的 `screen.swipe({ from, to })` 必须保持在键盘上方，否则会在发送任何输入前抛出 `ACTION_FAILED`。带有 `duration` 时，路径会按给定坐标穿过键盘，适用于测试交互式关闭键盘的场景。不支持在坐标点执行 `hover`、`secondaryTap` 或 `dragTo`，因此 `hover_at` 需要已列出的控件。 |
 | `keyboard` | 向聚焦字段执行 `type` 和 `press`，对应智能体不带测试目标的 `type` 和 `press`，以及 `type_at` 和 `press_at` 的回退操作；还支持 `dismiss`，对应智能体的 `dismiss_keyboard`。 |
 | `locate` | 支持所有 `screen` 查询。文本和标签查询返回最内层匹配项。在 Android 上，当屏幕没有节点匹配完整 ID 时，字符串或 RegExp 测试 ID 查询也会匹配去掉 `<package>:id/` 前缀的资源 ID，适用于框架 `android` 之外的所有包。`screen.locator('id=…')` 是 agent-device 选择器，接受完整 ID。 |
@@ -348,6 +348,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, device, screen 
 | [`alert`](#alert) | `Promise<void>` |
 | [`dismissKeyboard`](#dismisskeyboard) | `Promise<void>` |
 | [`isKeyboardShown`](#iskeyboardshown) | `Promise<boolean>` |
+| [`keyboard`](#keyboard) | `{ type, press }` |
 | [`clipboard`](#clipboard) | `Promise<string>` |
 | [`setClipboard`](#setclipboard) | `Promise<void>` |
 
@@ -883,6 +884,7 @@ await device.dismissKeyboard();
 - Android 直接隐藏键盘。iOS 没有此类调用，因此会按用户收起键盘的方式执行：通过滚动视图可触发收起键盘的短距离拖动，先水平后垂直。
 - 每次拖动都从无障碍树中未被任何控件覆盖的位置开始。树中未列出的控件（例如可点击文本）仍可能被触发。
 - 失败时，错误消息会列出替代方案：应用自带的“完成”或关闭控件，或在字段中按 Enter 键。
+- [`screen.keyboard.dismiss()`](/reference/screen#screen-keyboard-dismiss) 具有相同效果。
 
 | 抛出错误 | 发生条件 |
 | --- | --- |
@@ -907,6 +909,46 @@ await expect.poll(() => device.isKeyboardShown()).toBe(false);
 | --- | --- |
 | `ENGINE_FAILURE` | 捕获暂时无法给出结果，例如键盘正在滑入或滑出，或树仍不完整。请再读取一次，`expect.poll` 会自动重读。 |
 | `UNSUPPORTED_CAPABILITY` | 树中没有绘制在屏幕上的键盘或按键（仅有建议栏不算键盘），且 agent-device 没有证明键盘不存在：例如不含输入法窗口的 Android 捕获、没有键盘探测的 WebDriver 提供方，或完全没有键盘读数。错误消息会写明原因。 |
+
+#### `keyboard`
+
+向当前获得焦点的任意字段输入，无需定位器。
+
+```ts
+/**
+ * Input to whatever field holds focus, with no locator, as a person types
+ * on the soft keyboard once a field has it. Prefer `fill` and `press` on
+ * the field's locator when the tree lists it; these are for a field it
+ * leaves out, or for input after the app moved focus on its own.
+ */
+readonly keyboard: {
+  /** Types plain text into the focused field through the device's text input, never a `Secret`. */
+  type(text: string): Promise<void>;
+  /**
+   * Presses one key on the focused field: `Enter` presses the soft
+   * keyboard's return key, `Backspace` deletes the character before the cursor, and
+   * `Space` or one character is typed. Any other named key and any
+   * modifier is `UNSUPPORTED_CAPABILITY`, since agent-device sends no other
+   * key event; a string outside the key grammar is `INVALID_ARGUMENT`.
+   */
+  press(key: string): Promise<void>;
+};
+```
+
+```ts
+await screen.getByTestId('email-input').tap();
+await device.keyboard.type('jane@example.co');
+await device.keyboard.press('Backspace');
+await device.keyboard.press('Enter');
+```
+
+`locator.press` 在已列出的字段上接受相同的按键。除选择器 `combobox` 外，对任何 `fill` 可输入的字段，如果该字段尚未获得焦点，它会先点击该字段。此类字段被禁用时，点击不会让它获得焦点，因此在未获得焦点的已禁用此类字段上按字符、`Space` 或 `Enter` 会以 `ACTION_FAILED` 失败且不发送任何内容，否则按键会落到当前保持焦点的其他字段中。它拒绝在非已启用、可编辑的 `textbox`、`searchbox` 或 `combobox` 控件上执行 `Backspace`，因为删除操作会落到当前保持焦点的其他字段中。这包括未分类的 iOS 元素（角色为 `other`，Compose Multiplatform 和 Flutter 字段会读取为此角色），它可能是文本容器而非输入框：对其请改用 `fill` 或 `clear`。
+
+| 抛出错误 | 发生条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `type` 收到非字符串，或 `press` 收到不符合[按键语法](/reference/engine#keys)的字符串。 |
+| `ACTION_FAILED` | `locator.press` 以字符、`Space` 或 `Enter` 作用于一个会先点击的字段（除选择器 `combobox` 外任何 `fill` 可输入的字段），而该字段已禁用且未获得焦点。不会点击或发送任何内容。在该字段上按 `Backspace` 仍为 `UNSUPPORTED_CAPABILITY`。 |
+| `UNSUPPORTED_CAPABILITY` | `press` 收到修饰键或 `Enter`、`Space`、`Backspace` 以外的具名按键，例如 `Tab`、`Escape` 或方向键。或者在云提供方通过 agent-device 租用的 Android 设备（BrowserStack、TestMu AI、Revyl）上向 `press` 传入 `Backspace`，此时 agent-device 不会发送删除键。不会发送任何输入。在 Revyl iOS 设备上，`type` 以及传入字符、`Space` 或 `Backspace` 的 `press` 也会失败，因为 Revyl 只能在坐标点输入文本；此时 `locator.press` 已先点击该字段使其获得焦点。 |
 
 #### `clipboard`
 
@@ -985,7 +1027,7 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 语法动词无需工具包。引擎声明的操作为智能体提供：
 
 - `tap`、`double_tap`、`long_press`、`hover`、`type`、`press`、`check`、`scroll`、`drag`、按 `text` 执行的 `scroll_to`（翻动列表，直到包含该文本的行被绘制）、`back` 和 `dismiss_keyboard`。
-- 像素工具 `screenshot`、`tap_at`、`hover_at`（仅限已列出的控件）、`drag_at`（仅限两个不同的已列出控件之间）、`swipe_at`（在两个裸坐标点之间滑动，支持录制和回放）、`type_at` 和 `press_at`。坐标操作可以点击无障碍树中不存在的控件。
+- 像素工具 `screenshot`、`tap_at`、`hover_at`（仅限已列出的控件）、`drag_at`（仅限两个不同的已列出控件之间）、`swipe_at`（在两个裸坐标点之间滑动，支持录制和回放，自 `e2e` 0.27.0 起提供）、`type_at` 和 `press_at`。坐标操作可以点击无障碍树中不存在的控件。
 - `type_secret`，仅填入步骤声明的机密值。
 
 设备上不支持 `right_click`、`select`、按节点 ID 执行的 `scroll_to`、`upload` 或 `navigate`，也不提供 `select_at`。
@@ -1201,7 +1243,7 @@ export interface DeviceSelection {
 
 ### 导出类型
 
-`MobileEngine`、`MobileOptions`、`MobilePlatform`、`DevicePermission`、`LaunchPermissions`、`PermissionState`、`DeviceClientConfig`、`DeviceConnection`、`DeviceDaemon`、`DeviceProvider`、`DeviceLease`、`DeviceReleaseContext`、`DeviceRequest`、`Device`、`DeviceSession`、`DeviceSessionClient`、`DeviceSelection`、`DeviceOrientation`、`BiometricSensor`、`ForegroundApp`、`FoldPose`、`InstallAppOptions`、`InstalledApp` 和 `OpenAppOptions` 由 `@e2e-dev/mobile` 导出。运行时导出包括 `mobile`，以及带有 `device` 测试夹具类型的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。设备会在测试之间保留状态，因此 `device`、`app` 和 `screen` 是[工作进程测试夹具](/reference/test#worker-fixtures)，`beforeAll` 和 `afterAll` 也会得到它们。`mobileTools`、`tvTools` 和 `foldTools` 来自 `@e2e-dev/mobile/tools`。
+`MobileEngine`、`MobileOptions`、`MobilePlatform`、`DevicePermission`、`LaunchPermissions`、`PermissionState`、`DeviceClientConfig`、`DeviceConnection`、`DeviceDaemon`、`DeviceProvider`、`DeviceLease`、`DeviceReleaseContext`、`DeviceRequest`、`Device`、`DeviceSession`、`DeviceSessionClient`、`DeviceSelection`、`DeviceOrientation`、`BiometricSensor`、`ForegroundApp`、`FoldPose`、`InstallAppOptions`、`InstalledApp`、`OpenAppOptions`、`MobileContext`、`MobileScreen` 和 `MobileKeyboard` 由 `@e2e-dev/mobile` 导出。运行时导出包括 `mobile`，以及带有 `device` 测试夹具类型的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。设备会在测试之间保留状态，因此 `device`、`app` 和 `screen` 是[工作进程测试夹具](/reference/test#worker-fixtures)，`beforeAll` 和 `afterAll` 也会得到它们。`mobileTools`、`tvTools` 和 `foldTools` 来自 `@e2e-dev/mobile/tools`。
 
 ## 相关内容
 

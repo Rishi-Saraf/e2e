@@ -97,7 +97,12 @@ export function makeHost(options: {
       host.observations += 1;
       return screen(options.nodes ?? [upgrade, email], options.viewport);
     },
+    settle: async (mode) => {
+      await host.observe(mode);
+    },
     actions,
+    callTool: async () => ({ status: 'failed', why: 'no project tools' }),
+    commitReplayedTool: () => undefined,
     signal: new AbortController().signal,
     remainingMs: () => options.remainingMs ?? 60_000,
   };

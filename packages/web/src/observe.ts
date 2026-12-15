@@ -1,7 +1,7 @@
 /** Masked pixel capture for an observation. */
 
 import type { Locator, Page } from 'playwright-core';
-import { readPngSize, type ObservationPixels, type OperationContext, type ViewportSize } from '@e2e-dev/core/engine';
+import type { ObservationPixels, EngineCall } from '@e2e-dev/core/engine';
 import { CaptureScope } from './capture-scope.ts';
 import { CLOSED_SHADOW_SELECTOR_ENGINE } from './closed-shadow.ts';
 import { readableFrames } from './frame-document.ts';
@@ -69,8 +69,7 @@ export interface PixelCapture {
  */
 export async function capturePixels(
   page: Page,
-  operation: OperationContext,
-  viewport: ViewportSize,
+  operation: EngineCall,
   { fullPage = false }: { readonly fullPage?: boolean } = {},
 ): Promise<PixelCapture> {
   const deadline = Date.now() + operation.timeoutMs;
@@ -91,22 +90,16 @@ export async function capturePixels(
       timeout: Math.max(1, Math.min(deadline - Date.now(), PIXEL_CAPTURE_TIMEOUT_MS)),
       ...maskOptions(masks),
     })));
-    const data = new Uint8Array(image);
-    // The bytes are the authority on their own size. `scale: 'css'` is asked for
-    // precisely so one image pixel is one CSS pixel, but on the viewport the ratio
-    // is measured rather than assumed: if a capture ever comes back at device scale,
-    // reporting the viewport instead would displace every coordinate the model reads
+    // `scale: 'css'` is asked for so one image pixel is one CSS pixel; on the
+    // viewport e2e still measures the ratio off the image, so a capture that ever
+    // came back at device scale cannot displace the coordinates the model reads
     // off it. A whole page has no width measured at the same moment as the capture
     // (Playwright stops animations first), so there the asked-for scale stands.
-    const size = readPngSize(data) ?? { width: viewport.width, height: viewport.height };
     return {
       pixels: {
-        data,
+        data: new Uint8Array(image),
         mediaType: 'image/png',
-        width: size.width,
-        height: size.height,
-        scale: scroll !== undefined || viewport.width <= 0 ? 1 : size.width / viewport.width,
-        ...(scroll === undefined ? {} : { scroll }),
+        ...(scroll === undefined ? {} : { scale: 1, scroll }),
       },
       maskedRegionCount: counts.reduce((total, count) => total + (count.status === 'fulfilled' ? count.value : 0), 0),
       maskingProven: masks.length > 0 && counts.every((count) => count.status === 'fulfilled'),

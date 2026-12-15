@@ -3,7 +3,7 @@
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
-import { isCiMode, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, type CliOverrides, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig, type ResolvedRunConfig, type RunCliOverrides } from '../config/resolve-run.ts';
 import { collect, collectInMemory, collectSetups, targetsOfFiles, type Collection } from '../collect/collect.ts';
 import type { ModuleRegistration } from '../collect/registry.ts';
@@ -37,8 +37,7 @@ import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import { resultId, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import type { ExploreProgress } from '../explore/progress.ts';
-import { statusOf, buildReport, projectSource, type Report1Document, type ReportChanges, type ReportExplore, type ReportFilter } from '../report/build.ts';
-import type { TargetProvenance } from '@e2e-dev/core/lib/run/provision';
+import { statusOf, buildReport, projectSource, type Report1Document, type ReportChanges, type ReportExplore, type ReportFilter, type ReportSystemLoad } from '../report/build.ts';
 import { agentStepTable } from '../report/debug-steps.ts';
 import { writeTracePages, type TracePages } from '../report/traces.ts';
 import { builtinReporter } from '../report/builtin.ts';
@@ -48,9 +47,9 @@ import { foldLastRun } from '../report/fold.ts';
 import { writeJsonReport } from '../report/write.ts';
 import { toEventAttempt, toEventResult, type CollectedTestInfo, type RunEventSink, type RunExitCode, type RunStatus, type RunEventFact, type SetupOutcome, type SetupStep } from './events.ts';
 import { allocateAppPorts } from './app-ports.ts';
-import { inProcessSpawner } from './in-process.ts';
 import { cleanupErrorsOf, someSkippedAfterFailure, tracedResultIds, type ResultRecord, type RunError, type SerialGroupRecord } from '@e2e-dev/core/lib/run/records';
 import { runUnits, type TargetFailure } from './scheduler.ts';
+import { applyLoadWarning, ranUnstable, startSystemLoadMonitor } from './system-load.ts';
 import { pauseEvents, type BeforeStep } from './step-hold.ts';
 import { hostReporters } from './reporter-host.ts';
 import { buildWorkPlans, nonRunResult, orderWorkPlans, plannedSlots, withWorkerCap, type TargetWorkPlan, type TimeLimit, type WorkOrder } from './units.ts';
@@ -74,9 +73,8 @@ import { boundedInt, describeValue, positiveInt, timerMs } from '@e2e-dev/core/l
 import { detectGit, redactGit, type GitInfo } from '../internal/git-info.ts';
 import { detectCi, redactCi, type CiInfo } from '../internal/ci.ts';
 import { machineInfo, runnerInfo } from '../report/run-context.ts';
-import type { EnginePrepareResult } from '@e2e-dev/core/lib/engine/index';
 import type { AppProcesses } from '@e2e-dev/core/lib/run/managed-process';
-import { PreparedEngines, recordingNotices, startDeclaredProcesses, validateEngine, type EngineGrade, type PrepareScope } from '@e2e-dev/core/lib/run/provision';
+import { PreparedEngines, recordingNotices, startDeclaredProcesses, type PrepareScope } from '@e2e-dev/core/lib/run/provision';
 import { changeBase, filterSelection, rankingNotice } from './test-filters.ts';
 
 /** Options for holding a run at steps and pauses. */
@@ -158,11 +156,6 @@ export interface RunOptions {
   sinceLastRun?: boolean | undefined;
   targetIds?: readonly string[] | undefined;
   headed?: boolean | undefined;
-  /**
-   * The device the one selected target whose engine selects devices runs on
-   * (`--device`), by name or id, over its configured one.
-   */
-  device?: string | undefined;
   retries?: number | undefined;
   workers?: number | undefined;
   /** Runs the tests of one file in parallel on every target (`--fully-parallel`), over the config's `fullyParallel`. */
@@ -496,16 +489,17 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
    */
   let startedAt = timestamp();
   let heldMs = 0;
+  let systemLoad: ReportSystemLoad | undefined;
   const debug = new DebugTrace(options.debug === true);
   const aiTrace = options.aiTrace === true ? new AiTraceCollector() : undefined;
   /** The in-process recorder; child-process workers own their own. */
   let aiTraceRecorder: AiTraceRecorder | undefined;
   const interruptController = new AbortController();
+  const externalInterruptController = new AbortController();
   const forceController = new AbortController();
   const runErrors: RunError[] = [];
   const results: ResultRecord[] = [];
   const serialGroups: SerialGroupRecord[] = [];
-  const targetProvenance = new Map<string, TargetProvenance>();
   /** The app commands the targets declare, once started. */
   let processes: AppProcesses | undefined;
   /** The config's services, once started. */
@@ -515,15 +509,15 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   const engines = new PreparedEngines();
   const notice = (target: string, message: string): void => emit({ type: 'notice', target, message });
 
-  // Hoisted: workers re-resolve the same config file and need these overrides,
-  // or a flag would apply in the runner and be dropped in every worker.
-  const cli: RunCliOverrides = {};
+  // Hoisted: workers re-resolve the same project config and need these
+  // overrides, or a flag would apply in the runner and be dropped in every
+  // worker. `--reporter` is the runner's alone, so it joins only `runCli`.
+  const cli: CliOverrides = {};
   if (options.retries !== undefined) cli.retries = options.retries;
   if (options.workers !== undefined) cli.workers = options.workers;
   if (options.fullyParallel !== undefined) cli.fullyParallel = options.fullyParallel;
   if (options.actionTimeout !== undefined) cli.actionTimeout = options.actionTimeout;
   if (options.assertionTimeout !== undefined) cli.assertionTimeout = options.assertionTimeout;
-  if (options.reporters !== undefined) cli.reporters = options.reporters;
   if (options.ignoreSnapshots === true) cli.ignoreSnapshots = true;
   if (options.noCache === true) cli.cache = 'off';
   if (options.strictCache === true) cli.cacheStrict = true;
@@ -533,6 +527,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   if (options.trace !== undefined) cli.trace = options.trace;
   if (options.video !== undefined) cli.video = options.video;
   if (options.agent !== undefined) cli.agents = typeof options.agent === 'string' ? [options.agent] : options.agent;
+  const runCli: RunCliOverrides = options.reporters === undefined ? cli : { ...cli, reporters: options.reporters };
 
   // Config resolves before anything is emitted, and its failure is kept rather
   // than thrown: the reporter set is config truth (CLI overrides merge during
@@ -555,7 +550,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     if (reporters.some((reporter) => builtinId(reporter) === 'json')) processOutput?.reserveStdout();
   };
   const loadConfig = async (): Promise<ResolvedRunConfig> => {
-    const config = await loadRunConfig(options, cwd, env, cli, graph);
+    const config = await loadRunConfig(options, cwd, env, runCli, graph);
     // Before what the config printed while it loaded is released.
     reserveStdoutFor(config.reporters);
     registerStaticSecrets(config.allSecrets);
@@ -712,12 +707,12 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       results,
       serialGroups,
       runErrors,
-      targetProvenance,
       changes: changesReport,
       filters: filterReport,
       explore: options.tests?.explore?.snapshot(),
       // Only a shard the config load validated is recorded.
       shard: loaded.config === undefined ? undefined : options.shard,
+      systemLoad,
     });
     const carried = lastRun === undefined ? undefined : carryForward(lastRun, document, rerunCollection);
     return carried === undefined ? document : { ...document, run: { ...document.run, carried } };
@@ -885,6 +880,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       ...(reportPath === undefined ? {} : { reportPath }),
       ...(aiTracePath === undefined ? {} : { aiTracePath }),
       ...(traces.size === 0 ? {} : { traces: Object.fromEntries(traces) }),
+      ...(systemLoad === undefined ? {} : { systemLoad }),
     });
     // The reporters showing the run have printed their summary; a line
     // another reporter left unfinished on `run-finished` reaches them too.
@@ -943,7 +939,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   const runJudge = runAgent?.judge?.model === runAgent?.model?.model ? undefined : runAgent?.judge;
   // Settled once, before the header: the header names what --target
   // selected, and an unknown --target fails the run once it begins.
-  const selected = selectRunTargets(config.targets, options.targetIds, options.device);
+  const selected = selectRunTargets(config.targets, options.targetIds);
   emit({
     type: 'run-started',
     runId,
@@ -976,7 +972,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       recordFailure(selected.error, 'collection');
       return;
     }
-    const { targets, device } = selected;
+    const { targets } = selected;
 
     /**
      * Narrates and times one setup step on the event spine, its `finished`
@@ -1073,17 +1069,8 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     selectedPairs = selection.pairs;
     pendingNonRun = selection.pairs.filter((pair) => pair.test.kind !== 'setup' && pair.disposition !== 'run').map(nonRunResult);
 
-    // Pre-flight: grade every selected target from its engine declaration
-    // before any worker starts, so a config that asks for more than the
-    // engine offers fails here, once, instead of inside a launch budget.
-    const grades = new Map<string, EngineGrade>();
-    for (const { target, pairs } of selection.perTarget) {
-      const grade = validateEngine(target, pairs);
-      grades.set(target.name, grade);
-      targetProvenance.set(target.name, grade.provenance);
-    }
     for (const message of options.tests?.notices ?? []) notice('run', message);
-    for (const message of recordingNotices(selection.perTarget, grades, { explore: options.tests?.explore !== undefined })) notice('run', message);
+    for (const message of recordingNotices(selection.perTarget, { explore: options.tests?.explore !== undefined })) notice('run', message);
     for (const message of emptyTargetNotices(selection)) notice('run', staticOutputLedger(config.allSecrets).redact(message));
 
     // Workers re-load the config module themselves, so a file-backed config
@@ -1092,7 +1079,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // of tests registered in memory, so either runs in-process against one
     // worker: `workerConfigPath` is the file a child process would load, and
     // there is none in either case.
-    const workerConfigPath = options.tests === undefined ? config.configPath : undefined;
+    const workerConfigPath = options.rawConfig === undefined && options.tests === undefined ? config.configPath : undefined;
     const inProcess = workerConfigPath === undefined;
     const runWorkers = inProcess ? 1 : config.workers;
     // The work units, built once: the same plans tell each engine's `prepare`
@@ -1129,7 +1116,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             plans,
             runWorkers,
             engines,
-            { runId, projectRoot: config.projectRoot, env, signal: interrupted, headed: options.headed ?? false, device, notice },
+            { runId, projectRoot: config.projectRoot, signal: interrupted, headed: options.headed ?? false, notice },
             emit,
           ),
         );
@@ -1263,7 +1250,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     const holdSteps = options.hold?.steps === true;
     const spawn =
       workerConfigPath === undefined
-        ? inProcessSpawner({
+        ? (await import('./in-process.ts')).inProcessSpawner({
             config,
             selection,
             inMemory: options.tests,
@@ -1275,7 +1262,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             debug,
             holdSteps,
             services,
-            envFor: workerEnvFor(plans, env),
+            workerFor: preparedWorkerFor(plans),
           })
         : childProcessSpawner({
             configPath: workerConfigPath,
@@ -1294,11 +1281,14 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             holdSteps,
             services: services.wire,
             callService: services.call,
-            envFor: workerEnvFor(plans, env),
+            env,
+            workerFor: preparedWorkerFor(plans),
           });
 
     const hold = options.hold;
     pendingNonRun = [];
+    // Sampled around the scheduler alone, so setup and app startup do not count as test load.
+    const loadMonitor = startSystemLoadMonitor();
     appExitTargets = await debug.time('scheduler', () =>
       runUnits({
         plans,
@@ -1309,6 +1299,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
         ...(hold === undefined ? {} : { beforeStep: (step, context) => hold.ask(step, { ...context, show: pauses.show }) }),
         interruptGraceMs: config.timeout + config.cleanupTimeout,
         interruptSignal: interrupted,
+        externalInterruptSignal: externalInterruptController.signal,
         forceSignal: forceController.signal,
         forceGraceMs: config.cleanupTimeout + FORCE_KILL_MARGIN_MS,
         subscribeTargetFailures: (receive) => {
@@ -1330,8 +1321,10 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
           },
           onHoldChange: (total, heldSince) => {
             heldMs = total;
+            loadMonitor.setHeld(heldSince !== null);
             emit({ type: 'run-hold', heldMs, heldSince });
           },
+          onActiveWorkers: (active) => loadMonitor.observeWorkers(active),
           onTestStart: (start, targetName) =>
             emit({ type: 'test-started', ...start, target: targetName }),
           onAttemptStarted: (pair, index, targetName) =>
@@ -1346,7 +1339,19 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
           onAiTrace: (snapshot) => aiTrace?.merge(snapshot),
         },
       }),
-    );
+    ).finally(() => {
+      const measured = loadMonitor.stop();
+      systemLoad =
+        measured === undefined
+          ? undefined
+          : applyLoadWarning(
+              measured,
+              ranUnstable(
+                [...results, ...serialGroups],
+                runErrors.map(({ error }) => error),
+              ),
+            );
+    });
   };
 
   // The interrupt bridge is armed for the whole body — app startup, collection,
@@ -1360,6 +1365,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   // once, so the scheduler can take it for granted.
   const interrupt = (mode: 'graceful' | 'forced'): void => {
     if (mode === 'forced') interrupt('graceful');
+    if (mode === 'graceful' && !externalInterruptController.signal.aborted) externalInterruptController.abort();
     const controller = mode === 'graceful' ? interruptController : forceController;
     if (controller.signal.aborted) return;
     controller.abort();
@@ -1389,7 +1395,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // service that fails to stop is a cleanup error of the run, not a
     // crash.
     for (const teardown of [
-      () => engines.finish({ runId, env, timeoutMs: config.cleanupTimeout, notice, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
+      () => engines.dispose({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
       () => sessionStore?.cleanup(),
       () => processes?.stop((cause) => recordFailure(cause, 'cleanup')),
       () => services.stop((cause) => recordFailure(cause, 'cleanup')),
@@ -1437,8 +1443,8 @@ async function prepareEngines(
     emit({ type: 'setup', step, state: 'started' });
     const startedMs = Date.now();
     const slots = plannedSlots(plan, runWorkers);
-    const result = await engines.prepare(target, slots, scope);
-    prepared.push(withPreparedWorkers(plan, engine.name, slots, result));
+    const workers = await engines.prepare(target, slots, scope);
+    prepared.push(withPreparedWorkers(plan, slots, workers));
     if (!scope.signal.aborted) {
       emit({ type: 'setup', step, state: 'finished', durationMs: Date.now() - startedMs });
     }
@@ -1447,40 +1453,24 @@ async function prepareEngines(
 }
 
 /**
- * Applies the worker cap `prepare` reported to the plan. The engine may only
- * narrow what the run planned: a cap outside `1..slots` is an engine defect.
+ * Applies what `prepare` handed over to the plan: one worker per entry, at
+ * most the slots it was asked for (`PreparedEngines.prepare` trims the rest).
  */
-function withPreparedWorkers(
-  plan: TargetWorkPlan,
-  engineName: string,
-  slots: number,
-  result: void | EnginePrepareResult,
-): TargetWorkPlan {
-  const workers = result?.workers;
-  if (workers !== undefined && (!Number.isSafeInteger(workers) || workers < 1 || workers > Math.max(1, slots))) {
-    throw new InfrastructureError(
-      'ENGINE_FAILURE',
-      `engine ${engineName} reported ${String(workers)} workers from prepare for target "${plan.target.name}"; it was asked to provision ${slots}`,
-    );
-  }
-  return {
-    // Fewer workers than the files were cut for: cut them again, so no test pays for parallelism the target lacks.
-    ...(workers === undefined ? plan : workers < slots ? withWorkerCap(plan, workers) : { ...plan, workers }),
-    ...(result?.env === undefined ? {} : { env: result.env }),
-  };
+function withPreparedWorkers(plan: TargetWorkPlan, slots: number, prepared: readonly unknown[] | undefined): TargetWorkPlan {
+  if (prepared === undefined) return plan;
+  // Fewer workers than the files were cut for: cut them again, so no test pays for parallelism the target lacks.
+  const capped = prepared.length < slots ? withWorkerCap(plan, prepared.length) : { ...plan, workers: prepared.length };
+  return { ...capped, prepared };
 }
 
 /**
- * The environment one target's workers run with: what its `prepare` handed
- * back, under the run's own variables, which win on a clash. Other targets'
- * additions never enter it.
+ * The entry of what a target's engine prepared that the worker in a slot
+ * starts with: worker `n` gets entry `n`, and a replacement the entry of the
+ * worker it replaces. Other targets' entries never reach it.
  */
-function workerEnvFor(plans: readonly TargetWorkPlan[], env: NodeJS.ProcessEnv): (targetName: string) => NodeJS.ProcessEnv {
-  const additions = new Map(plans.map((plan) => [plan.target.name, plan.env]));
-  return (targetName) => {
-    const added = additions.get(targetName);
-    return added === undefined ? env : { ...added, ...env };
-  };
+function preparedWorkerFor(plans: readonly TargetWorkPlan[]): (targetName: string, workerSlot: number) => unknown {
+  const prepared = new Map(plans.map((plan) => [plan.target.name, plan.prepared]));
+  return (targetName, workerSlot) => prepared.get(targetName)?.[workerSlot];
 }
 
 /** The selection filters the options ask for, and the report `--last-failed` read them from. */
@@ -1517,11 +1507,20 @@ type SelectionRunOptions = Pick<
   | 'repeatEach'
 >;
 
-/** The public `list` bag as the options config loading and selection already take. */
-export function toSelectionRunOptions(options: ListOptions): SelectionRunOptions {
-  const { config, targets, ...rest } = options;
+/**
+ * The public `list` and `run` bag as the options config loading and
+ * selection already take. Copies only the selection keys, so an untyped
+ * caller's extra key never reaches the run; `unlisted` stops a new
+ * `ListOptions` key from type-checking until it is copied here too.
+ */
+export function toSelectionRunOptions(options: ListOptions): SelectionRunOptions & Pick<RunOptions, 'cwd' | 'env'> {
+  const {
+    config, targets, cwd, files, tags, tagMode, excludeTags, grep, grepInvert, lastFailed, shard, changedSince, sinceLastRun,
+    passWithNoTests, output, env, ...unlisted
+  } = options;
+  unlisted satisfies Record<string, never>;
   return {
-    ...rest,
+    cwd, files, tags, tagMode, excludeTags, grep, grepInvert, lastFailed, shard, changedSince, sinceLastRun, passWithNoTests, output, env,
     ...(typeof config === 'string' ? { configPath: config } : {}),
     ...(config !== undefined && typeof config !== 'string' ? { rawConfig: config } : {}),
     ...(targets !== undefined ? { targetIds: targets } : {}),
@@ -1609,7 +1608,12 @@ async function loadRunConfig(
 ): Promise<ResolvedRunConfig> {
   validateRunOptions(options);
   if (options.rawConfig !== undefined) {
-    return resolveConfig(options.rawConfig, { projectRoot: cwd, env, cli });
+    return resolveConfig(options.rawConfig, {
+      projectRoot: cwd,
+      ...(options.configPath === undefined ? {} : { configPath: options.configPath }),
+      env,
+      cli,
+    });
   }
   const discovered = discoverConfig(cwd, options.configPath);
   // A run with no config file has nothing to run against: `targets` is
@@ -1626,48 +1630,18 @@ async function loadRunConfig(
 
 /**
  * The targets the run is for, as `--target` selected them in config order,
- * and the one `--device` binds; or the error an unknown target ID or a
- * `--device` no single target can take raised, with the targets `--target`
- * selected when it was `--device` that failed, so the header still names
- * them. The run records the error once it begins, so `run-started` still
- * comes first.
+ * or the error an unknown target ID raised. The run records the error once
+ * it begins, so `run-started` still comes first.
  */
 function selectRunTargets(
   targets: readonly ResolvedTarget[],
   targetIds: readonly string[] | undefined,
-  device: string | undefined,
-):
-  | { readonly targets: readonly ResolvedTarget[]; readonly device: PrepareScope['device'] }
-  | { readonly error: unknown; readonly targets?: readonly ResolvedTarget[] } {
-  let selected: readonly ResolvedTarget[];
+): { readonly targets: readonly ResolvedTarget[] } | { readonly error: unknown; readonly targets?: undefined } {
   try {
-    selected = selectTargets(targets, targetIds);
+    return { targets: selectTargets(targets, targetIds) };
   } catch (error) {
     return { error };
   }
-  try {
-    return { targets: selected, device: device === undefined ? undefined : deviceTarget(selected, device) };
-  } catch (error) {
-    return { error, targets: selected };
-  }
-}
-
-/**
- * The one selected target `--device` binds: the one whose engine selects
- * devices. One name rarely fits two platforms, so with several such targets
- * the run asks for `--target` instead of guessing.
- */
-function deviceTarget(targets: readonly ResolvedTarget[], name: string): NonNullable<PrepareScope['device']> {
-  const takers = targets.filter((target) => target.engine.selectsDevice === true);
-  const quoted = (some: readonly ResolvedTarget[]): string => some.map((target) => `"${target.name}"`).join(', ');
-  if (takers.length === 1) return { target: takers[0]!.name, name };
-  if (takers.length === 0) {
-    throw new ConfigurationError(
-      'UNSUPPORTED_CAPABILITY',
-      `--device names the device a target runs on, and no selected target's engine selects one (${quoted(targets)}); use it with a mobile() target on local devices, not a device provider's`,
-    );
-  }
-  throw new ConfigurationError('TARGET_REQUIRED', `--device names one device, and ${quoted(takers)} each select one; pick a target with --target`);
 }
 
 /**

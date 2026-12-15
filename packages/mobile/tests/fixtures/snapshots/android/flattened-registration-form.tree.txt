@@ -10,7 +10,7 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Flattened Registration Form"
                     group
                       group
@@ -27,6 +27,6 @@ screen
                               text "Set password"
                               textbox [secure]
                               text "Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multiple pages, matching the production app this scenario was distilled from."
-                              group "CREATE ACCOUNT"
+                              group "CREATE ACCOUNT" content-desc="CREATE ACCOUNT"
                                 text "CREATE ACCOUNT"
                               text "More filler content below the primary action: support links, privacy policy, and terms and conditions would normally live here. It pads the scroll extent so off-screen estimation has something to measure."

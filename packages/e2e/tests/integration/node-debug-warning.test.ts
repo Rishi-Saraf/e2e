@@ -25,7 +25,7 @@ import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
   workers: 2,
   cache: 'off',
 } satisfies E2EConfig;
@@ -72,17 +72,9 @@ describe('NODE_DEBUG outside e2e run', () => {
     if (count > 0) expect(warnings[0]).toContain(`NODE_DEBUG=${String(value)}`);
   });
 
-  const openHost = ['--input-type=module', '-e', "import { openHost } from 'e2e/runner'; await openHost({ cwd: process.cwd() }).then(host => host.close(), () => undefined);"];
-  // No config in the directory: the host refuses to open, after it has warned.
-  it.each([['child_process', 1], [undefined, 0]] as const)('openHost warns %s: %i time(s)', (value, count) => {
-    const warnings = warningsOf(openHost, value);
-    expect(warnings).toHaveLength(count);
-    if (count > 0) expect(warnings[0]).toContain(`NODE_DEBUG=${String(value)}`);
-  });
-
-  it('redacts a known provider key in the warning openHost writes to stderr', () => {
+  it('redacts a known provider key in the warning e2e mcp writes to stderr', () => {
     const key = 'synthetic-warning-marker-for-redaction';
-    const warnings = warningsOf(openHost, 'net,' + key, { OPENAI_API_KEY: key });
+    const warnings = warningsOf([CLI, 'mcp'], 'net,' + key, { OPENAI_API_KEY: key });
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('NODE_DEBUG=net,<secret:OPENAI_API_KEY>');
     expect(warnings[0]).not.toContain(key);

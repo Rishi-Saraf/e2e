@@ -1,0 +1,71 @@
+---
+title: उदाहरण प्रोजेक्ट
+description: "Vite, Next.js, Astro, Angular, Expo, SwiftUI, Jetpack Compose, Kotlin Multiplatform, Flutter, .NET MAUI, और Electron के लिए स्टैंडअलोन e2e उदाहरण प्रोजेक्ट चलाएँ।"
+"og:image": "https://e2e.com/docs/images/og/example-projects.png?v=dc027fe862"
+"twitter:image": "https://e2e.com/docs/images/og/example-projects.png?v=dc027fe862"
+---
+
+हर उदाहरण एक स्टैंडअलोन ग्रीटिंग ऐप है, जिसमें तीन लोकेटर टेस्ट और दो एजेंट
+टेस्ट हैं। एक एजेंट टेस्ट किसी नाम के लिए ग्रीटिंग लेता है; दूसरा खाली नाम वाला
+एरर चेक करता है। हर प्रोजेक्ट npm से पब्लिश्ड e2e पैकेज इंस्टॉल करता है।
+
+## एक उदाहरण चुनें
+
+<CardGroup cols={2}>
+  <Card title="Vite" icon="/images/examples/vite.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-vite" cta="उदाहरण देखें" arrow>
+    Vite के साथ React, Chromium में टेस्ट होता है।
+  </Card>
+  <Card title="Next.js" icon="/images/examples/nextjs.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-next" cta="उदाहरण देखें" arrow>
+    Next.js App Router, रनर से शुरू होता है और Chromium में टेस्ट होता है।
+  </Card>
+  <Card title="Astro" icon="/images/examples/astro.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-astro" cta="उदाहरण देखें" arrow>
+    बिना किसी UI फ़्रेमवर्क वाला Astro पेज, रनर से शुरू होता है और Chromium में टेस्ट होता है।
+  </Card>
+  <Card title="Angular" icon="/images/examples/angular.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-angular" cta="उदाहरण देखें" arrow>
+    एक स्टैंडअलोन Angular कॉम्पोनेंट, रनर से शुरू होता है और Chromium में टेस्ट होता है।
+  </Card>
+  <Card title="Expo" icon="/images/integrations/expo.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-expo" cta="उदाहरण देखें" arrow>
+    Expo के साथ React Native, वेब, iOS, और Android पर टेस्ट होता है।
+  </Card>
+  <Card title="SwiftUI" icon="/images/examples/swiftui.png" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui" cta="उदाहरण देखें" arrow>
+    एक नेटिव iOS और macOS ऐप, iPhone सिम्युलेटर और Mac पर टेस्ट होता है।
+  </Card>
+  <Card title="Jetpack Compose" icon="/images/examples/jetpack-compose.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-compose" cta="उदाहरण देखें" arrow>
+    एक नेटिव Android ऐप, एम्युलेटर पर टेस्ट होता है।
+  </Card>
+  <Card title="Kotlin Multiplatform" icon="/images/examples/kotlin.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-kotlin-multiplatform" cta="उदाहरण देखें" arrow>
+    एक Compose Multiplatform स्क्रीन, Android और iOS पर टेस्ट होती है।
+  </Card>
+  <Card title="Flutter" icon="/images/examples/flutter.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-flutter" cta="उदाहरण देखें" arrow>
+    एक Flutter ऐप, Android और iOS पर टेस्ट होता है।
+  </Card>
+  <Card title=".NET MAUI" icon="/images/examples/dotnet.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-maui" cta="उदाहरण देखें" arrow>
+    एक .NET MAUI ऐप, Android और iOS पर टेस्ट होता है।
+  </Card>
+  <Card title="Electron" icon="/images/examples/electron.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-electron" cta="उदाहरण देखें" arrow>
+    एक Electron डेस्कटॉप ऐप, रनर से लॉन्च होता है और DevTools प्रोटोकॉल पर टेस्ट होता है।
+  </Card>
+</CardGroup>
+
+## उदाहरण चलाएँ
+
+इसे इंस्टॉल करने, बिल्ड करने, और चलाने के लिए प्रोजेक्ट का README फ़ॉलो करें।
+कॉन्फ़िग और टेस्ट ऐप के बगल में रहते हैं; नेटिव, Flutter, और .NET MAUI प्रोजेक्ट
+में ये `e2e/` फ़ोल्डर के अंदर होते हैं।
+
+लोकेटर टेस्ट को किसी मॉडल की ज़रूरत नहीं होती। एजेंट टेस्ट Vercel AI Gateway
+इस्तेमाल करते हैं, और अगर `AI_GATEWAY_API_KEY` सेट न हो, तो स्किप हो जाते हैं।
+
+Next.js के उदाहरण से `create-next-app` के साथ नया Next.js ऐप शुरू करने के लिए
+[Next.js](/frameworks/nextjs#start-a-new-app) देखें।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="क्विकस्टार्ट" icon="rocket" href="/quickstart">
+    अपने ऐप में e2e जोड़ें।
+  </Card>
+  <Card title="मॉडल" icon="brain" href="/models">
+    कोई दूसरा प्रोवाइडर, सब्सक्रिप्शन, या लोकल मॉडल इस्तेमाल करें।
+  </Card>
+</CardGroup>

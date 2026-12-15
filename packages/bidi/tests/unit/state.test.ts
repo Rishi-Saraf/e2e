@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
 import { captureState, readState } from '../../src/state.ts';
 
+/** The bytes of a snapshot as `storage.get` hands it over. */
+const stored = (envelope: unknown) => new TextEncoder().encode(JSON.stringify(envelope));
+
 /** A connection that answers `storage.getCookies` with no cookies and each tab's storage read with `reads[context]`, an error when that is a string. */
 function browserWith(reads: Readonly<Record<string, unknown>>): BidiConnection {
   let receive: (message: string) => void = () => undefined;
@@ -31,7 +34,8 @@ describe('captureState', () => {
   it('keeps the storage of each http(s) origin and skips an opaque one and a tab that closed', async () => {
     const connection = browserWith({ app: storageRead('http://localhost:3000', [['token', 'abc']]), blank: storageRead('null', []), gone: 'no such frame' });
     const state = await captureState(connection, 'user', ['app', 'blank', 'gone']);
-    expect(state.data).toEqual({ cookies: [], origins: [{ origin: 'http://localhost:3000', localStorage: [['token', 'abc']] }] });
+    expect(state.data.type).toBe('application/json');
+    expect(JSON.parse(await state.data.text())).toEqual({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [], origins: [{ origin: 'http://localhost:3000', localStorage: [['token', 'abc']] }] } });
   });
 
   it("fails when a tab's storage cannot be read, rather than saving a session without it", async () => {
@@ -48,29 +52,36 @@ const valid = {
 
 describe('readState', () => {
   it('reads a snapshot this engine wrote', () => {
-    expect(readState({ format: 'e2e-bidi-storage', version: 1, data: valid })).toEqual(valid);
+    expect(readState(stored({ format: 'e2e-bidi-storage', version: 1, data: valid }))).toEqual(valid);
+  });
+
+  it('refuses bytes that are not a snapshot', () => {
+    expect(() => readState(new Uint8Array([0xff, 0xfe]))).toThrow(/not a bidi storage snapshot/);
+    expect(() => readState(stored([1, 2]))).toThrow(/unsupported state format/);
   });
 
   it('refuses another format or version', () => {
-    expect(() => readState({ format: 'e2e-web-storage', version: 1, data: valid })).toThrow(/unsupported state format e2e-web-storage@1/);
-    expect(() => readState({ format: 'e2e-bidi-storage', version: 2, data: valid })).toThrow(/INVALID_STATE|unsupported/);
+    expect(() => readState(stored({ format: 'e2e-web-storage', version: 1, data: valid }))).toThrow(/unsupported state format e2e-web-storage@1/);
+    expect(() => readState(stored({ format: 'e2e-bidi-storage', version: 2, data: valid }))).toThrow(expect.objectContaining({ code: 'SESSION_INVALID' }));
   });
 
   it.each([
     ['no cookies list', { origins: [] }],
+    ['a cookie that is null', { cookies: [null], origins: [] }],
+    ['an origin that is null', { cookies: [], origins: [null] }],
     ['a cookie with no value', { cookies: [{ name: 'a', domain: 'x' }], origins: [] }],
     ['an opaque origin', { cookies: [], origins: [{ origin: 'file:///etc', localStorage: [] }] }],
     ['a storage entry that is not a pair of strings', { cookies: [], origins: [{ origin: 'http://a', localStorage: [['k', 1]] }] }],
   ])('refuses %s without echoing the snapshot', (_name, data) => {
     const error = (() => {
       try {
-        readState({ format: 'e2e-bidi-storage', version: 1, data: { ...data, marker: 'secret-session' } as never });
+        readState(stored({ format: 'e2e-bidi-storage', version: 1, data: { ...data, marker: 'secret-session' } as never }));
       } catch (caught) {
         return caught as Error;
       }
       throw new Error('readState accepted it');
     })();
     expect(error.message).not.toContain('secret-session');
-    expect(error).toMatchObject({ code: 'INVALID_STATE' });
+    expect(error).toMatchObject({ code: 'SESSION_INVALID' });
   });
 });

@@ -55,7 +55,7 @@ export default {
 ```ts title="Model setup"
 import { openrouter } from '@openrouter/ai-sdk-provider';
 
-const agent = { model: openrouter('openai/gpt-6-luna-fast') };
+const agent = { model: openrouter('openai/gpt-6-luna') };
 ```
   </Tab>
   <Tab title="プロバイダーの API キー">
@@ -148,7 +148,7 @@ bunx e2e run
 </Accordion>
 
 <Accordion title="Claude Opus 5.5、Sonnet 5.5、Fable 5.1">
-これらのモデルは、各推論ブロックをシステムプロンプトとそれ以前のメッセージに結び付けます。どちらかが変わった後にそのブロックを再送するリクエストは拒否されます。エージェントステップはプロンプトを固定し、過去のメッセージから古くなった画面やスクリーンショットを省略した時点で、そのメッセージ以降の推論も送信しなくなります。ステップの `--debug` トランスクリプトにその旨が記録されます。
+これらのモデルは、各推論ブロックをシステムプロンプト、ツール一覧、それ以前のメッセージに結び付け、そのいずれかが変わった後にブロックを再送するリクエストを拒否する場合があります。エージェントステップはプロンプトを固定し、過去のメッセージから古くなった画面やスクリーンショットを省略した時点で、そのメッセージ以降の推論も送信しなくなります。強制終了ターンでは `complete_step` のみを提供するため、その時点でも以前の推論の送信を停止します。ステップの `--debug` トランスクリプトにその旨が記録されます。
 </Accordion>
 
 ## ひとつの設定で複数のモデルを使う
@@ -230,7 +230,7 @@ const agent = {
 | 組み込みエージェントにモデルがない | `MODEL_UNAVAILABLE` | `agents.<name>.model` を設定します。 |
 | GitHub Copilot がそのアカウントにモデルを提供していない | `MODEL_UNAVAILABLE` | 契約プランで使える ID を選びます。[モデルを選ぶ](/subscriptions#pick-a-model)を参照してください。 |
 | 設定読み込み時にキーを読むプロバイダーで、キーがない | `CONFIG_LOAD_FAILED` | キーを設定します。 |
-| モデルのキー用環境変数が設定されていない | `MODEL_UNAVAILABLE` | `AI_GATEWAY_API_KEY` など、メッセージが示す環境変数を設定します。モデルを呼び出すステップだけが失敗し、記録済みの `agent.act` ステップやエージェントを呼び出さないテストはそのまま実行されます。 |
+| モデルのキー用環境変数が設定されていない | `MODEL_UNAVAILABLE` | `AI_GATEWAY_API_KEY` など、メッセージが示す環境変数を設定します。モデルを呼び出すステップだけが失敗し、記録済みの `agent.act` ステップやエージェントを呼び出さないテストはそのまま実行されます。`e2e` 0.27.0 より前は `MODEL_PROVIDER_FAILED` でした。 |
 | 最初のモデル呼び出しで認証に失敗する | `MODEL_PROVIDER_FAILED` | プロバイダーの API キーを確認します。サブスクリプションなら `npx e2e login` を実行します。Vercel OIDC を使う場合も、メッセージには `AI_GATEWAY_API_KEY` しか表示されません。`vercel login` と `.vercel/project.json` を確認してください。 |
 | `ai` パッケージがない | `MODEL_UNAVAILABLE` | `ai` をインストールします。[ゲートウェイまたはプロバイダーを選ぶ](#pick-a-gateway-or-a-provider)を参照してください。 |
 | ステップの 2 ターン目が `Item with id 'rs_…' not found` で失敗する | `MODEL_PROVIDER_FAILED` | `providerOptions` の `store` をデフォルトどおり無効にするか、ゲートウェイ経由ではなく OpenAI を直接呼び出します。 |

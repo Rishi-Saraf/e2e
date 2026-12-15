@@ -71,11 +71,13 @@ const { summary, cache } = await agent.act('Sign in', {
 
 ```ts
 await agent.act('open settings and turn on dark mode', {
-  onAction: ({ index, action }) => app.screenshot(`${index} ${action}`),
+  onAction: async ({ index, action }) => {
+    await app.screenshot(`${index} ${action}`);
+  },
 });
 ```
 
-根据 `event.action` 收窄类型以读取操作细节：`tapAt` 和 `hoverAt` 使用 `point`，`dragAt` 和 `swipeAt` 使用 `from` 和 `to`。坐标与 `screen.tapAt` 和 `boundingBox()` 使用同一坐标空间，并会取整且限制在视口范围内。回放报告的是在当前屏幕上实际发送的坐标。移动端引擎没有 `hoverAt` 或 `dragAt`；在移动端，两点之间的滑动是 `swipeAt`。
+根据 `event.action` 收窄类型以读取操作细节：`tapAt` 和 `hoverAt` 使用 `point`，`dragAt` 和 `swipeAt` 使用 `from` 和 `to`。坐标与 `screen.tapAt` 和 `boundingBox()` 使用同一坐标空间，并会取整且限制在视口范围内。回放报告的是在当前屏幕上实际发送的坐标。移动端引擎没有 `hoverAt` 或 `dragAt`；在移动端，两点之间的滑动是 `swipeAt`，自 `e2e` 0.27.0 起可用。
 
 ```ts
 await agent.act('move the pin to Warsaw', {
@@ -89,7 +91,9 @@ await agent.act('move the pin to Warsaw', {
 
 ```ts
 await agent.act('open settings and turn on dark mode', {
-  onBeforeAction: ({ index }) => app.screenshot(`before ${index}`),
+  onBeforeAction: async ({ index }) => {
+    await app.screenshot(`before ${index}`);
+  },
 });
 ```
 
@@ -115,7 +119,7 @@ await agent.act('open settings and turn on dark mode', {
 | `MODEL_PROVIDER_FAILED` | 提供方传输在重试后仍失败。 |
 | `MODEL_OUTPUT_INVALID` | 判定不符合语法。 |
 | `REPLAY_STALE` | 在严格缓存模式下，步骤记录已无法回放。 |
-| `REPLAY_MISSING` | 在严格缓存模式下，步骤没有可以完整回放的记录。 |
+| `REPLAY_MISSING` | 在严格缓存模式下，步骤没有可以完整回放的记录。自 `e2e` 0.27.0 起可用。 |
 | `INVALID_ARGUMENT` | 指令格式错误、`params` 过大、未知选项、`onAction` 或 `onBeforeAction` 不是函数、`tools` 条目不是来自 `defineTool` 或使用了保留名称，或预算超过配置限制。未知的 `agent` 名称会在步骤开始前失败。 |
 | `UNSUPPORTED_CAPABILITY` | 传入了 `act` 不接受的 `schema` 或 `vision`，或将 `tools` 用于未声明 `tools: true` 的执行器。 |
 
@@ -149,6 +153,7 @@ await agent.assert('the table lists {name}', { params: { name } });
 
 | 抛出 | 条件 |
 | --- | --- |
+| `INVALID_ARGUMENT` | 断言不是字符串、为空或仅包含空白字符。 |
 | `ASSERTION_FAILED` | 判定为假。 |
 | `ASSERTION_INCONCLUSIVE` | 屏幕未显示足够的信息，无法判定。 |
 
@@ -209,7 +214,7 @@ await agent.waitFor('the upload progress reports completion', { interval: 500 })
 | --- | --- |
 | `STEP_TIMEOUT` | 到达截止时间。 |
 | `STEP_BUDGET_EXHAUSTED` | 预算耗尽。 |
-| `INVALID_ARGUMENT` | 选项超出范围、`params` 无效，或传入了 `waitFor` 不接受的选项。 |
+| `INVALID_ARGUMENT` | 条件不是字符串、为空或仅包含空白字符；或选项超出范围、`params` 无效，或传入了 `waitFor` 不接受的选项。 |
 
 `STEP_TIMEOUT` 和 `STEP_BUDGET_EXHAUSTED` 携带最后一次判定。如果该轮判定不确定，它们会添加与 `agent.assert` 相同的视觉提示。
 
@@ -237,7 +242,7 @@ const summary = await agent.extract('the workspace name and plan', {
 
 | 抛出 | 条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | schema 不是 Standard Schema v1。 |
+| `INVALID_ARGUMENT` | 指令不是字符串、为空或仅包含空白字符；或 schema 不是 Standard Schema v1。 |
 | `ASSERTION_INCONCLUSIVE` | 屏幕未显示该数据。 |
 | `MODEL_OUTPUT_INVALID` | 修复轮次后验证仍失败。 |
 
@@ -319,7 +324,7 @@ const summary = await agent.extract('the workspace name and plan', {
 | `tap_at({ x, y })` | 轻点指定坐标。如果引擎不支持，则按节点 ID 轻点该位置上已列出的控件。 |
 | `hover_at({ x, y })` | 将指针移到指定坐标。如果引擎不支持，则按节点 ID 悬停在该位置上已列出的控件上。需要 `hover` 操作或指针类型。 |
 | `drag_at({ x, y, to_x, to_y })` | 从一个点拖到另一个点，适用于画布上的形状或地图上的标记。如果引擎不支持，且两点落在两个不同的已列出控件上，则按节点 ID 拖动。需要 `dragTo` 操作或指针类型。 |
-| `swipe_at({ x, y, to_x, to_y })` | 用手指从一个点滑动到另一个点，用于滑出行操作、移动卡片或关闭弹出面板。在支持 `swipeTo` 指针类型且不支持 `dragTo` 的引擎上提供，例如设备。 |
+| `swipe_at({ x, y, to_x, to_y })` | 用手指从一个点滑动到另一个点，用于滑出行操作、移动卡片或关闭弹出面板。在支持 `swipeTo` 指针类型且不支持 `dragTo` 的引擎上提供，例如设备。自 `e2e` 0.27.0 起可用。 |
 | `type_at({ x, y, value, replace? })` | 替换已列出输入框的值。对于未列出的输入框，先轻点以获得焦点，再在光标处输入，除非设置了 `replace`。未列出的输入框需要键盘支持。 |
 | `press_at({ x, y, key })` | 向该位置的控件发送按键。如果未列出控件，则先轻点以获得焦点，再使用引擎的键盘。 |
 | `select_at({ x, y, value })` | 按可见标签在该位置的控件中选择选项。 |
@@ -500,7 +505,7 @@ export type AgentParam =
 | --- | --- |
 | `mode` | `self-finalized`：完整追踪记录已回放，步骤在零次模型调用下通过。`agent-concluded`：回放前缀后将步骤交由执行器完成。`missed`：执行器从头运行步骤，或在 [`cache.strict`](/reference/config#strict) 下步骤未到达执行器即失败。 |
 | `reason` | 未命中或移交的原因，`self-finalized` 时不存在。各项含义见[为什么步骤没有回放](/cache#why-a-step-was-not-replayed)。 |
-| `derived` | 输入值处出现 `gap` 时，说明将值判定为本次运行数据而非流程数据的规则；当工具返回该值或因该值失败，或步骤的工具结果[过大而无法完整保留](/cache#limits-and-gaps)时为 `tool-output`。在有副作用的项目工具处出现 `gap` 时不存在。 |
+| `derived` | 输入值处出现 `gap` 时，说明将值判定为本次运行数据而非流程数据的规则；当工具返回该值或因该值失败，或步骤的工具结果[过大而无法完整保留](/cache#limits-and-gaps)时为 `tool-output`（自 `e2e` 0.27.0 起可用）。在有副作用的项目工具处出现 `gap` 时不存在。 |
 | `notRecorded` | 实时运行且通过的步骤未被记录的原因。`param-collision`：某个 `unique()` 值等于、包含于或编码自另一个参数的值。 |
 | `entry` | 步骤的缓存键，也是其条目文件名（文件存储中为 `<cache.dir>/<entry>.json`）。 |
 | `detail` | 回放停下的已记录操作及该处的错误，或记录开始时的屏幕与本次步骤开始时的屏幕对比。 |

@@ -134,17 +134,18 @@ headers so `load` and `error` reflect the real status.
 Against the e2e testbed's local suite on Lightpanda 1.0.4, these pass
 unchanged:
 
-- `app.open`, `app.back`, and `expect(browser).toHaveURL` and `toHaveTitle`.
+- `screen.navigate`, `screen.back`, and `expect(screen).toHaveURL` and
+  `toHaveTitle`.
 - Every `screen` query (`getByRole`, `getByLabel`, `getByText`,
   `getByTestId`, filters, `nth`) and the actions on them: `tap`, `fill`,
   `check`, `select`, `press`, and keyboard input.
 - Polling assertions on text, value, count, and state.
-- `browser.route` mocks and request waits.
-- [Downloads](/reference/web#waitfordownload) with `browser.waitForDownload`.
-- `browser.setCookies` from a test.
+- `context.route` mocks and request waits.
+- [Downloads](/reference/web#waitfordownload) with `context.waitForDownload`.
+- `context.setCookies` from a test.
 - [Sessions](/authentication): `test.setup` with `session.save`, and `session:`
   on a test.
-- `app.screenshot` and the screenshot of a failure. Lightpanda paints a plain
+- `screen.screenshot` and the screenshot of a failure. Lightpanda paints a plain
   render of the DOM, not the page as Chrome would show it.
 - Agent steps: `agent.act`, `agent.assert`, `agent.extract`, and
   `agent.waitFor` read the screen tree, which Lightpanda provides in full.
@@ -165,12 +166,12 @@ tracks most of them.
 
 | Feature | What happens | Why |
 | ------- | ------------ | --- |
-| [Dialogs](/reference/web#ondialog) | `browser.onDialog` runs, then fails the test with `ENGINE_FAILURE`: `Page.handleJavaScriptDialog` reports no dialog. | Lightpanda answers `alert`, `confirm` (`false`), and `prompt` (`null`) itself before a client can. |
+| [Dialogs](/reference/web#ondialog) | `context.onDialog` runs, then fails the test with `ENGINE_FAILURE`: `Page.handleJavaScriptDialog` reports no dialog. | Lightpanda answers `alert`, `confirm` (`false`), and `prompt` (`null`) itself before a client can. |
 | [File uploads](/reference/screen#setinputfiles) through a button that opens a hidden file input | `setInputFiles` on the button fails after the action timeout: the click opens no file chooser. `setInputFiles` on the input itself works. | Lightpanda accepts `Page.setInterceptFileChooserDialog` but never sends `Page.fileChooserOpened`. |
 | [Iframes](/reference/web#framelocator) | `frameLocator` finds nothing. | Iframes are not loaded by default. `loadResources: ['stylesheet', 'iframe']` loads them; queries and fills then work, but a listener in the host page on an element the frame created does not fire. |
 | Drag and drop: `locator.swipeTo`, or a `screen.swipe` path onto a drop target | The pointer moves, but nothing is dropped: the dragged node stays where it was. | Mouse input does not start an HTML drag in Lightpanda yet. |
-| `browser.setViewport` | The page measures the new size, but a `resize` listener never runs. | No `resize` event is dispatched. |
-| [Media emulation](/reference/web#media-emulation): `colorScheme`, `reducedMotion`, `browser.emulateMedia` | The page keeps reporting `light` and full motion. | `Emulation.setEmulatedMedia` does not change what `matchMedia` answers. |
+| `context.setViewport` | The page measures the new size, but a `resize` listener never runs. | No `resize` event is dispatched. |
+| [Media emulation](/reference/web#media-emulation): `colorScheme`, `reducedMotion`, `context.emulateMedia` | The page keeps reporting `light` and full motion. | `Emulation.setEmulatedMedia` does not change what `matchMedia` answers. |
 | Scrolling: `scrollIntoView`, `scrollUntilVisible`, and an action on a node "outside of the viewport" | The scroll is a no-op, and an actionability wait can time out. | Without layout there is no scroll position to move. The plain render stacks every block in one column, so more of a page sits below the fold than in Chrome, and nothing below it can be reached. |
 | `<canvas>` content: a pin, keypad, or chart drawn with the 2D context | A screenshot shows no drawing, and the canvas takes no space. The agent's pixel tier (`tap_at`, `type_at`, a vision judgment) has nothing to see. | `getContext('2d')` returns a context that records nothing the painter draws. |
 

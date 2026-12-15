@@ -13,6 +13,8 @@
 mod actions;
 #[cfg(target_os = "macos")]
 mod ax;
+#[cfg(target_os = "macos")]
+mod clipboard;
 mod failure;
 #[cfg(target_os = "macos")]
 mod input;
@@ -20,11 +22,15 @@ mod input;
 mod launch;
 #[cfg(target_os = "macos")]
 mod layout;
+#[cfg(target_os = "macos")]
+mod menu;
 mod refs;
 mod roles;
 mod runs;
 #[cfg(target_os = "macos")]
 mod snapshot;
+#[cfg(target_os = "macos")]
+mod status_items;
 #[cfg(target_os = "macos")]
 mod system;
 #[cfg(target_os = "macos")]
@@ -127,6 +133,17 @@ pub async fn processes_carrying(token: String) -> Option<Vec<i32>> {
     spawn_blocking(move || process::carrying(&token)).await.ok().flatten()
 }
 
+/// Whether the app shows in the Dock; `null` when no app runs as `pid`. An app that does not, such as a menu bar app,
+/// may run with no window at all.
+#[napi]
+pub fn in_dock(pid: i32) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| launch::in_dock(pid));
+    // Windows has no Dock, and no app there is read by anything but its windows.
+    #[cfg(windows)]
+    return process::started(pid).map(|_| true);
+}
+
 /// Drops the refs of a process that quit.
 #[napi]
 pub fn forget_process(pid: i32) {
@@ -187,6 +204,16 @@ pub async fn running_copies(options: RunningOptions) -> Value {
     blocking(move || data(launch::running(options.path.as_deref(), options.bundle_id.as_deref())?)).await
 }
 
+/// Sends a running app that shows no window the reopen event, as a click on its Dock icon does, without bringing it
+/// forward, and waits a moment for the window it opens. `started` is when the attached copy started (microseconds since
+/// the epoch): a later process given the same id is refused. `inputId` names the call, so `cancelInput` stops it before
+/// the event goes.
+#[napi(ts_return_type = "Promise<Envelope<Reopened>>")]
+pub async fn reopen(pid: i32, started: Option<f64>, input_id: Option<u32>, timeout_ms: f64) -> Value {
+    let deadline = deadline(timeout_ms);
+    blocking(move || data(launch::reopen(pid, started.map(|started| started as u64), input_id, deadline)?)).await
+}
+
 /// The windows of a process.
 #[napi(ts_return_type = "Promise<Envelope<readonly RawWindow[]>>")]
 pub async fn list_windows(pid: i32) -> Value {
@@ -199,6 +226,10 @@ pub struct SnapshotOptions {
     pub window_id: String,
     pub max_depth: u32,
     pub interactive: bool,
+    /// Read the items of a long list that are out of view too, after the rest of the window, as far as the node budget
+    /// and the deadline go; without it they are left out and counted (`elided`). The Windows backend reads every item
+    /// it reaches in order, either way.
+    pub offscreen_items: bool,
     pub timeout_ms: f64,
 }
 
@@ -206,21 +237,58 @@ fn window_id(id: &str) -> Outcome<u32> {
     id.parse::<u32>().map_err(|_| Failure::refused(codes::WINDOW_NOT_FOUND, format!("\"{id}\" is not a window id")))
 }
 
+#[cfg(target_os = "macos")]
+fn request(pid: i32, max_depth: u32, interactive: bool, offscreen_items: bool, deadline: Instant) -> snapshot::Request {
+    snapshot::Request { pid, max_depth: max_depth as usize, interactive, offscreen_items, deadline }
+}
+
 /// One window's accessibility tree.
 #[napi(ts_return_type = "Promise<Envelope<RawSnapshot>>")]
 pub async fn snapshot(options: SnapshotOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
-        let request = snapshot::Request {
+        let window = window_id(&options.window_id)?;
+        #[cfg(target_os = "macos")]
+        let read = snapshot::snapshot(request(options.pid, options.max_depth, options.interactive, options.offscreen_items, deadline), window);
+        #[cfg(windows)]
+        let read = snapshot::snapshot(snapshot::Request {
             pid: options.pid,
-            window: window_id(&options.window_id)?,
+            window,
             max_depth: options.max_depth as usize,
             interactive: options.interactive,
             deadline,
-        };
-        data(snapshot::snapshot(request)?)
+        });
+        data(read?)
     })
     .await
+}
+
+#[napi(object)]
+pub struct StatusItemsOptions {
+    pub pid: i32,
+    pub max_depth: u32,
+    pub interactive: bool,
+    /// Read the items of a long list in an open menu or popover that are out of view too, as `SnapshotOptions` does
+    /// for a window; without it they are left out and counted (`elided`).
+    pub offscreen_items: bool,
+    pub timeout_ms: f64,
+}
+
+/// The app's status items in the menu bar, as a snapshot of their own: an `application` holding a `menubar` of one
+/// node per item, with its open menu or the popover it shows. `null` when the app shows none, as every app on Windows
+/// does: its notification area icons are not read.
+#[napi(ts_return_type = "Promise<Envelope<RawSnapshot | null>>")]
+pub async fn status_items(options: StatusItemsOptions) -> Value {
+    #[cfg(target_os = "macos")]
+    {
+        let deadline = deadline(options.timeout_ms);
+        blocking(move || data(status_items::snapshot(request(options.pid, options.max_depth, options.interactive, options.offscreen_items, deadline))?)).await
+    }
+    #[cfg(windows)]
+    {
+        let _ = options;
+        envelope(Ok(Value::Null))
+    }
 }
 
 #[napi(object)]
@@ -267,14 +335,14 @@ pub async fn act(options: ActOptions) -> Value {
     .await
 }
 
-/// A fresh id for one call's input (`act`, `press`, `pointer`, `launch`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
+/// A fresh id for one call's input (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
 /// thread shares the addon, and with it the ids `cancelInput` reaches.
 #[napi]
 pub fn input_id() -> u32 {
     runs::next_input_id()
 }
 
-/// Stops the call (`act`, `press`, `pointer`, `launch`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent.
+/// Stops the call (`act`, `press`, `pointer`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent.
 #[napi]
 pub fn cancel_input(input_id: u32) {
     runs::cancel_input(input_id);
@@ -289,8 +357,17 @@ pub struct PressOptions {
     pub physical: bool,
     /// A ref whose element must still hold the app's focus when the key goes: a locator's control.
     pub focused_ref: Option<String>,
+    /// Whether Select All, Copy, Cut, and Paste into an app in the background are done on its focused text through
+    /// accessibility, without physical input on macOS. The press then answers the text a Copy or Cut took as `copied`,
+    /// which the caller keeps for a later `paste`. Off unless set: a caller that keeps no copied text gets the key.
+    pub background_edits: Option<bool>,
+    /// The text a Paste into an app in the background inserts: what the session copied last. The system clipboard is never read.
+    pub paste: Option<String>,
     /// Names this press, so `cancelInput` can stop it before it sends the key.
     pub input_id: Option<u32>,
+    /// Names the session pressing, an id from `inputId`: before a Copy or Cut the general pasteboard is saved, and
+    /// `releaseClipboard` with the same id puts it back. macOS only; the Windows backend keeps no clipboard.
+    pub clipboard_holder: Option<u32>,
     pub timeout_ms: f64,
 }
 
@@ -305,21 +382,70 @@ pub async fn check_combo(combo: String) -> Value {
     .await
 }
 
-/// Presses a key combo into a window.
-#[napi(ts_return_type = "Promise<Envelope<unknown>>")]
+/// Presses a key combo into a window. A Copy or Cut done in an app in the background answers the text it took as
+/// `copied`, which is never put on the system clipboard.
+#[napi(ts_return_type = "Promise<Envelope<Pressed>>")]
 pub async fn press(options: PressOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
-        actions::press(
+        let window = window_id(&options.window_id)?;
+        #[cfg(target_os = "macos")]
+        let copied = {
+            let edits = match options.background_edits {
+                Some(true) => actions::BackgroundEdits::On { paste: options.paste.as_deref() },
+                _ => actions::BackgroundEdits::Off,
+            };
+            let send = |before_send: &mut dyn FnMut() -> Outcome<()>| {
+                actions::press(
+                    options.pid,
+                    window,
+                    &options.combo,
+                    options.physical,
+                    options.focused_ref.as_deref(),
+                    edits,
+                    options.input_id,
+                    deadline,
+                    before_send,
+                )
+            };
+            match options.clipboard_holder.filter(|_| input::parse_combo(&options.combo).is_ok_and(|combo| combo.writes_clipboard())) {
+                Some(holder) => clipboard::around_press(holder, deadline, send)?,
+                None => send(&mut || Ok(()))?,
+            }
+        };
+        #[cfg(windows)]
+        let copied = actions::press(
             options.pid,
-            window_id(&options.window_id)?,
+            window,
             &options.combo,
             options.physical,
             options.focused_ref.as_deref(),
+            options.paste.as_deref(),
             options.input_id,
             deadline,
         )?;
-        Ok(serde_json::json!({}))
+        Ok(match copied {
+            Some(copied) => serde_json::json!({ "copied": copied }),
+            None => serde_json::json!({}),
+        })
+    })
+    .await
+}
+
+/// Ends the hold of `holder` (a `clipboardHolder` given to `press`) on the clipboard. Once no session holds it, the
+/// clipboard saved before the first Copy or Cut goes back, unless something other than a session's key wrote it since.
+/// Answers whether it went back. Never reports what the clipboard holds. The Windows backend keeps none.
+#[napi(ts_return_type = "Promise<Envelope<{ readonly restored: boolean }>>")]
+pub async fn release_clipboard(holder: u32) -> Value {
+    blocking(move || {
+        #[cfg(target_os = "macos")]
+        let restored = clipboard::release(holder)? == clipboard::Released::Restored;
+        #[cfg(windows)]
+        let restored = {
+            let _ = holder;
+            false
+        };
+        Ok(serde_json::json!({ "restored": restored }))
     })
     .await
 }
@@ -383,6 +509,67 @@ pub async fn pointer(x: f64, y: f64, kind: String, input_id: Option<u32>, timeou
         Ok(serde_json::json!({}))
     })
     .await
+}
+
+/// Every item of an app's menu bar, with their submenus, read with the menus closed.
+#[napi(ts_return_type = "Promise<Envelope<readonly RawMenuItem[]>>")]
+pub async fn menu_bar(pid: i32, timeout_ms: f64) -> Value {
+    let deadline = deadline(timeout_ms);
+    #[cfg(target_os = "macos")]
+    return blocking(move || data(menu::read(pid, deadline)?)).await;
+    #[cfg(windows)]
+    return no_menu_bar(pid, deadline);
+}
+
+#[napi(object)]
+pub struct MenuLevelOptions {
+    pub pid: i32,
+    /// One title per level from the menu bar down, each matched exactly; empty for the menu bar's own items.
+    pub path: Vec<String>,
+    pub timeout_ms: f64,
+}
+
+/// The items of one menu of an app's menu bar, the one a path of titles opens, read with the menus closed and without
+/// reading any other menu.
+#[napi(ts_return_type = "Promise<Envelope<readonly RawMenuLevelItem[]>>")]
+pub async fn menu_level(options: MenuLevelOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    #[cfg(target_os = "macos")]
+    return blocking(move || data(menu::level(options.pid, &options.path, deadline)?)).await;
+    #[cfg(windows)]
+    return no_menu_bar(options.pid, deadline);
+}
+
+#[napi(object)]
+pub struct MenuClickOptions {
+    pub pid: i32,
+    /// One title per level from the menu bar down, each matched exactly: `["File", "Save"]`.
+    pub path: Vec<String>,
+    /// Per level of `path`, the titles of every item the caller read there; a level that reads otherwise now is refused.
+    pub titles: Vec<Vec<String>>,
+    /// Names this press, so `cancelInput` can stop it before the item is pressed.
+    pub input_id: Option<u32>,
+    pub timeout_ms: f64,
+}
+
+/// Presses the menu item a path of titles names, as choosing it from the open menu does, with the menus closed.
+#[napi(ts_return_type = "Promise<Envelope<unknown>>")]
+pub async fn menu_click(options: MenuClickOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    #[cfg(target_os = "macos")]
+    return blocking(move || {
+        menu::click(options.pid, &options.path, &options.titles, options.input_id, deadline)?;
+        Ok(serde_json::json!({}))
+    })
+    .await;
+    #[cfg(windows)]
+    return no_menu_bar(options.pid, deadline);
+}
+
+/// A Windows app has no menu bar of the system's: each window draws its own menu, if any.
+#[cfg(windows)]
+fn no_menu_bar(_pid: i32, _deadline: Instant) -> Value {
+    envelope(Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "the menu bar is read and clicked on macOS only")))
 }
 
 #[napi(object)]

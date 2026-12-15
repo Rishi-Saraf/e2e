@@ -112,6 +112,7 @@ test('opens the cart', async ({ app, screen }) => {
 - 应用运行在 Revyl 的网络中，且不支持端口反向转发，因此无法访问 `localhost` 或你网络中的服务器。请使用它能通过 `https` 访问的服务器。
 - Revyl 设备不录制视频。通过 `--video` 等方式录制视频的尝试会报错 `UNSUPPORTED_CAPABILITY`。请改用 `app.screenshot()` 记录证据。
 - Revyl 在指定坐标处输入文字，请使用 `fill`。`pressSequentially` 和向当前焦点字段输入文字会报错 `UNSUPPORTED_CAPABILITY`。
+- `press('Backspace')` 和 `device.keyboard.press('Backspace')` 在两个平台上都会报错 `UNSUPPORTED_CAPABILITY`，因为退格键需要输入到当前焦点字段。在 Android 上，在发送任何操作之前就会报错。在 iOS 上，`locator.press('Backspace')` 会先轻点未聚焦的字段，而这只会使该字段获得焦点。请使用 `clear()` 或 `fill()`。
 - `setAppearance` 和 `setPermission` 支持两个平台，但 Revyl 的 iOS 模拟器拒绝 `camera` 和 `notifications` 权限。`setOrientation` 在 Android 上支持四个方向，在 iOS 上仅支持 `portrait` 和 `landscape-left`。`setLocation` 支持 iOS，`clearKeychain` 仅支持 iOS。
 - 以下 `device` 方法会报错 `UNSUPPORTED_CAPABILITY`：`setNetwork`、`setAirplaneMode`、Android 上的 `setLocation`、`clearLocation`、`setBiometrics`、`enrollBiometrics`、`clipboard` 和 `setClipboard`。`foregroundApp` 在 Android 上失败，`back` 在 iOS 上失败。
 

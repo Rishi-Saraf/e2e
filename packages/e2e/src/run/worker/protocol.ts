@@ -52,10 +52,11 @@ export interface WorkerBootstrap {
   readonly projectRoot: string;
   readonly configDigest: string;
   /**
-   * The runner's command-line overrides. A worker re-resolves the config from
-   * the same file, so without these it would silently disagree with the runner
-   * about anything a flag changed — `--retries` among them. The config digest covers only the file, so the mismatch check cannot
-   * catch it.
+   * The runner's project config overrides. A worker re-resolves the project
+   * config from the same file, so without these it would silently disagree
+   * with the runner about anything a flag changed, `--retries` among them.
+   * The config digest covers only the file, so the mismatch check cannot
+   * catch it. Runner-only flags such as `--reporter` never cross.
    */
   readonly cli: CliOverrides;
   /**
@@ -65,8 +66,14 @@ export interface WorkerBootstrap {
    */
   readonly ports: PortAssignments;
   readonly targetName: string;
-  /** This worker's slot among the target's workers; see `EngineInitInfo.workerSlot`. */
+  /** This worker's slot among the target's workers, which names it in its engine's notices. */
   readonly workerSlot: number;
+  /**
+   * This worker's entry of what the target's engine prepared
+   * (`EnginePrepareResult.workers`), handed to `Engine.start` as it is;
+   * absent when the engine prepared none.
+   */
+  readonly worker?: unknown;
   readonly runId: string;
   readonly artifactsRoot: string;
   /** See `TargetExecutorOptions.rerunDir`. */
@@ -268,12 +275,14 @@ export interface OutputMessage {
 }
 
 /**
- * One line the engine's `init` reported through `info.log`. Fire-and-forget
- * like `progress`: a line the worker sends after its channel closed is lost.
+ * One line of the engine's progress or a test's. Fire-and-forget like
+ * `progress`: a line the worker sends after its channel closed is lost.
  */
 export interface NoticeMessage {
   readonly type: 'notice';
   readonly message: string;
+  /** About the target rather than this worker: the runner prints it once, however many of the target's workers send it. */
+  readonly perTarget?: true;
 }
 
 /**

@@ -1,7 +1,7 @@
 /**
- * Init scripts: the configured `initScripts` and `browser.addInitScript` run
+ * Init scripts: the configured `initScripts` and `context.addInitScript` run
  * in every document before its own scripts, in order, in new tabs and
- * frames, and again on each context the attempt replaces. Each page here
+ * frames, and again on each context the handle replaces. Each page here
  * records, from its first inline script, the trail the init scripts left.
  */
 
@@ -12,10 +12,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { secrets } from 'e2e';
-import type { EngineCleanupContext, EngineFixtureContext, OperationContext } from '@e2e-dev/core/engine';
-import { createBrowserFixture, type Browser } from '../../src/browser.ts';
-import { PlaywrightSurface, type WebOptions } from '../../src/surface.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { Browser } from '../../src/browser.ts';
+import { web } from '../../src/engine.ts';
+import type { WebOptions } from '../../src/options.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 
 declare global {
   interface Window {
@@ -30,9 +31,7 @@ const PAGES: Record<string, string> = {
   '/framed': `<!doctype html><html><head>${BOOT}</head><body><iframe src="/"></iframe></body></html>`,
 };
 
-const signal = new AbortController().signal;
-const cleanup = (): EngineCleanupContext => ({ signal, timeoutMs: 30_000 });
-const operation = (): OperationContext => ({ signal, timeoutMs: 30_000, runId: 'init-scripts', attemptId: 'a', origin: 'test' });
+const operation = () => call({ timeoutMs: 30_000 });
 
 describe('init scripts', () => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-init-scripts-'));
@@ -55,26 +54,18 @@ describe('init scripts', () => {
     rmSync(projectRoot, { recursive: true, force: true });
   });
 
-  /** Boots one worker of a surface with `options` and runs `body` in one attempt with its `browser` fixture. */
+  /** Starts one worker of `web(options)` and runs `body` on one handle with its `browser` fixture. */
   async function attempt(options: WebOptions, body: (browser: Browser, surface: PlaywrightSurface) => Promise<void>): Promise<void> {
-    const surface = new PlaywrightSurface(options);
-    const artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-init-scripts-artifacts-'));
+    const { worker } = await startWorker(options, { projectRoot, app: appAt(`${url}/`) });
     try {
-      await surface.init({ runId: 'init-scripts', targetName: 'web', projectRoot, app: { site: '127.0.0.1' },
-        env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
-      await surface.startAttempt({ attemptId: 'a', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
-      const browser = createBrowserFixture(surface, {
-        operation,
-        app: { resolveUrl: (target: string) => new URL(target, url).href },
-        timeouts: { test: 30_000, assertion: 5_000 },
-        expectable: (target: object) => target,
-        fixture: (_name: string, target: object) => target,
-      } as unknown as EngineFixtureContext);
-      await body(browser, surface);
+      const opened = await openHandle(worker);
+      try {
+        await body(browserOf(opened.handle, [], { action: 30_000, test: 30_000 }), opened.handle);
+      } finally {
+        await opened.close();
+      }
     } finally {
-      await surface.endAttempt(cleanup()).catch(() => undefined);
-      await surface.dispose(cleanup());
-      rmSync(artifactsDir, { recursive: true, force: true });
+      await worker.dispose({ signal: AbortSignal.timeout(30_000) });
     }
   }
 
@@ -142,14 +133,15 @@ describe('init scripts', () => {
   });
 
   it('fails the run, and a worker, with INVALID_CONFIG when a configured file cannot be read', async () => {
-    const surface = new PlaywrightSurface({ initScripts: [{ path: 'nope.js' }] });
-    await expect(surface.prepare({ runId: 'init-scripts', targetName: 'web', projectRoot, app: {}, slots: 1, env: {},
-      signal, headed: false, log: () => undefined })).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringMatching(/nope\.js \(ENOENT\)/) });
-    await expect(surface.init({ runId: 'init-scripts', targetName: 'web', projectRoot, app: {}, env: {}, headed: false,
-      workerSlot: 0, signal, log: () => undefined })).rejects.toMatchObject({
+    const engine = web({ initScripts: [{ path: 'nope.js' }] });
+    await expect(engine.prepare!({ runId: 'init-scripts', targetName: 'web', projectRoot, app: appAt(undefined), maxWorkers: 1,
+      signal: new AbortController().signal, headed: false, onEvent: () => undefined })).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringMatching(/nope\.js \(ENOENT\)/),
+    });
+    await expect(startWorker(engine, { projectRoot })).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringMatching(/web\(\{ initScripts \}\)\[0\] path cannot be read: .*nope\.js \(ENOENT\)/),
     });
-    await surface.dispose(cleanup());
   });
 });

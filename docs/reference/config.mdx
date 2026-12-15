@@ -357,6 +357,16 @@ workers: 4, // default: 1 in CI, else half the cores
 - With more than one worker, each target's files start longest first by the
   [timings history](/ci#cache-the-timings-history). With `--changed-since`,
   the [likeliest files start first](/filters#start-the-likeliest-first).
+- From `e2e` 0.27.0, e2e warns when the machine is too loaded for the
+  workers it runs. See [System load](/reference/reporters#system-load).
+- From `e2e` 0.27.0, Node.js worker processes use `--max-semi-space-size=8`
+  when both host memory and any container limit exceed 1 GiB. Earlier
+  versions used Node's default. To override the limit, set
+  `--max-semi-space-size` in `NODE_OPTIONS` before starting e2e.
+  For example, `NODE_OPTIONS=--max-semi-space-size=16` sets the limit to
+  16 MiB per semi-space. On Node.js versions that accept
+  `--max-heap-size` in `NODE_OPTIONS`, setting it also prevents e2e from
+  applying the 8 MiB limit.
 
 #### `fullyParallel`
 
@@ -491,7 +501,7 @@ targets: [
 | Option | Type | Default |
 | --- | --- | --- |
 | [`name`](#name) | `string` | the platform |
-| [`engine`](#engine) | `EngineHandle` | required |
+| [`engine`](#engine) | `Engine` | required |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
@@ -559,7 +569,7 @@ name: 'chromium', // default: the platform
 #### `engine`
 
 The engine driving the surface: `web(...)`, `mobile(...)`, or any
-`defineEngine` handle.
+`Engine` (such as one built with `defineEngine`).
 
 ```ts
 engine: web({ browser: 'firefox' }),
@@ -600,6 +610,7 @@ targets: [
 | Option | Type | Default |
 | --- | --- | --- |
 | [`url`](#url) | `string` | - |
+| [`basicAuth`](#basicauth) | `{ username: string; password: string \| Secret }` | - |
 | [`bundleId`](#bundleid) | `string` | - |
 | [`appPath`](#apppath) | `string` | - |
 | [`linkBase`](#linkbase) | `string` | - |
@@ -621,7 +632,7 @@ target. A target with `app` needs an [engine](#engine).
   `app.url` and `app.permissions`. With both, it launches the `appPath`
   build, which `bundleId` must name: its bundle id on macOS, its executable
   name on Windows (with or without `.exe`, in any case).
-- `app.linkBase` needs an engine that opens links, such as `mobile()`.
+- `app.linkBase` is only available on `mobile()`. Other built-in engines reject it.
 - An unknown key in `app` or `app.command` fails with a did-you-mean.
 
 <Note>
@@ -633,8 +644,8 @@ target, and a top-level `app` or `url`.
 
 #### `url`
 
-The base URL: `app.open()` opens it and relative navigation resolves against
-it.
+The base URL: relative navigation, such as `screen.navigate('/')`, resolves
+against it.
 
 ```ts
 url: 'http://localhost:3000',
@@ -654,8 +665,37 @@ url: 'http://localhost:3000',
 | `INVALID_APP_URL` | Port `0` on any host other than `127.0.0.1` or `[::1]`, `localhost` included. |
 | `INVALID_APP_URL` | A `file:` URL with a host, or one that names a directory. |
 | `INVALID_CONFIG` | A port-0 `url` with nothing to start on it (no `app.command`). |
-| `INVALID_CONFIG` | A `file:` URL on a `web()` target with a browser provider, `connect`, `headers`, or `basicAuth`, or on an engine that does not declare `fileApps`. |
+| `INVALID_CONFIG` | A `file:` URL on a `web()` target with a browser provider, `connect`, `headers`, or `basicAuth`, or on an engine that [refuses a file](/reference/engine#validate). |
 
+#### `basicAuth`
+
+Available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0. Earlier releases set
+it on the engine: `web({ basicAuth })`, which is now `INVALID_CONFIG`.
+
+HTTP Basic credentials for the origin of `url`. The browser answers a `401`
+challenge from that origin with them.
+
+```ts
+import { secrets } from 'e2e';
+
+app: {
+  url: 'https://staging.example.com',
+  basicAuth: { username: 'staging', password: secrets.get('stagingPassword') },
+},
+```
+
+- `password` is a string or a [`secrets.get(name)`](#secrets-in-app-basicauth)
+  handle. A plain string is registered as the secret
+  `<target>.basicAuth.password`, so it's redacted like a configured one.
+- The engine gets the password resolved when each test's context opens, and
+  the base64 credential of the `Authorization` header it becomes is redacted
+  too.
+- [`web()`](/reference/web#basicauth) sends it, and to the origins in
+  `credentialOrigins` too.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | No `url`, a `file:` URL, an empty `username` or one with `:`, an empty `password`, an unknown key, a `secrets.get()` name no `secrets` entry has, or a plain password too short to redact. |
 #### `bundleId`
 
 The installed app a device launches: a bundle id, an Android package name, or
@@ -667,7 +707,7 @@ installed Windows app (`mspaint`).
 bundleId: 'com.example.app',
 ```
 
-A link is `INVALID_CONFIG`: a test opens one with `device.openLink`.
+A link is `INVALID_CONFIG`: a test opens one with `screen.navigate`.
 
 #### `appPath`
 
@@ -684,38 +724,40 @@ Without `bundleId`, the app it installs is the one launched. See
 
 #### `linkBase`
 
-Where `app.open(path)` opens on a device target: the path joins the link base,
+Where `screen.navigate(path)` opens on a device target: the path joins the link base,
 and the link opens in the pinned app.
 
 ```ts
-linkBase: 'https://shop.example.com', // app.open('/orders/42') opens https://shop.example.com/orders/42
-linkBase: 'shopapp://', // app.open('/orders/42') opens shopapp://orders/42
+linkBase: 'https://shop.example.com', // screen.navigate('/orders/42') opens https://shop.example.com/orders/42
+linkBase: 'shopapp://', // screen.navigate('/orders/42') opens shopapp://orders/42
 ```
 
 - One slash joins the base and the path; none follows a bare scheme
   (`shopapp://`).
-- An absolute link passed to `app.open` opens as given, a custom app scheme
-  included; `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, and
-  `filesystem:` links are `POLICY_DENIED`.
-- Without `linkBase`, `app.open()` on a device launches the app and takes no
-  path (`APP_URL_REQUIRED`).
+- An absolute link passed to `screen.navigate` opens as given, on any
+  scheme but the ones [the mobile engine refuses](/reference/mobile#navigate).
+  The agent's `navigate` verb takes `http:`, `https:`, and the link base's
+  own scheme only.
+- Without `linkBase`, `screen.navigate(path)` on a device takes an absolute
+  link alone (`APP_URL_REQUIRED` for a path).
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | The engine opens no links (a `web()` target), the value is not an absolute URL or a scheme, it has a query or fragment (an empty `?` or `#` included), it has leading or trailing whitespace, or it names `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, or `filesystem:`. |
-| `POLICY_DENIED` | `app.open` got an absolute link with one of those schemes. |
+| `INVALID_CONFIG` | The engine opens no links (a `web()` target), the target declares `app.url`, the value is not an absolute URL or a scheme, it has a query or fragment (an empty `?` or `#` included), it has leading or trailing whitespace, or it names `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, or `filesystem:`. |
+| `POLICY_DENIED` | `screen.navigate` got a link on a scheme other than `http:`, `https:`, or the link base's own, or a link with credentials (`user:pass@`). |
 
 #### `identity`
 
 The stable identity keying replay cache and session entries.
 
 ```ts
-identity: 'checkout-web', // default: the URL's origin and base path, else bundleId, else appPath
+identity: 'checkout-web', // default: the URL's origin and base path (a file: URL whole), else bundleId, else appPath
 ```
 
-Set a stable value to reuse entries across preview URLs or versioned build
-paths. With a [free port](#free-ports), the default derives from the declared
-`:0`, not the port the run picks.
+A `file:` URL has no origin, so its default is the whole URL. Set a stable
+value to reuse entries across preview URLs or versioned build paths. With a
+[free port](#free-ports), the default derives from the declared `:0`, not the
+port the run picks.
 
 <Note>
 Different apps must have different identities. A shared identity replays
@@ -736,8 +778,8 @@ environment: 'staging', // default: 'test' for a local host or no URL, else 'pro
 
 #### `launchArguments`
 
-Arguments every fresh launch passes the app: `app.open()`, `app.restart()`,
-and `app.clearState()`. Give a list of strings, the arguments themselves, or
+Arguments every fresh launch passes the app: `app.open()` and
+`app.open({ restart: true })`. Give a list of strings, the arguments themselves, or
 an object of argument name to value. On iOS and macOS an entry becomes
 `-name value`. On Android it becomes an `am start` extra of the value's type.
 
@@ -825,6 +867,12 @@ command: {
 | `reuseExisting` | `true` | `false` |
 
 - `executable` is resolved with `PATH` and never shell-interpreted.
+  On native Windows, that usually rules out `npm`, `npx`, and `pnpm`: they
+  are installed as `.cmd` command shims, which start only through a shell.
+  `executable: 'npm'` fails with `spawn npm ENOENT`, and `'npm.cmd'` with
+  `spawn EINVAL`. Start the server with `node` and its script, such as
+  `executable: 'node', args: ['server.mjs']`, or run inside WSL as the
+  [quickstart](/quickstart) suggests.
 - `args` pass verbatim. `{port}` in `args` and `env` values expands to the
   port of `url`.
 - `cwd` resolves from the project root.
@@ -839,8 +887,8 @@ command: {
   [`services`](#services) values available in tests (like `env: ({ services })
   => ({ EMAIL_API_URL: services.email.url })`). It is called after services
   start and before any app command starts: once per run, once per `e2e mcp`
-  session, once per `openHost` host, and once for all the targets that share
-  it. Its returned values are treated like an `env` object's.
+  session, and once for all the targets that share it. Its returned values are
+  treated like an `env` object's.
 - With `reuseExisting` and a process already running, the function still
   runs, but that process doesn't get the returned variables, and a notice is
   printed. Give the services the app uses fixed ports and start the app with
@@ -855,13 +903,15 @@ command: {
 - `log` receives the process's stdout and stderr, appended, resolved from the
   project root. It must stay inside the project root.
 - With a `log`, startup timeouts and command exits quote the lines appended
-  since the command started. A log of up to 40 lines inside 8 KiB is quoted
-  whole. Otherwise the quote keeps up to 20 lines from each end, with
-  `[startup output omitted]` between them, and for a log past 8 KiB those
-  lines come from its first and last 4 KiB.
+  since the command started. Blank lines are left out, and sizes count the
+  quoted text. Up to 40 lines inside 8 KiB are quoted whole. Otherwise the
+  quote keeps up to 20 lines from each end, with `[startup output omitted]`
+  between them, and past 8 KiB each end also keeps within 4 KiB. A log past
+  2 MiB is read only at its first and last 1 MiB.
   An empty or unreadable log produces `no output in <log>`.
   A shared log can include lines from other processes.
-  The quote replaces `command.env` and `inheritEnv` values of at least 4 characters with `<secret:NAME>` markers.
+  The quote replaces `command.env` and `inheritEnv` values of at least 4 characters, and the configured secrets resolved by then, with `<secret:NAME>` markers, including a value that spans lines.
+  Terminal colors and other control sequences are stripped first. A log holding one that can't be stripped, such as an OSC sequence with more than 1 KiB of payload, is reported as `[startup output withheld: it holds a terminal sequence that could not be stripped]`, since what such a sequence hides could reveal a value.
   A command that fails to spawn reports the spawn error instead.
 - `reuseExisting`: when the readiness URL already answers before the command
   starts, the runner uses that process. It starts nothing and stops nothing.
@@ -915,27 +965,33 @@ app: { url: pathToFileURL('dist/index.html').href },
 ```
 
 - Navigation takes a `file:` URL only for a file in that file's directory or
-  below it: `app.open('pages/about.html')`. A file outside it and any
+  below it: `screen.navigate('pages/about.html')`. A file outside it and any
   directory are `POLICY_DENIED`, with symbolic links resolved. A path that
   starts with `/` is the disk's root, so write it relative.
 - That directory is what the agent may read. Keep the file in a folder
   that holds only the app, not in a project root beside `.env`. See
   [Navigation](/reference/security#navigation).
-- A file has no site and no origin. Frames that load another document stay
-  out of observations, and the `environment` defaults to `'test'`.
+- A file has no site and no origin, and the `environment` defaults to
+  `'test'`. Observations read a frame only while the browser shows it
+  blank or `srcdoc`, which includes a blank frame the page wrote into
+  (Firefox shows that frame at the page's URL, so there it stays out); a
+  frame that loads another file stays out, even when it moves there while
+  the page is being read.
 - The agent works from the tree alone: it is sent no screenshot.
   `agent.assert` with
   `vision: true` judges from the tree, `vision: 'only'` is `POLICY_DENIED`,
   and neither `agent.assert` nor a failure keeps a screenshot.
 - A `command` beside it needs a `readyUrl`, since a file answers no poll.
-- A `web()` target with a browser provider or `connect` refuses it. An
-  engine opens a file app only when it
-  [declares it](/reference/engine#capabilities).
+- A `web()` target with a browser provider or `connect` refuses it, and so
+  does every other built-in engine. From `e2e` 0.27.0 core accepts a file
+  for any engine and the engine [refuses one](/reference/engine#validate) it
+  can't open: earlier releases refused it unless the engine declared
+  `fileApps`.
 - An `agent.act` recording is keyed by the file's absolute path, so it
   replays only where the file sits at that path.
 
 The browser engine's [`headers`](/reference/web#headers) and
-[`basicAuth`](/reference/web#basicauth) are scoped tighter, to the origin of
+[`basicAuth`](#basicauth) are scoped tighter, to the origin of
 `url` (scheme, host, and port, the run's free port included) plus the
 origins you list. See
 [request credentials](/reference/security#request-credentials).
@@ -959,7 +1015,7 @@ app: {
   will bind.
 - Each target asking for port `0` gets its own port and its own process. Two
   targets that declare the same command on a fixed port share one.
-- Tests read the allocated URL from [`app.baseUrl`](/reference/app).
+- Tests read the allocated URL from [`app.baseUrl`](/reference/web#baseurl).
 
 ### output
 
@@ -986,7 +1042,7 @@ overrides it for one run.
 | `videos/<session>/` | [`e2e mcp`](/reference/mcp#recording) session recordings |
 
 - A run that stops before its tests start writes nothing here: `NO_TESTS`, a
-  collection error, `UNSUPPORTED_ARTIFACT`, `NO_LAST_RUN`, an app command
+  collection error, `NO_LAST_RUN`, an app command
   that fails to start, or an interrupt. Only `since-last-run.json` is still
   written. The previous run's `report.json`,
   `ai-trace.json`, and `results/` stay as they were, so `--last-failed` still
@@ -1009,10 +1065,6 @@ directory:
 
 Paths are compared with symlinks resolved, including a symlink whose target
 does not exist yet.
-
-<Note>
-The removed `--artifacts <dir>` flag fails with the `--output` it maps to.
-</Note>
 
 ### artifacts
 
@@ -1103,8 +1155,8 @@ share one directory.
 
 | Artifact | When |
 | --- | --- |
-| Screenshots | A failed attempt captures one when the engine can. The built-in `agent.assert` captures one after either verdict, unless `screenshot: false`. `app.screenshot('label')` captures one on request, and `locator.screenshot('label')` one element. They mask secure fields only. See [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill). |
-| Downloads | Files saved through `browser.waitForDownload`, kind `download`, as the app served them. [Downloads](/reference/security#downloads) says when the runner masks secrets in them. |
+| Screenshots | A failed attempt captures one when the engine can. The built-in `agent.assert` captures one after either verdict, unless `screenshot: false`. `screen.screenshot('label')` captures one on request, and `locator.screenshot('label')` one element. They mask secure fields only. See [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill). |
+| Downloads | Files saved through `context.waitForDownload`, kind `download`, as the app served them. [Downloads](/reference/security#downloads) says when the runner masks secrets in them. |
 | Videos | When a [`video`](#video) mode records the attempt. Videos mask nothing. See [where redaction stops](/reference/security#where-redaction-stops). |
 | Agent transcripts | With [`--debug`](/reference/cli#debug-output), one per planned agent step. |
 
@@ -1200,14 +1252,14 @@ video: 'retain-on-failure', // default: 'off'
 #### Engines that cannot record
 
 Where a `video` mode was set decides what an engine that cannot record video
-does, before any test starts:
+does, as each attempt's handle opens:
 
 - Set at the top of the config or with `--video`: the mode applies to the
-  targets whose engine can record it. The run prints one notice at plan time
-  naming the targets that cannot, and runs them without video.
+  targets whose handle records video; targets without `artifacts.startVideo`
+  run without video, with one notice per target.
 - Set on a target, or on a test that will run on that target: the mode is
-  required. A target whose engine cannot record it fails the run with
-  `UNSUPPORTED_ARTIFACT`, naming the target and, for a test's, the test.
+  required. A handle without `artifacts.startVideo` fails the attempt with
+  `UNSUPPORTED_CAPABILITY`.
 
 Only a mode that records on some attempt counts: a run whose tests all
 resolve to `off`, or to a retry mode with `retries: 0`, asks nothing of the
@@ -1592,7 +1644,6 @@ Service lifecycle:
   commands and stop in reverse order after the app commands stop.
 - `e2e mcp`: services start with the first session on a config file and stop
   when the last session on that file closes.
-- `openHost`: services start when the host opens and stop in `host.close()`.
 
 If a service fails to start, any services already started are stopped. An
 entry set to `undefined` starts nothing, and its value in tests is
@@ -1716,39 +1767,46 @@ The declarations are under [`SecretConfig`](#secretconfig). See
 
 #### `secrets.get()`
 
-Returns the opaque `Secret` for a configured entry.
+Returns an opaque `Secret` reference by name for an entry in `config.secrets`.
 
 ```ts
 await screen.getByLabel('API key').fill(secrets.get('apiKey'));
 ```
 
-- It has no plaintext accessor and is accepted only by `locator.fill` and
-  `agent.act` params.
-- The runner fills the field, masks the value in every observation, and
-  redacts it from logs, traces, and the report.
-- An unconfigured name throws `SECRET_UNAVAILABLE`.
+- It has no plaintext accessor and is accepted only by `locator.fill`,
+  `agent.act`, `agent.assert`, and `agent.waitFor` params, and
+  `app.basicAuth.password`.
+- `locator.fill`, `agent.act`, and `app.basicAuth` resolve the reference against
+  the active run's `config.secrets`, masking the value in every observation and
+  redacting it from logs, traces, and the report. `agent.assert` and
+  `agent.waitFor` params only verify that the name is configured; their secrets
+  are never filled.
+- An unconfigured name (including a credential's password, which is
+  `credentials.user(name).password`) throws `SECRET_UNAVAILABLE` when used in a
+  test step.
+- Turned into a string or JSON (a template literal, `String()`, `+`,
+  `JSON.stringify`), the reference throws `INVALID_CONFIG`.
 
-#### Secrets in engine options
+#### Secrets in `app.basicAuth`
 
-While `e2e.config.ts` evaluates, before any run exists, `secrets.get(name)`
-returns a reference by name that an engine option can hold.
+`secrets.get(name)` returns a reference by name that
+[`app.basicAuth`](#basicauth) can hold.
 
 ```ts
-engine: web({ basicAuth: { username, password: secrets.get('previewPassword') } }),
+app: { url, basicAuth: { username, password: secrets.get('previewPassword') } },
 ```
 
-- The engine declares it. When no `secrets` entry has the name, the config
-  load fails with `INVALID_CONFIG`. A credential's password is not one:
-  declare a value an engine option needs under `secrets`.
-- The engine resolves the value when each attempt starts, so a provider runs
+- When no `secrets` entry has the name, the config load fails with
+  `INVALID_CONFIG`. A credential's password is not one: declare the value
+  under `secrets`.
+- e2e resolves the value when each test's context opens, so a provider runs
   again every time. The value then joins the attempt's redaction. It goes to
   the engine, not onto the page, so it brings none of a fill's screenshot
   restrictions.
-- The reference is not the value. Turned into a string (a template literal,
-  `String()`, `+`, `JSON.stringify`), it throws `INVALID_CONFIG`. So does a
-  reference in an `args` entry or `env` value of `app.command`, which takes
-  strings and placeholders only. Read a value a string needs, such as an
-  app's API key, from `process.env` yourself.
+- An `args` entry or `env` value of `app.command` takes strings and
+  placeholders only, so passing a `secrets.get()` reference there throws
+  `INVALID_CONFIG`. Read a value a string needs, such as an app's API key,
+  from `process.env` yourself.
 
 ### cache
 
@@ -1830,9 +1888,9 @@ cache: { strict: true }, // default: false
 - With `mode: 'off'` it is `INVALID_CONFIG`. `--no-cache` still overrides a
   config that sets it.
 - `agent.assert`, `agent.waitFor`, and `agent.extract` still call their model.
-- It applies where the cache does: `e2e explore`, `e2e mcp` sessions (except
-  [`open_session {test}`](/reference/mcp#running-a-test)), and `openHost`
-  sessions don't use the cache, so they still run `agent.act` live.
+- It applies where the cache does: `e2e explore` and `e2e mcp` sessions
+  (except [`open_session {test}`](/reference/mcp#running-a-test)) don't use
+  the cache, so they still run `agent.act` live.
 - An [executor](/executors) with `cache: 'off'` fails its `act` steps with
   `REPLAY_MISSING`.
 
@@ -1872,7 +1930,7 @@ secret, and `CI` switches the defaults below.
 
 | Setting | Order |
 | --- | --- |
-| Base URL | the target's `app.url`, otherwise `APP_URL_REQUIRED` at the first navigation. The runner reads no `APP_URL`; the scaffolded config reads it itself |
+| Base URL | the target's `app.url`, required at config load for `web()` (`INVALID_CONFIG` if missing); [`app.linkBase`](#linkbase) for `screen.navigate(path)` on a device without `app.url`; a pinned mobile, Electron, or desktop app launches without a URL before the first screen operation |
 | Built-in agent model | `agents.<name>.model`, then `MODEL_UNAVAILABLE` at `agent` acquisition |
 | Custom executor model | `agents.<name>.model`, or the model the executor brought; two different values is `INVALID_CONFIG` |
 | Model credential | the provider package's own variable or the key passed at construction, read by the provider on the first model call |
@@ -2039,9 +2097,9 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
     toPass?: PassOptions;
     toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
   };
-  /** The older spelling of `expect.timeout`. */
+  /** @deprecated Use `expect.timeout`. */
   assertionTimeout?: number;
-  /** The older spelling of `expect.toPass`. */
+  /** @deprecated Use `expect.toPass`. */
   toPass?: PassOptions;
   cleanupTimeout?: number;
   retries?: number;
@@ -2071,7 +2129,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
 ```ts
 export interface Target<Services = Readonly<Record<string, unknown>>> {
   name?: string;
-  engine: EngineHandle;
+  engine: Engine;
   app?: TargetApp<Services>;
   trace?: RecordingMode;
   video?: RecordingMode;

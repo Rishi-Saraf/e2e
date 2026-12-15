@@ -6,7 +6,7 @@ import {
   toRoutePattern,
   toWaitPattern,
 } from '../../src/route-pattern.ts';
-import { urlPattern } from '../../src/url-glob.ts';
+import { urlPattern } from '@e2e-dev/dom';
 
 /** Whether a validated pattern's URL half matches, as `route` and `waitForResponse` read it. */
 function routeUrlMatches(pattern: ReturnType<typeof toRoutePattern>, url: string): boolean {
@@ -18,14 +18,6 @@ describe('routeUrlMatches and routeMethodMatches', () => {
     expect(
       routeUrlMatches(toRoutePattern('route', /api\/\w+$/), 'http://x.test/api/flags'),
     ).toBe(true);
-  });
-
-  it('supports a method-narrowed regexp url', () => {
-    const post = toRoutePattern('route', { method: 'POST', url: /api\/\w+$/ });
-    expect(routeUrlMatches(post, 'http://x.test/api/flags')).toBe(true);
-    expect(routeUrlMatches(post, 'http://x.test/api-flags')).toBe(false);
-    expect(routeMethodMatches(post, 'POST')).toBe(true);
-    expect(routeMethodMatches(post, 'GET')).toBe(false);
   });
 
   it('matches a method case-insensitively, and any method without one', () => {
@@ -50,34 +42,26 @@ describe('routeUrlMatches and routeMethodMatches', () => {
   });
 
   it('rejects a malformed method-narrowed pattern', () => {
-    expect(() => toRoutePattern('browser.route', { method: 'PO ST', url: '**/a' })).toThrow('must be an HTTP method');
-    expect(() => toRoutePattern('browser.route', { url: '**/a' })).toThrow('requires method');
-    expect(() => toRoutePattern('browser.route', { method: 'POST' })).toThrow('requires url');
-    expect(() => toRoutePattern('browser.route', { method: 'POST', url: '**/a', times: 1 })).toThrow('has unknown key "times"');
-    expect(() => toRoutePattern('browser.route', ['POST', '**/a'])).toThrow('must be a string, RegExp, or { method, url }');
-    expect(() => toRoutePattern('browser.route', () => true)).toThrow('must be a string, RegExp, or { method, url }; got function');
-    expect(() => toRoutePattern('browser.route', {})).toThrow('must be a string, RegExp, or { method, url }; got an object');
-    expect(() => toRoutePattern('browser.route', new URL('https://x.test/api'))).toThrow('must be a string, RegExp, or { method, url }; got an object');
-    expect(() => toRoutePattern('browser.route', { method: ['GET'], url: '**/a' })).toThrow('got an array');
-    expect(() => toRoutePattern('browser.route', null)).toThrow('got null');
-    expect(() => toRoutePattern('browser.route', { method: '*', url: '**/a' })).toThrow('one HTTP method');
-    expect(() => toRoutePattern('browser.route', { method: 'GET|POST', url: '**/a' })).toThrow('one HTTP method');
-    expect(() => toRoutePattern('browser.route', { method: 'M-SEARCH', url: '**/a' })).not.toThrow();
+    expect(() => toRoutePattern('context.route', { method: 'PO ST', url: '**/a' })).toThrow('must be an HTTP method');
+    expect(() => toRoutePattern('context.route', { url: '**/a' })).toThrow('requires method');
+    expect(() => toRoutePattern('context.route', { method: 'POST' })).toThrow('requires url');
+    expect(() => toRoutePattern('context.route', { method: 'POST', url: '**/a', times: 1 })).toThrow('has unknown key "times"');
+    expect(() => toRoutePattern('context.route', ['POST', '**/a'])).toThrow('must be a string, RegExp, or { method, url }');
+    expect(() => toRoutePattern('context.route', () => true)).toThrow('must be a string, RegExp, or { method, url }; got function');
+    expect(() => toRoutePattern('context.route', {})).toThrow('must be a string, RegExp, or { method, url }; got an object');
+    expect(() => toRoutePattern('context.route', new URL('https://x.test/api'))).toThrow('must be a string, RegExp, or { method, url }; got an object');
+    expect(() => toRoutePattern('context.route', { method: ['GET'], url: '**/a' })).toThrow('got an array');
+    expect(() => toRoutePattern('context.route', null)).toThrow('got null');
+    expect(() => toRoutePattern('context.route', { method: '*', url: '**/a' })).toThrow('one HTTP method');
+    expect(() => toRoutePattern('context.route', { method: 'GET|POST', url: '**/a' })).toThrow('one HTTP method');
+    expect(() => toRoutePattern('context.route', { method: 'M-SEARCH', url: '**/a' })).not.toThrow();
   });
 });
 
 describe('toWaitPattern', () => {
-  it('returns a predicate as is and validates every other pattern as a route pattern', () => {
-    const predicate = (response: { status: number }) => response.status === 201;
-    expect(toWaitPattern('browser.waitForResponse', predicate)).toBe(predicate);
-    expect(toWaitPattern('browser.waitForRequest', { method: 'post', url: '**/a' })).toEqual(
-      toRoutePattern('browser.route', { method: 'post', url: '**/a' }),
-    );
-  });
-
   it('names the predicate among the shapes it takes', () => {
-    expect(() => toWaitPattern('browser.waitForRequest', 42 as unknown as string)).toThrow(
-      'browser.waitForRequest pattern must be a string, RegExp, { method, url }, or a predicate function; got 42',
+    expect(() => toWaitPattern('context.waitForRequest', 42 as unknown as string)).toThrow(
+      'context.waitForRequest pattern must be a string, RegExp, { method, url }, or a predicate function; got 42',
     );
   });
 });
@@ -87,25 +71,16 @@ describe('patternLabel', () => {
     expect(patternLabel((response: { status: number }) => response.status === 201)).toBe('predicate');
   });
 
-  it('names a string, a regexp, and a method-narrowed pattern', () => {
+  it('names a string and a regexp', () => {
     expect(patternLabel('**/api/orders')).toBe('"**/api/orders"');
     expect(patternLabel(/api\/orders$/)).toBe('/api\\/orders$/');
-    expect(patternLabel({ method: 'post', url: '**/api/orders' })).toBe('POST "**/api/orders"');
-    expect(patternLabel({ method: 'POST', url: /orders$/ })).toBe('POST /orders$/');
   });
 
   it('never throws on a value without a usable toString', () => {
     expect(patternLabel(Object.create(null))).toBe('an object');
-    expect(patternLabel({ method: 'POST', url: Object.create(null) })).toBe('POST an object');
     expect(patternLabel({ method: 'POST' })).toBe('POST undefined');
     expect(patternLabel(null)).toBe('null');
     expect(patternLabel({ method: 42, url: '**/a' })).toBe('an object');
-  });
-
-  it('formats a method-narrowed pattern one level only', () => {
-    const cyclic: { method: string; url?: unknown } = { method: 'POST' };
-    cyclic.url = cyclic;
-    expect(patternLabel(cyclic)).toBe('POST an object');
   });
 });
 

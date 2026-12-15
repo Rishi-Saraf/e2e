@@ -1,13 +1,13 @@
 /** `press` with a character off the US keyboard layout, through the engine in a real browser. */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { firefox } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { EngineHandle, LocatorExpression, OperationContext } from '@e2e-dev/core/engine';
-import { web, type WebOptions } from '../../src/index.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { LocatorExpression } from '@e2e-dev/core/engine';
+import type { WebOptions } from '../../src/index.ts';
+import { call, openHandle, startWorker } from '../helpers/harness.ts';
 
 const KEY_LOG = `<script>
   const row = (event) => [event.type, event.key ?? event.data, ...(event.ctrlKey ? ['ctrl'] : []), ...(event.shiftKey ? ['shift'] : [])].join(':');
@@ -32,50 +32,63 @@ const OPEN = by('testId', 'open');
 const LABELLED = by('label', 'Name');
 const GO = by('testId', 'go');
 const KEYS = by('testId', 'keys');
-const INNER: LocatorExpression = { kind: 'frame', selector: 'iframe', source: by('testId', 'inner') };
+const INNER: LocatorExpression = { kind: 'custom', type: 'frame', value: 'iframe', source: by('testId', 'inner') };
 
 interface Harness {
-  readonly engine: EngineHandle;
+  readonly open: () => Promise<void>;
   readonly press: (expression: LocatorExpression, key: string) => Promise<void>;
   readonly pressFocused: (key: string) => Promise<void>;
   readonly valueOf: (expression: LocatorExpression) => Promise<string | undefined>;
   readonly close: () => Promise<void>;
 }
 
-async function start(options: WebOptions): Promise<Harness> {
-  const engine = web(options);
-  const signal = new AbortController().signal;
-  const op: OperationContext = { signal, timeoutMs: 30_000, runId: 'press', attemptId: 'press-1', origin: 'test' };
-  const artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-press-'));
-  await engine.init!({ runId: 'press', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, log: () => undefined, signal });
-  await engine.startAttempt!({ attemptId: 'press-1', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
-  const one = async (expression: LocatorExpression) => {
-    const [node] = await engine.locate!(expression, op);
-    if (node === undefined) throw new Error(`no node for ${JSON.stringify(expression)}`);
-    return node;
-  };
+/** The page over loopback http: `navigate` opens http(s) alone. */
+async function servePage(): Promise<{ readonly url: string; readonly close: () => Promise<void> }> {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(PAGE);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
-    engine,
-    press: async (expression, key) => engine.perform!((await one(expression)).ref, { kind: 'press', key }, op),
-    pressFocused: async (key) => {
-      await engine.observe!(op);
-      await engine.keyboard!.press(key, op);
-    },
-    valueOf: async (expression) => (await one(expression)).value,
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`,
     close: async () => {
-      await engine.endAttempt!({ signal, timeoutMs: 30_000 });
-      await engine.dispose!({ signal, timeoutMs: 30_000 });
-      rmSync(artifactsDir, { recursive: true, force: true });
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
 }
 
-const open = (harness: Harness) => harness.engine.session!.open!(`data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}`, { signal: new AbortController().signal, timeoutMs: 30_000, runId: 'press', attemptId: 'press-1', origin: 'test' });
+async function start(options: WebOptions): Promise<Harness> {
+  const page = await servePage();
+  const { worker } = await startWorker(options);
+  const opened = await openHandle(worker);
+  const { handle } = opened;
+  const op = call({ timeoutMs: 30_000 });
+  const one = async (expression: LocatorExpression) => {
+    const [node] = await handle.locate(expression, op);
+    if (node === undefined) throw new Error(`no node for ${JSON.stringify(expression)}`);
+    return node;
+  };
+  return {
+    open: () => handle.navigate({ url: page.url }, op),
+    press: async (expression, key) => handle.perform((await one(expression)).ref, { kind: 'press', key }, op),
+    pressFocused: async (key) => {
+      await handle.observe({}, op);
+      await handle.keyboard.press({ key }, op);
+    },
+    valueOf: async (expression) => (await one(expression)).value,
+    close: async () => {
+      await opened.close();
+      await worker.dispose({ signal: AbortSignal.timeout(30_000) });
+      await page.close();
+    },
+  };
+}
 
 describe('press with a character off the US keyboard layout, in Chromium', () => {
   let chromium: Harness;
   beforeAll(async () => { chromium = await start({}); });
-  beforeEach(() => open(chromium));
+  beforeEach(() => chromium.open());
   afterAll(() => chromium.close());
 
   it.each([['a locator', OPEN], ['an element handle', LABELLED]])('types each character into the field %s addresses', async (_target, field) => {
@@ -138,7 +151,7 @@ describe('press with a character off the US keyboard layout, in Chromium', () =>
 describe.skipIf(!existsSync(firefox.executablePath()))('press with a character off the US keyboard layout, in Firefox', () => {
   let other: Harness;
   beforeAll(async () => { other = await start({ browser: 'firefox' }); }, 60_000);
-  beforeEach(() => open(other));
+  beforeEach(() => other.open());
   afterAll(() => other.close());
 
   it('refuses the character before any input and still presses a US key', async () => {

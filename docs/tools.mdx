@@ -86,15 +86,8 @@ tool here replaces a configured tool of the same name, a
 values here, not factories: a test reads services from its `services`
 fixture. A custom executor must
 [declare `tools: true`](/executors#what-the-executor-handles) to take them.
-
-A value the agent types after a tool returned it, or failed with it, is
-not [replayed](/cache#limits-and-gaps): that part of the step runs live
-on every run. Releases before `e2e` 0.27.0 replay the recorded value, and
-a recording they made still does. To record the step again, delete its
-file under the [cache directory](/reference/config#cache), or its entry in
-a custom `cache.store`. `npx e2e cache clear` deletes every file in the
-directory. Pass a value that stays the same between runs in `params`
-instead.
+Read-only tools passed here replay like configured tools in
+[cached runs](#cached-runs).
 
 ## Declare what a tool does
 
@@ -103,8 +96,95 @@ instead.
 | Annotation | Meaning |
 | --- | --- |
 | `mutates: true` | Changes state. The call takes a slot of the step's action budget before it runs, failed or not, and runs in order with the other actions. The [replay cache](/cache) can't replay it, so the agent runs that part of the step live. |
-| `mutates: false` | Read-only. Runs without an action slot and may observe the screen or read node properties. |
+| `mutates: false` | Read-only. Runs without an action slot and may observe the screen. A [cached run](#cached-runs) runs it again. |
 | `platforms: ['ios', 'android']` | Offers the tool only on those platforms. Omit it to offer the tool on every target. |
+
+## Cached runs
+
+A step that calls a read-only tool (`mutates: false`) can replay from the
+[cache](/cache#limits-and-gaps) without calling the model. Available from
+`e2e` 0.27.0. Earlier releases skip read-only tools during replay.
+
+On replay, e2e runs the tool again with the recorded input and compares the new
+output with the recorded one. If the output matches, replay continues,
+including recorded text the agent typed from that output. If the output
+changes, the tool throws, or the output can't be cached, replay hands the rest
+of the step to the agent, or fails with `REPLAY_MISSING` under
+[`cache.strict`](/cache#fail-on-a-stale-recording). If a recorded tool was
+renamed, removed, changed to `mutates: true`, or its schema rejects the
+recorded input, replay stops as stale (`action-failed`). A `read-write` run
+replaces the recording once the run passes and the step is confirmed.
+
+On a hand-off, the agent gets the output of each read-only tool that already
+ran, including a changed output. The agent never gets a tool output that holds
+a secret, even if that value becomes a secret later in the replay. If a tool's
+output holds a configured secret when it returns, replay stops at that call.
+In `read-write` mode, a changed output replaces the recording once the run
+passes and the step is confirmed. If a recorded tool throws during replay, e2e
+keeps the existing entry when the step fails, or when it passes without the
+agent calling that tool again. If the agent calls that tool itself after the
+hand-off, the new recording replaces the entry in `read-write` mode once the
+run passes and the step is confirmed. If a tool throws while recording, or
+returns output that can't be cached, e2e records up to that call.
+
+Keep read-only tools side-effect free (no cursor, "mark as read", or state that
+moves forward) and dependent only on their input. Replay passes an empty
+`messages` array to `execute` and calls the tool right after the previous
+action finishes, so a tool that reads another system must wait for the data
+that action triggered. A tool that returns a new value on every run (such as a
+one-time code) hands off to the agent on every run and replaces the recording
+in `read-write` mode once the run passes and the step is confirmed.
+
+<Accordion title="Example: waiting for a one-time code">
+```ts
+const readCode = defineTool(
+  tool({
+    description: 'Read the sign-in code last sent to an address',
+    inputSchema: z.object({ address: z.string() }),
+    execute: async ({ address }) => {
+      const message = await inbox.waitForCodeSince(address, inbox.lastSendTime(address));
+      return { code: message.code };
+    },
+  }),
+  { mutates: false },
+);
+```
+
+This inbox service records when it sent the last code and waits for a message
+received after that, so its input stays the address and calling it again
+returns the same message. A tool that returns the newest email it finds can
+return last run's email instead.
+</Accordion>
+
+To keep a read-only tool replayable:
+
+- **Use stable, plain JSON inputs.** Pass values that stay the same across
+  runs, such as text from the instruction or a
+  [`unique()`](/reference/agent#unique) param. A `unique()` value passed as a
+  number makes the call a gap, so pass it as text to keep the step replaying.
+  Input must be plain JSON of at most 16 KB, with each string at most 4,096
+  characters, no class instances (such as a `Date`), and no values read from
+  the screen, a screenshot, or the current date. Otherwise e2e records the
+  call as a gap and stops recording there.
+- **Return stable, plain JSON outputs.** Leave out fields that change on every
+  run and don't matter to the step, such as timestamps or generated IDs. A
+  [`unique()`](/reference/agent#unique) value in tool output matches across
+  runs only when it is the entire string, not part of a longer string like
+  `order-<id>`. Output that holds a configured secret, or values JSON can't
+  hold (such as a cycle or a `bigint`), makes the call a gap.
+- **Avoid options and patterns that force a gap.** e2e records a call as a gap
+  and stops recording there for a tool with `needsApproval` or `toModelOutput`,
+  no `inputSchema`, a `jsonSchema()` schema without `validate`, a call that ran
+  at the same time as an action or a mutating tool, or a tool a
+  [custom executor](/executors#replay-cache) brings itself.
+
+<Accordion title="Input, output, and schema edge cases">
+- **Plain JSON only.** Pass and return plain JSON so e2e can store the call.
+  Returning `undefined` stores as `null`.
+- **Calls that can't be stored.** If `inputSchema` throws while checking the
+  input, the call still runs, and e2e stops recording there. Any call e2e can't
+  store ends the recording as a gap and hands the step to the model there.
+</Accordion>
 
 ## Use a service from a tool
 
@@ -147,10 +227,8 @@ Return the `defineTool` value synchronously and call the service inside
 `execute`. e2e may call the function more than once, so don't start anything or
 keep state in it.
 
-A step that calls a tool that reads `services` replays from the
-[cache](/cache#limits-and-gaps) only up to that call, so the agent runs the tool
-live and reads fresh data, even with `mutates: false`. Under `cache.strict`,
-that call fails the step with `REPLAY_MISSING`, as any gap does.
+A [cached run](#cached-runs) runs the tool again, so it reads fresh data from
+the service.
 
 Return only what the step needs, such as the subjects rather than the whole emails.
 Configured secrets are redacted from tool results wherever they match, but
@@ -218,42 +296,9 @@ const captureEvidence = defineTool(
 - `attachScreenshot(pixels, label)` adds the image to the step's artifacts
   and returns its artifact id. A reused label gets a numbered file
   (`evidence-2.png`).
-
-## Read a node's computed style
-
-In a read-only tool, use `context.read` to measure a listed node's rendered
-style on the web engine:
-
-```ts
-const context = getToolContext(executionOptions);
-await context.observe();
-const result = await context.read({ id: nodeId }, {
-  style: ['color', 'font-weight', 'visibility', 'opacity'],
-});
-return result.style;
-```
-
-Pass the node's ID from the newest observation. The result contains only
-requested properties, with secret values redacted as in the tree.
-Values use the browser's computed CSS format, such as `rgb(255, 0, 0)` for red.
-
-Request properties from the [computed-style allow-list](/reference/engine#rendered-node-properties).
-Custom properties, generated content, selectors, and page code are rejected.
-
-Reads use the step's deadline and run in order with observations and actions,
-without taking an action slot. They measure the current value on the original
-element, and do not refresh the observation or wait for a value to change.
-Computed `visibility` and `opacity` describe the element's CSS, not whether
-another element covers it or an ancestor makes it invisible.
-
-| Error | When |
-| --- | --- |
-| `POLICY_DENIED` | A `mutates: true` tool calls `read`, or the engine has no `readStyle` method, as with the mobile engine. |
-| `INVALID_ARGUMENT` | The options or property names are invalid. |
-| `LOCATOR_NOT_FOUND` | No semantic observation exists, the latest one does not list the ID, or the element detached. Observe again before reading. |
-| `STEP_TIMEOUT` | The read exhausted the step's remaining time, including an engine timeout at the deadline. Catching the read error cannot make the step pass. |
-
-Use `platforms` on a test to skip targets without style reads.
+- A [cached run](#cached-runs) runs this tool again, and the `evidence` ID
+  it returns changes on every run, so replay stops there. Return a stable
+  value, such as `{ saved: true }`, to keep the step replaying.
 
 ## Device toolkits
 

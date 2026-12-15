@@ -308,7 +308,7 @@ describe('e2e models opencode-console', () => {
     const store = new MemoryCredentialStore({ 'opencode-console': login });
     const provider = createOpencodeConsoleProvider();
     vendor(api, {});
-    const models = await provider.models!(createOAuthFetch(provider, { store, userAgent: 'test' }));
+    const models = await provider.models(createOAuthFetch(provider, { store, userAgent: 'test' }));
     expect(api.requests[0]!.headers['x-org-id']).toBe('org_1');
     expect(models).toEqual([
       { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', detail: 'Zen, $2 in, $10 out per 1M, vision' },
@@ -349,7 +349,7 @@ describe('e2e models opencode-console', () => {
   });
 
   it('lists past a model it cannot read, and fails on a config that is not JSON', async () => {
-    const list = (body: string) => createOpencodeConsoleProvider().models!(async () => new Response(body));
+    const list = (body: string) => createOpencodeConsoleProvider().models(async () => new Response(body));
     const providers = { opencode: { models: { 'glm-5.3': { name: 7, cost: { input: 1.4, output: 4.4 } }, broken: null } }, 'opencode-go': 'go' };
     expect(await list(JSON.stringify({ config: { provider: providers } }))).toEqual([{ id: 'glm-5.3', detail: 'Zen, $1.4 in, $4.4 out per 1M' }]);
     await expect(list('<html>')).rejects.toMatchObject({ code: 'FLOW_FAILED', message: 'the OpenCode Console workspace config is not JSON' });

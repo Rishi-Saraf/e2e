@@ -49,9 +49,9 @@ function render(node: SemanticNode, depth = 0, out: string[] = []): string[] {
 /**
  * The title each iOS capture's location carries. A pushed screen's bar is
  * labelled with the back button (`Benchmark Examples`) and identified by its
- * own title; the tab bar and the PaymentSheet show no navigation bar. The
- * `swiftui-*` captures (`tests-capture/swiftui-bar`) give the bar no label,
- * and identify an untitled screen's bar by a Swift class name.
+ * own title; the tab bar shows no navigation bar. The `swiftui-*` captures
+ * (`tests-capture/swiftui-bar`) give the bar no label, and identify an
+ * untitled screen's bar by a Swift class name.
  */
 const IOS_TITLES: Record<string, string | undefined> = {
   'apple-pay': 'Apple Pay',
@@ -76,7 +76,7 @@ const IOS_TITLES: Record<string, string | undefined> = {
   'product-catalog': 'Product Catalog',
   'sequential-onboarding': 'Sequential Onboarding',
   'sticky-chrome-target': 'Sticky Chrome Target',
-  'stripe-paymentsheet': undefined,
+  'stripe-paymentsheet': 'Stripe PaymentSheet',
   'swiftui-compose': 'Compose',
   'swiftui-inbox': 'Inbox',
   'swiftui-message': 'Message',
@@ -107,14 +107,8 @@ function treeOf(file: string): string {
   return `${raw.truncated === true ? '# truncated\n' : ''}${render(root).join('\n')}\n`;
 }
 
-const platforms = existsSync(ROOT) ? readdirSync(ROOT).toSorted() : [];
-
 describe('captured device snapshots', () => {
-  it('has captures for both platforms', () => {
-    expect(platforms).toEqual(['android', 'ios']);
-  });
-
-  for (const platform of platforms) {
+  for (const platform of ['android', 'ios']) {
     const dir = path.join(ROOT, platform);
     const captures = readdirSync(dir).filter((file) => file.endsWith('.json')).toSorted();
     describe(platform, () => {

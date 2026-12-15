@@ -5,7 +5,6 @@
  */
 
 import type { ResolvedLimits } from '@e2e-dev/core/lib/config/agent';
-import { ENGINE_SPI_VERSION } from '@e2e-dev/core/lib/engine/contract';
 import type {
   Report1Document,
   ReportAttempt,
@@ -96,10 +95,7 @@ export function reportTarget(overrides: Partial<ReportTarget> = {}): ReportTarge
     index: 0,
     platform: 'web',
     environment: 'local',
-    engine: { name: 'playwright', version: '0.6.1', spiVersion: ENGINE_SPI_VERSION },
-    capabilities: [],
-    artifactCapabilities: [],
-    stateCapability: false,
+    engine: { name: 'playwright', version: '0.6.1' },
     ...overrides,
   };
 }

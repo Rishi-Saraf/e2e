@@ -1,0 +1,315 @@
+---
+title: context
+description: "e2e の context フィクスチャの API リファレンス。テスト専用のアプリクライアント、スクリーンとしてのタブやウィンドウ、2 人目のユーザー向けの context.create() を説明します。"
+---
+
+`context` フィクスチャは、アプリに対する 1 つの分離されたクライアントを表します。Web ではブラウザコンテキスト、Electron とデスクトップではアプリプロセス、デバイスではアプリそのものです。テストが受け取る `app`、`screen`、`agent` を保持し、タブやウィンドウを持つエンジンではアプリが開いた他のすべてのスクリーンも管理します。
+
+`e2e` 0.27.0 以降で、`@e2e-dev/web` 0.18.0、`@e2e-dev/electron` 0.2.0、`@e2e-dev/desktop` 0.2.0、または `@e2e-dev/mobile` 0.14.0 と組み合わせて利用できます。それ以前のリリースには `context` がなく、`screen` はアクティブなタブやウィンドウに追従します。
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByRole('button', 'Confirm').tap();
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+エンジンのパッケージから `test` をインポートすると、そのエンジンが追加するメンバーを含めて `context` と `screen` が型付けされます。
+
+## リファレンス
+
+### Context
+
+| メンバー | 戻り値 |
+| --- | --- |
+| [`name`, `target`](#name-target) | `string` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
+| [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
+| [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>` |
+| [`create`](#create) | `Promise<this>` |
+| [`close`](#dispose) | `Promise<void>` |
+
+`screens`、`waitForScreen`、`newScreen` は、[それらを備えるエンジン](#what-each-engine-has) でのみ存在します。
+
+#### `name`, `target`
+
+`name` はテスト自身のコンテキストでは `default`、テストが [`create`](#create) で作成したコンテキストでは指定した名前になります。`target` はそのコンテキストが実行されている設定ターゲットの名前です。
+
+#### `app`, `screen`, `agent`
+
+そのコンテキスト自身の [`app`](/reference/app)、[`screen`](/reference/screen)、[`agent`](/reference/agent) です。テスト自身のコンテキストでは、同名のフィクスチャと同一のオブジェクトです。
+
+```ts
+test('same objects', async ({ screen, context }) => {
+  expect(context.screen === screen).toBe(true);
+});
+```
+
+`screen` はテスト全体を通じて、そのコンテキストの [最初のスクリーン](#which-screen-a-call-goes-to) を指し続けます。
+
+#### `screens`
+
+開いているスクリーンを返します。先頭が `screen` で、そのあとに開かれた順で他のスクリーンが続きます。スクリーンが開くまで待機はしません。エンジンが一覧を取得できなかった場合は、`waitForScreen`、`screen.title`、`screen.isClosed` と同様にタイムアウトまでリトライします。
+
+```ts
+const all = await context.screens();
+const [receipt] = await context.screens({ title: /^Receipt/ });
+```
+
+- `title` はタイトルでスクリーンを絞り込みます。文字列はタイトル全体との完全一致、`RegExp` は正規表現で照合します。
+- `url` も同様に URL で絞り込みます。デスクトップウィンドウには URL がないため、どれにも一致しません。
+- 同じスクリーンはテスト全体を通じて同一のオブジェクトになるため、`===` で 2 つの結果を比較できます。
+
+| 送出エラー | 条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `title` と `url` 以外のオプションが指定された、または値が文字列でも `RegExp` でもない。 |
+
+#### `waitForScreen`
+
+トリガーを実行し、それによって開いたスクリーン（ポップアップ、新しいタブ、新しいウィンドウ）で解決します。
+
+```ts
+const settings = await context.waitForScreen(
+  () => screen.getByRole('button', 'Open settings').tap(),
+  { timeout: 10_000 }, // default: actionTimeout
+);
+```
+
+- 新しいスクリーンは [アクティブなスクリーン](#which-screen-a-call-goes-to) にはならず、`screen` も最初のスクリーンのまま変わりません。
+- トリガー実行前には開いていなかった最初のスクリーンを取得し、トリガーの完了後も待機を続けます。
+- タイムアウトは呼び出し時点から計測され、トリガー自身の実行時間も含まれます。
+- 印刷ダイアログやサインインポップアップのように、開いた直後に自動で閉じるスクリーンは捕捉できません。
+- トリガーが例外を投げた場合は、そのエラーで失敗します。
+- `context.waitForScreen` という名前のステップとして記録されます。
+
+アプリが自律的に開くスクリーンを待つ場合は、トリガーの代わりに [マッチャー](#screens) を渡します。すでに開いているものを含め、最初に一致した開いているスクリーンで解決し、見つからなければ開くまで待機します。
+
+```ts
+const updates = await context.waitForScreen({ title: 'Updates' });
+const docs = await context.waitForScreen({ url: /\/docs\// });
+```
+
+| 送出エラー | 条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | 第 1 引数が関数でも `title` または `url` を持つマッチャーでもない、あるいは `timeout` 以外のオプションが指定された。 |
+| `ACTION_FAILED` | 時間内に新しいスクリーン、または条件に一致するスクリーンが開かなかった。マッチャー指定時は、開いているスクリーンのタイトル一覧がメッセージに含まれます。 |
+
+#### `newScreen`
+
+Web 専用です。コンテキストの Cookie とストレージを共有する空のタブを開きます。アクティブなタブにも `screen` にもなりません。
+
+```ts
+const second = await context.newScreen();
+await second.goto('/settings');
+```
+
+#### `create`
+
+同じターゲット上にテストの別コンテキストを作成します。独自の Cookie、ストレージ、アプリデータを持つ 2 人目のユーザーとして扱えます。
+
+```ts
+test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await reviewer.app.open('/inbox');
+  await reviewer.screen.getByRole('link', 'Drafts').tap();
+});
+```
+
+| オプション | 型 | デフォルト |
+| --- | --- | --- |
+| `name` | `string` | 必須 |
+| `session` | `string` | - |
+
+- `name` はレポート上でコンテキストを識別する名前です。1〜64 文字の ASCII 英数字、`_`、`.`、`-` で構成し、そのテストで開いているコンテキストの中で一意である必要があります。大文字・小文字は区別されないため `Reviewer` と `reviewer` は同じ名前として扱われ、`default`、`video`、`launch-<n>` は拒否されます。
+- `session` はセットアップテストが保存したセッションです。セットアップテストを先に実行するため、テストの [`sessions`](/reference/test#sessions) または `session` オプションにその名前を列挙しておく必要があります。`session` を省略するとサインアウト状態で開始します。
+- Web エンジンでは、テスト自身のブラウザ内に 2 つ目のブラウザコンテキストを作成します。新しいブラウザは起動せず、ブラウザプロバイダーからのリースも発生しません。Electron では 2 つ目のアプリプロセスになります。ターゲットに設定されたアプリをそのまま使用し、アプリ起動コマンドは新たに実行しません。
+- 独自の `app`、`screen`、`agent` を持ち、テストのコンテキストと同じスクリーンメンバーを備えます。`browser` や `electron` フィクスチャは持たないため、各スクリーンの `url` や `evaluate`（Web ではさらに `goto`）を使ってください。
+- レポートではそのコンテキストのステップが `name` の下に一覧表示されます。テストで動画を録画している場合、動画は `video/<name>.webm`（後続パートは `video/<name>~part<n>.webm`）として保存されます。エージェントステップのリプレイ記録も個別に保持されます。
+- コンテキストを閉じたあとに同じ名前を再利用した場合、ファイルが混ざらないよう `<name>~2`、`<name>~3` のように分けて保存されます。
+- テストの終了時に自動で閉じます。[`close`](#dispose) で先に閉じることもできます。
+
+| 送出エラー | 条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | 上記のルールに違反する、またはすでに開いているコンテキストと重複する `name`、未知のオプション、あるいは名前として不正な `session`。 |
+| `INVALID_CONFIG` | `session` に指定されたセッション名が、テストの `sessions` にも `session` にも含まれていない。 |
+| `UNSUPPORTED_CAPABILITY` | テストあたり 1 コンテキストのみ対応のエンジン（デスクトップ、モバイル、および `connect.reconnectEndpoint` を使う Web ターゲット、`scope: 'attempt'` のブラウザプロバイダー、または `app` 付きの [smol](/integrations/smol) のように各ブラウザの隣でアプリを起動するプロバイダー）。また、`beforeAll`・`afterAll` フック内、およびテストによるクローズが行われない `e2e mcp` や [`openHost`](/reference/runner) セッションでも発生します。 |
+
+#### `close`
+
+`create` で作成したコンテキストを閉じ、その上で実行中の呼び出しをキャンセルします（キャンセルされた呼び出しは `CANCELLED` で失敗します）。2 回閉じても何も起きません。
+
+```ts
+await reviewer.close();
+```
+
+| 送出エラー | 条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | テスト自身のコンテキストに対して呼び出した場合（テスト自身のコンテキストはテスト終了時に閉じます）。 |
+
+### スクリーン
+
+スクリーンは Web ではタブ、Electron とデスクトップではウィンドウ、デバイスではアプリを表します。コンテキストの各スクリーンは [`screen` API](/reference/screen) 全体を備え、タブやウィンドウを持つエンジンではさらに次のメンバーを持ちます（各メンバーの有無は [各エンジンが備えるメンバー](#what-each-engine-has) を参照）。
+
+| メンバー | 戻り値 |
+| --- | --- |
+| [`title`](#screen-title) | `Promise<string>` |
+| [`isClosed`](#screen-isclosed) | `Promise<boolean>` |
+| [`isActive`](#screen-isactive) | `Promise<boolean>` |
+| [`activate`](#screen-activate) | `Promise<void>` |
+| [`close`](#screen-close) | `Promise<void>` |
+| [`url`](#screen-url) | `Promise<string>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
+| [`locator`](#screen-locator) | `Locator` |
+| [`evaluate`](#screen-evaluate) | `Promise<T>` |
+| [`reload`](#screen-reload) | `Promise<void>` |
+
+すべての呼び出しはバックグラウンドのまま対象のスクリーンに届きます。アクティブにするのは `activate()` だけです。`screen` フィクスチャ自身もこれらのメンバーを持ちます。
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('link', 'Receipt').tap());
+expect(await popup.title()).toBe('Receipt');
+await popup.getByRole('button', 'Print').tap();
+await popup.close();
+```
+
+#### `screen.title`
+
+ユーザーに見えるタイトル（ドキュメントのタイトル、またはウィンドウのタイトルバー）を返します。スクリーンが閉じたあとは `ACTION_FAILED`（`the screen has closed; context.screens() lists the open ones`）で失敗します。
+
+#### `screen.isClosed`
+
+スクリーンがすでに閉じているかどうかを返します。
+
+#### `screen.isActive`
+
+このスクリーンが [アクティブなスクリーン](#which-screen-a-call-goes-to) かどうかを返します。閉じたあとは `false` になります。
+
+#### `screen.activate`
+
+このスクリーンを [アクティブなスクリーン](#which-screen-a-call-goes-to) にします。Electron ではウィンドウを前面にも出します。`@e2e-dev/web` の headed ブラウザでは表示中のタブはそのままで、デスクトップでもウィンドウの前後位置は変わりません。`screen.activate` という名前のステップとして記録されます。
+
+#### `screen.close`
+
+スクリーンを閉じます。すでに閉じているスクリーンに対しては何もしません。`screen.close` という名前のステップとして記録されます。
+
+#### `screen.url`
+
+Web と Electron 専用です。ページの現在の URL を返します。
+
+#### `screen.goto`
+
+Web 専用です。[`browser.goto`](/reference/web#goto) がアクティブなタブを遷移させるのと同じオプションで、このタブを遷移させます。
+
+#### `screen.locator`
+
+Web と Electron 専用です。ロール、ラベル、テキスト、テスト ID のいずれでも指定できない要素に対する、このスクリーン上の CSS ロケーターを返します。Web では [`browser.locator`](/reference/web#locator) と同様に XPath と `{ within }` も受け取ります。
+
+#### `screen.evaluate`
+
+Web と Electron 専用です。このスクリーンのページ内で信頼済みテストコードを実行し、JSON で値を受け渡します。Web では [`browser.evaluate`](/reference/web#evaluate)、Electron では [ウィンドウの `evaluate`](/reference/electron#windows-and-the-active-window) のルールに従います。
+
+#### `screen.reload`
+
+Electron 専用です。ウィンドウのドキュメントを再読み込みし、読み込み完了後に解決します。
+
+```ts
+const theme = await popup.evaluate(() => localStorage.getItem('theme'));
+```
+
+## 呼び出しがどのスクリーンに届くか
+
+- `screen` と `app` はテスト全体を通じて最初のスクリーン（直近の起動、再起動、または `app.clearState()` のあとにアプリが最初に表示したタブやウィンドウ）に固定されます。ポップアップや 2 つ目のウィンドウが開いても移動しません。別のスクリーンがアクティブなときに `screen` 上のロケーターやアサーションが要素を見つけられなかった場合、エラーメッセージに `context.waitForScreen()` と `context.screens()` を案内するヒントが含まれます。
+- `context.screens()`、`waitForScreen()`、`newScreen()` から得たスクリーンは、どのスクリーンがアクティブかに関係なく、常にそのスクリーン自身を読み取り・操作します。
+- エージェント、エンジン固有のフィクスチャ（`browser`、`electron`、`desktop`）、およびそれらに対するマッチャー（`expect(browser).toHaveURL()` など）はアクティブなスクリーンを対象に動作します。`activate()` またはエージェントの `switch_tab` で切り替えない限り、最初のスクリーンがアクティブです。
+- 他のスクリーンが開いている状態で最初のスクリーンが閉じると、`screen` と `app` の呼び出しは `ACTION_FAILED` で失敗します。代わりに別のスクリーンを読み取ることはありません。`app.restart()` を呼ぶと新しい最初のスクリーンが開始されます。他のスクリーンをすべて閉じた場合も同様で、次に開くスクリーンが新しい最初のスクリーンになります。
+- ロケーターはそれを作成したスクリーンに属します。別のスクリーンのメソッドに渡すと `INVALID_LOCATOR` になります。`browser.locator()` のようにエンジンフィクスチャから作成したロケーターはどのスクリーンでも使えます。
+
+エンジンフィクスチャのタブ・ウィンドウ操作ハンドルは `e2e` 0.27.0 で非推奨となり、2027 年 6 月 7 日より前に削除されることはありません。
+
+| 非推奨 | 代わりに使う API |
+| --- | --- |
+| `browser.tabs()`, `electron.windows()`, `desktop.windows()` | `context.screens()` |
+| `browser.waitForPopup()`, `electron.waitForWindow()`, `desktop.waitForWindow()` | `context.waitForScreen(trigger)`（エージェントやエンジンフィクスチャで操作する必要がある場合は続けて `activate()`） |
+| `electron.window()`, `desktop.window()` | `context.waitForScreen({ title, url })` |
+| `browser.newTab()` | `context.newScreen()`、続けて `activate()` |
+| `electron.activeWindow()` | スクリーン上の `isActive()` |
+| `BrowserTab`, `ElectronWindow`, `DesktopWindow`, `WindowMatcher` | `WebScreen`, `ElectronScreen`, `WindowScreen`, `ScreenMatcher` |
+
+タブやウィンドウを待つ非推奨の呼び出しは、対象を自動的にアクティブにします。`context.waitForScreen()` はアクティブにしません。
+
+ポップアップ内でエージェントを動作させるには、先にアクティブにします。
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+await popup.activate();
+await agent.act('Pay with the saved card');
+```
+
+## 各エンジンが備えるメンバー
+
+| メンバー | Web | Electron | Desktop | Mobile |
+| --- | --- | --- | --- | --- |
+| `context.screens`, `context.waitForScreen` | あり | あり | あり | - |
+| `context.newScreen` | あり | - | - | - |
+| スクリーン上の `title`, `isClosed`, `isActive`, `activate`, `close` | あり | あり | あり | - |
+| スクリーン上の `url`, `locator`, `evaluate` | あり | あり | - | - |
+| スクリーン上の `goto` | あり | - | - | - |
+| スクリーン上の `reload` | - | あり | - | - |
+| スクリーン上の [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) | - | - | - | あり |
+| `context.create` | あり | あり | - | - |
+| `context.create({ session })` | あり | - | - | - |
+
+エンジンのパッケージから `test` をインポートしている場合、`-` のメンバーは型エラーになります。例外として `context.create({ session })` は Electron でもコンパイルは通りますが、Electron ではセットアップテストでセッションを保存できません。新しいブラウザコンテキストを作れない Web ターゲットでの `context.create()` や、テスト自身のコンテキストに対する `close()` はコンパイルは通り、実行時に失敗します。
+
+モバイルターゲットのスクリーンは 1 つだけです。Electron とデスクトップエンジンはセッションを保存しません。
+
+## 型定義
+
+```ts
+export interface Context {
+  readonly name: string;
+  readonly target: string;
+  readonly app: App;
+  readonly agent: Agent;
+  readonly screen: Screen;
+  create(options: ContextOptions): Promise<this>;
+  close(): Promise<void>;
+}
+
+export interface ContextOptions {
+  name: string;
+  session?: string;
+}
+
+export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context {
+  readonly screen: S;
+  screens(match?: ScreenMatcher): Promise<readonly S[]>;
+  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
+  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
+}
+
+export interface WindowScreen extends Screen {
+  title(): Promise<string>;
+  isClosed(): Promise<boolean>;
+  isActive(): Promise<boolean>;
+  activate(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface ScreenMatcher {
+  title?: string | RegExp;
+  url?: string | RegExp;
+}
+```
+
+`@e2e-dev/web` は `WebContext` と `WebScreen`、`@e2e-dev/electron` は `ElectronContext` と `ElectronScreen`、`@e2e-dev/desktop` は `DesktopContext`、`@e2e-dev/mobile` は `MobileContext`、`MobileScreen`、`MobileKeyboard` をエクスポートします。
+
+## 関連ページ
+
+すべてのスクリーン共通のクエリとアクションは [`screen`](/reference/screen) を参照してください。`browser` フィクスチャのタブメソッドは [タブ](/reference/web#tabs)、2 人目のユーザーを使う例は [認証](/authentication#two-users-in-one-test) にあります。

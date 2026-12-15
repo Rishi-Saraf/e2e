@@ -32,9 +32,9 @@ const LOG_HELPER =
  */
 function config(
   app = '',
-  disposal = `log(context.reuseSignal === undefined || context.reuseSignal.aborted ? 'dispose.final' : 'dispose.reusable');
-      await new Promise((resolve) => setImmediate(resolve));`,
-  endAttempt = '',
+  disposal = `log(options.reuseSignal === undefined || options.reuseSignal.aborted ? 'dispose.final' : 'dispose.reusable');
+        await new Promise((resolve) => setImmediate(resolve));`,
+  close = '',
 ): string {
   return `import { appendFileSync } from 'node:fs';
 import type { E2EConfig } from 'e2e';
@@ -48,17 +48,26 @@ export default {
   targets: [{ name: 'fake', engine: defineEngine({
     name: 'signal-fake',
     version: '1.0.0',
-    spiVersion: 1,
     platform: 'ios',
-    async prepare() { log('prepare'); },
-    async finish() { log('finish'); },
-    async init() { log('init'); },
-    async startAttempt() { log('startAttempt'); },
-    async endAttempt() { log('endAttempt'); ${endAttempt} },
-    async dispose(context) { log('dispose'); ${disposal}
-      log('dispose.end'); },
-    async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
-    async locate() { return [node]; },
+    async prepare() {
+      log('prepare');
+      return { async dispose() { log('finish'); } };
+    },
+    async start() {
+      log('start');
+      return {
+        async open() {
+          log('open');
+          return {
+            async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
+            async locate() { return [node]; },
+            async dispose() { log('close'); ${close} },
+          };
+        },
+        async dispose(options) { log('dispose'); ${disposal}
+          log('dispose.end'); },
+      };
+    },
   }), ${app} }],
   timeout: 60_000,
   cleanupTimeout: ${CLEANUP_TIMEOUT_MS},
@@ -161,8 +170,8 @@ test.afterEach(async () => {
   log('afterEach.end');
 });
 
-test('sleeps until interrupted', async ({ app }) => {
-  await app.open('/');
+test('sleeps until interrupted', async ({ screen }) => {
+  await screen.navigate('/');
   log('test.start');
   await new Promise((resolve) => setTimeout(resolve, 600_000));
 });
@@ -282,7 +291,7 @@ describe('interrupt signals against the CLI', () => {
         expect(code).toBe(130);
         // Well inside the 60 s test timeout: the interrupt, not the timeout, ended the body.
         expect(elapsed).toBeLessThan(20_000);
-        expect(run.events()).toEqual(['prepare', 'init', 'startAttempt', 'test.start', 'endAttempt', 'dispose', 'dispose.final', 'dispose.end', 'finish']);
+        expect(run.events()).toEqual(['prepare', 'start', 'open', 'test.start', 'close', 'dispose', 'dispose.final', 'dispose.end', 'finish']);
         expect(run.output()).toContain('interrupted: stopping the running test');
         expect(alive(run.workerPid)).toBe(false);
       }),
@@ -316,7 +325,7 @@ test('sleeps until interrupted', async () => {
         run.signalGroup('SIGINT');
 
         expect(await run.exit, run.output()).toBe(130);
-        expect(run.events()).toEqual(['prepare', 'init', 'startAttempt', 'test.start', 'afterEach.end', 'endAttempt', 'dispose', 'dispose.final', 'dispose.end', 'finish']);
+        expect(run.events()).toEqual(['prepare', 'start', 'open', 'test.start', 'afterEach.end', 'close', 'dispose', 'dispose.final', 'dispose.end', 'finish']);
         expect(run.output()).not.toContain('TimeoutOverflowWarning');
       }),
     60_000,
@@ -335,8 +344,8 @@ test('sleeps until interrupted', async () => {
   } },`, undefined, `
       const { existsSync, writeFileSync } = await import('node:fs');
       writeFileSync('exit-now', 'requested');
-      log('endAttempt.waiting');
-      while (!existsSync('endAttempt.release')) await new Promise((resolve) => setTimeout(resolve, 10));`),
+      log('close.waiting');
+      while (!existsSync('close.release')) await new Promise((resolve) => setTimeout(resolve, 10));`),
           'service.cjs': `const { appendFileSync, existsSync } = require('node:fs');
 ${LOG_HELPER}
 require('node:http').createServer((_request, response) => response.end('ready'))
@@ -357,9 +366,9 @@ setInterval(() => {
           expect(alive(servicePid)).toBe(true);
 
           run.child.kill('SIGINT');
-          await waitFor(() => run.events().includes('endAttempt.waiting'), 10_000, 'attempt teardown to request the app exit');
+          await waitFor(() => run.events().includes('close.waiting'), 10_000, 'attempt teardown to request the app exit');
           await waitFor(() => !alive(servicePid), 10_000, 'the managed app to exit during attempt teardown');
-          writeFileSync(path.join(run.projectDir, 'endAttempt.release'), 'released');
+          writeFileSync(path.join(run.projectDir, 'close.release'), 'released');
 
           expect(await run.exit, run.output()).toBe(130);
           const report = JSON.parse(readFileSync(path.join(run.projectDir, '.e2e', 'report.json'), 'utf8')) as Report1Document;
@@ -449,10 +458,10 @@ setInterval(() => {
     () => withRunningCli({
       files: {
         'e2e.config.ts': config('', `
-      if (context.reuseSignal === undefined || context.reuseSignal.aborted) throw new Error('reuse permission missing');
-      log('dispose.reusable');
-      await new Promise((resolve) => context.reuseSignal.addEventListener('abort', resolve, { once: true }));
-      log('dispose.revoked');`),
+        if (options.reuseSignal === undefined || options.reuseSignal.aborted) throw new Error('reuse permission missing');
+        log('dispose.reusable');
+        await new Promise((resolve) => options.reuseSignal.addEventListener('abort', resolve, { once: true }));
+        log('dispose.revoked');`),
         'tests/a.e2e.ts': `import { appendFileSync } from 'node:fs';
 import { test } from 'e2e';
 ${LOG_HELPER}

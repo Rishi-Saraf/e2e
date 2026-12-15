@@ -4,8 +4,9 @@
  * defines a single service.
  */
 
-import type { AgentTool, CopyableServiceValue, Service, ServiceMap, ServiceStartContext, ServiceValues, Target } from '@e2e-dev/core/lib/types';
-import type { AgentConfigEntry } from '@e2e-dev/core/lib/types/agent-config';
+import type { AgentTool, Target } from '@e2e-dev/core/lib/types';
+import type { CopyableServiceValue, Service, ServiceMap, ServiceStartContext, ServiceValues } from '../types/services.ts';
+import type { AgentsConfig } from '@e2e-dev/core';
 import type { E2EConfig } from '../run-types.ts';
 
 /** Each target with the keys `Target` doesn't have typed as `never`, so `defineConfig` refuses one, such as `platform`, as `satisfies E2EConfig` does. */
@@ -36,7 +37,7 @@ export function defineConfig<
  * start would still be an `E2EConfig`. A function's parameter is compared
  * one way, so `Values` must be assignable to what the factory reads.
  */
-type CheckedAgents<Values> = Readonly<Record<string, AgentConfigEntry<AgentTool | ((context: { readonly services: Values }) => AgentTool)> | undefined>>;
+type CheckedAgents<Values> = AgentsConfig<AgentTool | ((context: { readonly services: Values }) => AgentTool)>;
 
 /**
  * Returns `service` unchanged, preserving the inferred type that `start`

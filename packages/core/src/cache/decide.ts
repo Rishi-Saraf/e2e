@@ -16,10 +16,12 @@ import type { StepCacheInfo } from '../run/steps.ts';
  * Whether a trace establishes its own starting point by navigating first.
  * Such a trace needs no start-path precondition — and a trace with neither
  * anchor can never replay at all, so it is not worth writing. A resize
- * before the navigate does not depend on the route, so it is passed over.
+ * before the navigate does not depend on the route, so it is passed over,
+ * and so is a read-only tool call: one whose output follows the route
+ * hands the step over when it differs.
  */
 export function opensWithNavigate(trace: ActionTrace): boolean {
-  return trace.actions.find((action) => action.name !== 'tool' && action.name !== 'resize')?.name === 'navigate';
+  return trace.actions.find((action) => action.name !== 'tool' && action.name !== 'callTool' && action.name !== 'resize')?.name === 'navigate';
 }
 
 /**

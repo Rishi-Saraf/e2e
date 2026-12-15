@@ -14,11 +14,10 @@
     "engine": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "version", "spiVersion"],
+      "required": ["name", "version"],
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "spiVersion": { "const": 1 }
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 }
       }
     },
     "appIdentity": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
@@ -39,10 +38,8 @@
     "state": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["format", "version", "algorithm", "iv", "tag", "ciphertext"],
+      "required": ["algorithm", "iv", "tag", "ciphertext"],
       "properties": {
-        "format": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "version": { "type": "integer", "minimum": 1 },
         "algorithm": { "const": "A256GCM" },
         "iv": { "type": "string", "pattern": "^[A-Za-z0-9+/]{16}$" },
         "tag": { "type": "string", "pattern": "^[A-Za-z0-9+/]{22}==$" },

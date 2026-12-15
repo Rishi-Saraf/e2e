@@ -1,7 +1,7 @@
-/** `readPngSize`, the header read every engine reports a capture's size with. */
+/** `readPngSize`, the header read e2e takes an engine screenshot's size from. */
 
 import { describe, expect, it } from 'vitest';
-import { readPngSize } from '@e2e-dev/core/lib/engine/index';
+import { readPngSize } from '@e2e-dev/core/lib/internal/png';
 
 /** A 2x2 PNG; only its header matters here. */
 const PNG_2X2 = Uint8Array.from(

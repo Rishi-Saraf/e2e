@@ -6,9 +6,9 @@
  */
 
 import { isAbsolute, resolve } from 'node:path';
-import type { DeviceLease, DeviceProvider, DeviceRequest } from '@e2e-dev/mobile';
+import type { DeviceLease, DeviceProvider, DeviceRequest, ProviderRecordContext, ProviderRecording } from '@e2e-dev/mobile';
 import { agentDeviceLeases, agentDevicePlugin, type LeaseSelectors } from '@e2e-dev/mobile/lease';
-import { ConfigurationError, rejectUnknownKeys, type ProviderRecordContext, type ProviderRecording } from 'e2e/engine';
+import { ConfigurationError, rejectUnknownKeys } from 'e2e/engine';
 import { testmuCredentials } from './credentials.ts';
 import { DEFAULT_PROJECT, defaultSessionName } from './dashboard.ts';
 import { findSession, sessionVideoUrl, testmuApiEndpoint, type SessionRef } from './sessions.ts';

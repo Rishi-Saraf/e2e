@@ -10,9 +10,9 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Modal Flow"
                     group
                       group
-                        group "Open modal" #open-modal-button
+                        group "Open modal" #open-modal-button content-desc="Open modal"
                           text "Open modal"

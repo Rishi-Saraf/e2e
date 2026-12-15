@@ -1,32 +1,29 @@
 /** Focused typing validates the actual control inside open and recorded closed shadow roots. */
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Page } from 'playwright-core';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
-const surface = new PlaywrightSurface({});
-const signal = new AbortController().signal;
-const operation = () => ({ runId: 'focus', attemptId: 'focus-1', origin: 'test' as const, signal, timeoutMs: 5_000 });
-const cleanup = () => ({ signal, timeoutMs: 30_000 });
-let artifactsDir: string;
+const operation = () => call({ timeoutMs: 5_000 });
+let worker: WebWorker;
+let opened: OpenedHandle;
+let surface: PlaywrightSurface;
 let page: Page;
 
 beforeAll(async () => {
-  artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-keyboard-shadow-'));
-  await surface.init({ runId: 'focus', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
-  await surface.startAttempt({ attemptId: 'focus-1', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
-  await surface.open('about:blank', operation());
+  ({ worker } = await startWorker());
+  opened = await openHandle(worker);
+  surface = opened.handle;
+  await surface.navigate({ url: 'about:blank' }, operation());
   page = surface.requirePage();
 });
 
 beforeEach(async () => { await page.goto('about:blank'); });
 
 afterAll(async () => {
-  await surface.dispose(cleanup());
-  rmSync(artifactsDir, { recursive: true, force: true });
+  await opened.close();
+  await worker.dispose({ signal: AbortSignal.timeout(30_000) });
 });
 
 async function focusShadow(shadowMode: ShadowRootMode, markup: string): Promise<void> {
@@ -46,20 +43,20 @@ async function focusShadow(shadowMode: ShadowRootMode, markup: string): Promise<
 describe.each(['open', 'closed'] as const)('%s shadow focus', (mode) => {
   it.each(['<button>Stop</button>', '<input readonly value="kept">'])('refuses a noneditable focused leaf: %s', async (html) => {
     await focusShadow(mode, html);
-    await expect(surface.typeText('lost', { replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    await expect(surface.keyboard.type({ text: 'lost', replace: true }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     expect(await page.getAttribute('body', 'data-keys')).toBeNull();
     expect(await page.getAttribute('body', 'data-value')).toBeNull();
   });
 
   it('types into a nested editable leaf', async () => {
     await focusShadow(mode, '<input value="before">');
-    await surface.typeText('after', { replace: true }, operation());
+    await surface.keyboard.type({ text: 'after', replace: true }, operation());
     expect(await page.getAttribute('body', 'data-value')).toBe('after');
   });
 
   it('retains focused custom widgets that opt into keystrokes', async () => {
     await focusShadow(mode, '<div tabindex="0">Custom widget</div>');
-    await surface.typeText('a', { replace: false }, operation());
+    await surface.keyboard.type({ text: 'a', replace: false }, operation());
     expect(await page.getAttribute('body', 'data-keys')).toBe('1');
   });
 });
@@ -73,5 +70,5 @@ it('does not mistake the iframe host for an editable control when its button has
     await loaded;
     frame.contentDocument!.getElementById('stop')!.focus();
   });
-  await expect(surface.typeText('lost', { replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+  await expect(surface.keyboard.type({ text: 'lost', replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
 });

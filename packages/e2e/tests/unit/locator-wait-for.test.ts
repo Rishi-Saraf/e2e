@@ -28,11 +28,11 @@ afterEach(() => {
 });
 
 /** A screen whose node list starts as `initial` and becomes `later` after 1200 ms, counting every lookup. */
-function changingScreen(initial: readonly SemanticNode[], later: readonly SemanticNode[]) {
+async function changingScreen(initial: readonly SemanticNode[], later: readonly SemanticNode[]) {
   let nodes = initial;
   let lookups = 0;
   timers.push(setTimeout(() => (nodes = later), CHANGE_AFTER_MS));
-  const { screen, steps } = screenOver({
+  const { screen, steps } = await screenOver({
     locate: (expression) => {
       lookups += 1;
       return resolveExpression(expression, nodes);
@@ -58,7 +58,7 @@ describe('locator.waitFor states', () => {
     ['hidden', [banner], [hiddenBanner]],
     ['hidden', [banner], []],
   ] as const)('waits for %s until the node changes after 1200 ms', async (state, initial, later) => {
-    const { banner: locator, steps } = changingScreen(initial, later);
+    const { banner: locator, steps } = await changingScreen(initial, later);
     expect(await timed(locator, { state })).toBeGreaterThanOrEqual(CHANGE_AFTER_MS - 50);
     expect(steps.all()).toEqual([
       expect.objectContaining({ api: 'locator.waitFor', label: `getByTestId("banner") → ${state}`, status: 'passed' }),
@@ -71,12 +71,12 @@ describe('locator.waitFor states', () => {
     ['visible', [banner]],
     ['hidden', []],
   ] as const)('passes %s at once when the state already holds', async (state, nodes) => {
-    const { banner: locator } = changingScreen(nodes, nodes);
+    const { banner: locator } = await changingScreen(nodes, nodes);
     expect(await timed(locator, { state })).toBeLessThan(CHANGE_AFTER_MS);
   });
 
   it('attached accepts a hidden node that visible keeps waiting for', async () => {
-    const { banner: locator } = changingScreen([hiddenBanner], [hiddenBanner]);
+    const { banner: locator } = await changingScreen([hiddenBanner], [hiddenBanner]);
     await locator.waitFor({ state: 'attached' });
     await expect(locator.waitFor({ state: 'visible', timeout: 100 })).rejects.toMatchObject({
       code: 'LOCATOR_NOT_FOUND',
@@ -88,7 +88,7 @@ describe('locator.waitFor states', () => {
     ['attached', []],
     ['detached', [hiddenBanner]],
   ] as const)('times out %s with LOCATOR_NOT_FOUND when the state never holds', async (state, nodes) => {
-    const { banner: locator } = changingScreen(nodes, nodes);
+    const { banner: locator } = await changingScreen(nodes, nodes);
     await expect(locator.waitFor({ state, timeout: 100 })).rejects.toMatchObject({
       code: 'LOCATOR_NOT_FOUND',
       message: `locator did not become ${state}: getByTestId("banner")`,
@@ -97,7 +97,7 @@ describe('locator.waitFor states', () => {
 
   it('fails every state at once on several matches', async () => {
     const twin: SemanticNode = { ...banner, ref: { id: 'twin', revision: '' } };
-    const { banner: locator } = changingScreen([banner, twin], [banner, twin]);
+    const { banner: locator } = await changingScreen([banner, twin], [banner, twin]);
     for (const state of ['attached', 'detached', 'visible', 'hidden'] as const) {
       await expect(locator.waitFor({ state, timeout: 1_000 })).rejects.toMatchObject({ code: 'LOCATOR_AMBIGUOUS' });
     }
@@ -113,7 +113,7 @@ describe('locator.waitFor validation', () => {
     [{ timeoutMs: 100 }, 'waitFor options has no key "timeoutMs" (now "timeout"); it takes state, timeout'],
     ['visible', 'waitFor options must be a plain object'],
   ])('rejects %j before any lookup or step', async (options, message) => {
-    const { banner: locator, steps, lookups } = changingScreen([], []);
+    const { banner: locator, steps, lookups } = await changingScreen([], []);
     await expect(locator.waitFor(invalid(options))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message });
     expect(lookups()).toBe(0);
     expect(steps.all()).toEqual([]);
@@ -122,10 +122,10 @@ describe('locator.waitFor validation', () => {
 
 describe('a slow last read', () => {
   /** A screen whose every read takes 300 ms, bounded by its operation's budget, and whose banner shows up at 1050 ms. */
-  function slowScreen() {
+  async function slowScreen() {
     let nodes: readonly SemanticNode[] = [];
     timers.push(setTimeout(() => (nodes = [banner]), 1_050));
-    const { screen } = screenOver({
+    const { screen } = await screenOver({
       locate: (expression, operation) =>
         withTimeout(
           sleep(300).then(() => resolveExpression(expression, nodes)),
@@ -139,10 +139,10 @@ describe('a slow last read', () => {
   }
 
   it('still finishes past the deadline, so waitFor sees a node that showed up during it', async () => {
-    await expect(slowScreen().waitFor()).resolves.toBeUndefined();
+    await expect((await slowScreen()).waitFor()).resolves.toBeUndefined();
   });
 
   it('still finishes past the deadline, so an assertion sees a node that showed up during it', async () => {
-    await expect(expectFixture(slowScreen()).toBeVisible()).resolves.toBeUndefined();
+    await expect(expectFixture(await slowScreen()).toBeVisible()).resolves.toBeUndefined();
   });
 });

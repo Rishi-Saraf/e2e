@@ -28,7 +28,7 @@ describe('secret fill stale retry', () => {
       const origins: string[] = [];
       const fake = createFakeEngine({
         tree,
-        onStartAttempt: () => { tree.children = [field]; },
+        onOpen: () => { tree.children = [field]; },
         locate: () => tree.children.filter((node) => node.role === 'status'),
         perform: (_ref, action, operation) => {
           if (action.kind !== 'fill') throw new Error('expected fill');

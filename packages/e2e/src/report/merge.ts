@@ -91,8 +91,8 @@ function sameOrigin(first: string | undefined, other: string | undefined, sameCo
 }
 
 function engineIdentity(target: Target): string {
-  const { name, version, spiVersion } = target.engine;
-  return JSON.stringify([name, version, spiVersion, target.capabilities.toSorted(), target.artifactCapabilities.toSorted(), target.stateCapability]);
+  const { name, version } = target.engine;
+  return JSON.stringify([name, version]);
 }
 
 function checkRun(first: Run, other: Run, index: number, warnings: string[]): void {
@@ -246,6 +246,7 @@ export function mergeShardReports(shards: readonly ShardInput[], ci?: CiInfo): M
       ...(run.ci === undefined ? {} : { ci: run.ci }),
       ...(run.changes === undefined ? {} : { changes: run.changes }),
       ...(run.filters === undefined ? {} : { filters: run.filters }),
+      ...(run.systemLoad === undefined ? {} : { systemLoad: run.systemLoad }),
     })),
   };
   return {

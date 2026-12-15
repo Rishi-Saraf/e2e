@@ -170,6 +170,19 @@ export function selectedTarget(targetIds: ReadonlySet<string>, value: string | n
   return value != null && targetIds.size > 1 && targetIds.has(value) ? value : undefined;
 }
 
+/** A runner overload warning; `shard` is the merged shard's index, absent for the run's own. */
+export interface LoadWarning {
+  readonly shard?: number;
+  readonly text: string;
+}
+
+/** The runner's overload warnings: the run's own, then each merged shard's. */
+export function loadWarnings(run: Run): LoadWarning[] {
+  const own = run.systemLoad?.warning === undefined ? [] : [{ text: run.systemLoad.warning }];
+  const shards = (run.merge?.shards ?? []).flatMap(({ index, systemLoad }) => (systemLoad?.warning === undefined ? [] : [{ shard: index, text: systemLoad.warning }]));
+  return [...own, ...shards];
+}
+
 /**
  * The status tabs to render, in `STATUS_FILTERS` order: every status with
  * results, plus the active one even at 0, so a filter never strands itself

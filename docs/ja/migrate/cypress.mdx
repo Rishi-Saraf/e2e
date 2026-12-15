@@ -91,10 +91,10 @@ describe('todos', () => {
 | Cypress | e2e |
 | --- | --- |
 | `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `app.open(path)`、`browser.reload()`、`browser.setViewport({ width, height })`、`browser.setCookies()` |
-| `cy.screenshot()`, `cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`、`locator.screenshot('label')` |
+| `cy.screenshot()`, `cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`、`locator.screenshot('label')`。`fullPage` は `e2e` 0.27.0 から利用でき、`@e2e-dev/web` 0.18.0 が必要 |
 | `cy.get('[data-cy=x]')`, `.find('[data-cy=x]')` | `screen.getByTestId('x')`、`row.getByTestId('x')` |
 | `cy.get('css')` | Web 専用の `browser.locator('css')`。ロールやラベルを優先 |
-| `.find('css')` | `browser.locator('css', { within: subject })`。`subject` はロケーター |
+| `.find('css')` | `browser.locator('css', { within: subject })`。`subject` はロケーターで、`e2e` 0.27.0 と `@e2e-dev/web` 0.18.0 から利用できます。それより前のリリースでは 1 つのセレクターを指定します: `browser.locator('li.active >> .title')` |
 | `cy.contains('text')`, `cy.contains('li', 'text')` | `screen.getByText('text', { exact: false })`、`screen.getByRole('listitem').filter({ hasText: 'text' })` |
 | `.click()`, `.dblclick()`, `.clear()`, `.check()`, `.uncheck()`, `.focus()`, `.blur()`, `.first()`, `.last()`, `.scrollIntoView()` | 同じ |
 | `.rightclick()`, `.eq(n)`, `.selectFile(path)` | `.secondaryTap()`、`.nth(n)`、`.setInputFiles(path)` |
@@ -106,7 +106,7 @@ describe('todos', () => {
 | `.should($el => ...)` | 複数のアサーションには [`expect(fn).toPass()`](/reference/expect#retrying-a-block)、変化中の単一の値には [`expect.poll`](/reference/expect#polling-a-value) を使用 |
 | `have.text`, `contain`, `have.value`, `have.attr`, `have.length`, `not.exist` | `toHaveText`、`toContainText`、`toHaveValue`、`toHaveAttribute`、`toHaveCount(n)`、`toHaveCount(0)` |
 | `cy.url().should('include', p)`, `cy.title()` | `expect(browser).toHaveURL(/p/)`、`expect(browser).toHaveTitle(t)` |
-| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`browser.name`](/reference/web#name-version)、`browser.name === 'firefox'`、`browser.version`。Chrome、Edge、Electron はすべて `chromium`。スキップするにはテスト本体で `test.skip(browser.name === 'firefox', reason)` |
+| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`browser.name`](/reference/web#metadata)、`browser.name === 'firefox'`、`browser.version`。Chrome、Edge、Electron はすべて `chromium`。スキップするにはテスト本体で `test.skip(browser.name === 'firefox', reason)` |
 | `Cypress.platform`, `Cypress.arch` | `process.platform`、`process.arch`。テストは Node で実行 |
 | `cy.intercept('/api/users', body)` | `browser.route('**/api/users', route => route.fulfill({ json: body }))`。アプリの URL を基準に解決される URL の glob |
 | `cy.intercept('POST', '/api/users', body)` | `browser.route({ method: 'POST', url: '**/api/users' }, route => route.fulfill({ json: body }))` |
@@ -153,7 +153,7 @@ describe('todos', () => {
 | --- | --- |
 | `cy.wait(ms)` | 待ちたい状態へのロケーターアサーション |
 | `it`, `context`, `specify`, `xit` | `test`、`describe`、`test.skip` |
-| chai の `expect(x).to...`、`assert.*` | `expect(value)` の `toEqual`、`toStrictEqual`、`toContain`、`toMatchObject`、`toBeInstanceOf`、`toThrow`、または自分で `chai` をインポート |
+| chai の `expect(x).to...`、`assert.*` | `expect(value)` の `toEqual`、`toStrictEqual`、`toContain`、`toMatchObject`、`toBeInstanceOf`、`toThrow`、または自分で `chai` をインポート。`toStrictEqual`、`toBeInstanceOf`、`toThrow` は `e2e` 0.27.0 から利用できます |
 | `cy.window()`, `cy.document()`, `onBeforeLoad(win)` | JSON 値を使う `browser.evaluate` と `browser.addInitScript`。テストはページ内ではなく Node で実行 |
 | Mocha レポーター、`reporterOptions` | `list`、`dot`、`line`、`json`、`junit`、`markdown`、`ctrf`、`htmlReporter()`、`github()`、または独自の[レポーター](/reference/reporters) |
 | Cucumber の `.feature` ファイル、`file:preprocessor` | フィーチャーをテストに書き換え。TypeScript にプリプロセッサーは不要 |
@@ -183,7 +183,7 @@ describe('todos', () => {
   <Card title="基本概念" icon="pen-to-square" href="/core-concepts">
     決め打ちのセレクターに代わる、ゴール、アサーション、ロケーター。
   </Card>
-  <Card title="ブラウザの操作" icon="globe" href="/reference/web#the-browser-fixture">
+  <Card title="ブラウザの操作" icon="globe" href="/reference/web#the-browser">
     ルート、ダイアログ、ダウンロード、iframe、ページ内のコード実行。
   </Card>
 </CardGroup>

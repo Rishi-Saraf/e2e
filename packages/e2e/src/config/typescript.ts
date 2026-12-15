@@ -22,31 +22,38 @@ import type { CompilerOptions } from './tsconfig.ts';
 
 const ownRequire = createRequire(import.meta.url);
 
-/** oxc's transformer and parser, loaded on first use. */
-let compiler: { transform: typeof OxcTransform; parser: typeof OxcParser } | undefined;
+let transform: typeof OxcTransform | undefined;
+let parser: typeof OxcParser | undefined;
 
 /**
- * oxc, loaded when the first file compiles rather than when e2e loads, so
- * a command that compiles nothing (`--version`, `--help`) still runs
- * without oxc's native binding. npm leaves that binding out with
- * `--omit=optional`, and from a lockfile written on another platform
- * (npm/cli#4828); the error names it and the way back.
+ * Load each native binding on first use. Most ES modules need only the
+ * transformer. CommonJS and the syntax checks below also need the parser.
+ * npm can leave out a binding with `--omit=optional` or a lockfile written
+ * on another platform (npm/cli#4828).
  */
-export function oxc(): { transform: typeof OxcTransform; parser: typeof OxcParser } {
-  if (compiler !== undefined) return compiler;
+function loadOxc(name: 'oxc-transform' | 'oxc-parser'): unknown {
   try {
-    compiler = { transform: ownRequire('oxc-transform') as typeof OxcTransform, parser: ownRequire('oxc-parser') as typeof OxcParser };
+    return ownRequire(name);
   } catch (cause) {
     const reason = (cause instanceof Error ? cause.message : String(cause)).split('\n')[0];
     // napi-rs's loader says so when no platform package is installed.
     const missingBinding = /Cannot find native binding/.test(String((cause as Error | undefined)?.message));
     const platform = `${process.platform}-${process.arch}`;
     const fix = missingBinding
-      ? `its native bindings for ${platform} (@oxc-transform/binding-${platform}* and @oxc-parser/binding-${platform}*) are not installed. npm skips it with --omit=optional, or when package-lock.json was written on another platform (npm/cli#4828): install again without --omit=optional, or delete package-lock.json and node_modules and run npm install`
+      ? `its native binding for ${platform} (@${name}/binding-${platform}*) is not installed. npm skips it with --omit=optional, or when package-lock.json was written on another platform (npm/cli#4828): install again without --omit=optional, or delete package-lock.json and node_modules and run npm install`
       : `it could not be loaded (${reason})`;
     throw new InfrastructureError('TYPESCRIPT_COMPILER_UNAVAILABLE', `e2e compiles TypeScript with oxc, and ${fix}`, { cause });
   }
-  return compiler;
+}
+
+/** The parser shared by the loader and `e2e init`'s config inspection. */
+export function oxcParser(): typeof OxcParser {
+  return parser ??= loadOxc('oxc-parser') as typeof OxcParser;
+}
+
+/** The transformer shared by the loader and MCP draft fixture detection. */
+export function oxcTransform(): typeof OxcTransform {
+  return transform ??= loadOxc('oxc-transform') as typeof OxcTransform;
 }
 
 /** The first ECMAScript edition that defines class fields rather than assigning them. */
@@ -129,7 +136,7 @@ function rejectUnsupportedSyntax(file: string, source: string, kind: CompiledExt
   const mayHold =
     (commonJs && /\b(?:import|export)\b/.test(source)) || /\baccessor\b/.test(source) || (!legacyDecorators && /(?:^|[\s(,;{}])@[A-Za-z_$]/m.test(source));
   if (!mayHold) return;
-  const parsed = oxc().parser.parseSync(file, source, { lang: kind.lang, sourceType: kind.format });
+  const parsed = oxcParser().parseSync(file, source, { lang: kind.lang, sourceType: kind.format });
   const problems: { start: number; message: string }[] = [];
   if (commonJs) {
     for (const declaration of parsed.module.staticImports) {
@@ -143,7 +150,7 @@ function rejectUnsupportedSyntax(file: string, source: string, kind: CompiledExt
       problems.push({ start: declaration.start, message: 'a .cts file is CommonJS, and e2e does not turn an export declaration into module.exports: write `export = ...`' });
     }
   }
-  const { Visitor } = oxc().parser;
+  const { Visitor } = oxcParser();
   new Visitor({
     AccessorProperty(node) {
       problems.push({ start: node.start, message: '`accessor` class fields (auto-accessors) are not supported: oxc, which compiles e2e\'s TypeScript, does not lower them yet; write a getter and setter over a private field' });
@@ -187,7 +194,7 @@ const HOOKED_REQUIRE = `require = globalThis[Symbol.for(${JSON.stringify(HOOKED_
  *   and the source map gains an unmapped line there.
  */
 function runnableCommonJs(file: string, code: string, mappings: string): { code: string; mappings: string } {
-  const { program } = oxc().parser.parseSync(file, code, { lang: 'js', sourceType: 'commonjs' });
+  const { program } = oxcParser().parseSync(file, code, { lang: 'js', sourceType: 'commonjs' });
   let runnable = code;
   for (const statement of program.body) {
     if (statement.type === 'ExportNamedDeclaration' && statement.declaration === null && statement.source === null && statement.specifiers.length === 0) {
@@ -297,7 +304,7 @@ function inlineSourceMap(base64: string): EncodedSourceMap | undefined {
  */
 export function compileTypeScript(file: string, source: string, kind: CompiledExtension, compilerOptions: CompilerOptions): string {
   rejectUnsupportedSyntax(file, source, kind, compilerOptions);
-  const result = oxc().transform.transformSync(file, source, {
+  const result = oxcTransform().transformSync(file, source, {
     ...transformOptions(compilerOptions),
     lang: kind.lang,
     sourceType: kind.format,

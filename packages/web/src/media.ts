@@ -1,7 +1,7 @@
 /**
  * The CSS media features the engine emulates: one set of values from
  * `web({ colorScheme, reducedMotion })` for every attempt, and the same names
- * on `browser.emulateMedia()` for the rest of one.
+ * on `context.emulateMedia()` for the rest of one.
  */
 
 import { describe } from './support.ts';
@@ -36,7 +36,7 @@ export function mediaProblem(where: (key: keyof WebMedia) => string, key: keyof 
   return `${where(key)} must be ${names.slice(0, -1).join(', ')}${names.length > 2 ? ',' : ''} or ${names.at(-1)}, got ${describe(value)}`;
 }
 
-/** The step label of a `browser.emulateMedia` call: the features it sets, read defensively since the label runs before validation. */
+/** The step label of a `context.emulateMedia` call: the features it sets, read defensively since the label runs before validation. */
 export function mediaLabel(media: unknown): string {
   if (typeof media !== 'object' || media === null) return '';
   return MEDIA_KEYS.flatMap((key) => {

@@ -41,7 +41,7 @@ test('checkout summary', async ({ screen }) => {
 
 - इंजन का दिया कोई बिल्ट-इन फ़िक्स्चर अपने मैचर दे सकता है, जैसे
   `expect(browser).toHaveURL()`। ऐसा फ़िक्स्चर `Expectable<E>` होता है: उसका
-  इंजन [`expectable`](/reference/engine#contributed-fixtures) से मैचर सेट `E`
+  इंजन [`expectable`](/reference/engine#extensions) से मैचर सेट `E`
   जोड़ता है, और `expect(fixture)` उसे लौटाता है।
 - बाकी हर आर्ग्युमेंट को वैल्यू मैचर मिलते हैं, प्रॉमिस समेत। प्रॉमिस का नतीजा
   `expect` में देने से पहले उसे await करें।

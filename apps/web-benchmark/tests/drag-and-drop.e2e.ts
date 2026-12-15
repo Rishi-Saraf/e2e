@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('drag and drop', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/drag-and-drop');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/drag-and-drop');
   });
 
   test('an out-of-order item resets the dropzone', async ({ screen }) => {

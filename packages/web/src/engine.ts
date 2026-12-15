@@ -1,60 +1,71 @@
 /**
- * The Playwright engine for e2e: a browser body built with the
- * public `defineEngine`, validated by the same rules and graded by the same
+ * The Playwright engine for e2e: a browser body built with the public
+ * `defineEngine`, validated by the same rules and graded by the same
  * capabilities as any other engine. Core imports nothing from here; this
- * package imports the contract from `@e2e-dev/core/engine` and contributes the `browser`
- * fixture the way a device engine contributes `device`.
+ * package imports the contract from `@e2e-dev/core/engine` and adds
+ * the browser's members flat on `context`, and `locator` and `frameLocator` on each screen.
  */
 
 import type { BrowserContext, Page } from 'playwright-core';
 import {
   ConfigurationError,
   defineEngine,
-  isSecret,
-  LOCATOR_ACTION_KINDS,
-  POINTER_ACTION_KINDS,
   rejectUnknownKeys,
-  type EngineAppCheckInfo,
+  type Engine,
   type EngineAppDeclaration,
-  type EngineHandle,
-  type EngineIsolation,
+  type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
 import { createRequire } from 'node:module';
-import type { WebFixtures } from './fixtures.ts';
-import { asBrowserProvider, type BrowserProvider } from './provider.ts';
-import { PlaywrightSurface, type WebOptions } from './surface.ts';
-import { createBrowserFixture } from './browser.ts';
-import { createScreenMembers, createScreens } from './screens.ts';
+import type { WebExtension } from './fixtures.ts';
+import { persistentMode, type WebOptions } from './options.ts';
+import { asBrowserProvider, type BrowserProvider, type WebWorkerData } from './provider.ts';
+import { PlaywrightSurface } from './surface.ts';
 import { validateInitScripts } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaProblem } from './media.ts';
 import { FIELD_VALUE_CONTROL, headerProblem, originProblem } from './protected-app.ts';
 import { validatePermissions } from './permissions.ts';
 import { BROWSER_NAMES, isBrowserName } from './browser-connection.ts';
+import { invalidState } from './support.ts';
+import { doctorWeb, openHandles, prepareWeb, WebWorker, webSettings, type WebSettings } from './worker.ts';
 
 /** App fields only a device target reads. */
-const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments'] as const;
+const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments', 'linkBase'] as const;
 
-/** Creates one Playwright engine: one browser per worker, one context per attempt. */
-const surfaces = new WeakMap<EngineHandle, PlaywrightSurface>();
+/** Every app field a web() target reads: core's own, and the permissions its contexts are granted. */
+const WEB_APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'permissions'] as const;
+
+/** The settings behind each handle `web()` made, so `surfaceOf(engine)` finds the contexts it opened. */
+const settingsOf = new WeakMap<object, WebSettings>();
 
 /**
- * The live browser objects behind a `web()` handle, for agent-side code
- * that replaces the toolset wholesale (spec chapter 16) and drives the page with
- * its own Playwright tooling. Both accessors read the current attempt: the
- * context exists from `startAttempt`, the page from the first `app.open()` or
- * `browser.goto()`, and either throws `INVALID_STATE` before that. The harness
- * remains the notary for what it witnesses; a caller here acts out of band.
+ * The live browser objects behind a `web()` context, for agent-side code
+ * that replaces the toolset wholesale and drives the page with its own
+ * Playwright tooling. Both accessors read the context when they are called:
+ * the page exists from the first navigation (`screen.navigate()`,
+ * `browser.goto()`, or `app.open()`), and either
+ * throws `INVALID_STATE` when the context has closed. The harness remains the
+ * notary for what it witnesses; a caller here acts out of band.
  */
 export interface PlaywrightLiveSurface {
   readonly page: () => Page;
   readonly context: () => BrowserContext;
 }
 
-/** The live surface of a handle this module created, or undefined for any other engine. */
-export function surfaceOf(engine: EngineHandle): PlaywrightLiveSurface | undefined {
-  const surface = surfaces.get(engine);
-  if (surface === undefined) return undefined;
-  return { page: () => surface.requirePage(), context: () => surface.requireContext() };
+/**
+ * The live surface of `web()`'s engine handle, the first context it has
+ * open in this process (the test's own), or of one opened handle; undefined
+ * for any other engine or value.
+ */
+export function surfaceOf(engine: unknown): PlaywrightLiveSurface | undefined {
+  if (engine instanceof PlaywrightSurface) return { page: () => engine.requirePage(), context: () => engine.requireContext() };
+  const settings = typeof engine === 'object' && engine !== null ? settingsOf.get(engine) : undefined;
+  if (settings === undefined) return undefined;
+  const current = (): PlaywrightSurface => {
+    const [first] = openHandles(settings);
+    if (first === undefined) throw invalidState('no context of this web() engine is open in this process: read it while a test runs on the target');
+    return first;
+  };
+  return { page: () => current().requirePage(), context: () => current().requireContext() };
 }
 
 /**
@@ -62,15 +73,10 @@ export function surfaceOf(engine: EngineHandle): PlaywrightLiveSurface | undefin
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface WebEngine<Platform extends string = string, Isolation extends EngineIsolation = EngineIsolation>
-  extends EngineHandle<WebFixtures, Platform, Isolation> {}
+export interface WebEngine extends Engine<WebWorkerData, 'web', WebExtension> {}
 
-export function web(options: WebOptions = {}): WebEngine<'web', 'attempt'> {
-  return engineOn(options, undefined);
-}
-
-/** The engine of `options`; on the browser of `host` when given, for a second context of its test. */
-function engineOn(options: WebOptions, host: PlaywrightSurface | undefined): WebEngine<'web', 'attempt'> {
+/** Creates one Playwright engine: one browser per worker, one browser context per open handle. */
+export function web(options: WebOptions = {}): WebEngine {
   if ('allowedOrigins' in options) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -81,6 +87,12 @@ function engineOn(options: WebOptions, host: PlaywrightSurface | undefined): Web
     throw new ConfigurationError(
       'INVALID_CONFIG',
       "web({ video }) was renamed web({ screencast }): it takes { size?, quality? } for the page screencast; which attempts record is the video mode on the config or a target",
+    );
+  }
+  if ('basicAuth' in options) {
+    throw new ConfigurationError(
+      'INVALID_CONFIG',
+      "web({ basicAuth }) moved to the target's app: app: { url, basicAuth: { username, password } }",
     );
   }
   rejectUnknownKeys('web()', options, WEB_OPTION_KEYS);
@@ -99,8 +111,7 @@ function engineOn(options: WebOptions, host: PlaywrightSurface | undefined): Web
     );
   }
   if (options.headers !== undefined) validateHeaders(options.headers);
-  if (options.basicAuth !== undefined) validateBasicAuth(options.basicAuth);
-  if (options.credentialOrigins !== undefined) validateCredentialOrigins(options);
+  if (options.credentialOrigins !== undefined) validateCredentialOrigins(options.credentialOrigins);
   if (options.testIdAttribute !== undefined) validateTestIdAttribute(options.testIdAttribute);
   if (options.chromiumSandbox !== undefined) validateChromiumSandbox(options.chromiumSandbox);
   if (options.userAgent !== undefined) validateUserAgent(options.userAgent, options.headers);
@@ -112,92 +123,26 @@ function engineOn(options: WebOptions, host: PlaywrightSurface | undefined): Web
   if (options.deviceScaleFactor !== undefined) validateDeviceScaleFactor(options);
   if (options.screencast !== undefined) validateScreencast(options.screencast);
   if (options.webmcp !== undefined) validateWebmcp(options, provider);
-  const reconnecting = options.connect?.reconnectEndpoint !== undefined;
+  const settings = webSettings(options, provider);
   // A per-attempt lease rides the same persistent context as `reconnectEndpoint`, with the same limits.
-  const recoverable = reconnecting || provider?.scope === 'attempt';
-  const mode = provider === undefined ? 'connect.reconnectEndpoint' : `browser provider "${provider.name}" with scope "attempt"`;
+  const mode = persistentMode(settings);
   const creationOptions = CREATION_OPTION_KEYS.filter((key) => options[key] !== undefined);
-  if (recoverable && creationOptions.length > 0) {
+  if (mode !== undefined && creationOptions.length > 0) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
       `${mode} uses a persistent context; ${creationOptions.join(', ')} ${creationOptions.length === 1 ? 'requires' : 'require'} a newly created context`,
     );
   }
-  const surface = new PlaywrightSurface(options, host);
-  const handle = defineEngine<WebFixtures, 'web', 'attempt'>({
+  const handle = defineEngine<WebWorkerData, 'web', WebExtension>({
     name: 'web',
     version: ownVersion(),
-    spiVersion: 1,
     platform: 'web',
-    fileApps: true,
-    prepare: (info) => surface.prepare(info),
-    finish: (info) => surface.finish(info),
-    doctor: (info) => surface.doctor(info),
-    init: (info) => surface.init(info),
-    startAttempt: (context) => surface.startAttempt(context),
-    settleAttempt: (context) => surface.settleAttempt(context),
-    endAttempt: (context) => surface.endAttempt(context),
-    dispose: (context) => surface.dispose(context),
-    observe: (operation, observeOptions) => surface.observe(operation, observeOptions),
-    readStyle: (ref, properties, operation) => surface.readStyle(ref, properties, operation),
-    viewportIntersection: (ref, operation) => surface.viewportIntersection(ref, operation),
-    locate: (expression, operation) => surface.locate(expression, operation),
-    perform: (ref, action, operation) => surface.perform(ref, action, operation),
-    // A browser honors the SPI v1 actions plus blur, in-memory uploads, and multi-taps; `actions.ts` dispatches each.
-    actions: [...LOCATOR_ACTION_KINDS, 'blur', 'setInputFilePayloads', 'multiTap', 'scrollTo'],
-    // Playwright holds each modifier for the click.
-    tapModifiers: true,
-    // Playwright captures the whole page, and masks secure fields outside the viewport too.
-    fullPageScreenshots: true,
-    // A page takes every pointer action of the contract at a bare point too.
-    performAt: (point, action, operation) => surface.performAt(point, action, operation),
-    pointerActions: POINTER_ACTION_KINDS,
-    keyboard: {
-      type: (text, keyboardOptions, operation) => surface.typeText(text, keyboardOptions, operation),
-      press: (key, operation) => surface.pressKey(key, operation),
-    },
-    // `app.permissions: 'all'` grants every name the browser takes; see grantPermissions.
-    grantsAllPermissions: true,
-    // A provider or a CDP attach speaks CDP, so it takes Chromium's names.
-    validateApp: (app, info) => validateApp(app, info, options),
-    ...(isSecret(options.basicAuth?.password) ? { secrets: [options.basicAuth.password] } : {}),
-    session: {
-      open: (url, operation) => surface.open(url, operation),
-      back: (operation) => surface.back(operation),
-      resize: (size, operation) => surface.resize(size, operation),
-      switchTab: (index, operation) => surface.switchTab(index, operation),
-      closeTab: (index, operation) => surface.closeTabAt(index, operation),
-      restart: (operation) => surface.restart(operation),
-      reset: recoverable ? () => Promise.reject(persistentContextLimit('app.clearState()', mode, provider !== undefined)) : (operation) => surface.reset(operation),
-    },
-    artifacts: {
-      screenshot: (label, operation, screenshotOptions) => surface.screenshot(label, operation, screenshotOptions),
-      startVideo: (operation) => surface.startVideo(operation),
-      stopVideo: (operation) => surface.stopVideo(operation),
-    },
-    ...(recoverable
-      ? {}
-      : {
-          state: {
-            capture: (operation) => surface.captureState(operation),
-            restore: (state, operation) => surface.restoreState(state, operation),
-          },
-        }),
-    // A tab is a screen: a call that names one reads or acts on it in the background.
-    screens: createScreens(surface),
-    fixtures: {
-      browser: (context) => createBrowserFixture(surface, context),
-    },
-    members: {
-      screen: (context) => createScreenMembers(surface, context),
-    },
-    // A second browser context on the test's own browser: no second launch or lease. A persistent context is the one its browser has.
-    sibling: () => {
-      if (recoverable) throw persistentContextLimit('context.create()', mode, provider !== undefined);
-      return engineOn(options, host ?? surface);
-    },
+    validate: (app, validateOptions) => validateApp(app, validateOptions, options, mode),
+    prepare: (prepareOptions) => prepareWeb(settings, prepareOptions),
+    doctor: (doctorOptions) => doctorWeb(settings, doctorOptions),
+    start: (startOptions) => WebWorker.start(settings, startOptions),
   });
-  surfaces.set(handle, surface);
+  settingsOf.set(handle, settings);
   return handle;
 }
 
@@ -210,7 +155,6 @@ const WEB_OPTION_KEYS: readonly string[] = Object.keys({
   screencast: true,
   connect: true,
   headers: true,
-  basicAuth: true,
   credentialOrigins: true,
   testIdAttribute: true,
   userAgent: true,
@@ -223,27 +167,7 @@ const WEB_OPTION_KEYS: readonly string[] = Object.keys({
 } satisfies Record<keyof WebOptions, true>);
 
 /** The options applied when the engine creates a browser context, which a persistent context never is. */
-const CREATION_OPTION_KEYS = ['headers', 'basicAuth', 'userAgent', 'locale', 'timezoneId', 'deviceScaleFactor'] as const satisfies readonly (keyof WebOptions)[];
-
-/**
- * What a persistent context rules out, each with what it needs of the
- * browser context, which no persistent one gives, and what a per-attempt
- * lease has in its place: it starts every attempt on a fresh browser
- * already, and worker scope has both.
- */
-const PERSISTENT_CONTEXT_LIMITS = {
-  'app.clearState()': { needs: 'it replaces the browser context', leased: 'every attempt already starts on a fresh browser, and scope "worker" can clear one mid-test' },
-  'context.create()': { needs: 'it makes a second browser context', leased: 'scope "worker" can make one' },
-} as const;
-
-/** The refusal of `what` on a persistent context, named with its cause: `mode`. */
-function persistentContextLimit(what: keyof typeof PERSISTENT_CONTEXT_LIMITS, mode: string, leased: boolean): ConfigurationError {
-  const limit = PERSISTENT_CONTEXT_LIMITS[what];
-  return new ConfigurationError(
-    'UNSUPPORTED_CAPABILITY',
-    `${what} is unavailable with ${mode}: ${limit.needs}, and the attempt rides one persistent context${leased ? `; ${limit.leased}` : ''}`,
-  );
-}
+const CREATION_OPTION_KEYS = ['headers', 'userAgent', 'locale', 'timezoneId', 'deviceScaleFactor'] as const satisfies readonly (keyof WebOptions)[];
 
 /** True for a plain object; the shape both options take. Config runs as JavaScript, so the types alone are no guard. */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -303,33 +227,12 @@ function validateHeaders(headers: unknown): void {
   }
 }
 
-/** Refuses credentials the browser could not present: a missing field, or a `:` in the user name (RFC 7617). */
-function validateBasicAuth(basicAuth: unknown): void {
-  if (!isRecord(basicAuth)) {
-    throw new ConfigurationError('INVALID_CONFIG', 'web({ basicAuth }) must be an object with username and password');
-  }
-  rejectUnknownKeys('web({ basicAuth })', basicAuth, ['username', 'password']);
-  const { username, password } = basicAuth;
-  if (typeof username !== 'string' || username === '') {
-    throw new ConfigurationError('INVALID_CONFIG', 'web({ basicAuth }) requires a non-empty username string');
-  }
-  if (username.includes(':')) {
-    throw new ConfigurationError('INVALID_CONFIG', 'web({ basicAuth }) username must not contain ":"');
-  }
-  if (typeof password !== 'string' && !isSecret(password)) {
-    throw new ConfigurationError('INVALID_CONFIG', 'web({ basicAuth }) requires a password string or secrets.get(name)');
-  }
-}
-
 /**
- * Refuses extra credential origins without headers or basic auth to send
- * them, a list that is not an array, and any entry that is not an exact
- * `http:` or `https:` origin, naming the entry.
+ * Refuses a list of credential origins that is not an array, and any entry
+ * that is not an exact `http:` or `https:` origin, naming the entry. Whether
+ * there is anything to send them is the app's to say (`validateApp`).
  */
-function validateCredentialOrigins({ credentialOrigins, headers, basicAuth }: WebOptions): void {
-  if (headers === undefined && basicAuth === undefined) {
-    throw new ConfigurationError('INVALID_CONFIG', 'web({ credentialOrigins }) requires headers or basicAuth: it lists more origins that receive them');
-  }
+function validateCredentialOrigins(credentialOrigins: unknown): void {
   if (!Array.isArray(credentialOrigins)) {
     throw new ConfigurationError('INVALID_CONFIG', 'web({ credentialOrigins }) must be an array of origins such as "https://preview.example.com"');
   }
@@ -534,24 +437,27 @@ function validateChromiumSandbox(chromiumSandbox: unknown): void {
  * A browser target opens a URL: without `app.url` there is nothing for
  * `app.open()` to open, and the fields that describe an installed device app
  * have nothing to act on here. `permissions` must be ones `browser` grants.
+ * `persistent` names the persistent context the options ride, which takes
+ * no credentials: they are set when a context is created.
  */
-function validateApp(app: EngineAppDeclaration, { targetName, fileApp }: EngineAppCheckInfo, options: WebOptions): void {
+function validateApp(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions, options: WebOptions, persistent: string | undefined): void {
   for (const key of NATIVE_APP_KEYS) {
     if (app[key] !== undefined) {
-      throw new ConfigurationError(
-        'INVALID_CONFIG',
-        `target "${targetName}" declares app.${key}, which describes an installed device app; a web() target opens app.url`,
-      );
+      throw new ConfigurationError('INVALID_CONFIG', `declares app.${key}, which describes an installed device app; a web() target opens app.url`);
     }
   }
+  rejectUnknownKeys('app', app, WEB_APP_KEYS);
   if (app.url === undefined) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `target "${targetName}" needs app.url: web() opens the app at a URL, such as app: { url: 'http://localhost:3000' }`,
-    );
+    throw new ConfigurationError('INVALID_CONFIG', "needs app.url: web() opens the app at a URL, such as app: { url: 'http://localhost:3000' }");
   }
-  if (fileApp === true) validateFileApp(targetName, options);
-  if (app.permissions !== undefined) validatePermissions(targetName, typeof options.browser === 'string' ? options.browser : 'chromium', app.permissions);
+  if (fileApp === true) validateFileApp(options);
+  if (options.credentialOrigins !== undefined && options.headers === undefined && app.basicAuth === undefined) {
+    throw new ConfigurationError('INVALID_CONFIG', "web({ credentialOrigins }) requires web({ headers }) or the app's basicAuth: it lists more origins that receive them");
+  }
+  if (persistent !== undefined && app.basicAuth !== undefined) {
+    throw new ConfigurationError('INVALID_CONFIG', `${persistent} uses a persistent context; app.basicAuth requires a newly created context`);
+  }
+  validatePermissions(typeof options.browser === 'string' ? options.browser : 'chromium', app['permissions']);
 }
 
 /**
@@ -559,10 +465,10 @@ function validateApp(app: EngineAppDeclaration, { targetName, fileApp }: EngineA
  * and the harness checks every file navigation against its own disk. So the
  * browser has to be one this engine launches here: a provider's runs
  * elsewhere, and `connect` attaches to one that may. A file has no origin
- * either, and `headers` and `basicAuth` always go to the app's.
+ * either, and `headers` always go to the app's.
  */
-function validateFileApp(targetName: string, options: WebOptions): void {
-  const where = `target "${targetName}" opens a file app.url`;
+function validateFileApp(options: WebOptions): void {
+  const where = 'opens a file app.url';
   if (typeof options.browser === 'object') {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -575,11 +481,10 @@ function validateFileApp(targetName: string, options: WebOptions): void {
       `${where}, and web({ connect }) attaches to a browser that may run on another machine, with another disk; serve the app over http(s), or let the engine launch the browser`,
     );
   }
-  const credential = options.headers !== undefined ? 'headers' : options.basicAuth !== undefined ? 'basicAuth' : undefined;
-  if (credential !== undefined) {
+  if (options.headers !== undefined) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `${where}, and web({ ${credential} }) always goes to the app's origin, which a file does not have; remove the option, or serve the app over http(s)`,
+      `${where}, and web({ headers }) always goes to the app's origin, which a file does not have; remove the option, or serve the app over http(s)`,
     );
   }
 }

@@ -16,11 +16,11 @@ lists the rules behind it, as the code enforces them.
 | [Tool calls](#tool-calls) | Built-in and project tools, node ids |
 | [Policy denials](#policy-denials) | Calls that fail with `POLICY_DENIED` |
 | [Navigation](#navigation) | URL schemes per entry point |
-| [Request credentials](#request-credentials) | `headers`, `basicAuth` |
+| [Request credentials](#request-credentials) | `headers`, `app.basicAuth` |
 | [Site check](#site-check) | Child frames |
 | [Secret fills](#secret-fills) | `type_secret`, `fill(secret)` |
 | [Screenshots after a secret fill](#screenshots-after-a-secret-fill) | What masking covers |
-| [Secrets in engine options](#secrets-in-engine-options) | `basicAuth` and other engine options |
+| [Secrets in `app.basicAuth`](#secrets-in-app-basicauth) | The app's HTTP Basic password |
 | [Redaction](#redaction) | Model input, reports, downloads, output |
 | [Where redaction stops](#where-redaction-stops) | Transformed values, video, `command.log` |
 | [Downloads](#downloads) | Files the app served |
@@ -94,7 +94,7 @@ These calls fail with `POLICY_DENIED`.
 | A mutating project tool requesting an observation | Observe in a separate call. |
 | `vision: 'only'` when pixels are withheld | There is nothing to fall back to. |
 | A tool's input schema, or an `agent.extract` schema, nested too deep to mask its descriptions | A secret value in it can't be shown to be masked, so nothing is sent. |
-| `browser.setCookies` with a cookie URL that isn't `http:` or `https:` | Only a web origin holds cookies. |
+| `context.setCookies` with a cookie URL that isn't `http:` or `https:` | Only a web origin holds cookies. |
 | `toHaveScreenshot()` when the engine can't prove every secure field is masked | The screenshot isn't kept. |
 | An agent, executor, or MCP `upload` of a file outside the project root, a hidden file, or a file under a hidden directory | Only project files, and the sample files e2e ships (`sample:photo.png` and the rest), can leave the computer through a form. |
 | An MCP `screenshot` `path` outside the project root, hidden, or under a hidden directory | A session writes only project files, and never over `.git` or `.e2e`. |
@@ -103,19 +103,20 @@ These calls fail with `POLICY_DENIED`.
 
 | Entry point | Accepts | Refuses |
 | --- | --- | --- |
-| `app.open`, `browser.goto`, the agent's `navigate` verb | `http:`, `https:`, and the exact `about:blank` | Every other scheme |
+| `screen.navigate`, the agent's `navigate` verb on a browser target | `http:`, `https:`, and the exact `about:blank`; for the agent, with no credentials in the URL. The engine enforces it | Every other scheme |
 | The [`request`](/reference/request) fixture | `http:` and `https:`, with no credentials in the URL | Every other scheme, `about:blank` included |
-| `app.open(path)` on a device target with `app.linkBase` | The joined link, or an absolute link: an app's custom scheme, or `http:` and `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:` |
-| `device.openLink` | Any absolute URL: an app's custom scheme, or `http:` and `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:` |
+| The agent's `navigate` verb on a device target with `app.linkBase` | The joined link, or an absolute link on `http:`, `https:`, or the link base's own scheme, with no credentials in it | Every other scheme (`tel:`, `sms:`, another app's scheme) |
+| The agent's `navigate` verb on a device target without `app.linkBase` | `http:` and `https:`, with no credentials in the URL | Every other scheme and a relative path |
+| `screen.navigate` on a device target | A path joined to `app.linkBase`, or any absolute URL: an app's custom scheme, or `http:` and `https:` | `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, `content:` |
 | `device.openApp`, the `open_app` tool | An app id | A link |
 | The browser `e2e login` opens | `http:` and `https:` | Every other scheme; the link is printed instead, for you to open yourself |
 
 - The runner doesn't re-check redirects or attach to popup pages. Register
-  `browser.onDialog` to handle browser dialogs.
+  `context.onDialog` to handle browser dialogs.
 - On a file target, a link or a script in the page can still take the
   browser to any file it can read. No model observation, trace screen, or
   failure screen text is taken there. Your test's own reads
-  (`textContent()`, `screen.tree()`, `app.screenshot()`) still work, as test
+  (`textContent()`, `screen.tree()`, `screen.screenshot()`) still work, as test
   code is trusted.
 - No screenshot of a file app is sent to a model or kept on its own.
   `agent.assert` and a failure keep none, and `vision: 'only'` is
@@ -139,7 +140,7 @@ lists.
 | Option | Goes to |
 | --- | --- |
 | `headers` | Every request that starts at an allowed origin |
-| `basicAuth` | The answer to a `401` challenge from an allowed origin |
+| `app.basicAuth` | The answer to a `401` challenge from an allowed origin |
 
 - Another port on the same host, a subdomain, and a sibling host under a
   shared domain such as `vercel.app` are other origins. A request that
@@ -162,7 +163,12 @@ lists.
 
 Observations leave out child frames from other sites, and `data:` frames.
 The browser engine compares hostnames without a public suffix list, so a
-shared hosting domain such as `vercel.app` counts as one site.
+shared hosting domain such as `vercel.app` counts as one site. On a target
+whose `app.url` is a file, which has no site, only frames the browser shows
+blank or `srcdoc` are read, including a blank frame the page wrote into
+(Firefox shows such a frame at the page's URL, so there it stays out). The
+check applies to the document the engine read and to the frame's URL after
+the read, so a frame that moves to another file during the read stays out.
 
 ### Secret fills
 
@@ -173,7 +179,8 @@ that declares it.
 ```ts title="tests/stripe.e2e.ts"
 import { secrets, test } from 'e2e';
 
-test('connect Stripe', async ({ screen, agent }) => {
+test('connect Stripe', async ({ app, screen, agent }) => {
+  await app.open();
   await screen.getByLabel('Secret key').fill(secrets.get('stripe-key'));
   await agent.act('Connect Stripe with the given key', {
     params: { apiKey: secrets.get('stripe-key') },
@@ -201,10 +208,10 @@ as behind a show-password toggle. The model provider gets the image too. Use
 test credentials, and treat screenshots like [videos](#where-redaction-stops).
 </Warning>
 
-### Secrets in engine options
+### Secrets in `app.basicAuth`
 
-A secret in an engine option, such as
-`web({ basicAuth: { password: secrets.get(name) } })`, isn't a fill.
+The password in `app.basicAuth`, a `secrets.get(name)` handle or a plain
+string, isn't a fill. Before `e2e` 0.27.0 it was a `web()` option.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -214,19 +221,22 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [
     {
-      engine: web({
+      engine: web(),
+      app: {
+        url: 'https://staging.example.com',
         basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
-      }),
-      app: { url: 'https://staging.example.com' },
+      },
     },
   ],
   secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
 } satisfies E2EConfig;
 ```
 
-- The runner resolves it on the host when each attempt starts.
+- The runner resolves it on the host when each test's context opens and
+  hands the engine the value.
 - It registers the value for redaction, together with what the engine
-  derives from it. For basic auth, that is the base64 `user:password` in the
+  derives from it. A plain string is registered at config load as
+  `<target>.basicAuth.password`. For basic auth, that is the base64 `user:password` in the
   `Authorization` header.
 - It's redacted from reports, `screen-at-failure.txt`, trace pages, what the
   model and an `e2e mcp` session read, and text downloads.
@@ -240,8 +250,9 @@ The runner replaces every registered secret value with `<secret:name>` in:
 - model input, including project tool results, structured text fields, tool
   or engine error messages, and a tool's description with the `description`,
   `title` and `$comment` texts of its input schema (in the
-  [ACP executor](/subscriptions#use-your-coding-agent)'s tool list, the
-  tool's own description only), and the same three texts in an
+  [ACP executor](/subscriptions#use-your-coding-agent)'s tool list before
+  `@e2e-dev/acp` 0.1.6, the tool's own description only), and the same
+  three texts in an
   `agent.extract` schema, as the model and a custom executor's `answer`
   read it,
 - reports and trace pages, including skip reasons and AI trace tool results,
@@ -250,8 +261,8 @@ The runner replaces every registered secret value with `<secret:name>` in:
   config and test files, test filters, and reporters.
 
 It also redacts a value passed as a plain string instead of a
-`secrets.get()` handle: test and `describe` titles, step labels (an
-`app.open` URL, a locator's text), a `fill`, an `agent.act` or `agent.assert`
+`secrets.get()` handle: test and `describe` titles, step labels (a
+`screen.navigate` URL, a locator's text), a `fill`, an `agent.act` or `agent.assert`
 instruction, the strings in `agent.act` params, `agentContext`, the built-in
 agent's `system`, and an `e2e explore` goal.
 
@@ -265,7 +276,7 @@ agent's `system`, and an `e2e explore` goal.
 | Config output | Output printed while the config loads appears after it loads. If the load fails, it's withheld. |
 | Minimum length | A static value shorter than 6 characters is `INVALID_CONFIG`. A provider that returns one fails the fill. |
 | Assertions | Unaffected. Redaction rewrites only what the runner reports. |
-| Cache entries | Secret values and their cut parts never enter them. |
+| Cache entries | e2e redacts secrets known when a step is recorded, so those values and their cut parts aren't written to the cache. If a value becomes a secret later in the run, such as when a secret provider returns it in a later step or later in the same step after a tool call recorded its input or output digest, it can remain in the cache entry. |
 
 ### Provider keys
 
@@ -285,7 +296,7 @@ earlier replies, and the config's `system` text.
 Redaction of `WINDSURF_API_KEY` and `GEMINI_API_KEY` is available from
 `e2e` 0.27.0. Starting with `@e2e-dev/acp` 0.1.6, configuring `acp()`
 registers both keys on older `e2e` installations in the supported peer range
-(`>=0.25.1 <1`).
+(`>=0.26.0 <1`).
 
 | Rule | Detail |
 | --- | --- |
@@ -365,8 +376,8 @@ Redaction matches strings. These pass through:
   arguments. The model repeats them to call the tool, or the provider reads
   them, so masking them would change the tool. The
   [ACP executor](/subscriptions#use-your-coding-agent) lists tools itself:
-  it masks each tool's own description with the values known when its
-  coding agent reads the list, and not field descriptions,
+  it masks each tool's descriptions with the values known when its coding
+  agent reads the list,
 - a description that is not a text string, and one inside a part of a
   tool's input schema that is not plain data: a class instance, a proxy, or
   an object or list with a `toJSON` method of its own or with a property
@@ -385,8 +396,9 @@ is depends on the machine and the process.
 The runner scans UTF-8 text downloads (`.txt`, `.csv`, `.json`, `.html`, or
 `.htm`) when the session knows an app secret or a [provider key](#provider-keys).
 When only provider keys are known, it scans files up to 16 MiB. The scan
-runs after saving, so a read immediately after `waitForDownload` can see
-the original bytes. The scan replaces the following with `<secret:name>`:
+runs on the report's copy. The file `waitForDownload` returns is the test's
+own: it keeps the original bytes and is deleted when the test's browser
+context closes. The scan replaces the following with `<secret:name>`:
 
 - every whole occurrence of a value,
 - for a secret, any run of 8 or more of its characters, whitespace collapsed
@@ -418,6 +430,17 @@ but authenticated, the secret names.
 The runner refuses an invalid, expired, missing, or mismatched session. See
 the [session errors](/reference/errors).
 
+A `Blob` from [`context.storage.get()`](/core#keep-a-signed-in-state) holds
+the storage in plaintext. Inside one process, the context that restores it,
+through `storage.set()`, `create({ storage })`, or `launch({ storage })`,
+redacts the secret values the reading context knew, and refuses a blob another
+engine, engine version, or app read (`SESSION_MISMATCH`) or one past its expiry
+(`SESSION_EXPIRED`). Only the same `Blob` object carries the secrets, the
+identity, and the expiry: the blob holds none of them in its bytes, so a copy
+(`blob.slice()`, `new Blob([blob])`) or a blob written to disk and loaded
+again restores without them, unchecked. If the app shows a stored value, give
+the restoring context that secret too. Available from `@e2e-dev/core` 0.27.0.
+
 ### Cache trust
 
 Cache entries replay actions without a model and aren't signed.
@@ -427,7 +450,9 @@ Cache entries replay actions without a model and aren't signed.
 | Validation | Every entry is validated before use. An invalid entry is a miss. |
 | File name | A hash of the expected key. A file larger than 1 MiB is refused. |
 | Key | Holds the agent's context only as a hash of its redacted text. |
-| Contents | Actions and a redacted summary. Replay runs only the actions. Other typed values are stored verbatim. |
+| Contents | Actions and a redacted summary. Replay runs only the recorded actions and read-only tool calls. Non-secret typed values are stored verbatim, including values the agent types from a read-only tool's output. A read-only [project tool](/tools#cached-runs) call stores the tool's name, its input, and an unsalted SHA-256 hash of its output (not the output itself). Because the hash is unsalted, a short output such as a six-digit code can be recovered from a committed entry by trying every possible value. A step with a replayable project tool call omits the agent's summary (which could quote tool output) and reports a generic summary on replay. A read-only tool call ends the recording as a gap, keeping only the actions before it, if e2e finds a known secret in its input before the tool runs or in its output when the call ends. |
+| Project tools | Replay runs only a read-only tool the step still defines, with no `needsApproval` and no `toModelOutput`. It checks the input against the tool's schema before calling it. If a call's input or output holds a configured secret, e2e doesn't store it and hands the step off to the agent there. See [Cached runs](/tools#cached-runs) for the rest. Available from `e2e` 0.27.0. |
+| Tool inputs | Before calling `execute`, e2e checks the stored input against the tool's `inputSchema` and passes that input unchanged. Anyone who edits a cache entry can choose any input the schema accepts, and on hand-off the tool's output reaches the agent. Review changes to committed cache entries like test code. |
 | Secret fills | Store a name and authorize the fill again on replay. |
 | Agent | An entry recorded by one agent never replays for another. |
 | Start screen | An entry that doesn't start with a navigation replays only on the route where it was recorded: the same path and query, with generated ids ignored. A route on the app's own origin matches on any deployment that shares `app.identity`. A route on another origin keeps that origin. See [Caching](/cache). |
@@ -453,7 +478,7 @@ project-relative path you configure.
 | `ai-trace.json` | Every model call except a test filter's, opt-in through `--ai-trace`. Prompts are the redacted ones the model saw. Inline image bytes, and binary values such as a `Buffer` or `Uint8Array` in a call's output or a tool result, are replaced by their size. | as the prompt |
 | `sessions/<runId>/` | Encrypted sessions, deleted at cleanup. | encrypted |
 | `videos/<session>/*.webm`, `*.mp4` | Videos an `e2e mcp` session recorded with `start_recording`, kept until you delete them. Never handed to `artifacts.store`. | none |
-| `cache.dir` (default `.e2e/cache/`) | Replay cache entries. | secret-free by construction |
+| `cache.dir` (default `.e2e/cache/`) | Replay cache entries. | secrets known when recorded |
 | The path in `command.log` | Your app's stdout and stderr, verbatim. Must be inside the project root. | none |
 
 An `artifacts.store` receives each artifact's bytes as they're produced,
@@ -473,6 +498,7 @@ after download redaction, with the `redaction` label the report records.
 | The provider of the `model` you pass | Only from [`decisionFilter()`](/filters): the diff of what the commits change (a file only the working tree changes, by name alone), the test files, and the setup files that save their sessions, redacted as a [text download](#downloads) is, except a value a secret provider returns. |
 | `registry.npmjs.org` | At most one request a day from a CLI command run on a terminal, to check for a newer e2e release. Skipped in CI, when stderr is piped, for `e2e mcp` and `e2e upgrade`, and under `E2E_UPDATE_CHECK_DISABLED`, `NO_UPDATE_NOTIFIER`, `E2E_TELEMETRY_DISABLED`, or `DO_NOT_TRACK`. One request per `e2e feedback` you run, skipped with `--allow-outdated` and under `E2E_TELEMETRY_DISABLED` or `DO_NOT_TRACK`. One request per `e2e` or `@e2e-dev/*` package the project lists with a registry version, each time you run `e2e upgrade`, to `npm_config_registry` instead when the package manager sets it; then the package manager installs from its own registry. |
 | `api.limrun.com` (or `LIMRUN_BASE_URL`) and its devices | Only from [`limrun()`](/integrations/limrun). It signs in with `LIMRUN_API_KEY`. |
+| The Argent Cloud router (or `ARGENT_CLOUD_URL`) and its machines, through `argent-cloud` | Only from [`argent()`](/integrations/argent). `argent-cloud`, from the npm package of that name, signs in with `ARGENT_CLOUD_API_KEY` and names the caller `e2e-argent/<version>` through `ARGENT_CLOUD_CLIENT`. On first use, `argent()` downloads agent-device's iOS runner from `github.com` and checks it against the sha256 `@e2e-dev/argent-cloud` pins for that agent-device version. A failed lease's logs stay in the `logs` directory of its cache, readable only by you: they hold the commands the lease ran, with their arguments, and agent-device's state. `ARGENT_CLOUD_API_KEY` reaches `argent-cloud` through its environment, not its arguments, and the shims remove it from what they log. |
 | The Kernel API and its hosted browsers | Only from [`kernel()`](/integrations/kernel). |
 | `api.notte.cc` (or `NOTTE_API_URL`) and its hosted browsers | Only from [`notte()`](/integrations/notte). It signs in with `NOTTE_API_KEY`. The session's console link goes to the log; its token-bearing viewer URL never does. |
 | TestMu AI's CDP hub and its hosted browsers | Only from [`testmuBrowsers()`](/integrations/testmu#run-web-targets-in-browsers). The username and access key travel only in the CDP URL, never in a log line. |
@@ -503,15 +529,16 @@ plugins, and app can make more connections.
 
 Available from `@e2e-dev/desktop` 0.2.0 with `e2e` 0.27.0.
 
-[`desktop({ attach: true })`](/reference/desktop#attach) lets an `e2e mcp`
-session drive a copy of a macOS app that you started. A test run never does.
+[`desktop({ attach: true })`](/reference/desktop#attach) lets a session or
+a test drive a copy of a macOS app that you started. Before `@e2e-dev/desktop`
+0.2.0, only an `e2e mcp` session that ran no test could.
 
 | Rule | Detail |
 | --- | --- |
-| Who may attach | Only a worker on macOS that serves an `e2e mcp` session that runs no test. In a test run (`e2e run`, `openHost`, `open_session {test}`), the worker fails to start with `INVALID_CONFIG`, so a test always starts from a copy the engine launched. |
+| Who may attach | A worker on macOS whose target sets `attach: true`, in an `e2e mcp` session or a test run. On Windows the worker fails to start with `INVALID_CONFIG`. A test that attaches reads and changes the copy's data, so keep it out of CI. |
 | Which copy | Only one you started. A copy that another e2e run or session launched carries that run's launch token, and the engine never attaches to it, since that run quits it at its end. |
-| Quitting | The engine never quits an attached copy. Closing the session lets it go, `desktop.closeApp()` refuses with `UNSUPPORTED_CAPABILITY`, and no launch record names it, so no later run's cleanup ends it. |
+| Quitting | The engine never quits an attached copy. Closing the session lets it go, `app.close()` refuses with `UNSUPPORTED_CAPABILITY`, and no launch record names it, so no later run's cleanup ends it. |
 | Environment | The copy keeps the environment you started it with. Nothing of the run's environment reaches it, so the [environment rule](/reference/desktop#environment) has nothing to cut. |
-| Launch arguments | A running copy cannot be given the target's `launchArguments`, so `app.open()` fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
+| Launch arguments | A running copy cannot be given the target's `launchArguments`, so launching it fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
 | Model input | The same as for a launched app: the redacted tree, and screenshots with secure fields masked or withheld. What the copy shows outside a secure field, such as your messages and documents, reaches your model provider. |
 | Secret fills | Authorized as in any session. See [secret fills](#secret-fills). |

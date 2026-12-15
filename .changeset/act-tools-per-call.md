@@ -3,4 +3,12 @@
 '@e2e-dev/core': patch
 ---
 
-`agent.act` takes `tools`: tools from `defineTool` offered to that one call, beside the agent's configured ones, so a tool can be scoped to a step instead of the whole config. A custom executor receives them as `step.tools` when it declares `tools: true`. [Project tools](https://e2e.com/docs/tools#pass-a-tool-to-one-call)
+Add a `tools` option on `agent.act` to scope `defineTool` tools to a single step.
+
+```ts
+await agent.act('enter the verification code', {
+  tools: { readInbox: defineTool(/* ... */) },
+});
+```
+
+Custom executors declaring `tools: true` receive them on `step.tools`. See [Project tools](https://e2e.com/docs/tools#pass-a-tool-to-one-call).

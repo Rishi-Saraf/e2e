@@ -200,7 +200,7 @@ hanya berjalan di browser, jadi tes yang memakainya mendeklarasikan
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `browser.addInitScript()` atau `web({ initScripts })`; `browser.emulateMedia()` |
 | `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `browser.clock`, metode dan argumen yang sama; mencakup setiap tab, seperti `context.clock` |
 | `context.addCookies()`, `cookies(urls)`, `clearCookies()` | `browser.setCookies()`, `browser.cookies(urls)`, `browser.clearCookies()` |
-| Fixture `browserName`, `browser.browserType().name()`, `browser.version()` | [`browser.name`](/reference/web#name-version), `browser.version`; `test.skip(browser.name === 'firefox', reason)` di dalam isi tes |
+| Fixture `browserName`, `browser.browserType().name()`, `browser.version()` | [`browser.name`](/reference/web#metadata), `browser.version`; `test.skip(browser.name === 'firefox', reason)` di dalam isi tes |
 | `context.setOffline(true)` | [`browser.setNetwork('offline')`](/reference/web#setnetwork), `'online'` untuk kembali |
 | Fixture `request`: `get()`, `post()`, `put()`, `patch()`, `delete()`, `head()`, `fetch()` | sama pada [`request`](/reference/request): `{ json }` untuk `data` (menolak nilai `undefined` atau `Date`), query di URL untuk `params`, `{ redirect: 'manual' }` untuk `maxRedirects: 0`, `status` dan `headers` sebagai properti. Tidak menyimpan cookie antarpanggilan: berikan token atau cookie sesi di `headers` |
 | `page.request`, yang berbagi cookie halaman | `request` dengan header `cookie` dari `browser.cookies(url)`, lihat [Request dengan sesi masuk](/api-testing#signed-in-requests) |

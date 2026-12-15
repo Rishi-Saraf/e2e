@@ -6,7 +6,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { dirname, isAbsolute, normalize, resolve as resolvePath, sep } from 'node:path';
+import { resolve as resolvePath } from 'node:path';
 import { Argument, Command, CommanderError, Help, InvalidArgumentError, Option } from 'commander';
 import picocolors from 'picocolors';
 import { detectPackageManager, execCommand, runScriptCommand } from '../internal/package-manager.ts';
@@ -34,7 +34,6 @@ import { docsLine, examples, helpSection, pc } from './help.ts';
 import { EXIT_CODES } from './exit-codes.ts';
 import type { DoctorReport } from './doctor.ts';
 import { ERROR_CODE_LIMIT, feedback, FEEDBACK_LIMITS, FEEDBACK_TYPES, type FeedbackReport } from './feedback.ts';
-import { guide, guideTopics } from './guide.ts';
 import { addInitOptions, checkInitFlags, type InitFlagValues } from './init/flags.ts';
 import { parseList, parseNames } from './parse-names.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
@@ -192,21 +191,6 @@ function parseRecordingMode(flag: '--trace' | '--video'): (value: string) => Rec
     }
     return value;
   };
-}
-
-/**
- * The removed `--artifacts <dir>`, kept hidden so a script that still passes
- * it fails with the new spelling: the directory's parent held the report
- * beside it, and is what `--output` names now. A parent the output could not
- * be (the working directory, above it, or an absolute path this parser
- * cannot place in the project) is not suggested; `.e2e` is.
- */
-function removedArtifactsFlag(value: string): never {
-  const parent = normalize(dirname(value));
-  const suggestable = parent !== '.' && parent !== '..' && !parent.startsWith(`..${sep}`) && !isAbsolute(parent);
-  throw new InvalidArgumentError(
-    `--artifacts was removed: write --output ${suggestable ? parent : '.e2e'} instead. The report and the artifacts/ directory go under the output directory, which must be a directory inside the project, not its root (--artifacts out/artifacts is --output out)`,
-  );
 }
 
 /** The mode `--trace [mode]` or `--video [mode]` parsed to: `on` for the bare flag, undefined when it was not given. */
@@ -508,7 +492,6 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
           'e2e list --tag smoke',
           'e2e doctor',
           'e2e cache ls',
-          'e2e guide',
           'e2e upgrade',
           'e2e mcp',
           'e2e feedback --type bug -m "e2e list ignores --grep"',
@@ -618,21 +601,6 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     });
 
   program
-    .command('guide')
-    .summary('print the e2e skill for coding agents')
-    .description(
-      'Print the skill that init installs: how to set up e2e, write tests, use agent steps, run the CLI, and read a failing run. Without a topic, prints the overview and the topic list.',
-    )
-    .argument('[topic]', 'one topic of the guide; the overview when omitted')
-    // Read when help prints: the topics are those of the guide this project gets, which may be an installed copy's.
-    .addHelpText('after', () =>
-      ['', `Topics: ${guideTopics({ version }).join(', ')}`, '', examples(['e2e guide', 'e2e guide writing-tests']), '', docsLine('/reference/cli#e2e-guide')].join('\n'),
-    )
-    .action((topic: string | undefined) => {
-      process.exitCode = guide(topic, { version });
-    });
-
-  program
     .command('mcp')
     .summary('serve the project to a coding agent over MCP')
     .description(
@@ -641,8 +609,8 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .option('--config <path>', 'config file (default: the nearest e2e.config.ts, .mts, .js, or .mjs)')
     .option('--target <name>', 'target every session opens on (default: the only target, or the one open_session names)')
     .option('--headed', 'show the UI in sessions whose open_session does not set headed, when the engine supports it')
-    // Sessions were headed by default before 0.18 and took --headless; a client config that still passes it
-    // asks for the default now, and a refused flag would surface as nothing but a failed connection.
+    // Sessions were headed by default before 0.18 and took --headless. A refused flag would surface in the
+    // MCP client as nothing but a failed connection, so it stays a warned no-op until the removal window.
     .addOption(new Option('--headless').hideHelp())
     .option(
       '--max-sessions <n>',
@@ -658,7 +626,10 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
         docsLine('/reference/mcp'),
       ].join('\n'),
     )
-    .action(async (options: { config?: string; target?: string; headed?: boolean; maxSessions?: number }) => {
+    .action(async ({ headless, ...options }: { config?: string; target?: string; headed?: boolean; headless?: boolean; maxSessions?: number }) => {
+      if (headless === true) {
+        process.stderr.write('e2e mcp: --headless is deprecated and does nothing, sessions are headless by default. Remove it; it goes away no earlier than April 1, 2027.\n');
+      }
       const { mcp } = await import('../mcp-command.ts');
       process.exitCode = await mcp(version, options, telemetry);
     });
@@ -676,7 +647,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
   selectionOptions(runCommand)
     .optionsGroup('Execution:')
     .option('--headed', 'show the UI while tests run, when the engine supports it')
-    .option('--device <name>', "the simulator, emulator, or phone the selected mobile target runs on, by name or id, over its configured device", parseDevice)
+    .option('--device <name>', 'the simulator, emulator, or phone a mobile target runs on, by name or id: sets E2E_DEVICE, which mobile() reads over its configured device', parseDevice)
     .option(
       '--agent <names>',
       'the configured agent unpinned tests run with (default: agents.default); comma-separated or repeated names run each such test once per agent',
@@ -686,7 +657,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .option('--fully-parallel', 'run the tests of one file in parallel too, on every target (default: fullyParallel in the config)')
     .option('--retries <n>', 'retries per failing test (default: from the config)', parseNonNegativeInt)
     .option('--action-timeout <ms>', 'budget of every engine operation, such as a locator waiting for its element; a call\'s own timeout still wins (default: actionTimeout in the config, else 30000)', parseBoundedInt({ min: 1, max: MAX_TIMER_MS }))
-    .option('--assertion-timeout <ms>', 'default expect deadline; a matcher\'s own timeout still wins (default: assertionTimeout in the config, else 5000)', parseBoundedInt({ min: 1, max: MAX_TIMER_MS }))
+    .option('--assertion-timeout <ms>', 'default expect deadline; a matcher\'s own timeout still wins (default: expect.timeout or assertionTimeout in the config, else 5000)', parseBoundedInt({ min: 1, max: MAX_TIMER_MS }))
     .option('--max-failures <n>', 'stop the run once this many tests have failed; the rest are skipped', parsePositiveInt)
     .option('--max-duration <ms>', 'stop the run once it has spent this many milliseconds running tests; the rest are skipped (default: maxDuration in the config)', parseBoundedInt({ min: 1, max: MAX_TIMER_MS }))
     .option('--repeat-each <n>', 'run every selected test this many times, each run its own result (pair with --no-cache to exercise the model each time)', parsePositiveInt)
@@ -705,7 +676,6 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .option('--output <dir>', 'results directory: report, artifacts, sessions (default: output in the config, else .e2e)')
     .option('--cache-dir <dir>', CACHE_DIR_DESCRIPTION)
     .option('--timings <file>', 'the timings history file a run updates when it ends, and with more than one worker starts files longest first by (default: <output>/timings.json)')
-    .addOption(new Option('--artifacts <dir>').hideHelp().argParser(removedArtifactsFlag))
     .option('--debug', 'print phase timings and the agent step table to stderr')
     .option('--ai-trace', 'record every model call to <output>/ai-trace.json (unbox-ai)')
     .option('--trace [mode]', `which attempts keep a trace page (<output>/results/<test>/trace.md): ${RECORDING_MODES.join(', ')} (bare: on), over the config and every target`, parseRecordingMode('--trace'))
@@ -799,13 +769,15 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
           });
           return;
         }
+        // `mobile()` reads the device it runs on from E2E_DEVICE. Set before the config
+        // loads, so the run's config and every worker it spawns read the same one.
+        if (options.device !== undefined) process.env['E2E_DEVICE'] = options.device;
         const runOptions: RunOptions = {
           files,
           configPath: options.config,
           targetIds: options.target,
           ...selectionRunOptions(options),
           headed: options.headed,
-          device: options.device,
           agent: options.agent,
           retries: options.retries,
           // A stepped run is one test at a time, so there is one prompt at a time.
@@ -924,7 +896,6 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .optionsGroup('Output:')
     .option('--reporter <ids>', `comma-separated reporters: ${BUILTIN_REPORTERS.join(', ')}`, parseReporters)
     .option('--output <dir>', 'results directory: report, artifacts, sessions (default: output in the config, else .e2e)')
-    .addOption(new Option('--artifacts <dir>').hideHelp().argParser(removedArtifactsFlag))
     .option('--debug', 'print phase timings and the agent step table to stderr')
     .option('--ai-trace', 'record every model call to <output>/ai-trace.json (unbox-ai)')
     .option('--trace [mode]', 'keep a trace page of the exploration (bare: on); one attempt, so retry modes keep none', parseRecordingMode('--trace'))
@@ -1093,8 +1064,8 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
       const { doctor, formatDoctorReport } = await import('./doctor.ts');
       const output = claimRunnerOutput();
       if (options.json === true) output.leaveStdout();
-      // Ctrl-C stops the checks, which then report: an engine server is
-      // shut down before the process exits instead of left running.
+      // Ctrl-C stops the checks, which then report: an engine releases what
+      // its checks opened before the process exits instead of leaving it running.
       const signals = new SignalLadder();
       const disarm = signals.arm();
       let report: DoctorReport;

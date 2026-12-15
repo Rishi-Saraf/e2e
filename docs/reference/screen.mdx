@@ -20,8 +20,8 @@ page.
 ```ts title="tests/invoices.e2e.ts"
 import { expect, test } from 'e2e';
 
-test('void an invoice', async ({ app, screen }) => {
-  await app.open('/invoices');
+test('void an invoice', async ({ screen }) => {
+  await screen.navigate('/invoices');
   const row = screen.getByRole('listitem').filter({ hasText: 'Invoice 42' });
   await row.getByRole('button', 'Void').tap();
   await expect(row.getByText('Voided')).toBeVisible();
@@ -192,6 +192,11 @@ getByLabel(text: TextMatch, options?: TextMatchOptions): Locator;
 await screen.getByLabel('Email').fill('ada@example.test');
 ```
 
+In a browser, `getByLabel` matches elements labelled by `aria-label`,
+`aria-labelledby`, or a `<label>`. It doesn't match an element by its own text,
+placeholder, `title`, or `alt`. On a device or desktop app, it matches the
+element's accessibility label.
+
 #### `getByPlaceholder`
 
 ```ts
@@ -286,7 +291,7 @@ copy of content in the document, such as a closed drawer or an inactive tab
 panel, and without `visible` both copies match.
 
 ```ts
-await browser.reload();
+await screen.reload();
 // Two "No memories yet" nodes exist for a moment; one is display:none.
 await expect(screen.getByText('No memories yet', { visible: true })).toBeVisible();
 await screen.getByPlaceholder('Search memory...', { visible: true }).fill('launch');
@@ -314,7 +319,7 @@ and `waitFor()`: what renders, as Playwright reads it.
 - It works with scopes, `filter`, `first`, `last`, and `nth`:
   `getByText('Save', { visible: true }).first()` is the first visible match.
 
-Prefer it over `browser.locator('p:visible')`, which ties the test to CSS.
+Prefer it over `screen.locator('p:visible')`, which ties the test to CSS.
 
 ### Refinement
 
@@ -408,6 +413,174 @@ await screen.getByRole('row').nth(2).getByRole('checkbox').check();
 | Throws | When |
 | --- | --- |
 | `INVALID_LOCATOR` | A negative or non-integer index. |
+
+### Screen lifecycle
+
+| Method | Returns |
+| --- | --- |
+| [`screen.navigate`](#screen-navigate) | `Promise<void>` |
+| [`screen.back`](#screen-back) | `Promise<void>` |
+| [`screen.screenshot`](#screen-screenshot) | `Promise<string>` |
+| [`screen.startRecording`](#screen-startrecording) | `Promise<void>` |
+| [`screen.stopRecording`](#screen-stoprecording) | `Promise<readonly [RecordedVideo, ...RecordedVideo[]]>` |
+
+Available from `e2e` 0.27.0. These methods replace the old
+[`app` calls](/reference/app#migration). Reports use the
+`screen` method names.
+
+These drive the whole screen, so a locator and a frame scope don't have
+them. Every `Screen` has `navigate` and `back`. Web and mobile support
+both. Electron supports `back` only. Desktop supports neither. Unsupported
+calls fail with `UNSUPPORTED_CAPABILITY`.
+
+Nothing opens the app on its own. A test calls
+[`app.open()`](/reference/app#open) or `screen.navigate()` first; every
+screen read or action before that, and after `app.close()`, fails with
+`APP_NOT_OPEN`.
+
+#### `screen.navigate`
+
+Opens a URL on this screen: a path relative to the target's `app.url`, or
+any absolute `http(s)` URL.
+
+```ts
+await screen.navigate('/settings/billing'); // a path relative to app.url
+await screen.navigate('https://example.com/login', { timeout: 60_000 }); // default: timeout
+```
+
+On [web](/reference/web#navigate), it
+waits for `DOMContentLoaded`, as does the initial navigation in `app.open()`.
+Images may still be loading. Use a locator to wait for the control you need.
+The only option is `timeout`.
+
+On a browser it opens the first tab if it was closed or never opened. It opens
+the app as [`app.open()`](/reference/app#open) does. On a device, a path
+opens as a link in the app when the target declares
+[`app.linkBase`](/reference/config#linkbase), and is `APP_URL_REQUIRED`
+without it; the app launches first when it isn't running. An absolute link
+opens as given, a deep link of any scheme included: see
+[mobile](/reference/mobile#navigate).
+
+| Throws | When |
+| --- | --- |
+| `APP_URL_REQUIRED` | A path, on a target that declares no `app.url` (or, on a device, no `app.linkBase`). |
+| `POLICY_DENIED` | On a browser, a URL whose scheme is not `http:` or `https:`. `about:blank` is allowed. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. On a device, a `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, or `content:` link. |
+| `APP_UNREACHABLE` | The app URL could not be reached. |
+| `ACTION_FAILED` | The operation failed or timed out. |
+| `UNSUPPORTED_CAPABILITY` | The engine can't open a URL. On a device with no `app.bundleId`, also the target's build not installed yet ([mobile](/reference/mobile#the-app-under-test)). |
+
+#### `screen.back`
+
+Navigates back once.
+
+```ts
+await screen.back({ timeout: 10_000 }); // default: actionTimeout (30 seconds)
+```
+
+| Throws | When |
+| --- | --- |
+| `APP_NOT_OPEN` | The engine reported invalid state. |
+| `ACTION_FAILED` | The operation failed or timed out, or the tab or window has no page to go back to. On `web()`, that check is available from `@e2e-dev/web` 0.18.0; earlier releases resolve without moving. |
+| `UNSUPPORTED_CAPABILITY` | The engine has no back navigation. |
+
+#### `screen.screenshot`
+
+Captures a redacted evidence screenshot and returns its absolute path: the
+viewport, the whole page, or a part of either.
+
+```ts
+const shot = await screen.screenshot('after-checkout');
+const page = await screen.screenshot('receipt', { fullPage: true });
+const header = await screen.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 80 } });
+```
+
+| Option | Type | Default |
+| --- | --- | --- |
+| `fullPage` | `boolean` | `false` |
+| `clip` | `{ x, y, width, height }` | - |
+
+- `fullPage` captures the whole scrollable page. It needs an engine that
+  can capture beyond the viewport: the web and Electron engines can, the
+  mobile and desktop engines can't. It needs `@e2e-dev/web` 0.18.0 or
+  `@e2e-dev/electron` 0.2.0.
+- `clip` keeps one rectangle in CSS pixels, measured from the viewport's
+  top-left corner, or from the page's with `fullPage`. The part outside the
+  screenshot is left out. A clip of the viewport needs no flag: e2e cuts it
+  from the engine's screenshot at the screenshot's own density, on any engine
+  that observes and writes PNG screenshots.
+- The file is an attempt artifact under `screenshots/`. The report records
+  the path relative to the artifact root.
+- The `list` reporter's summary names up to 10 files in a `Screenshots` row,
+  then counts the rest. The row holds [`locator.screenshot`](#screenshot)
+  files too.
+- `label` names the step and joins the file name.
+- A screenshot taken while the page navigates captures the document showing.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | An unknown option, a `clip` that is not a rectangle with a positive size, or a `clip` with nothing inside the viewport or page. |
+| `UNSUPPORTED_CAPABILITY` | The engine takes no screenshots, `fullPage` on an engine that can't capture beyond the viewport, `clip` on an engine without `observe` or whose screenshot is not a PNG, or on Electron a full page more than 16384 image pixels on a side (clip it). |
+| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. |
+| `ENGINE_FAILURE` | The capture failed. |
+
+<Note>
+The screenshot masks secure fields only, after a `Secret` fill too. A secret
+the app shows anywhere else is in the image. See
+[screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill).
+</Note>
+
+#### `screen.startRecording`
+
+Records the active screen until you call `screen.stopRecording()`. All screens
+in a context share one recorder. It follows the active tab or window when
+you switch screens.
+
+```ts
+test('the dialog slides in', { video: 'off' }, async ({ app, screen }) => {
+  await app.open();
+  await screen.startRecording({ name: 'dialog' });
+  await screen.getByRole('button', 'Open').tap();
+  await expect(screen.getByRole('dialog')).toBeVisible();
+  const [video] = await screen.stopRecording();
+});
+```
+
+- Set `video: 'off'` on the test. You can't start a recording while the
+  test's [video](/reference/config#video) records. That includes
+  `--video`, `retain-on-failure`, and the retries `on-first-retry` records.
+- `name` is the file name stem, `recording` by default.
+- A recording still running when the test ends is stopped and kept.
+- Like the test's video, a recording masks nothing.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The test's video records, or the engine records no video. |
+| `INVALID_ARGUMENT` | Another recording is running or `name` is not a string. |
+
+#### `screen.stopRecording`
+
+Stops the recording and returns its videos, in play order.
+
+```ts
+const [video] = await screen.stopRecording();
+if ('path' in video) console.log(video.path);
+```
+
+- A video is a file (`path`, absolute) under the attempt's `recordings/`,
+  named `001-<name>.<ext>`, or a `url` when a hosted browser or device
+  keeps the recording.
+- Most engines return one video. The web screencast writes one per page.
+  A new video starts when the active tab changes or the page is replaced
+  ([`app.open({ restart: true })`](/reference/app#open),
+  [`app.close()`](/reference/app#close)).
+- Each video has a `startedAt` ISO timestamp. Hosted videos have an
+  `http(s)` URL and a `mediaType` such as `video/mp4` or `text/html` for a player page.
+- The step links each video in the trace.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | No recording is running. |
+| `ACTION_FAILED` | Nothing was shown while recording. |
 
 ### Screen actions
 
@@ -612,7 +785,7 @@ inside the page, call it on the list: [`scrollTo`](#scrollto).
 - On the web, it resolves at once when the container is already at the edge
   or nothing scrolls. On a device it still sends one drag to confirm, which
   can trigger pull-to-refresh.
-- A frame's screen (`browser.frameLocator()`) refuses it. Call it on a
+- A frame's screen (`screen.frameLocator()`) refuses it. Call it on a
   locator inside the frame.
 
 | Throws | When |
@@ -737,9 +910,9 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
   `n`, `a`, or `e2e run --step rest`.
 - Paused time doesn't count toward any timeout.
 - A test isn't paused in a session that an [MCP](/coding-agents#let-the-agent-use-the-app)
-  `open_session {test}` opens, in a program on `@e2e-dev/core` or
-  `openHost`, or in `run()` from `e2e/runner`. With `CI` set, the test still
-  fails with `PAUSE_UNAVAILABLE` in `run()`, as in `e2e run`.
+  `open_session {test}` opens, in a program on `@e2e-dev/core`, or in
+  `run()` from `e2e/runner`. With `CI` set, the test still fails with
+  `PAUSE_UNAVAILABLE` in `run()`, as in `e2e run`.
 - In `e2e run --watch`, only the current run is cancelled when `q` is pressed
   at a pause or `e2e run --step stop` is run.
 - A locator doesn't have it.
@@ -768,6 +941,11 @@ Available from `e2e` 0.27.0.
 [`locator.fill`](#fill) and [`locator.press`](#press) when there is an element
 to name. A locator has no `keyboard`.
 
+A browser and Electron replace `type` and `press` with their own keyboard,
+which takes more key names, such as `Digit5` and `NumpadEnter` on
+[web](/reference/web#keyboard), and adds keys of its own. Each refuses
+what it can't take as the core keyboard does.
+
 On a background tab or Electron window, the keys arrive without making it
 the active screen. On the desktop the window comes to the front first, since
 the OS sends keys to the front window.
@@ -783,7 +961,8 @@ await screen.keyboard.type('order 7', { timeout: 10_000 }); // default: actionTi
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | `text` is not a string, or is a `Secret`: fill a secret with [`locator.fill`](#fill), which never types it as keystrokes. An option other than `timeout`. |
+| `POLICY_DENIED` | `text` is a `Secret`: fill a secret with [`locator.fill`](#fill), which never types it as keystrokes. |
+| `INVALID_ARGUMENT` | `text` is not a string, or an option other than `timeout`. |
 | `UNSUPPORTED_CAPABILITY` | The engine declares no keyboard. |
 
 #### `screen.keyboard.press`
@@ -801,9 +980,11 @@ await screen.keyboard.press('Escape');
 
 #### `screen.keyboard.dismiss`
 
-Mobile only. Hides the on-screen keyboard, as
-[`device.dismissKeyboard`](/reference/mobile#dismisskeyboard) does, and fails
-in the same cases.
+Mobile only. Hides the on-screen keyboard. Does nothing when none is shown.
+[`keyboard.dismiss`](/reference/mobile#keyboard-dismiss) on the mobile page
+has how it works and when it fails, and
+[`keyboard.isShown`](/reference/mobile#keyboard-isshown) reads whether the
+keyboard is up.
 
 ```ts
 await screen.keyboard.dismiss({ timeout: 10_000 }); // default: actionTimeout
@@ -890,7 +1071,7 @@ await screen.getByText('Shipping address').tap({ count: 3 });
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | An unknown or repeated modifier, `modifiers` beside `position`, a `count` that is not a positive safe integer, or a `count` above 1 beside `position`. |
-| `UNSUPPORTED_CAPABILITY` | `modifiers` on an engine that does not declare `tapModifiers`, the mobile engine among them; thrown before it acts. |
+| `UNSUPPORTED_CAPABILITY` | `modifiers` on an engine whose `actions` do not declare `modifiers`, the mobile engine among them; thrown before it acts. |
 | `UNSUPPORTED_CAPABILITY` | A `count` of 3 or more on an engine without the `multiTap` action, or above the engine's limit (200 on the mobile engine); thrown before it acts. |
 | `UNSUPPORTED_CAPABILITY` | `position` on an engine without the `tap` pointer action. |
 | `ACTION_FAILED` | `position` on a node the browser engine cannot bring into view; its scroll waits for visibility. Other engines fail as they report it. |
@@ -1063,6 +1244,7 @@ value attribute, which the form submits), or `index` (zero-based).
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | More than one option per call: an array, or an object with more than one of those keys. Also a negative or fractional `index`. Thrown before the engine acts. |
+| `ACTION_FAILED` | On web, the select still lacks a matching option at timeout. The error names the missing label, value, or index. Available from `@e2e-dev/web` 0.18.0. Earlier versions said the select didn't become actionable. |
 
 #### `focus`
 
@@ -1249,6 +1431,12 @@ getAttribute(name: string): Promise<string | null>;
 const href = await screen.getByRole('link', 'Docs').getAttribute('href');
 ```
 
+The name matches in any letter case, as an HTML attribute name does in a
+page: `getAttribute('tabIndex')` reads `tabindex`. A name the document keeps
+in mixed case, such as an SVG `viewBox`, has to be written that way.
+Available from `e2e` 0.27.0; earlier releases returned `null` for an HTML
+attribute unless the name was in lower case.
+
 On a device, a node carries up to five attributes:
 
 - `label`: the accessibility label. On iOS, that is the device's own label, so
@@ -1384,7 +1572,7 @@ screenshot(label?: string): Promise<string>;
 const card = await screen.getByTestId('order-summary').screenshot('summary');
 ```
 
-- The file is what [`app.screenshot`](/reference/app#screenshot) saves, cut
+- The file is what [`screen.screenshot`](#screen-screenshot) saves, cut
   to the match's box: an attempt artifact under `screenshots/`, with the
   same masking and the same pixel density.
 - `label` joins the step's name and the file name.
@@ -1638,7 +1826,42 @@ export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 export type ScrollEdge = 'top' | 'bottom' | 'left' | 'right';
 
 export type Momentum = 'none' | 'slow' | 'fast';
+
+export type ScreenScope = Omit<Screen, 'navigate' | 'back' | 'screenshot' | 'startRecording' | 'stopRecording'>;
+
+export interface RecordingOptions {
+  readonly name?: string;
+}
+
+export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
+
+export interface RecordedVideoFile {
+  readonly path: string;
+  readonly startedAt: string;
+}
+
+export interface RecordedVideoLink {
+  readonly url: string;
+  readonly mediaType: string;
+  readonly startedAt: string;
+}
+
+export interface ScreenshotClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AppScreenshotOptions {
+  fullPage?: boolean;
+  clip?: ScreenshotClip;
+}
+
 ```
+
+A frame scope is a `ScreenScope`: the queries and input of a screen without
+its lifecycle.
 
 ## Related
 

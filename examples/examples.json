@@ -1059,6 +1059,32 @@
       }
     },
     {
+      "slug": "software-factory",
+      "title": "Building a software factory with e2e",
+      "shortTitle": "Software factory",
+      "description": "Label a GitHub issue and four coding agents plan, build, review, and merge the change to a Vite todo app, each pull request proved by e2e tests, screenshots, and recordings.",
+      "source": "official",
+      "repository": "https://github.com/e2e-inc/e2e-software-factory",
+      "author": {
+        "name": "e2e",
+        "github": "e2e-inc"
+      },
+      "license": "MIT",
+      "licenseUrl": "https://github.com/e2e-inc/e2e-software-factory/blob/main/LICENSE",
+      "tags": {
+        "framework": [
+          "vite"
+        ],
+        "useCase": [
+          "ci",
+          "automation"
+        ],
+        "platform": [
+          "web"
+        ]
+      }
+    },
+    {
       "slug": "electron",
       "title": "Testing an Electron app with e2e",
       "shortTitle": "Electron app",
@@ -1354,6 +1380,36 @@
         "platform": [
           "ios",
           "android"
+        ]
+      }
+    },
+    {
+      "slug": "resend",
+      "title": "Testing email verification with Resend and e2e",
+      "shortTitle": "Resend",
+      "description": "A Next.js app that sends a 6 digit code with Resend, tested end to end by reading each code from a real inbox with Resend's receiving API.",
+      "icon": "resend.svg",
+      "invertIcon": true,
+      "source": "partner",
+      "repository": "https://github.com/resend/resend-examples/tree/main/e2e-resend-examples/typescript",
+      "author": {
+        "name": "Resend",
+        "github": "resend",
+        "website": "https://resend.com"
+      },
+      "license": "MIT",
+      "licenseUrl": "https://github.com/resend/resend-examples/blob/main/LICENSE.md",
+      "tags": {
+        "framework": [
+          "nextjs",
+          "react"
+        ],
+        "useCase": [
+          "email",
+          "authentication"
+        ],
+        "platform": [
+          "web"
         ]
       }
     },

@@ -231,7 +231,14 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
     [...carriedById.values()].some((result) => result.status !== 'interrupted') ||
     results.some((result) => result.selected !== false && FAILED_STATUSES.has(result.status));
   // The run that chose the tests decides the shard and merge provenance, so the rerun's own are dropped.
-  const { shard: _rerunShard, merge: _rerunMerge, ...currentRun } = current.run;
+  const { shard: _rerunShard, merge: _rerunMerge, systemLoad: _rerunSystemLoad, ...currentRun } = current.run;
+  // A quiet rerun does not hide the load that may have caused the first pass's failures.
+  const systemLoad =
+    current.run.systemLoad?.warning !== undefined
+      ? current.run.systemLoad
+      : lastRun.run.systemLoad?.warning !== undefined
+        ? lastRun.run.systemLoad
+        : (current.run.systemLoad ?? lastRun.run.systemLoad);
   return {
     ...current,
     run: {
@@ -249,6 +256,7 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
       changes: lastRun.run.changes,
       ...(lastRun.run.merge === undefined ? {} : { merge: lastRun.run.merge }),
       ...(lastRun.run.shard === undefined ? {} : { shard: lastRun.run.shard }),
+      ...(systemLoad === undefined ? {} : { systemLoad }),
     },
   };
 }

@@ -69,7 +69,7 @@ export default {
     },
   ],
   workers: 2,
-  assertionTimeout: 15_000,
+  expect: { timeout: 15_000 },
 } satisfies E2EConfig;
 ```
 
@@ -90,9 +90,9 @@ nele: um `.app` de simulador iOS em zip ou um `.apk` Android. Não chame também
 ```
 
 Uma leitura da tela em um dispositivo do Revyl leva cerca de 2,5 s (às vezes
-mais de 5 s), então defina `assertionTimeout` como `15_000`. Com o padrão de
-5 s, um `expect` pode esgotar o tempo limite antes mesmo de ler a tela uma
-única vez.
+mais de 5 s), então defina `expect.timeout` como `15_000` (`assertionTimeout`
+antes do `e2e` 0.27.0). Com o padrão de 5 s, um `expect` pode esgotar o tempo
+limite antes mesmo de ler a tela uma única vez.
 
 ## Teste um fluxo do app
 

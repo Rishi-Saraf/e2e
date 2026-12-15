@@ -15,10 +15,10 @@ afterEach(() => {
 });
 
 /** A screen whose every locate reports the frame missing until `frameAfterMs`, then finds `pay`. */
-function closedFrame(frameAfterMs = Number.POSITIVE_INFINITY) {
+async function closedFrame(frameAfterMs = Number.POSITIVE_INFINITY) {
   let frame = false;
   if (Number.isFinite(frameAfterMs)) timers.push(setTimeout(() => (frame = true), frameAfterMs));
-  const { screen } = screenOver({
+  const { screen } = await screenOver({
     locate: () => {
       if (!frame) throw new EngineError('FRAME_NOT_FOUND', 'no frame matches #checkout', { retryable: true });
       return [pay];
@@ -31,7 +31,7 @@ function closedFrame(frameAfterMs = Number.POSITIVE_INFINITY) {
 
 describe('whole-set matchers on a missing frame', () => {
   it('read it as zero matches, as count() and toBeHidden do', async () => {
-    const button = closedFrame();
+    const button = await closedFrame();
     vexpect(await button.count()).toBe(0);
     await expect(button).toBeHidden();
     await expect(button).toHaveCount(0);
@@ -41,21 +41,21 @@ describe('whole-set matchers on a missing frame', () => {
   });
 
   it('fail a positive count as a count mismatch, not a missing locator', async () => {
-    await vexpect(expect(closedFrame()).toHaveCount(1, { timeout: 300 })).rejects.toMatchObject({
+    await vexpect(expect(await closedFrame()).toHaveCount(1, { timeout: 300 })).rejects.toMatchObject({
       code: 'ASSERTION_FAILED',
       message: vexpect.stringContaining('observed: count 0'),
     });
   });
 
   it('fail a text list as a text mismatch, not a missing locator', async () => {
-    await vexpect(expect(closedFrame()).toHaveText(['Pay'], { timeout: 300 })).rejects.toMatchObject({
+    await vexpect(expect(await closedFrame()).toHaveText(['Pay'], { timeout: 300 })).rejects.toMatchObject({
       code: 'ASSERTION_FAILED',
       message: vexpect.stringContaining('observed: text []'),
     });
   });
 
   it('keep polling until the frame appears', async () => {
-    const button = closedFrame(400);
+    const button = await closedFrame(400);
     await expect(button).toHaveCount(1);
     await expect(button).toHaveText(['Pay']);
   });

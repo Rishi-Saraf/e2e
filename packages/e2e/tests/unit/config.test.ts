@@ -3,19 +3,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { discoverConfig } from '../../src/config/load.ts';
-import { engineAppInfo } from '@e2e-dev/core/lib/config/app';
+import { engineApp } from '@e2e-dev/core/lib/config/app';
 import { digestTargets } from '@e2e-dev/core/lib/config/targets';
 import { isCiMode, resolveAvailableSecrets, resolveProjectConfig, type CliOverrides } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { ConfigurationError, defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { protocolEngine } from '@e2e-dev/core/lib/engine/protocol/client';
 import { secrets } from '@e2e-dev/core/lib/secrets';
 import type { CommandConfig, Target, TargetApp } from '@e2e-dev/core/lib/types';
 import { dot, junit, line, list } from '../../src/reporters.ts';
 import type { BuiltinReporter, E2EConfig, FinishedRun, Reporter, TestFilter } from '../../src/run-types.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { invalid } from '../helpers/invalid.ts';
-import { stubEngine } from '../helpers/fake-engine.ts';
+import { idleStart, startWith, stubEngine } from '../helpers/fake-engine.ts';
 
 const ROOT = '/tmp/e2e-config-project';
 const BASE_ENV = {} as NodeJS.ProcessEnv;
@@ -39,7 +38,18 @@ function resolve(raw: Partial<E2EConfig>, env: NodeJS.ProcessEnv = BASE_ENV) {
 
 /** A minimal observing engine, the way web() or mobile() would drive a target. */
 function fakeEngine() {
-  return defineEngine({ name: 'fake', version: '1.0.0', spiVersion: 1, platform: 'web', launchArgumentValues: true, observe: async () => snapshot([]) });
+  return defineEngine({ name: 'fake', version: '1.0.0', platform: 'web', start: startWith({ observe: async () => snapshot([]) }) });
+}
+
+/** A device-like engine whose validate pins the app a bundle id, else a build path, names. */
+function pinningEngine() {
+  return defineEngine({
+    name: 'pinning', version: '1.0.0', platform: 'ios', start: idleStart,
+    validate: (app) => {
+      const pinned = app.bundleId ?? app.appPath;
+      return typeof pinned === 'string' ? { appIdentity: pinned } : {};
+    },
+  });
 }
 
 /** One web target on the fake engine declaring `app`. */
@@ -155,6 +165,8 @@ describe('resolveConfig', () => {
   it('quotes no secret an invalid declaration holds, when the error about it stands in for the config error', () => {
     const value = 'secret-value-123';
     for (const [declarations, env] of [
+      // A target password can also be the name of an invalid secret.
+      [{ targets: [{ ...WEB, app: { basicAuth: { username: 'user', password: value } } }], secrets: { [value]: 'short' } }, {}],
       // The secret written as a key of its own credential.
       [{ credentials: { admin: { username: 'admin', password: value, [value]: 1 } } }, {}],
       // The secret written as the name of another declaration, its value in the config or in an override variable.
@@ -505,6 +517,7 @@ describe('resolveConfig', () => {
       site: undefined,
       environment: 'test',
       identity: undefined,
+      declared: {},
     });
     expect(resolveApp().base).toBeUndefined();
   });
@@ -523,7 +536,7 @@ describe('resolveConfig', () => {
       'unknown config key "testDir"; test files are selected by tests, a glob such as "tests/**/*.e2e.ts"',
     );
     expect(() => resolve({ targets: [{ ...WEB, engine: 'playwright' }] } as never)).toThrow(
-      'target "web" engine must be an engine handle, got the string "playwright"; call the engine\'s factory',
+      'target "web" engine must be an engine, got the string "playwright"; call the engine\'s factory',
     );
   });
 
@@ -574,7 +587,7 @@ describe('resolveConfig', () => {
     expect(() => resolveApp({ url, command: { executable: 'node', env: { API_KEY: secrets.get('API_KEY') } } } as never)).toThrow(
       expect.objectContaining({
         code: 'INVALID_CONFIG',
-        message: expect.stringMatching(/^target "web" app\.command\.env\.API_KEY must be a string, got secrets\.get\("API_KEY"\): only an engine option that declares secrets/),
+        message: expect.stringMatching(/^target "web" app\.command\.env\.API_KEY must be a string, got secrets\.get\("API_KEY"\): only a target's app\.basicAuth\.password accepts a handle/),
       }),
     );
     expect(() => resolveApp({ url: secrets.get('url') } as never)).toThrow(/^target "web" app\.url must be a non-empty string/);
@@ -609,11 +622,9 @@ describe('resolveConfig', () => {
     );
   });
 
-  it('rejects an app or command key the contract does not know, naming the nearest', () => {
+  it('rejects a command key the contract does not know, naming the nearest, and leaves an app key core does not read to the engine', () => {
     const url = 'http://localhost:3000';
-    expect(() => resolveApp({ url, readyURL: url } as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" app has unknown key "readyURL"; did you mean "readyUrl"?' }),
-    );
+    expect(resolveApp({ url, readyURL: url } as never).declared).toEqual({ url, readyURL: url });
     expect(() => resolveApp({ url, command: { executable: 'node', arg: ['server.mjs'] } } as never)).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" app.command has unknown key "arg"; did you mean "args"?' }),
     );
@@ -622,13 +633,14 @@ describe('resolveConfig', () => {
     );
   });
 
-  it("defaults a target name to its engine's platform", () => {
-    const engine = fakeEngine();
-    expect(resolve({ targets: [{ engine }] }).targets[0]).toMatchObject({ name: 'web', platform: 'web', engine: protocolEngine(engine) });
-    expect(resolve({ targets: [{ engine: stubEngine('ios') }, { engine: stubEngine('android') }] }).targets.map((target) => target.name)).toEqual([
-      'ios',
-      'android',
+  it("takes the engine's platform and defaults the target name to it", () => {
+    const ios = stubEngine('ios', 'fake-ios');
+    const android = stubEngine('android');
+    expect(resolve({ targets: [{ engine: ios }, { engine: android }] }).targets).toMatchObject([
+      { name: 'ios', platform: 'ios', engine: ios },
+      { name: 'android', platform: 'android', engine: android },
     ]);
+    expect(resolve({ targets: [{ name: 'phone', engine: ios }] }).targets[0]).toMatchObject({ name: 'phone', platform: 'ios' });
   });
 
   it('validates target names and uniqueness, defaulted names included', () => {
@@ -666,37 +678,32 @@ describe('resolveConfig', () => {
   it('points at the entry when a target has no name to report under', () => {
     expect(() => resolve({ targets: [{ engine: fakeEngine(), browser: 'x' }] } as never)).toThrow('targets[0] has unknown key "browser"');
     expect(() => resolve({ targets: [{}] } as never)).toThrow(
-      'targets[0] needs an engine: name the one that drives it, such as web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)',
+      'targets[0] needs an engine',
     );
-  });
-
-  it('takes the platform the engine declares, and the name follows', () => {
-    const ios = defineEngine({ name: 'fake-ios', version: '1.0.0', spiVersion: 1, platform: 'ios' });
-    expect(resolve({ targets: [{ engine: ios }] }).targets[0]).toMatchObject({ name: 'ios', platform: 'ios' });
-    expect(resolve({ targets: [{ name: 'phone', engine: ios }] }).targets[0]).toMatchObject({ name: 'phone', platform: 'ios' });
   });
 
   it('points the config e2e init --engine none wrote, a platform and no engine, at an engine that carries the platform', () => {
     expect(() => resolve({ targets: [{ name: 'default', platform: 'custom' }] } as never)).toThrow(
-      `target "default" needs an engine, and the engine sets the platform. For tests that do not drive a UI, use engine: defineEngine({ name: 'empty', version: '1.0.0', spiVersion: 1, platform: "custom" }) from e2e/engine`,
+      `target "default" needs an engine, and the engine sets the platform. For tests that do not drive a UI, use engine: defineEngine({ name: 'empty', version: '1.0.0', platform: "custom" }) from e2e/engine`,
     );
   });
 
   it('rejects a target without an engine, and a platform declared on the target', () => {
     expect(() => resolve({ targets: [{ name: 'api' }] } as never)).toThrow(
-      'target "api" needs an engine: name the one that drives it, such as web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)',
+      'target "api" needs an engine',
     );
-    expect(() => resolve({ targets: [{ name: 'api', engine: undefined }] } as never)).toThrow('target "api" needs an engine');
-    const ios = defineEngine({ name: 'fake-ios', version: '1.0.0', spiVersion: 1, platform: 'ios' });
+    const ios = stubEngine('ios', 'fake-ios');
     expect(() => resolve({ targets: [{ name: 'phone', platform: 'ios', engine: ios }] } as never)).toThrow(
       'target "phone" sets platform, which targets no longer accept. A target gets its platform from the engine, so delete platform here or declare it on the engine',
     );
   });
 
-  it('accepts defineEngine handles and rejects plain objects', () => {
+  it('accepts any object shaped like an engine and names the member an incomplete one lacks', () => {
+    const plain = { name: 'plain', version: '1', platform: 'web' };
+    expect(resolve({ targets: [{ ...WEB, engine: plain }] }).targets[0]?.engine).toBe(plain);
     expect(() =>
-      resolve({ targets: [{ ...WEB, engine: { name: 'x', spiVersion: 1 } }] } as never),
-    ).toThrow(/defineEngine/);
+      resolve({ targets: [{ ...WEB, engine: { name: 'x', version: '1' } }] } as never),
+    ).toThrow('target "web" engine "x": platform must be a non-empty string');
   });
 
   it('defaults environment to test for loopback/.localhost/.test hosts and production elsewhere', () => {
@@ -792,146 +799,69 @@ describe('resolveConfig', () => {
     ).toThrow(/password must be a non-empty string/);
   });
 
-  it('keys identity on the declared identity, else the URL origin and path, else the bundle id or build, else nothing', () => {
+  it('keys identity on the declared identity, else the URL origin and path, else the app the engine pins, else nothing', () => {
     expect(resolveApp({ url: 'https://app.test', identity: 'checkout-app' }).identity).toBe('checkout-app');
     expect(resolveApp({ url: 'https://app.test/shop/' }).identity).toBe('https://app.test/shop/');
     expect(resolveApp({ identity: 'com.example.app' }).identity).toBe('com.example.app');
-    expect(resolveApp({ bundleId: 'dev.shop.app', appPath: './build/Shop.app' }).identity).toBe('dev.shop.app');
-    expect(resolveApp({ appPath: './build/shop.apk' }).identity).toBe('./build/shop.apk');
+    const pinned = (app: TargetApp) => resolve({ targets: [{ ...WEB, engine: pinningEngine(), app }] }).targets[0]!.app.identity;
+    expect(pinned({ bundleId: 'dev.shop.app', appPath: './build/Shop.app' })).toBe('dev.shop.app');
+    expect(pinned({ appPath: './build/shop.apk' })).toBe('./build/shop.apk');
+    // An engine that pins nothing leaves a bundle id out of the identity.
+    expect(resolveApp({ bundleId: 'dev.shop.app' }).identity).toBeUndefined();
     expect(resolveApp().identity).toBeUndefined();
     expect(() => resolveApp({ url: 'https://app.test', identity: '  ' })).toThrow(
       /app.identity must be a non-empty string/,
     );
   });
 
-  it('rejects unknown app keys on the target, naming the nearest', () => {
-    expect(() => resolveApp({ allowProduction: true } as never)).toThrow(/target "web" app has unknown key "allowProduction"/);
-    expect(() => resolveApp({ bundleID: 'x' } as never)).toThrow('did you mean "bundleId"?');
-    expect(() => resolve({ targets: [{ ...WEB, app: { services: [] } }] } as never)).toThrow('target "web" app has unknown key "services"');
+  it('leaves an app key core does not read to the engine\'s validate, as written', () => {
+    expect(resolveApp({ allowProduction: true } as never).declared).toEqual({ allowProduction: true });
+    expect(resolveApp({ bundleID: 'x' } as never).declared).toEqual({ bundleID: 'x' });
   });
 
-  it('checks the shape of every app field', () => {
+  it('checks the shape of the app fields core reads, and hands the rest to the engine as written', () => {
     expect(() => resolveApp({ url: 5 } as never)).toThrow('target "web" app.url must be a non-empty string');
-    expect(() => resolveApp({ bundleId: '' })).toThrow('app.bundleId must be a non-empty string');
-    expect(() => resolveApp({ appPath: ' ' })).toThrow('app.appPath must be a non-empty string');
-    expect(() => resolveApp({ launchArguments: ['-a', 1] } as never)).toThrow(
-      'app.launchArguments must be an array of strings or an object of argument name to string, number, boolean, or array of strings; item 1 is a number',
-    );
-    expect(() => resolveApp({ permissions: { camera: 'allow' } } as never)).toThrow(
-      'app.permissions.camera must be grant, deny, or reset, got "allow"',
-    );
-    expect(() => resolveApp({ permissions: 'every' } as never)).toThrow(
-      "app.permissions must be 'all' or an object of permission name to grant, deny, or reset",
-    );
     expect(() => resolve({ targets: [{ ...WEB, app: 'https://app.test' }] } as never)).toThrow('target "web" app must be an object');
     // A value read from the environment may be undefined: that is the key left out.
-    expect(resolveApp({ bundleId: 'dev.shop.app', appPath: undefined, identity: undefined }).identity).toBe('dev.shop.app');
-    expect(resolveApp({ bundleId: 'dev.shop.app', launchArguments: ['-e2e'], permissions: { camera: 'grant' } })).toMatchObject({
+    expect(resolveApp({ bundleId: 'dev.shop.app', appPath: undefined, identity: undefined }).declared).toStrictEqual({ bundleId: 'dev.shop.app' });
+    expect(resolveApp({ bundleId: 'dev.shop.app', launchArguments: ['-e2e'], permissions: { camera: 'grant' } }).declared).toEqual({
       bundleId: 'dev.shop.app',
       launchArguments: ['-e2e'],
       permissions: { camera: 'grant' },
     });
-    expect(resolveApp({ bundleId: 'dev.shop.app', permissions: { camera: 'grant', microphone: undefined } }).permissions).toStrictEqual({ camera: 'grant' });
-    // A name that is the prototype's accessor still reaches the engine, which rejects a name it doesn't know.
-    expect(Object.keys(resolveApp({ bundleId: 'dev.shop.app', permissions: { ['__proto__']: 'grant' } }).permissions ?? {})).toEqual(['__proto__']);
   });
 
-  it("takes 'all' only on an engine that declares grantsAllPermissions, which receives it as allPermissions", () => {
-    // An engine that predates 'all' would read the string as a map of names.
-    expect(() => resolveApp({ bundleId: 'dev.shop.app', permissions: 'all' })).toThrow(
-      new ConfigurationError(
-        'INVALID_CONFIG',
-        `target "web" app.permissions is 'all', which engine "fake" does not take (it declares no grantsAllPermissions)`,
-      ),
-    );
+  it("hands permissions 'all' to the engine's validate as declared, for the engine to accept or refuse", () => {
     const seen: unknown[] = [];
     const granting = defineEngine({
       name: 'granting',
       version: '1.0.0',
-      spiVersion: 1,
       platform: 'fake',
-      grantsAllPermissions: true,
-      validateApp(app) {
+      start: idleStart,
+      validate(app) {
         seen.push(app);
       },
     });
     const [target] = resolve({ targets: [{ ...WEB, engine: granting, app: { bundleId: 'dev.shop.app', permissions: 'all' } }] }).targets;
-    expect(target!.app.permissions).toBe('all');
-    expect(seen).toEqual([{ bundleId: 'dev.shop.app', allPermissions: true }]);
-    expect(engineAppInfo(target!.app)).toEqual({ bundleId: 'dev.shop.app', allPermissions: true });
-    expect(() => defineEngine({ name: 'bad', version: '1.0.0', spiVersion: 1, platform: 'fake', grantsAllPermissions: invalid<boolean>('yes') })).toThrow(
-      /grantsAllPermissions must be a boolean/,
-    );
+    expect(seen).toEqual([{ bundleId: 'dev.shop.app', permissions: 'all' }]);
+    expect(engineApp(target!.app).declared).toEqual({ bundleId: 'dev.shop.app', permissions: 'all' });
   });
 
-  it('takes launch arguments as an object of name to string, number, boolean, or list of strings, and leaves out an undefined value', () => {
-    const launchArguments = { AppleLanguages: ['fr'], AppleLocale: 'fr_FR', e2e: true, retries: 3, skipOnboarding: undefined };
-    expect(resolveApp({ bundleId: 'dev.shop.app', launchArguments }).launchArguments).toEqual({
-      AppleLanguages: ['fr'],
-      AppleLocale: 'fr_FR',
-      e2e: true,
-      retries: 3,
-    });
-    expect(resolveApp({ bundleId: 'dev.shop.app', launchArguments: {} }).launchArguments).toEqual({});
-    expect(resolveApp({ bundleId: 'dev.shop.app', launchArguments: Object.assign(Object.create(null), { e2e: true }) }).launchArguments).toEqual({ e2e: true });
-
-    const shape = 'target "web" app.launchArguments must be an array of strings or an object of argument name to string, number, boolean, or array of strings';
-    expect(() => resolveApp({ launchArguments: 'fr_FR' } as never)).toThrow(`${shape}, got a string`);
-    expect(() => resolveApp({ launchArguments: null } as never)).toThrow(`${shape}, got null`);
-    expect(() => resolveApp({ launchArguments: new Map([['AppleLocale', 'fr_FR']]) } as never)).toThrow(`${shape}, got a Map`);
-    expect(() => resolveApp({ launchArguments: { '': 'x' } })).toThrow('target "web" app.launchArguments has an empty argument name');
-    expect(resolveApp({ bundleId: 'dev.shop.app', launchArguments: { 'NSSplitView Subview Frames Main': ['0, 0, 200, 600'] } }).launchArguments).toEqual({
-      'NSSplitView Subview Frames Main': ['0, 0, 200, 600'],
-    });
-    for (const name of [' AppleLocale', 'AppleLocale ']) {
-      expect(() => resolveApp({ launchArguments: { [name]: 'fr_FR' } })).toThrow(
-        `target "web" app.launchArguments argument name ${JSON.stringify(name)} must not start or end with a space`,
-      );
-    }
-    for (const name of ['Apple\tLocale', 'Apple\u00a0Locale', 'Apple\u2028Locale']) {
-      expect(() => resolveApp({ launchArguments: { [name]: 'fr_FR' } })).toThrow(
-        `target "web" app.launchArguments argument name ${JSON.stringify(name)} must have no control characters and no whitespace other than a space`,
-      );
-    }
-    expect(() => resolveApp({ launchArguments: { '-AppleLocale': 'fr_FR' } })).toThrow(
-      'target "web" app.launchArguments argument name "-AppleLocale" starts with a dash; remove the dash, the engine adds it',
-    );
-    expect(() => resolveApp({ launchArguments: { 'a\u0000b': 'x' } })).toThrow('argument name "a\\u0000b" must have no control characters and no whitespace other than a space');
-    expect(() => resolveApp({ launchArguments: { env: 'a\u0000' } })).toThrow('target "web" app.launchArguments.env holds a NUL character');
-    expect(() => resolveApp({ launchArguments: { tags: ['a', 'b\u0000'] } })).toThrow('target "web" app.launchArguments.tags holds a NUL character');
-    expect(() => resolveApp({ launchArguments: ['-a', 'b\u0000'] })).toThrow('target "web" app.launchArguments item 1 holds a NUL character');
-
-    const value = (name: string) => `target "web" app.launchArguments.${name} must be a string, number, boolean, or array of strings, got`;
-    expect(() => resolveApp({ launchArguments: { locale: { language: 'fr' } } } as never)).toThrow(`${value('locale')} an object`);
-    expect(() => resolveApp({ launchArguments: { languages: ['fr', 1] } } as never)).toThrow(
-      'target "web" app.launchArguments.languages must be a string, number, boolean, or array of strings; item 1 is a number',
-    );
-    const sparse = ['fr'];
-    sparse[2] = 'de';
-    expect(() => resolveApp({ launchArguments: { languages: sparse } })).toThrow(
-      'target "web" app.launchArguments.languages must be a string, number, boolean, or array of strings; item 1 is undefined',
-    );
-    expect(() => resolveApp({ launchArguments: { retries: Number.NaN } })).toThrow(`${value('retries')} NaN`);
-    expect(() => resolveApp({ launchArguments: { retries: 2 ** 53 } })).toThrow(`${value('retries')} a number beyond 2^53 - 1`);
-    expect(() => resolveApp({ launchArguments: { ratio: -1e300 } })).toThrow(`${value('ratio')} a number beyond 2^53 - 1`);
-    expect(resolveApp({ bundleId: 'dev.shop.app', launchArguments: { retries: 2 ** 53 - 1, ratio: -1.5 } }).launchArguments).toEqual({ retries: 2 ** 53 - 1, ratio: -1.5 });
-    expect(() => resolveApp({ launchArguments: { retries: null } } as never)).toThrow(`${value('retries')} null`);
-    expect(() => resolveApp({ launchArguments: { when: new Date(0) } } as never)).toThrow(`${value('when')} a Date`);
-  });
-
-  it("hands the declaration to the engine's validateApp, which names the target", () => {
+  it("hands the declaration to the engine's validate, and prefixes what it throws with the target", () => {
     const seen: unknown[] = [];
     const strict = defineEngine({
       name: 'strict',
       version: '1.0.0',
-      spiVersion: 1,
       platform: 'fake',
-      validateApp(app, { targetName }) {
+      start: idleStart,
+      validate(app) {
         seen.push(app);
-        if (app.url === undefined) throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}" needs app.url`);
+        if (app.url === undefined) throw new ConfigurationError('APP_URL_REQUIRED', 'needs app.url');
       },
     });
-    expect(() => resolve({ targets: [{ ...WEB, engine: strict }] })).toThrow('target "web" needs app.url');
+    expect(() => resolve({ targets: [{ ...WEB, engine: strict }] })).toThrow(
+      expect.objectContaining({ code: 'APP_URL_REQUIRED', message: 'target "web": needs app.url' }),
+    );
     resolve({ targets: [{ ...WEB, engine: strict, app: { url: 'https://app.test', command: { executable: 'node' }, readyUrl: 'https://app.test/up' } }] });
     expect(seen).toEqual([{}, { url: 'https://app.test' }]);
   });
@@ -978,8 +908,8 @@ describe('resolveConfig', () => {
     expect(streamOf(resolve({ reporters: [list({ stream: 'stdout' }), 'junit'] }).reporters[0]!)).toBe('stdout');
   });
 
-  it.each([['list', 'dot'], ['dot', 'list'], ['line', 'list'], ['dot', 'line']] as const)('rejects %s combined with %s reporters', (first, second) => {
-    expect(() => resolve({ reporters: [first, second] })).toThrow(`reporters "${first}" and "${second}" are all interactive`);
+  it('rejects two interactive reporters named by their built-in ids', () => {
+    expect(() => resolve({ reporters: ['list', 'dot'] })).toThrow('reporters "list" and "dot" are all interactive');
   });
 
   it('refuses a second interactive reporter, a built-in or not, whatever their streams, and takes any number of others', () => {
@@ -1159,33 +1089,33 @@ describe('resolveConfig', () => {
     expect(asExecutor.configDigest).toBe(resolve({ agents: { default: { executor: brain() } } }).configDigest);
   });
 
-  it('checks every secret an engine option holds against the configured secrets, never a credential', () => {
-    const engine = (name: string) =>
-      defineEngine({ name: 'fake', version: '1.0.0', spiVersion: 1, platform: 'fake', observe: async () => snapshot([]), secrets: [secrets.get(name)] });
+  /** The web target behind HTTP Basic auth whose password is the secret `name`. */
+  const guarded = (name: string): Target => ({ ...WEB, app: { url: 'https://staging.app.test', basicAuth: { username: 'staging', password: secrets.get(name) } } });
+
+  it('checks the secret app.basicAuth.password holds against the configured secrets, never a credential', () => {
     const declared = { secrets: { stagingPassword: 'staging-pass' }, credentials: { admin: { username: 'admin', password: 'admin-pass' } } };
-    expect(() => resolve({ ...declared, targets: [{ ...WEB, engine: engine('stagingPassword') }] })).not.toThrow();
+    expect(() => resolve({ ...declared, targets: [guarded('stagingPassword')] })).not.toThrow();
     for (const name of ['admin', 'admin.password']) {
-      expect(() => resolve({ ...declared, targets: [{ ...WEB, engine: engine(name) }] })).toThrow(
+      expect(() => resolve({ ...declared, targets: [guarded(name)] })).toThrow(
         expect.objectContaining({
           code: 'INVALID_CONFIG',
           message: expect.stringContaining(
-            `uses secrets.get("${name}"), which is not configured; add it to config.secrets; credential "admin" is not a secrets entry, and an engine option takes one: declare the value under config.secrets`,
+            `uses secrets.get("${name}"), which is not configured; add it to config.secrets; credential "admin" is not a secrets entry, and basicAuth takes one: declare the value under config.secrets`,
           ),
         }),
       );
     }
-    expect(() => resolve({ ...declared, targets: [{ ...WEB, engine: engine('stagingPasword') }] })).toThrow(
+    expect(() => resolve({ ...declared, targets: [guarded('stagingPasword')] })).toThrow(
       expect.objectContaining({
         code: 'INVALID_CONFIG',
         message:
-          'target "web" engine fake uses secrets.get("stagingPasword"), which is not configured; add it to config.secrets; did you mean "stagingPassword"?',
+          'target "web" app.basicAuth.password uses secrets.get("stagingPasword"), which is not configured; add it to config.secrets; did you mean "stagingPassword"?',
       }),
     );
   });
 
-  it('keeps an engine option\'s secret out of the config digest', () => {
-    const engine = defineEngine({ name: 'fake', version: '1.0.0', spiVersion: 1, platform: 'fake', observe: async () => snapshot([]), secrets: [secrets.get('key')] });
-    const digest = (value: string) => resolve({ secrets: { key: value }, targets: [{ ...WEB, engine }] }).configDigest;
+  it('keeps the app.basicAuth.password secret\'s value out of the config digest', () => {
+    const digest = (value: string) => resolve({ secrets: { key: value }, targets: [guarded('key')] }).configDigest;
     expect(digest('first-value')).toBe(digest('second-value'));
   });
 
@@ -1353,7 +1283,7 @@ describe('resolveConfig', () => {
 
   it('digests the platform an engine declares, which a named target inherits', () => {
     const driving = (platform: string) =>
-      defineEngine({ name: 'fake', version: '1.0.0', spiVersion: 1, platform, observe: async () => snapshot([]) });
+      defineEngine({ name: 'fake', version: '1.0.0', platform, start: startWith({ observe: async () => snapshot([]) }) });
     const digest = (platform: string) =>
       resolve({ targets: [{ name: 'app', engine: driving(platform) }] }).configDigest;
     expect(digest('web')).toBe(digest('web'));

@@ -7,6 +7,8 @@ description: "适用于所有平台的 app 测试夹具 API 参考：用于打�
 
 `app` 测试夹具用于打开、重启和重置被测应用，以及截图和录屏。每个测试目标都提供它。引擎无法执行的方法会以 `UNSUPPORTED_CAPABILITY` 失败。
 
+在带有标签页或窗口的引擎上，无论哪个标签页或窗口处于活动状态，`open`、`back` 和 `screenshot` 都会作用于[第一个屏幕](/reference/context#which-screen-a-call-goes-to)，也就是 `screen` 读取的那个屏幕。
+
 ```ts title="tests/billing.e2e.ts"
 import { expect, test } from 'e2e';
 
@@ -125,6 +127,7 @@ const header = await app.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 8
 | `fullPage` | `boolean` | `false` |
 | `clip` | `{ x, y, width, height }` | - |
 
+- `fullPage` 和 `clip` 自 `e2e` 0.27.0 起可用。`fullPage` 还需要 `@e2e-dev/web` 0.18.0 或 `@e2e-dev/electron` 0.2.0。
 - `fullPage` 截取整个可滚动页面。这需要引擎声明 [`fullPageScreenshots`](/reference/engine#capabilities)：网页端和 Electron 引擎支持，移动端和桌面端引擎不支持。
 - `clip` 保留以 CSS 像素计量的一个矩形区域，从视口左上角起算，或在启用 `fullPage` 时从页面左上角起算。超出截图范围的部分会被忽略。截取视口的局部区域无需能力标志：只要引擎支持观察并输出 PNG 截图，e2e 就会按截图本身的像素密度从引擎截图中裁剪。
 

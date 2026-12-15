@@ -1,7 +1,8 @@
 /**
- * The `alert` and `confirm` dialogs of one attempt: each goes to the handler
- * `electron.onDialog` registered last. One nothing answers is dismissed, so
- * the app goes on, and is held as the failure of the test's next step.
+ * The `alert` and `confirm` dialogs of one handle's app: each goes to the
+ * handler `context.onDialog` registered last. One nothing answers is
+ * dismissed, so the app goes on, and its failure goes to `onEvent` as an
+ * `error` event at once, which core throws from the test's next step.
  */
 
 import { ConfigurationError, EngineError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
@@ -33,10 +34,10 @@ function classified(cause: unknown): cause is Error {
 
 export class DialogRouter {
   private registrations: { readonly handler: DialogHandler }[] = [];
-  private pending: Error | undefined;
   private running = new Set<Promise<void>>();
-  /** Bumped by `reset`: a handler of an earlier attempt that is still running reports into none of the next one's state. */
-  private generation = 0;
+
+  /** `onError` takes what a dialog left failed: one nothing answered, or a handler that failed. */
+  constructor(private readonly onError: (error: Error) => void = () => undefined) {}
 
   /** Registers a handler, the newest winning, and returns what removes it. */
   add(handler: DialogHandler): () => void {
@@ -45,21 +46,6 @@ export class DialogRouter {
     return () => {
       this.registrations = this.registrations.filter((each) => each !== registration);
     };
-  }
-
-  /** Forgets the attempt's handlers and whatever it left unreported. */
-  reset(): void {
-    this.registrations = [];
-    this.pending = undefined;
-    this.running = new Set();
-    this.generation += 1;
-  }
-
-  /** The failure a dialog left for the next step, once. */
-  take(): Error | undefined {
-    const { pending } = this;
-    this.pending = undefined;
-    return pending;
   }
 
   /** Resolves once the handlers running now have returned. */
@@ -78,13 +64,15 @@ export class DialogRouter {
   private async route(dialog: OpenDialog): Promise<void> {
     const handler = this.registrations.at(-1)?.handler;
     const { type, message } = dialog;
-    const { generation } = this;
-    // The first failure is the one to report: the app's later dialogs follow from it.
     const fail = (error: Error): void => {
-      if (this.generation === generation) this.pending ??= error;
+      try {
+        this.onError(error);
+      } catch {
+        // A listener that throws never fails the engine.
+      }
     };
     if (handler === undefined) {
-      fail(new EngineError('INVALID_STATE', `unhandled ${type} dialog: ${message}; answer it with electron.onDialog('accept'), 'dismiss', or a handler`, { retryable: false }));
+      fail(new EngineError('INVALID_STATE', `unhandled ${type} dialog: ${message}; answer it with context.onDialog('accept'), 'dismiss', or a handler`, { retryable: false }));
       await dialog.answer(false).catch(() => undefined);
       return;
     }

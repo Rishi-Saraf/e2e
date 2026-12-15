@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('price sorting', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/price-sorting');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/price-sorting');
   });
 
   test('opens in the featured order with sale prices struck through', async ({ screen }) => {

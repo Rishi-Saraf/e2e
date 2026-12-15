@@ -10,11 +10,11 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Permission Prompt"
                     group
                       group
                         text "Voice notes"
                         text "Recording voice notes requires microphone access. Allow the permission when the system asks."
-                        group "Enable microphone" #request-permission
+                        group "Enable microphone" #request-permission content-desc="Enable microphone"
                           text "Enable microphone"

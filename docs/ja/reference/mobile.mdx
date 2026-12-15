@@ -32,7 +32,7 @@ test('General opens in dark mode', async ({ app, device, screen }) => {
 ```
 
 - `device` に型を付けるには、`@e2e-dev/mobile` から `test` をインポートします。Web でも動くスイートでは、`platforms: ['ios', 'android']` を宣言してください。
-- `e2e init` で **Mobile (iOS/Android)** を選ぶと、設定アプリのサンプルとともにパッケージを追加します。iOS には Xcode とシミュレーター、Android には Android SDK とエミュレーターが必要です。
+- `e2e init` で **Mobile** を選ぶと、設定アプリのサンプルとともにパッケージを追加します。iOS には Xcode とシミュレーター、Android には Android SDK とエミュレーターが必要です。
 - パッケージには互換性のあるバージョンの `agent-device` が含まれるため、別途インストールする必要はありません。
 
 ## リファレンス
@@ -111,7 +111,7 @@ mobile({ platform: 'android', device: 'emulator-5554' });
 mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
 ```
 
-- 文字列を指定すると、シミュレーターやエミュレーターの名前、シミュレーターの UDID、エミュレーターのシリアル（`emulator-5554`）、または接続した実機の名前でデバイスを選びます。
+- 文字列を指定すると、シミュレーターやエミュレーターの名前、シミュレーターの UDID、エミュレーターのシリアル（`emulator-5554`）、または接続した実機の名前や `agent-device devices --platform <platform>` が一覧する ID（iOS では UDID、Android では adb シリアル）でデバイスを選びます。
 - リストを指定するとプールになります。エンジンはエントリーごとに 1 つのワーカーを宣言し、ワーカースロット `n` が `n` 番目のデバイスを操作するため、`workers` をプールサイズ以上にするとターゲットのファイルをすべてのデバイスで並列実行します。
 - `device` を省略すると、[`prepare`](#boot-and-prepare) 時点でそのプラットフォームの起動済みデバイスのうち、ほかの agent-device セッションが保持していないものがすべて、実行のスロット数までプールに入ります。USB またはネットワークで到達可能なペアリング済みの iPhone や iPad も起動済みとして扱います。起動済みのデバイスがすべて保持されている場合、`prepare` は失敗します。
 - 起動済みのデバイスがない場合、agent-device が停止中のデバイスを 1 台起動します。iOS では Apple TV より iPad、iPad より iPhone を優先し、Android では TV よりスマートフォンやタブレットを優先します。次に新しい OS、次に名前順で選びます。停止中の Android エミュレーターは OS バージョンを報告しないため、名前で決まります。
@@ -179,7 +179,7 @@ mobile({ platform: 'ios', transition: 800 }); // default: 500
 
 待機中にコントロールが変わった場合、アクションは自身のタイムアウト内で対象を探し直してから操作します。
 
-[`device`](#device) の `back`、`home`、`pressRemote`、`pressButton`、`shake`、`lock`、`unlock`、`alert`、`dismissKeyboard`、`setOrientation`、`fold` は画面を変えるため、タップと同じくこの待機時間の対象となるアクションとして数えます。それらが表示した画面とともに現れるコントロールには、この時間が過ぎてから次のアクションを行います。
+[`device`](#device) の `back`、`home`、`pressRemote`、`pressButton`、`shake`、`lock`、`unlock`、`alert`、`dismissKeyboard`、`keyboard.type`、`keyboard.press`、`setOrientation`、`fold` は画面を変えるため、タップと同じくこの待機時間の対象となるアクションとして数えます。それらが表示した画面とともに現れるコントロールには、この時間が過ぎてから次のアクションを行います。
 
 `fill` と `clear` は、フィールドがない、機密状態が変わった、取得が不完全な場合は、入力前に `NODE_STALE` を返し、新しい観測を得てから再試行します。入力欄ではない対象は `UNSUPPORTED_CAPABILITY` を返します。iOS の `other` は、プラットフォームが分類できなかった要素の型です。値またはテキストだけを持つ場合は入力対象になります。Compose Multiplatform や Flutter の独自描画フィールドが、そのように報告されることがあるためです。
 
@@ -193,7 +193,7 @@ readonly videoTouches?: boolean | undefined;
 mobile({ platform: 'ios', videoTouches: true }); // default: false
 ```
 
-エンジンが agent-device 経由で録画する動画に、テストがタップした位置のタッチインジケーターを描画するかどうかを指定します。`true` にすると、録画の停止時にインジケーターを描画する処理が加わります。この処理は、[`retain-on-failure`](/reference/config#video) によって後から破棄される動画を含め、この方法で録画するすべての試行で実行され、試行の `cleanupTimeout` に含まれます。デバイスプロバイダー自身の録画では、このオプションは無視されます。
+エンジンが agent-device 経由で録画する動画に、テストがタップした位置のタッチインジケーターを描画するかどうかを指定します。`true` にすると、録画の停止時にインジケーターを描画する処理が加わります。この処理は、[`retain-on-failure`](/reference/config#video) によって後から破棄される動画を含め、この方法で録画するすべての試行で実行され、試行の `cleanupTimeout` に含まれます。デバイスプロバイダー自身の録画では、このオプションは無視されます。デフォルトの `false` は `@e2e-dev/mobile` 0.14.0 からで、それ以前のリリースでは `true` です。
 
 #### テスト対象のアプリ
 
@@ -292,7 +292,7 @@ export default {
 | 契約のメンバー | デバイスでの動作 |
 | --- | --- |
 | `observe` | 矩形情報付きのアクセシビリティツリー。[ロール](#roles)の表に従って要素の型をロールに対応付けます。`Switch`、`CheckBox`、Android の `RadioButton` は、デバイスが報告する `checked` 状態を持ちます。`SecureTextField` と、Android で `password` フラグが付いたフィールドは、機密の `textbox` です。iOS のフィールドはラベルと同じ値も保持します（ラベルのないフィールドにはテキストから名前を付けます）。Android がテキストビューのラベルを値にも重複して報告した場合は、値の方を除きます。アクセシビリティ識別子（iOS）またはリソース ID（Android）がノードの `testId` です。Android のノード名には、アプリが設定した content description（React Native の `accessibilityLabel`）、なければテキストを使います。`text` は表示内容なので、ラベル付きテキストビューや入力済みフィールドは、`getByLabel` ではラベル、`getByText` ではテキストで見つかります。ノードには `label`、`resource-id`、`class`、および Android の `content-desc` 属性も付きます（[`getAttribute`](/reference/screen#getattribute) を参照）。フィールドのヒントは、表示中かどうかにかかわらず `placeholder` 属性です。Compose Multiplatform は iOS でプレースホルダーを報告しません。空のフィールドは、描画するテキストをラベルに追加し（`Name, Ada Lovelace`）、1 つの `StaticText` の子を持ちます。そのテキストをフィールドの `placeholder` とし、子は除外します。空のフィールドには値がありません。値が前後の空白を除いたプレースホルダーと等しい iOS フィールドは、実際に同じ文字列を入力した場合も含めて空と読みます。Android の `rect` とすべての座標は画面の物理ピクセルで、画面密度はまだ適用していません。Android のステータスバーとナビゲーションバーは除外します。通知シェード、システムダイアログ、ヘッドアップ通知など左右端から内側にあるポップアップは残します。要求された場合は、すべての機密ノードの範囲を黒く塗った画像を返します。 |
-| `perform` | `tap`、`doubleTap`、`multiTap`、`longPress`、`fill`、`clear`、`hover`、`check`、`uncheck`、`press`（`Enter`、`Space`、または 1 文字）、`swipe`、`scrollTo`、`dragTo`、編集可能なフィールドへの `focus`。`scrollTo` は、内容が変わらなくなるまでノード（ルートの場合は画面）をドラッグします。`switch` や `checkbox` のタップは最も内側のコントロールを操作します。`check` と `uncheck` には `checked` 状態が必要です。両プラットフォームの switch と、Android のネイティブ `CheckBox` はこれを報告します。React Native のチェックボックスやラジオボタンは、アプリが `accessibilityState.checked` を設定した場合だけ報告します。状態のないコントロールは `UNSUPPORTED_CAPABILITY` になるため、代わりにタップしてください。`doubleTap` は 2 回押す操作で、iOS では 284〜285 ms 間隔です。300 ms 以下の検出期間を持つ実装では、2 回の単独タップと判定されることがあります。`multiTap` は `doubleTap` と同じ間隔で `count` 回押す操作のため、同じく短い検出期間の注意点が当てはまります。200 を超える `count` は、押す前に `UNSUPPORTED_CAPABILITY` になります。iOS では 1 回の押下に約 285 ms かかり、200 回で約 1 分と既定のアクションタイムアウト（30 秒）を超えるため、大きな `count` には長めの `timeout` を渡してください。`longPress` はテストで `duration` を渡さない限り 1 秒押し続けます。`blur`、`selectOption`、`setInputFiles`、`scrollIntoView`、`secondaryTap`、`tapModifiers` は宣言していないため、`tap`、`doubleTap`、`multiTap` に `modifiers` を渡すと `UNSUPPORTED_CAPABILITY` です。 |
+| `perform` | `tap`、`doubleTap`、`multiTap`、`longPress`、`fill`、`clear`、`hover`、`check`、`uncheck`、`press`（`Enter`、`Space`、`Backspace`、または 1 文字）、`swipe`、`scrollTo`、`dragTo`、編集可能なフィールドへの `focus`。`scrollTo` は、内容が変わらなくなるまでノード（ルートの場合は画面）をドラッグします。`switch` や `checkbox` のタップは最も内側のコントロールを操作します。`check` と `uncheck` には `checked` 状態が必要です。両プラットフォームの switch と、Android のネイティブ `CheckBox` はこれを報告します。React Native のチェックボックスやラジオボタンは、アプリが `accessibilityState.checked` を設定した場合だけ報告します。状態のないコントロールは `UNSUPPORTED_CAPABILITY` になるため、代わりにタップしてください。`doubleTap` は 2 回押す操作で、iOS では 284〜285 ms 間隔です。300 ms 以下の検出期間を持つ実装では、2 回の単独タップと判定されることがあります。`multiTap` は `doubleTap` と同じ間隔で `count` 回押す操作のため、同じく短い検出期間の注意点が当てはまります。200 を超える `count` は、押す前に `UNSUPPORTED_CAPABILITY` になります。iOS では 1 回の押下に約 285 ms かかり、200 回で約 1 分と既定のアクションタイムアウト（30 秒）を超えるため、大きな `count` には長めの `timeout` を渡してください。`longPress` はテストで `duration` を渡さない限り 1 秒押し続けます。`blur`、`selectOption`、`setInputFiles`、`scrollIntoView`、`secondaryTap`、`tapModifiers` は宣言していないため、`tap`、`doubleTap`、`multiTap` に `modifiers` を渡すと `UNSUPPORTED_CAPABILITY` です。 |
 | `performAt` | ノードを指定しない画面座標での `tap`、`doubleTap`、`longPress`、`swipeTo`。`screen.tapAt`、`screen.doubleTapAt`、`tap({ position })`、`screen.swipe({ from, to })`、エージェントの `tap_at` でツリーにないコントロールも操作でき、エージェントの `swipe_at` は 2 つの画面座標間をスワイプします。iOS でソフトキーボードが開いている間、`duration` なしの `screen.swipe({ from, to })` はキーボードより上にとどまる必要があり、そうでない場合は何も送信する前に `ACTION_FAILED` で失敗します。`duration` を指定すると、インタラクティブなキーボード解除のテストに必要なように、キーボードを横切る経路も含めて指定どおりに送信します。座標だけの `hover`、`secondaryTap`、`dragTo` はないため、`hover_at` にはツリー内のコントロールが必要です。 |
 | `keyboard` | フォーカス中のフィールドへの `type` と `press`。エージェントの対象なしの `type` と `press`、`type_at` と `press_at` のフォールバック、および `dismiss`（エージェントの `dismiss_keyboard`）で使います。 |
 | `locate` | すべての `screen` クエリ。テキストとラベルのクエリは最も内側の一致を返します。Android のテスト ID クエリは、文字列でも RegExp でも、画面上に完全な ID との一致がなければ `<package>:id/` 接頭辞を除いたリソース ID にも一致します。フレームワークの `android` 以外の全パッケージが対象です。`screen.locator('id=…')` は agent-device のセレクターで、完全な ID を指定します。 |
@@ -348,6 +348,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, device, screen 
 | [`alert`](#alert) | `Promise<void>` |
 | [`dismissKeyboard`](#dismisskeyboard) | `Promise<void>` |
 | [`isKeyboardShown`](#iskeyboardshown) | `Promise<boolean>` |
+| [`keyboard`](#keyboard) | `{ type, press }` |
 | [`clipboard`](#clipboard) | `Promise<string>` |
 | [`setClipboard`](#setclipboard) | `Promise<void>` |
 
@@ -884,6 +885,7 @@ await device.dismissKeyboard();
 - Android はキーボードを直接閉じます。iOS にはそのような呼び出しがないため、ユーザーが閉じるのと同じように、スクロールビューがキーボード解除として扱う短いドラッグを横方向、縦方向の順で行います。
 - 各ドラッグは、アクセシビリティツリー内のどのコントロールにも重ならない位置から始めます。押下可能なテキストなど、ツリーに含まれないコントロールには当たることがあります。
 - 失敗時は、アプリ自身の完了ボタンや閉じるコントロール、またはフィールドでの Enter 押下といった代替手段をメッセージに示します。
+- [`screen.keyboard.dismiss()`](/reference/screen#screen-keyboard-dismiss) も同じ動作をします。
 
 | エラー | 発生条件 |
 | --- | --- |
@@ -908,6 +910,46 @@ await expect.poll(() => device.isKeyboardShown()).toBe(false);
 | --- | --- |
 | `ENGINE_FAILURE` | キーボードがスライドして出入りしている間やツリーがまだ不完全な間など、キャプチャーがまだ判定できない場合。もう一度読み取ってください。`expect.poll` は自動で読み直します。 |
 | `UNSUPPORTED_CAPABILITY` | ツリーに画面上に描画されたキーボードやキーがなく（サジェストバーだけではキーボードとみなしません）、agent-device もキーボードがないことを証明していない場合。たとえば、入力メソッドのウィンドウを含まない Android のキャプチャー、キーボードのプローブを持たない WebDriver プロバイダー、キーボードの読み取り結果がまったくない場合です。メッセージに理由が示されます。 |
+
+#### `keyboard`
+
+ロケーターを使わずに、フォーカス中のフィールドへ入力します。
+
+```ts
+/**
+ * Input to whatever field holds focus, with no locator, as a person types
+ * on the soft keyboard once a field has it. Prefer `fill` and `press` on
+ * the field's locator when the tree lists it; these are for a field it
+ * leaves out, or for input after the app moved focus on its own.
+ */
+readonly keyboard: {
+  /** Types plain text into the focused field through the device's text input, never a `Secret`. */
+  type(text: string): Promise<void>;
+  /**
+   * Presses one key on the focused field: `Enter` presses the soft
+   * keyboard's return key, `Backspace` deletes the character before the cursor, and
+   * `Space` or one character is typed. Any other named key and any
+   * modifier is `UNSUPPORTED_CAPABILITY`, since agent-device sends no other
+   * key event; a string outside the key grammar is `INVALID_ARGUMENT`.
+   */
+  press(key: string): Promise<void>;
+};
+```
+
+```ts
+await screen.getByTestId('email-input').tap();
+await device.keyboard.type('jane@example.co');
+await device.keyboard.press('Backspace');
+await device.keyboard.press('Enter');
+```
+
+ツリーに含まれるフィールドでは `locator.press` も同じキーを受け取ります。`fill` で入力できるフィールド（ピッカーの `combobox` を除く）にフォーカスがない場合、先にフィールドをタップします。こうしたフィールドが無効な場合はタップしてもフォーカスを得ないため、フォーカスのない無効なフィールドに文字・`Space`・`Enter` を渡すと、何も送信せずに `ACTION_FAILED` になります（キーがフォーカスを保持している別のフィールドに届いてしまうためです）。`Backspace` は、有効で編集可能な `textbox`、`searchbox`、`combobox` 以外のコントロールでは拒否されます（フォーカスを保持している別のフィールドで削除が起きてしまうためです）。これには未分類の iOS 要素（Compose Multiplatform や Flutter のフィールドが報告するロール `other`）も含まれます。フィールドではなくテキストのコンテナである可能性があるため、そちらには `fill` または `clear` を使ってください。
+
+| エラー | 発生条件 |
+| --- | --- |
+| `INVALID_ARGUMENT` | `type` に文字列以外を渡した場合、または `press` に[キー文法](/reference/engine#keys)外の文字列を渡した場合。 |
+| `ACTION_FAILED` | `locator.press` が、先にタップするフィールド（ピッカーの `combobox` を除く `fill` で入力できるフィールド）のうち、フォーカスのない無効なフィールドに文字・`Space`・`Enter` を渡した場合。何もタップも送信もしません。そこでの `Backspace` は引き続き `UNSUPPORTED_CAPABILITY` です。 |
+| `UNSUPPORTED_CAPABILITY` | `press` に修飾キー、または `Enter`・`Space`・`Backspace` 以外の名前付きキー（`Tab`、`Escape`、矢印キーなど）を渡した場合。またはクラウドプロバイダー（BrowserStack、TestMu AI、Revyl）が agent-device 経由でリースした Android デバイスで `press` に `Backspace` を渡した場合（agent-device が削除キーを送信しないため）。何も送信されません。Revyl の iOS デバイスでは、座標指定でのみテキストを入力するため、`type` と、文字・`Space`・`Backspace` を渡した `press` も失敗します（`locator.press` の場合、その時点でフィールドへのフォーカス用タップはすでに実行されています）。 |
 
 #### `clipboard`
 
@@ -986,7 +1028,7 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 標準の操作にはツールパックは不要です。エンジンが宣言するアクションにより、エージェントは次を使えます。
 
 - `tap`、`double_tap`、`long_press`、`hover`、`type`、`press`、`check`、`scroll`、`drag`、`text` による `scroll_to`（そのテキストの行が描画されるまで一覧を送る）、`back`、`dismiss_keyboard`。
-- 画像ツールの `screenshot`、`tap_at`、`hover_at`（ツリー内のコントロールのみ）、`drag_at`（ツリー内の異なる 2 コントロール間のみ）、`swipe_at`（2 つの座標間をスワイプ、記録・リプレイ対象）、`type_at`、`press_at`。座標操作では、アクセシビリティツリーにないコントロールもタップできます。
+- 画像ツールの `screenshot`、`tap_at`、`hover_at`（ツリー内のコントロールのみ）、`drag_at`（ツリー内の異なる 2 コントロール間のみ）、`swipe_at`（2 つの座標間をスワイプ、記録・リプレイ対象、`e2e` 0.27.0 から利用可能）、`type_at`、`press_at`。座標操作では、アクセシビリティツリーにないコントロールもタップできます。
 - ステップが宣言したシークレットだけを入力する `type_secret`。
 
 デバイスには `right_click`、`select`、ノード ID による `scroll_to`、`upload`、`navigate` はなく、`select_at` も提供しません。
@@ -1206,7 +1248,7 @@ export interface DeviceSelection {
 `PermissionState`、`DeviceClientConfig`、`DeviceConnection`、`DeviceDaemon`、
 `DeviceProvider`、`DeviceLease`、`DeviceReleaseContext`、`DeviceRequest`、
 `Device`、`DeviceSession`、`DeviceSessionClient`、`DeviceSelection`、`DeviceOrientation`、`BiometricSensor`、`ForegroundApp`、
-`FoldPose`、`InstallAppOptions`、`InstalledApp`、`OpenAppOptions` を `@e2e-dev/mobile` からエクスポートします。実行時のエクスポートは `mobile` と、`device` フィクスチャの型を持つ `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。デバイスはテスト間で状態を保つため、`device`、`app`、`screen` は[ワーカーフィクスチャ](/reference/test#worker-fixtures)であり、`beforeAll` と `afterAll` も受け取ります。`mobileTools`、`tvTools`、`foldTools` は `@e2e-dev/mobile/tools` からインポートします。
+`FoldPose`、`InstallAppOptions`、`InstalledApp`、`OpenAppOptions`、`MobileContext`、`MobileScreen`、`MobileKeyboard` を `@e2e-dev/mobile` からエクスポートします。実行時のエクスポートは `mobile` と、`device` フィクスチャの型を持つ `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll`、`afterAll` です。デバイスはテスト間で状態を保つため、`device`、`app`、`screen` は[ワーカーフィクスチャ](/reference/test#worker-fixtures)であり、`beforeAll` と `afterAll` も受け取ります。`mobileTools`、`tvTools`、`foldTools` は `@e2e-dev/mobile/tools` からインポートします。
 
 ## 関連項目
 

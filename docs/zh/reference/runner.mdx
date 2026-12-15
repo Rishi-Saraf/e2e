@@ -1,14 +1,14 @@
 ---
 title: "e2e/runner"
-description: "e2e/runner API 参考：从代码运行测试套件或探索、列出选中的测试，或在其他测试运行器中托管 e2e 会话。"
+description: "e2e/runner API 参考：从代码运行测试套件或探索，或列出选中的测试。"
 "og:image": "https://e2e.com/docs/images/og/reference/runner.png?v=a4609b13d7"
 "twitter:image": "https://e2e.com/docs/images/og/reference/runner.png?v=a4609b13d7"
 ---
 
-`e2e/runner` 从代码运行测试套件，无需调用 CLI。`run` 执行测试并返回报告，`explore` 执行一次探索并返回发现，`list` 返回选中的测试，`openHost` 在其他测试运行器中托管 e2e 会话。
+`e2e/runner` 从代码运行测试套件，无需调用 CLI。`run` 执行测试并返回报告，`explore` 执行一次探索并返回发现，`list` 返回选中的测试。`openHost` 已在 `e2e` 0.27.0 中移除；要在 Playwright Test、Vitest 或其他测试运行器中驱动 e2e 的引擎和智能体，请使用 [`@e2e-dev/core`](/core#use-in-another-test-runner)。
 
 <Note>
-`run`、`list`、`explore` 和 `openHost` 需要 Node.js。在 Bun 上，它们会抛出 `NODE_UNSUPPORTED`；请使用 [CLI](/reference/cli#bun) 运行测试。
+`run`、`list` 和 `explore` 需要 Node.js。在 Bun 上，它们会抛出 `NODE_UNSUPPORTED`；请使用 [CLI](/reference/cli#bun) 运行测试。
 </Note>
 
 ```ts title="scripts/run-e2e.ts"
@@ -41,7 +41,6 @@ console.log(result.status, result.report.run.summary);
 | [`run`](#run) | `Promise<RunResult>` |
 | [`explore`](#explore) | `Promise<ExploreResult>` |
 | [`list`](#list) | `Promise<ListResult>` |
-| [`openHost`](#openhost) | `Promise<E2EHost<Fixtures>>` |
 | [`isE2EError`](#ise2eerror) | `boolean` |
 
 #### `run`
@@ -67,7 +66,7 @@ process.exitCode = result.exitCode;
 
 - `files` 接受路径、glob 模式、文件名或 `file:line`。
 - `changedSince` 与 [`--changed-since`](/filters) 的行为相同。
-- `sinceLastRun` 与 [`--since-last-run`](/reference/cli#since-last-run) 的行为相同。
+- `sinceLastRun` 与 [`--since-last-run`](/reference/cli#since-last-run) 的行为相同。自 `e2e` 0.27.0 起可用。
 - 中止 `interruptSignal` 会中断测试并执行清理。
 - `onEvent` 接收带类型的进度事件。终端进度输出会关闭。该回调不能阻塞。抛出错误或拒绝 Promise 的回调会被禁用，但不会使运行失败。
 - 将重试次数、工作进程数等执行设置放在配置中。
@@ -87,7 +86,7 @@ process.exitCode = result.exitCode;
 
 | 抛出错误 | 发生条件 |
 | --- | --- |
-| `RUNNER_BUSY` | 另一个测试套件正在运行，或有宿主处于打开状态。运行测试套件前关闭所有宿主，打开宿主前等待测试套件完成。 |
+| `RUNNER_BUSY` | 另一个测试套件或尝试正在运行。请等待它完成后再启动下一个。 |
 
 - 测试文件导入的辅助模块会在同一进程的多次 `run` 调用之间保持缓存。修改它们后需要启动新进程。
 - 每次返回报告的运行都会发送一个匿名 [`e2e_run_completed`](/telemetry) 事件，停用方式与 CLI 相同。首次调用可能会在 stderr 上输出遥测通知。
@@ -165,7 +164,7 @@ console.log(result.status, result.explore.ended, result.explore.findings.length)
 | `UNKNOWN_TARGET` | `target` 指定的测试目标未配置。 |
 | `MODEL_UNAVAILABLE` | 智能体没有模型。 |
 | `INVALID_CHANGED_SINCE` | `changedSince` 为空、以 `-` 开头，或指定了 git 无法用于计算更改的引用。 |
-| `RUNNER_BUSY` | 测试套件或探索正在运行，或有宿主处于打开状态。 |
+| `RUNNER_BUSY` | 测试套件或探索正在运行。 |
 | `run` 记录的错误码 | 缺少配置，或加载器拒绝了配置。 |
 
 每次返回报告的探索都会像 `run` 一样发送一个匿名 [`e2e_run_completed`](/telemetry) 事件。
@@ -211,7 +210,7 @@ for (const pair of pairs) {
 - `files` 是通过位置参数选择文件的方式：路径、glob 模式、文件名和 `file:line`。
 - `grep` 和 `grepInvert`：测试的 describe 标题和测试标题用空格连接后，必须匹配至少一个 `grep` 模式，且不匹配任何 `grepInvert` 模式。
 - `lastFailed` 仅保留上次运行未通过的测试，从 `output` 下的 `report.json` 读取。
-- `sinceLastRun` 与 `--since-last-run` 的行为相同。它会在 git 中记录工作树，但不会写入 `since-last-run.json`。
+- `sinceLastRun` 与 `--since-last-run` 的行为相同。它会在 git 中记录工作树，但不会写入 `since-last-run.json`。自 `e2e` 0.27.0 起可用。
 - `changedSince` 与 `--changed-since` 的行为相同。[测试筛选器](/filters)在调用方进程中运行；`list` 不输出它们的任何行，`e2e list` 会输出。
 - `passWithNoTests` 让没有可运行测试的调用兑现 Promise，而非抛出 `NO_TESTS`。
 - `output` 是结果目录。
@@ -242,7 +241,7 @@ for (const pair of pairs) {
 
 ##### 错误
 
-失败时会产生与 `e2e list` 退出时相同的已分类错误。使用 [`isE2EError`](#ise2eerror) 识别，并根据 `error.code` 分支处理。与 [`openHost`](#openhost) 失败一样，该错误经过脱敏且不携带原始 `cause`：加载密钥后失败的配置可能会在错误信息中引用该密钥。
+失败时会产生与 `e2e list` 退出时相同的已分类错误。使用 [`isE2EError`](#ise2eerror) 识别，并根据 `error.code` 分支处理。该错误经过脱敏且不携带原始 `cause`：加载密钥后失败的配置可能会在错误信息中引用该密钥。
 
 | 抛出错误 | 发生条件 |
 | --- | --- |
@@ -251,52 +250,6 @@ for (const pair of pairs) {
 | `INVALID_CHANGED_SINCE` | `changedSince` 为空或以 `-` 开头，或测试筛选器运行时，该值指定了 git 无法用于计算更改的引用。 |
 | `SINCE_LAST_RUN_UNAVAILABLE` | 设置了 `sinceLastRun`，但 git 无法记录工作树：不在 git 仓库中、未安装 git、`git add` 拒绝了某个文件，或未及时响应。 |
 | `run` 记录的错误码 | 缺少配置、加载器拒绝配置，或收集失败。 |
-
-#### `openHost`
-
-`openHost<Fixtures>(options?: OpenHostOptions)` 为 Playwright Test、Vitest、Jest 或你自己的测试执行框架准备 e2e，并返回[宿主](#host)。
-
-```ts
-import { openHost } from 'e2e/runner';
-
-await using host = await openHost({ target: 'web' });
-await using session = await host.openSession({ name: 'checkout' });
-await session.fixtures.app.open('/checkout');
-```
-
-- 你的运行器负责收集、重试和报告。
-- 宿主启动配置的[服务](/services)和应用进程，并在每个工作进程的生命周期中初始化测试目标的引擎一次。使用工作进程作用域的宿主和测试作用域的会话；参阅 [Playwright Test 示例](#playwright-test-fixtures)。
-- 如果打开失败，e2e 会先清理已启动的内容，再抛出错误。
-
-##### 选项
-
-| 选项 | 示例 | 类型 | 默认值 |
-| --- | --- | --- | --- |
-| `config` | `'e2e.config.ts'` | `string \| E2EConfig` | 最近的 `e2e.config.ts`、`.mts`、`.js` 或 `.mjs` |
-| `cwd` | `'apps/web'` | `string` | `process.cwd()` |
-| `target` | `'android'` | `string` | 唯一的测试目标 |
-| `env` | `process.env` | `NodeJS.ProcessEnv` | `process.env` |
-| `signal` | `controller.signal` | `AbortSignal` | - |
-| `headed` | `true` | `boolean` | `false` |
-| `onNotice` | `(target, message) => {}` | `(target: string, message: string) => void` | - |
-
-- `config` 是相对于 `cwd` 的配置文件路径，或 `E2EConfig` 值。省略时从 `cwd` 自动发现配置，查找方式与 `list` 相同。
-- `cwd` 是自动发现配置的起始目录，也是配置值对应的项目根目录。
-- 配置声明多个测试目标时，必须指定 `target`。
-- `env` 是配置、引擎和提供方读取的环境。
-- `signal` 取消宿主资源准备、等待中的会话打开操作，或正在执行的测试夹具调用。
-- `headed` 让浏览器引擎以有头模式运行。
-- `onNotice` 接收步骤之外的进度，例如资源准备、服务或应用进程进度。它不能抛出错误。
-
-传入配置路径的宿主会重新加载该文件及其导入的项目文件。包导入保持共享，因此不会为每个宿主重新创建包的单例状态。配置值使用自己的引擎实例。每个实例在宿主关闭前都属于该宿主，因此第二个宿主必须使用另一个实例。
-
-| 抛出错误 | 发生条件 |
-| --- | --- |
-| `UNKNOWN_TARGET` | `target` 指定的测试目标未配置。 |
-| `TARGET_REQUIRED` | 配置声明了多个测试目标，但 `target` 未指定任何一个。 |
-| `RUNNER_BUSY` | 测试套件正在运行。打开宿主前等待它完成。 |
-
-打开失败时会产生经过分类和脱敏的错误，不会暴露引擎的原始原因。使用 [`isE2EError`](#ise2eerror) 和 `error.code` 匹配。
 
 #### `isE2EError`
 
@@ -308,132 +261,6 @@ if (isE2EError(error) && error.code === 'NO_TESTS') process.exitCode = 0;
 
 跨包副本时，`instanceof` 可能无法识别 e2e 错误，因此应使用 `isE2EError`。`ConfigurationError` 和 `isE2EError` 都由 `e2e/runner` 导出。
 
-### 宿主
-
-`E2EHost<Fixtures>` 是 [`openHost`](#openhost) 的返回值。
-
-| 成员 | 返回值 |
-| --- | --- |
-| `runId`、`target` | `string` |
-| [`host.openSession`](#host-opensession) | `Promise<E2ESession<Fixtures>>` |
-| [`host.close`](#host-close) | `Promise<readonly SerializedError[]>` |
-
-`runId` 和 `target` 是宿主各会话共享的标识。
-
-每个进程中最多只能有一个正在打开、运行或关闭的托管尝试，即使它们属于不同宿主，且无论配置是文件还是值。
-
-- 重叠的打开操作会被拒绝。在同一宿主上打开下一个会话前，等待 `session.close()` 完成。
-- 启动失败或被取消时，会结束已打开的内容，并让宿主保持可用。
-- 如果会话或失败启动的引擎清理失败，宿主会永久关闭；请打开新宿主。会话的清理失败由 `session.close()` 返回，失败启动的清理失败由 `host.close()` 返回。
-
-| 抛出错误 | 发生条件 |
-| --- | --- |
-| `WORKER_PROTOCOL` | 托管尝试发生重叠，或在已关闭的宿主上调用。 |
-
-#### `host.openSession`
-
-`host.openSession(options: OpenSessionOptions)` 在此宿主的测试目标上打开一个新[会话](#session)。一个会话是一次测试尝试，不包含重试循环。重试会在同一工作进程宿主上打开新会话。
-
-```ts
-const session = await host.openSession({
-  name: 'checkout',
-  timeout: 60_000, // default: the config's timeout
-  onStep: (step) => {
-    if (step.phase === 'end') console.log(`${step.api} ${step.label}: ${step.status}`);
-  },
-});
-```
-
-##### 选项
-
-| 选项 | 示例 | 类型 | 默认值 |
-| --- | --- | --- | --- |
-| `name` | `'checkout'` | `string` | 必填 |
-| `timeout` | `60_000` | `number` | 配置的 `timeout` |
-| `signal` | `controller.signal` | `AbortSignal` | - |
-| `agent` | `'smart'` | `string` | 配置中的第一个智能体 |
-| `onStep` | `(step) => {}` | `(progress: StepProgress) => void` | - |
-
-- `name` 是步骤和追踪报告使用的测试名称。
-- `timeout` 是会话操作的时限，以毫秒为单位，必须是有限正数，从会话打开时开始计算。它不限制资源准备或打开过程，也不会关闭会话。
-- `signal` 取消打开操作或正在执行的测试夹具调用。宿主的 `signal` 也适用。资源准备发生在 `openHost` 中，因此只有宿主的 `signal` 能取消它；任一信号都能取消启动。
-- `agent` 是调用未指定智能体时，`agent` 测试夹具使用的智能体。
-- `onStep` 接收实时 `StepProgress`，与报告器收到的数据相同。它不能阻塞或抛出错误。其 `phase` 为 `start`、`event`、`activity`、`replay` 或 `end`。`end` 事件包含 `status`、`durationMs`、`modelCalls`、`agent.act` 步骤的回放缓存 `cache`，以及步骤失败时经过脱敏的 `error`。
-
-| 抛出错误 | 发生条件 |
-| --- | --- |
-| `INVALID_CONFIG` | `name` 不是字符串，或 `timeout` 不是有限正数。 |
-| `CANCELLED` | 会话或宿主的 `signal` 在打开前或打开过程中被中止。 |
-| `WORKER_PROTOCOL` | 另一个托管尝试正在打开、运行或关闭，或宿主已关闭。 |
-
-#### `host.close`
-
-`host.close()` 取消并关闭所有活动或等待中的会话，然后停止引擎、应用进程和配置的服务，并释放准备的资源。
-
-```ts
-const failures = await host.close();
-if (failures.length > 0) throw new AggregateError(failures, 'e2e host close failed');
-```
-
-- 幂等：只清理和释放资源一次。
-- 宿主实现了 `AsyncDisposable`：`await using host = await openHost()` 会在退出作用域时关闭宿主，并在关闭报告失败时抛出 `AggregateError`。
-
-### 会话
-
-`E2ESession<Fixtures>` 是 [`host.openSession`](#host-opensession) 的返回值。
-
-| 成员 | 返回值 |
-| --- | --- |
-| `fixtures` | `TestFixtures & Fixtures` |
-| `runId`、`attemptId`、`target` | `string` |
-| `steps()` | `readonly StepRecord[]` |
-| `report()` | `Report \| undefined` |
-| `artifactsDir` | `string` |
-| `tracePath` | `string` |
-| [`session.close`](#session-close) | `Promise<readonly SerializedError[]>` |
-
-- `fixtures` 包含 `agent`、`app`、`screen`、`platform`、`request` 和引擎的测试夹具。
-- `runId` 和 `target` 对应宿主的运行和测试目标；`attemptId` 是本次尝试的唯一标识。
-- `steps()` 返回截至当前已运行步骤的只读 `StepRecord`，与[报告](/reference/reporters)记录的内容一致。
-- `report()` 在关闭且成功写入追踪记录后，返回用于渲染追踪记录的会话 `Report`；否则返回 `undefined`。其状态描述 SDK 会话，而非你的运行器对测试体的判定结果。
-- `artifactsDir` 是本次尝试的截图、录像和追踪记录所在的绝对目录。
-- `tracePath` 是 `trace.md` 的绝对路径；在 `close()` 完成后附加或读取它。
-
-#### `session.close`
-
-`session.close()` 取消剩余操作，结束尝试并写入追踪记录。它返回软断言、遗弃操作（尚未完成的轮询或步骤）和清理的失败信息，而不是抛出这些错误。
-
-```ts
-const failures = await session.close();
-if (failures.length > 0) throw new AggregateError(failures, 'e2e session close failed');
-```
-
-- 幂等：后续调用返回相同的失败信息。
-- 宿主保持打开，供下一个测试使用。
-- 会话实现了 `AsyncDisposable`：`await using session = await host.openSession({ name: 'checkout' })` 会在退出作用域时关闭会话，并将返回的失败作为 `AggregateError` 抛出。
-
-#### 截止时间和软失败
-
-`expect.soft` 在会话的整个生命周期中收集失败。检查 `close()` 的结果，以便让宿主运行器中的测试失败。
-
-- `expect.poll` 使用会话的剩余预算，即使它自己的超时更长。
-- 引擎提供的内置测试夹具的操作也遵守此预算，包括禁用了自身超时的操作。
-- 超过截止时间时，正在监控该截止时间的轮询或操作会报告自身的中止。其他仍在运行的操作，包括引擎或模型始终未响应的操作，都会以 `TEST_TIMEOUT` 失败。
-- 无论哪种情况，会话结果都是超时，`close()` 会返回超时错误。后续操作会以 `TEST_TIMEOUT` 失败；请关闭会话。
-
-#### 产物
-
-产物位于 `<output>/results/host/<resultSegment>/` 下。关闭时，e2e 会在该目录写入经过脱敏的 `trace.md`。
-
-- `resultSegment` 根据名称和唯一的尝试标识生成，因此重复名称和重试会使用独立目录。
-- 使用提供方支持的机密值时，该片段只包含标识。追踪记录仍会显示脱敏后的名称。
-- 产物路径相对于 `<output>/results`，而非 `session.artifactsDir`。
-- 视频遵循测试目标对首次尝试的录制模式。在仅失败时保留视频的模式下，软失败以及失败、受阻、超时或取消的步骤都会保留视频。
-
-<Note>
-托管会话写入自己的追踪记录，不写入 `report.json`。要接入你的运行器报告，使用 `onStep`、`steps()`、`report()` 和 `close()` 返回的失败信息。你的运行器中测试体的失败不会传给 e2e。没有顶层 `openSession` 导出。
-</Note>
-
 ## 类型
 
 除了函数，`e2e/runner` 还导出以下类型。
@@ -444,59 +271,6 @@ if (failures.length > 0) throw new AggregateError(failures, 'e2e session close f
 | `ExploreOptions`、`ExploreResult` | [`explore`](#explore) 的选项和结果 |
 | `RunEventSink` | `onEvent` 回调 |
 | `ListOptions`、`ListResult`、`ListedPair` | [`list`](#list) 的选项、结果和单个组合 |
-| `OpenHostOptions`、`E2EHost` | [`openHost`](#openhost) 的选项和[宿主](#host) |
-| `OpenSessionOptions`、`E2ESession` | [`openSession`](#host-opensession) 的选项和[会话](#session) |
 | `StepProgress`、`StepRecord` | 单个 `onStep` 进度事件，以及 `steps()` 返回的单个步骤 |
 | `SerializedError` | `close()` 返回的单个失败 |
 
-## 示例
-
-### Playwright Test 测试夹具
-
-工作进程作用域的宿主和测试作用域的会话：
-
-```ts title="tests/fixtures.ts"
-import { test as base } from '@playwright/test';
-import { openHost, type E2EHost, type E2ESession } from 'e2e/runner';
-import type { Device } from '@e2e-dev/mobile';
-
-type Fixtures = { device: Device };
-
-const test = base.extend<
-  { e2e: E2ESession<Fixtures> },
-  { e2eHost: E2EHost<Fixtures> }
->({
-  e2eHost: [async ({}, use) => {
-    const host = await openHost<Fixtures>({ target: 'android' });
-    try {
-      await use(host);
-    } finally {
-      const failures = await host.close();
-      if (failures.length > 0) throw new AggregateError(failures, 'e2e host close failed');
-    }
-  }, { scope: 'worker' }],
-  e2e: async ({ e2eHost }, use, testInfo) => {
-    const session = await e2eHost.openSession({
-      name: testInfo.titlePath.join(' › '),
-      // Playwright's 0 disables its timeout; e2e then falls back to the config's.
-      timeout: testInfo.timeout || undefined,
-      onStep: (step) => {
-        if (step.phase === 'end') console.log(`${step.api} ${step.label}: ${step.status}`);
-      },
-    });
-    try {
-      await use(session);
-    } finally {
-      const failures = await session.close();
-      await testInfo.attach('e2e trace', { path: session.tracePath, contentType: 'text/markdown' });
-      if (failures.length > 0) throw new AggregateError(failures, 'e2e session close failed');
-    }
-  },
-});
-
-test('turns on dark mode', async ({ e2e }) => {
-  const { agent, app } = e2e.fixtures;
-  await agent.act('open settings and turn on dark mode');
-  await app.screenshot();
-});
-```

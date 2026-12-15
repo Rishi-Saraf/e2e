@@ -5,4 +5,4 @@
 '@e2e-dev/electron': patch
 ---
 
-Released with the engine contract change that requires `platform` on every engine. Each of these engines already declares it.
+Align engine packages with the required `Engine.platform` contract release (each engine already declares `platform`).

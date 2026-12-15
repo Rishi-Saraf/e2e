@@ -328,8 +328,11 @@ export function smol(options: SmolOptions = {}): BrowserProvider {
         request.log(`browser machine ${name}`);
         return { id: name, cdpEndpoint: endpoint };
       }
+      const { attemptId } = request;
+      if (attemptId === undefined) throw new Error('smol attempt scope requires an attemptId');
+
       const source = await warmFor(request);
-      const name = `${source.machine.name}-${digest(request.attemptId ?? String(Date.now()))}`;
+      const name = `${source.machine.name}-${digest(attemptId)}`;
       const hostPort = await freePort();
       const started = Date.now();
       const endpoint = `http://127.0.0.1:${hostPort}`;

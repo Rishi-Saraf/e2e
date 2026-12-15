@@ -41,7 +41,7 @@ test('checkout summary', async ({ screen }) => {
 
 - Uma fixture embutida com que uma engine contribui pode oferecer matchers,
   como `expect(browser).toHaveURL()`. A engine da fixture anexa esses matchers
-  por meio de [`expectable`](/reference/engine#contributed-fixtures).
+  por meio de [`expectable`](/reference/engine#extensions).
 - Qualquer outro argumento recebe os matchers de valor, inclusive uma promise.
   Aguarde a promise antes de passar o resultado dela para `expect`, ou
   verifique o resultado dela, valor ou rejeição, por meio de
@@ -317,6 +317,8 @@ Espera por uma contagem exata de correspondências.
 await expect(screen.getByTestId('todo')).toHaveCount(3);
 ```
 
+Uma contagem que não é um inteiro não negativo é `INVALID_ARGUMENT`.
+
 #### `toHaveAccessibleName`
 
 Espera por um nome acessível.
@@ -360,6 +362,8 @@ ao lado do arquivo de teste, em toda engine que captura pixels. O guia
 
 Espera que a tela, ou a única correspondência de um localizador, fique igual
 à sua captura de tela armazenada: `name`, ou uma nomeada a partir do teste.
+Em um contexto criado por [`context.create()`](/reference/context), o nome padrão
+traz o título do teste e o nome do contexto.
 
 ```ts
 await expect(screen).toHaveScreenshot('home.png');
@@ -607,6 +611,8 @@ qualquer coisa semelhante a um array.
 expect(items).toHaveLength(3);
 ```
 
+Um `expected` que não é um inteiro não negativo é `INVALID_ARGUMENT`.
+
 #### `toHaveProperty`
 
 Exige que a propriedade em `path` exista; com `expected`, que ela seja igual a
@@ -679,6 +685,9 @@ expect(count).toBeGreaterThan(1);
 expect(count).toBeLessThanOrEqual(10);
 ```
 
+Um limite que não é número nem bigint é `INVALID_ARGUMENT`, também na forma
+negada.
+
 #### `toBeCloseTo`
 
 Exige um número dentro de `10 ** -digits / 2` de `expected`.
@@ -688,7 +697,8 @@ expect(totals.lineTotal).toBeCloseTo(60); // digits default: 2
 ```
 
 `toBeCloseTo(60)` aceita 59,996 e rejeita 59,99. Valores infinitos só passam
-quando são o mesmo infinito.
+quando são o mesmo infinito. Um `expected` que não é número é
+`INVALID_ARGUMENT`.
 
 #### `toBeInstanceOf`
 
@@ -958,9 +968,8 @@ await expect.poll(() => readStatus(), { message: 'the batch never finished' }).n
   Ele é limitado pelo prazo do teste no corpo, ou pelo `cleanupTimeout` do hook
   durante `afterEach`. Em `beforeAll`, `afterAll` e na desmontagem de fixtures
   de worker, ele é limitado pelo prazo do hook. `0` faz polling até esse
-  limite, então, fora de um teste, hook ou sessão hospedada, é
-  `INVALID_CONFIG`. O tempo limite máximo é 2147483647 ms. Uma sessão
-  hospedada (`openHost()`) também usa `config.expect.timeout` como padrão.
+  limite, então, fora de um teste ou hook, é `INVALID_CONFIG`. O tempo limite
+  máximo é 2147483647 ms.
 - `interval` é a pausa entre leituras em milissegundos, um número finito
   maior que 0. Ele está obsoleto: passe `intervals: [<ms>]`. Ele não será
   removido antes de 1º de abril de 2027.
@@ -979,9 +988,9 @@ Todos os matchers de valor estão disponíveis e retornam uma promise.
   teste como pulado.
 - `toMatchSchema` resolve para a saída do schema na leitura que passou.
 - Quando a tentativa é cancelada, o loop é encerrado com `CANCELLED`. No
-  prazo da tentativa, o teste ou a sessão hospedada falha com `TEST_TIMEOUT`.
+  prazo da tentativa, o teste falha com `TEST_TIMEOUT`.
   Se uma amostra falhou, a última falha é registrada em `secondaryErrors`
-  para o corpo de um teste ou uma sessão hospedada. Para um hook de suíte ou
+  para o corpo de um teste. Para um hook de suíte ou
   a desmontagem de uma fixture de worker, a última falha entra na mensagem
   de tempo limite.
   Um `read` em andamento é abandonado, não interrompido: o trabalho que ele
@@ -1043,8 +1052,7 @@ await expect(async () => {
 
 - `timeout` é o prazo em milissegundos, de 0 a 2147483647. Com `0` não há
   tempo limite, e o bloco é tentado novamente até o prazo do teste ou do hook.
-  Fora de um teste, hook ou sessão hospedada (`openHost()`), um `timeout`
-  positivo é obrigatório.
+  Fora de um teste ou hook, um `timeout` positivo é obrigatório.
 - `intervals` é a lista de pausas entre as rodadas, em milissegundos. Cada
   entrada precisa ser um inteiro seguro positivo. A última entrada se repete.
 
@@ -1091,9 +1099,9 @@ A última linha é `last: no try completed` quando nenhuma rodada terminou, e
 Sem `timeout`, um bloco que nunca passa roda até o teste exceder o tempo
 limite. O erro passa a ser `TEST_TIMEOUT` ou, em um hook, o erro de tempo
 limite do hook. Se uma rodada falhou, o último erro do bloco é registrado em
-`secondaryErrors` para o corpo de um teste ou uma sessão hospedada. Para um
-hook de suíte ou a desmontagem de uma fixture de worker, o último erro entra
-na mensagem de tempo limite.
+`secondaryErrors` para o corpo de um teste. Para um hook de suíte ou a
+desmontagem de uma fixture de worker, o último erro entra na mensagem de tempo
+limite.
 
 | Lança | Quando |
 | --- | --- |

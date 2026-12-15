@@ -1,17 +1,17 @@
 ---
 title: Desktop
-description: "API reference for @e2e-dev/desktop, the experimental engine for native macOS and Windows apps, with its options, the desktop fixture, and how input, keys, and windows behave."
+description: "API reference for @e2e-dev/desktop, the experimental engine for native macOS and Windows apps, with its options, the context members, and how input, keys, and windows behave."
 keywords: [macOS, Mac, Windows, native app]
 ---
 
 `@e2e-dev/desktop` is the engine for native macOS and Windows apps. It reads and drives
-the app through the accessibility tree, and it contributes the `desktop`
-fixture. `agent`, `app`, `screen`, and `expect` work as they do everywhere;
+the app through the accessibility tree. `app`, `agent`, `screen`, and
+`expect` work as they do everywhere;
 this page covers what is specific to a desktop target.
 
 <Warning>
-  **Desktop support is experimental.** The `desktop()` options, the `desktop`
-  fixture, and how the engine behaves can change in any release, including a
+  **Desktop support is experimental.** The `desktop()` options, the
+  members it adds, and how the engine behaves can change in any release, including a
   patch, until it's stable. Pin `@e2e-dev/desktop` to an exact version in
   `package.json`, with no `^`, and read the
   [release notes](https://github.com/e2e-inc/e2e/releases) before you upgrade.
@@ -33,8 +33,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Import `test` from the package to have `desktop`, `context`, and `screen`
-typed:
+Import `test` from the package to have `context` and `screen` typed:
 
 ```ts title="tests/settings.e2e.ts"
 import { expect } from 'e2e';
@@ -81,7 +80,6 @@ boolean or a number is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `settle` is not a non-negative whole number of milliseconds or `false`. |
 | `INVALID_CONFIG` | `maxDepth` is not a whole number from 1 to 50. |
 | `INVALID_CONFIG` | `attach` is not a boolean. |
-| `INVALID_CONFIG` | `attach` is `true` in a test run: only an `e2e mcp` session that runs no test takes it. Fails when the worker starts. |
 | `INVALID_CONFIG` | `attach` is `true` on Windows, which cannot attach yet. Fails when the worker starts. |
 
 #### `snapshot`
@@ -108,8 +106,7 @@ readonly physicalInput?: boolean | undefined;
 desktop({ physicalInput: true }); // default: false
 ```
 
-Turns on the real pointer and keyboard. `app.open()` brings the app it
-launches forward (a copy it [attaches](#attach) to stays where it is), keys and
+Turns on the real pointer and keyboard. A launch brings the app forward (a copy it [attaches](#attach) to stays where it is), keys and
 typing go through the real keyboard, and the engine also offers `doubleTap`,
 `hover`, and taps at a point. [Input](#input) lists what each
 mode sends and what it refuses.
@@ -157,30 +154,39 @@ readonly attach?: boolean | undefined;
 }
 ```
 
-For an `e2e mcp` session on macOS only. `app.open()` attaches to the copy of
-the app you already run, with your documents and signed-in accounts, instead of
-launching a fresh one.
+On macOS only. `app.open()`, with or without `restart: true`, attaches to
+the copy of the app you already run,
+with your documents and signed-in accounts, instead of launching a fresh one.
+From `@e2e-dev/desktop` 0.2.0 a test run takes it too: earlier releases
+refused it outside an `e2e mcp` session.
 
-- The copy stays as it is. It is not brought forward, and no launch argument
-  or environment variable reaches it.
-- Closing the session leaves the copy running. `desktop.closeApp()` refuses
-  to quit it, and no later run's cleanup ends it.
-- When no copy runs, `app.open()` launches one as without `attach`, and the
+- The copy is not brought forward, and no launch argument or environment
+  variable reaches it.
+- Closing the session or ending the test leaves the copy running.
+  `app.close()` refuses to quit it, and no later run's cleanup ends
+  it.
+- When no copy runs, the launch starts one as without `attach`, and the
   session quits that copy when it closes.
+- A copy with no window open, such as Finder, gets the reopen event that a
+  click on its Dock icon sends, when it is the only copy of its app that runs.
+  The app stays in the background, and the session opens on the window it
+  shows. Otherwise, or for a copy that opens no window, such as a menu bar app,
+  the session opens with no window, on the app's [status items](#status-items)
+  alone.
 - When several copies run, it attaches to the one in front, and fails with
   `INVALID_STATE` when none is.
 - For an `appPath` target, only a copy started from that bundle counts. For a
   `bundleId` target, any copy with that bundle id counts.
 - A copy another e2e run or session launched never counts: that run quits it
   at its end.
-- A test run (`e2e run`, `openHost`, `open_session {test}`) refuses the
-  option: a test starts from a copy the engine launched, so no test reads or
-  changes your own copy and its data.
+- A test that attaches reads and changes your own copy and its data. Keep
+  it out of CI, and out of suites that expect a fresh app.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_STATE` | `app.open()`: several copies run and none is in front, or a copy runs and the target declares `launchArguments`, which a running copy cannot be given. |
-| `UNSUPPORTED_CAPABILITY` | `desktop.closeApp()` on a copy the session attached to. |
+| `INVALID_STATE` | Launching the app: several copies run and none is in front, or a copy runs and the target declares `launchArguments`, which a running copy cannot be given. |
+| `ENGINE_FAILURE` | Launching the app: the screen is locked, the copy quit while the session waited for its window, or a copy it launched, or one it attached to with windows open, had 10 s to show a window accessibility can read and did not. An attached copy with no window opens on an empty screen instead. |
+| `UNSUPPORTED_CAPABILITY` | `app.close()` on a copy the session attached to. |
 
 The model reads what the attached copy shows, such as your messages and
 documents, as on any screen the agent observes. See
@@ -220,31 +226,37 @@ export default {
   own (a splash screen), or starts another program that does (an updater),
   is taken for the app.
 - [`app.launchArguments`](/reference/config#launcharguments) go to every
-  launch. An object entry becomes `-name value`, as on iOS, so on macOS
-  `{ AppleLanguages: ['fr'] }` opens the app in French.
+  launch. On macOS an object entry becomes `-name value`, as on iOS, so
+  `{ AppleLanguages: ['fr'] }` opens the app in French. A Windows target
+  takes a list only; an object is `INVALID_CONFIG` at config load.
 - On macOS, every launch also gets `-ApplePersistenceIgnoreState YES` first,
   so no window or document the app saved at its last quit comes back.
   Windows has no such switch, so an app that restores its own windows does.
-- `app.open()` quits the copy the engine launched before, then launches the
-  app fresh. It leaves the app in the background unless the run is `--headed`
+- Nothing launches the app on its own: a test calls
+  [`app.open()`](/reference/app#open) first, which launches it fresh, and
+  `app.open({ restart: true })` quits the copy the engine launched before,
+  then launches the app fresh. It leaves the app in the background unless the run is `--headed`
   or [`physicalInput`](#physicalinput) is on.
+- On macOS, an app with no Dock icon is open once its
+  [status items](#status-items) can be read, with no window. Available from `@e2e-dev/desktop` 0.2.0:
+  earlier releases fail when the app lists no window.
 - A copy you opened yourself is left alone, and the engine never reads or
-  drives it, except in an `e2e mcp` session with [`attach`](#attach). An app
-  that runs one copy at a time hands the launch to a copy that is already
-  running, so `app.open()` fails and names that copy: quit it first, or attach
-  to it from an `e2e mcp` session whose target has no `launchArguments`.
+  drives it, except with [`attach`](#attach). An app that runs one copy at a
+  time hands the launch to a copy that is already running, so the launch
+  fails and names that copy: quit it first, or attach to it from a target
+  with no `launchArguments`.
 - Every test ends with the app quit, and with it the processes the app
   started that still run, such as a helper tool. An app it opened through
   LaunchServices (`NSWorkspace`, `open`) on macOS, or through another running
   process on Windows, is not one of them and keeps running.
-- `app.clearState()` and `app.back()` are not supported yet.
+- `context.storage.clear()` and `screen.back()` are not supported yet.
 
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | At config load: an `app.url`; neither `app.bundleId` nor `app.appPath`; an `app.appPath` that ends in neither `.app` nor `.exe`; or `app.permissions`. |
 | `UNSUPPORTED_CAPABILITY` | The run includes this target on any OS but macOS and Windows. Fails before any test starts. |
 | `ENGINE_FAILURE` | When the worker starts: the app that starts e2e has no Accessibility permission, the native driver could not be loaded, or the `appPath` build is not one the engine can launch: a build for the other OS, a bundle whose bundle id is not `bundleId`, one whose executable is missing from a build cut short or lost its execute permission in a copy, or an `.exe` that is not a file or whose name is not `bundleId`. |
-| `ENGINE_FAILURE` | `app.open()`: no app has the target's `bundleId` or is at its `appPath`, the app quit right after it launched, it listed no window within 10 s, the screen is locked, or its window cannot be read through accessibility. |
+| `ENGINE_FAILURE` | Launching the app: no app has the target's `bundleId` or is at its `appPath`, macOS refused a second copy of an app that always runs, such as Finder (the message says to attach to the running copy), the app quit right after it launched, it listed no window within 10 s (on macOS, for an app with no Dock icon: no window and no status item), the screen is locked, or its window cannot be read through accessibility. |
 
 #### Environment
 
@@ -291,21 +303,27 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | `keyboard` | `type` and `press` into whatever has focus. [`screen.keyboard`](/reference/screen#keyboard) makes that screen's window the app's key window first. See [Keys](#keys). |
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. No `newScreen`, and no `context.create()`: the engine runs one app per test. |
 | `locate` | Every `screen` query except `getByPlaceholder`. |
-| `validateApp` | See [The app under test](#the-app-under-test). |
-| `session` | `restart` only. No `open`: `app.open()` is served with `restart`, a fresh launch. |
-| `artifacts` | Screenshots, with password fields painted black. No video: `video: 'on'` is refused when tests are collected. |
-| `state` | Not declared. A `test.setup` session is refused when tests are collected, since the engine saves no state. |
+| `validate` | See [The app under test](#the-app-under-test). |
+| `openApp`, `closeApp` | `app.open()` launches or foregrounds the app. `app.open({ restart: true })` relaunches it. `app.close()` quits it. `screen.navigate()` and `screen.back()` reject with `UNSUPPORTED_CAPABILITY`. |
+| `artifacts` | Screenshots, with password fields painted black. No video: a `video` mode set on the target or a test fails the attempt with `UNSUPPORTED_CAPABILITY`. |
+| `storage` | Not declared. A `test.setup` session is refused when tests are collected, since the engine saves no state. |
 | Workers | One worker per desktop target. |
 
-### The desktop fixture
+### Context members
 
-`desktop` is what a test asks of the desktop itself, not of a control on
-screen.
+Available from `@e2e-dev/desktop` 0.2.0. When migrating from `e2e` 0.26.1,
+replace `desktop.keyboard` with `screen.keyboard` and `desktop.closeApp()`
+with `app.close()`. The `desktop` fixture was removed.
+
+A desktop target adds
+`context.metadata.driverVersion` to the [window context](/reference/context).
+Open and quit the app with [`app.open()` and `app.close()`](#close).
+Send keys with [`screen.keyboard`](#screen-keyboard).
 
 ```ts
-test('quits and reopens', async ({ app, desktop, screen }) => {
+test('quits and reopens', async ({ app, screen }) => {
   await app.open();
-  await desktop.closeApp();
+  await app.close();
   await app.open();
   await expect(screen.getByRole('button', 'Sign in')).toBeVisible();
 });
@@ -314,16 +332,13 @@ test('quits and reopens', async ({ app, desktop, screen }) => {
 | Member | Returns |
 | --- | --- |
 | [`platform`](#platform) | `'macos' \| 'windows'` |
-| [`windows`](#windows) | `Promise<readonly DesktopWindow[]>` |
-| [`waitForWindow`](#waitforwindow) | `Promise<DesktopWindow>` |
-| [`window`](#window) | `Promise<DesktopWindow>` |
-| [`keyboard`](#keyboard) | `{ press, type }` |
-| [`closeApp`](#closeapp) | `Promise<void>` |
+| `metadata` | `DesktopMetadata`: `{ driverVersion }` |
+| [`screen.keyboard`](#screen-keyboard) | `{ press, type }` |
+| [`app.close`](#close) | `Promise<void>` |
 
-Every async member is a recorded step named `desktop.<method>`, bounded by
-[`actionTimeout`](/reference/config#actiontimeout). `waitForWindow` and
-`window` take a `timeout` option, in milliseconds, that replaces it. The types the entries use
-are under [Types](#types).
+`screen.keyboard` is on each screen. Every async member is a recorded step,
+bounded by [`actionTimeout`](/reference/config#actiontimeout). The types the
+entries use are under [Types](#types).
 
 | Throws | When |
 | --- | --- |
@@ -337,81 +352,12 @@ readonly platform: DesktopPlatform;
 ```
 
 ```ts
-expect(desktop.platform).toBe('macos'); // 'windows' on Windows
+expect(context.platform).toBe('macos'); // 'windows' on Windows
 ```
 
-#### `windows`
+<a id="keyboard" />
 
-```ts
-windows(): Promise<readonly DesktopWindow[]>;
-```
-
-Deprecated from `@e2e-dev/desktop` 0.2.0: use [`context.screens()`](/reference/context#screens). It will be removed no earlier than June 7, 2027.
-
-```ts
-const windows = await desktop.windows();
-```
-
-- It lists the windows of the copy of the app the engine launched or
-  [attached](#attach) to, and none while that app is not running.
-- The same window is the same object for as long as it stays open.
-- While a window is recorded or shared, macOS 27 puts a Window sharing
-  button, and a small window of its own, in its title bar. Neither is read:
-  the button is window chrome, and the window isn't listed.
-- [Windows](#windows-and-the-active-window) lists what a window can do.
-
-#### `waitForWindow`
-
-```ts
-waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
-```
-
-Deprecated from `@e2e-dev/desktop` 0.2.0: use [`context.waitForScreen()`](/reference/context#waitforscreen), then `activate()` on the screen when `desktop.keyboard` or the agent must act on it. It will be removed no earlier than June 7, 2027.
-
-```ts
-const settings = await desktop.waitForWindow(() =>
-  screen.getByRole('button', 'Settings…').tap(),
-);
-```
-
-- It takes the first window that was not open before the trigger ran. A
-  dialog macOS puts over the app does not count.
-- The window stays active, whichever window has focus, until it closes.
-  `screen` stays on the first window: read the new one through
-  [`context.waitForScreen()`](/reference/context#waitforscreen) or
-  `context.screens()`.
-- The wait includes the trigger's own time. A trigger that throws fails with
-  its own error.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | `trigger` is not a function. |
-| `ACTION_FAILED` | No window opened in time. The message is `no window opened within <n>ms; the trigger resolved after <m>ms`. |
-
-#### `window`
-
-```ts
-window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
-```
-
-Deprecated from `@e2e-dev/desktop` 0.2.0: use [`context.waitForScreen({ title })`](/reference/context#waitforscreen). It will be removed no earlier than June 7, 2027.
-
-```ts
-const main = await desktop.window({ title: 'My App' });
-await main.activate();
-```
-
-- `title` takes an exact string or a `RegExp`. The first open window that
-  matches wins.
-- The window does not become active: call `activate()`.
-- Use it for a window the app opens by itself.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | `which.title` is not a string or a `RegExp`. |
-| `ACTION_FAILED` | No window matched in time. The message names the title and lists the titles of the open windows. |
-
-#### `keyboard`
+#### `screen.keyboard`
 
 ```ts
 readonly keyboard: {
@@ -421,43 +367,50 @@ readonly keyboard: {
 ```
 
 ```ts
-await desktop.keyboard.press('ControlOrMeta+2');
-await desktop.keyboard.type('hello');
+await screen.keyboard.press('ControlOrMeta+2');
+await screen.keyboard.type('hello');
 ```
 
 - A locator's `press` needs a control that takes keyboard focus. For an app
-  with none, such as Calculator, use `desktop.keyboard.press()`.
+  with none, such as Calculator, use `screen.keyboard.press()`.
+- It makes that screen's window the app's key window first.
 - `type` adds to what the focused field holds; it does not clear it first.
 - [Keys](#keys) lists the keys `press` takes and where a key lands.
 
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `press`: the key is not in the press grammar, has no key on this OS (`Insert` on macOS, `+`, or a character such as `!` or `é`), needs the real keyboard on Windows while the app is in the background, or is a shortcut the engine refuses. |
-| `APP_NOT_OPEN` | `press` or `type`: the app is not running. Open it with `app.open()`. |
-| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window. Nothing was sent. |
+| `APP_NOT_OPEN` | `press` or `type`: the app is not running, as after `app.close()`. Launch it with `app.open()`. From `@e2e-dev/desktop` 0.2.0, also a `press` whose context closed before the key went to the driver; nothing was sent. |
+| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS, from `@e2e-dev/desktop` 0.2.0) the shortcut's menu item is disabled while the app is in the background, or (on Windows) a dialog keeps the window disabled past the timeout. On macOS from `@e2e-dev/desktop` 0.2.0, also a [Copy, Cut, or Paste in the background](#keys) with no text selected, nothing copied, or a password field, or a background edit whose focused field moved to another window of the app. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
 | `ACTION_FAILED` | `type`: no field has keyboard focus, the focused control takes no text, or the text holds a NUL character. Nothing was sent. |
 
-#### `closeApp`
+<a id="closeapp" />
+
+#### `close`
 
 ```ts
-closeApp(): Promise<void>;
+close(options?: ActionOptions): Promise<void>;
 ```
 
 ```ts
-await desktop.closeApp();
+await app.close();
 await app.open(); // launches it again
 ```
 
 Ends the app at once, with the processes it started, as the end of a test
 does. An app that the app opened through LaunchServices keeps running, and so
 does a process it started as another user, such as through `sudo`. When the
-engine cannot list the app's processes, `closeApp()` throws `ENGINE_FAILURE`
+engine cannot list the app's processes, `close()` throws `ENGINE_FAILURE`
 before it ends any of them; call it again. The app's quit handlers do not
 run: it does not save state or ask about unsaved changes as it would on Quit. To test what the app does on Quit,
 trigger Quit from the app's own controls; the engine refuses
 `ControlOrMeta+q`. On a copy an `e2e mcp` session [attached](#attach) to,
-`closeApp()` throws `UNSUPPORTED_CAPABILITY` and the copy keeps running.
+`close()` throws `UNSUPPORTED_CAPABILITY` and the copy keeps running.
+
+<a id="windows" />
+<a id="waitforwindow" />
+<a id="window" />
 
 #### Windows and the active window
 
@@ -469,9 +422,9 @@ showed. Every other window is a screen of the test's
 [`context`](/reference/context), and `context.screens()` lists them with the
 first one first.
 
-The `desktop` fixture and the agent act on one active window:
+The agent acts on one active window:
 
-1. The window a test made active, with `waitForWindow` or `activate()`,
+1. The window a test made active with `activate()`,
    until it closes or the app quits.
 2. Otherwise the app's focused window, so the agent reads a dialog that
    takes focus without a step of its own. A window with a sheet open counts
@@ -479,12 +432,11 @@ The `desktop` fixture and the agent act on one active window:
 3. Otherwise the app's main window.
 4. Otherwise the first visible window.
 
-The window handle below, `DesktopWindow`, is deprecated from
-`@e2e-dev/desktop` 0.2.0: a window's [screen](/reference/context#which-screen-a-call-goes-to)
-has every method of it. It will be removed no earlier than June 7, 2027.
+Use [`context.waitForScreen()`](/reference/context#waitforscreen) to wait for
+the window a trigger opens or to find one by title.
 
 ```ts
-const main = await desktop.window({ title: 'My App' });
+const main = await context.waitForScreen({ title: 'My App' });
 await main.activate();
 expect(await main.isActive()).toBe(true);
 ```
@@ -497,18 +449,14 @@ expect(await main.isActive()).toBe(true);
 | `activate()` | `Promise<void>` |
 | `close()` | `Promise<void>` |
 
-- Each method is a recorded step named `window.<method>`, bounded by
-  `actionTimeout`.
 - `close()` presses the window's close button (on Windows, it sends the
   window's Close command), so it fails on a window that stays open to ask
   about unsaved changes. Closing a window that already
   closed does nothing.
 - When the active window closes, the focused window is active again.
-- The Siri dialog macOS 27 can put over an app is read only when a test makes
-  it active.
+- The list excludes system dialogs and windows that accessibility cannot read.
 - Windows on another macOS Space stay readable. On Windows, a window on
   another virtual desktop is not listed.
-- [`DesktopWindow`](#types) has the declaration.
 
 | Throws | When |
 | --- | --- |
@@ -526,12 +474,16 @@ background, like document-based apps, need `--headed` or
   or `selectOption` on a disabled control waits within the action's timeout
   for the app to enable it, then fails with `ACTION_FAILED`. Nothing was
   sent.
+- On Windows, a control in a window that a Win32, Windows Forms, or WPF
+  modal dialog has disabled reads as disabled. Any action on it but a hover
+  or a scroll waits for the dialog to close the same way.
 - A box that already shows the state `check` or `uncheck` asks for is left
   alone.
 - A tap, secondary tap, `check`, or `uncheck` on a hidden node scrolls it
   into view first, or is refused. A failure after that scroll fails with
   `ACTION_FAILED` as an action that may have taken effect, and is never
-  retried.
+  retried. On macOS, a control in a row scrolled out of its list isn't
+  found at all ([Visibility](#visibility)).
 - `scrollTo(edge)` fails with `UNSUPPORTED_CAPABILITY`. Use
   `scrollUntilVisible` instead.
 - On Windows, the app's window stays inactive, with a grey title bar, and
@@ -575,7 +527,7 @@ is not the key window gets none.
   Command on macOS and the Windows key on Windows.
 - The engine refuses shortcuts that quit, log out, force-quit, or lock the
   session, and on Windows those that switch away from the app, with or
-  without more modifiers. End the app with [`desktop.closeApp()`](#closeapp).
+  without more modifiers. End the app with [`app.close()`](#close).
 
   | OS | Refused |
   | --- | --- |
@@ -590,10 +542,34 @@ is not the key window gets none.
   punctuation needs a layout that types it without Shift: on AZERTY,
   `ControlOrMeta+2` fails as unsupported.
 - On macOS without `physicalInput`, a `ControlOrMeta` shortcut reaches only
-  the app's menu bar. A menu item's shortcut works, but one that the focused
-  control or the key window handles (Copy, Paste, Select All, a SwiftUI
-  button's `.keyboardShortcut`) does nothing, and `press` still succeeds. Use
-  `physicalInput: true` for those.
+  the app's menu bar. A menu item's shortcut works while the item is enabled.
+  An app in the background disables the items that act on its window's
+  content, such as Bold, Close, and Save, so `press` fails with
+  `ACTION_FAILED`, names the item, and sends nothing. It reads the menu bar
+  for at most 1 second first, and sends the key when it cannot read it whole
+  in that time, or when it has more menus or items than the check reads. This
+  is available from
+  `@e2e-dev/desktop` 0.2.0: earlier releases send the key, and `press`
+  succeeds with no effect. Run `--headed`, which
+  brings the app to the front and leaves your pointer free, or use
+  `physicalInput: true`. A shortcut that the focused control or the key
+  window handles, such as a SwiftUI button's `.keyboardShortcut`, does
+  nothing, and `press` still succeeds. Use `physicalInput: true` for those.
+- On macOS without `physicalInput`, Select All, Copy, Cut, and Paste
+  (`ControlOrMeta+a`, `+c`, `+x`, and `+v`) work in the focused text field
+  of an app in the background, and the app stays in the background. They
+  never use the system clipboard: Copy and Cut keep the selected text for
+  the test (or the `e2e mcp` session), and Paste inserts the text it last
+  copied or cut this way. The text is plain, without formatting. Each fails
+  with `ACTION_FAILED` and sends nothing when there is nothing to do: Copy
+  and Cut with no text selected, Paste with nothing copied, and all three in
+  a password field. When the focused control's text cannot be read or
+  changed this way, and in an app in front, the key goes to the app's menus
+  as above, and Copy, Cut, and Paste there use the system clipboard; e2e
+  puts back what a Copy or Cut replaced when the session ends (see
+  [Clipboard](#clipboard)). This is available from
+  `@e2e-dev/desktop` 0.2.0: earlier releases send the key, and in the
+  background it does nothing.
 - On Windows without `physicalInput`, keys and text go into the focused
   control's message queue, so the app stays in the background. A shortcut
   with a modifier needs the real keyboard, so it fails with
@@ -602,6 +578,42 @@ is not the key window gets none.
   letter. With `physicalInput: true`, the app comes forward and the window is
   checked just before the shortcut goes, so a window that comes to the front
   in that moment can still get the whole shortcut.
+
+### Clipboard
+
+On macOS, a session's Copy or Cut shortcut leaves your clipboard as it was
+once the session ends. Before `press` sends `ControlOrMeta+c` or
+`ControlOrMeta+x`, e2e saves everything on the clipboard. What the shortcut
+copies can be pasted inside the test or `e2e mcp` session, and when the
+session ends, e2e puts back what you had. In an app in the background,
+Copy and Cut in a text field send no key and leave the clipboard alone;
+for other controls, whether the shortcut copies is up to the app: see
+[Keys](#keys). Available from
+`@e2e-dev/desktop` 0.2.0: earlier releases leave the session's copy on the
+clipboard.
+
+- If you copy something while the session runs, your copy stays: e2e puts
+  nothing back once something other than the session's shortcut wrote the
+  clipboard last.
+- e2e waits up to a second after the shortcut for the app to copy, and
+  takes the first copy in that second for the app's. A copy the app makes
+  later stays on the clipboard, and a copy you make within that second is
+  replaced at the end. A copy you make in the moment before the shortcut
+  goes, while e2e checks the app, fails the `press` with nothing sent.
+- Sessions in one process, like those of one `e2e mcp` server, share what
+  was saved. It goes back when the last session that copied ends. They copy
+  one at a time: a Copy or Cut waits until another session's has its app's
+  copy.
+- When a session ends, e2e spends at most half its cleanup timeout waiting
+  to restore the clipboard, so it still has time to quit the app it launched.
+- Only the shortcut is covered. A Copy menu item, a context menu, or a
+  button in the app that copies still replaces your clipboard.
+- A clipboard manager can still record what the session copied. Putting
+  your clipboard back is a new copy too, so a password manager that clears
+  a copied password after a delay may leave it there.
+- If the worker is killed, nothing is put back.
+- e2e keeps what it saved in memory only, and never logs or reports it.
+- On Windows, a Copy or Cut replaces your clipboard.
 
 ### Select
 
@@ -628,22 +640,89 @@ another screen, the active one for the agent. Sheets and open context or
 pop-up menus are included, so `getByRole('menuitem', 'Copy')` finds a menu's
 items. Window chrome (Close, Minimize, Zoom) is left out.
 
-- Only an app with no open windows reads as empty. A window that can't be
+- Only an app with no open windows, and on macOS no
+  [status item](#status-items), reads as empty. A window that can't be
   read never reads as empty, so `not.toBeVisible()` can't pass on it.
-- Before `app.open()`, or after [`desktop.closeApp()`](#closeapp), a locator
+- After [`app.close()`](#close), a locator
   fails at once with `APP_NOT_OPEN`, so a negative assertion can't pass on an
   app that is not running.
 - A read goes down [`maxDepth`](#maxdepth) levels and takes at most 8,000
   elements.
-- If the screen is locked, the window tree is deeper than `maxDepth`, or the
-  window holds more than 8,000 elements, locators keep retrying until their
+- A read that finds the screen locked fails at once with `ENGINE_FAILURE`,
+  never an empty screen. Unlock it and run again.
+- If the window tree is deeper than `maxDepth`, or the window holds more than
+  8,000 elements outside its long lists, locators keep retrying until their
   timeout instead of returning false negatives, and screenshots of that
   window are refused.
-- The app's menu bar isn't readable yet. Trigger a menu item with a key
-  shortcut (`press`).
+- In a list, table, or outline of more than 100 items, the items out of view
+  are read after the rest of the window. An observation, which the agent
+  reads, leaves them out and counts them on the list's line, `(1125 more out
+  of view)`, so the toolbar, column headers, search field, and the rows on
+  screen always fit. A locator reads them while the 8,000-element
+  budget lasts. When some are still left out, a locator answers only when
+  none of its matches could be one of them: `getByRole`, and `getByText` or
+  `getByTestId` with `{ visible: true }`, since none of them matches an item
+  out of view; `.first()`, `.nth()`, `.last()`, and `.or()` of those; one of
+  those under a scope that answers too; and `.filter()` with `has`,
+  `hasNot`, `hasText`, or `hasNotText` only when none of its candidates
+  holds such a list. Other locators, such as `getByText` and `getByTestId`
+  without `visible`, keep retrying until their timeout, since an item left
+  out could be one more match. Sort or filter the list in the app,
+  or scroll, to read more of it. Available from
+  `@e2e-dev/desktop` 0.2.0 on macOS: earlier releases read the items in
+  order and stop at 8,000 elements, so a window with a very long table is
+  read only in part.
+- The app's own menus (File, Edit) aren't readable yet. Trigger a menu item
+  with a key shortcut (`press`). Its [status items](#status-items) are read.
 - Browser windows, Electron apps, and web views aren't supported. Use
   [`@e2e-dev/web`](/reference/web) for web apps and
   [`@e2e-dev/electron`](/reference/electron) for Electron apps.
+
+### Status items
+
+Available from `@e2e-dev/desktop` 0.2.0.
+
+On macOS, every read of the screen includes the app's status items: what it
+puts at the right of the menu bar with `NSStatusItem`. They are the last child of the
+window's root, a `menubar` that holds one `menuitem` each. An app with no
+window reads as that `menubar` alone.
+
+```ts
+const focus = screen.getByRole('menuitem', 'Focus');
+await focus.tap();
+await expect(focus).toBeExpanded();
+await screen.getByRole('menuitem', 'Duration').tap();
+await screen.getByRole('menuitem', '50 minutes').tap();
+```
+
+- A status item is named by its title, else by its image's accessibility
+  description, else by its tooltip.
+- `tap` opens the item's menu, and on an open one closes it. An item with no
+  menu gets a press, which runs its action, such as showing a popover.
+- An open menu's items are read under the status item, and a popover's
+  controls too. A closed menu's items are not read. A submenu's items are
+  read once a tap on its parent item opens it. A long list in them is read
+  as one in a window: an observation leaves its items out of view out, and a
+  locator reads them.
+- Tapping a menu item picks it and closes the menu.
+- The app stays in the background: none of this needs `physicalInput`.
+- A status item, its menu, and its popover are in no window, whichever window
+  is active or minimized. `press`, typing key by key, `hover`, and
+  `doubleTap` go through a window, so they fail on those nodes. `fill` works,
+  since it sets the value through accessibility.
+- A screenshot is of a window: it shows no status item, and fails for an app
+  with no window.
+- While the window is minimized, its root is hidden, and the `menubar` is
+  under it. A folded [`e2e mcp` observation](/reference/mcp#observe) counts
+  the status items with the window's hidden nodes and does not list them.
+  Locators read each node's own state, so `getByRole` and `toBeVisible`
+  still find the status items.
+- An app with a Dock icon still has to open a window for its launch to
+  pass.
+- A checkmark on a menu item isn't read as `checked` yet.
+- On Windows, an app's notification area icons aren't read.
+- macOS shows one menu at a time on the whole Mac. A menu another app opens,
+  such as a second desktop target's or one you open yourself, closes this one.
 
 ### Roles and names
 
@@ -704,6 +783,19 @@ Minimized windows and rows scrolled out of their list read as hidden, so
 `getByRole` skips them. `getByText` and `getByTestId` still match hidden
 nodes.
 
+On macOS, a row scrolled out of its list is read without its content when
+the list reports that it draws none of the row, as AppKit tables and SwiftUI
+lists do. Its text and controls aren't found until the row is on screen, so
+a locator for them waits, and `toBeHidden()` passes. Use
+`scrollUntilVisible` to bring one into view. This keeps reads fast on long
+lists, such as a SwiftUI `List`, which builds a row's content only when it
+is read. Available from `@e2e-dev/desktop` 0.2.0: earlier releases read the
+content of every row.
+
+A row's node id comes from its text, so two rows with the same text and no
+test id can pass one id between them as they scroll in and out of view.
+After a scroll, locate a row again rather than act on an id read before it.
+
 ### Not supported
 
 `getByPlaceholder`, `toBeInViewport`, `toBeEmpty`, `blur`, `longPress`,
@@ -723,39 +815,31 @@ fail with a message that says so.
 
 ## Types
 
-`DesktopEngine`, `DesktopOptions`, `DesktopPlatform`, `Desktop`,
-`DesktopFixtures`, `DesktopContext`, `DesktopWindow`, and `WindowMatcher`
+`DesktopEngine`, `DesktopOptions`, `DesktopPlatform`, `DesktopApp`,
+`DesktopMetadata`, `DesktopFixtures`, `DesktopContext`, and `DesktopScreen`
 are exported from `@e2e-dev/desktop`. The runtime exports are `desktop`, also the default
 export, and `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, and
-`afterAll`, typed with the `desktop` fixture and with `context` and `screen`
-as [`WindowContext` and `WindowScreen`](/reference/context#types).
+`afterAll`, typed with `context` and `screen` as
+[`DesktopContext` and `WindowScreen`](/reference/context#types).
 
 `@e2e-dev/desktop/engine` exports `desktop` and the types without `test`, for
 a program that drives a desktop app with [`@e2e-dev/core`](/reference/core).
 Without `e2e` installed, `desktop()` still loads, and `test` from the main
 entry throws `RUNNER_NOT_INSTALLED` when used.
 
-Each `DesktopOptions` member is declared in its
-[Options](#options) entry, and each `Desktop` member in its
-[fixture](#the-desktop-fixture) entry.
+See [Options](#options) for `DesktopOptions`. `DesktopApp` and `DesktopScreen`
+are the core `App` and `WindowScreen` types.
 
 ```ts
 export type DesktopPlatform = 'macos' | 'windows';
 
-export interface DesktopWindow {
-  title(): Promise<string>;
-  isActive(): Promise<boolean>;
-  isClosed(): Promise<boolean>;
-  activate(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface WindowMatcher {
-  readonly title: string | RegExp;
+export interface DesktopMetadata {
+  readonly driverVersion: string;
 }
 ```
 
 ## Related
 
 The [Desktop](/desktop) guide covers setup, pointing at your app, and writing
-a test. The portable lifecycle methods are on [`app`](/reference/app).
+a test. The portable lifecycle methods are on
+[`screen`](/reference/screen#screen-lifecycle) and [`context`](/reference/context).

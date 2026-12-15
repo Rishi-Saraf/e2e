@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
+import { defineEngine, type EnginePrepareOptions, type LocatorExpression } from '@e2e-dev/core/lib/engine/index';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { assertValidReport } from '../helpers/report-schema.ts';
@@ -18,21 +18,24 @@ const { run } = (await import(builtRunnerModule)) as typeof import('../../src/ru
 
 const SUITE = `import { test } from 'e2e';
 
-test('agent drives the toy device', async ({ agent }) => {
+test('agent drives the toy device', async ({ app, agent }) => {
+  await app.open();
   await agent.act('increment the counter to 2');
 });
 `;
 
 const SCREEN_SUITE = `import { test, expect } from 'e2e';
 
-test('screen is unavailable on an engine without location', async ({ screen }) => {
+test('screen is unavailable on an engine without location', async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('button')).toBeVisible();
 });
 `;
 
 const DETERMINISTIC_SUITE = `import { test, expect } from 'e2e';
 
-test('screen and expect drive the toy device over locate', async ({ screen }) => {
+test('screen and expect drive the toy device over locate', async ({ app, screen }) => {
+  await app.open();
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await screen.getByRole('button', { name: 'Increment' }).tap();
   await expect(screen.getByRole('status')).toHaveText('2');
@@ -41,12 +44,13 @@ test('screen and expect drive the toy device over locate', async ({ screen }) =>
 
 const WORKER_LOG_SUITE = `import { test, expect } from 'e2e';
 
-test('the button is there', async ({ screen }) => {
+test('the button is there', async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('button', { name: 'Go' })).toBeVisible();
 });
 `;
 
-/** An engine in a config file, so the runner spawns a worker process and the init line crosses IPC. */
+/** An engine in a config file, so the runner spawns a worker process and the start line crosses IPC. */
 const WORKER_LOG_CONFIG = `import type { E2EConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
@@ -57,104 +61,168 @@ export default {
   targets: [{ name: 'hosted', engine: defineEngine({
     name: 'hosted-fake',
     version: '1.0.0',
-    spiVersion: 1,
     platform: 'ios',
-    async init(info) { info.log('watch live at https://example.test/sessions/abc'); },
-    async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
-    async locate() { return [node]; },
+    async start(options) {
+      options.onEvent({ type: 'notice', message: 'watch live at https://example.test/sessions/abc' });
+      return {
+        open: async () => ({
+          async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
+          async locate() { return [node]; },
+          openApp: async () => undefined,
+          dispose: async () => undefined,
+        }),
+        dispose: async () => undefined,
+      };
+    },
   }) }],
   workers: 1,
   cache: 'off',
 } satisfies E2EConfig;
 `;
 
+/** A config-file engine whose `prepare` hands each worker process a device of its own, which its `start` names. */
+const PREPARED_WORKERS_CONFIG = `import type { E2EConfig } from 'e2e';
+import { defineEngine } from 'e2e/engine';
+
+const node = { ref: { id: 'n1', revision: '' }, role: 'button', name: 'Go', states: { hidden: false } };
+
+export default {
+  tests: 'tests/**/*.e2e.ts',
+  targets: [{ name: 'pool', engine: defineEngine({
+    name: 'pool-fake',
+    version: '1.0.0',
+    platform: 'ios',
+    async prepare({ maxWorkers, onEvent }) {
+      onEvent({ type: 'notice', message: 'prepared for ' + maxWorkers + ' workers' });
+      return { workers: Array.from({ length: maxWorkers }, (_, slot) => ({ device: 'sim-' + slot })) };
+    },
+    async start({ worker, onEvent }) {
+      onEvent({ type: 'notice', message: 'booted ' + JSON.stringify(worker) });
+      return {
+        open: async () => ({
+          async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
+          async locate() { return [node]; },
+          openApp: async () => undefined,
+          dispose: async () => undefined,
+        }),
+        dispose: async () => undefined,
+      };
+    },
+  }) }],
+  workers: 2,
+  cache: 'off',
+} satisfies E2EConfig;
+`;
+
+/** Holds its worker long enough that the other file starts a second one. */
+const SLOW_SUITE = (title: string) => `import { test, expect } from 'e2e';
+
+test('${title}', async ({ app, screen }) => {
+  await app.open();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await expect(screen.getByRole('button', { name: 'Go' })).toBeVisible();
+});
+`;
+
+/** What the toy's `prepare` hands each worker: the simulator it booted. */
+interface ToyDevice {
+  readonly device: string;
+}
+
 /** A two-node screen: a counter value and a button that increments it. */
 function toyEngine(
   options: {
     withLocate?: boolean;
-    withoutInit?: boolean;
-    withPrepare?: 'ok' | 'fail' | 'hang-finish';
+    withPrepare?: 'ok' | 'fail' | 'hang-dispose';
   } = {},
 ) {
   const lifecycle: string[] = [];
-  let initEnv: Record<string, string | undefined> = {};
+  let booted: string | undefined;
   let count = 0;
   const nodes = (): SemanticNode[] => [
     { ref: { id: 'counter', revision: '' }, role: 'status', name: 'count', text: String(count) },
     { ref: { id: 'increment', revision: '' }, role: 'button', name: 'Increment' },
   ];
-  const engine = defineEngine({
+  const engine = defineEngine<ToyDevice>({
     name: 'toy-device',
     version: '1.0.0',
-    spiVersion: 1,
     platform: 'ios',
     ...(options.withPrepare === undefined
       ? {}
       : {
-          async prepare(info: { env: NodeJS.ProcessEnv; log: (line: string) => void }) {
+          async prepare(prepareOptions: EnginePrepareOptions) {
             lifecycle.push('prepare');
-            info.log(`provisioning toy device for ${info.env['TOY_CACHE'] ?? 'no cache'}`);
+            prepareOptions.onEvent({ type: 'notice', message: `provisioning toy devices for ${prepareOptions.targetName}` });
             if (options.withPrepare === 'fail') throw new Error('toolchain missing');
             // Long enough that a clock started after this hook is measurably
             // later than the notice it just logged.
             await new Promise((resolve) => setTimeout(resolve, 50));
-            // What prepare provisioned reaches the workers through the
-            // result's env; the run's own variables are never overwritten.
-            return { env: { TOY_POOL: 'sim-a,sim-b', TOY_CACHE: '/overwritten' } };
-          },
-          // Releases what prepare acquired: after the last worker, on every exit path.
-          async finish(info: { env: NodeJS.ProcessEnv; signal: AbortSignal; log: (line: string) => void }) {
-            lifecycle.push('finish');
-            if (options.withPrepare === 'hang-finish') {
-              // Ignores its signal on purpose: the runner must not wait on it.
-              await new Promise(() => undefined);
-            }
-            info.log(`releasing toy device for ${info.env['TOY_CACHE'] ?? 'no cache'}`);
-          },
-        }),
-    ...(options.withoutInit === true
-      ? {}
-      : {
-          async init(info: { env: Readonly<Record<string, string | undefined>>; log: (line: string) => void }) {
-            lifecycle.push('init');
-            initEnv = { TOY_POOL: info.env['TOY_POOL'], TOY_CACHE: info.env['TOY_CACHE'] };
-            // A fact that only exists once the worker is up: which device the slot got.
-            info.log(`booted ${info.env['TOY_POOL']?.split(',')[0] ?? 'no device'}`);
+            return {
+              // One device per worker: core hands worker n entry n.
+              workers: [{ device: 'sim-a' }, { device: 'sim-b' }],
+              // Releases what prepare acquired: after the last worker, on every exit path.
+              async dispose() {
+                lifecycle.push('prepare.dispose');
+                if (options.withPrepare === 'hang-dispose') {
+                  // Ignores its signal on purpose: the runner must not wait on it.
+                  await new Promise(() => undefined);
+                }
+              },
+            };
           },
         }),
-    async dispose() {
-      lifecycle.push('dispose');
+    async start(startOptions) {
+      lifecycle.push('start');
+      booted = startOptions.worker?.device;
+      // A fact that only exists once the worker is up: which device it got.
+      startOptions.onEvent({ type: 'notice', message: `booted ${startOptions.worker?.device ?? 'no device'}` });
+      return {
+        async open() {
+          lifecycle.push('open');
+          return {
+            async observe() {
+              return snapshot(nodes());
+            },
+            actions: { kinds: ['tap', 'fill', 'press', 'selectOption'] },
+            async perform(ref, action) {
+              if (ref.id !== 'increment' || action.kind !== 'tap') {
+                throw new Error(`cannot ${action.kind} node ${ref.id}`);
+              }
+              count += 1;
+            },
+            ...(options.withLocate !== true
+              ? {}
+              : {
+                  async locate(expression: LocatorExpression) {
+                    // Toy resolution: match by role, and by name when the query has one.
+                    if (expression.kind !== 'query') return [];
+                    const value = expression.query.value;
+                    const role =
+                      expression.query.kind === 'role' && value.kind === 'string' ? value.value : undefined;
+                    const name =
+                      expression.query.name?.kind === 'string' ? expression.query.name.value : undefined;
+                    return nodes().filter(
+                      (node) =>
+                        (role === undefined || node.role === role) &&
+                        (name === undefined || node.name === name),
+                    );
+                  },
+                }),
+            async openApp() {
+              lifecycle.push('restart');
+            },
+            async dispose() {
+              lifecycle.push('close');
+            },
+          };
+        },
+        async dispose() {
+          lifecycle.push('dispose');
+        },
+      };
     },
-    async observe() {
-      return snapshot(nodes());
-    },
-    actions: ['tap', 'fill', 'press', 'selectOption'],
-    async perform(ref, action) {
-      if (ref.id !== 'increment' || action.kind !== 'tap') {
-        throw new Error(`cannot ${action.kind} node ${ref.id}`);
-      }
-      count += 1;
-    },
-    ...(options.withLocate !== true
-      ? {}
-      : {
-          async locate(expression) {
-            // Toy resolution: match by role, and by name when the query has one.
-            if (expression.kind !== 'query') return [];
-            const value = expression.query.value;
-            const role =
-              expression.query.kind === 'role' && value.kind === 'string' ? value.value : undefined;
-            const name =
-              expression.query.name?.kind === 'string' ? expression.query.name.value : undefined;
-            return nodes().filter(
-              (node) =>
-                (role === undefined || node.role === role) &&
-                (name === undefined || node.name === name),
-            );
-          },
-        }),
   });
-  return { initEnv: () => initEnv, engine, lifecycle, current: () => count };
+  return { booted: () => booted, engine, lifecycle, current: () => count };
 }
 
 /** Observes, taps until the counter reads the goal, verifies, concludes. */
@@ -199,7 +267,7 @@ describe('engine targets', () => {
       });
       expect(outcome.exitCode).toBe(0);
       expect(toy.current()).toBe(2);
-      expect(toy.lifecycle).toEqual(['init', 'dispose']);
+      expect(toy.lifecycle).toEqual(['start', 'open', 'restart', 'close', 'dispose']);
       const reportTarget = outcome.report.run.targets.find((entry) => entry.id === 'toy-sim');
       expect(reportTarget?.engine.name).toBe('toy-device');
       expect(reportTarget?.platform).toBe('ios');
@@ -230,8 +298,8 @@ describe('engine targets', () => {
     }
   });
 
-  it('disposes an engine that declares no init', async () => {
-    const toy = toyEngine({ withLocate: true, withoutInit: true });
+  it('disposes each handle before the worker that opened it', async () => {
+    const toy = toyEngine({ withLocate: true });
     const project = createProject({ 'tests/screen.e2e.ts': DETERMINISTIC_SUITE });
     try {
       const outcome = await run({
@@ -244,9 +312,7 @@ describe('engine targets', () => {
         quiet: true,
       });
       expect(outcome.exitCode).toBe(0);
-      // Worker-end disposal is unconditional: resources acquired lazily, with
-      // no init hook to gate on, are still released.
-      expect(toy.lifecycle).toEqual(['dispose']);
+      expect(toy.lifecycle).toEqual(['start', 'open', 'restart', 'close', 'dispose']);
     } finally {
       project.cleanup();
     }
@@ -262,7 +328,7 @@ describe('engine targets', () => {
     /** Every event type in sequence, notices with their message. */
     const sequence: string[] = [];
     let noticeAt = 0;
-    const env: NodeJS.ProcessEnv = { ...process.env, APP_URL: '', CI: '', TOY_CACHE: '/run/cache' };
+    const env: NodeJS.ProcessEnv = { ...process.env, APP_URL: '', CI: '' };
     try {
       const outcome = await run({
         cwd: project.dir,
@@ -277,7 +343,7 @@ describe('engine targets', () => {
           sequence.push(event.type === 'notice' ? `notice:${event.message}` : event.type);
           if (event.type === 'notice') {
             notices.push({ target: event.target, message: event.message });
-            // The prepare notice; finish narrates after the clock, and is not what startedAt is measured against.
+            // The prepare notice, which startedAt is measured against.
             if (noticeAt === 0) noticeAt = Date.parse(event.at);
           }
           if (event.type === 'setup') {
@@ -291,19 +357,18 @@ describe('engine targets', () => {
         },
       });
       expect(outcome.exitCode).toBe(0);
-      expect(toy.lifecycle).toEqual(['prepare', 'init', 'dispose', 'finish']);
-      // Both hooks see the run's environment, the one the workers start with.
-      // The worker's init line arrives as the same event, naming the target
-      // and slot, since nothing else does once the run is executing.
+      expect(toy.lifecycle).toEqual(['prepare', 'start', 'open', 'restart', 'close', 'dispose', 'prepare.dispose']);
+      // The worker's start line arrives as the same event, its target
+      // named by the event and its worker by the message.
       expect(notices).toEqual([
-        { target: 'toy-sim', message: 'provisioning toy device for /run/cache' },
-        { target: 'toy-sim', message: 'toy-sim worker 0: booted sim-a' },
-        { target: 'toy-sim', message: 'releasing toy device for /run/cache' },
+        { target: 'toy-sim', message: 'provisioning toy devices for toy-sim' },
+        // The toy hands over two entries whatever maxWorkers asks, and the run says it uses one.
+        { target: 'toy-sim', message: 'engine toy-device prepared 2 worker entries for at most 1 worker; the run uses the first 1' },
+        { target: 'toy-sim', message: 'worker 0: booted sim-a' },
       ]);
-      expect(sequence.indexOf('notice:toy-sim worker 0: booted sim-a')).toBeGreaterThan(sequence.indexOf('collected'));
-      // The result's env reached init as the worker's environment; the run's own value won.
-      expect(toy.initEnv()).toEqual({ TOY_POOL: 'sim-a,sim-b', TOY_CACHE: '/run/cache' });
-      expect(env['TOY_POOL']).toBeUndefined();
+      expect(sequence.indexOf('notice:worker 0: booted sim-a')).toBeGreaterThan(sequence.indexOf('collected'));
+      // The one worker got the first entry prepare handed over.
+      expect(toy.booted()).toBe('sim-a');
       // Collection and provisioning are setup steps between the header and
       // the plan; the notice narrates under the prepare step, which names the
       // engine and lasts at least the hook's own wait.
@@ -325,7 +390,7 @@ describe('engine targets', () => {
     }
   });
 
-  it('streams an init log line from a worker process as a notice naming the target and slot', async () => {
+  it('streams a start notice from a worker process as a notice naming the target', async () => {
     const notices: { target: string; message: string }[] = [];
     const { outcome, project } = await runProjectWithConfigFile(
       { 'tests/go.e2e.ts': WORKER_LOG_SUITE },
@@ -341,7 +406,58 @@ describe('engine targets', () => {
     );
     try {
       expect(outcome.exitCode).toBe(0);
-      expect(notices).toEqual([{ target: 'hosted', message: 'hosted worker 0: watch live at https://example.test/sessions/abc' }]);
+      expect(notices).toEqual([{ target: 'hosted', message: 'worker 0: watch live at https://example.test/sessions/abc' }]);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('hands each worker process only its own entry of what prepare returned', async () => {
+    const notices: string[] = [];
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/one.e2e.ts': SLOW_SUITE('first'), 'tests/two.e2e.ts': SLOW_SUITE('second') },
+      {
+        appUrl: '',
+        configSource: PREPARED_WORKERS_CONFIG,
+        runOptions: {
+          onEvent: (event) => {
+            if (event.type === 'notice') notices.push(event.message);
+          },
+        },
+      },
+    );
+    try {
+      expect(outcome.exitCode).toBe(0);
+      expect(notices[0]).toBe('prepared for 2 workers');
+      // Each worker's start line names its slot, so the two boots tell apart.
+      expect(notices.slice(1).toSorted()).toEqual(['worker 0: booted {"device":"sim-0"}', 'worker 1: booted {"device":"sim-1"}']);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('says once per target that a run-wide video skips an engine that cannot record one, however many workers open on it', async () => {
+    const notices: { target: string; message: string }[] = [];
+    const { outcome, project } = await runProjectWithConfigFile(
+      { 'tests/one.e2e.ts': SLOW_SUITE('first'), 'tests/two.e2e.ts': SLOW_SUITE('second') },
+      {
+        appUrl: '',
+        configSource: PREPARED_WORKERS_CONFIG,
+        runOptions: {
+          video: 'on',
+          onEvent: (event) => {
+            if (event.type === 'notice') notices.push({ target: event.target, message: event.message });
+          },
+        },
+      },
+    );
+    try {
+      expect(outcome.exitCode).toBe(0);
+      // Both workers booted and opened a handle that declares no video.
+      expect(notices.filter(({ message }) => message.includes(': booted '))).toHaveLength(2);
+      expect(notices.filter(({ message }) => message.includes('video'))).toEqual([
+        { target: 'pool', message: 'video records only on targets whose engine can record it; target "pool" (engine pool-fake) records no video' },
+      ]);
     } finally {
       project.cleanup();
     }
@@ -368,9 +484,9 @@ describe('engine targets', () => {
       });
       expect(outcome.status).toBe('error');
       expect(outcome.results).toEqual([]);
-      // No worker ever booted: nothing to init, nothing to dispose. What the
-      // failed prepare may have acquired is still released.
-      expect(toy.lifecycle).toEqual(['prepare', 'finish']);
+      // No worker ever started: nothing to open, nothing to dispose. A
+      // prepare that throws returned no dispose, so it rolls back on its own.
+      expect(toy.lifecycle).toEqual(['prepare']);
       expect(errors).toHaveLength(1);
       expect(errors[0]?.message).toContain('toolchain missing');
       expect(errors[0]?.phase).toBe('launch');
@@ -379,8 +495,8 @@ describe('engine targets', () => {
     }
   });
 
-  it('abandons a finish hook that outlives the cleanup budget as a cleanup error instead of hanging the run', async () => {
-    const toy = toyEngine({ withLocate: true, withPrepare: 'hang-finish' });
+  it('abandons a prepare dispose that outlives the cleanup budget as a cleanup error instead of hanging the run', async () => {
+    const toy = toyEngine({ withLocate: true, withPrepare: 'hang-dispose' });
     const project = createProject({ 'tests/screen.e2e.ts': DETERMINISTIC_SUITE });
     const errors: { code: string; phase: string | undefined }[] = [];
     try {
@@ -399,7 +515,7 @@ describe('engine targets', () => {
       });
       // The tests ran and passed; only the teardown is in error, and the run still reported.
       expect(outcome.results.map((result) => result.status)).toEqual(['passed']);
-      expect(toy.lifecycle).toEqual(['prepare', 'init', 'dispose', 'finish']);
+      expect(toy.lifecycle).toEqual(['prepare', 'start', 'open', 'restart', 'close', 'dispose', 'prepare.dispose']);
       expect(errors).toEqual([{ code: 'CLEANUP_TIMEOUT', phase: 'cleanup' }]);
     } finally {
       project.cleanup();

@@ -118,6 +118,7 @@ describe('notte()', () => {
   it('starts a session with the options as given and logs its console page, never the token-bearing viewer URL', async () => {
     const req = request({ attemptId: 'a1' });
     const provider = notte({ solve_captchas: true, idle_timeout_minutes: 5 });
+    expect(provider.scope).toBe('attempt');
     const lease = await provider.acquire(req);
     expect(lease).toEqual({ id: 's1', cdpEndpoint: 'wss://notte/s1' });
     expect(sdk.state.started).toEqual([{ body: { solve_captchas: true, idle_timeout_minutes: 5 }, signal: undefined }]);
@@ -128,10 +129,6 @@ describe('notte()', () => {
     const req = request({ env: { ...env, NOTTE_API_URL: 'https://staging.notte.cc' } });
     await notte().acquire(req);
     expect(req.lines).toEqual(['session s1']);
-  });
-
-  it('leases one session per attempt, since a Notte session refuses new browser contexts', () => {
-    expect(notte().scope).toBe('attempt');
   });
 
   it("takes the CDP URL from the session's debug info when the start response has none, as the SDK does", async () => {
@@ -269,17 +266,15 @@ describe('notte()', () => {
       const provider = notte();
       expect(provider.downloads?.dir).toBe('/tmp/session-downloads');
       // The small file started second but finished first; names, not finish order, pair them.
-      sdk.state.files.set('s1', [file('f2', 'big.zip', '2026-11-12T10:00:05Z', 'big'), file('f1', 'small.txt', '2026-11-12T10:00:01Z', 'small')]);
+      sdk.state.files.set('s1', [
+        file('f3', 'unwaited.csv', '2026-11-12T10:00:07Z', 'stray'),
+        file('f2', 'big.zip', '2026-11-12T10:00:05Z', 'big'),
+        file('f1', 'small.txt', '2026-11-12T10:00:01Z', 'small'),
+      ]);
       expect(await text(provider.downloads!.read(lease, '/tmp/session-downloads/guid-1', downloadContext('big.zip')))).toBe('big');
       expect(await text(provider.downloads!.read(lease, '/tmp/session-downloads/guid-2', downloadContext('small.txt')))).toBe('small');
       expect(sdk.state.listed[0]).toEqual({ sessionId: 's1', query: { source: 'session_download', limit: 100, offset: 0 } });
       expect(sdk.state.downloadSignals.every((signal) => signal instanceof AbortSignal)).toBe(true);
-    });
-
-    it('skips a download nobody waited for instead of handing its bytes to the next wait', async () => {
-      const provider = notte();
-      sdk.state.files.set('s1', [file('f1', 'unwaited.csv', '2026-11-12T10:00:01Z', 'stray'), file('f2', 'report.pdf', '2026-11-12T10:00:02Z', 'wanted')]);
-      expect(await text(provider.downloads!.read(lease, '/tmp/session-downloads/guid', downloadContext('report.pdf')))).toBe('wanted');
     });
 
     it('reads two files of one name that share a time in reverse of Notte\'s newest-first listing', async () => {
@@ -333,6 +328,7 @@ describe('notte()', () => {
       sdk.state.stopped = [];
       await expect(provider.sweep!(releaseContext())).resolves.toEqual(['s2']);
       expect(sdk.state.stopped.map((stop) => stop.id)).toEqual(['s2']);
+      expect(existsSync(path.join(tmpdir(), 'e2e-notte', runId))).toBe(false);
       await expect(provider.sweep!(releaseContext())).resolves.toEqual([]);
     });
 
@@ -368,13 +364,6 @@ describe('notte()', () => {
       mkdirSync(path.dirname(markerDir()), { recursive: true });
       writeFileSync(markerDir(), '');
       await expect(notte().sweep!(releaseContext())).rejects.toThrow(/ENOTDIR: not a directory, scandir/);
-    });
-
-    it('removes the run\'s marker directories once every session is stopped', async () => {
-      const provider = notte();
-      await provider.acquire(request());
-      await expect(provider.sweep!(releaseContext())).resolves.toEqual(['s1']);
-      expect(existsSync(path.join(tmpdir(), 'e2e-notte', runId))).toBe(false);
     });
   });
 });

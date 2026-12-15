@@ -167,6 +167,38 @@ explore は、`e2e.config.ts` のターゲット、アプリコマンド、モ�
 
 [コーディングエージェント](/subscriptions#use-your-coding-agent)上で動くエージェントは、その上で探索を実行するためモデルは不要です。
 
+## レビュー済みの検出結果を除外する
+
+探索の実行は、以前の実行でどの検出結果が報告されたかを記憶しません。チームで対応不要と判断した項目をエージェントの [`context`](/reference/config#context) に列挙し、`--agent explorer` でそのエージェントとして探索を実行してください。
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'The catalog lists books. A backorder is a book sold before it is in stock.';
+
+const reviewed = `
+Already reviewed by the team. Do not report these again unless the app now
+behaves clearly differently or worse, and then say what changed:
+- /catalog: a book shows a negative stock count (intended: backorders)
+- /checkout: "Recieve" is misspelled on the newsletter label (already filed)
+`;
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    explorer: { model: gateway('openai/gpt-6-luna-fast'), context: `${vocabulary}\n${reviewed}` },
+  },
+} satisfies E2EConfig;
+```
+
+- エージェントは `default` から設定を引き継がないため、`explorer` では一覧の前に共通の用語説明も繰り返します。
+- 画面と理由を明記してください。範囲が広すぎる記述は本当のバグを隠してしまいます。
+- この一覧はモデルへの指針であり、出力をフィルタリングするものではないため、同じ検出結果が再び報告されることもあります。
+- 一覧が長くなる場合は、[`maxContextBytes`](/reference/config#maxcontextbytes) と [`maxInputTokens`](/reference/config#maxinputtokens) を合わせて引き上げてください。
+
 ## コードから探索する
 
 自分のコードから、設定値、キャンセル、進捗イベントを扱って探索を開始するには、[`e2e/runner` の `explore`](/reference/runner#explore) を呼び出します。

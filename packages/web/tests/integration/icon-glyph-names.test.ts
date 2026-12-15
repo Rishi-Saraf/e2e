@@ -7,14 +7,13 @@
  * hovering it sees, though the browser names it by the glyph.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EngineCleanupContext, EngineHandle, LocatorExpression, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
-import { surfaceOf, web } from '../../src/index.ts';
+import type { EngineCall, LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
+import { web } from '../../src/index.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 const PAGE = `
   <style>
@@ -33,12 +32,8 @@ const PAGE = `
   <h2 data-testid="don't">Don't "quote" a &gt;&gt; b</h2>
 `;
 
-function cleanup(): EngineCleanupContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000 };
-}
-
-function operation(): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000, runId: 'run-glyphs', attemptId: 'glyphs-1', origin: 'test' };
+function operation(): EngineCall {
+  return call({ timeoutMs: 30_000 });
 }
 
 /** A role query, with a string name when one is given. */
@@ -61,33 +56,30 @@ function flatten(node: SemanticNode, out: SemanticNode[] = []): SemanticNode[] {
 
 describe('names with CSS generated content', () => {
   let app: FixtureApp;
-  let artifactsDir: string;
-  const engine: EngineHandle = web();
+  const engine = web();
+  let worker: WebWorker | undefined;
+  let opened: OpenedHandle | undefined;
+  let handle: PlaywrightSurface;
   const op = operation();
-  const names = (expression: LocatorExpression) => engine.locate!(expression, op).then((nodes) => nodes.map((node) => node.name));
+  const names = (expression: LocatorExpression) => handle.locate(expression, op).then((nodes) => nodes.map((node) => node.name));
 
   beforeAll(async () => {
     app = await startFixtureApp();
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-glyphs-'));
-    await engine.init!({
-      runId: 'run-glyphs', targetName: 'web', projectRoot: process.cwd(),
-      app: { site: new URL(app.url).hostname }, env: {}, headed: false,
-      workerSlot: 0, log: () => undefined, signal: new AbortController().signal,
-    });
-    await engine.startAttempt!({ attemptId: 'glyphs-1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-    await engine.session!.open!(`${app.url}/login`, op);
-    await surfaceOf(engine)!.page().setContent(PAGE);
+    ({ worker } = await startWorker(engine, { app: appAt(undefined, { site: new URL(app.url).hostname }) }));
+    opened = await openHandle(worker);
+    handle = opened.handle;
+    await handle.navigate({ url: `${app.url}/login` }, op);
+    await handle.requirePage().setContent(PAGE);
   });
 
   afterAll(async () => {
-    await engine.endAttempt!(cleanup());
-    await engine.dispose!(cleanup());
+    await opened?.close();
+    await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
     await app.close();
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
   it('reads generated text into a name, reads icon glyphs as spaces, and names a glyph-only link by its title or not at all', async () => {
-    const snapshot = await engine.observe!(op);
+    const snapshot = await handle.observe({}, op);
     const read = flatten(snapshot.root).filter((node) => node.role === 'button' || node.role === 'link').map((node) => [node.role, node.name]);
     expect(read).toEqual([
       ['button', '→ Next'],

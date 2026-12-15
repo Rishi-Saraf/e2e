@@ -129,7 +129,7 @@ describe('credentials an agent repeats, through the built CLI', () => {
       ].join('\n'),
     );
     const step = (title: string, call: string) =>
-      `test(${JSON.stringify(title)}, async ({ app, agent }) => {\n  await app.open("/");\n  await agent.${call}(${JSON.stringify(`${title[0]!.toUpperCase()}${title.slice(1)} path.`)});\n});\n`;
+      `test(${JSON.stringify(title)}, async ({ screen, agent }) => {\n  await screen.navigate("/");\n  await agent.${call}(${JSON.stringify(`${title[0]!.toUpperCase()}${title.slice(1)} path.`)});\n});\n`;
     writeFileSync(
       join(directory, 'echo.e2e.ts'),
       `import { test } from "e2e";\n${step('summary', 'act')}${step('verdict', 'assert')}${step('title', 'act')}${step('reply', 'act')}${step('error', 'act')}`,

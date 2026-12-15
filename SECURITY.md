@@ -76,6 +76,15 @@ included, is in the pixels the model gets. A text download (`.txt`,
 `incomplete`. Sessions are per-run, target-bound, encrypted
 with a memory-only key, and deleted at cleanup.
 
+A `Blob` from `@e2e-dev/core`'s `context.storage.get()` is plaintext, an
+accepted trade-off: a program holds its own storage. Its facts live
+in-process, on the same `Blob` object (`run/storage-blob.ts`): the secrets
+the reading context knew, redacted by the context that restores it, its
+expiry (`SESSION_EXPIRED`), and the engine, version, and app that read it
+(`SESSION_MISMATCH`). Copied or reloaded bytes (`blob.slice()`, a file read
+back) carry none of them and restore unchecked; the restoring context needs
+the `secrets` the app shows (`docs/reference/security.mdx`).
+
 ## Navigation and origins
 
 On the web a test or the agent may open any http(s) URL, and `about:blank`;
@@ -85,8 +94,9 @@ files in that file's directory, and no directory. Once its page goes
 anywhere else on disk, no model, trace, or failure report is given the
 screen, and no screenshot of a file app is sent to a model or kept on its
 own. A video the user turns on records wherever the browser goes. A device link may use an app's custom scheme, so
-`device.openLink` refuses a list instead: `file:`, `data:`, `javascript:`,
-`view-source:`, `blob:`, and `filesystem:`. There is no origin allowlist, on navigation or on
+`screen.navigate` on a device refuses a list instead: `file:`, `data:`,
+`javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, and
+`content:`. There is no origin allowlist, on navigation or on
 secret fills. A click, a redirect, or a popup reaches another origin just as
 a typed URL would, so a gate on typed navigation guarded nothing; and a
 secret is only ever typed into a field the test itself handed to the step, a

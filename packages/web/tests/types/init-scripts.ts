@@ -1,4 +1,4 @@
-/** Compile-time assertions for `browser.addInitScript`: the scripts it takes, and an argument only beside a function. */
+/** Compile-time assertions for `context.addInitScript`: the scripts it takes, and an argument only beside a function. */
 import type { Browser } from '../../src/index.ts';
 
 declare const browser: Browser;

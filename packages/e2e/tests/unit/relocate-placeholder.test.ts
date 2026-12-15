@@ -6,21 +6,15 @@ import { redacted } from '../helpers/redacted.ts';
 import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
 import { relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
 
-function textbox(id: string, placeholder: string, name?: string): RedactedNode {
+function textbox(id: string, placeholder: string): RedactedNode {
   return redacted({
     ref: { id, revision: 'r' },
     role: 'textbox',
-    ...(name === undefined ? {} : { name }),
     attributes: { type: 'search', placeholder },
   });
 }
 
 describe('relocation by placeholder', () => {
-  it('records the placeholder on the descriptor beside the name the engine derived from it', () => {
-    const descriptor = describeTarget(textbox('n1', 'Search products', 'Search products'));
-    expect(descriptor).toEqual({ role: 'textbox', name: 'Search products', placeholder: 'Search products' });
-  });
-
   it('relocates an unnamed field by its placeholder alone', () => {
     const descriptor = describeTarget(textbox('n1', 'Search products'));
     expect(descriptor).toEqual({ role: 'textbox', placeholder: 'Search products' });

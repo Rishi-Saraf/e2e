@@ -378,15 +378,6 @@ describe('replayTrace: bare-point taps', () => {
     expect(host.looks).toEqual(['held-still', 'held-still', 'held-still']);
   });
 
-  it('scrolls the viewport when a list that filled the screen cannot be re-found', async () => {
-    const targets: unknown[] = [];
-    const host = makeHost({ nodes: [email], onAction: (name, detail) => void (name === 'scroll' && targets.push(detail)) });
-    const list = { role: 'group', name: 'Rows 1 to 12' };
-    const outcome = await replayTrace(host, trace([{ name: 'scroll', summary: 'scroll down x2', direction: 'down', target: list, times: 2, spans: 0.92 }]));
-    expect(outcome).toMatchObject({ completed: true, executed: 1 });
-    expect(targets).toEqual([{ direction: 'down', t: undefined }, { direction: 'down', t: undefined }]);
-  });
-
   it('waits for a lost list that filled the screen once per folded scroll, not once per repeat', async () => {
     const targets: unknown[] = [];
     const host = makeHost({ nodes: [email], onAction: (name, detail) => void (name === 'scroll' && targets.push(detail)) });
@@ -397,10 +388,10 @@ describe('replayTrace: bare-point taps', () => {
     );
     expect(outcome).toMatchObject({ completed: true, executed: 1 });
     expect(targets).toEqual(Array.from({ length: 4 }, () => ({ direction: 'down', t: undefined })));
-    // One relocation backoff (the first look and eight raw ones over 14s),
+    // One relocation backoff (the first look and 32 raw ones over 15s),
     // then one settled look before each later repeat, as a viewport scroll takes.
-    expect(Date.now() - startedMs).toBe(14_000);
-    expect(host.looks).toEqual(['held-still', ...Array.from({ length: 8 }, () => 'raw'), 'held-still', 'held-still', 'held-still']);
+    expect(Date.now() - startedMs).toBe(15_000);
+    expect(host.looks).toEqual(['held-still', ...Array.from({ length: 32 }, () => 'raw'), 'held-still', 'held-still', 'held-still']);
   });
 
   it('counts the repeats of a folded scroll that ran before a later one lost the list', async () => {

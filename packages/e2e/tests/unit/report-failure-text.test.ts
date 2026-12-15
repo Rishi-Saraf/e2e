@@ -177,7 +177,7 @@ describe('renderTracePage', () => {
           step({ index: 1, parent: 0, kind: 'step', api: 'test.step', label: 'Type the password' }),
           step({ index: 2, parent: 1, api: 'locator.fill', label: 'Password' }),
           step({ index: 3, parent: 0, api: 'locator.tap', label: 'Submit', status: 'failed', error }),
-          step({ index: 4, api: 'app.back', label: '' }),
+          step({ index: 4, api: 'screen.back', label: '' }),
         ],
       }),
     ]);
@@ -188,7 +188,7 @@ describe('renderTracePage', () => {
       '2. ✓ ↳ `test.step` "Type the password"',
       '3. ✓ ↳ ↳ `locator.fill` `Password`',
       '4. ✗ ↳ `locator.tap` `Submit`',
-      '5. ✓ `app.back`',
+      '5. ✓ `screen.back`',
     ]);
     expect(lines[at + 2]).toContain('**failed**');
   });
@@ -245,7 +245,7 @@ describe('renderTracePage', () => {
           steps: [
             step({ index: 0, api: 'app.open', startedAt: at(0), durationMs: 500 }),
             step({ index: 1, api: 'locator.tap', startedAt: at(5), durationMs: 500 }),
-            step({ index: 2, api: 'app.stopRecording', startedAt: at(8), durationMs: 1000 }),
+            step({ index: 2, api: 'screen.stopRecording', startedAt: at(8), durationMs: 1000 }),
             step({ index: 3, api: 'locator.tap', status: 'failed', error: reportError(), startedAt: at(12), durationMs: 500 }),
           ],
           artifacts,

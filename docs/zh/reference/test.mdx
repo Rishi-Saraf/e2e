@@ -274,12 +274,11 @@ test('imports a large file', async ({ app }) => {
 - 如果超时短于已经花费的时间，测试会立即超时。
 - 在 `beforeAll` 钩子中，它替换该钩子的超时（配置中的 `timeout`），从钩子开始时计算。测试保留各自的超时。
 - `afterEach` 钩子、`afterAll` 钩子和夹具清理按 `cleanupTimeout` 运行，因此不能更改超时。
-- [`host.openSession`](/reference/runner#host-opensession) 的会话不运行 e2e 测试，因此也不能更改。请把 `timeout` 传给 `host.openSession`。
 - 没有表示不限时的 `0`。请改为传入一个较大的值。
 
 | 错误 | 触发条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | 超时不是以毫秒为单位的正安全整数、大于 2147483647，或从 `afterEach` 钩子、`afterAll` 钩子、夹具清理或托管会话中调用；或从测试或钩子结束后仍在运行的代码中调用。 |
+| `INVALID_ARGUMENT` | 超时不是以毫秒为单位的正安全整数、大于 2147483647，或从 `afterEach` 钩子、`afterAll` 钩子、夹具清理中调用；或从测试或钩子结束后仍在运行的代码中调用。 |
 | `COLLECTION_ERROR` | 在正在运行的测试或钩子之外调用。此时请使用 `timeout` 选项。 |
 
 #### `test.slow`
@@ -303,7 +302,7 @@ test('renders the report', async ({ platform }) => {
 
 | 抛出 | 条件 |
 | --- | --- |
-| `INVALID_ARGUMENT` | 从 `afterEach` 钩子、`afterAll` 钩子、测试夹具清理或托管会话中调用；或从测试或钩子结束后仍在运行的代码中调用。 |
+| `INVALID_ARGUMENT` | 从 `afterEach` 钩子、`afterAll` 钩子、测试夹具清理中调用；或从测试或钩子结束后仍在运行的代码中调用。 |
 | `COLLECTION_ERROR` | 在正在运行的测试或钩子之外调用（即使条件为假），或使用 `test.slow(title, fn)`。此时请使用 `timeout` 选项。 |
 
 #### `test.step`
@@ -323,7 +322,7 @@ test('buys a ticket', async ({ screen }) => {
 - 返回该函数的返回值。
 - 步骤支持嵌套：在一个 `test.step` 内部调用另一个 `test.step` 时，后者会列在前者下方。
 - 当函数抛出错误时，该步骤会失败，错误继续向上抛给测试。捕获该错误即可继续执行。
-- 可在测试主体、`beforeEach` 或 `afterEach` 钩子、或测试夹具中调用。在 `beforeAll` 或 `afterAll` 钩子、工作进程测试夹具或 `openHost()` 会话中，函数仍会运行，但报告中不会记录该步骤。
+- 可在测试主体、`beforeEach` 或 `afterEach` 钩子、或测试夹具中调用。在 `beforeAll` 或 `afterAll` 钩子或工作进程测试夹具中，函数仍会运行，但报告中不会记录该步骤。
 - 在测试夹具中，请在 `use()` 之前或之后调用。在测试作用域的测试夹具中，将 `use()` 包裹在 `test.step` 内会导致测试以 `STEP_NOT_AWAITED` 失败。
 - 内部失败的 [`expect.soft`](/reference/expect#soft-assertions) 不会导致该步骤失败。在内部调用 `test.skip()` 会跳过测试，该步骤则通过。
 - [`e2e run --step`](/reference/cli#e2e-run) 会在其内部的每次调用之前暂停，而不是在 `test.step` 本身之前暂停。
@@ -332,7 +331,7 @@ test('buys a ticket', async ({ screen }) => {
 | --- | --- |
 | `INVALID_ARGUMENT` | 标题不是非空字符串，或未提供函数。 |
 | `CANCELLED` | 在所属阶段结束后仍在运行的工作中调用，例如已超时的测试主体或钩子。 |
-| `COLLECTION_ERROR` | 在正在运行的测试、钩子、测试夹具或 `openHost()` 会话之外的其他调用，例如在收集阶段调用。 |
+| `COLLECTION_ERROR` | 在正在运行的测试、钩子或测试夹具之外的其他调用，例如在收集阶段调用。 |
 
 #### `test.only`
 
@@ -364,7 +363,7 @@ test.setup('authenticate', { sessions: ['member'] }, async ({ app, screen, sessi
 
 - `test.setup` 必须位于顶层，不能放在 `describe` 内。
 - [`sessions`](#sessions) 选项声明名称。
-- 测试通过 [`session`](#session) 选项使用已保存的会话。
+- 测试通过 `session` 选项使用已保存的会话。
 - 准备测试主体会获得一个额外测试夹具 `session`：
 
 ```ts
@@ -592,16 +591,16 @@ afterAll(async () => {
 | [`only`](#only) | `boolean` | - |
 | [`platforms`](#platforms) | `readonly string[]` | - |
 | [`targets`](#targets) | `readonly string[]` | 所有测试目标 |
-| [`session`](#session) | `string` | - |
+| `session` | `string` | - |
 | [`agentContext`](#agentcontext) | `string` | - |
 | [`agent`](#agent) | `string \| readonly string[]` | 运行使用的智能体 |
 | [`trace`](#trace) | `RecordingMode` | 运行的设置 |
 | [`video`](#video) | `RecordingMode` | 运行的设置 |
 | [`serial`](#serial) | `boolean` | - |
 | [`parallel`](#parallel) | `boolean` | - |
-| [`sessions`](#sessions) | `readonly string[]` | 必填 |
+| [`sessions`](#sessions) | `readonly string[]` | - |
 
-`test` 接受除 `serial`、`parallel` 和 `sessions` 外的所有选项。`describe` 接受除 `sessions` 外的所有选项。`test.setup` 要求提供 `sessions`，且不接受 `session`、`only`、`skip` 或 `fail`。
+`test` 接受除 `serial` 和 `parallel` 外的所有选项。`describe` 接受所有选项。`test.setup` 要求提供 `sessions`，用于列出要保存的会话，且不接受 `session`、`only`、`skip` 或 `fail`。
 
 解析顺序为：测试、最近的分组、外层分组、配置、内置默认值。在[串行分组](#serial)中，使用分组的 `retries`、`trace` 和 `video`。
 
@@ -674,6 +673,8 @@ test('uses Face ID', { platforms: ['ios'] }, async ({ app }) => {});
 ```
 
 #### `targets`
+
+自 `e2e` 0.27.0 起提供。
 
 测试运行的配置中[测试目标](/reference/config#targets)的名称。其他测试目标跳过该测试。最内层设置优先。当 `platforms` 无法区分两个测试目标时使用，例如两个浏览器或同一个应用的两个构建版本。
 
@@ -771,7 +772,7 @@ describe('checkout', { serial: true }, () => {
 
 | 抛出 | 条件 |
 | --- | --- |
-| `COLLECTION_ERROR` | 成员设置了 `retries`、`trace`、`video`、`session`、`platforms`、`targets`、`skip`、`only` 或嵌套的 `serial`。 |
+| `COLLECTION_ERROR` | 成员设置了 `retries`、`trace`、`video`、`session`、`sessions`、`platforms`、`targets`、`skip`、`only` 或嵌套的 `serial`。 |
 | `COLLECTION_ERROR` | 分组内的 `describe` 设置了 `targets`。 |
 | `COLLECTION_ERROR` | 成员通过 `test.skip(title, fn)`、`test.todo(title)`、`test.skipIf`、`test.runIf` 或 `test.fixme(title, fn)` 注册。 |
 
@@ -804,23 +805,40 @@ describe('reports', { parallel: true }, () => {
 
 #### `sessions`
 
-仅用于 `test.setup`。准备测试必须保存的会话名称。
+同一个名称，两种用途：在 `test` 上用于列出测试从中启动上下文的会话，在 `test.setup` 上用于列出准备测试要保存的会话。
+
+在 `test` 和 `describe` 上使用 `sessions` 自 `e2e` 0.27.0 起提供：更早的版本仅在 `test.setup` 上支持该选项。
+
+在 `test` 和 `describe` 上：测试通过 [`context.create({ name, session })`](/reference/context#create) 从中启动更多上下文的已保存会话。对应的准备测试会先运行，与 `session` 相同。最内层的列表优先。
+
+```ts
+test('reviews a draft', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+});
+```
+
+在 `test.setup` 上：准备测试必须保存的会话名称。必填且不能为空。
 
 ```ts
 test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }) => {});
 ```
 
-静态、非空且名称唯一的数组。每个名称匹配 `/^[A-Za-z0-9_.-]{1,128}$/`。参阅 [`test.setup`](#test-setup)。
+静态且名称唯一的数组。每个名称匹配 `/^[A-Za-z0-9_.-]{1,128}$/`。参阅 [`test.setup`](#test-setup)。
+
+| 抛出 | 条件 |
+| --- | --- |
+| `COLLECTION_ERROR` | 值不是会话名称列表、包含重复名称，或指定了没有任何准备测试保存的名称。 |
 
 ### 测试夹具
 
-内置测试夹具是 `test` 不需要 `test.extend` 就有的测试夹具：所有引擎都有的六个，以及测试目标的引擎提供的测试夹具。每个内置测试夹具在每个引擎上都有一个作用域。
+内置测试夹具是 `test` 不需要 `test.extend` 就有的测试夹具：所有引擎都有的七个，以及测试目标的引擎提供的测试夹具。每个内置测试夹具在每个引擎上都有一个作用域。
 
 | 内置测试夹具 | 类型 | 网页端 | 移动端 |
 | --- | --- | --- | --- |
 | [`agent`](/reference/agent) | `Agent` | 测试 | 测试 |
 | [`app`](/reference/app) | `App` | 测试 | 工作进程 |
 | [`screen`](/reference/screen) | `Screen` | 测试 | 工作进程 |
+| [`context`](/reference/context) | `Context` | 测试 | 测试 |
 | `platform` | `string` | 工作进程 | 工作进程 |
 | [`request`](/reference/request) | `APIRequest` | 测试 | 测试 |
 | [`services`](#services) | `Record<string, unknown>` | 工作进程 | 工作进程 |
@@ -833,7 +851,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 - 测试作用域的测试夹具属于一次测试尝试。测试主体、`beforeEach` 和 `afterEach` 可以得到它。
 - 工作进程测试夹具比测试存在得更久。`beforeAll`、`afterAll` 和[工作进程测试夹具](#worker-fixtures)也可以得到它。
 
-你自己的引擎通过 [`isolation`](/reference/engine#fixture-isolation) 设置作用域。
+你自己的引擎通过 [`isolation`](/reference/engine#lifecycle) 设置作用域。
 
 `session` 仅用于 `test.setup` 主体。[`TestFixtures`](#testfixtures) 描述了每个核心测试夹具。其余测试夹具都是[你自己的测试夹具](#your-own-fixtures)。
 
@@ -852,7 +870,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 
 #### `services`
 
-由配置中的 [`services`](/reference/config#services) 产出的值，按名称索引。每个工作进程、`e2e mcp` 会话或 `openHost` 宿主都会收到一份数据副本。每个产出的函数都会变成一个异步函数，在启动这些服务的进程（运行器、`e2e mcp` 服务器或 `openHost` 宿主）中调用原函数，并解析为结果的一份副本。
+由配置中的 [`services`](/reference/config#services) 产出的值，按名称索引。每个工作进程或 `e2e mcp` 会话都会收到一份数据副本。每个产出的函数都会变成一个异步函数，在启动这些服务的进程（运行器或 `e2e mcp` 服务器）中调用原函数，并解析为结果的一份副本。
 
 ```ts
 import { expect, test as base } from 'e2e';
@@ -1112,6 +1130,7 @@ export interface TestOptions {
   platforms?: readonly string[];
   targets?: readonly string[];
   session?: string;
+  sessions?: readonly string[];
   agentContext?: string;
   agent?: string | readonly string[];
   trace?: RecordingMode;
@@ -1127,7 +1146,7 @@ export interface DescribeConfigureOptions {
   parallel?: boolean;
 }
 
-export interface SetupOptions extends Omit<TestOptions, 'session' | 'only' | 'skip' | 'fail' | 'agent'> {
+export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' | 'only' | 'skip' | 'fail' | 'agent'> {
   sessions: readonly string[];
   agent?: string;
 }
@@ -1140,6 +1159,7 @@ export interface TestFixtures {
   readonly agent: Agent;
   readonly app: App;
   readonly screen: Screen;
+  readonly context: Context;
   readonly platform: string;
   readonly request: APIRequest;
   readonly services: Readonly<Record<string, unknown>>;
@@ -1163,10 +1183,11 @@ export type SuiteFixtures = WorkerFixtures;
 | --- | --- |
 | `agent` | 智能体步骤。在未配置模型的情况下获取内置智能体会抛出 `MODEL_UNAVAILABLE`。 |
 | `app` | 应用生命周期：打开、重启、清除状态、返回、截图、录制。 |
-| `screen` | 语义查询及对匹配结果的操作。 |
+| `screen` | 语义查询及对匹配结果的操作，在整个测试期间始终指向测试上下文的第一个屏幕。 |
+| `context` | 测试自身的[上下文](/reference/context)：包含其 `app`、`screen` 和 `agent`，以及在支持标签页或窗口的引擎上的其他屏幕。 |
 | `platform` | 测试目标的平台标签：`web`、`ios`、`android`，或引擎自己的字符串。 |
 | `request` | HTTP 调用，每次调用都是一个步骤。路径相对于应用 URL 解析。 |
-| `services` | 参阅 [`services`](#services)。同一个 `openHost` 宿主上的会话共享同一份副本。 |
+| `services` | 参阅 [`services`](#services)。 |
 
 `SuiteFixtures` 已弃用：请改用 `WorkerFixtures`。
 

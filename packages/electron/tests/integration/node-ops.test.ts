@@ -4,7 +4,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Deadline, type OperationContext } from '@e2e-dev/core/engine';
+import { Deadline, type EngineCall } from '@e2e-dev/core/engine';
 import { waitReady } from '../../src/actionability.ts';
 import { DevTools } from '../../src/devtools.ts';
 import { placeMasks, removeMasks } from '@e2e-dev/dom';
@@ -102,6 +102,17 @@ describe('nodeOp', () => {
     expect(await run(await element('#odd'), 'checkEditable')).toEqual({ ok: true });
     expect(await run(await element('#tint'), 'setValue', ' #FF8800 ')).toEqual({ ok: true });
     expect(await window.inputValue('#tint')).toBe('#ff8800');
+  });
+
+  it('refuses a value a range input would sanitize to its midpoint, and keeps the value it held', async () => {
+    await window.setContent(`<input id="range" type="range" min="0" max="200" value="25">`);
+    const range = await element('#range');
+    for (const invalid of ['not-a-number', '', 'Infinity', '+25', '0x10', '5.', '1e500']) {
+      expect(await run(range, 'setValue', invalid)).toEqual({ ok: false, reason: `the range input does not take ${JSON.stringify(invalid)}` });
+    }
+    expect(await window.inputValue('#range')).toBe('25');
+    expect(await run(range, 'setValue', ' .5e2 ')).toEqual({ ok: true });
+    expect(await window.inputValue('#range')).toBe('50');
   });
 
   it('fails a check on a node the document dropped, so the harness locates it again', async () => {
@@ -208,7 +219,7 @@ describe('nodeOp', () => {
     // followLabel reads the label's control once; the text it returned stays the node the checks and writes act on.
     await window.setContent(`<label><span id="text">Name</span></label>`);
     const text = await element('#text');
-    expect(await run(text, 'followLabel')).toBeDefined();
+    expect(await devtools.followLabel(window.page, text)).toBe(text);
     await window.inPage(() => {
       document.querySelector('label')!.append(Object.assign(document.createElement('input'), { id: 'late' }));
     });
@@ -349,10 +360,9 @@ describe('queryAll', () => {
     expect(crossing).toBe(0);
   });
 
-  it('reads computed styles, and how much of a box its scrollers and the window leave in view', async () => {
+  it('measures how much of a box its scrollers and the window leave in view', async () => {
     await window.setContent(`
       <body style="margin:0">
-      <p id="styled" style="color:rgb(255, 0, 0);font-weight:700">S</p>
       <div style="width:100px;height:100px;overflow:hidden;position:relative">
         <div id="half" style="width:100px;height:100px;margin-top:50px"></div>
         <div id="scrolled-out" style="width:100px;height:50px;margin-top:500px"></div>
@@ -360,7 +370,6 @@ describe('queryAll', () => {
       </div>
       <div id="below" style="margin-top:5000px;width:10px;height:10px"></div>
       <span id="boxless" style="display:none">N</span>`);
-    expect(await run(await element('#styled'), 'readStyle', ['color', 'font-weight'])).toEqual({ color: 'rgb(255, 0, 0)', 'font-weight': '700' });
     expect(await run(await element('#half'), 'viewportIntersection')).toEqual({ intersects: true, ratio: 0.5 });
     expect(await run(await element('#scrolled-out'), 'viewportIntersection')).toEqual({ intersects: false, ratio: 0 });
     // A fixed box is the window's to clip, whatever scroller it sits in.
@@ -375,7 +384,7 @@ describe('waitReady', () => {
   const SELECT = (id: string): string => `<select id="${id}"><option>A</option><option>B</option></select>`;
   /** `'ready'`, or the error `waitReady` gave up with. */
   const ready = async (selector: string, ...[check, ...args]: Parameters<typeof waitReady> extends [unknown, ...infer Rest] ? Rest : never): Promise<unknown> => {
-    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 300, origin: 'test' } satisfies EngineCall;
     const target = { devtools, window: { page: window.page } as AppWindow, backendNodeId: await element(selector), operation, deadline: new Deadline(300) };
     return await waitReady(target, check, ...args).then(() => 'ready', (error: unknown) => error);
   };

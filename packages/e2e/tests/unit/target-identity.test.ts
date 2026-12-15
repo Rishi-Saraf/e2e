@@ -17,9 +17,20 @@ import type { Target } from '@e2e-dev/core/lib/types';
 
 const ROOT = '/tmp/e2e-target-identity';
 
-/** An engine standing in for web() or mobile(): only its name, version, and platform reach the identity. */
+/**
+ * An engine standing in for web() or mobile(): its name, version, and
+ * platform reach the identity, and the app its validate pins, which for a
+ * device is the bundle id, else the build path, as mobile()'s is.
+ */
 function engine(name: string, platform: string) {
-  return defineEngine({ name, version: '1.2.3', spiVersion: 1, platform });
+  return defineEngine({
+    name, version: '1.2.3', platform,
+    start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+    validate: (app) => {
+      const pinned = app.bundleId ?? app.appPath;
+      return typeof pinned === 'string' ? { appIdentity: pinned } : {};
+    },
+  });
 }
 
 /** The project id `resolveConfig` gives a project at `projectRoot` declaring `projectId`. */
@@ -56,7 +67,6 @@ describe('target identity', () => {
       targetId: target.name,
       engineName: target.engine.name,
       engineVersion: '1.2.3',
-      spiVersion: 1,
       platform: target.engine.platform,
       appIdentity,
     });

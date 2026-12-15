@@ -3,7 +3,7 @@ title: 服务
 description: "在应用运行前启动它所需的依赖项（例如邮件 API、OAuth 提供方或数据库），并在测试中使用它们。"
 ---
 
-服务会启动应用所需的依赖项，例如邮件 API、OAuth 提供方或数据库。服务在你的应用启动之前启动，并在应用停止之后停止。你可以在 `e2e run` 和 `e2e explore` 中使用它们，也可以在 [`e2e mcp` 和 `openHost`](#services-in-e2e-mcp-and-openhost) 中使用它们。
+服务会启动应用所需的依赖项，例如邮件 API、OAuth 提供方或数据库。服务在你的应用启动之前启动，并在应用停止之后停止。你可以在 `e2e run`、`e2e explore` 和 [`e2e mcp`](#services-in-e2e-mcp) 中使用它们。
 
 ## 定义服务
 
@@ -138,9 +138,13 @@ test('signing up sends one welcome email', async ({ app, screen, services }) => 
 });
 ```
 
-每个工作进程都会收到产出数据的副本。产出的函数在测试中都会变成异步函数，因此 `services.email.createInbox()` 返回一个 Promise。测试调用它时，启动服务的进程执行实际函数，并返回结果的副本。在 `e2e run` 中是运行器进程，在 `e2e mcp` 中是服务器进程，在 `openHost` 中是宿主进程。
+每个工作进程都会收到产出数据的副本。产出的函数在测试中都会变成异步函数，因此 `services.email.createInbox()` 返回一个 Promise。测试调用它时，启动服务的进程执行实际函数，并返回结果的副本。在 `e2e run` 中是运行器进程，在 `e2e mcp` 中是服务器进程。
 
-在 `e2e run` 和 `e2e explore` 中，所有工作进程共享同一个服务实例，因此一个测试可以看到其他测试发送的邮件。使用 `openHost` 时，每个宿主启动自己的实例。如果在测试之间重置共享服务，例如在 `afterEach` 中清空所有邮件，也会清除其他工作进程中并行测试的数据。请让服务为每个测试分配唯一 ID，并按 ID 隔离数据。在上面的测试中，`createInbox()` 返回地址唯一的收件箱，测试只读取发往该地址的邮件。
+在 `e2e run` 和 `e2e explore` 中，所有工作进程共享同一个服务实例，因此一个测试可以看到其他测试发送的邮件。如果在测试之间重置共享服务，例如在 `afterEach` 中清空所有邮件，也会清除其他工作进程中并行测试的数据。请让服务为每个测试分配唯一 ID，并按 ID 隔离数据。在上面的测试中，`createInbox()` 返回地址唯一的收件箱，测试只读取发往该地址的邮件。
+
+## 在智能体工具中使用服务
+
+智能体工具也可以调用服务。将 `tools` 条目写成接收 `{ services }` 的函数（自 `e2e` 0.27.0 起可用），详见[在工具中使用服务](/tools#use-a-service-from-a-tool)。
 
 ## 服务可以产出哪些值
 
@@ -167,7 +171,6 @@ test('signing up sends one welcome email', async ({ app, screen, services }) => 
 
 - 在 `e2e run`、`e2e explore` 或 `e2e mcp` 中按下 Ctrl+C。
 - 在 `e2e mcp` 中取消了 `open_session` 调用，且没有其他会话在等待同一组服务。
-- 传给 `openHost` 的 `signal` 选项被中止。
 
 启动被取消或超时到期时，传给 `start` 的 `signal` 会中止。完整列表请参阅 [`ServiceStartContext`](/reference/config#service)。
 
@@ -175,15 +178,13 @@ test('signing up sends one welcome email', async ({ app, screen, services }) => 
 
 [错误参考](/reference/errors#runner-codes)列出了失败错误码：
 
-- `SERVICE_START_FAILED`：e2e 会停止任何已启动的服务。运行失败，`e2e mcp` 使 `open_session` 失败，或 `openHost()` 拒绝。
+- `SERVICE_START_FAILED`：e2e 会停止任何已启动的服务。运行失败，或 `e2e mcp` 使 `open_session` 失败。
 - `INVALID_SERVICE_VALUE`：参阅[服务可以产出哪些值](#what-a-service-can-yield)。
-- `SERVICE_STOP_FAILED`：运行以清理错误失败。在 `e2e mcp` 中，最后一个会话的关闭摘要会将其作为清理行包含在内。`host.close()` 会返回它。
+- `SERVICE_STOP_FAILED`：运行以清理错误失败。在 `e2e mcp` 中，最后一个会话的关闭摘要会将其作为清理行包含在内。
 
-## e2e mcp 和 openHost 中的服务
+## e2e mcp 中的服务
 
 `e2e mcp` 在某个配置文件的第一个会话打开时启动其服务，在最后一个会话关闭时停止。使用该文件的所有会话共享这些服务。如果会话仍然打开时修改配置，正在运行的服务不会变化。只有该文件的最后一个会话关闭，并打开新会话后，服务修改才会生效。
-
-[`openHost`](/reference/runner#openhost) 在宿主打开时启动服务。`host.close()` 在应用进程停止后停止服务。
 
 ## 运行本地 API 模拟器
 

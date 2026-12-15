@@ -71,7 +71,7 @@ export default {
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
-test('signs in and opens settings', async ({ app, screen, electron }) => {
+test('signs in and opens settings', async ({ app, screen, context, electron }) => {
   const ada = credentials.user('ada');
   await app.open();
   await screen.getByRole('textbox', 'Username').fill(ada.username);
@@ -79,8 +79,8 @@ test('signs in and opens settings', async ({ app, screen, electron }) => {
   await screen.getByRole('button', 'Sign in').tap();
   await expect(screen.getByTestId('status')).toContainText('Signed in as ada');
 
-  await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
-  await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
+  const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
+  await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
 
   const userData = await electron.evaluate(({ app: main }) => main.getPath('userData'));
   expect(userData).toContain('e2e-electron-');
@@ -90,7 +90,7 @@ test('signs in and opens settings', async ({ app, screen, electron }) => {
 ## electron フィクスチャ
 
 `electron` フィクスチャは、起動、ウィンドウ、メインプロセス、キー入力、ダイアログ、ダウンロードなどアプリ自体を制御します。以下の各セクションで使い方を説明します。すべてのメンバーのパラメーター、デフォルト値、エラーは
-[Electron エンジンリファレンス](/reference/electron#the-electron-fixture) に記載されています。
+[Electron エンジンリファレンス](/reference/electron#context-members) に記載されています。
 
 ## テストごとの引数で起動する
 
@@ -116,27 +116,26 @@ test('opens on saved settings', async ({ electron, screen }) => {
 
 ## 複数ウィンドウを扱う
 
-ウィンドウは [ブラウザテストのタブ](/reference/web#tabs) と同じように動作します。`screen` は 1 つのアクティブウィンドウを読み取り、最初は最初に読み込まれたウィンドウがアクティブになります。アプリが開いた新しいウィンドウは自動的にはアクティブになりません。`electron.waitForWindow()` はウィンドウを開くステップを実行し、開いたウィンドウをアクティブにします。アクティブウィンドウが閉じると、それを開いたウィンドウ、または直前にアクティブだったウィンドウが再びアクティブになります。
+`e2e` 0.27.0 と `@e2e-dev/electron` 0.2.0 から利用できます。それ以前のリリースでは `screen` を通じてアクティブウィンドウを読み取っていました。
+
+各ウィンドウはテストの [`context`](/reference/context) の 1 つの画面です。`screen` はテスト全体を通して最初のウィンドウを指します。`context.waitForScreen()` は別のウィンドウを開くステップを実行し、独立した画面として返します。
 
 ```ts
-const settings = await electron.waitForWindow(() =>
+const settings = await context.waitForScreen(() =>
   screen.getByRole('button', 'Open settings').tap(),
 );
-await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
-
-const [main] = electron.windows();
-await main.activate();
+await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
 await settings.close();
+await expect(screen.getByRole('button', 'Open settings')).toBeVisible();
 ```
 
-スプラッシュ画面のあとに開くメインウィンドウなど、アプリが自律的に開くウィンドウは `electron.window()` で見つけます。
+各画面には `screen` のすべての機能に加えて、`title()`、`url()`、`locator()`、`evaluate()`、`reload()`、`isClosed()`、`isActive()`、`activate()`、`close()` があります。どのウィンドウがアクティブかにかかわらずバックグラウンドで操作されます。アプリが自律的に開くウィンドウは、タイトルまたは URL で待機できます。
 
 ```ts
-const main = await electron.window({ title: 'My App' });
-await main.activate();
+const updates = await context.waitForScreen({ title: 'Updates' });
 ```
 
-`title` と `url` には完全一致文字列または `RegExp` を指定できます。エージェントはウィンドウをタブとして認識し、自動で切り替えます。[`evaluate()`](#run-code-in-a-window) を含むすべてのウィンドウメソッドは
+一方で、`electron` フィクスチャ、`expect(electron)`、エージェントは 1 つのアクティブウィンドウに対して動作し、最初は最初に読み込まれたウィンドウがアクティブになります。アプリが開いたウィンドウは自動的にはアクティブにならず、その画面の `activate()` またはエージェントの操作でアクティブになります。エージェントはウィンドウをタブとして認識し、自動で切り替えます。[`evaluate()`](#run-code-in-a-window) を含む `electron` のウィンドウメソッドについては
 [ウィンドウとアクティブウィンドウ](/reference/electron#windows-and-the-active-window) を参照してください。
 
 ## メインプロセスでコードを実行する
@@ -286,7 +285,7 @@ Windows ではフォルダやショートカットではなく、アプリの `.
 
 Squirrel インストーラー（`electron-winstaller`、Electron Forge のデフォルト）でインストールされたアプリは、`app-<version>` フォルダの隣に同名のランチャーを置きます。バージョンフォルダ内の `.exe` を指定してください。
 
-- ビルドで `EnableNodeCliInspectArguments` フューズが無効化されている場合、`screen`、`expect`、エージェントは動作しますが、`electron.evaluate()` と `electron.waitForDownload()` は失敗し、`electron.window({ title })` はドキュメントタイトルのみに一致します。また、Windows と Linux では `hide()` で非表示にしたウィンドウのスクリーンショットがタイムアウトし、録画にもフレームが入りません。
+- ビルドで `EnableNodeCliInspectArguments` フューズが無効化されている場合、`screen`、`expect`、エージェントは動作しますが、`electron.evaluate()` と `electron.waitForDownload()` は失敗し、画面の `title()` はドキュメントのタイトルのみを返します。また、Windows と Linux では `hide()` で非表示にしたウィンドウのスクリーンショットがタイムアウトし、録画にもフレームが入りません。
 - macOS では、キーチェーン（`safeStorage`）を読む未署名ビルドがシステムプロンプトで停止することがあります。`app.launchArguments` に `--use-mock-keychain` を追加してください。
 
 ## Linux の CI で実行する
@@ -313,13 +312,14 @@ Linux ではエンジンが自動で `--no-sandbox` を付与します。
 
 | 項目 | Electron での挙動 |
 | --- | --- |
-| 要素の検索 | モーダル背後のページなど `inert` サブツリー内の要素にはロールやラベルが付かないため、`getByRole` と `getByLabel` では見つかりません。`getByText`、`getByTestId`、`electron.locator()` では見つかりますが、`tap()` や `fill()` などの入力は `it is inert` で失敗します |
+| 要素の検索 | モーダル背後のページなど `inert` サブツリー内の要素もすべてのクエリで見つかります。`tap()` や `fill()` などの入力は `it is inert` で失敗します |
 | 起動引数 | エンジンは `--inspect=0` や `--user-data-dir=...` など [独自のスイッチ](/reference/electron#launch-arguments) を追加します。厳格な引数パーサーはこれらを許可する必要があります |
 | 並列ワーカー | 各テストに専用のユーザーデータディレクトリが割り当てられるため並列実行できます。アプリが `app.setPath('userData', ...)` で上書きしている場合は `workers: 1` を設定してください |
 | クリップボード | アプリは OS のクリップボードを使用するため、テストのコピー操作で自分のクリップボードが上書きされます。クリップボードを使うテストは `workers: 1` にしてください |
 | テーマとロケール | `prefers-color-scheme` は `nativeTheme` と OS に従います。Chromium の UI 文字列は OS ロケールに従うため、英語に固定したい場合は `app.launchArguments` に `--lang=en-US` を追加してください |
 | 長押し | デフォルトで 800 ms 保持します（Web では 500 ms） |
-| CSS セレクター | `electron.locator()` はウィンドウのドキュメントとオープンな Shadow Root を 1 ルートずつ検索し、フレーム内には入りません |
+| CSS セレクター | `electron.locator()` はウィンドウのドキュメントとその Shadow Root を 1 ルートずつ検索し、フレーム内には入りません。クローズドな Shadow Root はスクリプトがアタッチした場合に検索されますが、宣言的なもの（`shadowrootmode="closed"`）は検索されず、アプリ起動中にアタッチされたものは見逃されることがあります |
+| 大きなウィンドウ | 要素数が 50,000 を超えるウィンドウではロケーターが失敗します |
 | クラッシュしたレンダラー | クラッシュしたウィンドウは、`electron.evaluate()` でリロードするかアプリを再起動するまで読み取りに失敗します |
 
 全一覧は [Electron での挙動](/reference/electron#behavior-on-electron) を参照してください。
@@ -340,7 +340,7 @@ Linux ではエンジンが自動で `--no-sandbox` を付与します。
 
 ### 未対応の機能
 
-- `iframe` や `webview` 内のコンテンツ（`webview` ゲストはウィンドウとして一覧されるため、`electron.window()` で到達できます）
+- `iframe` や `webview` 内のコンテンツ（`webview` ゲストはウィンドウとして一覧されるため、`context.screens()` で到達できます）
 - ルートと Cookie（代わりに `electron.evaluate()` 内で `session.defaultSession` を使用してください）
 - セッションの保存と復元
 - テストからのアプリコンソール読み取り

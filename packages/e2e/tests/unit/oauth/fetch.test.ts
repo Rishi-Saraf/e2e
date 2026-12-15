@@ -35,6 +35,9 @@ function provider(overrides: Partial<OAuthProvider<OAuthCredentials, never>> = {
       const n = self.refreshes.length;
       return { access: `fresh-${n}`, refresh: `rt-${n}`, expires: Date.now() + 3_600_000 };
     },
+    async models() {
+      return [];
+    },
     ...overrides,
   };
   return self;

@@ -3,4 +3,4 @@
 'e2e': patch
 ---
 
-In `e2e mcp`'s `run_code`, a locator from `screen` and one from an engine fixture such as `browser` now combine in `or`, `filter({ has })`, `dragTo`, and `browser.locator(selector, { within })`, instead of failing with `INVALID_LOCATOR`.
+Fix `e2e mcp` `run_code` failing with `INVALID_LOCATOR` when combining `screen` queries and `screen.locator(selector)` in `or`, `filter({ has })`, `dragTo`, or `within`.

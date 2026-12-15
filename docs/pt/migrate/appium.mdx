@@ -54,7 +54,7 @@ Para uma migração que se estende por várias sessões, a [skill `migrate-to-e2
 | `appium:autoGrantPermissions` (Android) | `app.permissions: 'all'`, que concede todas as permissões de tempo de execução que o app declara |
 | `appium:noReset` | `true` é o padrão, então nada apaga os dados do app. Para `false`, chame `app.clearState()` no início do teste |
 | `appium:fullReset` | `device.installApp(path, { reinstall: true })` |
-| `appium:newCommandTimeout`, tempos limite do WebDriverAgent | Não é necessário. As ações usam `actionTimeout`, as asserções `assertionTimeout` e os testes `timeout` |
+| `appium:newCommandTimeout`, tempos limite do WebDriverAgent | Não é necessário. As ações usam `actionTimeout`, as asserções [`expect.timeout`](/reference/config#expect-timeout) e os testes `timeout` |
 | `bstack:options`, `lt:options` | Um provedor de dispositivos: [`browserstack()`](/integrations/browserstack) ou [`testmu()`](/integrations/testmu) |
 | `appium:platformVersion`, `appium:language`, `appium:locale` em um dispositivo hospedado | `osVersion`, `language` e `locale` em `browserstack()` e `testmu()`; `android.osVersion` em [`limrun()`](/integrations/limrun) |
 | Várias capabilities, `maxInstances` | Um alvo por plataforma, `workers` e uma lista `device` com um worker por dispositivo |
@@ -317,7 +317,7 @@ fica fora do relatório e da ocultação de segredos.
 | `bstack:options.local`, `lt:options.tunnel` | Aponte o app para um backend que o dispositivo hospedado consiga acessar |
 | `appium:appActivity`, `appWaitActivity`, `startActivity()` | `device.openLink(url)`, ou `client.apps.open` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
 | `appium:processArguments.env` | Passe um argumento de inicialização e leia-o no app |
-| `appium:language`, `appium:locale` em um dispositivo local | No iOS, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`, veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language). No Android, defina o idioma do dispositivo antes da execução |
+| `appium:language`, `appium:locale`, `mobile: configureLocalization` em um dispositivo local | Em um simulador iOS ou dispositivo Android, `device.setLocale('fr-FR')` antes de `app.open()` (a partir do `@e2e-dev/mobile` 0.14.0). Em um iPhone físico, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. Veja [Rode o app em outro idioma](/mobile#run-the-app-in-another-language) |
 | `appium:disableWindowAnimation`, `reduceMotion` | No Android, `client.settings.update` pelo [`unstable_raw`](/reference/mobile#unstable_raw) |
 
 </Accordion>

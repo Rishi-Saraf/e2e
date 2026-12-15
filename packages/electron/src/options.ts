@@ -4,9 +4,11 @@
  * the engine starts Electron and reads its windows.
  */
 
+import { holdsSecret } from './fixture-arguments.ts';
+import type { LaunchExtra } from './app-process.ts';
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import { ConfigurationError, rejectUnknownKeys, TestError } from '@e2e-dev/core/engine';
+import { ConfigurationError, rejectUnknownKeys, TestError, type EngineAppDeclaration } from '@e2e-dev/core/engine';
 
 /** Variables no app is started with, whoever sets them, by their upper-case names. */
 export const REFUSED_ENV: ReadonlySet<string> = new Set(['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS']);
@@ -71,6 +73,23 @@ export function ownedArgument(argument: string, platform: NodeJS.Platform = proc
   const port = /^--?(inspect(?:-(?:brk(?:-node)?|port|publish-uid))?|debug-port|remote-debugging-port|remote-debugging-pipe)(?:=|$)/i.exec(trimmed);
   if (port !== null) return `must not set --${port[1]!.toLowerCase()}: the engine opens the inspector and the DevTools pipe it drives the app through itself`;
   return undefined;
+}
+
+/** The fields of a target's `app` an Electron target reads. */
+export interface ElectronAppDeclaration {
+  /** The app the Electron binary runs: its directory or main script, relative to the project root. */
+  readonly appPath?: string;
+  /** Arguments after the app path: the app's own switches and Chromium's. */
+  readonly launchArguments?: readonly string[];
+}
+
+/** The Electron fields of a declaration `validate` accepted. */
+export function electronApp(declared: EngineAppDeclaration): ElectronAppDeclaration {
+  const { appPath, launchArguments } = declared;
+  return {
+    ...(typeof appPath === 'string' ? { appPath } : {}),
+    ...(Array.isArray(launchArguments) ? { launchArguments: launchArguments.filter((argument): argument is string => typeof argument === 'string') } : {}),
+  };
 }
 
 /** Checks the target's `app.launchArguments`: the app's own switches and Chromium's, none of the engine's. */
@@ -150,20 +169,25 @@ export function checkCwd(label: string, projectRoot: string, cwd: string | undef
   if (statSync(resolved, { throwIfNoEntry: false })?.isDirectory() !== true) throw refusal(code, `${label} names ${resolved}, which is not a directory`);
 }
 
-const LAUNCH_KEYS = ['launchArguments', 'env', 'cwd', 'timeout'];
+const LAUNCH_KEYS = ['launchArguments', 'env', 'cwd', 'restart'];
 
-/** What `electron.launch()` was given, checked: the arguments, variables, and directory one test adds to its launches. */
-export function checkLaunchOptions(options: unknown, projectRoot: string): { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string } {
-  const label = 'electron.launch()';
-  if (options === undefined) return { args: [], env: {} };
-  if (typeof options !== 'object' || options === null || Array.isArray(options)) throw refusal('INVALID_ARGUMENT', `${label} takes an object of options`);
-  rejectUnknownKeys(`${label} options`, options, LAUNCH_KEYS, 'INVALID_ARGUMENT');
-  const { launchArguments: args = [], env, cwd } = options as { readonly launchArguments?: unknown; readonly env?: unknown; readonly cwd?: unknown };
-  if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw refusal('INVALID_ARGUMENT', 'electron.launch({ launchArguments }) must be a list of strings');
+/** What `app.open()` was given, checked: the arguments, variables, and directory one test adds to its launches. */
+export function checkLaunchOptions(
+  options: unknown,
+  projectRoot: string,
+): { restart: boolean; extra?: LaunchExtra } {
+  const label = 'app.open()';
+  if (options === undefined) return { restart: false };
+  rejectUnknownKeys(`${label} options`, options as object, LAUNCH_KEYS, 'INVALID_ARGUMENT');
+  if (holdsSecret(options)) throw new ConfigurationError('POLICY_DENIED', 'app.open() cannot take a secret in its arguments or variables');
+  const { restart = false, launchArguments, env, cwd } = options as Record<string, unknown> & { restart?: boolean };
+  if (launchArguments === undefined && env === undefined && cwd === undefined) return { restart };
+  const args = launchArguments === undefined ? [] : launchArguments;
+  if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw refusal('INVALID_ARGUMENT', 'app.open({ launchArguments }) must be a list of strings');
   const owned = (args as string[]).map((argument) => ownedArgument(argument)).find((reason) => reason !== undefined);
-  if (owned !== undefined) throw refusal('INVALID_ARGUMENT', `electron.launch({ launchArguments }) ${owned}`);
-  checkEnv('electron.launch({ env })', env, 'INVALID_ARGUMENT');
-  checkCwdShape('electron.launch({ cwd })', cwd, 'INVALID_ARGUMENT');
-  checkCwd('electron.launch({ cwd })', projectRoot, cwd, 'INVALID_ARGUMENT');
-  return { args: [...(args as string[])], env: { ...env }, ...(cwd === undefined ? {} : { cwd }) };
+  if (owned !== undefined) throw refusal('INVALID_ARGUMENT', `app.open({ launchArguments }) ${owned}`);
+  checkEnv('app.open({ env })', env, 'INVALID_ARGUMENT');
+  checkCwdShape('app.open({ cwd })', cwd, 'INVALID_ARGUMENT');
+  checkCwd('app.open({ cwd })', projectRoot, cwd, 'INVALID_ARGUMENT');
+  return { restart, extra: { args: [...(args as string[])], env: { ...env }, ...(cwd === undefined ? {} : { cwd }) } };
 }

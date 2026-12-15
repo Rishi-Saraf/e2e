@@ -67,7 +67,7 @@ Web テストには [Bun](/reference/cli#bun) 1.4.3 以降も使えます。Wind
   ```
   </CodeGroup>
 
-  **Web (Playwright)** または **Mobile (iOS/Android)** を選びます。
+  **Web** または **Mobile** を選びます。
   次にサブスクリプションかモデルプロバイダーを選びます。AI を使わないテストなら **Skip for now** を選んでください。
   ウィザードが設定ファイルとサンプルテストを作成し、依存関係を追加します。
   コーディングエージェントのセットアップも選べます。既存のファイルは保持されます。
@@ -191,7 +191,7 @@ test('Settings opens', async ({ app, screen }) => {
 
   <ModelProvider show="env" />
 
-  ウィザードは、Vercel AI Gateway、OpenRouter、OpenAI 互換エンドポイントの設定を生成できます。
+  ウィザードは、Vercel AI Gateway、OpenRouter、OpenAI 互換エンドポイント、そして `e2e` 0.27.0 からは [Claude Code と Codex](/subscriptions#use-your-coding-agent) の設定を生成できます。
   他のプロバイダーを使う場合は、`e2e.config.ts` のモデルのインポートと `model` の値を置き換え、
   `agents.default` に `agent` を設定します。
 
@@ -239,7 +239,7 @@ test('the agent opens General', async ({ agent, app, device }) => {
 ```
 
   `app.open()` はアプリを起動し直します。省略すると、前のテストが終了したときのデバイスの状態を引き継ぎます。
-  `device.locator` には [agent-device のセレクター](/mobile#the-device-fixture) を指定します。
+  `device.locator` には [agent-device のセレクター](/mobile#control-the-device) を指定します。
   </Tab>
 </Tabs>
 

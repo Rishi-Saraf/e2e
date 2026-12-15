@@ -11,7 +11,8 @@
  * corrupt the protocol.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
@@ -22,6 +23,7 @@ import { createProject, type FixtureProject } from '../helpers/run-project.ts';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
+const { version } = JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')) as { version: string };
 
 // The engine lives in a file the config imports, as a config that spreads a
 // base config has it: each session must still get an engine of its own.
@@ -52,7 +54,7 @@ import { secrets } from 'e2e';
 import { web } from '@e2e-dev/web';
 
 export default {
-  targets: [{ name: 'protected', engine: web({ basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } }), app: { url: process.env.APP_URL! } }],
+  targets: [{ name: 'protected', engine: web(), app: { url: process.env.APP_URL!, basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } } }],
   secrets: { stagingPassword: () => ${JSON.stringify(PROTECTED_PASSWORD)} },
 } satisfies E2EConfig;
 `;
@@ -77,7 +79,7 @@ export default () =>
   createFakeEngine({
     device: true,
     platform: 'kiosk',
-    onInit: (info) => writeFileSync(new URL('./init.json', import.meta.url), JSON.stringify(info.app)),
+    onStart: (options) => writeFileSync(new URL('./init.json', import.meta.url), JSON.stringify(options.app.declared)),
   }).engine;
 `;
 
@@ -208,14 +210,12 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(tools.find((tool) => tool.name === 'open_session')?.inputSchema).toMatchObject({ properties: { target: {}, config: {}, headed: { type: 'boolean' } } });
     expect(client.getInstructions()).toContain('call {tool, args} runs one of those tools');
     expect(client.getInstructions()).toContain('Several sessions can be open at once');
-    expect(client.getInstructions()).toContain('Before you write or edit a test, read the writing-tests guide: the resource e2e://guide/writing-tests, or npx e2e guide writing-tests in a shell.');
+    expect(client.getInstructions()).toContain('Before you write or edit a test, read the e2e skill: the resource e2e://guide, or .agents/skills/e2e/SKILL.md.');
 
     const { resources } = await client.listResources();
-    expect(resources.map((resource) => resource.uri)).toEqual(
-      expect.arrayContaining(['e2e://guide', 'e2e://guide/mcp', 'e2e://guide/writing-tests']),
-    );
-    const guide = await client.readResource({ uri: 'e2e://guide/mcp' });
-    expect((guide.contents[0] as { text: string }).text).toContain('# Driving the app over MCP');
+    expect(resources.map((resource) => resource.uri)).toEqual(['e2e://guide']);
+    const guide = await client.readResource({ uri: 'e2e://guide' });
+    expect((guide.contents[0] as { text: string }).text).toContain('# e2e');
   });
 
   it('refuses tools and call before a session is open', async () => {
@@ -251,7 +251,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(opened.text).toContain(`App: ${app.url}/`);
     expect(opened.text).toContain('Credentials: "admin" (username "admin", password secret "admin.password")');
     expect(opened.text).toContain('Tools (run one with call {tool, args}; tools {tool} shows a tool\'s arguments):');
-    expect(opened.text).toContain('Before you write or edit a test, read the writing-tests guide: the resource e2e://guide/writing-tests, or npx e2e guide writing-tests in a shell.');
+    expect(opened.text).toContain('Before you write or edit a test, read the e2e skill: the resource e2e://guide, or .agents/skills/e2e/SKILL.md.');
     expect(catalogNames(opened.text).toSorted()).toEqual([
       'observe',
       'tap',
@@ -374,12 +374,12 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(afterFill.images).toBe(1);
     expect(afterFill.text).not.toContain('admin-pass');
 
-    // With a path, the masked capture app.screenshot keeps is saved there, relative to the project root, beside the attached image.
+    // With a path, the masked capture screen.screenshot keeps is saved there, relative to the project root, beside the attached image.
     const saved = await call('screenshot', { path: 'shots/after-fill.png' });
     expect(saved.isError, saved.text).toBe(false);
     expect(saved.images).toBe(1);
     const file = /^Saved to (.+)$/m.exec(saved.text)?.[1];
-    expect(file).toMatch(/[\\/]shots[\\/]after-fill\.png$/);
+    expect(file).toBe(path.join(realpathSync.native(project.dir), 'shots', 'after-fill.png'));
     expect(readFileSync(file!).subarray(1, 4).toString()).toBe('PNG');
     const notPng = await call('screenshot', { path: 'shots/after-fill.jpg' });
     expect(notPng.isError).toBe(true);
@@ -390,6 +390,18 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       expect(refused.text, outside).toContain('POLICY_DENIED');
     }
     expect(existsSync(path.join(project.dir, '..', 'outside.png'))).toBe(false);
+    // On Windows, `.e2e` also has an 8.3 short name such as `E2E~1`, which starts with no dot.
+    // `%~sI` is the whole short path; its last segment is the short name.
+    const e2eShort = process.platform === 'win32' && existsSync(path.join(project.dir, '.e2e'))
+      ? path.basename(execFileSync('cmd.exe', ['/d', '/c', 'for %I in (.e2e) do @echo %~sI'], { cwd: project.dir, encoding: 'utf8' }).trim())
+      : '';
+    if (e2eShort !== '' && !e2eShort.startsWith('.')) {
+      const refused = await call('screenshot', { path: `${e2eShort}/shot.png` });
+      expect(refused.isError, refused.text).toBe(true);
+      expect(refused.text).toContain('POLICY_DENIED');
+      expect(refused.text).toContain('hidden');
+      expect(existsSync(path.join(project.dir, '.e2e', 'shot.png'))).toBe(false);
+    }
 
     for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'view-source:file:///etc/passwd', 'VIEW-SOURCE:http://example.test/', 'about:srcdoc']) {
       const denied = await call('navigate', { url });
@@ -462,7 +474,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(opened.text).toMatch(/\n\nScreen: revision b\d+, path \/echo, \d+ nodes, not listed\..*$/);
     expect((await call('observe')).text).toContain('textbox "Token"');
     const drafted = await call('test_lines');
-    expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual(['await app.open("/echo");']);
+    expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual(['await screen.navigate("/echo");']);
     const closed = await invoke('close_session');
     expect(closed.isError, closed.text).toBe(false);
   });
@@ -535,10 +547,14 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
   it('catalogs and runs the project tools of a custom engine target, with only the verbs it declares', async () => {
     const pathed = await invoke('open_session', { config: 'custom.config.ts', target: 'kiosk', path: '/menu' });
     expect(pathed.isError).toBe(true);
-    expect(pathed.text).toContain('INVALID_ARGUMENT: open_session: path opens a page');
+    // The kiosk navigates, but with no app.url a path has nothing to resolve against.
+    expect(pathed.text).toContain('APP_URL_REQUIRED');
     const opened = await invoke('open_session', { config: 'custom.config.ts', target: 'kiosk' });
     expect(opened.isError, opened.text).toBe(false);
     expect(opened.text).toContain('platform kiosk, engine fake');
+    // With no app.url nothing opens the kiosk until a navigate does.
+    expect(opened.text).toContain('No screen to show: target "kiosk" has no app.url');
+    expect((await call('navigate', { url: 'https://kiosk.example.com/' })).isError).toBe(false);
     expect((await call('observe')).text).toContain('button "Start order"');
     expect(opened.text).toContain('- seed_data {tenant}: Seed a tenant with demo data.');
     expect(opened.text).toContain('- count_nodes: Count the nodes on screen. [read-only]');
@@ -579,7 +595,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(closed.text).not.toContain('Cleanup:');
   });
 
-  it('opens sessions headed with --headed, and headless with the retired --headless', async () => {
+  it('opens sessions headed with --headed, and headless with the deprecated --headless', async () => {
     for (const [flag, mode] of [['--headed', 'headed'], ['--headless', 'headless']] as const) {
       const other = new Client({ name: 'e2e-mcp-flag-test', version: '0.0.0' });
       await other.connect(
@@ -623,6 +639,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       expect(absent.isError).toBe(true);
       expect(absent.text).toContain('ENGINE_NOT_INSTALLED');
       expect(absent.text).toMatch(/npm install --prefix ".*engines" @e2e-dev\/absent/);
+      expect(absent.text).toContain(`@e2e-dev/absent e2e@${version} @e2e-dev/core@${version}\``);
 
       const opened = await open({ engine: '@e2e-dev/web', app: { url: app.url } });
       expect(opened.isError, opened.text).toBe(false);
@@ -665,19 +682,11 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       const closed = (await other.callTool({ name: 'close_session', arguments: {} })) as { isError?: boolean };
       expect(closed.isError).not.toBe(true);
 
-      const dashed = await open({ engine: 'kiosk-engine', app: { bundleId: 'com.example.greeter', launchArguments: { '-profile': 'a' } } });
-      expect(dashed.isError).toBe(true);
-      expect(dashed.text).toContain('app.launchArguments argument name "-profile" starts with a dash');
-
-      // The schema names no key but the three it describes: a typo and a bad value are the config's to refuse.
+      // Core checks only its own app keys; every other key, a typo included, is the engine's validate to take or refuse. This one takes it.
       const typo = await open({ engine: 'kiosk-engine', app: { bundleId: 'com.example.greeter', launchArgument: ['-e2e'] } });
-      expect(typo.isError).toBe(true);
-      expect(typo.text).toContain('INVALID_CONFIG');
-      expect(typo.text).toContain('unknown key "launchArgument"');
-      expect(typo.text).toContain('launchArguments');
-      const denied = await open({ engine: 'kiosk-engine', app: { bundleId: 'com.example.greeter', permissions: { camera: 'yes' } } });
-      expect(denied.isError).toBe(true);
-      expect(denied.text).toContain('app.permissions.camera must be grant, deny, or reset');
+      expect(typo.isError, typo.text).toBe(false);
+      expect(received()).toMatchObject({ bundleId: 'com.example.greeter', launchArgument: ['-e2e'] });
+      expect((await other.callTool({ name: 'close_session', arguments: {} })) as { isError?: boolean }).not.toMatchObject({ isError: true });
 
       const list = await open({ engine: '@e2e-dev/web', app: { url: app.url, launchArguments: ['-e2e', 'YES'] } });
       expect(list.isError).toBe(true);
@@ -686,7 +695,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       const named = await open({ engine: '@e2e-dev/web', app: { url: app.url, launchArguments: { e2e: true, tags: ['a'] } } });
       expect(named.isError).toBe(true);
       expect(named.text).toContain('INVALID_CONFIG');
-      expect(named.text).toContain('app.launchArguments is an object, and engine "web" takes only a list of strings');
+      expect(named.text).toContain('declares app.launchArguments, which describes an installed device app');
       const nested = await open({ engine: '@e2e-dev/web', app: { url: app.url, launchArguments: { e2e: { on: true } } } });
       expect(nested.isError).toBe(true);
       expect(nested.text).toContain('INVALID_CONFIG');

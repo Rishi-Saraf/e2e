@@ -6,24 +6,15 @@
  * Playwright's builds are installed.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { firefox, webkit } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EngineCleanupContext, EngineFixtureContext, EngineHandle, OperationContext } from '@e2e-dev/core/engine';
-import { web, type Browser, type BrowserName, type WebOptions } from '../../src/index.ts';
+import type { Browser, BrowserName, WebEngine, WebOptions } from '../../src/index.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
-
-function cleanup(): EngineCleanupContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000 };
-}
-
-function operation(): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000, runId: 'run-info', attemptId: 'info', origin: 'test' };
-}
+import { appAt, browserOf, call, openHandle, startWorker, testStep, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 /** What the page itself knows of its browser's version: the full one on Chromium, the user agent's elsewhere. */
 function pageVersion(browser: Browser): Promise<string> {
@@ -38,45 +29,39 @@ function pageVersion(browser: Browser): Promise<string> {
 }
 
 let app: FixtureApp;
-let artifactsDir: string;
 
 beforeAll(async () => {
   app = await startFixtureApp();
-  artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-browser-info-'));
 });
 
 afterAll(async () => {
   await app.close();
-  rmSync(artifactsDir, { recursive: true, force: true });
 });
 
-/** The `browser` fixture of the engine's attempt; `signal` is the one that attempt's harness gives it. */
-function fixtureOf(engine: EngineHandle, signal: AbortSignal): Browser {
-  return engine.fixtures!['browser']!({
-    operation,
-    signal,
-    timeouts: { test: 30_000 },
-    app: { resolveUrl: (url: string) => new URL(url, app.url).href },
-    expectable: (target: object) => target,
-    fixture: (_name: string, target: object) => target,
-    attachArtifact: () => undefined,
-  } as unknown as EngineFixtureContext) as Browser;
+/** One worker of an engine built from some options, and the handle a test runs on. */
+interface Running {
+  readonly engine: WebEngine;
+  readonly worker: WebWorker;
+  readonly opened: OpenedHandle;
 }
 
-/** Runs `body` in one attempt of an engine built from `options`, with the app open, then disposes the engine. */
-async function withBrowser(options: WebOptions, body: (browser: Browser, engine: EngineHandle) => Promise<void>): Promise<void> {
-  const engine = web(options);
-  await engine.init!({
-    runId: 'run-info', targetName: 'web', projectRoot: process.cwd(),
-    app: { site: new URL(app.url).hostname }, env: {}, headed: false,
-    workerSlot: 0, log: () => undefined, signal: new AbortController().signal,
-  });
+/** `context.browser` over `handle`. */
+function fixtureOf(handle: PlaywrightSurface): Browser {
+  return browserOf(handle, [], { action: 30_000, test: 30_000 });
+}
+
+/** Runs `body` on one handle of a worker of an engine built from `options`, then disposes the worker. */
+async function withBrowser(options: WebOptions, body: (browser: Browser, running: Running) => Promise<void>): Promise<void> {
+  const { engine, worker } = await startWorker(options, { app: appAt(`${app.url}/`) });
   try {
-    await engine.startAttempt!({ attemptId: 'info', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-    const browser = fixtureOf(engine, new AbortController().signal);
-    await body(browser, engine);
+    const opened = await openHandle(worker);
+    try {
+      await body(fixtureOf(opened.handle), { engine, worker, opened });
+    } finally {
+      await opened.close();
+    }
   } finally {
-    await engine.dispose!(cleanup());
+    await worker.dispose({ signal: AbortSignal.timeout(30_000) });
   }
 }
 
@@ -100,11 +85,12 @@ describe.each(browsers)('browser identity in $name', ({ name, installed, inPage 
   it.skipIf(!installed)('keeps the real version when the target overrides the user agent', async () => {
     let real = '';
     await withBrowser({ browser: name }, async (browser) => { real = browser.version; });
-    await withBrowser({ browser: name, userAgent: 'Custom/1.0' }, async (browser) => {
+    await withBrowser({ browser: name, userAgent: 'Custom/1.0' }, async (browser, { opened }) => {
       await browser.goto('/');
       expect(await browser.evaluate(() => navigator.userAgent)).toBe('Custom/1.0');
       expect(browser.version).toBe(real);
       expect(browser.name).toBe(name);
+      await expect(opened.handle.info(call())).resolves.toEqual({ browser: `${name} ${real}`, 'user agent': 'Custom/1.0' });
     });
   }, 60_000);
 });
@@ -130,34 +116,61 @@ describe('browser identity over CDP', () => {
   }, 60_000);
 });
 
-describe('browser identity outside an attempt', () => {
-  it('is INVALID_STATE once the attempt ended, not a stale answer', async () => {
-    await withBrowser({}, async (browser, engine) => {
+describe('what a handle adds to context', () => {
+  it('puts the browser members on context flat, names the browser in metadata, and keeps browser as the deprecated alias', async () => {
+    await withBrowser({}, async (browser, { opened }) => {
+      const extension = opened.handle.extend(testStep());
+      const members: Record<string, unknown> = { ...extension.context };
+      expect(typeof members['cookies']).toBe('function');
+      // Navigation and input are the screen's now; the deprecated alias keeps them.
+      for (const member of ['goto', 'reload', 'back', 'forward', 'keyboard', 'mouse']) expect(members).not.toHaveProperty(member);
+      expect(typeof extension.aliases?.browser.goto).toBe('function');
+      expect(members).not.toHaveProperty('name');
+      expect(members).not.toHaveProperty('version');
+      expect({ ...extension.metadata }).toEqual({ browser: browser.name, version: browser.version });
+      expect(extension.aliases?.browser.name).toBe('chromium');
+      const brand = Symbol.for('e2e.expectation.v1');
+      expect(Reflect.has(extension.context!, brand)).toBe(false);
+      expect(Reflect.has(browser, brand)).toBe(true);
+    });
+  }, 60_000);
+});
+
+describe('browser identity outside its handle', () => {
+  it('is INVALID_STATE once the handle closed, not a stale answer', async () => {
+    await withBrowser({}, async (browser, { opened }) => {
       expect(browser.version).not.toBe('');
-      await engine.endAttempt!(cleanup());
+      await opened.close();
       expect(() => browser.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
       expect(() => browser.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
     });
   }, 60_000);
 
-  it('stays INVALID_STATE on a fixture kept into the next attempt, whose browser is not its own', async () => {
-    await withBrowser({}, async (browser, engine) => {
-      await engine.endAttempt!(cleanup());
-      await engine.startAttempt!({ attemptId: 'next', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-      expect(() => browser.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-      expect(() => browser.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+  it('stays INVALID_STATE on a fixture kept while the next handle runs, whose browser is not its own', async () => {
+    await withBrowser({}, async (browser, { opened, worker }) => {
+      await opened.close();
+      const next = await openHandle(worker);
+      try {
+        expect(() => browser.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+        expect(() => browser.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+        expect(fixtureOf(next.handle).version).toMatch(/^\d+(\.\d+)+$/);
+      } finally {
+        await next.close();
+      }
     });
   }, 60_000);
 
-  it('is INVALID_STATE on a fixture first made after its attempt ended, while the next one runs', async () => {
-    await withBrowser({}, async (_browser, engine) => {
-      const ended = new AbortController();
-      await engine.endAttempt!(cleanup());
-      ended.abort();
-      await engine.startAttempt!({ attemptId: 'next', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-      const late = fixtureOf(engine, ended.signal);
-      expect(() => late.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
-      expect(() => late.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+  it('is INVALID_STATE on a fixture first made after its handle closed, while the next one runs', async () => {
+    await withBrowser({}, async (_browser, { opened, worker }) => {
+      await opened.close();
+      const next = await openHandle(worker);
+      try {
+        const late = fixtureOf(opened.handle);
+        expect(() => late.name).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+        expect(() => late.version).toThrow(expect.objectContaining({ code: 'INVALID_STATE' }));
+      } finally {
+        await next.close();
+      }
     });
   }, 60_000);
 });

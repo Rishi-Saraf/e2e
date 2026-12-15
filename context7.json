@@ -5,7 +5,7 @@
   "projectTitle": "e2e",
   "description": "Agentic end-to-end testing framework for web and mobile apps. Tests mix natural-language agent steps (agent.act, agent.assert) with locators and assertions. Web tests run in a browser, mobile tests on iOS simulators, Android emulators, and real phones. Verified agent steps are replayed without model calls until the app changes.",
   "folders": ["docs", "skills/e2e"],
-  "excludeFolders": ["docs/images", "docs/ja", "docs/zh", "docs/cs", "docs/es", "docs/pt", "docs/hi", "docs/fr", "docs/pl", "docs/id", "docs/uk", "plugins"],
+  "excludeFolders": ["docs/images", "docs/ja", "docs/zh", "docs/cs", "docs/es", "docs/pt", "docs/hi", "docs/fr", "docs/pl", "docs/id", "docs/uk", "docs/ko", "docs/tr", "docs/sw", "plugins"],
   "excludeFiles": ["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md"],
   "rules": [
     "Set up a project with npx e2e init (pnpm: pnpm dlx e2e init, bun: bunx e2e init). It writes e2e.config.ts and an example test, and keeps existing files.",
@@ -14,9 +14,9 @@
     "Give agent.act one atomic goal per call, then check the result with agent.assert or a locator expect.",
     "Tests without agent steps need no model. For the built-in agent, set agents.default.model in e2e.config.ts. To use a subscription plan, run npx e2e login, then set a model from e2e/oauth/<provider>, like chatgpt('gpt-6-luna').",
     "Verified agent steps are recorded (by default in .e2e/cache/) and replayed with no model calls until the app changes. Add --no-cache to e2e run to call the model instead of replaying cached actions.",
-    "Run npx e2e guide to print the e2e skill, or npx e2e guide <topic> for one of: setup, writing-tests, agent, running, explore, debugging, mcp, bug-bash.",
+    "Read the bundled e2e skill at .agents/skills/e2e/SKILL.md (or node_modules/e2e/skills/e2e/SKILL.md) and version-matched docs under node_modules/e2e/docs/.",
     "Run npx e2e doctor to check the config, engines and model before debugging a setup that does not start.",
     "npx e2e mcp starts an MCP server that gives a coding agent a live session on the app under test.",
-    "Migration guides from Playwright, Cypress, Selenium, Appium, Detox, Maestro and TesterArmy are at https://e2e.com/docs/migrate."
+    "Migration guides from Playwright, Cypress, Selenium, Appium, Detox, Espresso, Maestro, XCUITest and TesterArmy are at https://e2e.com/docs/migrate."
   ]
 }

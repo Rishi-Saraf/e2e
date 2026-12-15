@@ -5,7 +5,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createFakeEngine } from '../helpers/fake-engine.ts';
+import { createFakeEngine, startWith } from '../helpers/fake-engine.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
 import { runProject, type FixtureProject } from '../helpers/run-project.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -33,7 +33,7 @@ describe('list reporter output', () => {
         {
           appUrl: 'http://127.0.0.1:4599',
           config: {
-            targets: [{ name: 'fake', engine: defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([]) }) }],
+            targets: [{ name: 'fake', engine: defineEngine({ name: 'fake', version: '1', start: startWith({ observe: async () => snapshot([]) }), platform: 'custom'}) }],
             cache: 'off',
             workers: 1,
             retries: 1,
@@ -67,13 +67,13 @@ describe('list reporter output', () => {
     let project: FixtureProject | undefined;
     try {
       const fake = createFakeEngine({
-        onEndAttempt() {
+        onClose() {
           throw new Error('close exploded');
         },
       });
       const run = await runProject(
         {
-          'tests/close-fail.e2e.ts': `import { test } from 'e2e';\n\ntest('taps a node', async ({ app, screen }) => {\n  await app.open('/');\n  await screen.getByRole('button', { name: 'Submit' }).tap();\n});\n`,
+          'tests/close-fail.e2e.ts': `import { test } from 'e2e';\n\ntest('taps a node', async ({ screen }) => {\n  await screen.navigate('/');\n  await screen.getByRole('button', { name: 'Submit' }).tap();\n});\n`,
         },
         {
           appUrl: 'http://127.0.0.1:4599',
@@ -86,8 +86,8 @@ describe('list reporter output', () => {
       const output = stripVTControlCharacters(written.join(''));
       expect(run.outcome.exitCode).toBe(3);
       expect(output).toMatch(/✓ .+ tests\/close-fail\.e2e\.ts > taps a node/);
-      expect(output).toMatch(/cleanup failed: ENGINE_FAILURE: attempt end failed: close exploded/);
-      expect(output).toMatch(/Cleanup +1 cleanup failure: ENGINE_FAILURE: attempt end failed: close exploded/);
+      expect(output).toMatch(/cleanup failed: ENGINE_FAILURE: disposing the handle failed: close exploded/);
+      expect(output).toMatch(/Cleanup +1 cleanup failure: ENGINE_FAILURE: disposing the handle failed: close exploded/);
     } finally {
       stdoutWrite.mockRestore();
       project?.cleanup();

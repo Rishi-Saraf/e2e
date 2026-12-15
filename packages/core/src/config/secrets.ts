@@ -41,14 +41,16 @@ export interface Credentials {
 
 export interface Secrets {
   /**
-   * The opaque handle of a secret declared under `config.secrets`. A
-   * credential's password is not one of them: it is
-   * `credentials.user(name).password`. Test code cannot read
-   * the value; `locator.fill` and `agent.act` params accept the handle and
-   * the runner fills the field itself. Called while `e2e.config.ts`
-   * evaluates, it returns a reference by name for an engine option such as
-   * `web({ basicAuth: { password } })`, resolved when the engine starts an
-   * attempt; a name no secret has fails the config load with `INVALID_CONFIG`.
+   * Returns an opaque `Secret` reference by name for an entry declared under
+   * `config.secrets`. A credential's password is not one of them: it is
+   * `credentials.user(name).password`. Test code cannot read the value;
+   * `locator.fill`, `agent.act` params, and a target's
+   * `app.basicAuth.password` accept the reference and resolve it
+   * against the active run's `config.secrets`. `agent.assert` and
+   * `agent.waitFor` params check that the name is configured; their secrets
+   * are never filled. An unconfigured name fails config load with
+   * `INVALID_CONFIG` when held by `app.basicAuth`, or fails the step with
+   * `SECRET_UNAVAILABLE` when used during a run.
    */
   get(name: string): Secret;
 }
@@ -128,8 +130,9 @@ export function secretValueProblem(value: unknown): string {
 export function declaredSecrets(
   raw: { readonly credentials?: unknown; readonly secrets?: unknown },
   env: NodeJS.ProcessEnv,
+  passwords: readonly { readonly password: string }[],
 ): ReadonlyMap<string, { readonly name: string; readonly purpose: SecretPurpose; readonly value: string }> {
-  const values: unknown[] = [];
+  const values: unknown[] = passwords.map(({ password }) => password);
   for (const [name, credential] of entriesOf(raw.credentials)) {
     // A username is no secret, and redacting one that repeats the credential's name hides which credential to fix.
     const fields = entriesOf(credential).filter(([key]) => key !== 'username');
@@ -143,6 +146,7 @@ export function declaredSecrets(
   }));
 }
 
+/** Read even malformed declarations without enumerating primitive values. */
 function entriesOf(value: unknown): [string, unknown][] {
   return typeof value === 'object' && value !== null ? Object.entries(value) : [];
 }

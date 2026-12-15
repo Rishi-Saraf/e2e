@@ -70,3 +70,18 @@ export function validateJsonValue(value: unknown, label: string, rules: JsonValu
   };
   visit(value);
 }
+
+/**
+ * Validates every entry of an array that crosses as JSON, holes included:
+ * `JSON.stringify` writes a hole or an `undefined` entry as `null`, and
+ * `forEach` never visits a hole, so each index is checked here. `label`
+ * names an entry by its index.
+ */
+export function validateJsonEntries(entries: readonly unknown[], label: (index: number) => string): void {
+  for (let index = 0; index < entries.length; index += 1) {
+    if (!Object.hasOwn(entries, index) || entries[index] === undefined) {
+      throw new TestError('INVALID_ARGUMENT', `${label(index)} is missing: every entry must be a JSON value`);
+    }
+    validateJsonValue(entries[index], label(index));
+  }
+}

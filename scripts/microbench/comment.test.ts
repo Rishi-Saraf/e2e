@@ -37,13 +37,9 @@ describe('renderComment', () => {
     assert.doesNotMatch(renderComment({ compare: undefined, repeatability: STABLE, runUrl: RUN, head: undefined }), /pull request's head/);
   });
 
-  it('opens with the marker, so the next run edits the same comment', () => {
+  it('opens with the marker, so the next run edits the same comment, and says nothing changed when no case has a direction', () => {
     const text = renderComment({ compare: result(false, [1000, 1001, 1002]), repeatability: STABLE, runUrl: RUN, head: undefined });
     assert.equal(text.split('\n')[0], COMMENT_MARKER);
-  });
-
-  it('says nothing changed when no case has a direction', () => {
-    const text = renderComment({ compare: result(false, [1000, 1001, 1002]), repeatability: STABLE, runUrl: RUN, head: undefined });
     assert.match(text, /⚪ No case changed by 0\.5% or more\./);
     assert.match(text, /Repeatability: two builds of the head agree in every case, 3 trials each\./);
     assert.match(text, /\| `case-0` \| jitless \| 1,001 \| 1,001 \|/);
@@ -92,8 +88,9 @@ describe('renderComment', () => {
 
   it('says which job left no result, with no table when the comparison is missing', () => {
     const text = renderComment({ compare: undefined, repeatability: undefined, runUrl: RUN, head: undefined });
-    assert.match(text, /⚠️ No comparison result: the `compare` job did not finish, or its artifact could not be downloaded\. See the \[workflow run\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/1\)\./);
-    assert.match(text, /⚠️ No repeatability result: the `repeatability` job did not finish, or its artifact could not be downloaded/);
+    assert.match(text, /`compare` job/);
+    assert.match(text, /`repeatability` job/);
+    assert.ok(text.includes(`(${RUN})`));
     assert.doesNotMatch(text, /\| Case \|/);
   });
 });

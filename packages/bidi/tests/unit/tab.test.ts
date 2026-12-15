@@ -64,13 +64,18 @@ describe('Tab.focused', () => {
     const ran: string[] = [];
     const transport: BidiTransport = {
       send: (message) => {
-        const { id, params } = JSON.parse(message) as { id: number; params: { target: { context: string }; arguments: { value: string }[] } };
+        const { id, params } = JSON.parse(message) as { id: number; params: { target: { context: string }; arguments?: { value: string }[] } };
         const { context } = params.target;
-        const name = params.arguments[0]?.value;
+        const name = params.arguments?.[0]?.value;
         const inner = focus[context];
         if (name === 'focused') ran.push(context);
         if (context === 'gone') {
           queueMicrotask(() => receive(JSON.stringify({ type: 'error', id, error: 'no such frame', message: 'Browsing context with id gone not found' })));
+          return;
+        }
+        // The library's install takes no arguments and answers the handle the calls after it send.
+        if (params.arguments === undefined) {
+          queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result: { type: 'success', result: { type: 'object', handle: `library-${context}` }, realm: 'r' } })));
           return;
         }
         const result = name !== 'focusedFrame' ? { type: 'string', value: 'true' } : inner === undefined ? { type: 'null' } : { type: 'window', value: { context: inner } };

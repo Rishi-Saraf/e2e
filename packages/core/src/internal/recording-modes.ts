@@ -15,9 +15,9 @@ export type RecordingKind = 'trace' | 'video';
 
 /**
  * Where an effective mode was set. `default`: nobody set it. `run`: the
- * config root or the CLI flag, which apply to every target whose engine can
- * record video. `target` and `test`: set for that target or test, so the
- * engine must be able to record the video it asks for.
+ * config root or the CLI flag, which apply to every handle that can record
+ * video. `target` and `test`: set for that target or test, so the handle
+ * must be able to record the video it asks for.
  */
 export type RecordingSource = 'default' | 'run' | 'target' | 'test';
 
@@ -56,6 +56,12 @@ export type Keep = 'always' | 'on-failure';
 export interface VideoRecording {
   readonly keep: Keep;
   readonly policy: 'best-effort' | 'required';
+  /**
+   * Where the mode came from. A handle that records no video fails the
+   * launch for a mode a target or test set, and skips the video for any
+   * other; absent, it skips it.
+   */
+  readonly source?: RecordingSource;
 }
 
 /** What one attempt captures: the trace's keep rule and the video; undefined captures nothing of that kind. */
@@ -120,7 +126,7 @@ export function attemptKeep(mode: RecordingMode, attemptIndex: number): Keep | u
 /** The video an attempt at `attemptIndex` records under `recording`; undefined records none. */
 export function attemptVideo(recording: ResolvedRecording, attemptIndex: number): VideoRecording | undefined {
   const keep = attemptKeep(recording.mode, attemptIndex);
-  return keep === undefined ? undefined : { keep, policy: recording.source === 'default' ? 'best-effort' : 'required' };
+  return keep === undefined ? undefined : { keep, policy: recording.source === 'default' ? 'best-effort' : 'required', source: recording.source };
 }
 
 /** Whether any attempt of a test with `retries` records under `mode`: what the engine has to be able to honour before the run starts. */

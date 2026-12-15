@@ -1,9 +1,9 @@
-import { EngineError, sleep, type OperationContext } from '@e2e-dev/core/engine';
+import { EngineError, sleep, type EngineCall } from '@e2e-dev/core/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { answerWithin, Budget, withBudget } from '../../src/budget.ts';
 
-function operation(timeoutMs: number, signal: AbortSignal = new AbortController().signal): OperationContext {
-  return { signal, timeoutMs, runId: 'run', attemptId: 'attempt' } as OperationContext;
+function operation(timeoutMs: number, signal: AbortSignal = new AbortController().signal): EngineCall {
+  return { signal, timeoutMs, origin: 'test' };
 }
 
 async function codeOf(work: Promise<unknown>): Promise<string | undefined> {
@@ -30,7 +30,7 @@ describe('Budget', () => {
     expect(() => spent.send(async () => { sent = true; })).toThrow(/timed out after 0ms/);
     const cancelled = new AbortController();
     cancelled.abort();
-    expect(() => new Budget(operation(1000, cancelled.signal), 'type').send(async () => { sent = true; })).toThrow(/was cancelled/);
+    expect(() => new Budget(operation(1000, cancelled.signal), 'type').send(async () => { sent = true; })).toThrow(/cancelled/);
     expect(sent).toBe(false);
   });
 
@@ -47,6 +47,29 @@ describe('Budget', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('reports the call\'s own timeout abort as a timeout, never a cancellation, and keeps input that went out uncertain', async () => {
+    // How core ends a call whose budget ran out: its signal aborts with an `OPERATION_TIMEOUT` engine error.
+    const timingOut = (): AbortSignal => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', 'the call ran out of time', { retryable: false })), 20);
+      return controller.signal;
+    };
+    expect(await codeOf(withBudget(operation(5000, timingOut()), 'tap', () => sleep(200)))).toBe('OPERATION_TIMEOUT');
+    // A wait inside the work that the same signal ended, too.
+    expect(await codeOf(withBudget(operation(5000, timingOut()), 'tap', (budget) => sleep(200, budget.call.signal)))).toBe('OPERATION_TIMEOUT');
+    const committed = withBudget(operation(5000, timingOut()), 'tap', async (budget) => {
+      await budget.send(() => Promise.resolve());
+      await sleep(200, budget.call.signal);
+    });
+    expect(await codeOf(committed)).toBe('ACTION_MAY_HAVE_COMMITTED');
+    const cancelled = new AbortController();
+    setTimeout(() => cancelled.abort(), 20);
+    expect(await codeOf(withBudget(operation(5000, cancelled.signal), 'tap', () => sleep(200)))).toBe('CANCELLED');
+    const spent = new AbortController();
+    spent.abort(new EngineError('OPERATION_TIMEOUT', 'the call ran out of time', { retryable: false }));
+    expect(() => new Budget(operation(5000, spent.signal), 'type').check()).toThrow(expect.objectContaining({ code: 'OPERATION_TIMEOUT' }));
   });
 
   it('ends its waits a little before its own end, so a wait says what it waited for', () => {

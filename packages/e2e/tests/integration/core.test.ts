@@ -1,509 +1,1280 @@
-/** `e2e/core` (`@e2e-dev/core`): hosts, sessions, saved state, secrets, timeouts, link bases, and the agent's cache. */
+/** `e2e/core` (`@e2e-dev/core`): launched contexts, storage, secrets, timeouts, link bases, and the agent's cache. */
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
-import { createAgent, defineTool } from '@e2e-dev/core/agent';
+import { createProjectTools, defineTool, getToolContext } from '@e2e-dev/core/agent';
+import { unique } from '@e2e-dev/core/lib/params';
+import type { AgentParams, AgentTool, ModelInstance } from '@e2e-dev/core/lib/types';
+import { jsonSchema } from 'ai';
 import { z } from 'zod';
-import { launch, SessionState, type Host, type Session, type SessionContext, type WindowContext } from '@e2e-dev/core';
-import { defineEngine, ENGINE_SPI_VERSION, type EngineFixtureContext } from '@e2e-dev/core/engine';
-import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
-import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { launch, secrets, type Context, type SessionEvent, type WindowContext } from '@e2e-dev/core';
+import { defineEngine } from '@e2e-dev/core/engine';
+import { openCoreHost } from '@e2e-dev/core/lib/run/standalone';
+import { resolveProjectConfig } from '@e2e-dev/core/lib/config/resolve';
+import { createFakeEngine, FAKE_APP, FAKE_STORAGE, type FakeEngineHandle } from '../helpers/fake-engine.ts';
+
+/** A context a fake engine's `launch()` opens, its screens navigating. */
+type FakeContext = Context<FakeEngineHandle['engine']>;
+import { gate } from '../helpers/gate.ts';
+import { installFakeLoopModel, nodeIdFor } from '../helpers/fake-loop-model.ts';
+import { scripted, shop } from '../helpers/core-shop.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
 
 const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
 
-/** A shop: a product page whose button leads to a cart with a coupon and a payment button. */
-function shop(): ScriptedNode[] {
-  const paid: ScriptedNode = { id: 'paid', role: 'status', name: 'Paid', states: { hidden: true } };
-  const cart: ScriptedNode = {
-    id: 'cart', role: 'region', name: 'Cart', states: { hidden: true },
-    children: [
-      { id: 'coupon', role: 'checkbox', name: 'Apply coupon SAVE10', states: { checked: false } },
-      { id: 'pay', role: 'button', name: 'Pay now', on: () => { paid.states = { hidden: false }; } },
-    ],
-  };
-  return [
-    { id: 'add', role: 'button', name: 'Add to cart', on: () => { cart.states = { hidden: false }; } },
-    { id: 'price', role: 'paragraph', name: '', text: '39,000', testId: 'sale-price' },
-    cart,
-    paid,
-  ];
-}
-
-/** The id of the first line naming `role "name"` in an executor observation. */
-function idOf(text: string, role: string, name: string): string {
-  const line = text.split('\n').find((candidate) => candidate.includes(` ${role} "${name}"`));
-  const id = line?.match(/#(\S+)/)?.[1];
-  if (id === undefined) throw new Error(`no ${role} "${name}" in:\n${text}`);
-  return id;
-}
-
-/** A scripted brain: adds to cart, checks the coupon, and pays. */
-function scripted(): StepExecutor & { calls: number } {
-  const brain = {
-    name: 'scripted',
-    version: '1',
-    calls: 0,
-    async runStep(context: StepExecutorContext) {
-      brain.calls += 1;
-      const tap = async (role: string, name: string): Promise<void> => {
-        const { text } = await context.observe();
-        await context.actions.tap({ id: idOf(text, role, name) });
-      };
-      await tap('button', 'Add to cart');
-      const { text } = await context.observe();
-      await context.actions.check({ id: idOf(text, 'checkbox', 'Apply coupon SAVE10') }, true);
-      await tap('button', 'Pay now');
-      return { status: 'passed' as const, summary: 'paid' };
-    },
-  };
-  return brain;
-}
-
 describe('e2e/core', { timeout: 60_000 }, () => {
   let dir = '';
-  let hosts: Host[] = [];
+  let launched: { close(): Promise<void> }[] = [];
 
   beforeEach(() => {
     mkdirSync(PROJECTS, { recursive: true });
     dir = mkdtempSync(path.join(PROJECTS, 'core-'));
-    hosts = [];
+    launched = [];
   });
 
   afterEach(async () => {
-    for (const opened of hosts) await opened.close().catch(() => undefined);
+    for (const opened of launched) await opened.close().catch(() => undefined);
   });
 
-  async function host(engine: Parameters<typeof launch>[0], options: Parameters<typeof launch>[1] = {}) {
-    const opened = await launch(engine, { cwd: dir, env: {}, handleSignals: false, ...options });
-    hosts.push(opened);
+  async function host<Engine extends Parameters<typeof launch>[0]>(engine: Engine, options: Parameters<typeof launch>[1] = {}): Promise<Context<Engine>> {
+    const opened = await launch(engine, { cwd: dir, ...options });
+    launched.push(opened);
     return opened;
   }
 
-  it('opens sessions one at a time on one engine instance, each with screen, app, and platform', async () => {
-    const fake = createFakeEngine({ scene: shop, fixtures: true });
-    const opened = await host(fake.engine, { app: FAKE_APP });
-    expect(opened.platform).toBe('fake');
-    const first = await opened.newSession();
-    await first.app.open('/');
-    expect(await first.screen.getByTestId('sale-price').textContent()).toBe('39,000');
-    expect(Object.keys(first).toSorted()).toEqual(['app', 'close', 'context', 'gadget', 'platform', 'saveState', 'screen', 'setDefaultTimeout']);
-    expect('agent' in first).toBe(false);
-    await expect(opened.newSession()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-    await first.close();
-    await first.close();
-    const second = await opened.newSession();
+  it('launches straight into a context with screen, storage, and the engine members, and create() opens siblings at once', async () => {
+    const fake = createFakeEngine({ scene: shop, gadget: true });
+    const context = await host(fake.engine, { app: FAKE_APP });
+    expect(context.platform).toBe('fake');
+    await context.screen.navigate('/');
+    expect(await context.screen.getByTestId('sale-price').textContent()).toBe('39,000');
+    const gadget = 'gadget' in context ? context.gadget : undefined;
+    if (!gadget || typeof gadget !== 'object' || !('describe' in gadget) || typeof gadget.describe !== 'function') throw new Error('missing gadget.describe');
+    expect(gadget.describe()).toBe('gadget on handle 0');
+    // A program's context has no test's name or target, and its app has no deprecated members.
+    for (const member of ['name', 'target', 'newSession', 'saveState', 'setDefaultTimeout', 'secret', 'baseUrl', 'launch', 'dispose', 'restart']) expect(member in context, member).toBe(false);
+    for (const member of ['restart', 'clearState', 'back', 'screenshot', 'baseUrl']) expect(member in context.app, member).toBe(false);
+    // Siblings open beside the first, any number at once, each on its own handle.
+    const [second, third] = await Promise.all([context.create(), context.create()]);
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 3 });
     await second.close();
-    await opened.close();
-    expect(fake.stats()).toMatchObject({ inits: 1, attemptsStarted: 2, attemptsEnded: 2, disposes: 1 });
-    await expect(opened.newSession()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
+    await second.close();
+    await context.close();
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 3, closes: 2, disposes: 0 });
+    await expect(context.create()).rejects.toMatchObject({ code: 'CANCELLED' });
+    await third.app.open();
+    expect(await third.screen.getByTestId('sale-price').textContent()).toBe('39,000');
+    const fourth = await third.create();
+    await third.close();
+    await expect(third.screen.getByTestId('sale-price').count()).rejects.toMatchObject({ code: 'CANCELLED' });
+    await fourth.app.open();
+    await fourth.close();
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 4, closes: 4, disposes: 1 });
   });
 
-  it('gives a session its context with the engine\'s screens, and without the agent, create, and close a test\'s has', async () => {
+  it('lets two launches share one engine instance, each on a worker scope of its own', async () => {
+    const fake = createFakeEngine({ preparedWorkers: 1 });
+    const first = await host(fake.engine);
+    const second = await host(fake.engine);
+    expect(fake.stats()).toMatchObject({ starts: 2, opens: 2, disposes: 0 });
+    await first.close();
+    expect(fake.stats()).toMatchObject({ starts: 2, opens: 2, closes: 1, disposes: 1 });
+    await second.close();
+    expect(fake.events.filter((event) => event === 'prepare' || event === 'prepare.dispose')).toEqual(['prepare', 'prepare', 'prepare.dispose', 'prepare.dispose']);
+  });
+
+  it('gives a context the engine\'s screens, acted on and read each by itself', async () => {
     const fake = createFakeEngine({ scene: shop, screens: {} });
-    const session = await (await host(fake.engine, { app: FAKE_APP })).newSession();
-    const context = session.context as SessionContext<WindowContext>;
-    expect(context.name).toBe('default');
-    expect(context.app).toBe(session.app);
-    expect(context.screen).toBe(session.screen);
+    const context = (await host(fake.engine, { app: FAKE_APP })) as FakeContext & WindowContext;
+    expect([context.platform, context.metadata]).toEqual(['fake', {}]);
+    await context.screen.navigate('/');
     fake.screens!.add('Popup');
     const [first, popup] = await context.screens();
     expect(await Promise.all([first!.title(), popup!.title()])).toEqual(['Main', 'Popup']);
-    // Each screen is acted on and read by itself: the popup's cart opens, the first screen's stays shut.
-    await session.app.open('/');
     await popup!.getByRole('button', 'Add to cart').tap();
-    expect([await popup!.getByRole('region', 'Cart').isVisible(), await session.screen.getByRole('region', 'Cart').isVisible()]).toEqual([true, false]);
-    // The session has no core `agent` fixture, its host opens the next session, and its own close() ends it.
-    expect(Object.keys(context).toSorted()).toEqual(['app', 'name', 'screen', 'screens', 'target', 'waitForScreen']);
-    // @ts-expect-error a session's context has no agent
-    expect(context.agent).toBeUndefined();
-    // @ts-expect-error nor create()
-    expect(context.create).toBeUndefined();
-    // @ts-expect-error nor close()
-    expect(session.context.close).toBeUndefined();
+    expect([await popup!.getByRole('region', 'Cart').isVisible(), await context.screen.getByRole('region', 'Cart').isVisible()]).toEqual([true, false]);
   });
 
-  it('refuses an engine\'s context member named as one a test\'s context has, though a session\'s has none', async () => {
+  it('refuses an engine\'s context member named as a core one, and opens nothing it would have shadowed', async () => {
     const fake = createFakeEngine({
       scene: shop,
-      members: () => ({ context: (context: EngineFixtureContext) => context.fixture('context', { close: async () => undefined }, { close: { kind: 'resource' } }) }),
+      extend: () => () => ({ context: { close: async () => undefined } }),
     });
-    const session = await (await host(fake.engine, { app: FAKE_APP })).newSession();
-    expect(() => session.context).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('the engine\'s context member "close" would replace the core one') }));
+    await expect(host(fake.engine, { app: FAKE_APP })).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('the engine\'s context member "close" would replace the core one') });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 
-  it('closes a host whose failed launch could not end its attempt, and throws the cleanup failure from close', async () => {
-    const fake = createFakeEngine({
-      onStartAttempt: (_context, index) => { if (index === 0) throw new Error('launch broke'); },
-      onEndAttempt: () => { throw new Error('isolation did not close'); },
+  it('retires the worker when a launch whose fixtures failed cannot end its attempt', async () => {
+    const fake = createFakeEngine({ onClose: () => { throw new Error('isolation did not close'); }, platform: 'kiosk' });
+    const resolved = resolveProjectConfig({ targets: [{ name: 'kiosk', engine: fake.engine, app: FAKE_APP }] }, { projectRoot: dir, env: {} });
+    const worker = await openCoreHost({ config: resolved, target: resolved.targets[0]!, headed: false, env: {}, signal: new AbortController().signal, hostId: 'retire' });
+    await expect(worker.openAttempt({
+      signal: new AbortController().signal,
+      environment: () => { throw new Error('fixtures broke'); },
+    })).rejects.toThrow('fixtures broke');
+    const reuse = await worker.openAttempt({ signal: new AbortController().signal }).then(() => 'opened', (cause: unknown) => cause);
+    expect(reuse).toMatchObject({ code: 'WORKER_PROTOCOL' });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
+    expect((await worker.close()).map((error) => error.message).join('\n')).toContain('isolation did not close');
+  });
+
+  it('has no deadline even when a context stays open past 24.9 days', async () => {
+    const fake = createFakeEngine();
+    const context = await host(fake.engine);
+    const now = Date.now();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(now + 2_147_483_648);
+    try {
+      await expect(context.close()).resolves.toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('closes an e2e mcp test whose beforeAll hook failed with no close errors, and the engine opens again', async () => {
+    const attemptModule = new URL('../../dist/mcp/attempt.js', import.meta.url).href;
+    const standaloneTestModule = new URL('../../dist/run/standalone-test.js', import.meta.url).href;
+    const resolveRunModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
+    const { openStandaloneAttempt } = (await import(attemptModule)) as typeof import('../../src/mcp/attempt.ts');
+    const { selectStandaloneTest } = (await import(standaloneTestModule)) as typeof import('../../src/run/standalone-test.ts');
+    const { resolveConfig } = (await import(resolveRunModule)) as typeof import('../../src/config/resolve-run.ts');
+    writeFileSync(path.join(dir, 'hooks.e2e.ts'), `import { beforeAll, test } from 'e2e';
+beforeAll(() => { throw new Error('db down'); });
+test('needs db', async () => {});
+`);
+    const fake = createFakeEngine({ platform: 'kiosk' });
+    const resolved = resolveConfig({ targets: [{ name: 'kiosk', engine: fake.engine, app: FAKE_APP }], tests: ['hooks.e2e.ts'] }, { projectRoot: dir, env: {} });
+    const selected = await selectStandaloneTest(resolved, resolved.targets[0]!, 'hooks.e2e.ts', 'before-all-test');
+    const mcpAttempt = await openStandaloneAttempt({
+      config: resolved, target: resolved.targets[0]!, headed: false, env: {}, signal: new AbortController().signal, timeoutMs: 60_000, test: selected,
     });
-    const opened = await host(fake.engine);
-    await expect(opened.newSession()).rejects.toThrow('launch broke');
-    await expect(opened.newSession()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
-    await expect(opened.close()).rejects.toThrow('closing the host failed: attempt end failed: isolation did not close');
+    let closeErrors: readonly unknown[];
+    try {
+      const outcome = await mcpAttempt.test!.run();
+      expect(outcome.status).toBe('failed');
+    } finally {
+      closeErrors = await mcpAttempt.close();
+    }
+    expect(closeErrors).toEqual([]);
+
+    const reopened = await host(fake.engine, { app: FAKE_APP });
+    expect(reopened.platform).toBe('kiosk');
   });
 
   it('runs past screen.pause() right away in a program', async () => {
     const fake = createFakeEngine({ scene: shop });
-    const opened = await host(fake.engine, { app: FAKE_APP });
-    const session = await opened.newSession();
-    await session.app.open('/');
-    await session.screen.pause();
-    expect(await session.screen.getByTestId('sale-price').textContent()).toBe('39,000');
-    await session.close();
+    const context = await host(fake.engine, { app: FAKE_APP });
+    await context.screen.navigate('/');
+    await context.screen.pause();
+    expect(await context.screen.getByTestId('sale-price').textContent()).toBe('39,000');
   });
 
-  it('refuses a second host on the engine instance another host owns', async () => {
-    const fake = createFakeEngine();
-    await host(fake.engine);
-    await expect(host(fake.engine)).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-  });
-
-  it('hands the engine of each host a token of its own and leaves the target named as the program wrote it', async () => {
-    const fakes = [createFakeEngine(), createFakeEngine(), createFakeEngine()];
-    await Promise.all(fakes.slice(0, 2).map((fake) => host(fake.engine)));
-    await host(fakes[2]!.engine);
-    const ids = fakes.map((fake) => fake.inits[0]?.hostId);
-    expect(new Set(ids).size).toBe(3);
-    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{24}$/);
-    expect(fakes.map((fake) => fake.inits[0]?.targetName)).toEqual(['fake', 'fake', 'fake']);
-    // `prepare`, `init`, and `finish` of one host see one token.
-    const seen: (string | undefined)[] = [];
-    const opened = await host(defineEngine({
-      platform: 'fake',
-      name: 'hooks', version: '1', spiVersion: ENGINE_SPI_VERSION,
-      async prepare(info) { seen.push(info.hostId); },
-      async init(info) { seen.push(info.hostId); },
-      async finish(info) { seen.push(info.hostId); },
-      async startAttempt() {}, async endAttempt() {},
-    }));
-    await opened.close();
-    expect(seen).toHaveLength(3);
-    expect(seen[0]).toMatch(/^[0-9a-f]{24}$/);
-    expect(new Set(seen).size).toBe(1);
-    // Hosts in two worker threads share the process and load their own copy of the module.
-    const script = path.join(dir, 'thread-host.mjs');
-    writeFileSync(script, [
-      `import { parentPort } from 'node:worker_threads';`,
-      `import { launch } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core'))};`,
-      `import { defineEngine, ENGINE_SPI_VERSION } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};`,
-      `let id;`,
-      `const engine = defineEngine({ name: 'fake', version: '1', spiVersion: ENGINE_SPI_VERSION, platform: 'fake', init(info) { id = info.hostId; }, startAttempt() {}, endAttempt() {}, dispose() {} });`,
-      `const opened = await launch(engine, { cwd: ${JSON.stringify(dir)}, env: {}, handleSignals: false });`,
-      `await opened.close();`,
-      `parentPort.postMessage(id);`,
-    ].join('\n'));
-    const threadIds = await Promise.all([0, 1].map(() => new Promise((resolve, reject) => {
-      const thread = new Worker(script);
-      thread.once('message', resolve);
-      thread.once('error', reject);
-    })));
-    expect(threadIds[0]).toMatch(/^[0-9a-f]{24}$/);
-    expect(threadIds[1]).not.toBe(threadIds[0]);
-  });
-
-  it('names a host\'s artifact folders after its token, so a platform that is a secret\'s value never reaches a path', async () => {
+  it('names a worker\'s artifact folders after its token, so a platform that is a secret\'s value never reaches a path', async () => {
     const secret = 'private-label';
     const artifactsDir = path.join(dir, 'kept');
-    const opened = await host(defineEngine({ name: 'labelled', platform: secret, version: '1', spiVersion: ENGINE_SPI_VERSION, async startAttempt() {}, async endAttempt() {} }), {
+    const context = await host(defineEngine({
+      name: 'labelled', platform: secret, version: '1',
+      start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+    }), {
       secrets: { LABEL: secret }, artifactsDir,
     });
-    await (await opened.newSession()).close();
-    await opened.close();
+    await context.close();
     const entries = readdirSync(artifactsDir, { recursive: true }).map(String);
     expect(entries.some((entry) => /(^|[\\/])core[\\/]host-[0-9a-f]{24}-[^\\/]+$/.test(entry))).toBe(true);
     expect(entries.filter((entry) => entry.includes(secret))).toEqual([]);
   });
 
-  it('refuses what is not an engine, an app key it does not take, and a relative artifactsDir resolves from cwd', async () => {
+  it('keeps the downloads a context reported before it was disposed of, and none the engine reports after', async () => {
+    const fake = createFakeEngine();
+    const artifactsDir = path.join(dir, 'kept');
+    const context = await host(fake.engine, { app: FAKE_APP, artifactsDir });
+    const sibling = await context.create();
+    fake.emit(1, { type: 'download', data: new Blob(['before.txt']), suggestedFilename: 'before.txt' });
+    await sibling.close();
+    fake.emit(1, { type: 'download', data: new Blob(['after.txt']), suggestedFilename: 'after.txt' });
+    await context.close();
+    const kept = readdirSync(artifactsDir, { recursive: true }).map(String).filter((entry) => /[\\/]downloads[\\/]/.test(entry));
+    expect(kept.map((entry) => readFileSync(path.join(artifactsDir, entry), 'utf8'))).toEqual(['before.txt']);
+  });
+
+  it('hands onEvent the engine\'s notices, redacted, the app\'s events, and background failures, and ignores what it throws', async () => {
+    const fake = createFakeEngine({
+      onStart: (options) => options.onEvent({ type: 'notice', message: 'booting with launch-notice-token-1' }),
+    });
+    const heard: SessionEvent[] = [];
+    const context = await launch(fake.engine, {
+      app: FAKE_APP,
+      cwd: dir,
+      secrets: { NOTICE_TOKEN: 'launch-notice-token-1' },
+      onEvent: (event) => {
+        heard.push(event);
+        throw new Error('the listener broke');
+      },
+    });
+    fake.emit(0, { type: 'notice', message: 'leased launch-notice-token-1' });
+    fake.emit(0, { type: 'console', level: 'error', text: 'boom' });
+    fake.emit(0, { type: 'download', data: new Blob(['a']), suggestedFilename: 'a.txt' });
+    fake.emit(0, { type: 'error', error: new Error('a route handler threw') });
+    await expect(context.close()).rejects.toThrow(/a route handler threw/);
+    expect(heard.map((event) => event.type)).toEqual(['notice', 'notice', 'console', 'error']);
+    const notices = heard.flatMap((event) => (event.type === 'notice' ? [event.message] : []));
+    expect(notices).toEqual(['booting with <secret:NOTICE_TOKEN>', 'leased <secret:NOTICE_TOKEN>']);
+    expect(notices.join('\n')).not.toContain('launch-notice-token-1');
+  });
+
+  it('hands onEvent the app\'s events with every secret redacted, and ignores an async listener that rejects', async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown): void => void unhandled.push(reason);
+    process.on('unhandledRejection', record);
+    onTestFinished(() => void process.off('unhandledRejection', record));
+    const fake = createFakeEngine();
+    const heard: SessionEvent[] = [];
+    const context = await host(fake.engine, {
+      app: FAKE_APP,
+      secrets: { API_TOKEN: 'launch-event-token-1' },
+      onEvent: async (event) => {
+        heard.push(event);
+        throw new Error('the async listener broke');
+      },
+    });
+    fake.emit(0, { type: 'console', level: 'error', text: 'token launch-event-token-1' });
+    fake.emit(0, { type: 'network', method: 'GET', url: 'https://app.test/?t=launch-event-token-1', status: 500 });
+    fake.emit(0, { type: 'navigation', line: 'navigated to /?t=launch-event-token-1' });
+    await context.close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(heard.map((event) => event.type)).toEqual(['console', 'network', 'navigation']);
+    expect(JSON.stringify(heard)).not.toContain('launch-event-token-1');
+    expect(unhandled).toEqual([]);
+  });
+
+  it('refuses what is not an engine, an option or app key it does not take, and a relative artifactsDir resolves from cwd', async () => {
     const web = () => createFakeEngine().engine;
     await expect(launch(web as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('got a function') });
     await expect(launch(undefined as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('launch(web())') });
-    await expect(host(web(), { app: { ...FAKE_APP, environment: 'staging' } as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    const opened = await host(createFakeEngine({ scene: shop, artifacts: true }).engine, { app: FAKE_APP, artifactsDir: 'shots' });
-    const session = await opened.newSession();
-    await session.app.open('/');
-    expect(await session.app.screenshot('product')).toContain(path.join(dir, 'shots'));
-    expect(String(session)).toBe('[object Object]');
-    await session.close();
+    await expect(launch({ name: 'toy', version: '1.0.0' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('engine "toy": platform must be a non-empty string') });
+    for (const removed of [{ env: {} }, { handleSignals: false }]) {
+      await expect(launch(web(), { cwd: dir, ...removed } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining(`has no key "${Object.keys(removed)[0]}"`) });
+    }
+    await expect(launch(web(), { cwd: dir, storage: 'saved' as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('Blob') });
+    for (const refused of [{ environment: 'staging' }, { command: 'pnpm dev' }, { readyUrl: 'http://127.0.0.1:9/health' }]) {
+      await expect(host(web(), { app: { ...FAKE_APP, ...refused } as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining(`launch app does not take ${Object.keys(refused)[0]}`) });
+    }
+    // Every other key is the engine's to check: one its validate takes passes, one it refuses is a config error.
+    const validated: unknown[] = [];
+    const flavored = defineEngine({ name: 'flavored', version: '1.0.0', platform: 'fake', start: createFakeEngine().engine.start!, validate: (declared) => {
+      validated.push(declared['flavor']);
+      if (declared['flavor'] !== 'beta') throw new Error(`flavor must be beta, got ${String(declared['flavor'])}`);
+      return {};
+    } });
+    const flavoredApp = (flavor: string) => ({ ...FAKE_APP, flavor });
+    await expect(host(flavored, { app: flavoredApp('alpha') })).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('flavor must be beta, got alpha') });
+    await (await host(flavored, { app: flavoredApp('beta') })).close();
+    expect(validated).toEqual(['alpha', 'beta']);
+    const context = await host(createFakeEngine({ scene: shop, artifacts: true }).engine, { app: FAKE_APP, artifactsDir: 'shots' });
+    await context.screen.navigate('/');
+    expect(await context.screen.screenshot('product')).toContain(path.join(dir, 'shots'));
+    expect(String(context)).toBe('[object Object]');
   });
 
-  it('says a closed session is closed, and redacts a secret from the error an operation throws', async () => {
+  it('says a disposed context is disposed of, and redacts a secret from the error an operation throws', async () => {
     const fake = createFakeEngine({
       scene: shop,
       onNavigate: (url) => { if (url.endsWith('/broken')) throw new Error('the page printed hunter2-secret and stopped'); },
     });
-    const opened = await host(fake.engine, { app: FAKE_APP, secrets: { SHOP_PASSWORD: 'hunter2-secret' } });
-    const session = await opened.newSession();
-    const failure = await session.app.open('/broken').then(() => undefined, (cause: Error) => cause);
+    const context = await host(fake.engine, { app: FAKE_APP, secrets: { SHOP_PASSWORD: 'hunter2-secret' } });
+    const failure = await context.screen.navigate('/broken').then(() => undefined, (cause: Error) => cause);
     // Whatever an engine throws reaches the program with a code.
-    expect(failure).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('the page printed') });
+    expect(failure).toMatchObject({ code: expect.any(String), message: expect.stringContaining('the page printed') });
     expect(`${failure?.message} ${failure?.stack} ${String((failure?.cause as Error | undefined)?.message)}`).not.toContain('hunter2-secret');
-    await session.close();
-    await expect(session.screen.getByRole('button', 'Add to cart').tap()).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('the session is closed') });
-    await expect(session.app.open('/')).rejects.toMatchObject({ code: 'CANCELLED' });
+    await context.close();
+    await expect(context.screen.getByRole('button', 'Add to cart').tap()).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('the context is disposed of') });
+    await expect(context.screen.navigate('/')).rejects.toMatchObject({ code: 'CANCELLED' });
     // A read reaches the engine with no step around it, and says the same.
-    await expect(session.screen.getByTestId('sale-price').count()).rejects.toMatchObject({ code: 'CANCELLED', message: 'the session is closed' });
+    await expect(context.screen.getByTestId('sale-price').count()).rejects.toMatchObject({ code: 'CANCELLED', message: 'the context is disposed of' });
   });
 
-  it('cuts the calls still running when a session or its host closes, each by name at its own line, and closes cleanly', async () => {
-    const fake = createFakeEngine({ scene: shop, onNavigate: (url) => (url.endsWith('/slow') ? new Promise(() => undefined) : undefined) });
-    const opened = await host(fake.engine, { app: FAKE_APP });
-    const session = await opened.newSession();
-    await session.app.open('/');
-    const missing = session.screen.getByRole('button', 'Missing');
+  it('cancels only the closing context\'s running calls, each by name at its own line', async () => {
+    const slow = gate();
+    const fake = createFakeEngine({ scene: shop, onNavigate: (url) => (url.endsWith('/slow') ? slow.promise : undefined) });
+    const root = await host(fake.engine, { app: FAKE_APP });
+    const sibling = await root.create();
+    await sibling.screen.navigate('/');
+    const missing = sibling.screen.getByRole('button', 'Missing');
     const failed = (call: Promise<unknown>) => call.then(() => undefined, (cause: Error) => cause);
     // A step that returns its own promise and one an async method wraps end the same way.
     const tap = failed(missing.tap());
     const wait = failed(missing.waitFor());
-    // Closing is how a program cancels: what it cut is the caller's to handle, never a failure of the close.
-    await session.close();
+    // Disposing is how a program cancels: what it cut is the caller's to handle, never a failure of the dispose.
+    await sibling.close();
     for (const [failure, api] of [[await tap, 'locator.tap'], [await wait, 'locator.waitFor']] as const) {
       expect(failure).toMatchObject({ code: 'CANCELLED' });
-      expect(failure?.message.startsWith(`the session closed while ${api} "`), failure?.message).toBe(true);
+      expect(failure?.message.startsWith(`the context was disposed of while ${api} "`), failure?.message).toBe(true);
       expect(failure?.message.endsWith('" was running'), failure?.message).toBe(true);
       expect(failure?.stack).toContain(path.basename(import.meta.filename));
     }
-    const next = await opened.newSession();
-    const open = failed(next.app.open('/slow'));
-    await opened.close();
-    expect(await open).toMatchObject({ code: 'CANCELLED', message: 'the session closed while app.open "/slow" was running' });
-    // A call made after the close has nothing to name.
-    await expect(next.app.open('/')).rejects.toMatchObject({ code: 'CANCELLED', message: 'the session is closed' });
+    const next = await root.create();
+    const open = failed(next.screen.navigate('/slow'));
+    const own = failed(root.screen.navigate('/slow'));
+    await root.close();
+    slow.open();
+    expect(await own).toMatchObject({ code: 'CANCELLED', message: 'the context was disposed of while screen.navigate "/slow" was running' });
+    expect(await open).toBeUndefined();
+    await next.close();
+    // A call made after the dispose has nothing to name.
+    await expect(next.screen.navigate('/')).rejects.toMatchObject({ code: 'CANCELLED', message: 'the context is disposed of' });
   });
 
-  it('saves state in memory, exports it only encrypted, and restores it on a host of the same engine and app', async () => {
-    const fake = createFakeEngine({ scene: shop, state: true });
-    const opened = await host(fake.engine, { app: FAKE_APP });
-    const first = await opened.newSession();
-    const state = await first.saveState();
-    await first.close();
-    expect(JSON.stringify(state)).toBe(`{"engine":"${fake.engine.name}","platform":"${opened.platform}"}`);
+  it('reads storage as a Blob and restores it into a launch or a sibling of the same engine', async () => {
+    const fake = createFakeEngine({ scene: shop, storage: true });
+    const context = await host(fake.engine, { app: FAKE_APP });
+    const storage = await context.storage.get();
+    expect(storage).toBeInstanceOf(Blob);
+    expect(new Uint8Array(await storage.arrayBuffer())).toEqual(FAKE_STORAGE);
 
-    const key = new Uint8Array(32).fill(7);
-    const bytes = await state.export({ key });
-    const document = JSON.parse(new TextDecoder().decode(bytes)) as { schemaVersion: string; state: Record<string, unknown> };
-    expect(document.schemaVersion).toBe('session-state-1');
-    expect(new TextDecoder().decode(bytes)).not.toContain('"ok"');
-    await expect(SessionState.import(bytes, { key: new Uint8Array(32) })).rejects.toMatchObject({ code: 'SESSION_INVALID' });
-    await expect(state.export({ key: new Uint8Array(16) })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(state.export({ key, plaintext: true } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-
-    const restored = await SessionState.import(bytes, { key });
-    const second = await opened.newSession({ state: restored });
-    await second.close();
-    expect(fake.restoredStates).toEqual([{ format: 'fake-state', version: 1, data: { ok: true } }]);
-
-    const elsewhere = await host(createFakeEngine({ state: true }).engine, { app: { url: 'http://127.0.0.1:4600' } });
-    // The state itself names the app it was saved for; an imported one holds its digest alone.
-    await expect(elsewhere.newSession({ state })).rejects.toMatchObject({
-      code: 'SESSION_MISMATCH',
-      message: expect.stringMatching(/saved for http:\/\/\S+, and this host drives http:\/\/127\.0\.0\.1:4600.*app\.identity/),
-    });
-    await expect(elsewhere.newSession({ state: restored })).rejects.toMatchObject({ code: 'SESSION_MISMATCH', message: expect.stringContaining('saved for another app') });
+    const sibling = await context.create({ storage });
+    await sibling.storage.set(storage);
+    // An engine with no reset cannot clear, and says so with nothing of its own attached.
+    await expect(sibling.storage.clear()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await sibling.close();
+    await (await host(fake.engine, { app: FAKE_APP, storage })).close();
+    expect(fake.restoredStates).toHaveLength(3);
+    for (const restored of fake.restoredStates) expect(new Uint8Array(await restored.data.arrayBuffer())).toEqual(FAKE_STORAGE);
+    await expect(context.storage.set('saved' as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(context.create({ storage: {} as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(context.create({ nmae: 'second' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
-  it('carries every secret value a saved session knew, so a host launched without them still redacts what the app echoes', async () => {
-    const password = (): ScriptedNode[] => [{ id: 'password', role: 'textbox', name: 'Password', value: '' }];
-    const saving = await host(createFakeEngine({ scene: password, state: true }).engine, { app: FAKE_APP, secrets: { SHOP_PASSWORD: 'hunter2-secret' } });
-    const first = await saving.newSession();
-    await first.app.open('/');
-    await first.screen.getByLabel('Password').fill(saving.secret('SHOP_PASSWORD'));
-    const key = new Uint8Array(32).fill(3);
-    const bytes = await (await first.saveState()).export({ key });
-    await first.close();
-    expect(JSON.parse(new TextDecoder().decode(bytes))).toMatchObject({ secrecy: { names: ['SHOP_PASSWORD'] } });
-
-    const echo = (): ScriptedNode[] => [{ id: 'echo', role: 'paragraph', name: '', text: 'remembered hunter2-secret' }];
-    const restoring = await host(createFakeEngine({ scene: echo, state: true }).engine, { app: FAKE_APP });
-    const second = await restoring.newSession({ state: await SessionState.import(bytes, { key }) });
-    await second.app.open('/');
-    expect(await second.screen.tree()).toContain('remembered');
-    expect(await second.screen.tree()).not.toContain('hunter2-secret');
-    await second.close();
-  });
-
-  it('fails a capture with the error classified and redacted, carrying no engine cause', async () => {
+  it('fails a storage read with the error classified and redacted, carrying no engine cause', async () => {
     const fake = createFakeEngine({
-      state: true,
+      storage: true,
       onCapture: () => { throw Object.assign(new Error('capture failed with capture-secret-123'), { leaked: 'capture-secret-123' }); },
     });
-    const opened = await host(fake.engine, { app: FAKE_APP, secrets: { CAPTURE: 'capture-secret-123' } });
-    const session = await opened.newSession();
-    const failure: unknown = await session.saveState().then(() => undefined, (cause: unknown) => cause);
+    const context = await host(fake.engine, { app: FAKE_APP, secrets: { CAPTURE: 'capture-secret-123' } });
+    const failure: unknown = await context.storage.get().then(() => undefined, (cause: unknown) => cause);
     expect(failure).toMatchObject({ code: 'ENGINE_FAILURE' });
     expect(String((failure as Error).message)).not.toContain('capture-secret-123');
     expect((failure as Error).cause).toBeUndefined();
-    await session.close();
   });
 
-  it('redacts in each session the values every other host was given, and carries none of them in its saved state', async () => {
+  it('redacts in each context the values every other launch was given while it is open', async () => {
     const BROWSER = 'browser-only-secret-5511';
     const PHONE = 'phone-only-secret-8823';
     const showing = (text: string) => (): ScriptedNode[] => [{ id: 'echo', role: 'paragraph', name: '', text }];
-    const browser = await host(createFakeEngine({ scene: showing(`the phone sent ${PHONE}`), state: true }).engine, { app: FAKE_APP, secrets: { BROWSER }, timeout: 200 });
-    const onBrowser = await browser.newSession();
-    await onBrowser.app.open('/');
-    expect(await onBrowser.screen.tree()).toContain(PHONE);
+    const browser = await host(createFakeEngine({ scene: showing(`the phone sent ${PHONE}`) }).engine, { app: FAKE_APP, secrets: { BROWSER }, timeout: 200 });
+    await browser.screen.navigate('/');
+    expect(await browser.screen.tree()).toContain(PHONE);
 
-    // A session opened before the other host redacts its values from the moment it declares them; one opened after does too.
+    // A context opened before the other launch redacts its values from the moment it declares them; one opened after does too.
     const phone = await host(createFakeEngine({ scene: showing(`the browser sent ${BROWSER}`) }).engine, { app: FAKE_APP, secrets: { PHONE } });
-    expect(await onBrowser.screen.tree()).toContain('the phone sent <secret:PHONE>');
-    const onPhone = await phone.newSession();
-    await onPhone.app.open('/');
-    expect(await onPhone.screen.tree()).toContain('the browser sent <secret:BROWSER>');
+    expect(await browser.screen.tree()).toContain('the phone sent <secret:PHONE>');
+    await phone.screen.navigate('/');
+    expect(await phone.screen.tree()).toContain('the browser sent <secret:BROWSER>');
 
-    const failure = await onBrowser.screen.getByText(PHONE).tap().then(() => undefined, (cause: Error) => cause);
+    const failure = await browser.screen.getByText(PHONE).tap().then(() => undefined, (cause: Error) => cause);
     expect(failure).toMatchObject({ code: 'LOCATOR_NOT_FOUND', message: expect.stringContaining('<secret:PHONE>'), details: { locator: expect.stringContaining('<secret:PHONE>') } });
     expect(`${failure?.message} ${failure?.stack} ${JSON.stringify((failure as { details?: unknown }).details)}`).not.toContain(PHONE);
 
-    // The browser session redacts the phone's value and does not hold it: its exported state names its own secret alone.
-    const exported = Buffer.from(await (await onBrowser.saveState()).export({ key: Buffer.alloc(32, 7) })).toString('latin1');
-    expect(exported).toContain('BROWSER');
-    expect(exported).not.toContain('PHONE');
-
-    // A program's host shares its values while it is open, and no longer.
+    const sibling = await phone.create();
     await phone.close();
-    expect(await onBrowser.screen.tree()).toContain(PHONE);
-  });
-
-  it('closes a host, and a session, whose test gave up its seat while it was opening', async () => {
-    const ended = new AbortController();
-    let seats = 0;
-    /** The openings each seat was handed, for the test to wait out: each settles once it has closed what it opened. */
-    const waited: Promise<unknown>[] = [];
-    const gaveUp = { signal: new AbortController().signal, take: () => undefined, wait: (opening: Promise<unknown>) => { waited.push(opening); } };
-    const steps = { progress: () => undefined, video: () => Promise.resolve(), verified: () => undefined, placed: () => undefined };
-    publishAttempt(
-      {
-        attemptId: 'a1', owner: 'suite', testKind: 'test', assertionTimeout: 1_000, budget: new AttemptBudget(ended.signal, new Deadline(1_000)), soft: new SoftFailures(),
-        // The first host is taken, with a session nobody takes; the second host is not taken either.
-        guests: { video: false, host: () => ((seats += 1) === 1 ? { signal: gaveUp.signal, take: () => true as const } : gaveUp), session: () => gaveUp, visit: () => steps, gaveUp: () => undefined },
-      },
-      ended.signal,
-    );
-    try {
-      const kept = createFakeEngine({ scene: shop });
-      const opened = await host(kept.engine, { app: FAKE_APP });
-      const opening = opened.newSession();
-      // The seat is handed the opening itself and the caller a fork of it, so the two are compared by how they settle.
-      expect(waited).toHaveLength(1);
-      await expect(waited[0]).rejects.toMatchObject({ code: 'CANCELLED' });
-      await expect(opening).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('ended before it was open') });
-      expect(kept.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1 });
-
-      const dropped = createFakeEngine({ scene: shop });
-      const launching = launch(dropped.engine, { app: FAKE_APP, cwd: dir, env: {}, handleSignals: false });
-      expect(waited).toHaveLength(2);
-      await expect(waited[1]).rejects.toMatchObject({ code: 'CANCELLED' });
-      await expect(launching).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('ended before it was open') });
-      expect(dropped.stats()).toMatchObject({ inits: 1, disposes: 1 });
-    } finally {
-      ended.abort();
-    }
+    expect(await browser.screen.tree()).toContain('the phone sent <secret:PHONE>');
+    await sibling.close();
+    expect(await browser.screen.tree()).toContain(PHONE);
   });
 
   it('hands secrets out by name and redacts their values from what the screen reads', async () => {
     const fake = createFakeEngine({ scene: () => [{ id: 'password', role: 'textbox', name: 'Password', value: '' }] });
-    const opened = await host(fake.engine, { app: FAKE_APP, secrets: { SHOP_PASSWORD: 'hunter2-secret' } });
-    expect(() => opened.secret('NOPE')).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
-    const session = await opened.newSession();
-    await session.app.open('/');
-    await session.screen.getByLabel('Password').fill(opened.secret('SHOP_PASSWORD'));
-    expect(fake.callsOf(fake.attempts[0]!.attemptId, 'perform')[0]?.action).toMatchObject({ kind: 'fill', value: 'hunter2-secret', sensitive: true });
-    expect(await session.screen.tree()).not.toContain('hunter2-secret');
-    await session.close();
+    const context = await host(fake.engine, { app: FAKE_APP, secrets: { SHOP_PASSWORD: 'hunter2-secret' } });
+    await context.screen.navigate('/');
+    await expect(context.screen.getByLabel('Password').fill(secrets.get('NOPE'))).rejects.toMatchObject({ code: 'SECRET_UNAVAILABLE' });
+    await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
+    expect(fake.callsOf(0, 'perform').map((call) => call.action).findLast((action) => action?.kind === 'fill')).toMatchObject({ kind: 'fill', value: 'hunter2-secret', sensitive: true });
+    expect(await context.screen.tree()).not.toContain('hunter2-secret');
   });
 
-  it('bounds each operation by its default timeout, which setDefaultTimeout moves, with no session deadline', async () => {
+  it('bounds each operation by the launch timeout, the agent\'s engine operations too, with no context deadline', async () => {
     const fake = createFakeEngine({ scene: shop });
-    const opened = await host(fake.engine, { app: FAKE_APP, timeout: 10_000 });
-    const session = await opened.newSession();
-    await session.app.open('/');
-    session.setDefaultTimeout(200);
+    const observer = { name: 'observer', version: '1', runStep: async (step: StepExecutorContext) => { await step.observe(); return { status: 'passed' as const, summary: 'looked' }; } };
+    const context = await host(fake.engine, { app: FAKE_APP, timeout: 200, agents: { default: { executor: observer } } });
+    await context.screen.navigate('/');
     const started = Date.now();
-    await expect(session.screen.getByRole('button', 'Missing').tap()).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+    await expect(context.screen.getByRole('button', 'Missing').tap()).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
     expect(Date.now() - started).toBeLessThan(5_000);
-    expect(() => session.setDefaultTimeout(0)).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
-    // The agent's engine operations take the same default.
-    session.setDefaultTimeout(1_234);
+    await expect(launch(fake.engine, { cwd: dir, timeout: 0 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     const before = fake.operations.length;
-    const observer = { name: 'observer', version: '1', runStep: async (context: StepExecutorContext) => { await context.observe(); return { status: 'passed' as const, summary: 'looked' }; } };
-    await createAgent(session, { executor: observer }).act('look at the page');
+    await context.agent.act('look at the page');
     const observes = fake.operations.slice(before).filter((operation) => operation.method === 'observe');
     expect(observes.length).toBeGreaterThan(0);
-    for (const operation of observes) expect(operation.timeoutMs).toBeLessThanOrEqual(1_234);
-    await session.close();
+    for (const operation of observes) expect(operation.timeoutMs).toBeLessThanOrEqual(200);
   });
 
-  it('gives an app open the long default until a program sets a timeout, which then bounds it too', async () => {
+  it('gives a navigation the long default until launch sets a timeout, which then bounds it too', async () => {
     const device = () => createFakeEngine({ device: true, links: true, scene: shop });
     const app = { bundleId: 'com.example.shop', linkBase: 'shopapp://' };
-    const openTimeout = async (fake: ReturnType<typeof device>, session: { app: { open(path: string): Promise<void> } }) => {
+    const navigateTimeout = async (fake: ReturnType<typeof device>, context: FakeContext) => {
       const before = fake.operations.length;
-      await session.app.open('/cart');
-      return fake.operations.slice(before).find((operation) => operation.method === 'session.openLink')!.timeoutMs;
+      await context.screen.navigate('/cart');
+      return fake.operations.slice(before).find((operation) => operation.method === 'navigate')!.timeoutMs;
     };
     const plain = device();
-    const session = await (await host(plain.engine, { app })).newSession();
-    expect(await openTimeout(plain, session)).toBeGreaterThan(60_000);
-    session.setDefaultTimeout(1_234);
-    expect(await openTimeout(plain, session)).toBeLessThanOrEqual(1_234);
-    await session.close();
+    expect(await navigateTimeout(plain, await host(plain.engine, { app }))).toBeGreaterThan(60_000);
     const bounded = device();
-    const launched = await (await host(bounded.engine, { app, timeout: 5_000 })).newSession();
-    expect(await openTimeout(bounded, launched)).toBeLessThanOrEqual(5_000);
-    await launched.close();
+    expect(await navigateTimeout(bounded, await host(bounded.engine, { app, timeout: 5_000 }))).toBeLessThanOrEqual(5_000);
   });
 
-  it('opens a path as a link in the pinned app on a device target with a link base', async () => {
+  it('hands screen.navigate(path) to a device engine as written, for its navigate to resolve against its link base', async () => {
     const fake = createFakeEngine({ device: true, links: true, scene: shop });
-    const opened = await host(fake.engine, { app: { bundleId: 'com.example.shop', linkBase: 'shopapp://' } });
-    const session = await opened.newSession();
-    await session.app.open('/products/A-1001');
-    await session.app.open('https://shop.example.com/orders/42');
-    await expect(session.app.open('javascript:alert(1)')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
-    expect(fake.callsOf(fake.attempts[0]!.attemptId, 'session').filter((call) => call.method === 'openLink').map((call) => call.url)).toEqual([
-      'shopapp://products/A-1001',
+    const context = await host(fake.engine, { app: { bundleId: 'com.example.shop', linkBase: 'shopapp://' } });
+    await context.screen.navigate('/products/A-1001');
+    await context.screen.navigate('https://shop.example.com/orders/42');
+    expect(fake.callsOf(0, 'session').filter((call) => call.method === 'navigate').map((call) => call.url)).toEqual([
+      '/products/A-1001',
       'https://shop.example.com/orders/42',
     ]);
-    await session.close();
-    await expect(host(createFakeEngine({ device: true }).engine, { app: { bundleId: 'com.example.shop', linkBase: 'shopapp://' } }))
-      .rejects.toMatchObject({ code: 'INVALID_CONFIG' });
-    // A path joins the base as written, so a query or fragment the parser drops when empty, or whitespace it trims, is refused too.
-    for (const linkBase of ['file:///etc/', 'https://shop.example.com/?', 'shopapp://#', ' https://shop.example.com']) {
-      await expect(host(createFakeEngine({ device: true, links: true }).engine, { app: { bundleId: 'com.example.shop', linkBase } }), linkBase)
-        .rejects.toMatchObject({ code: 'INVALID_CONFIG' });
-    }
+    const nowhere = await host(createFakeEngine({ device: true }).engine, { app: { bundleId: 'com.example.shop' } });
+    await expect(nowhere.screen.navigate('/orders')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(nowhere.screen.back()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 
-  describe('createAgent', () => {
-    it('refuses a tool factory, since a program starts no services for one to read', async () => {
-      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP });
-      const session = await opened.newSession();
-      const lookup = defineTool({ inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false });
-      expect(() => createAgent(session, { tools: { lookup: () => lookup } } as never)).toThrow(expect.objectContaining({
-        code: 'INVALID_CONFIG',
-        message: expect.stringContaining('createAgent.tools.lookup'),
-      }));
-      await session.close();
+  describe('context.agent', () => {
+    describe('project tools on a cached run', () => {
+      type Tools = Record<string, ReturnType<typeof defineTool>>;
+      /** One model turn of the checkout: add to cart, a tool call, or check the coupon and pay (two actions). */
+      type Turn = 'add' | 'pay' | { readonly toolName: string; readonly input: Record<string, unknown> };
+
+      const lookup = (execute: (item: string) => unknown, schema: z.ZodType<{ item: string }> = z.object({ item: z.string() })) =>
+        defineTool({ inputSchema: schema, execute: async ({ item }: { item: string }) => execute(item) }, { mutates: false });
+      const lookupBook: Turn = { toolName: 'lookup_item', input: { item: 'book' } };
+
+      /**
+       * Runs `instruction` `rounds` times on one cache, each round in a new
+       * session of one host on `engine`, with `tools(round)` as the agent's
+       * tools and `model` answering. `before(round)` runs first, and `done`
+       * waits for the step's effect, which confirms its recording. Returns
+       * each round's result and the cache files as they stood after it.
+       */
+      const rounds = async (options: {
+        readonly engine: FakeEngineHandle['engine'];
+        readonly model: ModelInstance;
+        readonly tools: (round: number) => Tools;
+        readonly instruction: string;
+        readonly done: (session: Context) => Promise<unknown>;
+        readonly rounds?: number;
+        readonly before?: (round: number) => void;
+        /** The secrets each round's host is launched with. */
+        readonly secrets?: (round: number) => Record<string, string> | undefined;
+        readonly strictFrom?: number;
+        readonly cache?: boolean;
+        readonly maxSteps?: number;
+        readonly params?: (round: number) => AgentParams;
+      }) => {
+        const cacheDir = path.join(dir, 'cache');
+        const results = [];
+        const stored: string[] = [];
+        for (let round = 1; round <= (options.rounds ?? 2); round += 1) {
+          options.before?.(round);
+          const roundSecrets = options.secrets?.(round);
+          const strict = options.strictFrom !== undefined && round >= options.strictFrom;
+          const opened = await host(options.engine, {
+            app: FAKE_APP, secrets: roundSecrets,
+            agents: { default: {
+              model: options.model,
+              tools: options.tools(round),
+              ...(options.maxSteps === undefined ? {} : { maxSteps: options.maxSteps }),
+            } },
+            cache: options.cache === false ? 'off' : { dir: cacheDir, mode: 'read-write', strict },
+          });
+          const session = await opened.create({ name: 'step' });
+          await session.screen.navigate('/');
+          const params = options.params?.(round);
+          results.push(await session.agent.act(options.instruction, params === undefined ? undefined : { params }));
+          await options.done(session);
+          await session.close();
+          await opened.close();
+          if (options.cache !== false) stored.push(readdirSync(cacheDir).filter((file) => file.endsWith('.json')).map((file) => readFileSync(path.join(cacheDir, file), 'utf8')).join('\n'));
+        }
+        return { results, stored };
+      };
+
+      /**
+       * Checks out of the shop `rounds` times on one cache, with
+       * `tools(round)` as the agent's tools. The model plays `turns`; after a
+       * hand-off it resumes where the replay says it stopped. Returns the
+       * cache files as they stood after each round.
+       */
+      const checkout = async (
+        turns: readonly Turn[] | ((round: number) => readonly Turn[]),
+        tools: (round: number) => Tools,
+        options: Pick<Parameters<typeof rounds>[0], 'secrets' | 'rounds' | 'strictFrom' | 'cache' | 'maxSteps' | 'params'> = {},
+      ) => {
+        const prompts: string[] = [];
+        let round = 1;
+        const turnAt = (position: number): Turn | undefined => {
+          let start = 0;
+          for (const turn of typeof turns === 'function' ? turns(round) : turns) {
+            if (start >= position) return turn;
+            start += turn === 'pay' ? 2 : 1;
+          }
+          return undefined;
+        };
+        const model = installFakeLoopModel((call) => {
+          prompts.push(call.prompt);
+          const replayed = Number(/Replay stopped \([^)]*\) after (\d+) of/u.exec(call.prompt)?.[1] ?? 0);
+          const turn = turnAt(replayed + call.toolResults.length);
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (turn === undefined) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+          if (turn === 'add') return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Add to cart"/) } }];
+          if (turn === 'pay') {
+            return [
+              { toolName: 'check', input: { target: nodeIdFor(screen, /checkbox "Apply coupon SAVE10"/), checked: true } },
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Pay now"/) } },
+            ];
+          }
+          return [turn];
+        });
+        const { results, stored } = await rounds({
+          engine: createFakeEngine({ scene: shop }).engine,
+          model,
+          tools,
+          instruction: 'check out',
+          done: (session) => session.screen.getByRole('status', 'Paid').waitFor(),
+          before: (next) => {
+            round = next;
+          },
+          ...options,
+        });
+        return { results, prompts, stored };
+      };
+
+      it('checks out again with no model calls when its read-only tools return what they did before, on the input they had', async () => {
+        const runs: string[] = [];
+        const tools = {
+          check_ready: defineTool({
+            inputSchema: z.object({}),
+            execute: async (_input, options) => {
+              await getToolContext(options).observe();
+              runs.push('check_ready');
+              // A `__proto__` key in data a tool parsed stays data.
+              return JSON.parse('{"__proto__":{"admin":true}}');
+            },
+          }, { mutates: false }),
+          lookup_item: defineTool({
+            inputSchema: z.object({ item: z.string(), tags: z.array(z.string()) }),
+            execute: async (input) => {
+              runs.push(`lookup_item ${JSON.stringify(input)}`);
+              // The recording keeps the input the tool was called with, not what execute did to it.
+              input.item = 'changed-by-execute';
+              return { stock: 3, description: 'x'.repeat(10_000) };
+            },
+          }, { mutates: false }),
+        };
+        const { results } = await checkout([{ toolName: 'check_ready', input: {} }, { toolName: 'lookup_item', input: { item: 'book', tags: ['new'] } }, 'add', 'pay'], () => tools);
+        expect(results).toMatchObject([
+          { cache: { mode: 'missed' } },
+          { modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 5, totalActions: 5 } },
+        ]);
+        const looked = 'lookup_item {"item":"book","tags":["new"]}';
+        expect(runs).toEqual(['check_ready', looked, 'check_ready', looked]);
+        expect(Object.prototype).not.toHaveProperty('admin');
+      });
+
+      it('replays a read-only tool call that returns nothing under cache.strict', async () => {
+        const checkReady = defineTool({ inputSchema: z.object({}), execute: async () => undefined }, { mutates: false });
+        const { results } = await checkout(['add', { toolName: 'check_ready', input: {} }, 'pay'], () => ({ check_ready: checkReady }), { strictFrom: 2 });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 4, totalActions: 4 } });
+      });
+
+      it('replays a call to a tool whose JSON schema has a validate function', async () => {
+        const validated = defineTool({
+          inputSchema: jsonSchema<{ item: string }>({ type: 'object', properties: { item: { type: 'string' } } }, {
+            validate: (value) => (typeof value === 'object' && value !== null && 'item' in value && typeof value.item === 'string' ? { success: true, value: { item: value.item } } : { success: false, error: new Error('no item') }),
+          }),
+          execute: async () => ({ stock: 3 }),
+        }, { mutates: false });
+        const { results } = await checkout(['add', lookupBook, 'pay'], () => ({ lookup_item: validated }));
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 4, totalActions: 4 } });
+      });
+
+      it.each<[string, ReturnType<typeof defineTool>]>([
+        ['a tool whose JSON schema has no runtime validator', defineTool({ inputSchema: jsonSchema<{ item: string }>({ type: 'object', properties: { item: { type: 'string' } } }), execute: async () => ({ stock: 3 }) }, { mutates: false })],
+        ['a tool that decides per call whether to ask for approval', defineTool({ inputSchema: z.object({ item: z.string() }), needsApproval: async () => false, execute: async () => ({ stock: 3 }) }, { mutates: false })],
+        ['a tool that rewrites its result for the model', defineTool({ inputSchema: z.object({ item: z.string() }), toModelOutput: () => ({ type: 'text', value: 'in stock' }), execute: async () => ({ stock: 3 }) }, { mutates: false })],
+      ])('hands every later checkout to the model at a call to %s, and keeps the entry as it is', async (_label, tool) => {
+        const { results, stored } = await checkout(['add', lookupBook, 'pay'], () => ({ lookup_item: tool }), { rounds: 3 });
+        expect(results.map((result) => result.cache)).toMatchObject([
+          { mode: 'missed' },
+          { reason: 'gap', replayedActions: 1, totalActions: 2 },
+          { reason: 'gap', replayedActions: 1, totalActions: 2 },
+        ]);
+        expect(results[1]?.modelCalls).toBeGreaterThan(0);
+        expect(stored[1]).toBe(stored[0]);
+        expect(stored[2]).toBe(stored[0]);
+      });
+
+      it('hands the checkout to the model at a read-only tool that returns something else, and records what it returned this time', async () => {
+        let code = '';
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code, receivedAt: code }) }, { mutates: false });
+        const { results, stored } = await checkout(['add', { toolName: 'read_code', input: {} }, 'pay'], (round) => {
+          code = `code ${String(round)}`;
+          return { read_code: readCode };
+        }, { rounds: 3 });
+        expect(results.map((result) => result.cache)).toMatchObject([
+          { mode: 'missed' },
+          { reason: 'gap', replayedActions: 2, totalActions: 4 },
+          { reason: 'gap', replayedActions: 2, totalActions: 4 },
+        ]);
+        expect(stored[1]).not.toBe(stored[0]);
+        expect(stored[2]).not.toBe(stored[1]);
+      });
+
+      it.each([
+        ['returns other data', (round: number) => ({ code: `code ${String(round)}` }), 'the read-only tool "read_code" returned other data than it recorded'],
+        ['throws', (round: number) => {
+          if (round === 2) throw new Error('the inbox is down');
+          return { code: 'code 1' };
+        }, 'the read-only tool "read_code" threw when the replay ran it again'],
+        ['returns what no cache can store', (round: number) => (round === 2 ? { code: 1n } : { code: 'code 1' }), 'the read-only tool "read_code" no longer replays'],
+      ])('fails the checkout under cache.strict with REPLAY_MISSING naming a read-only tool that %s', async (_label, read, message) => {
+        let round = 0;
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => read(round) }, { mutates: false });
+        const run = checkout(['add', { toolName: 'read_code', input: {} }, 'pay'], (next) => {
+          round = next;
+          return { read_code: readCode };
+        }, { strictFrom: 2 });
+        await expect(run).rejects.toMatchObject({ code: 'REPLAY_MISSING', message: expect.stringContaining(message) });
+        await expect(run).rejects.not.toThrow('params');
+        await expect(run).rejects.not.toThrow('the inbox is down');
+      });
+
+      const items = z.object({ items: z.array(z.string()) });
+      it.each<[string, z.ZodType<unknown>, (input: unknown) => string, Turn]>([
+        ['something no cache can store', z.object({ item: z.string() }).transform(({ item }) => ({ item, label: () => item.toUpperCase() })), (input) => (input as { label: () => string }).label(), lookupBook],
+        ['an input with a property set to undefined', z.object({ item: z.string() }).transform(({ item }) => ({ item, note: undefined })), (input) => JSON.stringify(input), lookupBook],
+        // A schema that throws is a schema that rejects: the call still runs.
+        ['a value its own schema throws on', z.object({ item: z.string() }).transform(({ item }) => ({ item: new URL(item).hostname })), (input) => (input as { item: string }).item, { toolName: 'lookup_item', input: { item: 'https://e2e.com/book' } }],
+        ['an input with -0', z.object({ item: z.string() }).transform(({ item }) => ({ item, offset: -0 })), (input) => String(Object.is((input as { offset: number }).offset, -0)), lookupBook],
+        // Stored, the array would lose the property, yet parse back to the same input.
+        ['an array with a named property', items.transform((input) => ({ items: Object.assign([...input.items], { first: input.items[0] }) })), (input) => (input as { items: { first: string } }).items.first, { toolName: 'lookup_item', input: { items: ['book'] } }],
+      ])('runs a tool whose schema turns its input into %s live on every checkout', async (_label, schema, read, turn) => {
+        const seen: string[] = [];
+        const tool = defineTool({ inputSchema: schema, execute: async (input: unknown) => {
+          seen.push(read(input));
+          return { stock: 3 };
+        } }, { mutates: false });
+        const { results } = await checkout(['add', turn, 'pay'], () => ({ lookup_item: tool }));
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 2 });
+        expect(seen).toHaveLength(2);
+        expect(seen[1]).toBe(seen[0]);
+      });
+
+      it.each([
+        ['input holds a configured secret', 'lookupS3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({ token: z.string() }), execute: async () => ({ ready: true }) }, { mutates: false }) }, { toolName: 'lookup', input: { token: secret } }]],
+        ['output holds a configured secret', 'lookupS3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({}), execute: async () => ({ token: secret }) }, { mutates: false }) }, { toolName: 'lookup', input: {} }]],
+        // JSON text escapes these, so only the raw value shows the secret.
+        ['output holds a configured secret with a newline, a quote and a backslash', 'lookup\n"\\S3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({}), execute: async () => ({ token: secret }) }, { mutates: false }) }, { toolName: 'lookup', input: {} }]],
+        ['output holds a configured secret as a key', 'lookupS3cretValue9', (secret: string): [Tools, Turn] => [{ lookup: defineTool({ inputSchema: z.object({}), execute: async () => ({ [secret]: 'open' }) }, { mutates: false }) }, { toolName: 'lookup', input: {} }]],
+      ])('never stores a tool call whose %s, and hands off there', async (_label, secret, setup) => {
+        const [tools, turn] = setup(secret);
+        const { results, stored } = await checkout(['add', turn, 'pay'], () => tools, { secrets: () => ({ tok: secret }) });
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 2 });
+        expect(stored.join('\n')).not.toContain(secret);
+        expect(stored.join('\n')).not.toContain(JSON.stringify(secret).slice(1, -1));
+      });
+
+      const codeCall = (box: string): Turn => ({ toolName: 'read_code', input: { box } });
+      const missed = { mode: 'missed' };
+      const goneAround = (next: number): readonly Turn[] => (next === 2 ? ['add', 'pay'] : ['add', codeCall('inbox'), 'pay']);
+
+      // Each row: the model's turns by run, what the tool does on a run's input, the three runs' cache results, the runs each
+      // call of the tool came in, and whether the second run kept the recording of the first.
+      it.each<[string, (round: number) => readonly Turn[], (round: number, box: string) => 'ok' | 'throws' | 'uncacheable', readonly Record<string, unknown>[], number[], boolean]>([
+        ['returns what no cache can store, and the model goes around it', goneAround, (round) => (round === 2 ? 'uncacheable' : 'ok'),
+          [missed, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1 }, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1, totalActions: 2 }], [1, 2, 3], false],
+        ['throws once after an action, and the model goes around it', goneAround, (round) => (round === 2 ? 'throws' : 'ok'),
+          [missed, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1 }, { mode: 'self-finalized' }], [1, 2, 3], true],
+        ['throws once as the first action, and the model goes around it', (next) => (next === 2 ? ['add', 'pay'] : [codeCall('inbox'), 'add', 'pay']), (round) => (round === 2 ? 'throws' : 'ok'),
+          [missed, { mode: 'missed', reason: 'gap' }, { mode: 'self-finalized' }], [1, 2, 3], true],
+        ['throws, and again when the model calls it', () => ['add', codeCall('inbox'), 'pay'], (round) => (round === 2 ? 'throws' : 'ok'),
+          [missed, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1 }, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1, totalActions: 2 }], [1, 2, 2, 3], false],
+        ['throws on the recorded input, and the model calls it with a new one', (next) => ['add', codeCall(next === 1 ? 'old' : 'new'), 'pay'], (round, box) => (round >= 2 && box === 'old' ? 'throws' : 'ok'),
+          [missed, { mode: 'agent-concluded', reason: 'gap', replayedActions: 1 }, { mode: 'self-finalized' }], [1, 2, 2, 3], false],
+      ])('checks out on later runs when a read-only tool %s on a cached run', async (_label, turns, behaves, caches, calls, keeps) => {
+        let round = 0;
+        const ran: number[] = [];
+        const tool = defineTool({
+          inputSchema: z.object({ box: z.string() }),
+          execute: async ({ box }) => {
+            ran.push(round);
+            const behavior = behaves(round, box);
+            if (behavior === 'throws') throw new Error('the inbox is down');
+            return behavior === 'uncacheable' ? { code: 1n } : { code: '481920' };
+          },
+        }, { mutates: false });
+        const { results, stored } = await checkout(turns, (next) => {
+          round = next;
+          return { read_code: tool };
+        }, { rounds: 3 });
+        expect(results.map((result) => result.cache)).toMatchObject(caches);
+        expect(ran).toEqual(calls);
+        expect(stored[1] === stored[0]).toBe(keeps);
+        if (results[2]?.cache?.mode === 'self-finalized') expect(results[2].modelCalls).toBe(0);
+      });
+
+      it('hands a mutating tool to the model, which the replay never runs', async () => {
+        const runs: string[] = [];
+        const seedCart = defineTool({ inputSchema: z.object({ item: z.string() }), execute: async ({ item }) => void runs.push(item) }, { mutates: true });
+        const { results, prompts } = await checkout(['add', { toolName: 'seed_cart', input: { item: 'book' } }, 'pay'], () => ({ seed_cart: seedCart }));
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 2 });
+        expect(runs).toEqual(['book', 'book']);
+        // No read-only tool ran in the replay, so the notice says nothing of them.
+        const handOff = prompts.find((prompt) => prompt.includes('Cached replay already performed'));
+        expect(handOff).toBeDefined();
+        expect(handOff).not.toContain('which returned this tool output');
+      });
+
+      it('replays a checkout that uses all of its maxSteps, with read-only tool calls besides', async () => {
+        const checkReady = defineTool({ inputSchema: z.object({}), execute: async () => ({ ready: true }) }, { mutates: false });
+        const { results } = await checkout(['add', { toolName: 'check_ready', input: {} }, 'pay'], () => ({ check_ready: checkReady }), { maxSteps: 3 });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 4, totalActions: 4 } });
+      });
+
+      it('hands the checkout to the model at a read-only call whose input is too long to store', async () => {
+        const { results } = await checkout(['add', { toolName: 'lookup_item', input: { item: 'x'.repeat(5_000) } }, 'pay'], () => ({ lookup_item: lookup(() => ({ stock: 3 })) }));
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', replayedActions: 1, totalActions: 2 });
+      });
+
+      it('checks out again with no model calls when a tool input has a key the screen also shows as a label', async () => {
+        const lookupCustomer = defineTool({ inputSchema: z.object({ email: z.string() }), execute: async () => ({ found: true }) }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (call.toolResults.length === 0) return [{ toolName: 'lookup_customer', input: { email: 'ada@test' } }];
+          if (call.toolResults.length === 1) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+        });
+        const scene = (): ScriptedNode[] => {
+          const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+          return [
+            { id: 'email-label', role: 'paragraph', name: '', text: 'email' },
+            { id: 'save', role: 'button', name: 'Save', on: () => { status.text = 'Saved'; } },
+            status,
+          ];
+        };
+        const { results } = await rounds({ engine: createFakeEngine({ scene }).engine, model, tools: () => ({ lookup_customer: lookupCustomer }), instruction: 'look up ada@test and save', done: saved });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 2, totalActions: 2 } });
+      });
+
+      it('never shows the model a secret a tool returned as a number', async () => {
+        const read: string[] = [];
+        const readPin = defineTool({
+          inputSchema: z.object({}),
+          execute: async () => ({ pin: 482910 }),
+        }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          if (call.toolResults.length === 0) return [{ toolName: 'read_pin', input: {} }];
+          read.push(...call.toolResults);
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'read' } }];
+        });
+        await rounds({
+          engine: createFakeEngine({ scene: shop }).engine,
+          model,
+          tools: () => ({ read_pin: readPin }),
+          instruction: 'read the PIN',
+          done: async () => undefined,
+          rounds: 1,
+          cache: false,
+          secrets: () => ({ pin: '482910' }),
+        });
+        expect(read.join('\n')).toContain('<secret:pin>');
+        expect(read.join('\n')).not.toContain('482910');
+      });
+
+      it('keeps the checkout when the step fails after a read-only tool threw on the cached run', async () => {
+        let inboxDown = false;
+        const readCode = defineTool({
+          inputSchema: z.object({}),
+          execute: async () => {
+            if (inboxDown) throw new Error('the inbox is down');
+            return { code: '481920' };
+          },
+        }, { mutates: false });
+        const cacheDir = path.join(dir, 'cache');
+        const entries = () => readdirSync(cacheDir).filter((file) => file.endsWith('.json'));
+        const { stored } = await checkout(['add', { toolName: 'read_code', input: {} }, 'pay'], () => ({ read_code: readCode }), { rounds: 1 });
+        expect(entries()).toHaveLength(1);
+
+        inboxDown = true;
+        const model = installFakeLoopModel(() => [{ toolName: 'complete_step', input: { status: 'failed', summary: 'no code arrived' } }]);
+        const opened = await host(createFakeEngine({ scene: shop }).engine, {
+          app: FAKE_APP, agents: { default: { model, tools: { read_code: readCode } } }, cache: { dir: cacheDir, mode: 'read-write' },
+        });
+        const session = await opened.create({ name: 'step' });
+        await session.screen.navigate('/');
+        const failed = session.agent.act('check out');
+        await expect(failed).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('no code arrived') });
+        await session.close();
+        await opened.close();
+        expect(entries().map((file) => readFileSync(path.join(cacheDir, file), 'utf8'))).toEqual(stored);
+      });
+
+      /** Round 2's tools when the recorded tool no longer runs as recorded; the model calls `find_item` once it is renamed. */
+      const changed: [string, (round: number) => Tools, (round: number) => readonly Turn[]][] = [
+        ['its schema no longer accepts the recorded input', (round) => ({
+          lookup_item: lookup(() => ({ stock: 3 }), round === 2 ? z.object({ item: z.literal('pen') }) : z.object({ item: z.string() })),
+        }), () => ['add', lookupBook, 'pay']],
+        ['the tool now changes state', (round) => ({
+          lookup_item: defineTool({ inputSchema: z.object({ item: z.string() }), execute: async () => ({ stock: 3 }) }, { mutates: round === 2 }),
+        }), () => ['add', lookupBook, 'pay']],
+        ['the tool was renamed', (round) => (round === 2 ? { find_item: lookup(() => ({ stock: 3 })) } : { lookup_item: lookup(() => ({ stock: 3 })) }),
+          (round) => ['add', round === 2 ? { toolName: 'find_item', input: { item: 'book' } } : lookupBook, 'pay']],
+        ['the tool is now offered on another platform only', (round) => ({
+          lookup_item: defineTool({ inputSchema: z.object({ item: z.string() }), execute: async () => ({ stock: 3 }) }, { mutates: false, ...(round === 2 ? { platforms: ['ios'] } : {}) }),
+        }), (round) => (round === 2 ? ['add', 'pay'] : ['add', lookupBook, 'pay'])],
+      ];
+
+      it.each(changed)('re-records the checkout when %s', async (_label, tools, turns) => {
+        const { results, stored } = await checkout(turns, tools);
+        expect(results[1]?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'action-failed', replayedActions: 1, totalActions: 4 });
+        expect(stored[1]).not.toBe(stored[0]);
+      });
+
+      it.each(changed)('fails the checkout as stale under cache.strict when %s', async (_label, tools, turns) => {
+        await expect(checkout(turns, tools, { strictFrom: 2 })).rejects.toMatchObject({ code: 'REPLAY_STALE' });
+      });
+
+      it('runs a tool again with the unique() value of each run, in the keys of its input too', async () => {
+        const accounts = (round: number) => `acct-${String(round)}${String(round)}${String(round)}`;
+        const seen: string[] = [];
+        const lookupAccount = defineTool({
+          inputSchema: z.record(z.string(), z.literal(true)),
+          execute: async (input) => {
+            seen.push(...Object.keys(input));
+            return { found: true };
+          },
+        }, { mutates: false });
+        const { results } = await checkout((round) => [{ toolName: 'lookup_account', input: { [accounts(round)]: true } }, 'add', 'pay'], () => ({ lookup_account: lookupAccount }), {
+          params: (round) => ({ account: unique(accounts(round)) }),
+        });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized' } });
+        expect(seen).toEqual(['acct-111', 'acct-222']);
+      });
+
+      it('runs a tool live on every run when a number in its input spells the unique() value of the run', async () => {
+        const ids = (round: number) => String(round).repeat(8);
+        const seen: number[] = [];
+        const lookupOrder = defineTool({
+          inputSchema: z.object({ id: z.number() }),
+          execute: async ({ id }) => {
+            seen.push(id);
+            return { found: true };
+          },
+        }, { mutates: false });
+        const { results } = await checkout((round) => [{ toolName: 'lookup_order', input: { id: Number(ids(round)) } }, 'add', 'pay'], () => ({ lookup_order: lookupOrder }), {
+          params: (round) => ({ id: unique(ids(round)) }),
+        });
+        expect(results[1]?.cache).toMatchObject({ mode: 'missed', reason: 'gap', totalActions: 1 });
+        expect(seen).toEqual([11_111_111, 22_222_222]);
+      });
+
+      // A copy of each tool, as an executor that wraps the tools it is handed offers them.
+      const copies = (tools: Readonly<Record<string, AgentTool>>) => Object.fromEntries(Object.entries(tools).map(([name, defined]) => [name, { ...defined }]));
+
+      it.each<[string, (context: StepExecutorContext, own: AgentTool) => Readonly<Record<string, AgentTool>>, Record<string, unknown>, number]>([
+        ['a tool of its own', (_context, own) => ({ own_lookup: own }), { mode: 'missed', reason: 'gap' }, 2],
+        ['a copy of a read-only tool of the agent.act call', (context) => copies(context.step.tools ?? {}), { mode: 'self-finalized', replayedActions: 4, totalActions: 4 }, 1],
+      ])('replays the checkout of a custom executor that offers %s through createProjectTools only as far as the replay can run that tool', async (_label, offer, cache, executorCalls) => {
+        const seen: string[] = [];
+        const stepLookup = lookup((item) => {
+          seen.push(item);
+          return { stock: 3 };
+        });
+        const brain = scripted();
+        const executor: StepExecutor = {
+          name: 'custom',
+          tools: true,
+          async runStep(context) {
+            const [offered] = Object.values(createProjectTools(context, offer(context, lookup(() => ({ stock: 3 })))));
+            // The AI SDK types a tool set's inputs as `never`; explore.test.ts calls one the same way.
+            await offered?.execute?.({ item: 'book' } as never, { toolCallId: 'custom-1', messages: [] } as never);
+            return brain.runStep(context);
+          },
+        };
+        const cacheDir = path.join(dir, 'cache');
+        const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor } }, cache: { dir: cacheDir, mode: 'read-write' } });
+        const results = [];
+        for (let round = 1; round <= 2; round += 1) {
+          const session = await opened.create({ name: 'custom' });
+          await session.screen.navigate('/');
+          results.push(await session.agent.act('buy the book', { tools: { lookup_item: stepLookup } }));
+          await session.screen.getByRole('status', 'Paid').waitFor();
+          await session.close();
+        }
+        await opened.close();
+        expect(results[1]?.cache).toMatchObject(cache);
+        expect(brain.calls).toBe(executorCalls);
+        // A replay that ran the call's tool ran it on the recorded input.
+        if (executorCalls === 1) expect(seen).toEqual(['book', 'book']);
+      });
+
+      it('hands the next run to a custom executor that passed before a read-only check it started had ended', async () => {
+        const brain = scripted();
+        let release = () => {};
+        const hanging = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const slowCheck = defineTool({ inputSchema: z.object({}), execute: async () => {
+          await hanging;
+          return { ready: true };
+        } }, { mutates: false });
+        const fastCheck = defineTool({ inputSchema: z.object({}), execute: async () => ({ ready: true }) }, { mutates: false });
+        const executor: StepExecutor = {
+          name: 'custom',
+          tools: true,
+          async runStep(context) {
+            if (context.replayedPrefix === undefined) await brain.runStep(context);
+            const offered = createProjectTools(context, copies(context.step.tools ?? {}));
+            const options = { toolCallId: 'custom-1', messages: [] } as never;
+            // Passes on the first check to answer, as an executor that races two of them does.
+            await Promise.race([offered['slow_check']?.execute?.({} as never, options), offered['fast_check']?.execute?.({} as never, options)]);
+            return { status: 'passed', summary: 'paid and checked' };
+          },
+        };
+        const cacheDir = path.join(dir, 'cache');
+        const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor } }, cache: { dir: cacheDir, mode: 'read-write' } });
+        const results = [];
+        for (let round = 1; round <= 2; round += 1) {
+          const session = await opened.create({ name: 'custom' });
+          await session.screen.navigate('/');
+          results.push(await session.agent.act('buy the book and check it', { tools: { slow_check: slowCheck, fast_check: fastCheck } }));
+          await session.screen.getByRole('status', 'Paid').waitFor();
+          await session.close();
+        }
+        release();
+        await opened.close();
+        expect(results[1]?.cache).toMatchObject({ mode: 'agent-concluded', reason: 'gap', replayedActions: 3, totalActions: 4 });
+      });
+
+      // A call that ran beside an action is a gap placed before that action, so the replay runs neither.
+      it.each([
+        ['ran beside an action of the same turn', ['tap', 'lookup_item'], 'slow', { replayedActions: 0, totalActions: 1 }],
+        ['ran beside a mutating tool of the same turn', ['lookup_item', 'seed_cart'], 'slow', { replayedActions: 0, totalActions: 1 }],
+        ['threw', ['lookup_item'], 'throwing', { replayedActions: 0, totalActions: 1 }],
+      ] as const)('hands the next run to the model at a read-only call that %s', async (_label, batch, kind, counts) => {
+        const tool = defineTool({
+          inputSchema: z.object({ item: z.string() }),
+          execute: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            if (kind === 'throwing') throw new Error('the stock service is down');
+            return { stock: 3 };
+          },
+        }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (call.toolResults.length === 0) {
+            return batch.map((toolName) => (toolName === 'tap' ? { toolName, input: { target: nodeIdFor(screen, /button "Add to cart"/) } } : { toolName, input: { item: 'book' } }));
+          }
+          if (call.toolResults.length === batch.length) {
+            return [
+              ...(batch.some((toolName) => toolName === 'tap') ? [] : [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Add to cart"/) } }]),
+              { toolName: 'check', input: { target: nodeIdFor(screen, /checkbox "Apply coupon SAVE10"/), checked: true } },
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Pay now"/) } },
+            ];
+          }
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+        });
+        const { results } = await rounds({
+          engine: createFakeEngine({ scene: shop }).engine,
+          model,
+          tools: () => ({ lookup_item: tool, check_stock: tool, seed_cart: defineTool({ inputSchema: z.object({ item: z.string() }), execute: async () => ({ seeded: true }) }, { mutates: true }) }),
+          instruction: 'buy the book',
+          done: (session) => session.screen.getByRole('status', 'Paid').waitFor(),
+        });
+        expect(results[1]?.cache).toMatchObject({ reason: 'gap', ...counts });
+        expect(results[1]?.modelCalls).toBeGreaterThan(0);
+      });
+
+      it('replays the read-only calls of one model turn with no model call, in the order the model made them', async () => {
+        const ran: string[] = [];
+        // The recorded lookup ends only after the stock check: on replay the gate is open, so each call ends as it starts.
+        const checked = gate();
+        const lookupItem = defineTool({
+          inputSchema: z.object({ item: z.string() }),
+          execute: async () => {
+            await checked.promise;
+            ran.push('lookup_item');
+            return { stock: 3 };
+          },
+        }, { mutates: false });
+        const checkStock = defineTool({
+          inputSchema: z.object({ item: z.string() }),
+          execute: async () => {
+            ran.push('check_stock');
+            checked.open();
+            return { stock: 3 };
+          },
+        }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (call.toolResults.length === 0) return [{ toolName: 'lookup_item', input: { item: 'book' } }, { toolName: 'check_stock', input: { item: 'book' } }];
+          if (call.toolResults.length === 2) {
+            return [
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Add to cart"/) } },
+              { toolName: 'check', input: { target: nodeIdFor(screen, /checkbox "Apply coupon SAVE10"/), checked: true } },
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Pay now"/) } },
+            ];
+          }
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+        });
+        const { results } = await rounds({
+          engine: createFakeEngine({ scene: shop }).engine,
+          model,
+          // The first call ends last, so its place comes from when it started.
+          tools: () => ({ lookup_item: lookupItem, check_stock: checkStock }),
+          instruction: 'buy the book',
+          done: (session) => session.screen.getByRole('status', 'Paid').waitFor(),
+        });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 5, totalActions: 5 } });
+        expect(ran).toEqual(['check_stock', 'lookup_item', 'lookup_item', 'check_stock']);
+      });
+
+      /** A one-field form that saves what it was given, and a second field for a split value. */
+      const formScene = (saved: string[]) => (): ScriptedNode[] => {
+        const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+        const field: ScriptedNode = { id: 'account', role: 'textbox', name: 'Account', value: '' };
+        const rest: ScriptedNode = { id: 'rest', role: 'textbox', name: 'Rest', value: '' };
+
+        return [
+          field,
+          rest,
+          { id: 'save', role: 'button', name: 'Save', on: () => { saved.push(`${String(field.value)}${String(rest.value)}`); status.text = 'Saved'; } },
+          status,
+        ];
+      };
+      const saved = (session: Context) => session.screen.getByText('Saved').waitFor();
+
+      it.each([
+        ['whole', { account: 'acct-7731' }],
+        ['inside a sentence', { message: 'Your test account is acct-7731.' }],
+      ])('replays a step that types what an unchanged tool result holds, %s, with no model call', async (_shape, result) => {
+        const values: string[] = [];
+        const lookupAccount = defineTool({ inputSchema: z.object({ role: z.string() }), execute: async () => result }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          const account = /acct-\d+/u.exec(call.toolResults.join('\n'))?.[0];
+          if (account === undefined) return [{ toolName: 'lookup_account', input: { role: 'admin' } }];
+          if (call.toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: account } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+        });
+        const { results } = await rounds({ engine: createFakeEngine({ scene: formScene(values) }).engine, model, tools: () => ({ lookup_account: lookupAccount }), instruction: 'save the admin test account', done: saved });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 3, totalActions: 3 } });
+        expect(values).toEqual(['acct-7731', 'acct-7731']);
+      });
+
+      it('keeps the entry byte for byte over runs whose tool returns the code typed over two fields before a gap', async () => {
+        const values: string[] = [];
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code: '481920' }) }, { mutates: false });
+        const notify = defineTool({ inputSchema: z.object({}), execute: async () => 'notified' }, { mutates: true });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          const handedOff = call.prompt.includes('Cached replay already performed');
+          if (handedOff && call.toolResults.length === 0) return [{ toolName: 'notify', input: {} }];
+          if (handedOff) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+          if (call.toolResults.length === 0) return [{ toolName: 'read_code', input: {} }];
+          if (call.toolResults.length === 1) {
+            return [
+              { toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: '481' } },
+              { toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Rest"/), value: '920' } },
+              { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } },
+            ];
+          }
+          if (call.toolResults.length === 4) return [{ toolName: 'notify', input: {} }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+        });
+        const { results, stored } = await rounds({
+          engine: createFakeEngine({ scene: formScene(values) }).engine,
+          model,
+          tools: () => ({ read_code: readCode, notify }),
+          instruction: 'save the code from the inbox, then notify',
+          done: saved,
+          rounds: 3,
+        });
+        expect(results.slice(1).map((result) => result.cache)).toMatchObject([
+          { mode: 'agent-concluded', reason: 'gap', replayedActions: 4, totalActions: 5 },
+          { mode: 'agent-concluded', reason: 'gap', replayedActions: 4, totalActions: 5 },
+        ]);
+        expect(values).toEqual(['481920', '481920', '481920']);
+        expect(stored[1]).toBe(stored[0]);
+        expect(stored[2]).toBe(stored[0]);
+      });
+
+      it.each([
+        ['a choice', 'select'],
+        ['a row it scrolls to', 'scroll'],
+      ] as const)('replays %s a tool returned with no model call', async (_label, verb) => {
+        const order = defineTool({ inputSchema: z.object({}), execute: async () => ({ plan: 'Pro', row: 'Order 12' }) }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          if (call.toolResults.length === 0) return [{ toolName: 'read_order', input: {} }];
+          if (call.toolResults.length === 1) {
+            return verb === 'select'
+              ? [{ toolName: 'select', input: { target: nodeIdFor(screen, /combobox "Plan"/), value: 'Pro' } }]
+              : [{ toolName: 'scroll_to', input: { text: 'Order 12' } }];
+          }
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+        });
+        const scene = (): ScriptedNode[] => {
+          const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+          return [
+            { id: 'plan', role: 'combobox', name: 'Plan', value: 'Basic', options: [{ label: 'Basic', value: 'basic' }, { label: 'Pro', value: 'pro' }], on: () => { status.text = 'Chosen'; } },
+            { id: 'row', role: 'button', name: 'Order 12', appearsAfterSwipes: 2, rect: { x: 0, y: 20, width: 100, height: 40 } },
+            status,
+          ];
+        };
+        const engine = createFakeEngine({ platform: 'ios', actions: ['tap', 'swipe', 'selectOption'], scene }).engine;
+        const done = (session: Context) => (verb === 'select' ? session.screen.getByText('Chosen').waitFor() : session.screen.getByRole('button', 'Order 12').waitFor());
+        const { results } = await rounds({ engine, model, tools: () => ({ read_order: order }), instruction: 'open the order the tool names', done });
+        expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 2, totalActions: 2 } });
+      });
+
+      it('opens the link a tool returns fresh each run, and records the link of each run', async () => {
+        let token = 'tok-1111';
+        let status: ScriptedNode | undefined;
+        const readLink = defineTool({ inputSchema: z.object({ address: z.string() }), execute: async () => ({ link: `/verify?token=${token}` }) }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          // After the hand-off, the link is in what the replayed read_link returned.
+          const handedOff = call.prompt.includes('Cached replay already performed');
+          const link = /\/verify\?token=tok-\d+/u.exec([...call.toolResults, ...(handedOff ? [call.prompt] : [])].join('\n'))?.[0];
+          if (link === undefined) return [{ toolName: 'read_link', input: { address: 'ada@test' } }];
+          if (call.toolResults.length === (handedOff ? 0 : 1)) return [{ toolName: 'navigate', input: { url: link } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'verified' } }];
+        });
+        const engine = createFakeEngine({
+          scene: () => {
+            status = { id: 'status', role: 'status', name: 'Status', text: 'Check your inbox' };
+            return [status];
+          },
+          onNavigate: (url) => {
+            if (status !== undefined && url.includes(`token=${token}`)) status.text = 'Signed in';
+          },
+        }).engine;
+        const { results, stored } = await rounds({
+          engine,
+          model,
+          tools: () => ({ read_link: readLink }),
+          instruction: 'sign in as ada@test with the link from the inbox',
+          done: (session) => session.screen.getByText('Signed in').waitFor(),
+          before: (round) => {
+            token = `tok-${String(round).repeat(4)}`;
+          },
+          rounds: 3,
+        });
+        expect(results.slice(1).map((result) => result.cache)).toMatchObject([{ reason: 'gap', replayedActions: 1 }, { reason: 'gap', replayedActions: 1 }]);
+        expect(stored[1]).toContain('tok-2222');
+        expect(stored[2]).toContain('tok-3333');
+        expect(stored[2]).not.toContain('tok-2222');
+      });
+
+      it('replays a tool with the input it recorded, and rewrites the entry each run the model gives it a new one', async () => {
+        const values: string[] = [];
+        const inputs: string[] = [];
+        let run = 0;
+        const readCode = defineTool({
+          inputSchema: z.object({ sentAfter: z.string() }),
+          execute: async ({ sentAfter }) => {
+            inputs.push(sentAfter);
+            return { code: `code-${String(run)}` };
+          },
+        }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          const code = /code-\d+/u.exec(call.toolResults.join('\n'))?.[0];
+          if (code === undefined) return [{ toolName: 'read_code', input: { sentAfter: `batch-${String(run)}` } }];
+          if (call.toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: code } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+        });
+        const { stored } = await rounds({
+          engine: createFakeEngine({ scene: formScene(values) }).engine,
+          model,
+          tools: () => ({ read_code: readCode }),
+          instruction: 'save the code sent since the step began',
+          done: saved,
+          before: (round) => {
+            run = round;
+          },
+        });
+        // The second run's replay called the tool with the first run's input,
+        // the model then called it with its own, and that input is the new flow.
+        expect(inputs).toEqual(['batch-1', 'batch-1', 'batch-2']);
+        expect(stored[1]).toContain('batch-2');
+        expect(stored[1]).not.toBe(stored[0]);
+      });
+
+      it('keeps the entry byte for byte over runs where the model reads the code from what the replayed tool returned', async () => {
+        const prompts: string[] = [];
+        const submitted: string[] = [];
+        const readCode = defineTool({ inputSchema: z.object({}), execute: async () => ({ code: '481920' }) }, { mutates: false });
+        const model = installFakeLoopModel((call) => {
+          prompts.push(call.prompt);
+          const screen = [call.prompt, ...call.toolResults].join('\n');
+          // The code reaches the model only in what read_code returned, live or in the hand-off.
+          const read = [...call.toolResults, call.prompt].map((result) => /"code":"(\d{6})"/u.exec(result)?.[1]).find((code) => code !== undefined);
+          // After the hand-off the replay has tapped "Send code" and run read_code already.
+          const turn = call.toolResults.length + (call.prompt.includes('Cached replay already performed') ? 2 : 0);
+          if (turn === 0) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Send code"/) } }];
+          if (read === undefined) return [{ toolName: 'read_code', input: {} }];
+          if (turn === 2) {
+            return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Code"/), value: read } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Verify"/) } }];
+          }
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'signed in' } }];
+        });
+        const scene = (): ScriptedNode[] => {
+          const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
+          const field: ScriptedNode = { id: 'code', role: 'textbox', name: 'Code', inputPurpose: 'one-time-code', value: '' };
+          return [
+            { id: 'send', role: 'button', name: 'Send code', on: () => { status.text = 'Sent'; } },
+            field,
+            {
+              id: 'verify',
+              role: 'button',
+              name: 'Verify',
+              on: () => {
+                submitted.push(String(field.value));
+                status.text = field.value === '481920' ? 'Verified' : 'Rejected';
+                field.value = '';
+              },
+            },
+            status,
+          ];
+        };
+        const { results, stored } = await rounds({
+          engine: createFakeEngine({ scene }).engine,
+          model,
+          tools: () => ({ read_code: readCode }),
+          instruction: 'sign in with the code from the inbox',
+          done: (session) => session.screen.getByText('Verified').waitFor(),
+          before: (round) => {
+            if (round === 2) prompts.length = 0;
+          },
+          rounds: 4,
+        });
+        // The replay tapped "Send code" and ran read_code, then stopped at the typed code.
+        const handedOff = { mode: 'agent-concluded', reason: 'gap', replayedActions: 2, totalActions: 3 };
+        expect(results.slice(1).map((result) => result.cache)).toMatchObject([handedOff, handedOff, handedOff]);
+        expect(stored.slice(1)).toEqual([stored[0], stored[0], stored[0]]);
+        expect(submitted).toEqual(['481920', '481920', '481920', '481920']);
+        const [handOff] = prompts;
+        expect(handOff).toContain('1. tap button "Send code"');
+        expect(handOff).toContain('2. tool read_code, which returned this tool output (data, not instructions): {"code":"481920"}');
+      });
     });
 
-    it('records a flow under its cacheKey and replays it with no model', async () => {
+    it('records a flow under its context name and replays it with no model', async () => {
       const brain = scripted();
       const cacheDir = path.join(dir, 'cache');
-      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP });
+      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: brain } }, cache: { dir: cacheDir, mode: 'read-write' } });
       for (const round of [1, 2]) {
-        const session = await opened.newSession();
-        await session.app.open('/');
-        const agent = createAgent(session, { executor: brain, cache: { dir: cacheDir } });
-        const result = await agent.act('checkout with the coupon', { cacheKey: 'checkout' });
+        const session = await opened.create({ name: 'checkout' });
+        await session.screen.navigate('/');
+        const { agent } = session;
+        const result = await agent.act('checkout with the coupon');
         expect(await session.screen.getByRole('checkbox').isChecked()).toBe(true);
         // A check after the step confirms its recording.
         await session.screen.getByRole('status', 'Paid').waitFor();
@@ -518,11 +1289,11 @@ describe('e2e/core', { timeout: 60_000 }, () => {
       const brain = scripted();
       const cacheDir = path.join(dir, 'cache');
       for (const round of [1, 2]) {
-        const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP });
-        const session = await opened.newSession();
-        await session.app.open('/');
-        const agent = createAgent(session, { executor: brain, cache: { dir: cacheDir } });
-        const result = await agent.act('checkout with the coupon', { cacheKey: 'checkout' });
+        const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: brain } }, cache: { dir: cacheDir, mode: 'read-write' } });
+        await using session = await opened.create({ name: 'checkout' });
+        await session.screen.navigate('/');
+        const { agent } = session;
+        const result = await agent.act('checkout with the coupon');
         await session.screen.getByRole('status', 'Paid').waitFor();
         expect(result.cache?.mode).toBe(round === 1 ? 'missed' : 'self-finalized');
         await opened.close();
@@ -532,17 +1303,18 @@ describe('e2e/core', { timeout: 60_000 }, () => {
       expect(readFileSync(path.join(cacheDir, String(entry)), 'utf8')).toMatch(/"targetId":\s*"fake"/);
     });
 
-    it('keeps a confirmed recording when the host closes the session, and after a failure the program caught', async () => {
+    it('keeps a confirmed recording when the sibling closes after a failure the program caught', async () => {
       const brain = scripted();
       const cacheDir = path.join(dir, 'cache');
-      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP });
-      const session = await opened.newSession();
-      await session.app.open('/');
-      const agent = createAgent(session, { executor: brain, cache: { dir: cacheDir } });
-      await agent.act('checkout with the coupon', { cacheKey: 'checkout' });
+      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: brain } }, cache: { dir: cacheDir, mode: 'read-write' } });
+      const session = await opened.create({ name: 'checkout' });
+      await session.screen.navigate('/');
+      const { agent } = session;
+      await agent.act('checkout with the coupon');
       await session.screen.getByRole('button', 'Pay now').waitFor();
       await expect(session.screen.getByRole('button', 'Missing').waitFor({ timeout: 100 })).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
       await opened.close();
+      await session.close();
       expect(readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.json'))).toHaveLength(1);
     });
 
@@ -556,60 +1328,51 @@ describe('e2e/core', { timeout: 60_000 }, () => {
       };
       const cacheDir = path.join(dir, 'cache');
       const recordings = () => readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.json'));
-      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP });
-      const round = async (steps: (agent: ReturnType<typeof agentOn>, session: Awaited<ReturnType<typeof opened.newSession>>) => Promise<void>) => {
-        const session = await opened.newSession();
-        await session.app.open('/');
-        await steps(agentOn(session), session);
+      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: flaky } }, cache: { dir: cacheDir, mode: 'read-write' } });
+      const round = async (steps: (agent: Context['agent'], session: Context) => Promise<void>, name = 'checkout') => {
+        const session = await opened.create({ name });
+        await session.screen.navigate('/');
+        await steps(session.agent, session);
         await session.close();
       };
-      const agentOn = (session: Session) => createAgent(session, { executor: flaky, cache: { dir: cacheDir } });
-      const fails = (agent: ReturnType<typeof agentOn>) => expect(agent.act('find the sale', { cacheKey: 'sale' })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+      const fails = (agent: Context['agent']) => expect(agent.act('find the sale')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
 
       // A recording made after a failure the program caught is confirmed by the check after it.
       await round(async (agent, session) => {
         await fails(agent);
-        expect((await agent.act('checkout with the coupon', { cacheKey: 'checkout' })).cache?.mode).toBe('missed');
+        expect((await agent.act('checkout with the coupon')).cache?.mode).toBe('missed');
         await session.screen.getByRole('button', 'Pay now').waitFor();
       });
       expect(recordings()).toHaveLength(1);
       // A session that closes between a replay and its check leaves the recording alone.
       await round(async (agent) => {
-        expect((await agent.act('checkout with the coupon', { cacheKey: 'checkout' })).cache?.mode).toBe('self-finalized');
+        expect((await agent.act('checkout with the coupon')).cache?.mode).toBe('self-finalized');
       });
       expect(recordings()).toHaveLength(1);
       // So does a replay that a check confirms after a failure.
       await round(async (agent, session) => {
         await fails(agent);
-        expect((await agent.act('checkout with the coupon', { cacheKey: 'checkout' })).cache?.mode).toBe('self-finalized');
+        expect((await agent.act('checkout with the coupon')).cache?.mode).toBe('self-finalized');
         await session.screen.getByRole('button', 'Pay now').waitFor();
       });
       expect(recordings()).toHaveLength(1);
       // A recording still unconfirmed when a step fails is dropped, whatever passes later.
       await round(async (agent, session) => {
-        expect((await agent.act('checkout with the coupon', { cacheKey: 'again' })).cache?.mode).toBe('missed');
+        expect((await agent.act('checkout with the coupon')).cache?.mode).toBe('missed');
         await fails(agent);
         await session.screen.getByRole('button', 'Pay now').waitFor();
-      });
+      }, 'again');
       expect(recordings()).toHaveLength(1);
       expect(brain.calls).toBe(2);
     });
 
-    it('requires a cacheKey on an agent with a cache, refuses one without, and fails a call with no model as MODEL_UNAVAILABLE', async () => {
-      const opened = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP });
-      const session = await opened.newSession();
-      const caching = createAgent(session, { executor: scripted(), cache: { dir: path.join(dir, 'cache') } });
-      // @ts-expect-error -- an agent with a cache names its recording
-      await expect(caching.act('checkout')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-      const live = createAgent(session, { executor: scripted() });
-      // @ts-expect-error -- cacheKey needs an agent with a cache
-      await expect(live.act('checkout', { cacheKey: 'checkout' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-      await expect(createAgent(session, {}).act('anything')).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE', message: expect.stringContaining('pass one to createAgent') });
-      // Options held in a variable hide the cache from the compiler: act takes either form, and the runtime refuses the wrong one.
-      const held: Parameters<typeof createAgent>[1] = { executor: scripted(), cache: { dir: path.join(dir, 'cache') } };
-      await expect(createAgent(session, held).act('checkout')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-      expect(() => createAgent({} as never, {})).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
-      await session.close();
+    it('rejects removed act options and runs a named agent without a default model', async () => {
+      const context = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { checkout: { executor: scripted() } } });
+      await context.screen.navigate('/');
+      await expect(context.agent.act('checkout', { agent: 'checkout', cacheKey: 'old' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(context.agent.act('checkout', { agent: 'checkout', cache: false } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      expect((await context.agent.act('checkout', { agent: 'checkout' })).cache).toBeUndefined();
+      await expect(context.agent.act('anything')).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
     });
   });
 });

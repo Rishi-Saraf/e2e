@@ -20,7 +20,7 @@ function project() {
   const fixture = createProject({
     'e2e.config.ts': `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 export default {
-  targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
   workers: 1, cache: 'off',
   reporters: ['markdown', { name: 'finished', onRunFinished(run) {
     console.log('finished report:', run.report.run.summary.selected);
@@ -283,31 +283,6 @@ it('rejects an input missing a field required by the published report schema', (
   expect(merged.status).toBe(2);
   expect(merged.stderr).toMatch(/shard-2.*\/run\/environment.*required/);
   expect(existsSync(path.join(fixture.dir, 'merged'))).toBe(false);
-}, 60_000);
-
-it('can merge a report when the engine never produced a screenshot file', () => {
-  const fixture = project();
-  writeFileSync(path.join(fixture.dir, 'e2e.config.ts'), `
-import { defineEngine, ENGINE_SPI_VERSION } from 'e2e/engine';
-const engine = defineEngine({
-  name: 'fake', version: '1.0.0', spiVersion: ENGINE_SPI_VERSION, platform: 'fake',
-  async observe() { throw new Error('no observation required'); },
-  artifacts: { async screenshot() { return 'missing.png'; } },
-});
-export default { targets: [{ name: 'fake', engine }], workers: 1, cache: 'off' };
-`);
-  writeFileSync(path.join(fixture.dir, 'tests/shop.e2e.ts'), `
-import { test } from 'e2e';
-test('records a screenshot', async ({ app }) => { await app.screenshot(); });
-`);
-  const ran = cli(fixture, ['run', '--shard', '1/1', '--output', 'shard-1']);
-  expect(ran.status, ran.stderr).toBe(0);
-  const artifact = report(fixture, 'shard-1').results[0]?.attempts[0]?.artifacts[0];
-  expect(artifact).toMatchObject({ kind: 'screenshot', redaction: 'incomplete' });
-  expect(artifact?.path).toBeUndefined();
-  const merged = cli(fixture, ['merge-reports', 'shard-1', '--output', 'merged']);
-  expect(merged.status, merged.stderr).toBe(0);
-  expect(report(fixture, 'merged').summary.passed).toBe(1);
 }, 60_000);
 
 it('rejects fresh shards with different repeat counts', () => {
@@ -586,7 +561,7 @@ it('warns when a shard used different engine metadata', () => {
   expect(shard(fixture, 2).status).toBe(0);
   const run = report(fixture, 'shard-2');
   const target = run.targets[0]!;
-  target.stateCapability = !target.stateCapability;
+  target.engine.version = `${target.engine.version}-other`;
   const document = { schemaVersion: 'report-1', run };
   assertValidReport(document);
   writeFileSync(path.join(fixture.dir, 'shard-2/report.json'), JSON.stringify(document));

@@ -57,9 +57,9 @@
   },
   "devDependencies": {
     "@e2e-dev/web": "workspace:*",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "e2e": "workspace:*",
-    "notte-sdk": "1.10.27",
+    "notte-sdk": "1.10.32",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },

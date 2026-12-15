@@ -10,7 +10,7 @@ screen
                   group
                     group
                       group
-                        button "Navigate up"
+                        button "Navigate up" content-desc="Navigate up"
                         text "Sequential Onboarding"
                     group
                       group
@@ -19,5 +19,5 @@ screen
                             text "Step 1 of 3"
                             text "Let's start with your email"
                             textbox "e.g. jane@example.com" [focused] #email-input placeholder="e.g. jane@example.com"
-                            group "Continue" #continue-button
+                            group "Continue" #continue-button content-desc="Continue"
                               text "Continue"

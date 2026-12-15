@@ -4,7 +4,7 @@
  * grants them on each context the attempt opens.
  */
 
-import { ConfigurationError, rejectUnknownKeys, type AppPermissionState, type EngineAppInfo } from '@e2e-dev/core/engine';
+import { ConfigurationError, rejectUnknownKeys, type AppPermissionState } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 
 /** The permission names Playwright grants on each browser (playwright-core 1.65). */
@@ -18,28 +18,46 @@ const BROWSER_PERMISSIONS = {
   webkit: ['camera', 'clipboard-read', 'geolocation', 'microphone', 'notifications', 'screen-wake-lock'],
 } as const satisfies Record<BrowserName, readonly string[]>;
 
+/** True for a state `app.permissions` maps a name to. */
+function isPermissionState(state: unknown): state is AppPermissionState {
+  return state === 'grant' || state === 'deny' || state === 'reset';
+}
+
 /**
- * Refuses a permission `browser` cannot grant, and any state but `grant`:
- * Playwright only grants, and Chromium denies every permission a grant
- * leaves out, so neither `deny` nor `reset` can mean what it does on a
- * device. The harness has checked the map's shape and states already.
+ * Checks `app.permissions`: `'all'`, or an object of permission name to
+ * grant, deny, or reset, an `undefined` entry left out. Refuses a permission
+ * `browser` cannot grant, and any state but `grant`: Playwright only grants,
+ * and Chromium denies every permission a grant leaves out, so neither `deny`
+ * nor `reset` can mean what it does on a device.
  */
-export function validatePermissions(targetName: string, browser: BrowserName, permissions: Readonly<Record<string, AppPermissionState>>): void {
-  const where = `target "${targetName}" app.permissions`;
+export function validatePermissions(browser: BrowserName, declared: unknown): void {
+  const where = 'app.permissions';
+  if (declared === undefined || declared === 'all') return;
+  if (typeof declared !== 'object' || declared === null || Array.isArray(declared)) {
+    throw new ConfigurationError('INVALID_CONFIG', `${where} must be 'all' or an object of permission name to grant, deny, or reset`);
+  }
+  const permissions = Object.fromEntries(Object.entries(declared).filter(([, state]) => state !== undefined));
+  for (const [name, state] of Object.entries(permissions)) {
+    if (!isPermissionState(state)) {
+      throw new ConfigurationError('INVALID_CONFIG', `${where}.${name} must be grant, deny, or reset, got ${JSON.stringify(state)}`);
+    }
+  }
   rejectUnknownKeys(`${where} on ${browser}`, permissions, BROWSER_PERMISSIONS[browser]);
   for (const [name, state] of Object.entries(permissions)) {
     if (state !== 'grant') {
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${where}.${name} is ${state}, but a web() target only grants; leave the permission out instead`,
+        `${where}.${name} is ${String(state)}, but a web() target only grants; leave the permission out instead`,
       );
     }
   }
 }
 
-/** The permission names a context on `browser` is granted: each one `browser` grants for `'all'` (`allPermissions`), else the map's names. */
-export function grantedPermissions(browser: BrowserName, app: Pick<EngineAppInfo, 'permissions' | 'allPermissions'>): readonly string[] {
-  return app.allPermissions === true ? BROWSER_PERMISSIONS[browser] : Object.keys(app.permissions ?? {});
+/** The permission names a context on `browser` is granted for the app's declared `permissions`: each one `browser` grants for `'all'`, else the map's granted names. */
+export function grantedPermissions(browser: BrowserName, permissions: unknown): readonly string[] {
+  if (permissions === 'all') return BROWSER_PERMISSIONS[browser];
+  if (typeof permissions !== 'object' || permissions === null) return [];
+  return Object.entries(permissions).filter(([, state]) => state === 'grant').map(([name]) => name);
 }
 
 /**

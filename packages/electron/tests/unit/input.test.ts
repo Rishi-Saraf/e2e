@@ -78,16 +78,17 @@ describe('Keyboard', () => {
   });
 });
 
-describe('the held input of the launch', () => {
-  it('has no default: a keyboard or mouse built without it fails on first use instead of holding input for its own window', async () => {
-    const { target } = recorder();
-    // @ts-expect-error a keyboard built without its launch's HeldInput would hold keys for its own window only
-    const keyboard = new Keyboard(target);
-    await expect(keyboard.down('Shift')).rejects.toThrow(TypeError);
-    const withHeld = new Keyboard(target, new HeldInput());
-    // @ts-expect-error a mouse built without it would hold buttons for its own window only
-    const mouse = new Mouse(target, withHeld);
-    await expect(mouse.down()).rejects.toThrow(TypeError);
+describe('drawing hidden windows', () => {
+  it('shares a screencast across a gesture and screenshot, yielding to video until it stops', async () => {
+    const { target, events } = recorder();
+    const page = new PageTarget('1', target.session, 'file:///1.html');
+    const release = page.keepDrawing();
+    await page.captured(async () => {
+      page.setRecording(true);
+      release();
+      page.setRecording(false);
+    });
+    expect(events.map((event) => event['method'])).toEqual(['Page.startScreencast', 'Page.stopScreencast', 'Page.startScreencast', 'Page.stopScreencast']);
   });
 });
 
@@ -449,6 +450,16 @@ describe('held input shared across windows', () => {
     expect(two.keyboard.holds('Shift')).toBe(true);
     await two.keyboard.press('Shift');
     expect(one.keyboard.holds('Shift')).toBe(false);
+  });
+
+  it('forgets a held key that a native press released, sending nothing', async () => {
+    const { target, events } = recorder();
+    const keyboard = new Keyboard(target, new HeldInput());
+    await keyboard.down('a');
+    keyboard.forget('a');
+    expect(events).toHaveLength(1);
+    await keyboard.down('a');
+    expect(events[1]).toMatchObject({ type: 'keyDown', key: 'a', autoRepeat: false });
   });
 
   it('releases a button held in one window when another window clicks with it, as one mouse does', async () => {

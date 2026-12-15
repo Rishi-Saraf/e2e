@@ -116,6 +116,7 @@ test('opens the cart', async ({ app, screen }) => {
 - アプリは手元のネットワークではなく Revyl のネットワークで動作し、ポートリバースも使えません。`localhost` や手元のネットワークのサーバーにはアクセスできないため、`https` で到達できるサーバーを指定します。
 - Revyl デバイスは動画を記録しません。`--video` などで録画する試行は `UNSUPPORTED_CAPABILITY` で失敗します。証拠の記録には `app.screenshot()` を使ってください。
 - Revyl は座標を指定してテキストを入力します。`fill` を使ってください。`pressSequentially` とフォーカス中のフィールドへの入力は `UNSUPPORTED_CAPABILITY` で失敗します。
+- `press('Backspace')` と `device.keyboard.press('Backspace')` は、削除キーがフォーカス中のフィールドへ入力されるため、どちらのプラットフォームでも `UNSUPPORTED_CAPABILITY` で失敗します。Android では何も送信される前にエラーになります。iOS では、`locator.press('Backspace')` がまずフォーカスされていないフィールドをタップし、フォーカスするだけにとどまります。`clear()` または `fill()` を使ってください。
 - `setAppearance` と `setPermission` は両プラットフォームで動作しますが、Revyl の iOS シミュレーターでは `camera` と `notifications` の権限が拒否されます。`setOrientation` は Android では 4 方向、iOS では `portrait` と `landscape-left` のみ対応します。`setLocation` は iOS で動作し、`clearKeychain` は iOS のみ対応します。
 - 次の `device` メソッドは `UNSUPPORTED_CAPABILITY` で失敗します。`setNetwork`、`setAirplaneMode`、Android の `setLocation`、`clearLocation`、`setBiometrics`、`enrollBiometrics`、`clipboard`、`setClipboard`。`foregroundApp` は Android で、`back` は iOS で失敗します。
 

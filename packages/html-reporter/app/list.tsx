@@ -5,6 +5,7 @@ import {
   formatCost,
   formatDuration,
   formatTokens,
+  loadWarnings,
   matchesSearch,
   onTarget,
   repeatSuffix,
@@ -124,6 +125,7 @@ function RunHeader({ model, counts, target }: { model: ReportModel; counts: Reco
     { label: 'skipped', value: counts.skipped, color: 'bg-status-skipped' },
   ].filter((segment) => segment.value > 0);
   const total = segments.reduce((sum, segment) => sum + segment.value, 0);
+  const warnings = loadWarnings(run);
 
   return (
     <header className="flex flex-col gap-e2e-3">
@@ -148,6 +150,21 @@ function RunHeader({ model, counts, target }: { model: ReportModel; counts: Reco
           <span key={fact}>{fact}</span>
         ))}
       </p>
+      {warnings.length === 0 ? null : (
+        <div role="note" aria-label="System load" className="type-body-s flex gap-e2e-2 border-l-2 border-status-flaky bg-shade-800 px-e2e-2 py-e2e-1 text-shade-200">
+          <span className="pt-e2e-half text-status-flaky">
+            <Icon name="triangle-alert" />
+          </span>
+          <ul className="flex flex-col gap-e2e-half">
+            {warnings.map((warning) => (
+              <li key={`${warning.shard ?? 'run'}:${warning.text}`} className="flex flex-wrap items-baseline gap-x-e2e-1">
+                {warning.shard === undefined ? null : <Tag>{`shard ${warning.shard}`}</Tag>}
+                <span>{warning.text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {run.errors.map((error) => (
         <p key={`${error.code}:${error.message}`} className="type-code-s border-l-2 border-status-failed bg-shade-800 px-e2e-2 py-e2e-1 whitespace-pre-wrap text-shade-200">
           <span className="text-status-failed">{error.code}</span> {error.message}

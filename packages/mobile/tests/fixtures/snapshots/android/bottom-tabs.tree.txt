@@ -14,13 +14,13 @@ screen
                         text "Home" #home-tab-content
                         text "Go to the Actions tab and press the button there."
                         group
-                          tab "⏷, Home" [selected] #tab-home
+                          tab "⏷, Home" [selected] #tab-home content-desc="⏷, Home"
                             text "Home"
                             text "⏷"
-                          tab "⏷, 3, Feed" #tab-feed
+                          tab "⏷, 3, Feed" #tab-feed content-desc="⏷, 3, Feed"
                             text "⏷"
                             text "3"
                             text "Feed"
-                          tab "⏷, Actions" #tab-actions
+                          tab "⏷, Actions" #tab-actions content-desc="⏷, Actions"
                             text "Actions"
                             text "⏷"

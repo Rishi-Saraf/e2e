@@ -206,6 +206,16 @@ describe('templateText and expandText', () => {
 describe('templateTrace and expandTrace', () => {
   const name = (value: string): ParamTemplate[] => [{ pointer: '/name', value }];
 
+  it('never replays a tool input whose keys would collide once a unique() value fills them', () => {
+    const recorded: ActionTrace = {
+      actions: [{ name: 'callTool', summary: 'tool lookup', tool: 'lookup', input: { 'acct-111': true, '{{param:/account}}': false }, outputDigest: 'a'.repeat(64) }],
+      executor: { name: 'test' },
+      summary: 'looked up',
+      startPath: '/',
+    };
+    expect(expandTrace(recorded, [{ pointer: '/account', value: 'acct-111' }])).toBeUndefined();
+  });
+
   it('templates upload paths, so a file named through unique() is re-resolved from each run\'s value', () => {
     const upload = (file: string): ActionTrace => ({
       actions: [

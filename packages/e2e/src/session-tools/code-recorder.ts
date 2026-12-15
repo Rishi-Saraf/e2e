@@ -102,14 +102,18 @@ export class Recorder {
     return this.slots.filter((slot) => slot !== undefined);
   }
 
-  /** `real` as the code holds it: every call on it runs on `real` and is recorded under `text`. */
-  wrap<T extends object>(real: T, text: string, reads = false): T {
+  /**
+   * `real` as the code holds it: every call on it runs on `real` and is
+   * recorded under `text`, or a member under the receiver `receiverOf` names
+   * for its key.
+   */
+  wrap<T extends object>(real: T, text: string, reads = false, receiverOf: (key: string) => string = () => text): T {
     if (reads) this.reading.add(text);
     const known = this.proxies.get(real);
     if (known !== undefined) return known as T;
     // Not `real` itself: a frozen fixture's members could not be answered with their wrappers.
     const proxy = new Proxy(typeof real === 'function' ? () => undefined : {}, {
-      get: (_, key) => (typeof key === 'symbol' ? own(real, key) : this.member(real, key, memberText(text, key))),
+      get: (_, key) => (typeof key === 'symbol' ? own(real, key) : this.member(real, key, memberText(receiverOf(key), key))),
       apply: (_, __, args: unknown[]) => this.call(real, undefined, text, args),
       set: (_, key, value) => Reflect.set(real, key, value, real),
       has: (_, key) => Reflect.has(real, key),
@@ -335,8 +339,8 @@ function own(real: object, key: symbol): unknown {
   return typeof value === 'function' ? (value.bind(real) as unknown) : value;
 }
 
-/** Test API calls that give a value back and still act: a locator's screenshot scrolls the app and leaves a file. */
-const ANSWERING_ACTIONS: ReadonlySet<string> = new Set(['screenshot']);
+/** Test API calls that give a value back and still act: a locator's screenshot scrolls the app and leaves a file, `stopRecording` ends a recording, and a page script may change the page. */
+const ANSWERING_ACTIONS: ReadonlySet<string> = new Set(['screenshot', 'stopRecording', 'evaluate']);
 
 /** The first name of a line's text: the object in scope it starts from. */
 function rootOf(text: string): string {

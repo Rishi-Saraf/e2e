@@ -67,7 +67,7 @@ Look at: `tests/todos.e2e.ts:15`
 
 ## Steps
 
-1. ✓ `app.open` `/todos` (37ms in beforeEach) — `tests/todos.e2e.ts:4`
+1. ✓ `screen.navigate` `/todos` (37ms in beforeEach) - `tests/todos.e2e.ts:4`
 2. ✓ `agent.act` "Add a todo named Milk." (429ms, 2 model calls) — `tests/todos.e2e.ts:12`
    - cache: no replay: nothing recorded for this step yet; recording saved (`.e2e/cache/1227d5a6….json`)
    - type "Milk" into textbox "New todo" (17ms)
@@ -198,8 +198,8 @@ each time the line runs, such as on every pass of a loop.
 ```ts title="tests/checkout.e2e.ts"
 import { test } from '@e2e-dev/web';
 
-test('pays with a card', async ({ app, screen }) => {
-  await app.open('/checkout');
+test('pays with a card', async ({ screen }) => {
+  await screen.navigate('/checkout');
   await screen.pause();
 });
 ```

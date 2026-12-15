@@ -12,7 +12,6 @@ import {
   sanitizeRecordedText,
   sanitizeText,
   setErrorRedactor,
-  withHint,
   serializeError,
   TestError,
   translateEngineError,
@@ -41,6 +40,7 @@ describe('translateProvisioningError', () => {
     );
     expect(cancelled.category).toBe('infrastructure');
     expect(cancelled.code).toBe('CANCELLED');
+    expect(cancelled.message).toBe('browser install cancelled');
   });
 
   it('keeps the category of a harness-classified error', () => {
@@ -151,6 +151,28 @@ describe('serializeError', () => {
     expect(colored.message).toBe('Unauthenticated request');
   });
 
+  it('redacts a value the control-character strip would otherwise reassemble', () => {
+    const secret = 'SECRET-value-9381';
+    const redact = (text: string): string => text.split(secret).join('<secret:api-key>');
+    // A page can put an ANSI escape through the middle of a value; stripping it joins the halves back together.
+    const split = 'SECRET-\u001b[31mvalue-9381';
+    const error = new TestError('ASSERTION_FAILED', `the page showed ${split}`, { details: { observed: split } });
+    const serialized = serializeError(error, { redact });
+    expect(serialized.message).toBe('the page showed <secret:api-key>');
+    expect(serialized.details).toEqual({ observed: '<secret:api-key>' });
+    expect(JSON.stringify(serialized)).not.toContain(secret);
+  });
+
+  it('redacts a stack the control-character strip would otherwise reassemble', () => {
+    const secret = 'SECRET-value-9381';
+    const redact = (text: string): string => text.split(secret).join('<secret:api-key>');
+    const error = new TestError('ASSERTION_FAILED', 'failed');
+    error.stack = 'TestError: failed\n    at page (SECRET-\u001b[31mvalue-9381:1:1)';
+    const serialized = serializeError(error, { redact });
+    expect(serialized.stack).toContain('<secret:api-key>');
+    expect(serialized.stack).not.toContain(secret);
+  });
+
   it('keeps carriage returns in the message, the stack, and the details', () => {
     const error = new TestError('ASSERTION_FAILED', 'line one\r\nline two', { details: { observed: 'a\r\nb' } });
     error.stack = 'TestError: line one\r\nline two\r\n    at test (tests/a.e2e.ts:1:1)';
@@ -173,14 +195,6 @@ describe('sanitizeText', () => {
     expect(sanitizeText('a\r\nb')).toBe('a\uFFFD\nb');
     expect(sanitizeRecordedText('a\r\nb\u0007\u000c\u000e\u001b[31mc')).toBe('a\r\nb\uFFFD\uFFFD\uFFFDc');
     expect(sanitizeRecordedText('failed\rpassed\r\r\nend\r')).toBe('failed\uFFFDpassed\uFFFD\r\nend\uFFFD');
-  });
-});
-
-describe('withHint', () => {
-  it('joins a clause to one line and starts a new line after a paragraph', () => {
-    expect(withHint('nope', 'try this')).toBe('nope; try this');
-    expect(withHint('first line\nsecond line\n\n', 'try this')).toBe('first line\nsecond line\ntry this');
-    expect(withHint('nope', '')).toBe('nope');
   });
 });
 

@@ -181,7 +181,7 @@ direncanakan sengaja ditinggalkan.
 | --- | --- |
 | Bawaan grant-all, nama seperti `bluetooth` dan `storage` | `app.permissions: 'all'`, yang di Android memberikan setiap izin runtime yang dideklarasikan aplikasi, atau terima prompt dengan `device.alert('accept')` |
 | `inputText` dan `pressKey: Enter` tanpa field, `eraseText: N`, `pressKey: backspace`, `tab` | `fill` atau `press` pada locator field; `fill` dengan `inputValue()` yang dipersingkat untuk menghapus; ketuk field berikutnya untuk Tab |
-| `addMedia` | Di simulator iOS, `xcrun simctl addmedia` sebelum `app.open()`; Android belum diperiksa. Lihat "Foto untuk tes pemilih" di bagian [Fixture device](/mobile#the-device-fixture) |
+| `addMedia` | Di simulator iOS, `xcrun simctl addmedia` sebelum `app.open()`; Android belum diperiksa. Lihat "Foto untuk tes pemilih" di bagian [Fixture device](/mobile#control-the-device) |
 | `scrollUntilVisible: { centerElement, visibilityPercentage }` | Tidak ada padanan persis. Setelah terselesaikan, baca `boundingBox()`, lalu `screen.swipe({ direction, momentum: 'slow' })` bila node tidak berada di tengah |
 | Log perangkat dan laporan crash di samping kegagalan | `adb logcat` atau `xcrun simctl spawn <udid> log stream`, dikumpulkan di fixture |
 | `maestro hierarchy` sebagai perintah terminal | Tes satu baris yang memanggil `screen.debug()` |

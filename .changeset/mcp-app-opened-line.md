@@ -2,4 +2,4 @@
 'e2e': patch
 ---
 
-`open_session`'s summary says how the engine opened a pinned app when the engine logged it while opening, such as that it attached to a copy the user already runs, in place of "launched fresh".
+Report how the engine actually opened a pinned app (such as attaching to a running copy) in `open_session`'s summary instead of always saying "launched fresh".

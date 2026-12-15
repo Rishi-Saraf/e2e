@@ -25,44 +25,18 @@ function isCloseRace(reason: unknown): boolean {
 
 /**
  * `DisposableStack`, which the mapper constructs and Node 22 lacks: a stack
- * of cleanups run in reverse on `dispose`, once. Installed only where the
- * runtime has none.
+ * of cleanups run in reverse on `dispose`, once. Only `defer` and `dispose`,
+ * the subset the pinned `chromium-bidi` calls; a mapper bump re-checks its
+ * use. Installed only where the runtime has none.
  */
 function installDisposableStack(): void {
   if ('DisposableStack' in globalThis) return;
-  const dispose: symbol = Symbol.dispose ?? Symbol.for('Symbol.dispose');
   class DisposableStackPolyfill {
     #disposed = false;
     #cleanups: (() => void)[] = [];
 
-    get disposed(): boolean {
-      return this.#disposed;
-    }
-
-    use<T>(value: T): T {
-      if (value !== null && value !== undefined) {
-        const method = (value as Record<symbol, unknown>)[dispose];
-        if (typeof method !== 'function') throw new TypeError('value is not disposable');
-        this.#cleanups.push(() => method.call(value));
-      }
-      return value;
-    }
-
-    adopt<T>(value: T, onDispose: (value: T) => void): T {
-      this.#cleanups.push(() => onDispose(value));
-      return value;
-    }
-
     defer(onDispose: () => void): void {
       this.#cleanups.push(onDispose);
-    }
-
-    move(): DisposableStackPolyfill {
-      const moved = new DisposableStackPolyfill();
-      moved.#cleanups = this.#cleanups;
-      this.#cleanups = [];
-      this.#disposed = true;
-      return moved;
     }
 
     dispose(): void {
@@ -76,10 +50,6 @@ function installDisposableStack(): void {
         }
       }
       this.#cleanups = [];
-    }
-
-    [Symbol.dispose](): void {
-      this.dispose();
     }
   }
   Object.defineProperty(globalThis, 'DisposableStack', { value: DisposableStackPolyfill, writable: true, configurable: true });

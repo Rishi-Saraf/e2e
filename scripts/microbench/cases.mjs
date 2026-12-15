@@ -171,6 +171,28 @@ export const CASES = [
     },
   },
   {
+    name: 'cache/shared-values',
+    description: 'Record a change between two forms with 1,000 different labels and the same value in every field',
+    warmup: 3,
+    iterations: 4,
+    async load(root) {
+      const { describeDelta } = await load(root, 'packages/core/dist/cache/anchors.js');
+      const { MAX_TRACE_ANCHORS } = await load(root, 'packages/core/dist/cache/trace.js');
+      const fields = (prefix) => Array.from({ length: 1_000 }, (_, i) => {
+        const id = String(i);
+        return [id, { ref: { id, revision: 'r' }, role: 'textbox', name: `${prefix} ${i}`, value: '0' }];
+      });
+      const start = fields('Shipping');
+      const end = fields('Billing');
+      const expected = (rows) => rows.slice(0, MAX_TRACE_ANCHORS).map(([, { role, name, value }]) => ({ role, name, value }));
+      return {
+        // Each observation owns a fresh map. Reusing it would hit the projection cache.
+        run: () => describeDelta(new Map(start), new Map(end), false),
+        check: (delta) => assert.deepEqual(delta, { appeared: expected(end), gone: expected(start) }),
+      };
+    },
+  },
+  {
     name: 'locate/catalog',
     description: 'resolveExpression: a role, a text, and a filtered query over a 400-card tree',
     warmup: 15,
@@ -195,6 +217,32 @@ export const CASES = [
       return {
         run: () => expressions.map((expression) => resolveExpression(expression, tree).length),
         check: (counts) => assert.deepEqual(counts, [1, 22, 1]),
+      };
+    },
+  },
+  {
+    name: 'mobile/row-queries',
+    description: 'Resolve echoed labels, scoped text and a descendant filter over 400 mobile rows',
+    warmup: 10,
+    iterations: 15,
+    async load(root) {
+      const { projectSnapshot } = await load(root, 'packages/mobile/dist/nodes.js');
+      const { resolveExpression } = await load(root, 'packages/mobile/dist/locate.js');
+      const rows = Array.from({ length: 400 }, (_, i) => [
+        { index: 2 * i, type: 'Cell', label: 'Details' },
+        { index: 2 * i + 1, parentIndex: 2 * i, type: 'StaticText', label: 'Details' },
+      ]);
+      let id = 0;
+      const { index } = projectSnapshot(rows.flat(), { mintId: () => String(++id) });
+      const cells = { kind: 'query', query: { kind: 'role', value: text('listitem') } };
+      const expressions = [
+        { kind: 'query', query: { kind: 'label', value: text('Details') } },
+        { kind: 'query', query: { kind: 'role', value: text('text') }, scope: cells },
+        { kind: 'filter', source: cells, hasText: text('Sold out') },
+      ];
+      return {
+        run: () => expressions.map((expression) => resolveExpression(expression, index, 'ios').length),
+        check: (counts) => assert.deepEqual(counts, [400, 400, 0]),
       };
     },
   },

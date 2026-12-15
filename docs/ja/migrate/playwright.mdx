@@ -44,11 +44,11 @@ e2e は同じプロジェクト内で Playwright と並行して動かせるた�
 | `projects` | `targets`。それぞれ独立したエンジンインスタンス |
 | `testDir`, `testMatch`, `testIgnore` | プロジェクトルートからの glob を指定する `tests`。先頭の `!` で除外 |
 | `retries`, `workers`, `timeout` | 同名。[デフォルト値は一部異なります](#defaults-that-differ)。`workers` は整数 |
-| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`、`actionTimeout`、`maxDuration`。`maxDuration` の計測はアプリの起動時ではなくテスト開始時から |
-| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass) |
-| `snapshotPathTemplate`, `snapshotDir` | プロジェクトルートからの [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)。`{projectName}` の代わりに `{target}` を使用。`{testDir}`、`{snapshotDir}`、`{testName}` はなし |
+| `expect.timeout`, `use.actionTimeout`, `globalTimeout` | `expect.timeout`、`actionTimeout`、`maxDuration`。`maxDuration` の計測はアプリの起動時ではなくテスト開始時から。`expect` は `e2e` 0.27.0 から利用可能（それ以前のリリースでは `assertionTimeout`） |
+| `expect.toPass` | [`expect.toPass`](/reference/config#expect-topass)（`e2e` 0.27.0 から利用可能、それ以前のリリースではトップレベルの `toPass`） |
+| `snapshotPathTemplate`, `snapshotDir` | プロジェクトルートからの [`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)。`{projectName}` の代わりに `{target}` を使用。`{testDir}`、`{snapshotDir}`、`{testName}` はなし。`e2e` 0.27.0 から利用可能 |
 | `maxFailures`, `use.headless: false` | CLI の `--max-failures <n>` と `--headed` |
-| `ignoreSnapshots` | 同じ。[`ignoreSnapshots`](/reference/config#ignoresnapshots) を参照 |
+| `ignoreSnapshots` | 同じ。[`ignoreSnapshots`](/reference/config#ignoresnapshots) を参照。`e2e` 0.27.0 から利用可能（それ以前のリリースではビジュアルテストにタグを付けて `--exclude-tag` でスキップ） |
 | `reporter`, `outputDir` | `reporters: ['list', 'junit', htmlReporter()]`。`htmlReporter` は `@e2e-dev/html-reporter` から。`dot`、`line`、`json`、`markdown`、`ctrf` も利用可能。出力先は `output`、デフォルトは `.e2e` |
 | `use.viewport`, `deviceScaleFactor`, `locale`, `timezoneId`, `colorScheme`, `reducedMotion`, `userAgent`, `testIdAttribute` | `web({ ... })` 内の同名キー |
 | `use.browserName`, `httpCredentials`, `extraHTTPHeaders` | `web({ browser, basicAuth, headers })`。`basicAuth` と `headers` はアプリのオリジンだけに適用。[`credentialOrigins`](/reference/web#credentialorigins) で追加可能 |
@@ -121,7 +121,7 @@ bunx e2e run --last-failed --action-timeout 5000
 | `getByAltText(alt)` | `getByRole('image', alt)` |
 | `filter({ hasText, hasNotText, has, hasNot })`, `first()`, `last()`, `nth(i)`, `count()`, `or()`, `all()` | 同じ |
 | `page.locator(selector)`, `page.frameLocator(selector)` | `browser` の同名メソッド。CSS、`xpath=`、`>>` による連結に対応 |
-| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`。`getBy*` クエリはロケーター自身に連結可能 |
+| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`（`e2e` 0.27.0 および `@e2e-dev/web` 0.18.0 から利用可能）。`getBy*` クエリはロケーター自身に連結でき、それ以前のリリースでは `'.card >> .close'` のように 1 つのセレクターを指定 |
 | `page.click(selector)`, `page.fill(selector, value)`, `page.waitForSelector(selector)` | `browser.locator(selector).tap()`、`.fill(value)`、`.waitFor()` |
 
 </Accordion>
@@ -149,8 +149,8 @@ bunx e2e run --last-failed --action-timeout 5000
 | ロケーターまたは `expect(page)` マッチャーでの `.not` | ロケーターまたは `expect(browser)` マッチャーで同じ。否定を満たす最初の読み取りで成功 |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`、`toHaveAttribute('class', RegExp)` |
 | `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(browser).toHaveURL()`、`toHaveTitle()` |
-| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `{ fullPage, clip }` を受け取る `expect(screen).toHaveScreenshot()` とロケーター形式。[画像比較](/visual-testing)を参照 |
-| `expect(value)` の `toBe()`、`toEqual()`、`toStrictEqual()`、`toMatchObject()`、`toContain()`、`toContainEqual()`、`toHaveLength()`、`toHaveProperty()`、`toMatch()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects`、`expect.closeTo()`、真偽性と数値のマッチャー | 同じ。[値のマッチャー](/reference/expect#value-matchers)を参照。コレクションに対する `toContain()` は `toContainEqual()` と同じく深い等価性で比較。`toBeNaN()` は `toBe(NaN)` |
+| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `{ fullPage, clip }` を受け取る `expect(screen).toHaveScreenshot()` とロケーター形式。[画像比較](/visual-testing)を参照。オプションは `e2e` 0.27.0 から利用可能で、`fullPage` には `@e2e-dev/web` 0.18.0 または `@e2e-dev/electron` 0.2.0 も必要 |
+| `expect(value)` の `toBe()`、`toEqual()`、`toStrictEqual()`、`toMatchObject()`、`toContain()`、`toContainEqual()`、`toHaveLength()`、`toHaveProperty()`、`toMatch()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects`、`expect.closeTo()`、真偽性と数値のマッチャー | 同じ。[値のマッチャー](/reference/expect#value-matchers)を参照。コレクションに対する `toContain()` は `toContainEqual()` と同じく深い等価性で比較。`toBeNaN()` は `toBe(NaN)`。`toStrictEqual()`、`toContainEqual()`、`toBeInstanceOf()`、`toThrow()`、`.resolves`、`.rejects`、`expect.closeTo()` は `e2e` 0.27.0 から利用可能 |
 | `expect(locator, 'message')`, `expect(page, 'message').toHaveScreenshot()`, `expect(value, 'message')` | 同じ。ページには `expect(screen, 'message')`。メッセージは失敗の先頭に付きます。[ロケーターのマッチャー](/reference/expect#locator-matchers)を参照 |
 | `expect.any()`, `anything()`, `objectContaining()`, `arrayContaining()`, `stringMatching()`, `stringContaining()`, `expect.poll()`, `expect.soft()` | 同じ |
 | `expect.poll(read, { intervals })` | 同じ。[値のポーリング](/reference/expect#polling-a-value)を参照 |
@@ -163,7 +163,7 @@ bunx e2e run --last-failed --action-timeout 5000
 | `page.goto(path)` | `app.open(path)`。オプションを使うなら `browser.goto(url, { waitUntil, timeout })` |
 | `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `browser.back()`、`forward()`、`reload()`、`url()`、`title()`、`setViewport()` |
 | `page.waitForURL(url)` | `browser.waitForURL(url)`。glob、`RegExp`、または完全一致の URL |
-| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })` でレポートに添付。`fullPage` は Web と Electron のみ |
+| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })` でレポートに添付。`fullPage` は Web と Electron のみ。オプションは `e2e` 0.27.0 から利用可能で、`fullPage` には `@e2e-dev/web` 0.18.0 または `@e2e-dev/electron` 0.2.0 も必要 |
 | `locator.screenshot()` | `locator.screenshot(label)` でビューポート内の一致部分をレポートに添付 |
 | テストごとの新しい `context` | 試行ごとに同じ仕組み。`app.restart()` は作り直し、`app.clearState()` はストレージも消去 |
 
@@ -176,8 +176,9 @@ bunx e2e run --last-failed --action-timeout 5000
 | `route.fulfill()`, `continue()`, `fallback()`, `abort()`, `fetch()` | 同じ。各オプションは [`route`](/reference/web) を参照 |
 | `page.waitForResponse(pattern)` | `browser.waitForResponse(pattern)`。同じ URL グロブを使います |
 | `page.on('dialog')`, `page.waitForEvent('download')` | `browser.onDialog('accept')` またはハンドラー。`browser.waitForDownload(() => trigger)` |
-| `page.waitForEvent('popup')` | 新しいタブをアクティブにする `browser.waitForPopup(() => trigger)`。[タブ](/reference/web#tabs)を参照 |
-| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `browser.tabs()`、`browser.newTab()`、`tab.activate()`。`context.on('page')` イベントはなし |
+| `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)` のあと `popup.getByRole(...)`。`screen` は最初のタブのまま。[タブ](/reference/web#tabs)を参照 |
+| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`、`context.newScreen()`、`popup.activate()`。`context.on('page')` イベントはなし。e2e の `context` には Cookie やルートはなく、`browser` にある |
+| 2 人目のユーザー用の `browser.newContext()` | `await context.create({ name: 'reviewer', session: 'reviewer' })`。[1 つのテストで 2 人のユーザーを使う](/authentication#two-users-in-one-test)を参照 |
 | `page.evaluate(fn, arg)` | `browser.evaluate(fn, arg)`。入出力は JSON |
 | `page.webmcp.tools()`、`page.webmcp.callTool(name, input)` | `browser.webmcp` で同じように使えます。起動引数や設定の代わりに `web({ webmcp: true })` を指定します。メインフレームのみが対象です。[WebMCP](/reference/web#webmcp) を参照 |
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `browser.addInitScript()` または `web({ initScripts })`。`browser.emulateMedia()` |
@@ -324,7 +325,6 @@ export const test = base.extend<{ accountPage: AccountPage }>({
 | オプションフィクスチャ、`extend` での `page` や `context` の上書き | フィクスチャ内の `process.env`。別名の新しいフィクスチャ |
 | `const response = await page.goto()` | ページ遷移前に `browser.waitForResponse` を開始 |
 | Playwright の `Reporter` クラス、外部のレポーター | `onEvent` と `onRunFinished` を持つ[カスタムレポーター](/reference/reporters#custom-reporters)。ダッシュボードには `junit.xml` |
-| 2 人目のユーザー用の `browser.newContext()` | `fetch` でアプリの API を呼び、2 人目を操作 |
 | `page.exposeFunction()`, `addStyleTag()`, `innerHTML()`, `page.viewportSize()` | `browser.evaluate` |
 | `routeFromHAR()`, `routeWebSocket()`, `page.setExtraHTTPHeaders()` | エンドポイントやヘッダーごとの `browser.route`。`WebSocket` をスタブにする `browser.addInitScript` |
 | `emulateMedia({ media, forcedColors, contrast })` | - |
@@ -397,7 +397,7 @@ Playwright の `_electron` で Electron アプリを操作するスイートは�
 | `expect(page).toHaveURL(url)`、`toHaveTitle(title)` | `expect(electron).toHaveURL(url)`、`toHaveTitle(title)` |
 | `expect(locator).toHaveClass(cls)` | `expect(electron).toHaveClass(locator, cls)` |
 | `expect(locator).toHaveCSS(name, value)` | `getComputedStyle` を使った `electron.activeWindow().evaluate()` に対する `expect.poll` |
-| `electronApp.waitForEvent('window')` | `await electron.waitForWindow(() => screen.getByRole('button', 'Open').tap())`（新しいウィンドウをアクティブ化）。アプリが自動で開くウィンドウには `await electron.window({ title: 'Settings' })` |
+| `electronApp.waitForEvent('window')` | `const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap())` のあと `settings.getByRole(...)`。`screen` は最初のウィンドウのまま。アプリが自動で開くウィンドウには `await electron.window({ title: 'Settings' })` のあと `const [settings] = await context.screens({ title: 'Settings' })` |
 | `page.on('dialog')` | `await electron.onDialog('accept')`、`'dismiss'`、またはハンドラー |
 | `page.waitForEvent('close')` | `await expect.poll(() => window.isClosed()).toBe(true)` |
 | `page.getByRole`、`getByLabel`、`getByTestId`、`locator(css)` | `screen.getByRole`、`getByLabel`、`getByTestId`、および CSS のみ受け付ける `electron.locator(css)`（`text=`、`:has-text()`、`:visible`、`>>` は非対応）。代わりに `.filter({ hasText })` と `.filter({ has })` を使用 |

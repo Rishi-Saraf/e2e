@@ -18,8 +18,8 @@ import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/
 
 const CODE_SUITE = `import { test, expect } from 'e2e';
 
-test('confirms with the code', async ({ app, agent, screen }) => {
-  await app.open('/one-time-code');
+test('confirms with the code', async ({ agent, screen }) => {
+  await screen.navigate('/one-time-code');
   await agent.act('type the code shown on the page into the code boxes');
   await expect(screen.getByRole('status')).toHaveText('Code verified');
 });
@@ -154,25 +154,22 @@ describe('trace cache: a one-time code typed one digit per box', () => {
     await app?.close();
   });
 
-  it('records every box as a gap and never types the last run\'s code', async () => {
+  it('records the first box as a gap and never types the last run\'s code', async () => {
     const first = await runExisting(project, options());
     expect(first.exitCode).toBe(0);
     const entries = readEntries(project);
     expect(entries).toHaveLength(1);
     const { actions } = entries[0]!.entry.payload;
     // A lone digit is no word of the sentence that shows the code; only the field's
-    // purpose makes each fill this run's data.
-    expect(actions).toHaveLength(6);
-    for (const action of actions) {
-      expect(action).toEqual({ name: 'tool', summary: 'tool type (run-time value)', derived: 'minted-token' });
-    }
+    // purpose makes the fill this run's data. The recording ends at that gap.
+    expect(actions).toEqual([{ name: 'tool', summary: 'tool type (run-time value)', derived: 'minted-token' }]);
 
     const second = await runExisting(project, options());
     expect(second.exitCode).toBe(0);
     expect(records.at(-1)!.calls).toBe(1);
     expect(records.at(-1)!.sawIncorrect).toBe(false);
     const step = resultByTitle(second, 'confirms with the code').attempts.at(-1)!.steps.find((s) => s.api === 'agent.act')!;
-    expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', totalActions: 6 });
+    expect(step.cache).toMatchObject({ mode: 'missed', reason: 'gap', totalActions: 1 });
   }, 240_000);
 });
 
@@ -211,19 +208,15 @@ describe('trace cache: a one-time code typed into each focused box', () => {
     await app?.close();
   });
 
-  it('records every focused digit as a gap on a screen that listed a one-time-code field', async () => {
+  it('records the first focused digit as a gap on a screen that listed a one-time-code field', async () => {
     const first = await runExisting(marked, options());
     expect(first.exitCode).toBe(0);
     const entries = readEntries(marked);
     expect(entries).toHaveLength(1);
     const { actions } = entries[0]!.entry.payload;
-    // Each tap names its box and replays; each digit typed after it is this run's data.
-    expect(actions.filter((action) => action.name === 'typeText')).toEqual([]);
-    const gaps = actions.filter((action) => action.name === 'tool');
-    expect(gaps).toHaveLength(6);
-    for (const gap of gaps) {
-      expect(gap).toEqual({ name: 'tool', summary: 'tool type (run-time value)', derived: 'minted-token' });
-    }
+    // The first tap names its box and replays; the digit typed after it is this run's data, and the recording ends there.
+    expect(actions.map((action) => action.name)).toEqual(['tap', 'tool']);
+    expect(actions[1]).toEqual({ name: 'tool', summary: 'tool type (run-time value)', derived: 'minted-token' });
 
     const second = await runExisting(marked, options());
     expect(second.exitCode).toBe(0);

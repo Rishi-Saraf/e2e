@@ -8,8 +8,8 @@ import { runningSuiteHook } from './test-timeout.ts';
 
 /**
  * Runs `body` as one named step of the running test and returns what it
- * returns. Where no report takes steps (a `beforeAll` or `afterAll` hook, a
- * worker fixture, a hosted session), `body` just runs. Outside a test the
+ * returns. Where no report takes steps (a `beforeAll` or `afterAll` hook, or
+ * a worker fixture), `body` just runs. Outside a test the
  * call is a collection error, and from work a test left running it is
  * cancelled.
  */

@@ -1,9 +1,10 @@
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
 test.describe('test.step', { tags: ['step'] }, () => {
-  test.beforeEach(async ({ app }) => {
+  test.beforeEach(async ({ screen }) => {
     await test.step('Open the todos page', async () => {
-      await app.open('/todos');
+      await screen.navigate('/todos');
     });
   });
 

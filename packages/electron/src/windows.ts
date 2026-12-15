@@ -5,17 +5,9 @@
  * that name a node in one.
  */
 
-import { FIRST_SCREEN, pollCondition, TestError, type EngineScreen, type NodeRef, type OperationContext } from '@e2e-dev/core/engine';
+import { FIRST_SCREEN, TestError, type EngineScreen, type NodeRef } from '@e2e-dev/core/engine';
 import { invalidState, notActionable, stale } from './errors.ts';
-import { answerWithin, Budget } from './budget.ts';
-import type { WindowMatcher } from './fixtures.ts';
 import type { PageTarget } from './page.ts';
-
-/** How long a window gets to say its document's title. */
-const TITLE_MS = 1_000;
-
-/** The least a lookup gives each title read, within the operation's end: one near its deadline still names the windows its miss lists. */
-const TITLE_FLOOR_MS = 100;
 
 /** The observation root's id: one surface, one root, whichever window it reads. */
 export const ROOT_ID = 'window';
@@ -25,9 +17,6 @@ export interface AppWindow {
   readonly page: PageTarget;
   readonly serial: number;
 }
-
-/** Reads the OS window's title of a window's page; undefined for a view with no window of its own. */
-export type WindowTitle = (page: PageTarget) => Promise<string | undefined>;
 
 /**
  * The node id a window's node carries: the window's serial, which of its
@@ -39,7 +28,7 @@ export function nodeId(window: AppWindow, generation: number, id: string): strin
   return `${window.serial}.${generation}.${id}`;
 }
 
-/** The id a window has as a screen (`OperationContext.screen`): its serial, which no later window of the worker gets. */
+/** The id a window has as a screen (`EngineCall.screenId`): its serial, which no later window of the worker gets. */
 export function screenId(window: AppWindow): string {
   return String(window.serial);
 }
@@ -198,10 +187,10 @@ export class Windows {
     const first = this.first();
     return titled
       .filter(({ window }) => this.includes(window))
-      .map(({ window, title: read }) => ({ id: screenId(window), title: read, location: window.page.url(), active: window === shown, first: window === first }));
+      .map(({ window, title: read }) => ({ id: screenId(window), title: read, location: window.page.url(), focused: window === shown, first: window === first }));
   }
 
-  /** Where a call goes, by its `OperationContext.screen`. Never throws: every caller maps `none` and `closed` to its own failure. */
+  /** Where a call goes, by its `EngineCall.screenId`. Never throws: every caller maps `none` and `closed` to its own failure. */
   resolve(screen: string | undefined): CallWindow {
     const open = this.open();
     const window = screen === undefined ? this.current() : screen === FIRST_SCREEN ? this.first() : open.find((each) => screenId(each) === screen);
@@ -235,92 +224,11 @@ export class Windows {
     return window;
   }
 
-  /** The open window at `index`, which closing leaves another open. */
-  closable(index: number): AppWindow {
-    const open = this.open();
-    const window = open[index];
-    if (window === undefined) throw notActionable(`no such window: the app has ${windowCount(open.length)} open`);
-    // The contract keeps the last tab open; for most apps the last window closing quits the app.
-    if (open.length === 1) throw notActionable('this is the app\'s only window; closing it would end the app');
-    return window;
-  }
-
   /** Makes an open window the shown one. */
   activate(window: AppWindow): void {
     if (!this.open().includes(window)) throw new TestError('ACTION_FAILED', 'the window has closed');
     this.showWindow(window);
   }
-
-  /**
-   * What a matcher reads of each window, read at once and answered in the
-   * windows' order, so a window that closes while the titles are read cannot
-   * shift a match onto another. Never rejects.
-   */
-  private describe(windowTitle: WindowTitle, windows: readonly AppWindow[], withinMs: number): Promise<Described>[] {
-    return windows.map(async (window) => {
-      // A window whose renderer crashed, or is busy, never answers: it is listed without a title rather than not at all,
-      // and by the lookup's own time, so a busy window before a match never holds the match past it.
-      const [title = '', own] = await Promise.all([answerWithin(window.page.title(), withinMs), answerWithin(windowTitle(window.page), withinMs)]);
-      return { window, title, ...(own === undefined || own === title ? {} : { windowTitle: own }), url: window.page.url() };
-    });
-  }
-
-  /** The first open window `which` matches, waiting for it to open until a little before the operation's deadline. It is not shown: the caller activates it. */
-  async find(which: WindowMatcher, windowTitle: WindowTitle, operation: OperationContext): Promise<AppWindow> {
-    let described: readonly Described[] = [];
-    let found: AppWindow | undefined;
-    const budget = new Budget(operation, 'electron.window');
-    await pollCondition({
-      deadline: budget.waits,
-      signal: operation.signal,
-      negated: false,
-      evaluate: async () => {
-        // Titles are read only when the matcher names one, and only of the windows at a URL it takes: a busy renderer
-        // elsewhere answers late, and its title decides nothing.
-        const candidates = this.open().filter((window) => matches(which.url, window.page.url()));
-        const reads = which.title === undefined ? candidates.map((window) => Promise.resolve({ window, title: '', url: window.page.url() })) : this.describe(windowTitle, candidates, titleReadMs(budget));
-        const read: Described[] = [];
-        found = undefined;
-        // In the windows' order: the first open window that matches wins, without waiting on a busy one after it.
-        for (const pending of reads) {
-          const each = await pending;
-          read.push(each);
-          // A match that closed while the titles were read is no match; the next read looks again.
-          if (matchesWindow(each, which) && this.open().includes(each.window)) {
-            found = each.window;
-            break;
-          }
-        }
-        described = read;
-        return found !== undefined;
-      },
-      onTimeout: () => {
-        // The titles of the windows at a URL the matcher takes; with no title asked for, or no window at such a URL, the URLs say why.
-        const open = which.title === undefined || described.length === 0 ? this.open().map((window) => window.page.url()) : described.map(({ title }) => title);
-        return notActionable(`no window matches ${describeMatcher(which)}; open: ${open.map((each) => JSON.stringify(each)).join(', ') || 'none'}`);
-      },
-    });
-    if (found === undefined) throw notActionable(`no window matches ${describeMatcher(which)}`);
-    return found;
-  }
-}
-
-/**
- * How long one title read of a lookup gets: what is left of its wait, at
- * least `TITLE_FLOOR_MS` so a read near the wait's end still names the
- * windows, and never past the operation's own end, which the wait leaves a
- * margin before.
- */
-function titleReadMs(budget: Budget): number {
-  return Math.min(TITLE_MS, Math.max(TITLE_FLOOR_MS, budget.waits.remaining()), budget.deadline.remaining());
-}
-
-/** One open window as a matcher reads it. */
-interface Described {
-  readonly window: AppWindow;
-  readonly title: string;
-  readonly windowTitle?: string;
-  readonly url: string;
 }
 
 function windowCount(count: number): string {
@@ -330,17 +238,4 @@ function windowCount(count: number): string {
 /** Whether a window is one the app shows its user: open, and not an inspector the app's own DevTools opened. */
 function isOpen(window: AppWindow): boolean {
   return !window.page.isClosed() && !window.page.url().startsWith('devtools://');
-}
-
-/** Whether a matcher's pattern takes a value: equal to a string, or matched by a pattern; no pattern takes any value. */
-function matches(pattern: string | RegExp | undefined, value: string): boolean {
-  return pattern === undefined || (typeof pattern === 'string' ? value === pattern : new RegExp(pattern.source, pattern.flags).test(value));
-}
-
-function matchesWindow(window: Described, which: WindowMatcher): boolean {
-  return (matches(which.title, window.title) || (window.windowTitle !== undefined && matches(which.title, window.windowTitle))) && matches(which.url, window.url);
-}
-
-function describeMatcher(which: WindowMatcher): string {
-  return [which.title === undefined ? '' : `title ${String(which.title)}`, which.url === undefined ? '' : `url ${String(which.url)}`].filter(Boolean).join(' and ') || 'any window';
 }

@@ -105,7 +105,7 @@ describe('todos', () => {
 | `.should($el => ...)` | Gunakan [`expect(fn).toPass()`](/reference/expect#retrying-a-block) untuk beberapa assertion. Gunakan [`expect.poll`](/reference/expect#polling-a-value) untuk satu nilai yang berubah |
 | `have.text`, `contain`, `have.value`, `have.attr`, `have.length`, `not.exist` | `toHaveText`, `toContainText`, `toHaveValue`, `toHaveAttribute`, `toHaveCount(n)`, `toHaveCount(0)` |
 | `cy.url().should('include', p)`, `cy.title()` | `expect(browser).toHaveURL(/p/)`, `expect(browser).toHaveTitle(t)` |
-| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`browser.name`](/reference/web#name-version), `browser.name === 'firefox'`, `browser.version`. Chrome, Edge, dan Electron semuanya `chromium`. Untuk melewati, gunakan `test.skip(browser.name === 'firefox', reason)` di dalam isi tes |
+| `Cypress.browser.name`, `.family`, `Cypress.isBrowser('firefox')`, `Cypress.browser.version` | [`browser.name`](/reference/web#metadata), `browser.name === 'firefox'`, `browser.version`. Chrome, Edge, dan Electron semuanya `chromium`. Untuk melewati, gunakan `test.skip(browser.name === 'firefox', reason)` di dalam isi tes |
 | `Cypress.platform`, `Cypress.arch` | `process.platform`, `process.arch`. Tes berjalan di Node |
 | `cy.intercept('/api/users', body)` | `browser.route('**/api/users', route => route.fulfill({ json: body }))`, glob URL yang diselesaikan terhadap URL aplikasi |
 | `cy.intercept('POST', '/api/users', body)` | `browser.route({ method: 'POST', url: '**/api/users' }, route => route.fulfill({ json: body }))` |
@@ -181,7 +181,7 @@ Celah Direncanakan ada di roadmap, dan celah Belum ada tidak punya tanggal. Cela
   <Card title="Konsep inti" icon="pen-to-square" href="/core-concepts">
     Tujuan, assertion, dan locator sebagai pengganti selector berskrip.
   </Card>
-  <Card title="Referensi engine web" icon="globe" href="/reference/web#the-browser-fixture">
+  <Card title="Referensi engine web" icon="globe" href="/reference/web#the-browser">
     Route, dialog, unduhan, iframe, dan evaluasi halaman.
   </Card>
 </CardGroup>

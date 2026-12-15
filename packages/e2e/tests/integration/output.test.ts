@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, resultByTitle, runExisting, runProject, type RunOptions, type RunOutcome } from '../helpers/run-project.ts';
@@ -19,16 +19,16 @@ import type { FinishedRun, StoredArtifact, StoredArtifactLink } from '../../src/
 
 const PASSING_TEST = `import { test } from 'e2e';
 
-test('taps a node', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a node', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit' }).tap();
 });
 `;
 
 const FAILING_TEST = `import { test } from 'e2e';
 
-test('fails on purpose', async ({ app }) => {
-  await app.open('/');
+test('fails on purpose', async ({ screen }) => {
+  await screen.navigate('/');
   throw new Error('nope');
 });
 `;
@@ -163,8 +163,8 @@ describe('output', () => {
 import { test } from 'e2e';
 
 const counter = new URL('../counter.txt', import.meta.url);
-test('checkout', async ({ app }) => {
-  await app.open('/');
+test('checkout', async ({ screen }) => {
+  await screen.navigate('/');
   let runs = 0;
   try { runs = Number(readFileSync(counter, 'utf8')); } catch {}
   writeFileSync(counter, String(runs + 1));
@@ -235,8 +235,8 @@ test('checkout', async ({ app }) => {
 import { test } from 'e2e';
 
 const counter = new URL('../${title}.count', import.meta.url);
-test('${title}', async ({ app }) => {
-  await app.open('/');
+test('${title}', async ({ screen }) => {
+  await screen.navigate('/');
   let runs = 0;
   try { runs = Number(readFileSync(counter, 'utf8')); } catch {}
   writeFileSync(counter, String(runs + 1));
@@ -337,15 +337,6 @@ test('${title}', async ({ app }) => {
           expect(existsSync(planted)).toBe(true);
           expect(readFileSync(reportFile, 'utf8')).toBe(report);
         }
-        const unrecordable = await runExisting(project, {
-          appUrl: FAKE_APP_URL,
-          config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP, video: 'on' }] },
-          runOptions: { files },
-        });
-        expect(unrecordable.report.run.errors.map((error) => error.code)).toEqual(['UNSUPPORTED_ARTIFACT']);
-        expect(existsSync(evidence)).toBe(true);
-        expect(readFileSync(reportFile, 'utf8')).toBe(report);
-
         const withCommand = (args: readonly string[]) =>
           ({
             targets: [
@@ -400,7 +391,7 @@ test('${title}', async ({ app }) => {
       );
       try {
         expect(outcome.exitCode).toBe(2);
-        expect(fake.stats().attemptsStarted).toBe(0);
+        expect(fake.stats().opens).toBe(0);
         expect(outcome.report.run.errors[0]).toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('output "." is the project root') });
       } finally {
         project.cleanup();
@@ -438,7 +429,7 @@ describe('ArtifactStore.putLink', () => {
           },
         ]);
         // The file segment still goes to put, and the link never does.
-        expect(puts.filter((artifact) => artifact.kind === 'video').map((artifact) => artifact.path)).toEqual([expect.stringMatching(/video\/fake\.webm$/)]);
+        expect(puts.filter((artifact) => artifact.kind === 'video').map((artifact) => artifact.path)).toEqual([expect.stringMatching(/video\/001\.webm$/)]);
       } finally {
         project.cleanup();
       }

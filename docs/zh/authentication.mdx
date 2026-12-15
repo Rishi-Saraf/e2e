@@ -175,7 +175,7 @@ await agent.act('Connect Stripe with the given key', {
 
 `secrets` 条目可以填入任何可编辑的输入框，请求未配置的机密值会导致步骤失败。由于普通输入框不像密码字段那样会被遮盖，只要值在输入框中可见，截图（包括发送给模型的截图）就会显示该值。`credentials.admin` 和 `secrets.admin` 位于不同的命名空间中。
 
-你也可以将 `secrets.get()` 传给支持它的引擎选项，例如 [`basicAuth`](/web#protected-previews)。参阅[引擎选项中的机密值](/reference/security#secrets-in-engine-options)。
+你也可以将 `secrets.get()` 传给支持它的引擎选项，例如 [`basicAuth`](/web#protected-previews)。参阅[引擎选项中的机密值](/reference/security#secrets-in-app-basicauth)。
 
 ## 为单次运行覆盖值
 
@@ -251,6 +251,34 @@ for (const persona of ['buyer', 'admin'] as const) {
 </Tabs>
 
 每个名称都对应一个 `agents` 条目、一个 `credentials` 条目和一个已保存的会话。如果这些角色不需要单独的会话，可以改为[以多个智能体运行同一个流程](/agents#one-flow-several-personas)。
+
+## 在一个测试中使用两个用户
+
+自 `e2e` 0.27.0 与 `@e2e-dev/web` 0.18.0 起提供。
+
+`context.create()` 向测试添加第二个用户：同一浏览器中的另一个浏览器上下文，拥有独立的 Cookie、`app`、`screen` 和 `agent`。指定它起步所用的已保存会话，并在测试的 `sessions` 选项中列出该会话，使其准备测试先运行。
+
+```ts title="tests/review.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ app, screen, context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await app.open('/documents/42');
+  await reviewer.app.open('/documents/42');
+
+  await screen.getByLabel('Comment').fill('Ready for review');
+  await screen.getByRole('button', 'Post').tap();
+
+  await expect(reviewer.screen.getByText('Ready for review')).toBeVisible();
+});
+```
+
+- 不指定 `session` 时，新上下文以未登录状态启动。
+- 报告会在 `name` 下记录它的步骤和视频，且它随测试结束而关闭。
+- 适用于网页端和 Electron 测试目标。Electron 不保存会话，因此其第二个应用进程从空白数据开始。在桌面端或移动端测试目标上，请改为[在测试内打开第二个宿主](/core)。
+
+名称规则和错误请参阅 [`context.create`](/reference/context#create)。
 
 ## 下一步
 

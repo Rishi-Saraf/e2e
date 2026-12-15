@@ -1,0 +1,210 @@
+---
+title: Test iOS apps on Argent Cloud
+sidebarTitle: Argent Cloud
+description: "Run e2e mobile app tests on Argent Cloud's hosted iOS simulators with @e2e-dev/argent-cloud, which installs your app and releases each machine."
+---
+
+`@e2e-dev/argent-cloud` runs your iOS tests on [Argent Cloud](https://argent.swmansion.com) simulators.
+Each worker gets its own cloud machine and simulator, with your app installed.
+The machine is released when the run ends.
+
+## Requirements
+
+- An Argent Cloud API key.
+- A Mac with Apple silicon, or Linux on x86_64 or arm64 with glibc 2.35 or
+  later, such as Ubuntu 22.04. No Xcode is needed to run tests. Intel Macs
+  are not supported.
+- Your app, built for the iOS simulator.
+
+## Set up
+
+<Steps>
+  <Step title="Install the packages">
+  <CodeGroup>
+  ```bash npm
+  npm install --save-dev e2e @e2e-dev/mobile @e2e-dev/argent-cloud
+  ```
+
+  ```bash pnpm
+  pnpm add -D e2e @e2e-dev/mobile @e2e-dev/argent-cloud
+  ```
+
+  ```bash bun
+  bun add -d e2e @e2e-dev/mobile @e2e-dev/argent-cloud
+  ```
+  </CodeGroup>
+  </Step>
+
+  <Step title="Set your API key">
+  Set `ARGENT_CLOUD_API_KEY` in the environment that runs e2e:
+
+  ```bash
+  export ARGENT_CLOUD_API_KEY=<your key>
+  ```
+
+  In CI, store the key as a secret. Without it, the run fails with
+  `INVALID_CONFIG`.
+  </Step>
+
+  <Step title="Build your app for the simulator">
+  Build a `.app` for the iOS simulator, for example on a Mac:
+
+  ```bash
+  xcodebuild build -scheme HelloApp -sdk iphonesimulator \
+    -destination 'generic/platform=iOS Simulator' \
+    -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+  ```
+
+  The app is at `build/Build/Products/Debug-iphonesimulator/HelloApp.app`.
+  </Step>
+
+  <Step title="Point a target at Argent Cloud">
+  Set `device: argent()` on the mobile engine and `appPath` to your build.
+  This config runs the app from the
+  [with-swiftui example](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui).
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { argent } from '@e2e-dev/argent-cloud';
+
+export default {
+  targets: [{
+    name: 'ios',
+    engine: mobile({ platform: 'ios', device: argent() }),
+    app: {
+      bundleId: 'dev.e2e.examples.swiftui',
+      appPath: 'build/Build/Products/Debug-iphonesimulator/HelloApp.app',
+    },
+  }],
+  workers: 2,
+} satisfies E2EConfig;
+```
+  </Step>
+
+  <Step title="Run the tests">
+  <CodeGroup>
+  ```bash npm
+  npx e2e run
+  ```
+
+  ```bash pnpm
+  pnpm exec e2e run
+  ```
+
+  ```bash bun
+  bunx e2e run
+  ```
+  </CodeGroup>
+
+  The first run on a machine downloads agent-device's iOS runner from GitHub.
+  Later runs start right away.
+  </Step>
+</Steps>
+
+## Test an app flow
+
+Use stable test IDs to fill forms and check their results.
+This test corrects an empty submission and saves a screenshot of the greeting.
+
+```ts title="tests/greeting.e2e.ts"
+import { expect } from 'e2e';
+import { test } from '@e2e-dev/mobile';
+
+test('greets the name you type', async ({ app, screen }) => {
+  await app.open();
+  await screen.getByTestId('greet').tap();
+  await expect(screen.getByTestId('error')).toHaveText('enter a name first.');
+
+  await screen.getByTestId('name').fill('Ada');
+  await screen.getByTestId('greet').tap();
+  await expect(screen.getByTestId('greeting')).toHaveText('hello, Ada!');
+  await screen.screenshot('greeting');
+});
+```
+
+## Choose device options
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `device` | A booted iPhone, else the first iPhone on the newest iOS | Simulator to lease by name, such as `'iPhone 17 Pro'`. |
+| `acquireTimeout` | `600` | Seconds to wait for a free machine. |
+| `reversePorts` | None | Local ports the simulator reaches, such as Metro's `8081`. |
+| `argentCloud` | `ARGENT_CLOUD_BIN`, then the installed client | Path to an `argent-cloud` executable. |
+
+## Run in CI
+
+- Store `ARGENT_CLOUD_API_KEY` as a secret.
+- Cache the runner between jobs, so each job skips the download:
+  - macOS: `~/Library/Caches/e2e-argent/runner-*`
+  - Linux: `$XDG_CACHE_HOME/e2e-argent/runner-*`, by default
+    `~/.cache/e2e-argent/runner-*`
+
+  Cache only the `runner-*` directories. The `logs` directory next to them
+  holds the logs of failed leases, which can include device state from your
+  tests.
+
+## Troubleshooting
+
+<Accordion title="The first run can't download from github.com">
+The first run on a machine downloads agent-device's iOS runner from GitHub.
+The runner comes from [agent-device](https://github.com/callstack/agent-device),
+which publishes it only as a GitHub release, not with its npm package; the
+Argent Cloud client comes from npm. Behind a firewall the run stops before
+leasing a machine, with an error that starts `argent() could not download`.
+
+To fix it, do one of these:
+
+- Allow `github.com` and `release-assets.githubusercontent.com`.
+- Behind a proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1`. Without
+  `NODE_USE_ENV_PROXY`, Node doesn't use the proxy for the download.
+- Copy the runner from a machine that has run the tests:
+  - macOS: `~/Library/Caches/e2e-argent/runner-*`
+  - Linux: `$XDG_CACHE_HOME/e2e-argent/runner-*`, by default
+    `~/.cache/e2e-argent/runner-*`
+</Accordion>
+
+## How it works
+
+<Accordion title="The Argent Cloud client">
+The provider talks to Argent Cloud through `argent-cloud`, Argent Cloud's client.
+
+- The client comes from the `argent-cloud` npm package, which installs with
+  `@e2e-dev/argent-cloud` at the version it's tested with. Its binary for your
+  platform is an optional dependency, so don't install with
+  `--omit=optional`.
+- `@e2e-dev/argent-cloud` is Apache-2.0, but `argent-cloud` is proprietary
+  software of Software Mansion, licensed only for use with Argent and Argent
+  Cloud. See its
+  [license](https://www.npmjs.com/package/argent-cloud?activeTab=code).
+- agent-device's iOS runner is downloaded from github.com on first use,
+  checked against the sha256 that `@e2e-dev/argent-cloud` pins for its
+  agent-device version, and kept in the cache directory above.
+- To use another build, set `ARGENT_CLOUD_BIN` to it. The provider doesn't
+  look for `argent-cloud` on `PATH`.
+</Accordion>
+
+<Accordion title="Machines and cleanup">
+- Each worker that runs tests gets its own `argent-cloud` session, one Argent
+  Cloud machine, and its own agent-device daemon on the test runner.
+- The provider uses the same agent-device version as the mobile engine, and
+  checks it before leasing a machine.
+- Every machine is released when the run finishes or is interrupted. If the
+  test runner process dies first, or the release can't log out, a watchdog
+  releases it.
+- When a lease fails, its logs are kept in the `logs` directory of the cache,
+  readable only by you. The newest 20 are kept.
+- Leave `DEVELOPER_DIR` unset unless it names a full Xcode. Without Xcode,
+  the provider uses a stand-in.
+</Accordion>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Mobile testing" icon="mobile-screen" href="/mobile">
+    Configure app launches, permissions, and mobile locators.
+  </Card>
+  <Card title="Mobile API" icon="code" href="/reference/mobile">
+    Look up the device fixture and provider contract.
+  </Card>
+</CardGroup>

@@ -37,7 +37,7 @@ Redaction matches strings, and screenshots mask secure fields only:
   redacted. A value a sign-in sets in a cookie is not.
 - **Request credentials.** `headers` are sent on every request that starts
   at the app's origin or one in `credentialOrigins` (even requests started
-  by a third-party page), and stay on redirects to any origin. `basicAuth`
+  by a third-party page), and stay on redirects to any origin. `app.basicAuth`
   answers a `401` from those origins, and on WebKit from any origin when one
   of them uses a default port or an IPv6 host. See
   [request credentials](/reference/security#request-credentials).

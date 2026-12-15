@@ -116,7 +116,7 @@ test('shows the home screen', async ({ agent, app, screen }) => {
 | `.atIndex(n)` | `.nth(n)` |
 | `.tap()`、`.tap({ x, y })`、`.longPress()`、`.multiTap(2)`、`.multiTap(3)` | `.tap()`、`.tap({ position: { x, y } })`、`.longPress()`、`.doubleTap()`、`.tap({ count: 3 })` |
 | `.typeText(t)` | `.pressSequentially(t)` |
-| `.replaceText(t)`、`.clearText()`、`.tapReturnKey()` | `.fill(t)`、`.clear()`、`.press('Enter')` |
+| `.replaceText(t)`、`.clearText()`、`.tapReturnKey()`、`.tapBackspaceKey()` | `.fill(t)`、`.clear()`、`.press('Enter')`、`.press('Backspace')`。在 BrowserStack、TestMu AI 或 Revyl 的 Android 设备以及 Revyl iOS 上，Backspace 会报 [`UNSUPPORTED_CAPABILITY`](/reference/mobile#keyboard)：在这些设备上请用 `.fill()` 填入较短的文本 |
 | `.swipe('up', 'fast')` | `.swipe({ direction: 'down', momentum: 'fast' })`。Detox 指定手指移动方向，e2e 指定内容滚动方向 |
 | `list.scroll(200, 'down')` | `list.swipe({ direction: 'down' })`，不带偏移量 |
 | `waitFor(el).toBeVisible().whileElement(list).scroll(...)` | `list.scrollUntilVisible(el)`，Detox 向上滚动时使用 `{ direction: 'up' }` |
@@ -167,7 +167,6 @@ test('shows the home screen', async ({ agent, app, screen }) => {
 | `by.id('x').and(by.text('y'))` | `.filter({ hasText })`，或 `device.locator('id=x label="y"')` |
 | `system.element(by.system.label('Allow'))` | `device.alert('accept' \| 'dismiss')`，或通过 `app.permissions` 避免显示提示 |
 | `.longPressAndDrag()`、`.swipe()` 偏移量 | `.dragTo(target)`、`screen.swipe({ from, to })` |
-| `.tapBackspaceKey()` | 用 `.fill(t)` 填入缩短后的文本 |
 | `.setDatePickerDate()`、`.setColumnToValue()`、`.adjustSliderToPosition()` | `agent.act` 目标，或在滑块上使用 `screen.swipe({ from, to })` |
 | `health`、`homekit`、`speech`、`faceid`、`userTracking` 的 `permissions`；值 `always`、`inuse`、`limited` | 点击提示中的按钮，或使用 `device.alert('accept')` |
 | `device.sendUserNotification()`、`.pinch()` | [`unstable_raw`](/reference/mobile#unstable_raw) 上的 `client.apps.push()`、`client.interactions.pinch()` |

@@ -103,6 +103,7 @@ describe('support helpers', () => {
   it('constrains labels to safe filenames', () => {
     expect(sanitizeFilename('after checkout/1')).toBe('after_checkout_1');
     expect(sanitizeFilename('')).toBe('artifact');
+    expect(sanitizeFilename('..')).toBe('artifact');
     expect(sanitizeFilename('x'.repeat(100))).toHaveLength(64);
   });
 

@@ -2,11 +2,11 @@
 
 import { decodeSync, encodeSync } from '@swc/anyfiles-image';
 import { describe, expect, it } from 'vitest';
-import type { ObservationPixels } from '@e2e-dev/core/lib/engine/surface';
+import type { ScreenPixels } from '@e2e-dev/core/lib/engine/surface';
 import { downscalePixels } from '@e2e-dev/core/lib/agent/pixels';
 
 /** A width by height PNG: white, with a black box at the given rect. */
-function picture(width: number, height: number, box: { x: number; y: number; w: number; h: number }): ObservationPixels {
+function picture(width: number, height: number, box: { x: number; y: number; w: number; h: number }): ScreenPixels {
   const rgba = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
@@ -20,7 +20,7 @@ function picture(width: number, height: number, box: { x: number; y: number; w: 
 }
 
 /** The color of one pixel of a downscaled screenshot, which the runner writes as RGBA. */
-function pixelAt(pixels: ObservationPixels, x: number, y: number): number[] {
+function pixelAt(pixels: ScreenPixels, x: number, y: number): number[] {
   const { width, data, info } = decodeSync(pixels.data, { formats: ['png'] });
   if (info.format !== 'png' || info.colorType !== 'rgba' || info.bitDepth !== 8) throw new Error('expected an 8-bit RGBA PNG');
   const at = (y * width + x) * 4;

@@ -7,7 +7,7 @@ description: 別の UI プラットフォーム向けに、e2e のエンジン�
 
 エンジンは、`e2e/engine` の契約を通して、`screen`、`app`、エージェントの呼び出しを UI プラットフォームにつなぎます。デスクトップアプリ、テレビ、その他のプラットフォームをテストしたい場合に実装します。`@e2e-dev/web` と `@e2e-dev/mobile` も同じ公開 `defineEngine` API を使っており、完全な実装例として参照できます。
 
-このページでは、ランナーのプロセス内で動く TypeScript のエンジンを作ります。別のプロセスや言語で動かすには、[エンジンサーバー](/reference/engine-protocol)を参照してください。
+このページでは、ランナーのプロセス内で動く TypeScript のエンジンを作ります。別のプロセスや言語で動かすには、[エンジンサーバー](/reference/engine)を参照してください。
 
 エンジンが扱うのはユーザーインターフェースだけです。受信箱、データベース、テスト API には、[`test.extend`](/reference/test#your-own-fixtures) でフィクスチャを作ってください。
 
@@ -178,7 +178,7 @@ targets: [{ name: 'phone', engine: hyperdrive({ device: 'iPhone 16' }), app: { b
 
 ## エンジンが提供するフィクスチャ
 
-エンジンは `browser` や `device` のようなフィクスチャを提供できます。テストから見ると、これらは[組み込みフィクスチャ](/reference/test#fixtures)です。各メソッドを `context.fixture` で包むと、呼び出しごとに独自のアーティファクトと失敗情報を持つ `<fixture>.<method>` ステップとして記録できます。フィクスチャは、テストと同じランナープロセス内で動きます。エンジンサーバーでは、フィクスチャを `connectEngine` に渡します。[ホスト側の処理をクライアントに置く](/reference/engine-protocol)を参照してください。
+エンジンは `browser` や `device` のようなフィクスチャを提供できます。テストから見ると、これらは[組み込みフィクスチャ](/reference/test#fixtures)です。各メソッドを `context.fixture` で包むと、呼び出しごとに独自のアーティファクトと失敗情報を持つ `<fixture>.<method>` ステップとして記録できます。フィクスチャは、テストと同じランナープロセス内で動きます。
 
 ```ts
 fixtures: {
@@ -199,7 +199,20 @@ import type { Device } from 'e2e-engine-hyperdrive';
 export const test = base.extend<{ device: Device }>();
 ```
 
-フィクスチャコンテキストは、URL ポリシーの確認、タイムアウト、予算、アーティファクト、ロケーターとアサーションのファクトリーも提供します。たとえば `expect(fixture)` 用の `expectable(target, factory)` があります。[エンジンリファレンス](/reference/engine#contributed-fixtures)を参照してください。
+フィクスチャコンテキストは、URL ポリシーの確認、タイムアウト、予算、アーティファクト、ロケーターとアサーションのファクトリーも提供します。たとえば `expect(fixture)` 用の `expectable(target, factory)` があります。[エンジンリファレンス](/reference/engine#extensions)を参照してください。
+
+## タブ、ウィンドウ、2 人目のユーザー
+
+`e2e` 0.27.0 から利用できます。
+
+タブやウィンドウを持つエンジンは、`list`、`activate`、`close`、および任意の `open` を備えた `screens` を宣言します。これにより、テストは [`context.screens()`](/reference/context) を通じて各画面へアクセスでき、`screen` は最初の画面のままになります。各呼び出しは `OperationContext.screen` に、`list` が返した ID または `FIRST_SCREEN` を指定します。画面に `FIRST_SCREEN` の値である `first` という ID を付けてはいけません。その画面をアクティブにせずに読み取りや操作を行ってください。`screen` が指定されていない場合、エージェントの呼び出しと同様にアクティブな画面へ送られます。
+
+さらに 2 つの任意メンバーがこれを拡張します。
+
+- `members: { context?, screen? }` は、新しいフィクスチャを作る代わりに、ブラウザタブの `url()` のようなメソッドを `context` や各画面に追加します。
+- `sibling()` は同じオプションで新しいハンドルを返し、`context.create()` が隔離された 2 人目のユーザーを開けるようにします。
+
+3 つとも追加的であり、`spiVersion` は `1` のままです。[`e2e/engine` の画面](/reference/engine#screens)を参照してください。
 
 ## ツールセットを公開する
 
@@ -233,8 +246,5 @@ open_session {engine: {package: "kiosk-engine", options: {lane: 2}}}
   </Card>
   <Card title="モバイルエンジンリファレンス" icon="mobile-screen" href="/reference/mobile">
     完全なデバイスエンジンの実装と併せて読みます。
-  </Card>
-  <Card title="エンジンサーバー" icon="network-wired" href="/reference/engine-protocol">
-    別のプロセス、マシン、言語でエンジンを動かします。
   </Card>
 </CardGroup>

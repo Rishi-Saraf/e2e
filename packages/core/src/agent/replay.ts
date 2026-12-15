@@ -13,6 +13,8 @@
  */
 
 import { isRelocatableDescriptor, MAIN_LIST_SHARE, matchedTierRank, relocateDescriptor, relocationGroupCounter, type RelocationFailure, type RelocationResult } from '../cache/relocate.ts';
+import type { CompletedToolCall } from '../cache/recorder.ts';
+import { toolOutputDigest, type ParamTemplate } from '../cache/template.ts';
 import {
   isNodeAction,
   isTapActionName,
@@ -28,7 +30,7 @@ import type { RedactedNode } from './observation.ts';
 import { hasCause } from '../internal/errors.ts';
 import { clampToViewport, containsPoint, type Box } from '../internal/geometry.ts';
 import { sleep } from '../internal/time.ts';
-import type { ScrollDirection } from '../types.ts';
+import type { JsonValue, ScrollDirection } from '../types.ts';
 import {
   isRuntimeHardStop,
   type ExecutorActions,
@@ -37,8 +39,13 @@ import {
 } from './executor.ts';
 import { SETTLE_AFTER, type SettleMode } from './settle-policy.ts';
 
-/** Backoff between looks at the screen while it settles. */
-const RETRY_DELAYS_MS = [100, 300, 600, 1_000, 3_000] as const;
+/**
+ * Backoff between looks at the screen while it settles; the last delay
+ * repeats until `RETRY_TIMEOUT_MS`. Capped at half a second: a capture costs
+ * far less than that, and a tail of seconds read a debounced search or a
+ * slow fetch seconds after it had rendered.
+ */
+export const RETRY_DELAYS_MS = [100, 200, 300, 400, 500] as const;
 
 /** Ceiling on one poll's total wait, inside whatever the deadline allows. */
 const RETRY_TIMEOUT_MS = 15_000;
@@ -63,6 +70,23 @@ export type ObservedScreen = {
 /** The only capture variant that can establish trace targets or anchors. */
 export type SemanticScreen = Extract<ObservedScreen, { kind: 'semantic' }>;
 
+/** One recorded read-only project-tool call handed to the host during replay. */
+export interface ReplayToolCall {
+  readonly name: string;
+  readonly input: JsonValue;
+}
+
+/**
+ * What the host returned from replaying one recorded call: its output as
+ * plain JSON, or why the call cannot replay. A `gap` is this run's data (an
+ * output that cannot be stored); `failed` is a tool that no longer runs as
+ * recorded (gone, renamed, mutating, or with a schema that no longer takes
+ * the recorded input), which a recording made now would not hold.
+ */
+export type ReplayToolResult =
+  | { readonly status: 'ok'; readonly output: JsonValue }
+  | { readonly status: 'gap' | 'failed'; readonly why: string };
+
 /** What the replay engine needs from the dispatch, and nothing more. */
 export interface ReplayHost {
   /** False once any capture in this step loses semantic evidence. */
@@ -73,25 +97,46 @@ export interface ReplayHost {
    * one, and the pacing can never drift from the executor-facing observe.
    */
   observe(mode: SettleMode): Promise<ObservedScreen>;
+  /**
+   * Waits for the screen to settle as `mode` asks before a project tool
+   * runs. Not one of the screens the replay saw on its way to the end
+   * state: the end check measures its evidence from those.
+   */
+  readonly settle: (mode: SettleMode) => Promise<void>;
   /** The step's policed action grammar; targets are fresh-observation ids. */
   readonly actions: ExecutorActions;
+  /** Runs a recorded project tool again. */
+  readonly callTool: (call: ReplayToolCall) => Promise<ReplayToolResult>;
+  /** Records a project-tool call the replay ran and whose output has a digest, whether or not it matched the recording. */
+  readonly commitReplayedTool: (call: CompletedToolCall) => void;
   readonly signal: AbortSignal;
   remainingMs(): number;
 }
+
+/** What the end-state checks read of a host: its screen, and whether the step may still replay. */
+type ScreenHost = Pick<ReplayHost, 'traceEligible' | 'observe' | 'signal' | 'remainingMs'>;
 
 export interface ReplayOutcome {
   /** True when every recorded action executed; the step self-finalizes. */
   readonly completed: boolean;
   readonly executed: number;
   readonly total: number;
-  /** Prose summaries of the executed actions, for the hand-off notice. */
+  /** Prose summaries of the executed actions, for the hand-off notice, one per recorded action from the first. */
   readonly summaries: readonly string[];
+  /** What each read-only tool call the replay ran returned this run, by its place in `summaries`. */
+  readonly toolOutputs: ReadonlyMap<number, JsonValue>;
   /** Present exactly when `completed` is false. */
   readonly stopReason?: ReplayHandOffReason;
   /** The action whose commit state is unknown, on `action-uncertain` only. */
   readonly uncertainAction?: string;
   /** On a `gap` at a typed value: the rule that made the value this run's data. */
   readonly derived?: DerivedReason;
+  /**
+   * On a `gap` at a read-only project-tool call: the tool, and whether it
+   * returned other output than recorded, threw, or cannot replay, since its
+   * output holds a secret or cannot be cached.
+   */
+  readonly toolStop?: { readonly tool: string; readonly kind: 'changed' | 'threw' | 'uncacheable' };
   /** The recorded action the replay stopped at, one-based, and what went wrong there when more than the reason says. */
   readonly stoppedAt?: ReplayStop;
 }
@@ -171,7 +216,7 @@ function pointEnd({ point, within }: TracePointEnd): PointEnd {
     : { point, within: { descriptor: within.target, fx: within.fx, fy: within.fy } };
 }
 
-function planCall(action: RecordedAction, actions: ExecutorActions): PlannedCall {
+function planCall(action: Exclude<RecordedAction, { readonly name: 'callTool' }>, actions: ExecutorActions): PlannedCall {
   if (isNodeAction(action)) {
     const { name, modifiers } = action;
     return {
@@ -280,6 +325,8 @@ export interface ReplayOptions {
    * action left goes unseen.
    */
   readonly looksBeforeFree?: () => boolean;
+  /** The step's `unique()` values, which a recorded tool output digest holds as placeholders (`toolOutputDigest`). */
+  readonly templates?: readonly ParamTemplate[];
 }
 
 /** Replays one trace until it completes or diverges. */
@@ -289,31 +336,73 @@ export async function replayTrace(
   options: ReplayOptions = {},
 ): Promise<ReplayOutcome> {
   const summaries: string[] = [];
+  const toolOutputs = new Map<number, JsonValue>();
   const total = trace.actions.length;
   let current: ReplayStop | undefined;
   const stop = (stopReason: ReplayHandOffReason, partial?: string, why?: string): ReplayOutcome => {
     const stoppedAt = current === undefined ? undefined : { ...current, ...(why === undefined ? {} : { why }) };
     if (partial !== undefined) summaries.push(partial);
-    return { completed: false, executed: summaries.length, total, summaries, stopReason, ...(stoppedAt === undefined ? {} : { stoppedAt }) };
+    return { completed: false, executed: summaries.length, total, summaries, toolOutputs, stopReason, ...(stoppedAt === undefined ? {} : { stoppedAt }) };
   };
 
   let previous: RecordedAction | undefined;
+  // The start capture serves the first action's look, until a tool runs: it took as long as it took.
+  let initial = options.initial;
   for (const [position, action] of trace.actions.entries()) {
     current = { index: position + 1, summary: action.summary };
     if (!host.traceEligible) return stop('action-failed');
-    const planned = planCall(action, host.actions);
-    if (planned.kind === 'gap') {
-      return { ...stop('gap'), ...(planned.derived === undefined ? {} : { derived: planned.derived }) };
+    if (action.name === 'callTool') {
+      // A tool reads no screen, but what the action before it set off (a
+      // code "Send code" mailed) must land before the tool looks for it.
+      if (previous !== undefined && previous === trace.actions[position - 1]) {
+        try {
+          const mode = SETTLE_AFTER[previous.name].look;
+          await host.settle(mode);
+        } catch (cause) {
+          if (isReplayFatal(cause, host.signal)) throw cause;
+          return stop('action-failed', undefined, firstLine(cause));
+        }
+        if (!host.traceEligible) return stop('action-failed');
+      }
+      initial = undefined;
+      let result: ReplayToolResult;
+      try {
+        result = await host.callTool({ name: action.tool, input: action.input });
+      } catch (cause) {
+        if (isReplayFatal(cause, host.signal)) throw cause;
+        // A tool that throws may work on the next run: a gap, never stale.
+        // Its message is the project's own and may quote what the tool read,
+        // a secret split over lines included, so no part of it is kept.
+        return { ...stop('gap', undefined, 'tool threw'), toolStop: { tool: action.tool, kind: 'threw' } };
+      }
+      if (result.status !== 'ok') {
+        return result.status === 'gap'
+          ? { ...stop('gap', undefined, result.why), toolStop: { tool: action.tool, kind: 'uncacheable' } }
+          : stop('action-failed', undefined, result.why);
+      }
+      const outputDigest = toolOutputDigest(result.output, options.templates ?? []);
+      if (outputDigest === undefined) return { ...stop('gap', undefined, 'tool output cannot be cached'), toolStop: { tool: action.tool, kind: 'uncacheable' } };
+      // The call ran either way: it is recorded, and the executor is handed what it returned.
+      host.commitReplayedTool({ tool: action.tool, input: action.input, output: result.output });
+      toolOutputs.set(position, result.output);
+      // A changed output is this run's data, as a fresh code is: a gap.
+      if (outputDigest !== action.outputDigest) return { ...stop('gap', action.summary, 'tool output changed'), toolStop: { tool: action.tool, kind: 'changed' } };
+      summaries.push(action.summary);
+      continue;
     }
     // The look before this action: the start capture serves the first one;
     // after that, the previous action's settle policy says how far a fresh
     // capture settles.
     const look: Look =
       previous === undefined
-        ? options.initial === undefined
+        ? initial === undefined
           ? HELD_STILL
-          : { kind: 'in-hand', screen: options.initial }
+          : { kind: 'in-hand', screen: initial }
         : { kind: 'capture', settle: SETTLE_AFTER[previous.name].look };
+    const planned = planCall(action, host.actions);
+    if (planned.kind === 'gap') {
+      return { ...stop('gap'), ...(planned.derived === undefined ? {} : { derived: planned.derived }) };
+    }
     // Repeats of a folded scroll done before it failed moved the screen: the
     // hand-off counts them as executed, so the executor is not told the
     // screen is untouched.
@@ -404,7 +493,7 @@ export async function replayTrace(
     summaries.push(action.summary);
     previous = action;
   }
-  return { completed: true, executed: summaries.length, total, summaries };
+  return { completed: true, executed: summaries.length, total, summaries, toolOutputs };
 }
 
 /**
@@ -418,7 +507,7 @@ export async function replayTrace(
  * the live state; only runtime hard stops propagate.
  */
 export async function verifyEndState(
-  host: ReplayHost,
+  host: ScreenHost,
   holds: (screen: SemanticScreen) => boolean,
   options: { readonly waitMs?: number; readonly initial?: SemanticScreen } = {},
 ): Promise<boolean> {
@@ -895,7 +984,7 @@ type Look =
 /** A fresh look that proves the screen holds still: the first look of a replay without a start capture, and the look after an action that moved the screen. */
 const HELD_STILL: Look = { kind: 'capture', settle: 'held-still' };
 
-function firstLook(host: ReplayHost, look: Look): Promise<ObservedScreen> {
+function firstLook(host: ScreenHost, look: Look): Promise<ObservedScreen> {
   switch (look.kind) {
     case 'in-hand':
       return Promise.resolve(look.screen);
@@ -916,7 +1005,7 @@ function firstLook(host: ReplayHost, look: Look): Promise<ObservedScreen> {
  * (the step's start capture) is read as it is.
  */
 async function pollSettled<T>(
-  host: ReplayHost,
+  host: ScreenHost,
   probe: (screen: SemanticScreen) => T | undefined,
   look: Look,
 ): Promise<T | undefined> {

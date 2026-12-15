@@ -1,0 +1,256 @@
+---
+title: सर्विसें
+description: "आपके ऐप को जिन डिपेंडेंसी की ज़रूरत है, जैसे ईमेल API, OAuth प्रोवाइडर, या डेटाबेस, उन्हें ऐप चलने से पहले शुरू करें और अपने टेस्ट में इस्तेमाल करें।"
+---
+
+सर्विस ऐसी डिपेंडेंसी शुरू करती है जिसकी आपके ऐप को ज़रूरत होती है, जैसे ईमेल API,
+OAuth प्रोवाइडर, या डेटाबेस। सर्विसें आपके ऐप के शुरू होने से पहले शुरू होती हैं और ऐप
+बंद होने के बाद बंद होती हैं। आप इन्हें `e2e run`, `e2e explore`, और
+[`e2e mcp`](#services-in-e2e-mcp) में इस्तेमाल कर सकते हैं।
+
+## सर्विस डिफ़ाइन करें
+
+`defineService` में `start` के लिए एक async generator इस्तेमाल करें। `yield` से पहले
+डिपेंडेंसी शुरू करें, वह ऑब्जेक्ट yield करें जिसकी आपके कॉन्फ़िग और टेस्ट को ज़रूरत है,
+और क्लीनअप `yield` के बाद रखें। आप जो कुछ भी शुरू या बंद करें, उसे `signal` पास करें,
+ताकि स्टार्टअप कैंसल होने या [टाइमआउट](#timeouts-and-cancellation) खत्म होने पर वह
+इंतज़ार करना बंद कर दे।
+
+```ts title="services/email.ts" expandable
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { text } from 'node:stream/consumers';
+import { setTimeout } from 'node:timers/promises';
+import { defineService } from 'e2e';
+
+type Email = {
+  to: string;
+  subject: string;
+};
+
+export const email = defineService({
+  async *start({ signal }) {
+    const emails: Email[] = [];
+
+    const server = createServer(async (request, response) => {
+      emails.push(JSON.parse(await text(request)));
+      response.end();
+    });
+
+    server.listen({ port: 0, host: '127.0.0.1', signal });
+
+    await once(server, 'listening', { signal });
+
+    const serverAddress = server.address();
+
+    if (serverAddress === null || typeof serverAddress === 'string') {
+      throw new Error('The email server has no TCP address.');
+    }
+
+    const received = (address: string) => emails.filter((message) => message.to === address);
+
+    yield {
+      url: `http://127.0.0.1:${serverAddress.port}`,
+      createInbox: () => ({ address: `${randomUUID()}@example.com` }),
+      received,
+      waitForEmail: async (address: string, { subject }: { subject: RegExp }) => {
+        for (let attempt = 0; attempt < 100; attempt++) {
+          const match = received(address).find((message) => subject.test(message.subject));
+
+          if (match !== undefined) {
+            return match;
+          }
+
+          await setTimeout(100);
+        }
+
+        throw new Error(`no email to ${address} with a subject matching ${subject} arrived within 10 seconds`);
+      },
+    };
+
+    server.close();
+
+    await once(server, 'close');
+  },
+});
+```
+
+## ऐप को सर्विस दें
+
+अपने कॉन्फ़िग में `services` के अंदर सर्विस जोड़ें, और `env` फ़ंक्शन से उसका पता ऐप को
+पास करें:
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { email } from './services/email.ts';
+
+export default defineConfig({
+  projectId: 'dev.example.signup',
+  services: { email },
+  targets: [
+    {
+      name: 'web',
+      engine: web(),
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          args: ['app/server.mjs'],
+          env: async ({ services }) => ({
+            PORT: '{port}',
+            EMAIL_API_URL: services.email.url,
+          }),
+        },
+      },
+    },
+  ],
+});
+```
+
+सर्विसें `services` में अपनी key के क्रम में शुरू होती हैं और उल्टे क्रम में बंद होती
+हैं।
+
+`env` फ़ंक्शन हर रन में एक बार कॉल होता है, सर्विसें शुरू होने के बाद और कोई भी ऐप
+कमांड शुरू होने से पहले। `env` के बाकी नियमों के लिए कॉन्फ़िग रेफ़रेंस में
+[`command`](/reference/config#command) देखें।
+
+यहाँ `satisfies E2EConfig` की जगह [`defineConfig`](/reference/config#defineconfig)
+इस्तेमाल करें, ताकि `env` में `services` का टाइप आपके कॉन्फ़िग से आ सके।
+
+## टेस्ट में सर्विस इस्तेमाल करें
+
+`services` फ़िक्स्चर को टाइप करने के लिए अपने कॉन्फ़िग का टाइप `test.extend` को पास
+करें:
+
+```ts title="tests/fixtures.ts"
+import { test as base } from 'e2e';
+import type config from '../e2e.config.ts';
+
+export const test = base.extend<{}, {}, typeof config>({});
+```
+
+आप `services` को टेस्ट, हुक और दोनों स्कोप के फ़िक्स्चर में इस्तेमाल कर सकते हैं:
+
+```ts title="tests/signup.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('signing up sends one welcome email', async ({ app, screen, services }) => {
+  const inbox = await services.email.createInbox();
+
+  await app.open('/');
+  await screen.getByRole('textbox', { name: 'Email' }).fill(inbox.address);
+  await screen.getByRole('button', { name: 'Sign up' }).click();
+
+  const email = await services.email.waitForEmail(inbox.address, { subject: /welcome/i });
+
+  expect(email.subject).toContain('Welcome');
+  expect(await services.email.received(inbox.address)).toHaveLength(1);
+});
+```
+
+हर वर्कर को yield किए गए डेटा की एक कॉपी मिलती है। आप जो भी फ़ंक्शन yield करते हैं वह
+टेस्ट में async फ़ंक्शन बन जाता है, इसलिए `services.email.createInbox()` एक प्रॉमिस
+लौटाता है। जब कोई टेस्ट उसे कॉल करता है, तो जिस प्रोसेस ने सर्विसें शुरू की थीं वही
+असली फ़ंक्शन चलाता है और रिज़ल्ट की एक कॉपी वापस भेजता है। `e2e run` में यह रनर
+प्रोसेस होता है, और `e2e mcp` में सर्वर।
+
+`e2e run` और `e2e explore` में सारे वर्कर एक ही सर्विस इंस्टेंस शेयर करते हैं, इसलिए
+एक टेस्ट दूसरे टेस्ट के भेजे ईमेल देख सकता है। अगर आप दो टेस्ट के बीच किसी शेयर्ड
+सर्विस को रीसेट करते हैं
+(जैसे `afterEach` में सारे ईमेल हटा देना), तो आप उसी समय दूसरे वर्कर में चल रहे टेस्ट
+का डेटा भी हटा देते हैं। इसकी जगह सर्विस से हर टेस्ट को एक यूनीक ID दिलाएँ और उस ID
+के हिसाब से हर टेस्ट का डेटा अलग रखें। ऊपर वाले टेस्ट में `createInbox()` एक यूनीक पते
+वाला इनबॉक्स लौटाता है, और टेस्ट सिर्फ़ उसी पते पर आए ईमेल पढ़ता है।
+
+## एजेंट टूल में सर्विस इस्तेमाल करें
+
+एजेंट टूल भी किसी सर्विस को कॉल कर सकता है। `tools` की एंट्री को ऐसा फ़ंक्शन बना दें
+जो `{ services }` लेता हो (`e2e` 0.27.0 से उपलब्ध), जैसा
+[टूल से सर्विस इस्तेमाल करें](/tools#use-a-service-from-a-tool) में दिखाया गया है।
+
+## सर्विस क्या yield कर सकती है
+
+किसी भी शेप का एक प्लेन ऑब्जेक्ट yield करें। इसके अंदर का डेटा
+[`v8.serialize`](https://nodejs.org/api/v8.html#v8serializevalue) से कॉपी होता है।
+इसके अंदर ये चीज़ें चलती हैं:
+
+- प्लेन ऑब्जेक्ट, ऐरे, मैप और सेट किसी भी गहराई तक नेस्ट हो सकते हैं।
+- स्ट्रिंग, नंबर, बूलियन, bigint, `null`, `undefined`, डेट, रेगुलर एक्सप्रेशन, बिल्ट-इन
+  एरर (जैसे `TypeError`), `ArrayBuffer`, और टाइप्ड ऐरे (जैसे `Buffer`) अपना टाइप
+  बनाए रखते हैं।
+- फ़ंक्शन प्लेन ऑब्जेक्ट और ऐरे में किसी भी गहराई पर हो सकते हैं, लेकिन किसी मैप या सेट
+  के अंदर नहीं।
+
+कोई भी दूसरी वैल्यू रिजेक्ट हो जाती है। अगर आपके पास किसी कस्टम क्लास का इंस्टेंस है,
+तो टेस्ट को जो डेटा और फ़ंक्शन चाहिए उन्हें एक प्लेन ऑब्जेक्ट में निकाल लें।
+
+`defineService` के साथ ज़्यादातर रिजेक्ट होने वाली वैल्यू टाइप एरर देती हैं (जैसे
+`URL`, `Promise`, कॉलबैक लेने वाला फ़ंक्शन, या किसी `Map` या `Set` के अंदर का फ़ंक्शन)।
+सिर्फ़ डेटा फ़ील्ड वाला कोई क्लास इंस्टेंस, या आपकी अपनी `Error` सबक्लास का इंस्टेंस
+टाइप चेक तो पास कर लेता है (TypeScript क्लास नहीं, स्ट्रक्चर मिलाता है), लेकिन रन
+शुरू होते समय `INVALID_SERVICE_VALUE` के साथ फ़ेल हो जाता है।
+
+yield किए गए फ़ंक्शन के चलते समय `this` की वैल्यू `undefined` होती है। अगर कोई
+मेथड `this` पर निर्भर है, तो उसे ऐरो फ़ंक्शन में रैप करें (जैसे
+`sent: () => inbox.sent()`)। जब आप टेस्ट में कोई सर्विस फ़ंक्शन कॉल करते हैं, तो उसके
+आर्गुमेंट और रिटर्न वैल्यू ऊपर दिए गए किसी भी डेटा टाइप के हो सकते हैं, लेकिन उनमें
+फ़ंक्शन नहीं हो सकते।
+
+## टाइमआउट और कैंसलेशन
+
+जो सर्विस शुरू या बंद होने में धीमी है, उसे ज़्यादा समय चाहिए हो सकता है।
+`defineService` को जो ऑब्जेक्ट पास करते हैं, उस पर मिलीसेकंड में टाइमआउट सेट करें:
+
+- `startupTimeout`: `start` को `yield` तक पहुँचने के लिए कितना समय मिल सकता है।
+  डिफ़ॉल्ट 60 सेकंड है।
+- `shutdownTimeout`: `yield` के बाद के कोड को पूरा होने के लिए कितना समय मिल सकता है।
+  डिफ़ॉल्ट 10 सेकंड है।
+
+स्टार्टअप तब कैंसल होता है जब:
+
+- `e2e run`, `e2e explore`, या `e2e mcp` में Ctrl+C दबाया जाए।
+- `e2e mcp` में `open_session` कॉल कैंसल हो जाए, और कोई दूसरा सेशन उन्हीं सर्विसों का
+  इंतज़ार न कर रहा हो।
+
+जब स्टार्टअप कैंसल होता है या कोई टाइमआउट खत्म हो जाता है, तो `start` को पास किया गया
+`signal` अबॉर्ट हो जाता है। पूरी लिस्ट के लिए
+[`ServiceStartContext`](/reference/config#service) देखें।
+
+## जब कोई सर्विस फ़ेल हो जाए
+
+फ़ेलियर कोड की लिस्ट [एरर रेफ़रेंस](/reference/errors#runner-codes) में है:
+
+- `SERVICE_START_FAILED`: जो सर्विसें पहले से शुरू हो चुकी हैं, e2e उन्हें बंद कर देता
+  है। रन फ़ेल हो जाता है, या `e2e mcp` `open_session` को फ़ेल कर देता है।
+- `INVALID_SERVICE_VALUE`: [सर्विस क्या yield कर सकती है](#what-a-service-can-yield)
+  देखें।
+- `SERVICE_STOP_FAILED`: रन क्लीनअप एरर के साथ फ़ेल हो जाता है। `e2e mcp` में आखिरी
+  सेशन की क्लोज़ समरी में यह एक क्लीनअप लाइन की तरह जुड़ जाता है।
+
+## e2e mcp में सर्विसें
+
+`e2e mcp` किसी कॉन्फ़िग फ़ाइल की सर्विसें तब शुरू करता है जब उस पर पहला सेशन खुलता है,
+और जब आखिरी सेशन बंद होता है तब उन्हें बंद कर देता है। उस फ़ाइल पर चलने वाले सारे सेशन
+इन्हें शेयर करते हैं। अगर उस पर सेशन खुले रहते समय आप कॉन्फ़िग एडिट करें, तो चल रही
+सर्विसें नहीं बदलतीं। सर्विसों में किए गए आपके बदलाव तब लागू होते हैं जब उस फ़ाइल का
+आखिरी सेशन बंद हो जाए और कोई नया सेशन खुले।
+
+## लोकल API एम्युलेटर चलाएँ
+
+आप किसी थर्ड-पार्टी API को एम्युलेट करने वाले किसी भी पैकेज को सर्विस की तरह चला सकते
+हैं। Resend, GitHub, Stripe, Google, Twilio, Slack और AI प्रोवाइडर वाले उदाहरणों के
+लिए [emulate](/integrations/emulate) देखें।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="फ़िक्स्चर लिखना" icon="puzzle-piece" href="/fixtures">
+    हर टेस्ट से पहले टेस्ट डेटा सेट अप करें और बाद में क्लीन अप करें।
+  </Card>
+  <Card title="कॉन्फ़िग रेफ़रेंस" icon="code" href="/reference/config#services">
+    `services` key और `env` फ़ंक्शन।
+  </Card>
+</CardGroup>

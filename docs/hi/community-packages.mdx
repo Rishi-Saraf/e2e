@@ -1,0 +1,82 @@
+---
+title: कम्युनिटी पैकेज
+description: "थर्ड-पार्टी टूल, इंजन, और रिपोर्टर ढूँढें जो e2e को एक्सटेंड करते हैं, और अपना कम्युनिटी पैकेज या इंटीग्रेशन सबमिट करें।"
+---
+
+कम्युनिटी पैकेज e2e को टूल, इंजन, और रिपोर्टर के साथ एक्सटेंड करते हैं। इन्हें e2e की कोर टीम नहीं, बल्कि इनके मेंटेनर मेंटेन और सपोर्ट करते हैं। लिस्ट में शामिल होने का मतलब समर्थन नहीं है।
+
+सपोर्टेड e2e वर्ज़न और सेटअप की ज़रूरतों के लिए हर पैकेज का डॉक्यूमेंटेशन देखें। नीचे दिए गए वर्ज़न उस पब्लिश्ड पैकेज का रिकॉर्ड हैं जिसे हर एंट्री जोड़ते समय चेक किया गया था, e2e टीम के किए हुए कम्पैटिबिलिटी टेस्ट नहीं।
+
+## पैकेज ढूँढें
+
+### `e2e-cige`
+
+[CIGE](https://www.amazon.science/publications/cige-an-agentic-ai-test-case-standard) टेस्ट केस को `agent.act` और `agent.assert` के ज़रिए JSON के रूप में चलाता है। इसमें रन समरी और फ़ेल होते टेस्ट ठीक करने वाले एजेंटों के लिए चेक शामिल हैं।
+
+मेंटेनर: [Vivek Krishna](https://github.com/vivekkrishna)। वर्ज़न `0.1.0` `e2e >=0.21.0 <1` डिक्लेयर करता है।
+
+[npm](https://www.npmjs.com/package/e2e-cige) · [रिपॉज़िटरी और सेटअप](https://github.com/vivekkrishna/cige)
+
+### `@appduct/e2e`
+
+टेस्ट फ़िक्स्चर या एजेंट स्टेप से MCP पर किसी ऐप के Appduct टूल कॉल करता है। वेब, iOS सिम्युलेटर, और Android एम्युलेटर टारगेट सपोर्ट करता है।
+
+मेंटेनर: [Callstack](https://github.com/callstackincubator/appduct)। वर्ज़न `0.16.0` `e2e >=0.21.0 <1` और `ai ^7.0.0` डिक्लेयर करता है।
+
+[npm](https://www.npmjs.com/package/@appduct/e2e) · [रिपॉज़िटरी और सेटअप](https://github.com/callstackincubator/appduct/tree/main/packages/e2e)
+
+### `@mobai-app/e2e`
+
+असली iOS और Android डिवाइस, सिम्युलेटर, एम्युलेटर, और डिवाइस फ़ार्म के लिए MobAI डिवाइस इंजन और डैशबोर्ड रिपोर्टर जोड़ता है।
+
+मेंटेनर: [MobAI](https://github.com/MobAI-App)। वर्ज़न `0.1.3` `e2e >=0.19.0 <1` डिक्लेयर करता है।
+
+[npm](https://www.npmjs.com/package/@mobai-app/e2e) · [रिपॉज़िटरी और सेटअप](https://github.com/MobAI-App/mobai-e2e)
+
+### `@testdino/e2e`
+
+टेस्ट केस, रीट्राई, स्टेप, एरर, कंसोल आउटपुट, स्क्रीनशॉट, और वीडियो TestDino को रिपोर्ट करता है।
+
+मेंटेनर: [TestDino](https://testdino.com)। वर्ज़न `1.1.0` `e2e >=0.16.0 <1` डिक्लेयर करता है। सेलेक्शन और रीरन कमांड के लिए e2e `0.19.0` या उसके बाद का वर्ज़न चाहिए।
+
+[npm](https://www.npmjs.com/package/@testdino/e2e) · [डॉक्यूमेंटेशन](https://docs.testdino.com/cli/testdino-e2e)
+
+### `@testomatio/reporter`
+
+अपने `@testomatio/reporter/e2e` एडैप्टर के ज़रिए e2e के नतीजे Testomat.io को भेजता है।
+
+मेंटेनर: [Testomat.io](https://github.com/testomatio)। वर्ज़न `2.23.0` में यह एडैप्टर शामिल है। इसके उदाहरण में `e2e ^0.21.0` इस्तेमाल होता है; पैकेज कोई e2e पीयर रेंज डिक्लेयर नहीं करता।
+
+[npm](https://www.npmjs.com/package/@testomatio/reporter) · [रिपॉज़िटरी और उदाहरण](https://github.com/testomatio/reporter/tree/2.x/example/e2e)
+
+### `@waitcher/cli`
+
+आपकी रिपॉज़िटरी के `*.e2e.ts` टेस्ट शेड्यूल पर Waitcher मॉनिटर के तौर पर चलाता है, और रन फ़ेल होने पर अलर्ट भेजता है। ब्राउज़र टेस्ट Chromium के साथ `@e2e-dev/web` इस्तेमाल करते हैं; API टेस्ट `e2e` इस्तेमाल करते हैं। Waitcher एक होस्टेड कमर्शियल सर्विस है जिसमें फ़्री प्लान मिलता है, और CLI का लाइसेंस प्रोप्राइटरी है।
+
+मेंटेनर: [Sławomir Radzymiński](https://github.com/slawekradzyminski)। 19 नवंबर 2026 को पब्लिश हुआ वर्ज़न `0.2.28` `e2e 0.24.0` और `@e2e-dev/web 0.16.1` पर टेस्ट चलाता है।
+
+[npm](https://www.npmjs.com/package/@waitcher/cli) · [डॉक्यूमेंटेशन और उदाहरण](https://waitcher.dev/docs/repository-workflow)
+
+## संबंधित इंटीग्रेशन ढूँढें
+
+e2e टीम [होस्टेड ब्राउज़र और डिवाइस इंटीग्रेशन](/integrations), [GitHub रिपोर्टर](/github), और [बिल्ट-इन रिपोर्टर](/reference/reporters) मेंटेन करती है।
+
+ऐप्लिकेशन सूट और प्रोवाइडर उदाहरणों के लिए [कम्युनिटी और पार्टनर उदाहरण](https://e2e.com/examples) देखें। इनमें [Limrun का ऐप-फ़्लो उदाहरण](https://github.com/limrun-inc/testerarmy-e2e-limrun) और [Notte का ब्राउज़र प्रोवाइडर उदाहरण](https://github.com/nottelabs/notte/tree/main/examples/e2e) शामिल हैं।
+
+## अपना पैकेज जोड़ें
+
+[इस पेज को एडिट करने](https://github.com/e2e-inc/e2e/edit/main/docs/community-packages.mdx) के लिए एक पुल रिक्वेस्ट खोलें। इसमें ये जानकारी दें:
+
+- पैकेज का नाम, पब्लिश्ड पैकेज का लिंक, और उसकी रिपॉज़िटरी या डॉक्यूमेंटेशन।
+- यह e2e के साथ कैसे इंटीग्रेट होता है इसका छोटा डिस्क्रिप्शन, सोर्स या इस्तेमाल के उदाहरण के साथ।
+- मेंटेनर, सपोर्टेड प्लेटफ़ॉर्म, और e2e कम्पैटिबिलिटी की ज़रूरतें।
+- इस एंट्री के लिए चेक किया गया वर्ज़न और पब्लिश होने की तारीख़।
+
+डिस्क्रिप्शन तथ्यों पर आधारित रखें। पैकेज की दिक्कतें उसके मेंटेनर को रिपोर्ट करें। ऐप्लिकेशन उदाहरण [उदाहरण कंट्रीब्यूशन गाइड](https://github.com/e2e-inc/e2e/blob/main/examples/CONTRIBUTING.md) के ज़रिए सबमिट करें।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="कस्टम टूल" href="/tools">एजेंट को ऐप से जुड़े खास एक्शन दें।</Card>
+  <Card title="फ़िक्स्चर" href="/fixtures">टेस्ट के बीच सेटअप और रिसोर्स शेयर करें।</Card>
+</CardGroup>

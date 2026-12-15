@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { OperationContext, SemanticNode } from '@e2e-dev/core/lib/engine/contract';
+import type { EngineCall, SemanticNode } from '@e2e-dev/core/lib/engine/index';
 import type { E2EConfig } from '../../src/index.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
@@ -35,36 +35,36 @@ function reported(outcome: RunOutcome, title: string) {
 
 const MISSING_LOCATOR_TEST = `import { test } from 'e2e';
 
-test('taps a button that is not there', async ({ app, screen }) => {
-  await app.open('/');
+test('taps a button that is not there', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 `;
 
 const WAIT_FOR_NEAR_MISS_TEST = `import { test } from 'e2e';
 
-test('waits for a button named a little differently', async ({ app, screen }) => {
-  await app.open('/');
+test('waits for a button named a little differently', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submits the order' }).waitFor({ timeout: 300 });
 });
 `;
 
 const TEARDOWN_TEST = `import { test } from 'e2e';
 
-test.afterEach(async ({ app }) => {
-  await app.open('/after');
+test.afterEach(async ({ screen }) => {
+  await screen.navigate('/after');
 });
 
-test('fails, then tears down', async ({ app, screen }) => {
-  await app.open('/');
+test('fails, then tears down', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 `;
 
 const WRONG_EXPECTATION_TEST = `import { test, expect } from 'e2e';
 
-test('expects the wrong count', async ({ app, screen }) => {
-  await app.open('/');
+test('expects the wrong count', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button')).toHaveCount(2, { timeout: 200 });
 });
 `;
@@ -72,13 +72,13 @@ test('expects the wrong count', async ({ app, screen }) => {
 /** Two ids that once shared an artifact directory: the space in the first title percent-encodes to `%20`, and both `%20` and `_20` sanitize to `_20`. */
 const COLLIDING_TITLES_TEST = `import { test } from 'e2e';
 
-test('artifact a', async ({ app, screen }) => {
-  await app.open('/');
+test('artifact a', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 
-test('artifact_20a', async ({ app, screen }) => {
-  await app.open('/');
+test('artifact_20a', async ({ screen }) => {
+  await screen.navigate('/');
   await screen.getByRole('button', { name: 'Submit now' }).tap();
 });
 `;
@@ -161,7 +161,7 @@ describe('failure evidence', () => {
         expect(failure.nodes).toBe(text.trim().split('\n').length);
         const shot = attempt.artifacts.find((artifact) => artifact.id === failure.screenshot)!;
         expect(shot.kind).toBe('screenshot');
-        expect(fake.operations.some((operation) => operation.method === 'artifacts.screenshot(failure)')).toBe(true);
+        expect(fake.operations.some((operation) => operation.method === 'artifacts.screenshot')).toBe(true);
       } finally {
         project.cleanup();
       }
@@ -178,7 +178,7 @@ describe('failure evidence', () => {
         expect(reported(outcome, 'fails, then tears down').attempts.at(-1)?.failure?.screen).toBeDefined();
         const methods = fake.operations.map((operation) => operation.method);
         const evidenceObserve = methods.indexOf('observe');
-        const teardownNavigate = methods.findIndex((method) => method.startsWith('session.open(') && method.includes('/after'));
+        const teardownNavigate = methods.findIndex((method) => method.startsWith('navigate(') && method.includes('/after'));
         expect(evidenceObserve).toBeGreaterThan(-1);
         expect(teardownNavigate).toBeGreaterThan(evidenceObserve);
       } finally {
@@ -229,7 +229,7 @@ describe('failure evidence', () => {
         expect(attempt.failure?.screen).toBeDefined();
         expect(attempt.failure?.screenshot).toBeDefined();
         expect(attempt.failure?.candidates).toBeUndefined();
-        expect(fake.operations.some((operation) => operation.method.startsWith('artifacts.screenshot('))).toBe(true);
+        expect(fake.operations.some((operation) => operation.method === 'artifacts.screenshot')).toBe(true);
       } finally {
         project.cleanup();
       }
@@ -240,7 +240,7 @@ describe('failure evidence', () => {
   it.each([
     [
       'honors its cancellation',
-      (operation: OperationContext) =>
+      (operation: EngineCall) =>
         new Promise<void>((_, reject) => operation.signal.addEventListener('abort', () => reject(new Error('observe cancelled')))),
     ],
     ['ignores its cancellation', () => new Promise<void>(() => undefined)],

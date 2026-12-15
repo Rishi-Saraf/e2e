@@ -9,7 +9,7 @@
  * none of them keeps a count of its own.
  */
 
-import type { OperationContext } from '../engine/surface.ts';
+import type { EngineCall } from '../engine/surface.ts';
 import { timestamp } from '../internal/ids.ts';
 import type { Deadline } from '../internal/time.ts';
 import type { StepMetrics, StepModelInfo } from '../run/steps.ts';
@@ -197,7 +197,7 @@ export class StepAccounting {
   }
 
   /** One engine operation: `actionTimeout`, capped by the step clock. */
-  operation(): OperationContext {
+  operation(): EngineCall {
     return this.stamped(boundedOperation(this.runtime.engine, this.runtime.engine.actionTimeout, this.deadline));
   }
 
@@ -207,14 +207,14 @@ export class StepAccounting {
    * it but the replay's own relocation, which polls, so an engine may act the
    * way it does for a deterministic step instead of settling for a model.
    */
-  actionOperation(): OperationContext {
+  actionOperation(): EngineCall {
     return this.stamped(
       boundedOperation(this.runtime.engine, Math.min(this.runtime.engine.actionTimeout, MAX_TARGETED_ACTION_MS), this.deadline),
     );
   }
 
   /** Every operation inside a replayed span is the test's, navigation included; outside it, the agent's. */
-  private stamped(operation: OperationContext): OperationContext {
+  private stamped(operation: EngineCall): EngineCall {
     return this.inReplay ? { ...operation, origin: 'test' } : operation;
   }
 

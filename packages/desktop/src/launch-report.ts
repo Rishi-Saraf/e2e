@@ -45,5 +45,22 @@ export function handOffClause(lead: string, before: readonly number[]): string {
   if (copies.length === 0) return '';
   const one = copies.length === 1;
   const running = one ? `a copy of it was already running (process ${copies[0]})` : `copies of it were already running (processes ${copies.join(', ')})`;
-  return `${lead}${running}, and an app that runs one copy at a time hands the launch to ${one ? 'that copy' : 'a running copy'} and exits. If this app does, quit the running ${one ? 'copy' : 'copies'} first, or work in ${one ? 'it' : 'one'} from an e2e mcp session with desktop({ attach: true }): otherwise the engine drives only a copy it launched`;
+  return `${lead}${running}, and an app that runs one copy at a time hands the launch to ${one ? 'that copy' : 'a running copy'} and exits. If this app does, quit the running ${one ? 'copy' : 'copies'} first, or drive ${one ? 'it' : 'one'} with desktop({ attach: true }): otherwise the engine drives only a copy it launched`;
+}
+
+/**
+ * What a copy that ran before a launch `open` refused may explain, after
+ * `lead`; empty when none of `before` still runs. An app that always runs,
+ * such as Finder, refuses a second copy (`Launchd job spawn failed`), and
+ * only attaching reaches the one that runs. The refusal has other causes,
+ * so that stays a condition. Attaching gives the running copy no launch
+ * arguments, so a target that declares some is told to drop them first.
+ */
+export function secondCopyClause(lead: string, before: readonly number[], launchArguments: boolean): string {
+  const copies = before.filter(alive);
+  if (copies.length === 0) return '';
+  const one = copies.length === 1;
+  const running = one ? `a copy of it is already running (process ${copies[0]})` : `copies of it are already running (processes ${copies.join(', ')})`;
+  const attach = launchArguments ? 'remove the target\'s launchArguments, which no running copy can be given, and work' : 'work';
+  return `${lead}${running}, and an app that always runs, such as Finder, starts no second copy. If this app does, ${attach} in the running ${one ? 'copy' : 'one'} from an e2e mcp session with desktop({ attach: true })`;
 }

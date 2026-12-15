@@ -8,7 +8,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { EngineError, type VideoFile } from '@e2e-dev/core/engine';
+import { EngineError } from '@e2e-dev/core/engine';
 import { answerWithin } from './budget.ts';
 import type { PageTarget } from './page.ts';
 
@@ -33,6 +33,12 @@ interface Size {
   readonly height: number;
 }
 
+/** A finished recording: its file, and when it started, as an ISO timestamp. */
+export interface RecordedVideo {
+  readonly file: string;
+  readonly startedAt: string;
+}
+
 /** The window being recorded, and how to stop its screencast. */
 interface Source {
   readonly page: PageTarget;
@@ -49,17 +55,17 @@ export class Recorder {
   private readonly absolute: string;
 
   /**
-   * `relative` is the file under the attempt's artifacts. `allowed` says
+   * `relative` is the file under `directory`. `allowed` says
    * whether a window's pixels may be kept: frames of one that may not are
    * dropped, and the video holds the frame before.
    */
   constructor(
     private readonly ffmpeg: string,
-    artifactsDir: string,
+    directory: string,
     private readonly relative: string,
     private readonly allowed: (page: PageTarget) => boolean,
   ) {
-    this.absolute = path.join(artifactsDir, relative);
+    this.absolute = path.join(directory, relative);
   }
 
   /** Records `page` from now on, or nothing when the app shows no window. */
@@ -91,13 +97,14 @@ export class Recorder {
       const taken = this.allowed(page) ? encoder.frame(Buffer.from(frame.data, 'base64')) : Promise.resolve();
       void taken.then(() => session.send('Page.screencastFrameAck', { sessionId: frame.sessionId })).catch(() => undefined);
     });
-    page.recording = true;
+    page.setRecording(true);
     this.source = {
       page,
       stop: async () => {
         off();
-        page.recording = false;
-        await answerWithin(session.send('Page.stopScreencast'), STOP_SCREENCAST_MS);
+        const stopped = session.send('Page.stopScreencast');
+        page.setRecording(false);
+        await answerWithin(stopped, STOP_SCREENCAST_MS);
       },
     };
     const source = this.source;
@@ -106,7 +113,7 @@ export class Recorder {
     } catch {
       // A window that closed as it was shown: the next one shown is recorded.
       off();
-      page.recording = false;
+      page.setRecording(false);
       this.source = undefined;
       return;
     }
@@ -120,10 +127,10 @@ export class Recorder {
   }
 
   /**
-   * Ends the recording and returns its file, or nothing when no window was
-   * ever shown.
+   * Ends the recording and returns its file, by its absolute path, or
+   * nothing when no window was ever shown.
    */
-  async stop(): Promise<readonly VideoFile[]> {
+  async stop(): Promise<readonly RecordedVideo[]> {
     return await this.withinCloseTime(async () => {
       await this.settleSwitching();
       const { source, encoder, startedAt } = this;
@@ -140,7 +147,7 @@ export class Recorder {
           throw new EngineError('ENGINE_FAILURE', `the video ${this.relative} could not be finalized: ${cause instanceof Error ? cause.message : String(cause)}`, { retryable: false, cause });
         });
       }
-      return existsSync(this.absolute) ? [{ path: this.relative, startedAt }] : [];
+      return existsSync(this.absolute) ? [{ file: this.absolute, startedAt }] : [];
     });
   }
 

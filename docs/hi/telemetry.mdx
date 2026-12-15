@@ -1,0 +1,272 @@
+---
+title: टेलीमेट्री
+description: "जानें कि e2e CLI कौन सा गुमनाम यूसेज डेटा भेजता है, क्या कभी नहीं भेजता, वह कहाँ जाता है, और टेलीमेट्री से ऑप्ट-आउट कैसे करें।"
+"og:image": "https://e2e.com/docs/images/og/telemetry.png?v=723dc5172f"
+"twitter:image": "https://e2e.com/docs/images/og/telemetry.png?v=723dc5172f"
+---
+
+`e2e` CLI गुमनाम यूसेज डेटा भेजता है: लोग कौन सी कमांड, इंजन, और फ़ीचर इस्तेमाल
+करते हैं, और रन कहाँ फ़ेल होते हैं। टेलीमेट्री डिफ़ॉल्ट रूप से चालू होती है। यह
+गिनती और वर्ज़न भेजती है, टेस्ट का कंटेंट, ऐप का कंटेंट, या क्रेडेंशियल कभी नहीं।
+
+## ऑप्ट-आउट करें
+
+इनमें से किसी भी एक से टेलीमेट्री बंद हो जाती है:
+
+<CodeGroup>
+```bash npm
+npx e2e telemetry disable   # saved in ~/.config/e2e/telemetry.json
+export E2E_TELEMETRY_DISABLED=1          # for a shell or a CI job
+export DO_NOT_TRACK=1                    # the cross-tool convention
+```
+
+```bash pnpm
+pnpm exec e2e telemetry disable   # saved in ~/.config/e2e/telemetry.json
+export E2E_TELEMETRY_DISABLED=1          # for a shell or a CI job
+export DO_NOT_TRACK=1                    # the cross-tool convention
+```
+
+```bash bun
+bunx e2e telemetry disable   # saved in ~/.config/e2e/telemetry.json
+export E2E_TELEMETRY_DISABLED=1          # for a shell or a CI job
+export DO_NOT_TRACK=1                    # the cross-tool convention
+```
+</CodeGroup>
+
+किसी प्रोजेक्ट के लिए हर मशीन और CI पर इसे बंद करने के लिए `e2e.config.ts` में
+[`telemetry: false`](/reference/config#telemetry) सेट करें (`e2e` 0.27.0 से
+उपलब्ध)। कॉन्फ़िग लोड करने वाली हर कमांड इसे पढ़ती है। जो कमांड कॉन्फ़िग नहीं
+पढ़तीं, जैसे `upgrade` और `guide`, उनके लिए `E2E_TELEMETRY_DISABLED=1` सेट करें।
+
+एनवायरनमेंट वेरिएबल और कॉन्फ़िग सेव की गई सेटिंग से ऊपर रहते हैं।
+`e2e telemetry enable` सेव किए गए `disable` को पलट देता है।
+`e2e telemetry` स्टेटस प्रिंट करता है और बंद होने पर कारण भी, जिसमें प्रोजेक्ट
+कॉन्फ़िग का `telemetry` भी शामिल है। अगर `$XDG_CONFIG_HOME` सेट हो तो प्रेफ़रेंस
+फ़ाइल `$XDG_CONFIG_HOME/e2e/` में होती है, और Windows पर `%APPDATA%\e2e\` में।
+
+`disable` दूसरे टर्मिनल में पहले से चल रही कमांड के इवेंट भी रोक देता है। जब प्रेफ़रेंस
+डायरेक्टरी लिखने लायक न हो, या e2e रिपॉज़िटरी के सोर्स चेकआउट से चलाया जा रहा हो,
+तो कुछ नहीं भेजा जाता।
+
+## देखें कि क्या भेजा जाएगा
+
+<CodeGroup>
+```bash npm
+E2E_TELEMETRY_DEBUG=1 npx e2e run
+```
+
+```bash pnpm
+E2E_TELEMETRY_DEBUG=1 pnpm exec e2e run
+```
+
+```bash bun
+E2E_TELEMETRY_DEBUG=1 bunx e2e run
+```
+</CodeGroup>
+
+CLI ठीक वही पेलोड stderr पर `[telemetry] {...}` के रूप में प्रिंट करता है और कुछ
+नहीं भेजता।
+
+## क्या भेजा जाता है
+
+हर कमांड एक `e2e_cli_session` इवेंट भेजती है। `run` और `explore` साथ में
+`e2e_run_completed` भी भेजते हैं, `init` `e2e_init_completed` भेजता है (और
+`explore` भी, जब वह पहले init विज़ार्ड चलाए), `upgrade` `e2e_upgrade_completed`
+भेजता है, और `mcp` हर MCP सेशन पर एक `e2e_mcp_session` भेजता है। किसी भी कमांड पर
+`--help` और `--version` कुछ नहीं भेजते। `e2e/runner` के `run()` और `explore()`
+कोई सेशन इवेंट नहीं भेजते, बल्कि रिपोर्ट लौटाने वाली हर कॉल पर सिर्फ़ एक
+`e2e_run_completed` भेजते हैं।
+
+कमांड, `run()`, या `explore()` के ख़त्म होने पर सारे इवेंट 2 सेकंड की डेडलाइन के
+साथ एक रिक्वेस्ट में जाते हैं। `e2e mcp` हर सेशन इवेंट अपनी अलग रिक्वेस्ट में
+भेजता है, और `e2e run --watch` हर रन का इवेंट उस रन के ख़त्म होने पर भेजता है।
+
+इवेंट में सिर्फ़ नीचे दी गई प्रॉपर्टी होती हैं। जो एरर कोड अपरकेस टोकन न हो, वह
+`OTHER` के रूप में भेजा जाता है। इंजन, प्लेटफ़ॉर्म, मॉडल, फ़्लीट, या MCP क्लाइंट
+का नाम, या MCP क्लाइंट का वर्ज़न, अगर सिर्फ़ लेटर, डिजिट, डॉट, डैश, और अंडरस्कोर
+वाला सादा टोकन न हो, तो `other` के रूप में भेजा जाता है। जो इंजन वर्ज़न semver न
+हो, वह `unversioned` के रूप में भेजा जाता है। एक्शन और टूल कॉल की गिनती में
+प्रोजेक्ट के अपने टूल एक साथ `tool` गिने जाते हैं, और कोई भी दूसरा नाम `other`।
+
+<AccordionGroup>
+<Accordion title="हर इवेंट">
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `distinct_id` | प्रेफ़रेंस फ़ाइल में स्टोर की गई रैंडम id। इसकी जगह CI में `ci:<vendor>` और फ़्लीट में `fleet:<name>` इस्तेमाल होता है ([फ़्लीट में](#in-a-fleet) देखें) |
+| `project_id` | रिपॉज़िटरी के रूट कमिट का हैश, जो सभी फ़ुल क्लोन में एक जैसा रहता है। git के बाहर और शैलो क्लोन में `null` |
+| `session_id` | कमांड के इसी एक बार चलने की रैंडम id |
+| `first_run`, `days_since_first_run` | क्या इस कमांड ने प्रेफ़रेंस फ़ाइल बनाई, और उसके बाद से पूरे दिन। CI में, फ़्लीट में, और उस प्रेफ़रेंस फ़ाइल के लिए जिसमें यह समय दर्ज नहीं होता था, `null` |
+| `os`, `os_release`, `arch`, `cpu_count`, `memory_gb`, `docker`, `wsl`, `tty` | मशीन का टाइप |
+| `sandbox` | वह microVM जिसके रूप में कर्नल खुद को बताता है (`firecracker`), वरना `null` |
+| `ci`, `ci_name` | क्या `CI` सेट है, और वेंडर जब कोई खुद को बताए (`github-actions`, `gitlab`, `circleci`, ...) |
+| `fleet` | `E2E_TELEMETRY_FLEET` की वैल्यू, सेट न होने पर `null` |
+| `coding_agent` | वह कोडिंग एजेंट जिसके शेल ने कमांड चलाई, जब कोई खुद को बताए (`claude-code`, `cursor`, `codex`, ...) |
+| `e2e_version`, `package_manager` | e2e का वर्ज़न, और वह पैकेज मैनेजर जिसने CLI शुरू किया |
+| `runtime`, `runtime_version`, `node_version` | `node`, `bun`, या `deno`, और उसका वर्ज़न। `node_version` Node का अपना वर्ज़न है, या Bun या Deno के अंदर Node कम्पैटिबिलिटी वर्ज़न |
+| `$lib`, `$lib_version`, `$process_person_profile`, `$geoip_disable` | `e2e`, उसका वर्ज़न, `false`, और `true`: PostHog कोई पर्सन प्रोफ़ाइल नहीं रखता और कोई लोकेशन नहीं निकालता |
+
+</Accordion>
+<Accordion title="e2e_cli_session, हर कमांड पर एक बार">
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `command` | `init`, `run`, `list`, `cache ls`, `guide`, `telemetry`, ... |
+| `flags` | दिए गए फ़्लैग के नाम, जैसे `--headed` या `--tag`। उनकी वैल्यू कभी नहीं |
+| `exit_code`, `duration_ms` | कमांड कैसे ख़त्म हुई और कितना समय लगा |
+| `error_code` | उस फ़ेलियर का रनर कोड जिसने कमांड को चलने से पहले ही रोक दिया (`CONFIG_NOT_FOUND`, `INVALID_CONFIG`, ...), रिजेक्ट किए गए फ़्लैग/आर्ग्युमेंट के लिए `CLI_USAGE`, या `null` |
+
+</Accordion>
+<Accordion title="e2e_init_completed, हर init विज़ार्ड पर एक बार">
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `result` | `scaffolded`, `already-initialized`, `cancelled`, `install-failed`, `not-interactive`, `invalid-project`, या `example-failed` |
+| `yes`, `existing_config` | क्या `--yes` दिया गया था, और क्या कोई कॉन्फ़िग पहले से मौजूद था, जिससे इंजन या गेटवे नहीं पूछा गया |
+| `example` | `--example` का नाम (`with-vite`, `with-expo`, ...), फ़्लैग न होने पर `null` |
+| `engine`, `gateway` | नए कॉन्फ़िग के लिए चुने गए इंजन और मॉडल गेटवे की id (`web`, `mobile`, `electron`, `desktop`, कॉमा से अलग लिस्ट जैसे `web,mobile`; कोई [`--gateway`](/reference/cli#e2e-init) id जैसे `vercel` या `claude-code`, आपकी रिलीज़ के बाद जोड़े गए प्रोवाइडर की id, या `none`), न पूछे जाने पर `null`। OpenAI-कम्पैटिबल गेटवे के लिए टाइप किया गया एंडपॉइंट कभी नहीं |
+| `skill`, `mcp`, `install` | क्या एजेंट स्किल, MCP रजिस्ट्रेशन, और डिपेंडेंसी इंस्टॉल चुने गए |
+| `ci` | चुनी गई CI पाइपलाइन (`github-actions`, `gitlab`, या `none`), न पूछे जाने पर `null` |
+
+</Accordion>
+<Accordion title="e2e_upgrade_completed, हर e2e upgrade पर एक बार">
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `result` | `upgraded`, `up-to-date`, `dry-run`, `no-project`, `invalid-project`, `linked`, `unknown-target`, `incompatible`, `registry-failed`, या `install-failed` |
+| `target` | किसी नाम वाले वर्ज़न के लिए `version`, या dist-tag: `latest`, `nightly`, `canary`, `beta`, या `other` |
+| `from_version`, `to_version`, `prerelease` | पहले से इंस्टॉल `e2e` वर्ज़न, टारगेट किस वर्ज़न पर रिज़ॉल्व हुआ, और क्या वह प्रीरिलीज़ है। पता न होने पर `null` |
+| `manager` | प्रोजेक्ट के लिए कमांड ने जो पैकेज मैनेजर चुना: `npm`, `pnpm`, `yarn`, या `bun`। यह सिर्फ़ `upgraded` पर इंस्टॉल करता है। चुनने से पहले कमांड रुक जाए तो `null` |
+| `siblings` | अपग्रेड प्लान में शामिल `@e2e-dev` पैकेज, बिना स्कोप के: `["web", "kernel"]`। लिंक किए गए पैकेज और जो रजिस्ट्री में नहीं हैं वे छोड़ दिए जाते हैं |
+| `packages_moved`, `packages_linked` | अपग्रेड ने `package.json` में कितनी `e2e` और `@e2e-dev` एंट्री बदलीं, और कितनी छोड़ दीं क्योंकि वे रजिस्ट्री वर्ज़न नहीं हैं (`workspace:`, `file:`, `catalog:`, कोई पाथ, git, कोई एलियास)। लॉकफ़ाइल के पैकेज की गिनती नहीं |
+
+</Accordion>
+<Accordion title="e2e_run_completed, हर e2e run, e2e explore, या पूरे हुए run() या explore() पर एक बार">
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `command` | `run`, `explore`, `e2e/runner` के `run()` के लिए `runner.run`, या `explore()` के लिए `runner.explore` |
+| `status`, `exit_code`, `duration_ms` | रन का नतीजा |
+| `flags` | रन कमांड को दिए गए फ़्लैग के नाम, उनकी वैल्यू कभी नहीं |
+| `tests_discovered`, `tests_selected`, `tests_executed`, `tests_passed`, `tests_failed`, `tests_interrupted`, `tests_flaky`, `tests_skipped` | समरी की गिनती |
+| `tests_failed_as_expected` | वे टेस्ट जिनका फ़ेलियर `test.fail` ने कवर किया, पास में गिने गए |
+| `attempts_total`, `tests_retried` | टेस्ट और सीरियल ग्रुप में रन ने कुल कितने अटेम्प्ट किए, और इनमें से कितनों को एक से ज़्यादा की ज़रूरत पड़ी |
+| `filters_run`, `filters_timed_out`, `filters_failed`, `filters_skipped`, `filters_changed_files`, `tests_left_out_by_filters` | रन ने कितने [टेस्ट फ़िल्टर](/filters) लगाए, कितने टाइमआउट हुए, और कितने फ़ेल हुए; क्या `--changed-since` वाले रन ने उनमें से किसी को भी कॉल नहीं किया, जैसे जब कोई फ़ाइल नहीं बदली; बदलाव में कितनी फ़ाइलें थीं, और फ़िल्टर ने कितने टेस्ट बाहर रखे। फ़िल्टर का नाम, कारण या नोट, कोई पाथ, या कोई कमिट कभी नहीं |
+| `targets`, `platforms`, `engines` | कितने टारगेट, किन प्लेटफ़ॉर्म पर, और किन इंजन और वर्ज़न के साथ: `web`, `ios`, `web@0.6.1`, या आपके अपने इंजन का नाम और वर्ज़न |
+| `steps_total`, `steps_agent`, `steps_locator`, `steps_assertion`, `steps_screen`, `steps_app`, `steps_session`, `steps_resource`, `steps_step` | प्रकार के हिसाब से स्टेप की गिनती |
+| `steps_agent_act`, `steps_agent_assert`, `steps_agent_extract`, `steps_agent_waitfor` | एंट्री पॉइंट के हिसाब से एजेंट स्टेप |
+| `tests_with_agent_steps`, `tests_with_act` | चलाए गए कितने टेस्ट ने कोई भी एजेंट स्टेप चलाया, और कितनों ने `agent.act` चलाया |
+| `agent_steps_replayed`, `agent_steps_partial`, `agent_steps_missed`, `agent_steps_uncached`, `agent_steps_vision` | रीप्ले कैश ने एजेंट स्टेप को कैसे संभाला, कितने `agent.act` स्टेप कैश बंद होने पर चले, और कितनों ने पिक्सल सबूत इस्तेमाल किए |
+| `agent_miss_reasons`, `agent_handoff_reasons` | स्टेप कैश मिस क्यों हुए और रीप्ले ने एजेंट को हैंड-ऑफ़ क्यों किया, रनर के अपने कारण नामों के हिसाब से: `{"no-entry": 3, "retry": 1}` |
+| `tests_code_only`, `tests_replayed`, `tests_assisted`, `tests_live` | चलाए गए टेस्ट इस हिसाब से कि कैश ने उन्हें कितना संभाला: कोई एजेंट स्टेप नहीं, हर एजेंट स्टेप कैश से रीप्ले हुआ, एजेंट चला लेकिन कैश ने किसी स्टेप का हिस्सा संभाला, एजेंट ने हर एजेंट स्टेप चलाया |
+| `agent_actions` | एजेंट ने हर एक्शन कितनी बार किया, रनर के अपने नामों के हिसाब से: `{"tap": 12, "typeText": 3, "scroll": 2}` |
+| `model_gateway`, `model_provider`, `model_id`, `model_calls`, `model_tokens`, `model_cached_tokens`, `estimated_cost_usd` | पहले मॉडल-आधारित स्टेप के लिए: AI SDK प्रोवाइडर (`gateway`, `openrouter.chat`, `openai.chat`, ...), वेंडर (`vendor/model` का पहला हिस्सा, या प्रोवाइडर), और पब्लिक मॉडल id, साथ में रन के कुल आँकड़े |
+| `model_calls_act`, `model_calls_assert`, `model_calls_extract`, `model_calls_waitfor` | एजेंट एंट्री पॉइंट के हिसाब से मॉडल कॉल |
+| `cost_source` | जब प्रोवाइडर ने कॉल की कीमत बताई तो `provider`, जब किसी ने कीमत न बताई हो तो `none`, बिना मॉडल कॉल वाले रन के लिए `null` |
+| `artifact_bytes` | रन ने जो आर्टिफ़ैक्ट लिखे उनका साइज़ |
+| `errors`, `error_codes` | कितने रन-लेवल एरर, और रन में कहीं भी दिखे अलग-अलग एरर कोड (`LOCATOR_NOT_FOUND`, `APP_UNREACHABLE`, ...), ज़्यादा से ज़्यादा 20 |
+| `primary_error_code` | पहला एरर जिसने रन का स्टेटस तय किया (रन-लेवल एरर, फ़ेल अटेम्प्ट का फ़ैसला, या स्टेप एरर), या साफ़ रन के लिए `null` |
+| `error_kinds` | `ENGINE_FAILURE`, `MODEL_PROVIDER_FAILED`, और `ERROR` के लिए: कोड और मैसेज से एक तय लिस्ट (`auth`, `rate-limit`, `overloaded`, `timeout`, `network`, `server`, `bad-request`, `device`, `daemon`, `browser`, `permission`, `not-found`, `memory`, `other`) के हिसाब से पहचाना गया प्रकार, जैसे `MODEL_PROVIDER_FAILED:rate-limit`। मशीन से सिर्फ़ प्रकार का नाम बाहर जाता है, मैसेज कभी नहीं |
+
+कॉन्फ़िग फ़ीचर, जो कॉन्फ़िग लोड न होने पर नहीं होते। हर एक कोई गिनती, बूलियन, या
+रनर की अपनी ऑप्शन वैल्यू में से एक है, आपका लिखा टेक्स्ट कभी नहीं:
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `config_workers`, `config_retries` | रन के लिए तय हुए वर्कर की गिनती और रीट्राई |
+| `config_agents`, `config_custom_executor`, `config_separate_judge`, `config_project_tools` | कितने एजेंट कॉन्फ़िगर हैं, क्या किसी के पास कस्टम एक्ज़ीक्यूटर या अपना अलग जज मॉडल है, और वे कुल कितने अलग प्रोजेक्ट टूल डिक्लेयर करते हैं |
+| `config_credentials`, `config_secrets` | कितने क्रेडेंशियल और सीक्रेट कॉन्फ़िगर हैं |
+| `config_cache_mode`, `config_cache_store`, `config_cache_strict` | `off`, `read-only`, या `read-write`; `file` या `custom`; क्या स्ट्रिक्ट रीप्ले चालू है |
+| `config_reporters`, `config_custom_reporters`, `config_artifact_store` | बिल्ट-इन रिपोर्टर id (`list`, `dot`, `line`, `json`, `junit`, `markdown`, `ctrf`), कॉन्फ़िग कितने रिपोर्टर ऑब्जेक्ट जोड़ता है, और क्या आर्टिफ़ैक्ट स्टोर सेट है |
+| `config_filters` | कॉन्फ़िग कितने टेस्ट फ़िल्टर डिक्लेयर करता है |
+| `config_trace_modes`, `config_video_modes` | सभी टारगेट में अलग-अलग रिकॉर्डिंग मोड (`off`, `on`, `retain-on-failure`, `on-first-retry`, `on-all-retries`) |
+| `config_app_commands`, `config_environments` | कितने टारगेट ऐप कमांड शुरू करते हैं, और अलग-अलग ऐप एनवायरनमेंट (`test`, `staging`, `production`) |
+
+सिर्फ़ `e2e explore` और `explore()` पर, एक्सप्लोरेशन को क्या दिया गया और क्या मिला
+इसकी गिनती:
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `explore_ended` | यह क्यों रुका: `finished`, `skipped`, `step-limit`, `time`, `stuck`, या `aborted` |
+| `explore_max_steps`, `explore_timeout_ms` | जिन बजट के साथ यह चला |
+| `explore_steps`, `explore_steps_passed`, `explore_steps_failed`, `explore_steps_blocked`, `explore_steps_exhausted` | एक्सप्लोरेशन स्टेप, हर एक कैसे ख़त्म हुआ उस हिसाब से |
+| `explore_assessed` | क्या एजेंट ने आख़िरी आकलन दिया |
+| `explore_issues`, `explore_warnings`, `explore_findings_by_severity` | प्रकार के हिसाब से फ़ाइंडिंग, और गंभीरता के हिसाब से: `{"1": 0, "2": 1, "3": 0, "4": 0, "5": 1}` |
+
+</Accordion>
+<Accordion title="e2e_mcp_session, हर MCP सेशन पर एक बार">
+
+`e2e mcp` सर्वर उसे मिली हर `open_session` कॉल के लिए एक इवेंट भेजता है, जब सेशन
+बंद हो या खोलना फ़ेल हो जाए। जब क्लाइंट सर्वर को बंद कर दे और कोई सेशन तब भी खुला
+हो, तो उसका इवेंट नहीं भेजा जाता।
+
+| प्रॉपर्टी | वैल्यू |
+| --- | --- |
+| `client`, `client_version` | वह नाम और वर्ज़न जो MCP क्लाइंट खुद को देता है (`claude-code`, `cursor-vscode`, ...)। क्लाइंट के अपना परिचय देने से पहले `null` |
+| `outcome`, `error_code` | जो सेशन खुल गया था उसके लिए `closed`, या फ़ेलियर के रनर कोड (`APP_UNREACHABLE`, `ENGINE_FAILURE`, ...) के साथ `open-failed` |
+| `ended_by` | `close_session` के लिए `agent`, `idle`, जब सेशन समय सीमा पर पहुँचे या रोका हुआ टेस्ट फिर चले तो `step`, सर्वर बंद होने पर `server`। खोलने में फ़ेल होने पर `null` |
+| `platform`, `engine`, `headed` | टारगेट का प्लेटफ़ॉर्म और अपने वर्ज़न के साथ इंजन, रन की तरह, और क्या UI दिखाया गया |
+| `attached` | क्या सेशन किसी रोके हुए टेस्ट से जुड़ा था |
+| `duration_ms`, `sessions_open` | सेशन कितनी देर चला, और उसके खुलते समय कितने और सेशन खुले थे |
+| `calls_total`, `calls_failed`, `calls` | टूल कॉल, फ़ेल हुई कॉल, और सेशन के अपने टूल नामों के हिसाब से कॉल: `{"observe": 4, "tap": 9, "locate": 2, "screenshot": 1}` |
+| `error_codes` | हर रनर कोड से कॉल कितनी बार फ़ेल हुई: `{"LOCATOR_NOT_FOUND": 2}`, ज़्यादा से ज़्यादा 20 कोड |
+
+</Accordion>
+</AccordionGroup>
+
+## क्या कभी नहीं भेजा जाता
+
+टेलीमेट्री कभी भी टेस्ट टाइटल, फ़ाइल पाथ, URL, ऑरिजिन, निर्देश, ऑब्ज़र्वेशन, पेज
+कंटेंट, स्क्रीनशॉट, एरर मैसेज, स्टैक ट्रेस, एनवायरनमेंट वेरिएबल की वैल्यू,
+क्रेडेंशियल, या फ़ाइल का कंटेंट नहीं भेजती। यह कभी टारगेट, एजेंट, क्रेडेंशियल,
+सीक्रेट, या प्रोजेक्ट टूल के नाम, MCP टूल के आर्ग्युमेंट या नतीजे, एक्सप्लोरेशन
+का लक्ष्य या चार्टर, या उसकी फ़ाइंडिंग के शब्द नहीं भेजती।
+
+## CI में
+
+CI रन किसी मशीन के बजाय CI वेंडर के रूप में गिने जाते हैं, बिना किसी प्रेफ़रेंस
+फ़ाइल और बिना किसी नोटिस के। अगर कोई कोडिंग एजेंट अपने शेल में `CI` सेट कर दे
+और उसके आसपास कोई CI वेंडर न हो, तो वह उसी मशीन के रूप में गिना जाता है जिस पर
+वह चल रहा है।
+
+CI में एनवायरनमेंट वेरिएबल और कॉन्फ़िग टेलीमेट्री बंद करते हैं। जॉब के `env` में
+`E2E_TELEMETRY_DISABLED: '1'` सेट करें, या `e2e` 0.27.0 से कॉन्फ़िग में
+[`telemetry: false`](/reference/config#telemetry) सेट करें।
+
+## फ़्लीट में
+
+कोई प्लेटफ़ॉर्म अपने यूज़र के लिए नई मशीनों पर e2e चलाए, तो हर मशीन एक नए यूज़र
+के रूप में गिनी जाएगी। उन मशीनों पर `E2E_TELEMETRY_FLEET=<name>` सेट करें। उनके
+इवेंट CI की तरह बिना प्रेफ़रेंस फ़ाइल और बिना नोटिस के `fleet:<name>` के रूप में
+गिने जाते हैं। या कुछ भी न भेजने के लिए `E2E_TELEMETRY_DISABLED=1` सेट करें।
+
+## यह डेटा कहाँ जाता है
+
+इवेंट `eu.i.posthog.com` पर जाते हैं, जो e2e के मेंटेनर का चलाया हुआ PostHog
+प्रोजेक्ट है। PostHog कोई पर्सन प्रोफ़ाइल नहीं रखता, कोई रिक्वेस्ट एड्रेस स्टोर
+नहीं करता, और GeoIP बंद रखता है। डेटा को एग्रीगेट रूप में पढ़ा जाता है।
+
+टेलीमेट्री [सुरक्षा पॉलिसी](https://github.com/e2e-inc/e2e/blob/main/SECURITY.md)
+के दायरे में आती है। रन जो भी दूसरे कनेक्शन बना सकता है, उन सबकी लिस्ट
+[आउटबाउंड कनेक्शन](/reference/security#outbound-connections) में है।
+
+## फ़ीडबैक
+
+[`e2e feedback`](/reference/cli#e2e-feedback) टेलीमेट्री नहीं है। यह अपने फ़्लैग
+में लिखे शब्द ऊपर बताई गई मशीन की जानकारी के साथ उसी PostHog प्रोजेक्ट पर एक
+`e2e_feedback` इवेंट के रूप में भेजता है। जब टेलीमेट्री चालू होती है, तो इसकी
+गुमनाम id वही होती है जो आपके टेलीमेट्री इवेंट की है।
+
+सेव किया गया `e2e telemetry disable` इसे नहीं रोकता। `E2E_TELEMETRY_DISABLED=1`
+और `DO_NOT_TRACK=1` रोकते हैं। रेडैक्शन, `--dry-run`, और बिना `--repro` के बग के
+बारे में [CLI रेफ़रेंस](/reference/cli#e2e-feedback) में बताया गया है।
+
+## नोटिस
+
+पहली कमांड, या `e2e/runner` का पहला `run()` या `explore()`, stderr पर एक नोटिस
+प्रिंट करता है जो ऑप्ट-आउट करने का तरीका बताता है। कॉन्फ़िग लोड करने वाली कमांड
+इसे तब प्रिंट करती है जब कॉन्फ़िग टेलीमेट्री चालू छोड़ दे। बाकी कमांड इसे डेटा भेजने
+से ठीक पहले प्रिंट करती हैं। जो कमांड कुछ नहीं भेजती, वह कोई नोटिस प्रिंट नहीं
+करती। यह `--reporter json` के आउटपुट को बिना बदले छोड़ देता है। `e2e init` और
+`e2e telemetry` इसे प्रिंट नहीं करते, इसलिए यह अगली कमांड का इंतज़ार करता है।
+इकट्ठा किए जाने वाले डेटा में बड़े बदलाव के बाद यह नोटिस फिर से दिखता है।

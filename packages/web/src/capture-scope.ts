@@ -1,8 +1,7 @@
 /** Deadline and handle ownership for one observation capture operation. */
 
 import type { JSHandle } from 'playwright-core';
-import { EngineError, raceAbort, withTimeout } from '@e2e-dev/core/engine';
-import { cancelled } from './support.ts';
+import { callAborted, EngineError, raceAbort, withTimeout } from '@e2e-dev/core/engine';
 
 /** Releases acquired and late-arriving handles without waiting on the transport. */
 export class CaptureScope {
@@ -52,7 +51,7 @@ export class CaptureScope {
 
   /** Refuses further work after cancellation, expiry, or completion. */
   check(): void {
-    if (this.signal.aborted) throw cancelled('observe cancelled');
+    if (this.signal.aborted) throw callAborted(this.signal, 'observe');
     if (!this.active || Date.now() >= this.deadline) throw captureTimeout();
   }
 }

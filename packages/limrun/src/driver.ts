@@ -1,4 +1,4 @@
-import { createAgentDeviceClient } from 'agent-device';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 import type { DeviceClientConfig } from '@e2e-dev/mobile';
 import { leaseSession } from './session.ts';
 
@@ -29,6 +29,8 @@ process.once('message', (request: DriverRequest) => {
 async function attach(request: DriverRequest): Promise<DriverBinding> {
   const { stateDir, runId, slot, platform, app, appPath } = request;
   const session = leaseSession(stateDir);
+  // The daemon starts from this process, so it inherits the instance's credentials and plugin home.
+  await ensureDaemon({ stateDir });
   const allocator = createAgentDeviceClient({ stateDir, session });
   const lease = await allocator.leases.allocate({
     tenant: 'e2e', runId, clientId: `worker-${slot}`, leaseBackend: `${platform}-instance`, leaseProvider: 'limrun', retainOnClose: true,

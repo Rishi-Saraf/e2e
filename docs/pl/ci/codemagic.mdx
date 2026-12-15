@@ -1,0 +1,360 @@
+---
+title: Codemagic
+description: "Uruchamiaj testy end-to-end e2e w Codemagic, z iOS na Macu i Androidem na instancji Linux, i wydawaj tylko te buildy, które przejdą testy."
+"og:image": "https://e2e.com/docs/images/og/ci/codemagic.png?v=c736da6f8c"
+"twitter:image": "https://e2e.com/docs/images/og/ci/codemagic.png?v=c736da6f8c"
+---
+
+import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
+
+export const setupPrompt = `Dodaj workflowy Codemagic, które uruchamiają testy e2e tego projektu na iOS i Androidzie. Dokumentacja: \`https://e2e.com/docs/ci/codemagic.md\` i \`https://e2e.com/docs/ci.md\`. Kompletny, działający przykład znajdziesz w \`https://github.com/codemagic-ci-cd/codemagic-e2e-flutter-sample\`.
+
+1. Przeczytaj obie strony i plik \`codemagic.yaml\` z przykładu.
+2. Dodaj workflowy do \`codemagic.yaml\`. Dostosuj do tego projektu krok buildu, ścieżki projektu, scheme i wersję Node.
+3. Poproś mnie o utworzenie grupy zmiennych \`e2e\` i dodanie do niej klucza do modelu z oznaczeniem secure.
+4. Gdy uruchomię build, przeczytaj wynik każdego kroku i poprawiaj błędy, aż oba workflowy przejdą.`;
+
+Ta konfiguracja uruchamia iOS na instancji Mac, a Androida na instancji
+Linux, każdą platformę w osobnym workflowie, zgodnie z zasadami z sekcji
+[Joby mobilne](/ci#mobile-jobs). Te same testy mogą potem blokować workflow
+wydania, który podpisuje i publikuje twoją aplikację.
+
+<SetupPrompt>
+
+<Prompt description={setupPrompt} children={setupPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+## Co możesz zrobić
+
+Codemagic buduje aplikację na tej samej maszynie, na której działa symulator
+lub emulator, więc jeden plik `codemagic.yaml` obejmuje całą drogę od commita
+do sklepu z aplikacjami:
+
+- Uruchamiaj zestaw testów przy każdym pushu i pull requeście. Każda
+  platforma dostaje maszynę, jakiej potrzebuje, z już zainstalowanymi Xcode,
+  symulatorami i obrazami emulatora Androida.
+- Czytaj wyniki w zakładce Tests buildu, a raport JSON, log i strony trace'a
+  z e2e zachowuj jako artefakty.
+- Odtwarzaj kroki agenta z zacommitowanego nagrania. Build z pasującym
+  nagraniem nie potrzebuje klucza do modelu i nie wywołuje modelu.
+- Uruchamiaj ten sam krok e2e w workflowie wydania, który startuje po wypchnięciu
+  tagu, przed buildem, który wydajesz. Nieudany test zatrzymuje build, zanim
+  cokolwiek zostanie podpisane lub wysłane.
+- Podpisuj aplikację certyfikatem lub keystore'em przesłanym raz i publikuj
+  ją w App Store Connect, TestFlight lub Google Play z tego samego pliku.
+- Pozwól agentowi kodującemu uruchamiać buildy i czytać logi ich kroków przez
+  REST API Codemagic, a potem poprawiać to, co nie przechodzi.
+
+## Workflow
+
+Kompletny przykład dla aplikacji Flutter znajdziesz w repozytorium
+[codemagic-e2e-flutter-sample](https://github.com/codemagic-ci-cd/codemagic-e2e-flutter-sample).
+Zawiera testy, poniższe workflowy i zacommitowany cache odtwarzania, a na
+forku działa bez żadnych kont ani kluczy. Kroki, które uruchamiają
+urządzenie i e2e, są takie same w każdym frameworku. Linie z zależnościami,
+buildem i ścieżką aplikacji zastąp liniami dla swojej aplikacji.
+
+Pomiń `instance_type` w workflowie iOS, aby użyć domyślnej maszyny Mac
+swojego zespołu. Android wymaga `instance_type: linux_x2`, bo emulator
+potrzebuje wirtualizacji sprzętowej. Instancje Linux wymagają włączonego
+billingu w zespole Codemagic, jak opisano we
+[wprowadzeniu do konfiguracji YAML w dokumentacji Codemagic](https://docs.codemagic.io/yaml-basic-configuration/yaml-getting-started/).
+`test_report` wysyła `junit.xml` do zakładki Tests buildu.
+
+```yaml title="codemagic.yaml" expandable
+definitions:
+  e2e_artifacts: &e2e_artifacts
+    - e2e/.e2e/report.json
+    - e2e/.e2e/junit.xml
+    - e2e/.e2e/run.log
+    - e2e/.e2e/results/**
+
+  # The tests run in the same steps in the check and the release workflows, so
+  # a release is only built from a revision that passed exactly these tests.
+  steps:
+    install_dependencies: &install_dependencies
+      name: Install dependencies
+      script: |
+        flutter pub get
+        (cd e2e && npm ci)
+
+    build_ios_simulator: &build_ios_simulator
+      name: Build for the simulator
+      # Flutter cannot build a Release app for the simulator, so this is Debug.
+      script: flutter build ios --simulator --debug
+
+    start_ios_simulator: &start_ios_simulator
+      name: Start a simulator
+      # Starts booting in the background while the app builds.
+      script: |
+        set -euo pipefail
+        xcrun simctl list runtimes
+        UDID=$(xcrun simctl list devices available -j | python3 -c "
+        import json,sys
+        d=json.load(sys.stdin)['devices']
+        for rt in sorted(d, reverse=True):
+            for dev in d[rt]:
+                if dev['name'].startswith('iPhone') and 'Pro' in dev['name'] and 'Max' not in dev['name']:
+                    print(dev['udid']); sys.exit()
+        ")
+        test -n "$UDID"
+        echo "Using simulator $UDID"
+        xcrun simctl boot "$UDID" || true
+        echo "E2E_IOS_DEVICE=$UDID" >> "$CM_ENV"
+
+    install_ios_app: &install_ios_app
+      name: Install the app
+      script: |
+        set -euo pipefail
+        xcrun simctl bootstatus "$E2E_IOS_DEVICE" -b
+        xcrun simctl install "$E2E_IOS_DEVICE" build/ios/iphonesimulator/Runner.app
+
+    run_e2e_ios: &run_e2e_ios
+      name: Run e2e
+      script: |
+        set -o pipefail
+        cd e2e
+        mkdir -p .e2e
+        # Sample only: list your own test files here, or drop $FILES below to run the whole suite.
+        FILES="tests/sign-in.e2e.ts tests/order.e2e.ts"
+        # Sample only: the agent test runs with AI_GATEWAY_API_KEY or a committed recording for this
+        # platform. For another model provider, check its key variable here instead.
+        if [ -n "${AI_GATEWAY_API_KEY:-}" ] || grep -qs '"targetId": "ios"' .e2e/cache/*.json; then
+          FILES="$FILES tests/agent.e2e.ts"
+        fi
+        npx e2e run --target ios --reporter list,junit $FILES 2>&1 | tee .e2e/run.log
+      test_report: e2e/.e2e/junit.xml
+
+    start_android_emulator: &start_android_emulator
+      name: Start the emulator
+      # Boots in the background while the APK builds.
+      script: |
+        # The machine already runs an adb server that does not know this emulator.
+        # Create an adb key and restart the server, or the device shows as "unauthorized".
+        adb kill-server || true
+        mkdir -p "$HOME/.android"
+        [ -f "$HOME/.android/adbkey" ] || adb keygen "$HOME/.android/adbkey"
+        adb start-server
+        nohup emulator -avd emulator-35 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$HOME/emulator.log" 2>&1 &
+
+    build_android_apk: &build_android_apk
+      name: Build the APK
+      script: flutter build apk --release --target-platform android-x64
+
+    install_android_app: &install_android_app
+      name: Install the app
+      script: |
+        for i in $(seq 1 150); do
+          [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+          sleep 2
+        done
+        if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]; then
+          echo "Emulator did not boot. adb devices:"; adb devices
+          echo "emulator.log:"; tail -n 60 "$HOME/emulator.log"
+          exit 1
+        fi
+        sleep 10 # let the UI settle before the first test
+        adb install -r build/app/outputs/flutter-apk/app-release.apk
+
+    run_e2e_android: &run_e2e_android
+      name: Run e2e
+      script: |
+        set -o pipefail
+        cd e2e
+        mkdir -p .e2e
+        # Sample only: list your own test files here, or drop $FILES below to run the whole suite.
+        FILES="tests/sign-in.e2e.ts tests/order.e2e.ts"
+        # Sample only: the agent test runs with AI_GATEWAY_API_KEY or a committed recording for this
+        # platform. For another model provider, check its key variable here instead.
+        if [ -n "${AI_GATEWAY_API_KEY:-}" ] || grep -qs '"targetId": "android"' .e2e/cache/*.json; then
+          FILES="$FILES tests/agent.e2e.ts"
+        fi
+        npx e2e run --target android --reporter list,junit $FILES 2>&1 | tee .e2e/run.log
+      test_report: e2e/.e2e/junit.xml
+
+workflows:
+  e2e-ios:
+    name: e2e iOS
+    max_build_duration: 60
+    environment:
+      groups:
+        - e2e
+      flutter: 3.44.6
+      xcode: latest
+      node: 24
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+        - $HOME/.agent-device/apple-runner/derived
+    triggering:
+      events:
+        - push
+        - pull_request
+    scripts:
+      - *start_ios_simulator
+      - *install_dependencies
+      - *build_ios_simulator
+      - *install_ios_app
+      - *run_e2e_ios
+    artifacts: *e2e_artifacts
+
+  e2e-android:
+    name: e2e Android
+    # The emulator needs a Linux machine (hardware virtualization).
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      groups:
+        - e2e
+      flutter: 3.44.6
+      node: 24
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+        - $HOME/.gradle/caches
+    triggering:
+      events:
+        - push
+        - pull_request
+    scripts:
+      - *start_android_emulator
+      - *install_dependencies
+      - *build_android_apk
+      - *install_android_app
+      - *run_e2e_android
+    artifacts: *e2e_artifacts
+```
+
+Obraz Ubuntu ma AVD o nazwach `emulator` (API 34), `emulator-35` i
+`emulator-36`, ale na początku buildu żadne z nich nie jest uruchomione.
+Uruchom jedno w trakcie budowania aplikacji, żeby startowało w tle. Build
+jest przeznaczony na `android-x64`, bo emulator ma architekturę x86_64.
+Flutter nie może zbudować aplikacji Release na symulator iOS, więc build iOS
+to Debug. Projekt React Native lub Expo buduje Release na obu platformach,
+jak w sekcji [Joby mobilne](/ci#mobile-jobs).
+
+## Klucz do modelu
+
+Utwórz grupę zmiennych `e2e` w aplikacji w Codemagic, dodaj do niej klucz
+do modelu oznaczony jako **secure** i wpisz tę grupę w workflowie, jak wyżej.
+
+<Warning>
+Każdy build, który odczytuje tę grupę, może odczytać klucz, a build pull
+requesta uruchamia kod z brancha tego pull requesta. W przykładowym
+repozytorium grupa jest pusta, więc jego workflowy można bezpiecznie
+uruchamiać dla pull requestów. Gdy dodasz klucz, wpisuj grupę tylko w
+workflowach uruchamianych na branchach i tagach, którym ufasz, a buildy pull
+requestów uruchamiaj bez niej. Zobacz
+[Dane uwierzytelniające modelu](/ci#model-credentials).
+</Warning>
+
+Kroki agenta nie potrzebują klucza w każdym przebiegu. Gdy późniejsze
+sprawdzenie potwierdzi wynik, e2e zapisuje, co zrobił krok `agent.act`, a
+kolejne przebiegi odtwarzają to z cache'u (domyślnie `.e2e/cache`) bez
+wywołania modelu. Zacommituj nagranie, a Codemagic odtworzy je w każdym
+buildzie. CI tylko odczytuje cache. Jeśli aplikacja się zmieni i nagranie
+przestanie być aktualne albo krok nie ma nagrania, agent na żywo
+przejmuje sterowanie i wywołuje model. Dodaj `--strict-cache`, aby zamiast tego
+krok kończył się błędem. Zobacz
+[Cache'owanie](/cache#fail-on-a-stale-recording).
+
+## Wydawaj tylko to, co przeszło testy
+
+Uruchom te same kroki e2e w workflowie wydania, przed buildem, który
+publikujesz. Nieudany test zatrzymuje build, więc nic nie zostaje podpisane
+ani wysłane. Codemagic podpisuje aplikację certyfikatem i profilem, które
+przesyłasz raz w **Team settings** > **Code signing identities**, i publikuje
+ją z kluczem API App Store Connect, który dodajesz w **Developer Portal**.
+Workflow odwołuje się do obu po nazwie.
+
+To workflow `release-ios` z przykładu z włączonymi blokami podpisywania i
+publikowania. Korzysta z kroków zdefiniowanych wyżej, więc testy blokujące
+wydanie to te same testy, które uruchamiają się przy każdym pushu.
+Pozwalaj wypychać tagi `v*` tylko osobom, którym ufasz, bo tag uruchamia
+build, który ma dostęp do twoich danych uwierzytelniających do podpisywania
+i publikowania.
+
+```yaml title="codemagic.yaml" expandable
+workflows:
+  release-ios:
+    name: Release iOS
+    max_build_duration: 90
+    environment:
+      groups:
+        - e2e
+      flutter: 3.44.6
+      xcode: latest
+      node: 24
+      # A certificate and profile you uploaded once under Team settings >
+      # Code signing identities. Codemagic fetches them by distribution type
+      # and bundle id, so no keychain scripts are needed.
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: io.codemagic.samples.beanline # use your own
+    # The App Store Connect API key you added under Team settings > Developer Portal.
+    integrations:
+      app_store_connect: YOUR_APP_STORE_CONNECT_KEY_NAME
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+        - $HOME/.agent-device/apple-runner/derived
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+          include: true
+    scripts:
+      # The gate: if any e2e test fails, the build stops here and nothing below runs.
+      - *start_ios_simulator
+      - *install_dependencies
+      - *build_ios_simulator
+      - *install_ios_app
+      - *run_e2e_ios
+      - name: Apply the provisioning profile
+        script: xcode-project use-profiles
+      - name: Build the signed IPA
+        script: |
+          flutter build ipa --release \
+            --build-number="$BUILD_NUMBER" \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - e2e/.e2e/report.json
+      - e2e/.e2e/junit.xml
+      - e2e/.e2e/run.log
+      - e2e/.e2e/results/**
+    # Needs the signed IPA above, and an app record created by hand in App Store Connect.
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+```
+
+Android działa tak samo: prześlij keystore, odwołaj się do niego w
+`android_signing`, zbuduj bundle i opublikuj go przez `google_play`.
+Przykładowe repozytorium zawiera te ustawienia jako zakomentowane bloki, więc
+działa bez zmian. Włącz podpisywanie i publikowanie, gdy twoja aplikacja
+będzie już istnieć w App Store Connect lub Google Play.
+
+## Użyj agenta kodującego
+
+Przykładowe repozytorium ma w folderze `skills` dwa skille dla agentów
+kodujących. Pierwszy konfiguruje e2e i workflowy. Drugi uruchamia build w
+Codemagic przez REST API, czeka na jego zakończenie i czyta log kroku, który
+nie przeszedł. Skopiuj je do folderu `.claude/skills` w swoim projekcie.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Przykład Codemagic" icon="github" href="https://github.com/codemagic-ci-cd/codemagic-e2e-flutter-sample">
+    Aplikacja Flutter z tymi workflowami, testami blokującymi wydanie i odtwarzanym testem agentowym, utrzymywana przez Codemagic.
+  </Card>
+  <Card title="Ciągła integracja" icon="rotate" href="/ci">
+    Domyślne ustawienia CI, sharding, ponowne uruchomienia i kody wyjścia.
+  </Card>
+  <Card title="Urządzenia w chmurze" icon="cloud" href="/mobile#hosted-devices">
+    Rezerwuj urządzenia w usłudze. Wtedy runner nie uruchamia żadnego urządzenia.
+  </Card>
+</CardGroup>

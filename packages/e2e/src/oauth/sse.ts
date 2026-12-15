@@ -13,23 +13,19 @@
  * out one by one as `response.output_item.done`; those are folded back in.
  */
 
-export interface SseEvent {
-  readonly event?: string;
-  readonly data: string;
-}
-
-/** Splits a text/event-stream body into events, tolerating either newline convention. */
-export function parseSse(text: string): SseEvent[] {
-  const events: SseEvent[] = [];
+/**
+ * The `data` of each event in a text/event-stream body, tolerating either
+ * newline convention. The `event:` field is not read: every Responses payload
+ * names its own `type`.
+ */
+export function parseSse(text: string): string[] {
+  const events: string[] = [];
   for (const block of text.split(/\r?\n\r?\n/)) {
-    let event: string | undefined;
     const data: string[] = [];
     for (const line of block.split(/\r?\n/)) {
-      if (line.startsWith('event:')) event = line.slice(6).trim();
-      else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+      if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
     }
-    if (data.length === 0) continue;
-    events.push(event === undefined ? { data: data.join('\n') } : { event, data: data.join('\n') });
+    if (data.length > 0) events.push(data.join('\n'));
   }
   return events;
 }
@@ -44,7 +40,7 @@ export async function foldResponsesStream(response: Response): Promise<Response>
   await response.body?.cancel();
   let failure: unknown;
   const items = new Map<number, unknown>();
-  for (const { data } of events) {
+  for (const data of events) {
     if (data === '[DONE]') continue;
     let payload: unknown;
     try {

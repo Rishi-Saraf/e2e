@@ -1,26 +1,24 @@
 /**
- * `browser.webmcp` in a real browser: the tools a page registers through
+ * `context.webmcp` in a real browser: the tools a page registers through
  * `document.modelContext` (Chromium) or `navigator.modelContext` (Firefox)
  * are listed and called from test code, on the active tab, when the engine
  * launched the browser with `web({ webmcp: true })`. Without the option the
  * same calls say how to turn WebMCP on, and the option is refused where the
- * engine launches no browser. Driven through the engine hooks and the
- * `browser` fixture, as the attempt executor drives them. The Firefox half
+ * engine launches no browser. Driven through the engine hooks and
+ * `context.browser`, as core drives them. The Firefox half
  * runs where Playwright's Firefox is installed and is skipped elsewhere.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { chromium, firefox } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EngineCleanupContext, EngineFixtureContext, EngineHandle, OperationContext } from '@e2e-dev/core/engine';
-import { web, type Browser, type BrowserName, type BrowserProvider, type WebOptions } from '../../src/index.ts';
+import { web, type Browser, type BrowserName, type BrowserProvider, type WebEngine, type WebOptions } from '../../src/index.ts';
 import { webmcpLaunch } from '../../src/webmcp.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, browserOf, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 /** A page that registers four tools, and one more when `registerLate()` is called. */
 const TOOLS_PAGE = `<!doctype html>
@@ -108,61 +106,98 @@ const ACTING_PAGE = `<!doctype html>
   });
 </script>`;
 
-function cleanup(): EngineCleanupContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000 };
+/**
+ * A page whose tool answers first and then sends the page to a copy of
+ * itself, which the server is slow to send, as a checkout does when a tool
+ * starts a session and sets its cookie. Each copy registers its tools from a
+ * script the server is slow to send too, as a page's bundle does, so a copy
+ * lists its tools only once it has loaded. Its frame, like a checkout's
+ * payment frame, detaches before the main frame commits the copy.
+ */
+const RELOADING_PAGE = `<!doctype html>
+<title>reloading</title>
+<script src="/reloading.js"></script>
+<iframe srcdoc="<p>frame</p>"></iframe>`;
+
+/** Only the replacement document registers ping, so the original cannot satisfy either assertion. */
+const RELOADING_SCRIPT = `
+  const context = document.modelContext ?? navigator.modelContext;
+  context?.registerTool({
+    name: 'restart', description: 'Reloads the page once it has answered', inputSchema: { type: 'object' },
+    execute: async () => {
+      // Firefox can finish the next listing before navigation commits. Keep it in flight until the document is replaced.
+      context.getTools = () => new Promise(() => {});
+      setTimeout(() => { location.href = '/reloading?slow'; }, 0);
+      return { content: [{ type: 'text', text: 'reloading' }] };
+    },
+  });
+  if (location.search === '?slow') {
+    context?.registerTool({
+      name: 'ping', description: 'Answers pong', inputSchema: { type: 'object' },
+      execute: async () => ({ content: [{ type: 'text', text: 'pong' }] }),
+    });
+  }
+`;
+
+/** How long the server takes to send the reloading page's copy, and the script that registers its tools. */
+const SLOW_RELOAD_MS = 300;
+
+function operation() {
+  return call({ timeoutMs: 30_000 });
 }
 
-function operation(timeoutMs = 30_000): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs, runId: 'run-webmcp', attemptId: 'w1', origin: 'test' };
+/** One engine with a worker and an open context, as core holds them while a test runs. */
+interface Booted {
+  readonly engine: WebEngine;
+  readonly worker: WebWorker;
+  readonly opened: OpenedHandle;
 }
 
-describe('browser.webmcp', () => {
+/** Navigates the context the way `app.open()` does. */
+async function open(booted: Booted, url: string): Promise<void> {
+  await booted.opened.handle.navigate({ url }, operation());
+}
+
+describe('context.webmcp', () => {
   let server: Server;
   let origin: string;
-  let artifactsDir: string;
 
   beforeAll(async () => {
     server = createServer((request, response) => {
+      if (request.url === '/reloading.js') {
+        setTimeout(() => response.writeHead(200, { 'content-type': 'text/javascript' }).end(RELOADING_SCRIPT), SLOW_RELOAD_MS);
+        return;
+      }
+      if (request.url?.startsWith('/reloading') === true) {
+        setTimeout(() => response.writeHead(200, { 'content-type': 'text/html' }).end(RELOADING_PAGE), request.url.endsWith('?slow') ? SLOW_RELOAD_MS : 0);
+        return;
+      }
       response.writeHead(200, { 'content-type': 'text/html' });
       response.end(request.url === '/plain' ? PLAIN_PAGE : request.url === '/acting' ? ACTING_PAGE : request.url === '/odd' ? ODD_PAGE : TOOLS_PAGE);
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     // `localhost`, not the address: WebMCP needs a secure context, which localhost is.
     origin = `http://localhost:${(server.address() as AddressInfo).port}`;
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-webmcp-'));
   });
 
   afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
-  /** Boots one engine into a running attempt, with no page open yet. */
-  async function boot(options: WebOptions): Promise<EngineHandle> {
-    const engine = web(options);
-    await engine.init!({
-      runId: 'run-webmcp', targetName: 'web', projectRoot: process.cwd(),
-      app: { site: 'localhost' }, env: {}, headed: false,
-      workerSlot: 0, log: () => undefined, signal: new AbortController().signal,
-    });
-    await engine.startAttempt!({ attemptId: 'w1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-    return engine;
+  /** Boots one engine into an open context, with no page open yet. */
+  async function boot(options: WebOptions): Promise<Booted> {
+    const { engine, worker } = await startWorker(options, { app: appAt(`${origin}/`) });
+    return { engine, worker, opened: await openHandle(worker) };
   }
 
-  async function shutdown(engine: EngineHandle): Promise<void> {
-    await engine.endAttempt!(cleanup());
-    await engine.dispose!(cleanup());
+  async function shutdown(booted: Booted): Promise<void> {
+    await booted.opened.close();
+    await booted.worker.dispose({ signal: AbortSignal.timeout(30_000) });
   }
 
-  /** The engine's `browser` fixture, with the harness parts it reaches stubbed; `timeoutMs` is each operation's budget. */
-  function fixtureOf(engine: EngineHandle, timeoutMs?: number): Browser {
-    return engine.fixtures!['browser']!({
-      operation: () => operation(timeoutMs),
-      app: { resolveUrl: (url: string) => new URL(url, origin).href },
-      expectable: (target: object) => target,
-      fixture: (_name: string, target: object) => target,
-      attachArtifact: () => undefined,
-    } as unknown as EngineFixtureContext) as Browser;
+  /** The engine's `context.browser`; `timeoutMs` is each step's budget. */
+  function fixtureOf(booted: Booted, timeoutMs = 30_000): Browser {
+    return browserOf(booted.opened.handle, [], { action: timeoutMs, test: 30_000 });
   }
 
   const browsers: readonly { name: BrowserName; installed: boolean }[] = [
@@ -171,14 +206,14 @@ describe('browser.webmcp', () => {
   ];
 
   describe.each(browsers)('with web({ webmcp: true }) in $name', ({ name, installed }) => {
-    let engine: EngineHandle;
+    let engine: Booted;
     let browser: Browser;
 
     beforeAll(async () => {
       if (!installed) return;
       engine = await boot({ webmcp: true, browser: name });
       browser = fixtureOf(engine);
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
     });
 
     afterAll(async () => {
@@ -224,7 +259,7 @@ describe('browser.webmcp', () => {
     it.skipIf(!installed)('fails a call to a tool the page does not register, naming the ones it does', async () => {
       await expect(browser.webmcp.callTool('subtract', { a: 1, b: 1 })).rejects.toMatchObject({
         code: 'ACTION_FAILED',
-        message: expect.stringMatching(/^browser\.webmcp\.callTool: No WebMCP tool named "subtract"\. Available tools: (\w+, ){3,}\w+/),
+        message: expect.stringMatching(/^context\.webmcp\.callTool: No WebMCP tool named "subtract"\. Available tools: (\w+, ){3,}\w+/),
       });
     });
 
@@ -242,19 +277,19 @@ describe('browser.webmcp', () => {
       await expect(browser.webmcp.callTool('refuse')).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         // Chromium reports a fixed message, Firefox the tool's own.
-        message: `browser.webmcp.callTool: the tool "refuse" failed: ${name === 'firefox' ? 'not today' : 'Tool execution failed.'}`,
+        message: `context.webmcp.callTool: the tool "refuse" failed: ${name === 'firefox' ? 'not today' : 'Tool execution failed.'}`,
       });
     });
 
     it.skipIf(!installed)('reads a tool that throws as the tool failing, whatever its message says', async () => {
-      await engine.session!.open!(`${origin}/odd`, operation());
+      await open(engine, `${origin}/odd`);
       for (const [tool, text] of Object.entries(BROWSER_LIKE_MESSAGES)) {
         await expect(browser.webmcp.callTool(tool)).rejects.toMatchObject({
           code: 'ACTION_FAILED',
-          message: `browser.webmcp.callTool: the tool "${tool}" failed: ${name === 'firefox' ? text : 'Tool execution failed.'}`,
+          message: `context.webmcp.callTool: the tool "${tool}" failed: ${name === 'firefox' ? text : 'Tool execution failed.'}`,
         });
       }
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
     });
 
     it.skipIf(!installed)('refuses a name that is not a non-empty string, and input that is not a JSON object', async () => {
@@ -264,20 +299,20 @@ describe('browser.webmcp', () => {
       for (const [input, kind] of [[42, 'a number'], ['{}', 'a string'], [[2, 40], 'an array']] as const) {
         await expect(browser.webmcp.callTool('add', input as never)).rejects.toMatchObject({
           code: 'INVALID_ARGUMENT',
-          message: `browser.webmcp.callTool: input must be an object, got ${kind}`,
+          message: `context.webmcp.callTool: input must be an object, got ${kind}`,
         });
       }
     });
 
     it.skipIf(!installed)('resolves with the result as JSON carries it: an undefined property is left out, and null stays', async () => {
-      await engine.session!.open!(`${origin}/odd`, operation());
+      await open(engine, `${origin}/odd`);
       // `toStrictEqual`, because `toEqual` takes an undefined property for a missing one.
       expect(await browser.webmcp.callTool('sparse')).toStrictEqual({ ok: true, none: null, list: [1, null, {}] });
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
     });
 
     it.skipIf(!installed)('reads a result that is not plain JSON from its text, the same in every browser', async () => {
-      await engine.session!.open!(`${origin}/odd`, operation());
+      await open(engine, `${origin}/odd`);
       const results: Record<string, unknown> = {};
       for (const tool of ['date', 'bigint', 'nan', 'number', 'text', 'jsonText', 'inside']) results[tool] = await browser.webmcp.callTool(tool);
       expect(results).toStrictEqual({
@@ -289,27 +324,27 @@ describe('browser.webmcp', () => {
         jsonText: 42,
         inside: { at: '1970-01-01T00:00:00.000Z', ratio: null },
       });
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
     });
 
     it.skipIf(!installed)('fails a call whose tool resolves with something JSON cannot hold', async () => {
-      await engine.session!.open!(`${origin}/odd`, operation());
+      await open(engine, `${origin}/odd`);
       for (const tool of ['bigintInside', 'cycle']) {
         await expect(browser.webmcp.callTool(tool)).rejects.toMatchObject({
           code: 'ACTION_FAILED',
           // Chromium reports it as it reports a tool that throws; Firefox hands over the value, so the engine can say more.
           message: expect.stringContaining(
-            name === 'firefox' ? `browser.webmcp.callTool: the tool "${tool}" ran, and its result has no JSON form: ` : `browser.webmcp.callTool: the tool "${tool}" failed: Tool execution failed.`,
+            name === 'firefox' ? `context.webmcp.callTool: the tool "${tool}" ran, and its result has no JSON form: ` : `context.webmcp.callTool: the tool "${tool}" failed: Tool execution failed.`,
           ),
         });
       }
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
     });
 
     it.skipIf(!installed)('lists no tools on a page that registers none, and follows the active tab', async () => {
       const first = browser.tabs()[0]!;
       const tab = await browser.newTab();
-      await engine.session!.open!(`${origin}/plain`, operation());
+      await open(engine, `${origin}/plain`);
       expect(await browser.webmcp.tools()).toEqual([]);
       await expect(browser.webmcp.callTool('add', { a: 1, b: 1 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await first.activate();
@@ -319,7 +354,7 @@ describe('browser.webmcp', () => {
 
     it.skipIf(!installed)('says the page is not a secure context when it is served over plain http', async () => {
       await browser.route('http://insecure.test/', (route) => route.fulfill({ body: TOOLS_PAGE, contentType: 'text/html' }));
-      await engine.session!.open!('http://insecure.test/', operation());
+      await open(engine, 'http://insecure.test/');
       const expected = {
         code: 'UNSUPPORTED_CAPABILITY',
         message: expect.stringMatching(/this page has no WebMCP because it is not a secure context; serve it on https: or localhost/),
@@ -330,26 +365,38 @@ describe('browser.webmcp', () => {
     });
 
     it.skipIf(!installed)('reports a tool that navigates the page away as possibly committed, and the next navigation goes through', async () => {
-      await engine.session!.open!(`${origin}/acting`, operation());
+      await open(engine, `${origin}/acting`);
       await expect(browser.webmcp.callTool('leave')).rejects.toMatchObject({
         code: 'ACTION_MAY_HAVE_COMMITTED',
-        message: expect.stringMatching(/^browser\.webmcp\.callTool: the page navigated before the tool "leave" answered; the tool may have run/),
+        message: expect.stringMatching(/^context\.webmcp\.callTool: the page navigated before the tool "leave" answered; the tool may have run/),
       });
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
       expect(await browser.title()).toBe('tools');
     });
 
+    it.skipIf(!installed)('lists the tools after a tool that answered and then reloaded the page', async () => {
+      await open(engine, `${origin}/reloading`);
+      expect(await browser.webmcp.callTool('restart')).toEqual({ content: [{ type: 'text', text: 'reloading' }] });
+      expect((await browser.webmcp.tools()).map((tool) => tool.name).toSorted()).toEqual(['ping', 'restart']);
+    });
+
+    it.skipIf(!installed)('calls a tool after a tool that answered and then reloaded the page', async () => {
+      await open(engine, `${origin}/reloading`);
+      await browser.webmcp.callTool('restart');
+      expect(await browser.webmcp.callTool('ping')).toEqual({ content: [{ type: 'text', text: 'pong' }] });
+    });
+
     it.skipIf(!installed)('reports a tool the deadline cut off as possibly committed', async () => {
-      await engine.session!.open!(`${origin}/acting`, operation());
+      await open(engine, `${origin}/acting`);
       await expect(fixtureOf(engine, 2_000).webmcp.callTool('stall')).rejects.toMatchObject({
         code: 'ACTION_MAY_HAVE_COMMITTED',
-        message: expect.stringMatching(/^browser\.webmcp\.callTool: the tool "stall" did not answer in time; it may have run/),
+        message: expect.stringMatching(/^context\.webmcp\.callTool: the tool "stall" did not answer in time; it may have run/),
       });
       expect(await browser.title()).toBe('stalled');
     });
 
     it.skipIf(!installed)('reports a deadline that ran out before the tool was called as a plain timeout', async () => {
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
       // The page is busy for longer than the call's budget, so the call never reaches the tool.
       const busy = browser.evaluate('(() => { const end = Date.now() + 3000; while (Date.now() < end); return 0; })()');
       await expect(fixtureOf(engine, 1_000).webmcp.callTool('rename', { title: 'never' })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
@@ -368,11 +415,11 @@ describe('browser.webmcp', () => {
     });
 
     /** Attaches an engine to a Chromium started with `args`, and opens the tools page in it. */
-    async function attach(args: readonly string[]): Promise<{ engine: EngineHandle; browser: Browser }> {
+    async function attach(args: readonly string[]): Promise<{ engine: Booted; browser: Browser }> {
       const remote = await launchRemoteChrome(args);
       remotes.push(remote);
       const engine = await boot({ connect: { cdpEndpoint: () => remote.endpoint } });
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
       return { engine, browser: fixtureOf(engine) };
     }
 
@@ -405,12 +452,12 @@ describe('browser.webmcp', () => {
     const engine = await boot({});
     try {
       const browser = fixtureOf(engine);
-      await engine.session!.open!(`${origin}/`, operation());
+      await open(engine, `${origin}/`);
       const expected = {
         code: 'UNSUPPORTED_CAPABILITY',
         message: expect.stringMatching(/this browser runs without WebMCP; set web\(\{ webmcp: true \}\).*--enable-features=WebMCP/),
       };
-      await expect(browser.webmcp.tools()).rejects.toMatchObject({ ...expected, message: expect.stringMatching(/^browser\.webmcp\.tools: /) });
+      await expect(browser.webmcp.tools()).rejects.toMatchObject({ ...expected, message: expect.stringMatching(/^context\.webmcp\.tools: /) });
       await expect(browser.webmcp.tools()).rejects.toMatchObject(expected);
       await expect(browser.webmcp.callTool('add', { a: 2, b: 40 })).rejects.toMatchObject(expected);
     } finally {

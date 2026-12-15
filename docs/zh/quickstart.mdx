@@ -63,7 +63,7 @@ export const setupPrompt = `在这个项目中配置 e2e 端到端测试。文�
   ```
   </CodeGroup>
 
-  选择 **Web (Playwright)** 或 **Mobile (iOS/Android)**，然后选择订阅、模型提供方，或选择 **Skip for now** 以编写不使用 AI 的测试。向导会写入配置和示例测试，添加依赖项，并提供配置编码智能体的选项。已有文件会保留。
+  选择 **Web** 或 **Mobile**，然后选择订阅、模型提供方，或选择 **Skip for now** 以编写不使用 AI 的测试。向导会写入配置和示例测试，添加依赖项，并提供配置编码智能体的选项。已有文件会保留。
 
   <Tabs>
     <Tab title="网页端">
@@ -175,7 +175,7 @@ test('Settings opens', async ({ app, screen }) => {
 
   <ModelProvider show="env" />
 
-  向导会为 Vercel AI Gateway、OpenRouter 和兼容 OpenAI 的端点写入配置。如果使用其他提供方，请替换 `e2e.config.ts` 中的模型导入和 `model` 值，并将 `agent` 用作 `agents.default`：
+  向导会为 Vercel AI Gateway、OpenRouter、兼容 OpenAI 的端点，以及自 `e2e` 0.27.0 起为 [Claude Code 和 Codex](/subscriptions#use-your-coding-agent) 写入配置。如果使用其他提供方，请替换 `e2e.config.ts` 中的模型导入和 `model` 值，并将 `agent` 用作 `agents.default`：
 
   <ModelProvider show="model" />
 
@@ -219,7 +219,7 @@ test('the agent opens General', async ({ agent, app, device }) => {
 });
 ```
 
-  `app.open()` 会全新启动应用，让每个测试从干净状态开始，而不是接着上一个测试的状态继续。`device.locator` 接受 [agent-device 选择器](/mobile#the-device-fixture)。
+  `app.open()` 会全新启动应用，让每个测试从干净状态开始，而不是接着上一个测试的状态继续。`device.locator` 接受 [agent-device 选择器](/mobile#control-the-device)。
   </Tab>
 </Tabs>
 

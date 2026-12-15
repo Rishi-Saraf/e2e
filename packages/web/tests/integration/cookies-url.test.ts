@@ -1,5 +1,5 @@
 /**
- * `browser.cookies(urls)` against a real browser context: only the cookies a
+ * `context.cookies(urls)` against a real browser context: only the cookies a
  * request to the URL would carry come back, by domain, path, and `Secure`,
  * and no URL still returns every cookie. Firefox and WebKit run where
  * Playwright's builds are installed.
@@ -10,11 +10,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { firefox, webkit } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { EngineFixtureContext } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture, type Browser } from '../../src/browser.ts';
+import type { Browser } from '../../src/browser.ts';
 import type { BrowserName } from '../../src/index.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 const BASE = 'http://app.example/';
 
@@ -24,24 +23,18 @@ const browsers: readonly { name: BrowserName; installed: boolean }[] = [
   { name: 'webkit', installed: existsSync(webkit.executablePath()) },
 ];
 
-describe.each(browsers)('browser.cookies(urls) in $name', ({ name, installed }) => {
-  const surface = new PlaywrightSurface({ browser: name });
+describe.each(browsers)('context.cookies(urls) in $name', ({ name, installed }) => {
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-cookies-url-'));
-  const signal = new AbortController().signal;
+  let worker: WebWorker;
+  let opened: OpenedHandle;
   let browser: Browser;
 
   beforeAll(async () => {
     if (!installed) return;
-    await surface.init({ runId: 'cookies', targetName: 'web', projectRoot, app: { site: 'app.example' },
-      env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
-    await surface.startAttempt({ attemptId: 'cookies', artifactsDir: projectRoot, signal, resolveSecret: noSecrets, ...ignoreTrace });
-    await surface.ensurePage();
-    browser = createBrowserFixture(surface, {
-      app: { site: 'app.example', resolveUrl: (url: string) => new URL(url, BASE).href },
-      operation: (timeoutMs = 5_000) => ({ signal, timeoutMs, runId: 'cookies', attemptId: 'cookies', origin: 'test' }),
-      expectable: (target: object) => target,
-      fixture: (_name: string, target: object) => target,
-    } as unknown as EngineFixtureContext);
+    ({ worker } = await startWorker({ browser: name }, { projectRoot, app: appAt(BASE) }));
+    opened = await openHandle(worker);
+    await opened.handle.ensurePage();
+    browser = browserOf(opened.handle);
     await browser.setCookies([
       { name: 'host', value: '1', domain: 'app.example', path: '/' },
       { name: 'site', value: '1', domain: '.app.example', path: '/' },
@@ -55,8 +48,8 @@ describe.each(browsers)('browser.cookies(urls) in $name', ({ name, installed }) 
 
   afterAll(async () => {
     if (installed) {
-      await surface.endAttempt({ signal, timeoutMs: 5_000 });
-      await surface.dispose({ signal, timeoutMs: 5_000 });
+      await opened.close();
+      await worker.dispose({ signal: AbortSignal.timeout(5_000) });
     }
     rmSync(projectRoot, { recursive: true, force: true });
   });
@@ -77,10 +70,10 @@ describe.each(browsers)('browser.cookies(urls) in $name', ({ name, installed }) 
     expect((await browser.cookies(urls)).map((cookie) => cookie.name).toSorted()).toEqual(expected);
   });
 
-  it.skipIf(!installed)('refuses a value that is not a URL and a URL that holds no cookies', () => {
+  it.skipIf(!installed)('refuses a value that is not a URL and a URL that holds no cookies', async () => {
     const invalid = expect.objectContaining({ code: 'INVALID_ARGUMENT' });
-    expect(() => browser.cookies(1 as unknown as string)).toThrow(invalid);
-    expect(() => browser.cookies(['/', null] as unknown as string[])).toThrow(invalid);
-    expect(() => browser.cookies('about:blank')).toThrow(expect.objectContaining({ code: 'POLICY_DENIED' }));
+    await expect(browser.cookies(1 as unknown as string)).rejects.toEqual(invalid);
+    await expect(browser.cookies(['/', null] as unknown as string[])).rejects.toEqual(invalid);
+    await expect(browser.cookies('about:blank')).rejects.toEqual(expect.objectContaining({ code: 'POLICY_DENIED' }));
   });
 });

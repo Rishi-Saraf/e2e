@@ -1,6 +1,6 @@
 /**
  * Trusted input over `Input.*`: a keyboard and a mouse for one page, sharing
- * what `electron.keyboard.down` and `electron.mouse.down` hold across the
+ * what `screen.keyboard.down` and `screen.mouse.down` hold across the
  * app's windows while keeping a gesture's own chords and presses on its page.
  */
 
@@ -64,7 +64,7 @@ function modifierOf(code: string): Modifier | undefined {
   return key !== undefined && isModifier(key) ? key : undefined;
 }
 
-/** Keys and mouse buttons `electron.keyboard.down` and `electron.mouse.down` hold across an app's windows. */
+/** Keys and mouse buttons `screen.keyboard.down` and `screen.mouse.down` hold across an app's windows. */
 export class HeldInput {
   readonly modifiers = new Map<Modifier, Set<InputTarget>>();
   readonly keys = new Map<string, Set<InputTarget>>();
@@ -218,6 +218,16 @@ export class Keyboard {
     for (const [held, holders] of this.shared.keys) if (modifierOf(held) === modifier) for (const owner of holders) owners.add(owner);
     if (owners.size > 0) this.shared.modifiers.set(modifier, owners);
     else this.shared.modifiers.delete(modifier);
+  }
+
+  /**
+   * Forgets a shared hold on a key pressed and released outside this
+   * keyboard (a native press through the OS), sending nothing: the key went
+   * up there, as `press` releases it here.
+   */
+  forget(key: string): void {
+    const code = KEY_LAYOUT.get(platformKey(key))?.code;
+    if (code !== undefined) this.release(code, false);
   }
 
   /** Presses a key down and releases it on this page, releasing a shared hold on that key once the press answers. */

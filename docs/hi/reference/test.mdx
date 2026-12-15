@@ -350,14 +350,11 @@ test('imports a large file', async ({ app }) => {
   गिना हुआ) की जगह लेता है। टेस्ट अपना खुद का टाइमआउट बनाए रखते हैं।
 - `afterEach` और `afterAll` हुक और फ़िक्स्चर टियरडाउन `cleanupTimeout` पर चलते
   हैं, इसलिए वे इसे नहीं बदल सकते।
-- [`host.openSession`](/reference/runner#host-opensession) से खुला सेशन कोई e2e
-  टेस्ट नहीं चलाता, इसलिए वह भी इसे नहीं बदल सकता। `host.openSession` को
-  `timeout` पास करें।
 - बिना टाइमआउट के लिए `0` नहीं है। इसकी जगह कोई बड़ी वैल्यू पास करें।
 
 | क्या थ्रो होता है | कब |
 | --- | --- |
-| `INVALID_ARGUMENT` | ऐसा टाइमआउट जो मिलीसेकंड का पॉज़िटिव सेफ़ इंटीजर न हो, 2147483647 से बड़ा हो, या `afterEach`/`afterAll` हुक, फ़िक्स्चर टियरडाउन, या होस्टेड सेशन से कॉल हो; या टेस्ट या हुक खत्म होने के बाद छूटे कोड से कॉल हो। |
+| `INVALID_ARGUMENT` | ऐसा टाइमआउट जो मिलीसेकंड का पॉज़िटिव सेफ़ इंटीजर न हो, 2147483647 से बड़ा हो, या `afterEach`/`afterAll` हुक या फ़िक्स्चर टियरडाउन से कॉल हो; या टेस्ट या हुक खत्म होने के बाद छूटे कोड से कॉल हो। |
 | `COLLECTION_ERROR` | चल रहे टेस्ट या हुक के बाहर कॉल। वहाँ `timeout` ऑप्शन इस्तेमाल करें। |
 
 #### `test.slow`
@@ -391,7 +388,7 @@ test('renders the report', async ({ platform }) => {
 
 | क्या थ्रो होता है | कब |
 | --- | --- |
-| `INVALID_ARGUMENT` | `afterEach`/`afterAll` हुक, फ़िक्स्चर टियरडाउन, या होस्टेड सेशन से कॉल; या टेस्ट या हुक खत्म होने के बाद छूटे कोड से कॉल। |
+| `INVALID_ARGUMENT` | `afterEach`/`afterAll` हुक या फ़िक्स्चर टियरडाउन से कॉल; या टेस्ट या हुक खत्म होने के बाद छूटे कोड से कॉल। |
 | `COLLECTION_ERROR` | चल रहे टेस्ट या हुक के बाहर कॉल (फ़ॉल्स कंडीशन के साथ भी), या `test.slow(title, fn)`। वहाँ `timeout` ऑप्शन इस्तेमाल करें। |
 
 #### `test.step`
@@ -463,7 +460,7 @@ test.setup('authenticate', { sessions: ['member'] }, async ({ app, screen, sessi
 
 - `test.setup` टॉप-लेवल पर होना चाहिए, `describe` के अंदर नहीं।
 - [`sessions`](#sessions) ऑप्शन नाम डिक्लेयर करता है।
-- कोई टेस्ट [`session`](#session) ऑप्शन से सेव किया हुआ सेशन इस्तेमाल करता है।
+- कोई टेस्ट `session` ऑप्शन से सेव किया हुआ सेशन इस्तेमाल करता है।
 - सेटअप बॉडी को एक अतिरिक्त फ़िक्स्चर `session` मिलता है:
 
 ```ts
@@ -755,7 +752,7 @@ afterAll(async () => {
 | [`fail`](#fail) | `boolean \| string` | - |
 | [`only`](#only) | `boolean` | - |
 | [`platforms`](#platforms) | `readonly string[]` | - |
-| [`session`](#session) | `string` | - |
+| `session` | `string` | - |
 | [`agentContext`](#agentcontext) | `string` | - |
 | [`agent`](#agent) | `string \| readonly string[]` | रन के एजेंट |
 | [`trace`](#trace) | `RecordingMode` | रन का |
@@ -1028,7 +1025,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 ब्राउज़र टेस्ट को नया कॉन्टेक्स्ट मिलता है, इसलिए वेब पर `app`, `screen`, और
 `browser` टेस्ट फ़िक्स्चर हैं। डिवाइस टेस्ट के बीच अपना स्टेट रखता है, इसलिए
 मोबाइल पर `app`, `screen`, और `device` वर्कर फ़िक्स्चर हैं। आपका अपना इंजन इसे
-[`isolation`](/reference/engine#fixture-isolation) से सेट करता है।
+[`isolation`](/reference/engine#lifecycle) से सेट करता है।
 
 `session` सिर्फ़ `test.setup` बॉडी को मिलता है। [`TestFixtures`](#testfixtures)
 हर कोर फ़िक्स्चर बताता है। बाकी हर फ़िक्स्चर [आपका अपना](#your-own-fixtures) होता
@@ -1057,10 +1054,10 @@ e2e फ़ंक्शन के सोर्स से ये नाम पढ�
 #### `services`
 
 कॉन्फ़िग की [`services`](/reference/config#services) से yield हुई वैल्यू, नाम के
-हिसाब से। हर वर्कर, `e2e mcp` सेशन, या `openHost` होस्ट को डेटा की एक कॉपी मिलती
-है। yield हुआ हर फ़ंक्शन एक async फ़ंक्शन बन जाता है। यह ओरिजिनल फ़ंक्शन को उस
-प्रोसेस में कॉल करता है जिसने सर्विसें शुरू कीं (रनर, `e2e mcp` सर्वर, या `openHost`
-होस्ट), और नतीजे की एक कॉपी पर रिज़ॉल्व होता है।
+हिसाब से। हर वर्कर या `e2e mcp` सेशन को डेटा की एक कॉपी मिलती है। yield हुआ
+हर फ़ंक्शन एक async फ़ंक्शन बन जाता है। यह ओरिजिनल फ़ंक्शन को उस प्रोसेस में
+कॉल करता है जिसने सर्विसें शुरू कीं (रनर या `e2e mcp` सर्वर), और नतीजे की एक
+कॉपी पर रिज़ॉल्व होता है।
 
 ```ts
 import { expect, test as base } from 'e2e';
@@ -1615,10 +1612,9 @@ export interface TestFixtures {
   /** HTTP calls, each one a step; a path resolves against the app URL. */
   readonly request: APIRequest;
   /**
-   * Values yielded by the config's `services`, keyed by name. Each worker, each
-   * `e2e mcp` session, and each `openHost` host receives a copy of the data
-   * (sessions on one host share the same copy). Each function becomes an async
-   * function called in the process that started the services.
+   * Values yielded by the config's `services`, keyed by name. Each worker and
+   * each `e2e mcp` session receives a copy of the data. Each function becomes an
+   * async function called in the process that started the services.
    */
   readonly services: Readonly<Record<string, unknown>>;
 }
@@ -1648,10 +1644,9 @@ export interface WorkerFixtures {
   /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
   readonly platform: string;
   /**
-   * Values yielded by the config's `services`, keyed by name. Each worker, each
-   * `e2e mcp` session, and each `openHost` host receives a copy of the data
-   * (sessions on one host share the same copy). Each function becomes an async
-   * function called in the process that started the services.
+   * Values yielded by the config's `services`, keyed by name. Each worker and
+   * each `e2e mcp` session receives a copy of the data. Each function becomes an
+   * async function called in the process that started the services.
    */
   readonly services: Readonly<Record<string, unknown>>;
 }

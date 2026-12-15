@@ -7,23 +7,26 @@ export function escapeRegexpChar(ch: string): string {
 
 /** Compiled wire patterns, bounded; assertion polls test the same pattern many times a second. */
 const MAX_CACHED_PATTERNS = 256;
-const compiled = new Map<string, RegExp>();
+const compiled = new Map<string, (input: string) => boolean>();
 
-/**
- * Tests input against a wire regexp (source + flags). Compiled patterns are
- * cached by source and flags; `lastIndex` is reset before every test, so
- * sticky/global state can never leak between matches.
- */
-export function testPattern(source: string, flags: string, input: string): boolean {
+/** Reuses a test that starts from the beginning even with sticky or global flags. */
+export function compilePattern(source: string, flags: string): (input: string) => boolean {
   const key = `${flags}\n${source}`;
-  let pattern = compiled.get(key);
-  if (pattern === undefined) {
-    pattern = new RegExp(source, flags);
-    if (compiled.size >= MAX_CACHED_PATTERNS) {
-      compiled.delete(compiled.keys().next().value as string);
-    }
-    compiled.set(key, pattern);
+  const cached = compiled.get(key);
+  if (cached !== undefined) return cached;
+  const pattern = new RegExp(source, flags);
+  const test = (input: string): boolean => {
+    pattern.lastIndex = 0;
+    return pattern.test(input);
+  };
+  if (compiled.size >= MAX_CACHED_PATTERNS) {
+    compiled.delete(compiled.keys().next().value as string);
   }
-  pattern.lastIndex = 0;
-  return pattern.test(input);
+  compiled.set(key, test);
+  return test;
+}
+
+/** Tests one input against a wire regexp. */
+export function testPattern(source: string, flags: string, input: string): boolean {
+  return compilePattern(source, flags)(input);
 }

@@ -12,28 +12,23 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeAll, afterAll, describe, expect, it } from 'vitest';
-import type { EngineFixtureContext, EngineHandle, OperationContext } from '@e2e-dev/core/engine';
-import { web as webEngine, surfaceOf, type BrowserProvider, type BrowserProviderScope, type Browser } from '../../src/index.ts';
+import type { EngineEvent, EnginePrepareResult } from '@e2e-dev/core/engine';
+import { web, surfaceOf, type BrowserProvider, type BrowserProviderScope } from '../../src/index.ts';
+import type { WebWorkerData } from '../../src/provider.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
-function operation(): OperationContext {
-  return { timeoutMs: 15_000, signal: new AbortController().signal, runId: 'run-downloads', attemptId: 'a1', origin: 'test' };
-}
-
-function cleanup() {
-  return { timeoutMs: 10_000, signal: new AbortController().signal };
-}
-
-const signal = () => new AbortController().signal;
+const cleanup = () => ({ signal: AbortSignal.timeout(10_000) });
 
 describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a provider, %s scope', (scope) => {
   let app: FixtureApp;
-  let artifactsDir: string | undefined;
   let remoteDisk: string | undefined;
   let chrome: RemoteChrome | undefined;
-  let engine: EngineHandle | undefined;
+  let prepared: EnginePrepareResult<WebWorkerData> | undefined;
+  let worker: WebWorker | undefined;
 
   beforeAll(async () => {
     app = await startFixtureApp();
@@ -44,16 +39,29 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
   });
 
   afterEach(async () => {
-    await engine?.endAttempt!(cleanup());
-    await engine?.dispose!(cleanup());
-    await engine?.finish!({ runId: 'run-downloads', targetName: 'web', env: {}, log: () => undefined, ...cleanup() });
+    await worker?.dispose(cleanup());
+    await prepared?.dispose?.(cleanup());
+    worker = undefined;
+    prepared = undefined;
     if (chrome !== undefined) await closeRemoteChrome(chrome);
-    if (artifactsDir !== undefined) rmSync(artifactsDir, { recursive: true, force: true });
     if (remoteDisk !== undefined) rmSync(remoteDisk, { recursive: true, force: true });
   });
 
+  /** Prepares `provider` as core does for one worker, starts that worker, and opens a context on `url`. */
+  async function open(provider: BrowserProvider, url: string): Promise<{ handle: PlaywrightSurface; events: EngineEvent[] }> {
+    const engine = web({ browser: provider });
+    const appUnderTest = appAt(app.url);
+    prepared = await engine.prepare!({
+      runId: 'run-downloads', targetName: 'web', app: appUnderTest, projectRoot: process.cwd(),
+      headed: false, maxWorkers: 1, signal: new AbortController().signal, onEvent: () => undefined,
+    });
+    ({ worker } = await startWorker(engine, { app: appUnderTest, ...(prepared.workers?.[0] === undefined ? {} : { worker: prepared.workers[0] }) }));
+    const { handle, events } = await openHandle(worker);
+    await handle.navigate({ url }, call({ timeoutMs: 15_000 }));
+    return { handle, events };
+  }
+
   it.each([1, 2])('saves %i files on the browser disk through one trigger', async (count) => {
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-provider-downloads-'));
     remoteDisk = mkdtempSync(path.join(tmpdir(), 'e2e-browser-disk-'));
     chrome = await launchRemoteChrome();
     const reads: { lease: string; file: string; suggestedFilename: string | undefined }[] = [];
@@ -70,16 +78,8 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
         },
       },
     };
-    engine = webEngine({ browser: provider });
-    const prepared = await engine.prepare!({ runId: 'run-downloads', targetName: 'web', projectRoot: process.cwd(), app: { site: new URL(app.url).hostname }, slots: 1, env: {}, signal: signal(), headed: false, log: () => undefined });
-    await engine.init!({
-      runId: 'run-downloads', targetName: 'web', projectRoot: process.cwd(),
-      app: { site: new URL(app.url).hostname }, env: { ...prepared?.env }, headed: false,
-      workerSlot: 0, signal: signal(), log: () => undefined,
-    });
-    await engine.startAttempt!({ attemptId: 'a1', artifactsDir, signal: signal(), resolveSecret: noSecrets, ...ignoreTrace });
-    await engine.session!.open!(`${app.url}/login`, operation());
-    const page = surfaceOf(engine)!.page();
+    const { handle, events } = await open(provider, `${app.url}/login`);
+    const page = surfaceOf(handle)!.page();
     await page.evaluate((downloadCount) => {
       for (let index = 0; index < downloadCount; index += 1) {
         const link = document.createElement('a');
@@ -90,14 +90,7 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
         document.body.append(link);
       }
     }, count);
-    const attached: string[] = [];
-    const browser = engine.fixtures!['browser']!({
-      operation: () => operation(),
-      app: { resolveUrl: (url: string) => new URL(url, app.url).href },
-      expectable: (target: object) => target,
-      fixture: (_name: string, target: object) => target,
-      attachArtifact: (_kind: string, relative: string) => attached.push(relative),
-    } as unknown as EngineFixtureContext) as Browser;
+    const browser = browserOf(handle, [], { action: 15_000, test: 15_000 });
 
     let triggers = 0;
     const trigger = async (): Promise<void> => {
@@ -111,12 +104,16 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
     expect(files).toHaveLength(count);
     for (const [index, file] of files.entries()) {
       expect(file.suggestedFilename).toBe(`report-${index}.txt`);
-      expect(path.isAbsolute(file.absolutePath)).toBe(true);
-      expect(file.absolutePath).toBe(path.join(artifactsDir, file.path));
-      expect(readFileSync(file.absolutePath, 'utf8')).toBe(`report body ${index}`);
-      expect(file.path).toMatch(/^downloads\/\d{3}-report-\d\.txt$/);
+      expect(path.isAbsolute(file.path)).toBe(true);
+      expect(file.path.startsWith(handle.dir)).toBe(true);
+      expect(readFileSync(file.path, 'utf8')).toBe(`report body ${index}`);
     }
-    expect(attached).toEqual(files.map(file => file.path));
+    // Each event carries the saved file's bytes; the test keeps the file itself.
+    const reported = events.filter((event) => event.type === 'download');
+    expect(reported.map((event) => event.suggestedFilename)).toEqual(files.map((file) => file.suggestedFilename));
+    for (const [index, event] of reported.entries()) {
+      expect(await event.data.text()).toBe(`report body ${index}`);
+    }
     expect(reads).toHaveLength(count);
     expect(reads.map(read => read.suggestedFilename).toSorted()).toEqual(Array.from({ length: count }, (_, index) => `report-${index}.txt`).toSorted());
     expect(reads.every(read => read.lease === 'lease-1')).toBe(true);
@@ -125,7 +122,6 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
   });
 
   it.each(['waitForDownload', 'waitForDownloads'] as const)('%s bounds a completed download whose provider read stalls', async (method) => {
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-provider-stalled-'));
     remoteDisk = mkdtempSync(path.join(tmpdir(), 'e2e-browser-stalled-'));
     chrome = await launchRemoteChrome();
     let readSignal: AbortSignal | undefined;
@@ -145,12 +141,8 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
         },
       },
     };
-    engine = webEngine({ browser: provider });
-    const prepared = await engine.prepare!({ runId: 'run-downloads', targetName: 'web', projectRoot: process.cwd(), app: { site: new URL(app.url).hostname }, slots: 1, env: {}, signal: signal(), headed: false, log: () => undefined });
-    await engine.init!({ runId: 'run-downloads', targetName: 'web', projectRoot: process.cwd(), app: { site: new URL(app.url).hostname }, env: { ...prepared?.env }, headed: false, workerSlot: 0, signal: signal(), log: () => undefined });
-    await engine.startAttempt!({ attemptId: 'a1', artifactsDir, signal: signal(), resolveSecret: noSecrets, ...ignoreTrace });
-    await engine.session!.open!(app.url, operation());
-    const page = surfaceOf(engine)!.page();
+    const { handle, events } = await open(provider, app.url);
+    const page = surfaceOf(handle)!.page();
     await page.evaluate(() => {
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob(['stalled provider body']));
@@ -159,13 +151,7 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
       link.textContent = 'Download';
       document.body.append(link);
     });
-    const attached: string[] = [];
-    const browser = engine.fixtures!['browser']!({
-      operation: (timeout?: number) => ({ ...operation(), timeoutMs: timeout ?? 15000 }),
-      app: { resolveUrl: (url: string) => new URL(url, app.url).href },
-      expectable: (target: object) => target, fixture: (_name: string, target: object) => target,
-      attachArtifact: (_kind: string, relative: string) => attached.push(relative),
-    } as unknown as EngineFixtureContext) as Browser;
+    const browser = browserOf(handle, [], { action: 15_000, test: 15_000 });
     const trigger = () => page.locator('#download').click();
     const work = method === 'waitForDownload'
       ? browser.waitForDownload(trigger, { timeout: 500 })
@@ -179,7 +165,7 @@ describe.each<BrowserProviderScope>(['worker', 'attempt'])('downloads through a 
       expect(readSignal).toBeDefined();
       expect(result).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('did not finish') });
       expect(readSignal?.aborted).toBe(true);
-      expect(attached).toEqual([]);
+      expect(events.filter((event) => event.type === 'download')).toEqual([]);
     } finally { clearTimeout(watchdog); }
   });
 });

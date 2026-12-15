@@ -1,0 +1,256 @@
+---
+title: Next.js
+description: "Next.js ऐप में e2e से एंड-टू-एंड टेस्ट जोड़ें, उन्हें लोकल में `next dev` पर और CI में प्रोडक्शन बिल्ड पर चलाएँ, और आम Next.js दिक्कतें ठीक करें।"
+---
+
+import { SetupPrompt } from '../../snippets/setup-prompt-card.jsx';
+
+export const setupPrompt = `इस Next.js ऐप में e2e एंड-टू-एंड टेस्ट सेट अप करें। डॉक्स: \`https://e2e.com/docs/frameworks/nextjs.md\`
+
+1. \`npx e2e init --yes\` चलाएँ (या इस प्रोजेक्ट के हिसाब से pnpm या bun वाली कमांड)।
+2. जाँचें कि init ने e2e.config.ts में जो टारगेट लिखा है, वह पेज पर दिए टारगेट से मेल खाता है: लोकल में \`next dev\`, और CI सेट होने पर \`next start\`, उसी पोर्ट और पैकेज मैनेजर के साथ जो यह ऐप इस्तेमाल करता है। ऐसा न हो, तो उसे ठीक करें।
+3. मुझसे पूछें कि एजेंट स्टेप के लिए कौन-सा मॉडल इस्तेमाल करना है, और उसे https://e2e.com/docs/models.md के हिसाब से कॉन्फ़िगर करें।
+4. डिपेंडेंसी इंस्टॉल करें, उदाहरण टेस्ट चलाएँ, और पास होने तक एरर ठीक करते रहें। पहले पेज का "Fix Next.js problems" सेक्शन देखें।
+5. इस ऐप के सबसे ज़रूरी यूज़र फ़्लो के लिए एक टेस्ट लिखें, चलाएँ, और पास होने तक सुधार करते रहें।`;
+
+किसी मौजूदा Next.js ऐप में e2e जोड़ें। e2e लोकल में `next dev` और CI में
+`next start` शुरू करता है, और आपके टेस्ट Chromium में चलाता है। बिल्कुल शुरू
+से बना रहे हैं? इसकी जगह [उदाहरण ऐप इस्तेमाल करें](#start-a-new-app)।
+
+<SetupPrompt>
+
+<Prompt description={setupPrompt} children={setupPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+## अपने ऐप में e2e जोड़ें
+
+अपने ऐप की डायरेक्टरी में विज़ार्ड चलाएँ:
+
+<CodeGroup>
+```bash npm
+npx e2e init
+```
+
+```bash pnpm
+pnpm dlx e2e init
+```
+
+```bash bun
+bunx e2e init
+```
+</CodeGroup>
+
+**Web (Playwright)** और एक मॉडल प्रोवाइडर चुनें। विज़ार्ड `e2e.config.ts` और
+`tests/example.e2e.ts` लिखता है, डिपेंडेंसी जोड़ता है, और `.e2e/` रन आउटपुट को
+`.gitignore` में जोड़ता है। हर चॉइस के लिए [क्विकस्टार्ट](/quickstart) देखें।
+
+विज़ार्ड को `package.json` में Next.js मिल जाता है। वह आपका ऐप शुरू करने वाला
+टारगेट लिखता है, और जो लिखा उसे प्रिंट करता है:
+
+```text title="Output"
+Found Next.js: the web target starts npm run dev on http://localhost:3000, and npm run start in CI after npm run build
+```
+
+## कॉन्फ़िग से ऐप शुरू करें
+
+`app.command` आपका ऐप शुरू करती है और `app.url` से जवाब आने तक इंतज़ार करती
+है। `init` आपके पैकेज मैनेजर और डेव पोर्ट के हिसाब से टारगेट बनाता है। अगर आप
+इसे पहले से मौजूद कॉन्फ़िग में जोड़ रहे हैं, तो अपनी `agents` एंट्री बनाए रखें:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+// e2e reads CI the same way: unset, '', '0', and 'false' mean a local run.
+const ci = !['', '0', 'false'].includes(process.env.CI?.trim().toLowerCase() ?? '');
+
+export default {
+  // Keep the `agents` entry that `init` wrote.
+  targets: [{
+    engine: web(),
+    app: {
+      url: 'http://localhost:3000',
+      // CI serves the production build: run `next build` before `e2e run`.
+      command: ci
+        ? { executable: 'npm', args: ['run', 'start'] }
+        : { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
+    },
+  }],
+} satisfies E2EConfig;
+```
+
+- **लोकल में**, e2e `next dev` चलाता है (और `reuseExisting: true` सेट होने पर
+  पहले से चल रहे डेव सर्वर को दोबारा इस्तेमाल करता है)।
+- **CI में**, e2e आपके प्रोडक्शन बिल्ड पर `next start` चलाता है (और
+  `reuseExisting` को अनदेखा करता है)।
+- **पोर्ट मैचिंग:** `dev` और `start` दोनों को `app.url` वाले पोर्ट पर लिसन करना
+  होगा (डिफ़ॉल्ट 3000 है)। अगर आपके `package.json` में `start` स्क्रिप्ट नहीं
+  है या दोनों अलग-अलग पोर्ट इस्तेमाल करते हैं, तो `init` हर जगह `next dev` पर
+  फ़ॉलबैक करता है।
+
+फिर टेस्ट चलाएँ:
+
+<CodeGroup>
+```bash npm
+npx e2e run
+```
+
+```bash pnpm
+pnpm exec e2e run
+```
+
+```bash bun
+bunx e2e run
+```
+</CodeGroup>
+
+`command` के बाकी ऑप्शन, जैसे `log`, `env` और पोर्ट `0`, के लिए
+[अपना ऐप शुरू करना](/web#starting-your-app) देखें।
+
+## CI में चलाएँ
+
+टेस्ट से पहले ऐप बिल्ड करें। CI सर्विस `CI` सेट करती है, इसलिए कॉन्फ़िग
+`next start` शुरू करता है:
+
+<CodeGroup>
+```bash npm
+npm run build
+npx e2e run
+```
+
+```bash pnpm
+pnpm build
+pnpm exec e2e run
+```
+
+```bash bun
+bun run build
+bunx e2e run
+```
+</CodeGroup>
+
+पूरे वर्कफ़्लो के लिए `e2e init --ci github-actions` या `--ci gitlab` चलाएँ:
+यह जो वेब जॉब लिखता है, वह टेस्ट से पहले बिल्ड चलाता है
+([CI पाइपलाइन](/reference/cli#ci-pipeline))। जॉब खुद लिखने के लिए
+[GitHub Actions](/ci/github-actions#web) जॉब में बिल्ड स्टेप जोड़ें और उसका
+`APP_URL` छोड़ दें। CI के डिफ़ॉल्ट के लिए [कंटीन्यूअस इंटीग्रेशन](/ci) देखें।
+
+इसकी जगह हर Vercel प्रीव्यू डिप्लॉयमेंट को टेस्ट करने के लिए
+[Vercel Previews](/ci/vercel-previews) देखें।
+
+## Next.js की दिक्कतें ठीक करें
+
+<AccordionGroup>
+<Accordion title="पेज रेंडर होता है लेकिन कभी हाइड्रेट नहीं होता">
+Next.js 16 अपने डेव रिसोर्स के लिए आने वाली क्रॉस-ऑरिजिन रिक्वेस्ट रोक देता
+है। जब टारगेट `127.0.0.1` या `[::1]` खोलता है, जैसा
+[पोर्ट `0`](/web#let-the-runner-pick-the-port) करता है, तब भी `next dev`
+खुद को `localhost` ही मानता है। पेज रेंडर होता है, लोकेटर रिज़ॉल्व होते हैं
+और क्लिक भी लगते हैं, लेकिन कोई React हैंडलर नहीं चलता।
+
+टारगेट जो होस्ट खोलता है, उसे `allowedDevOrigins` में जोड़ें। जब `app.url`
+`http://[::1]:0` खोलता है, तो `'[::1]'` इस्तेमाल करें:
+
+```ts title="next.config.ts"
+import type { NextConfig } from 'next';
+
+const nextConfig: NextConfig = {
+  allowedDevOrigins: ['127.0.0.1'],
+};
+
+export default nextConfig;
+```
+
+`localhost` टारगेट और प्रोडक्शन `next start` टारगेट में किसी एंट्री की ज़रूरत
+नहीं होती।
+</Accordion>
+
+<Accordion title="getByRole('alert') को एक एक्स्ट्रा एलिमेंट मिलता है">
+App Router हर पेज पर `role="alert"` वाला एक खाली रूट अनाउंसर रेंडर करता है।
+`screen.getByRole('alert')` उससे भी मैच हो जाता है। अपने अलर्ट को उसके टेक्स्ट
+से चुनें:
+
+```ts title="Test fragment"
+await expect(screen.getByRole('alert').filter({ hasText: 'Enter a name first.' })).toBeVisible();
+```
+
+एजेंट को यह रूट अनाउंसर नहीं दिखता, और [रीप्ले कैश](/cache) इसे बदलाव नहीं
+मानता।
+</Accordion>
+
+<Accordion title="टेस्ट चलते समय next dev रीकम्पाइल होता है">
+e2e अपना रन आउटपुट `.e2e/` के अंदर लिखता है: नतीजे, लॉग, ट्रेस और रीप्ले कैश।
+इस फ़ोल्डर को पढ़ने वाला कोई वॉचर रन के दौरान ऐप को बार-बार रीबिल्ड कर सकता है।
+
+- `init` `.gitignore` में जो `.e2e/` एंट्री जोड़ता है, उन्हें बनाए रखें।
+  Tailwind CSS जैसे टूल, जो सोर्स फ़ाइलों के लिए प्रोजेक्ट स्कैन करते हैं,
+  इग्नोर की गई फ़ाइलें छोड़ देते हैं।
+- webpack के साथ, जो Next.js 16 से पहले `next dev` का डिफ़ॉल्ट था, `.e2e` को
+  वॉचर के इग्नोर किए जाने वाले पाथ में जोड़ें:
+
+```ts title="next.config.ts"
+import type { NextConfig } from 'next';
+
+const nextConfig: NextConfig = {
+  webpack: (config, { dev }) => {
+    if (dev) {
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: ['**/.git/**', '**/.next/**', '**/node_modules/**', '**/.e2e/**'],
+      };
+    }
+    return config;
+  },
+};
+
+export default nextConfig;
+```
+
+यह लिस्ट Next.js के डिफ़ॉल्ट बनाए रखती है। अगर आपका कॉन्फ़िग पहले से
+`ignored` सेट करता है, तो इसकी जगह उसी में `'**/.e2e/**'` जोड़ दें।
+</Accordion>
+</AccordionGroup>
+
+## नया ऐप शुरू करें
+
+[`with-next` उदाहरण](https://github.com/e2e-inc/e2e/tree/main/examples/with-next)
+से ऐसा Next.js App Router ऐप बनाएँ जिसमें e2e पहले से सेट अप हो:
+
+<CodeGroup>
+```bash npm
+npx create-next-app --example https://github.com/e2e-inc/e2e/tree/main/examples/with-next my-app
+cd my-app
+npm run test:e2e
+```
+
+```bash pnpm
+pnpm create next-app --example https://github.com/e2e-inc/e2e/tree/main/examples/with-next my-app
+cd my-app
+pnpm test:e2e
+```
+
+```bash bun
+bun create next-app --example https://github.com/e2e-inc/e2e/tree/main/examples/with-next my-app
+cd my-app
+bun run test:e2e
+```
+</CodeGroup>
+
+इस ऐप में तीन लोकेटर टेस्ट और दो एजेंट टेस्ट हैं। जब तक आप
+`AI_GATEWAY_API_KEY` सेट नहीं करते, एजेंट टेस्ट स्किप होते हैं।
+
+इसकी जगह Vercel पर डिप्लॉय करने और हर डिप्लॉयमेंट को टेस्ट करने के लिए
+[Next.js with e2e टेम्पलेट](https://github.com/e2e-inc/e2e-vercel-previews) से
+शुरू करें। इसके README में एक **Deploy** बटन है।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="वेब" icon="globe" href="/web">
+    ऐप शुरू करने के सारे तरीके, प्रोटेक्टेड प्रीव्यू और व्यूपोर्ट।
+  </Card>
+  <Card title="Vercel Previews" icon="/images/integrations/vercel.svg" href="/ci/vercel-previews">
+    हर प्रीव्यू डिप्लॉयमेंट टेस्ट करें, और टेस्ट पास होने तक प्रोडक्शन रोककर रखें।
+  </Card>
+</CardGroup>

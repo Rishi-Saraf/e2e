@@ -348,14 +348,11 @@ test('imports a large file', async ({ app }) => {
   waktunya sendiri.
 - Hook `afterEach` dan `afterAll` serta teardown fixture berjalan pada
   `cleanupTimeout`, sehingga tidak dapat mengubahnya.
-- Sesi dari [`host.openSession`](/reference/runner#host-opensession) tidak
-  menjalankan tes e2e, jadi juga tidak dapat. Berikan `timeout` ke
-  `host.openSession`.
 - Tidak ada `0` untuk tanpa batas waktu. Berikan nilai yang besar.
 
 | Melempar | Kapan |
 | --- | --- |
-| `INVALID_ARGUMENT` | Batas waktu yang bukan bilangan bulat aman positif dalam milidetik, yang di atas 2147483647, atau panggilan dari hook `afterEach` atau `afterAll`, teardown fixture, atau sesi hosted; atau dari kode yang ditinggalkan berjalan oleh tes atau hook setelah berakhir. |
+| `INVALID_ARGUMENT` | Batas waktu yang bukan bilangan bulat aman positif dalam milidetik, yang di atas 2147483647, atau panggilan dari hook `afterEach` atau `afterAll` atau teardown fixture; atau dari kode yang ditinggalkan berjalan oleh tes atau hook setelah berakhir. |
 | `COLLECTION_ERROR` | Panggilan di luar tes atau hook yang sedang berjalan. Gunakan opsi `timeout` di sana. |
 
 #### `test.slow`
@@ -389,7 +386,7 @@ test('renders the report', async ({ platform }) => {
 
 | Melempar | Kapan |
 | --- | --- |
-| `INVALID_ARGUMENT` | Panggilan dari hook `afterEach` atau `afterAll`, teardown fixture, atau sesi hosted; atau dari kode yang ditinggalkan berjalan oleh tes atau hook setelah berakhir. |
+| `INVALID_ARGUMENT` | Panggilan dari hook `afterEach` atau `afterAll` atau teardown fixture; atau dari kode yang ditinggalkan berjalan oleh tes atau hook setelah berakhir. |
 | `COLLECTION_ERROR` | Panggilan di luar tes atau hook yang sedang berjalan, bahkan dengan kondisi salah, atau `test.slow(title, fn)`. Gunakan opsi `timeout` di sana. |
 
 #### `test.step`
@@ -413,8 +410,7 @@ test('buys a ticket', async ({ screen }) => {
 - Ketika fungsi melempar, langkah gagal dan error diteruskan ke tes. Tangkap
   untuk melanjutkan.
 - Panggil di isi tes, hook `beforeEach` atau `afterEach`, atau fixture. Di
-  hook `beforeAll` atau `afterAll`, fixture worker, atau sesi `openHost()`,
-  fungsi berjalan tetapi tidak ada laporan yang memuat langkahnya.
+  hook `beforeAll` atau `afterAll` atau fixture worker, fungsi berjalan tetapi tidak ada laporan yang memuat langkahnya.
 - Di fixture, panggil sebelum atau sesudah `use()`. Pada fixture berskop tes,
   `test.step` di sekitar `use()` menggagalkan tes dengan `STEP_NOT_AWAITED`.
 - [`expect.soft`](/reference/expect#soft-assertions) yang gagal di dalamnya
@@ -427,7 +423,7 @@ test('buys a ticket', async ({ screen }) => {
 | --- | --- |
 | `INVALID_ARGUMENT` | Judul yang bukan string tidak kosong, atau tanpa fungsi. |
 | `CANCELLED` | Panggilan dari pekerjaan yang ditinggalkan berjalan oleh fasenya, seperti isi tes atau hook yang melewati batas waktu. |
-| `COLLECTION_ERROR` | Panggilan lain mana pun di luar tes, hook, fixture, atau sesi `openHost()` yang sedang berjalan, seperti saat pengumpulan. |
+| `COLLECTION_ERROR` | Panggilan lain mana pun di luar tes, hook, atau fixture yang sedang berjalan, seperti saat pengumpulan. |
 
 #### `test.only`
 
@@ -462,7 +458,7 @@ test.setup('authenticate', { sessions: ['member'] }, async ({ app, screen, sessi
 
 - `test.setup` harus berada di tingkat atas, tidak di dalam `describe`.
 - Opsi [`sessions`](#sessions) mendeklarasikan namanya.
-- Tes memakai sesi yang tersimpan dengan opsi [`session`](#session).
+- Tes memakai sesi yang tersimpan dengan opsi `session`.
 - Isi setup mendapat satu fixture tambahan, `session`:
 
 ```ts
@@ -748,7 +744,7 @@ untuk dimatikan: event loop yang terblokir menggantungnya.
 | [`only`](#only) | `boolean` | - |
 | [`platforms`](#platforms) | `readonly string[]` | - |
 | [`targets`](#targets) | `readonly string[]` | semua target |
-| [`session`](#session) | `string` | - |
+| `session` | `string` | - |
 | [`agentContext`](#agentcontext) | `string` | - |
 | [`agent`](#agent) | `string \| readonly string[]` | agent milik eksekusi |
 | [`trace`](#trace) | `RecordingMode` | milik eksekusi |
@@ -1053,7 +1049,7 @@ Cakupan menentukan kode mana yang dapat memakai fixture bawaan:
   [fixture worker](#worker-fixtures) juga mendapatkannya.
 
 Engine buatan Anda sendiri mengatur cakupan dengan
-[`isolation`](/reference/engine#fixture-isolation).
+[`isolation`](/reference/engine#lifecycle).
 
 `session` hanya sampai ke isi `test.setup`. [`TestFixtures`](#testfixtures)
 menjelaskan setiap fixture inti. Setiap fixture lain adalah
@@ -1081,11 +1077,10 @@ sendiri](#your-own-fixtures) disiapkan sebelum `beforeEach` pertama.
 #### `services`
 
 Nilai yang dihasilkan [`services`](/reference/config#services) milik
-konfigurasi, berdasarkan nama. Setiap worker, sesi `e2e mcp`, atau host
-`openHost` menerima salinan datanya. Setiap fungsi yang dihasilkan menjadi
-fungsi async yang memanggil aslinya di proses yang memulai service (runner,
-server `e2e mcp`, atau host `openHost`) dan diselesaikan dengan salinan
-hasilnya.
+konfigurasi, berdasarkan nama. Setiap worker atau sesi `e2e mcp` menerima
+salinan datanya. Setiap fungsi yang dihasilkan menjadi fungsi async yang
+memanggil aslinya di proses yang memulai service (runner atau server
+`e2e mcp`) dan diselesaikan dengan salinan hasilnya.
 
 ```ts
 import { expect, test as base } from 'e2e';
@@ -1511,7 +1506,7 @@ export type SuiteFixtures = WorkerFixtures;
 | `screen` | Query semantik dan tindakan pada kecocokannya. |
 | `platform` | Label platform target: `web`, `ios`, `android`, atau string milik engine sendiri. |
 | `request` | Panggilan HTTP, masing-masing satu langkah. Jalur diselesaikan terhadap URL aplikasi. |
-| `services` | Lihat [`services`](#services). Sesi pada satu host `openHost` berbagi salinan yang sama. |
+| `services` | Lihat [`services`](#services). |
 
 `SuiteFixtures` deprecated: gunakan `WorkerFixtures`.
 

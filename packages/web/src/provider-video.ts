@@ -2,12 +2,15 @@
  * The attempt's video as its browser provider records it: one recording of
  * the browser for the whole attempt, whichever pages open and close in it,
  * ended by `stopProviderRecording` into the attempt's one segment, a file in
- * its `video` directory or a link.
+ * the handle's own video directory or a link.
  */
 
+import { randomUUID } from 'node:crypto';
+import { rm, rmdir } from 'node:fs/promises';
+import path from 'node:path';
 import type { Page } from 'playwright-core';
-import { stopProviderRecording, type VideoSegment } from '@e2e-dev/core/engine';
-import { connectionAbort } from './operation-budget.ts';
+import { callAborted, EngineError, type VideoSegment } from '@e2e-dev/core/engine';
+import { stopProviderRecording } from './provider-recording.ts';
 import type { LeaseRecording } from './provider.ts';
 import type { AttemptVideo } from './video.ts';
 
@@ -15,30 +18,31 @@ import type { AttemptVideo } from './video.ts';
 const LATE_STOP_MS = 10_000;
 
 export class ProviderVideo implements AttemptVideo {
-  /** The recording covers the browser, so no page starts a segment of its own. */
-  readonly isArmed = false;
   private started: LeaseRecording | undefined;
   /** The stop in flight, shared: a close that retries while a timed-out stop is still running waits for it instead of stopping twice. */
   private stopping: Promise<readonly VideoSegment[]> | undefined;
+  /** Set by `abandon`, as the handle closes: a start that lands after it is never kept. */
+  private abandoned = false;
 
   constructor(
     private readonly record: (signal: AbortSignal) => Promise<LeaseRecording>,
-    private readonly artifactsDir: string,
+    private readonly dir: string,
   ) {}
 
   /**
    * Starts the provider's recording. One that arrives once `signal` aborted
-   * (a start that outlived its budget) is stopped at once and never kept, and
-   * never replaces the handle of a recording started after it.
+   * (a start that outlived its budget) or the handle closed is stopped at
+   * once and never kept, and never replaces the handle of a recording
+   * started after it.
    */
-  async arm(_page: Page, signal: AbortSignal): Promise<void> {
+  async arm(_page: Page | null, signal: AbortSignal): Promise<void> {
     const started = await this.record(signal);
-    if (!signal.aborted) {
+    if (!signal.aborted && !this.abandoned) {
       this.started = started;
       return;
     }
-    await this.stopLease(started, AbortSignal.timeout(LATE_STOP_MS)).catch(() => undefined);
-    throw connectionAbort(signal, 'video');
+    await this.discard(started);
+    throw signal.aborted ? callAborted(signal, 'video') : new EngineError('INVALID_STATE', 'the video started after its handle closed', { retryable: false });
   }
 
   /** Pages come and go under one recording of the browser. */
@@ -59,7 +63,7 @@ export class ProviderVideo implements AttemptVideo {
   stop(signal: AbortSignal): Promise<readonly VideoSegment[]> {
     const started = this.started;
     if (started === undefined) return Promise.resolve([]);
-    this.stopping ??= this.stopLease(started, signal).then(
+    this.stopping ??= this.stopLease(started, this.recordingDir(), signal).then(
       (segment) => {
         if (this.started === started) this.started = undefined;
         return [segment];
@@ -76,16 +80,39 @@ export class ProviderVideo implements AttemptVideo {
    * is never marked stopped while it may still run.
    */
   async abandon(signal: AbortSignal): Promise<void> {
+    this.abandoned = true;
     await this.stop(signal).catch(() => undefined);
   }
 
-  /** Ends one of the provider's recordings as a segment of the attempt. */
-  private stopLease(started: LeaseRecording, signal: AbortSignal): Promise<VideoSegment> {
+  /**
+   * Stops a recording nobody collects and removes what its stop wrote. Once
+   * the handle closed its directory may be gone, and the stop made it again:
+   * it goes too, unless the handle still keeps something in it.
+   */
+  private async discard(started: LeaseRecording): Promise<void> {
+    const dir = this.recordingDir();
+    await this.stopLease(started, dir, AbortSignal.timeout(LATE_STOP_MS)).catch(() => undefined);
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    if (this.abandoned) await rmdir(this.dir).catch(() => undefined);
+  }
+
+  /**
+   * Ends one of the provider's recordings as a segment of the attempt, in
+   * `dir`, a directory of its own under the handle's (`recordingDir`),
+   * removed with the handle: a provider names every file alike, and a later
+   * recording on the handle must not overwrite the file an earlier
+   * segment's `Blob` reads.
+   */
+  private stopLease(started: LeaseRecording, dir: string, signal: AbortSignal): Promise<VideoSegment> {
     return stopProviderRecording(started.recording, {
-      artifactsDir: this.artifactsDir,
+      dir,
       provider: started.provider,
       leaseId: started.leaseId,
       signal,
     });
+  }
+
+  private recordingDir(): string {
+    return path.join(this.dir, randomUUID().slice(0, 8));
   }
 }

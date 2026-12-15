@@ -4,7 +4,7 @@ description: "@e2e-dev/electron（Electron 应用实验性引擎）的 API 参�
 keywords: [desktop app, Chromium]
 ---
 
-`@e2e-dev/electron` 是面向 Electron 应用的引擎。它会启动应用，读取每个窗口的辅助功能树，并以受信任的输入驱动窗口，同时提供 `electron` 测试夹具。`agent`、`app`、`screen` 和 `expect` 的用法与其他平台一致；本页介绍 Electron 测试目标特有的内容。
+`@e2e-dev/electron` 是面向 Electron 应用的引擎。它会启动应用，以与网页端引擎相同的方式读取每个窗口的页面，并以受信任的输入驱动窗口，同时提供 `electron` 测试夹具。`agent`、`app`、`screen` 和 `expect` 的用法与其他平台一致；本页介绍 Electron 测试目标特有的内容。
 
 <Warning>
   **Electron 支持处于实验阶段**。在稳定之前，`electron()` 选项、`electron` 测试夹具以及引擎行为可能在任何版本（包括补丁版本）中发生变化。请在 `package.json` 中将 `@e2e-dev/electron` 固定到精确版本（不要使用 `^`），并在升级前阅读[发布说明](https://github.com/e2e-inc/e2e/releases)。
@@ -19,18 +19,18 @@ export default {
 } satisfies E2EConfig;
 ```
 
-从该包导入 `test` 即可获得 `electron` 的类型定义：
+从该包导入 `test` 即可获得 `electron`、`context` 和 `screen` 的类型定义：
 
 ```ts title="tests/settings.e2e.ts"
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/electron';
 
-test('opens settings in its own window', async ({ app, electron, screen }) => {
+test('opens settings in its own window', async ({ app, context, screen }) => {
   await app.open();
-  const settings = await electron.waitForWindow(() =>
+  const settings = await context.waitForScreen(() =>
     screen.getByRole('button', 'Open settings').tap(),
   );
-  await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
+  await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
   await settings.close();
 });
 ```
@@ -152,9 +152,9 @@ export default {
 
 - [`app.appPath`](/reference/config#apppath) 为应用目录或主脚本路径，相对于项目根目录。当 `executablePath` 指向自带入口的打包应用时可省略。
 - [`app.launchArguments`](/reference/config#launcharguments) 包含每次启动附带的开关参数：既可以是应用自定义参数，也可以是 Electron 或 Chromium 参数（例如 `--lang=en-US`）。
-- `app.open()` 启动应用并等待一个窗口加载完成。任意窗口都算数，因此启动画面可能会先关闭，随后 `screen` 读取已加载的窗口。
+- `app.open()` 启动应用并等待一个窗口加载完成。任意窗口都算数，因此启动画面可能会先关闭，随后 `screen` 读取已加载的窗口，并在整个测试期间始终指向该窗口。
 - 每个测试都从各自独立且空白的用户数据目录开始，并在测试结束时退出应用。`app.restart()` 在同一份数据上重启应用，`app.clearState()` 则在空白数据上重启。
-- `app.back()` 回到活动窗口的上一条历史记录，并在窗口显示该页面后返回。如果期间应用或其内部 frame 发起新的导航，等待可能会提前结束。若没有历史记录，会以 `NOT_ACTIONABLE` 失败；若在已发出后退指令后步骤超时（例如前一页仍在加载），则会以 `ACTION_MAY_HAVE_COMMITTED` 失败。
+- `app.back()` 回到第一个窗口的上一条历史记录，并在窗口显示该页面后返回。如果期间应用或其内部 frame 发起新的导航，等待可能会提前结束。若没有历史记录，会以 `NOT_ACTIONABLE` 失败；若在已发出后退指令后步骤超时（例如前一页仍在加载），则会以 `ACTION_MAY_HAVE_COMMITTED` 失败。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -197,10 +197,11 @@ export default {
 
 | 契约成员 | Electron 上的支持情况 |
 | --- | --- |
-| `observe` | 活动窗口的辅助功能树。当窗口显示应用目录之外的 `file:` 页面时，不执行任何观察；详见[安全](#security)。 |
+| `observe` | 窗口页面，采用 `web()` 相同的角色和名称读取方式：`screen` 对应第一个窗口，智能体对应活动窗口。当窗口显示应用目录之外的 `file:` 页面时，不执行任何观察；详见[安全](#security)。 |
 | `perform` | `tap`、`doubleTap`、`multiTap`、`secondaryTap`、`longPress`、`fill`、`clear`、`press`、`check`、`uncheck`、`focus`、`blur`、`hover`、`scrollIntoView`、`selectOption`、支持路径或内存文件的 `setInputFiles`、`dragTo`、`swipe`，以及点击 `modifiers`。`scrollTo` 返回 `UNSUPPORTED_CAPABILITY`。`press` 支持命名按键和美式键盘字符；其他字符返回 `UNSUPPORTED_CAPABILITY`。 |
 | `performAt` | 在窗口坐标处执行 `tap`、`doubleTap`、`secondaryTap`、`longPress`、`hover`、`dragTo`、`swipe` 和 `swipeTo`。 |
-| `keyboard` | 向活动窗口中当前获得焦点的元素发送 `type` 和 `press`。 |
+| `keyboard` | 向窗口中当前获得焦点的元素发送 `type` 和 `press`：[`screen.keyboard`](/reference/screen#keyboard) 作用于该屏幕对应的窗口，智能体作用于活动窗口。 |
+| `screens` | 每个窗口都是测试 [`context` 的一个屏幕](/reference/context)：提供 `context.screens()` 和 `context.waitForScreen()`，并在每个屏幕上提供 `title`、`url`、`locator`、`evaluate`、`isClosed`、`activate` 和 `close`。不提供 `newScreen`：只有应用自身能打开窗口。`context.create()` 会在独立的用户数据目录上启动第二个应用进程。 |
 | `locate` | 全部 `screen` 查询，以及通过 [`electron.locator`](#locator) 使用 CSS 选择器。 |
 | `readStyle`, `viewportIntersection` | 已声明：可读取节点的计算 CSS 样式，并支持 [`toBeInViewport`](/reference/expect#tobeinviewport)。 |
 | `validateApp` | 详见[被测应用](#the-app-under-test)。 |
@@ -341,6 +342,8 @@ await electron.evaluate(({ dialog }, filePath) => {
 windows(): readonly ElectronWindow[];
 ```
 
+自 `@e2e-dev/electron` 0.2.0 起已弃用：请改用 [`context.screens()`](/reference/context#screens)。最早将于 2027 年 6 月 7 日移除。
+
 ```ts
 const [main] = electron.windows();
 await main.activate();
@@ -357,6 +360,8 @@ await main.activate();
 activeWindow(): ElectronWindow;
 ```
 
+自 `@e2e-dev/electron` 0.2.0 起已弃用：请在屏幕上改用 [`isActive()`](/reference/context#screen-isactive)。最早将于 2027 年 6 月 7 日移除。
+
 ```ts
 const window = electron.activeWindow();
 ```
@@ -371,6 +376,8 @@ const window = electron.activeWindow();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
+自 `@e2e-dev/electron` 0.2.0 起已弃用：请改用 [`context.waitForScreen()`](/reference/context#waitforscreen)，如果 `electron` 或智能体需要操作该屏幕，再在其上调用 `activate()`。最早将于 2027 年 6 月 7 日移除。
+
 ```ts
 const settings = await electron.waitForWindow(() =>
   screen.getByRole('button', 'Open settings').tap(),
@@ -378,6 +385,7 @@ const settings = await electron.waitForWindow(() =>
 ```
 
 - 返回在触发函数运行前尚未打开的第一个新窗口。
+- `screen` 仍停留在第一个窗口：如需读取新窗口，请通过 [`context.waitForScreen()`](/reference/context#waitforscreen) 或 `context.screens()` 获取。
 - 等待时间包含触发函数本身的耗时。如果触发函数抛出异常，会直接以其原始错误失败。
 
 | 抛出错误 | 触发条件 |
@@ -390,6 +398,8 @@ const settings = await electron.waitForWindow(() =>
 ```ts
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
+
+自 `@e2e-dev/electron` 0.2.0 起已弃用：请改用 [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen)。最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const main = await electron.window({ title: 'My App' });
@@ -476,7 +486,7 @@ locator(selector: string): Locator;
 await electron.locator('.toolbar [data-action="export"]').tap();
 ```
 
-- 该选择器在 `screen` 读取的窗口中匹配：在其文档和各个开放的 shadow root 中逐根查找，但不会进入 iframe。
+- 该选择器在活动窗口中匹配：在其文档和各个 shadow root 中逐根查找（包括开放的 shadow root 以及脚本附加的封闭 shadow root），但不会进入 iframe。如需操作其他窗口，请使用该屏幕的 [`locator`](/reference/context#screen-locator)。
 - 适用于没有角色、标签、文本或测试 ID 可定位的元素。
 
 | 抛出错误 | 触发条件 |
@@ -595,7 +605,11 @@ await expect(electron).not.toHaveTitle('Sign in');
 
 #### 窗口与活动窗口
 
-窗口的行为类似于[浏览器测试中的标签页](/reference/web#tabs)。`screen`、`expect` 和智能体作用于同一个活动窗口，默认从应用启动时加载的窗口开始。应用自行打开的窗口不会自动成为活动窗口，需通过 [`waitForWindow`](#waitforwindow) 或 `activate()` 切换。
+窗口的行为类似于[浏览器测试中的标签页](/reference/web#tabs)。`electron` 测试夹具、`expect(electron)` 和智能体作用于同一个活动窗口，默认从应用启动时加载的窗口开始。应用自行打开的窗口不会自动成为活动窗口，需在其屏幕上调用 `activate()` 切换。
+
+自 `@e2e-dev/electron` 0.2.0 搭配 `e2e` 0.27.0 起，`screen` 不再跟随活动窗口；早期版本中会跟随。`screen` 始终停留在第一个窗口，其他每个窗口都是测试 [`context`](/reference/context) 的一个屏幕，可通过 `context.waitForScreen()` 或 `context.screens()` 获取。
+
+下方的窗口句柄 `ElectronWindow` 自 `@e2e-dev/electron` 0.2.0 起已弃用：窗口对应的[屏幕](/reference/context#which-screen-a-call-goes-to)拥有它的所有方法，且其中的 `isActive()` 和 `isClosed()` 为异步方法。它最早将于 2027 年 6 月 7 日移除。
 
 ```ts
 const window = electron.activeWindow();
@@ -622,6 +636,7 @@ await window.reload();
 - 智能体会将窗口视作标签页，并在需要时自行切换。
 - 所有异步方法都会记录为名为 `window.<method>` 的步骤，受 `actionTimeout` 限制。
 - 声明见 [`ElectronWindow`](#types)。
+- 来自 `context.screens()` 的窗口屏幕也具有这些方法，并且接受 `screen` 查询。窗口关闭后，其 `title`、`url`、`evaluate` 和 `reload` 会以 `ACTION_FAILED` 失败；当应用没有打开的窗口或未运行时，在 `screen` 上调用这些方法也会以 `ACTION_FAILED` 失败。
 
 | 抛出错误 | 触发条件 |
 | --- | --- |
@@ -636,8 +651,8 @@ await window.reload();
 
 | 类别 | Electron 上的行为 |
 | --- | --- |
-| 查找元素 | 位于 `inert` 子树内的元素（例如模态框背后的页面）没有角色或标签：`getByRole` 和 `getByLabel` 找不到它。`getByText`、`getByTestId` 和 [`electron.locator()`](#locator) 可以找到它，但对其执行 `tap()` 或 `fill()` 等输入会以 `it is inert` 失败。 |
-| `aria-owns` | 被 `aria-owns` 引用的元素会在其所属节点下读取，因此查询结果、`.or()` 和 `first()` 会按该归属顺序而非文档顺序排列。 |
+| 查找元素 | 所有查询都能找到位于 `inert` 子树内的元素（例如模态框背后的页面），但对其执行 `tap()` 或 `fill()` 等输入会以 `it is inert` 失败。 |
+| 大型窗口 | 定位器在包含超过 50,000 个元素的窗口中会失败。 |
 | 并行工作进程 | 每个测试都有独立的用户数据目录，因此测试可以并行运行。如果你的应用覆盖了 `app.setPath('userData', ...)`，请设置 `workers: 1`。 |
 | 剪贴板 | 应用使用操作系统的剪贴板，因此测试中的复制会覆盖你的剪贴板。涉及剪贴板的测试请设置 `workers: 1`。 |
 | 主题与语言区域 | `prefers-color-scheme` 跟随 `nativeTheme` 和操作系统。Chromium UI 文本跟随系统语言区域；在 `app.launchArguments` 中添加 `--lang=en-US` 可固定为英文。 |
@@ -657,18 +672,18 @@ await window.reload();
 ## 安全
 
 - **隔离的环境变量**：应用仅获得[环境变量](#environment)中列出的变量。如需传入其他变量，请使用 [`env`](#env)。
-- **密码字段**：密码值无法被读取，并在截图中被涂黑（`fullPage` 截图中超出窗口边缘的区域同样如此）。如果密码字段位于遮罩无法触及的封闭 shadow root 内，该窗口的截图会被拒绝并抛出 `POLICY_DENIED`。
-- **本地文件边界**：如果窗口导航到应用目录之外的 `file:` 路径，智能体不会获得任何观察结果，且该窗口的截图和视频帧会被拒绝。应用目录优先取主进程报告的路径，其次取 `app.appPath`，再次取应用首个本地页面所在的目录或 `.asar` 归档。当 `app.appPath` 指向主脚本时，以该脚本在项目内所属的包目录为准。若均无法确定，则所有 `file:` 页面均视为越界。
+- **密码字段**：密码值无法被读取，并在截图中被涂黑（`fullPage` 截图中超出窗口边缘的区域同样如此）。如果密码字段位于遮罩无法触及的封闭 shadow root 内，该窗口的截图会被拒绝并抛出 `POLICY_DENIED`。如果页面脚本替换了读取器调用的内置方法（例如 `Element.prototype.matches`），可能会向 e2e 隐藏密码字段，使其值像普通字段一样被读取。参阅[脱敏的边界](/reference/security#where-redaction-stops)。
+- **本地文件边界**：如果窗口导航到应用目录之外的 `file:` 路径，智能体不会获得任何观察结果，该窗口的截图和视频帧会被拒绝，且 `context.screens()` 会以空标题列出它。应用目录优先取主进程报告的路径，其次取 `app.appPath`，再次取应用首个本地页面所在的目录或 `.asar` 归档。当 `app.appPath` 指向主脚本时，以该脚本在项目内所属的包目录为准。若均无法确定，则所有 `file:` 页面均视为越界。
 - **调试器端口**：窗口自动化通过私有管道运行，而主进程在每次测试期间会监听一个未鉴权的回环端口，供 [`electron.evaluate()`](#evaluate) 使用。
 - **机密值**：`launch`、`evaluate`、`keyboard` 和窗口的 `evaluate` 遇到机密值时都会以 `POLICY_DENIED` 拒绝。请使用 `locator.fill()` 将机密值填入输入框。
 
 ## 类型
 
-`@e2e-dev/electron` 导出 `ElectronEngine`、`ElectronOptions`、`Electron`、`ElectronFixtures`、`ElectronWindow`、`ElectronKeyboard`、`ElectronMouse`、`ElectronExpectation`、`ElectronLaunchOptions`、`ElectronMainModule`、`WindowMatcher`、`Dialog` 和 `DialogHandler`。运行时导出包括 `electron`（也是默认导出）以及带有 `electron` 测试夹具类型的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。
+`@e2e-dev/electron` 导出 `ElectronEngine`、`ElectronOptions`、`Electron`、`ElectronFixtures`、`ElectronWindow`、`ElectronContext`、`ElectronScreen`、`ElectronKeyboard`、`ElectronMouse`、`ElectronExpectation`、`ElectronLaunchOptions`、`ElectronMainModule`、`WindowMatcher`、`Dialog` 和 `DialogHandler`。运行时导出包括 `electron`（也是默认导出）以及带有 `electron` 测试夹具类型、并将 `context` 和 `screen` 类型化为 [`ElectronContext` 和 `ElectronScreen`](/reference/context#types) 的 `test`、`describe`、`beforeEach`、`afterEach`、`beforeAll` 和 `afterAll`。
 
 `@e2e-dev/electron/engine` 仅导出 `electron` 和类型定义（不含 `test`），供使用 [`@e2e-dev/core`](/reference/core) 驱动 Electron 应用的程序使用。未安装 `e2e` 时，`electron()` 仍可正常加载，但使用主入口导出的 `test` 会抛出 `RUNNER_NOT_INSTALLED`。
 
-`ElectronOptions` 的各个成员声明见[选项](#options)，`Electron` 的各个成员声明见 [electron 测试夹具](#the-electron-fixture)。
+`ElectronOptions` 的各个成员声明见[选项](#options)，`Electron` 的各个成员声明见 [electron 测试夹具](#context-members)。
 
 ```ts
 export interface ElectronWindow {

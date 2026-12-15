@@ -45,15 +45,11 @@ import type { BrowserLease, BrowserProvider, CdpTarget, WebConnectOptions, WebIn
 ({ name: 'hosted', acquire: async () => ({ id: 's', cdpEndpoint: 'ws://x' }), release: async () => undefined, sweep: async () => 2 }) satisfies BrowserProvider;
 
 // Gates on the way to a protected app, the page size, the attribute that carries a test id, and the user agent.
-({ headers: { 'x-vercel-protection-bypass': 'token' }, basicAuth: { username: 'preview', password: 'secret' }, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, testIdAttribute: 'data-qa', userAgent: 'Mozilla/5.0 playwright' }) satisfies WebOptions;
+({ headers: { 'x-vercel-protection-bypass': 'token' }, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, testIdAttribute: 'data-qa', userAgent: 'Mozilla/5.0 playwright' }) satisfies WebOptions;
 // @ts-expect-error the device scale factor is a number.
 ({ deviceScaleFactor: '2' }) satisfies WebOptions;
-// @ts-expect-error basic auth is a username and a password; one without the other is no credential.
-({ basicAuth: { username: 'preview' } }) satisfies WebOptions;
-// A configured secret keeps the password out of the config file.
+// @ts-expect-error basic auth is the app's: app: { url, basicAuth }.
 ({ basicAuth: { username: 'preview', password: secrets.get('previewPassword') } }) satisfies WebOptions;
-// @ts-expect-error a password is a string or a secrets.get() handle.
-({ basicAuth: { username: 'preview', password: 42 } }) satisfies WebOptions;
 // @ts-expect-error a header value is a string; nothing else is sent.
 ({ headers: { 'x-vercel-protection-bypass': 1 } }) satisfies WebOptions;
 // @ts-expect-error a viewport is a width and a height.

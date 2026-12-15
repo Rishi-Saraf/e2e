@@ -1,538 +1,888 @@
 {
   "nodes": [
     {
-      "hittable": false,
-      "label": "e2e Benchmark",
       "index": 0,
+      "type": "Application",
+      "role": "UIApplication",
+      "label": "e2e Benchmark",
       "rect": {
         "x": 0,
         "y": 0,
-        "height": 874,
-        "width": 402
+        "width": 402,
+        "height": 874
       },
-      "depth": 0,
-      "type": "Application",
       "enabled": true,
+      "depth": 0,
+      "pid": 17064,
+      "hittable": false,
       "ref": "e1",
       "kind": "application"
     },
     {
-      "hittable": true,
-      "label": "Benchmark Examples",
       "index": 1,
-      "rect": {
-        "x": 0,
-        "y": 0,
-        "height": 874,
-        "width": 402
-      },
-      "depth": 1,
-      "type": "Other",
       "parentIndex": 0,
-      "enabled": true,
-      "ref": "e2",
-      "kind": "other"
-    },
-    {
+      "type": "NavigationBar",
+      "role": "UINavigationBar",
       "identifier": "Sticky Chrome Target",
-      "label": "Benchmark Examples",
-      "index": 2,
-      "hittable": true,
       "rect": {
         "x": 0,
         "y": 62,
-        "height": 54,
-        "width": 402
+        "width": 402,
+        "height": 54
       },
-      "depth": 2,
-      "type": "NavigationBar",
-      "parentIndex": 1,
       "enabled": true,
-      "ref": "e3",
+      "depth": 1,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e2",
       "kind": "navigation-bar"
     },
     {
-      "identifier": "BackButton",
+      "index": 2,
+      "parentIndex": 1,
+      "type": "Button",
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
       "label": "Benchmark Examples",
-      "index": 3,
-      "hittable": true,
+      "identifier": "BackButton",
       "rect": {
         "x": 16,
         "y": 62,
-        "height": 44,
-        "width": 44
+        "width": 44,
+        "height": 44
       },
-      "depth": 3,
-      "type": "Button",
-      "parentIndex": 2,
       "enabled": true,
-      "ref": "e4",
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
+      "index": 3,
+      "parentIndex": 1,
+      "type": "StaticText",
+      "role": "UILabel",
+      "label": "Sticky Chrome Target",
       "rect": {
         "x": 115,
         "y": 73.66666666666666,
-        "height": 20.66666666666667,
-        "width": 171.66666666666663
+        "width": 171.66666666666663,
+        "height": 20.66666666666667
       },
-      "parentIndex": 2,
-      "hittable": true,
-      "label": "Sticky Chrome Target",
       "enabled": true,
-      "index": 4,
-      "type": "StaticText",
-      "depth": 3,
-      "ref": "e5",
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e4",
       "kind": "text"
     },
     {
-      "rect": {
-        "x": 0,
-        "y": 0,
-        "height": 874,
-        "width": 402
-      },
-      "parentIndex": 1,
-      "hittable": true,
-      "label": "Continue",
-      "enabled": true,
-      "index": 5,
-      "type": "Other",
-      "depth": 2,
-      "ref": "e6",
-      "kind": "other"
-    },
-    {
+      "index": 4,
+      "parentIndex": 0,
+      "type": "ScrollView",
+      "role": "RCTEnhancedScrollView",
+      "subrole": "UIScrollView",
       "rect": {
         "x": 0,
         "y": 116,
-        "height": 758,
-        "width": 402
+        "width": 402,
+        "height": 758
       },
-      "parentIndex": 5,
-      "hittable": true,
-      "label": "Continue",
       "enabled": true,
-      "index": 6,
-      "type": "Other",
-      "depth": 3,
-      "ref": "e7",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "height": 758,
-        "width": 402
-      },
-      "parentIndex": 6,
-      "hittable": true,
-      "label": "Vertical scroll bar, 3 pages",
-      "enabled": true,
-      "index": 7,
-      "type": "Other",
-      "depth": 4,
-      "ref": "e8",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "height": 758,
-        "width": 402
-      },
-      "parentIndex": 7,
-      "hittable": true,
-      "label": "Read the agreement, tap Accept terms at the bottom, then Continue.",
-      "enabled": true,
-      "index": 8,
-      "type": "Other",
-      "depth": 5,
-      "ref": "e9",
-      "kind": "other"
-    },
-    {
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "height": 758,
-        "width": 402
-      },
-      "parentIndex": 8,
+      "depth": 1,
+      "pid": 17064,
       "hittable": true,
       "hiddenContentBelow": true,
-      "enabled": true,
-      "index": 9,
-      "type": "ScrollView",
-      "depth": 6,
-      "ref": "e10",
-      "kind": "scroll-area",
-      "inheritsLabel": true
+      "ref": "e5",
+      "kind": "scroll-area"
     },
     {
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "height": 758,
-        "width": 402
-      },
-      "parentIndex": 9,
-      "hittable": false,
-      "enabled": true,
-      "index": 10,
-      "type": "Other",
-      "depth": 7,
-      "ref": "e11",
-      "kind": "other",
-      "inheritsLabel": true
-    },
-    {
+      "index": 5,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Read the agreement, tap Accept terms at the bottom, then Continue.",
       "rect": {
         "x": 16,
         "y": 132,
-        "height": 31.333332061767578,
-        "width": 370
+        "width": 370,
+        "height": 31.333332061767578
       },
-      "parentIndex": 10,
-      "hittable": true,
       "enabled": true,
-      "index": 11,
-      "type": "StaticText",
-      "depth": 8,
-      "ref": "e12",
-      "kind": "text",
-      "inheritsLabel": true
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e6",
+      "kind": "text"
     },
     {
+      "index": 6,
+      "parentIndex": 5,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Read the agreement, tap Accept terms at the bottom, then Continue.",
+      "rect": {
+        "x": 16,
+        "y": 132,
+        "width": 370,
+        "height": 31.333332061767578
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e7",
+      "kind": "text"
+    },
+    {
+      "index": 7,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 1",
       "rect": {
         "x": 16,
         "y": 175.33333206176758,
-        "height": 18.000003814697266,
-        "width": 370
+        "width": 370,
+        "height": 18.000003814697266
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Section 1",
       "enabled": true,
-      "index": 12,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e8",
+      "kind": "text"
+    },
+    {
+      "index": 8,
+      "parentIndex": 7,
       "type": "StaticText",
-      "depth": 8,
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 1",
+      "rect": {
+        "x": 16,
+        "y": 175.33333206176758,
+        "width": 370,
+        "height": 18.000003814697266
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e9",
+      "kind": "text"
+    },
+    {
+      "index": 9,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 1 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 197.33333206176758,
+        "width": 370,
+        "height": 59.99999237060547
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e10",
+      "kind": "text"
+    },
+    {
+      "index": 10,
+      "parentIndex": 9,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 1 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 197.33333206176758,
+        "width": 370,
+        "height": 59.99999237060547
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e11",
+      "kind": "text"
+    },
+    {
+      "index": 11,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 2",
+      "rect": {
+        "x": 16,
+        "y": 269.3333282470703,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e12",
+      "kind": "text"
+    },
+    {
+      "index": 12,
+      "parentIndex": 11,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 2",
+      "rect": {
+        "x": 16,
+        "y": 269.3333282470703,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e13",
       "kind": "text"
     },
     {
+      "index": 13,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 2 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "rect": {
         "x": 16,
-        "height": 59.99999237060547,
-        "y": 197.33333206176758,
-        "width": 370
+        "y": 291.3333282470703,
+        "width": 370,
+        "height": 60
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Deterministic agreement paragraph 1 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
-      "index": 13,
       "enabled": true,
-      "type": "StaticText",
-      "depth": 8,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e14",
       "kind": "text"
     },
     {
+      "index": 14,
+      "parentIndex": 13,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 2 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "rect": {
         "x": 16,
-        "height": 18,
-        "y": 269.3333282470703,
-        "width": 370
+        "y": 291.3333282470703,
+        "width": 370,
+        "height": 60
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Section 2",
-      "index": 14,
       "enabled": true,
-      "type": "StaticText",
-      "depth": 8,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e15",
       "kind": "text"
     },
     {
-      "rect": {
-        "x": 16,
-        "height": 60,
-        "y": 291.3333282470703,
-        "width": 370
-      },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Deterministic agreement paragraph 2 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "index": 15,
-      "enabled": true,
+      "parentIndex": 4,
       "type": "StaticText",
-      "depth": 8,
-      "ref": "e16",
-      "kind": "text"
-    },
-    {
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 3",
       "rect": {
         "x": 16,
         "y": 363.3333282470703,
         "width": 370,
         "height": 18.000015258789062
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Section 3",
-      "index": 16,
       "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e16",
+      "kind": "text"
+    },
+    {
+      "index": 16,
+      "parentIndex": 15,
       "type": "StaticText",
-      "depth": 8,
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 3",
+      "rect": {
+        "x": 16,
+        "y": 363.3333282470703,
+        "width": 370,
+        "height": 18.000015258789062
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e17",
       "kind": "text"
     },
     {
+      "index": 17,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 3 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "rect": {
         "x": 16,
         "y": 385.3333282470703,
-        "height": 60,
-        "width": 370
+        "width": 370,
+        "height": 60
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Deterministic agreement paragraph 3 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
-      "index": 17,
       "enabled": true,
-      "type": "StaticText",
-      "depth": 8,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e18",
       "kind": "text"
     },
     {
-      "rect": {
-        "height": 18,
-        "width": 370,
-        "y": 457.3333435058594,
-        "x": 16
-      },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Section 4",
       "index": 18,
-      "enabled": true,
+      "parentIndex": 17,
       "type": "StaticText",
-      "depth": 8,
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 3 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 385.3333282470703,
+        "width": 370,
+        "height": 60
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e19",
       "kind": "text"
     },
     {
-      "rect": {
-        "height": 60,
-        "width": 370,
-        "y": 479.3333435058594,
-        "x": 16
-      },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Deterministic agreement paragraph 4 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "index": 19,
-      "enabled": true,
+      "parentIndex": 4,
       "type": "StaticText",
-      "depth": 8,
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 4",
+      "rect": {
+        "x": 16,
+        "y": 457.3333435058594,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e20",
       "kind": "text"
     },
     {
-      "rect": {
-        "height": 18,
-        "width": 370,
-        "y": 551.3333435058594,
-        "x": 16
-      },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Section 5",
       "index": 20,
-      "enabled": true,
+      "parentIndex": 19,
       "type": "StaticText",
-      "depth": 8,
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 4",
+      "rect": {
+        "x": 16,
+        "y": 457.3333435058594,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e21",
       "kind": "text"
     },
     {
+      "index": 21,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 4 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "rect": {
         "x": 16,
+        "y": 479.3333435058594,
         "width": 370,
-        "height": 59.999969482421875,
-        "y": 573.3333435058594
+        "height": 60
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Deterministic agreement paragraph 5 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
-      "index": 21,
       "enabled": true,
-      "type": "StaticText",
-      "depth": 8,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e22",
       "kind": "text"
     },
     {
+      "index": 22,
+      "parentIndex": 21,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 4 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "rect": {
         "x": 16,
+        "y": 479.3333435058594,
         "width": 370,
-        "height": 18,
-        "y": 645.3333129882812
+        "height": 60
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Section 6",
-      "index": 22,
       "enabled": true,
-      "type": "StaticText",
-      "depth": 8,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e23",
       "kind": "text"
     },
     {
+      "index": 23,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 5",
       "rect": {
         "x": 16,
+        "y": 551.3333435058594,
         "width": 370,
-        "height": 60,
-        "y": 667.3333129882812
+        "height": 18
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Deterministic agreement paragraph 6 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
-      "index": 23,
       "enabled": true,
-      "type": "StaticText",
-      "depth": 8,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e24",
       "kind": "text"
     },
     {
+      "index": 24,
+      "parentIndex": 23,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 5",
       "rect": {
         "x": 16,
+        "y": 551.3333435058594,
         "width": 370,
-        "height": 18,
-        "y": 739.3333129882812
+        "height": 18
       },
-      "parentIndex": 10,
-      "hittable": true,
-      "label": "Section 7",
-      "index": 24,
       "enabled": true,
-      "type": "StaticText",
-      "depth": 8,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e25",
       "kind": "text"
     },
     {
-      "hittable": true,
+      "index": 25,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 5 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "rect": {
         "x": 16,
+        "y": 573.3333435058594,
         "width": 370,
-        "height": 60,
-        "y": 761.3333129882812
+        "height": 59.999969482421875
       },
-      "label": "Deterministic agreement paragraph 7 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
-      "index": 25,
       "enabled": true,
-      "depth": 8,
-      "type": "StaticText",
-      "parentIndex": 10,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e26",
       "kind": "text"
     },
     {
-      "hittable": true,
+      "index": 26,
+      "parentIndex": 25,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 5 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
       "rect": {
         "x": 16,
+        "y": 573.3333435058594,
         "width": 370,
-        "height": 18,
-        "y": 833.3333129882812
+        "height": 59.999969482421875
       },
-      "label": "Section 8",
-      "index": 26,
       "enabled": true,
-      "depth": 8,
-      "type": "StaticText",
-      "parentIndex": 10,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e27",
       "kind": "text"
     },
     {
-      "hittable": false,
+      "index": 27,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 6",
       "rect": {
         "x": 16,
+        "y": 645.3333129882812,
         "width": 370,
-        "height": 18.66668701171875,
-        "y": 855.3333129882812
+        "height": 18
       },
-      "label": "Deterministic agreement paragraph 8 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
-      "index": 27,
       "enabled": true,
-      "depth": 8,
-      "type": "StaticText",
-      "parentIndex": 10,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e28",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "rect": {
-        "x": 369,
-        "width": 30,
-        "height": 668,
-        "y": 144
-      },
-      "label": "Vertical scroll bar, 3 pages",
       "index": 28,
-      "enabled": true,
-      "value": "0%",
-      "depth": 7,
-      "type": "Other",
-      "parentIndex": 9,
-      "ref": "e29",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
-      "rect": {
-        "x": 62,
-        "width": 278,
-        "height": 30,
-        "y": 807
-      },
-      "label": "Horizontal scroll bar, 1 page",
-      "index": 29,
-      "enabled": true,
-      "value": "0%",
-      "depth": 7,
-      "type": "Other",
-      "parentIndex": 9,
-      "ref": "e30",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
+      "parentIndex": 27,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 6",
       "rect": {
         "x": 16,
+        "y": 645.3333129882812,
         "width": 370,
-        "height": 46,
-        "y": 800.000020980835
+        "height": 18
       },
-      "label": "Continue",
-      "index": 30,
       "enabled": true,
-      "depth": 5,
-      "identifier": "continue-button",
-      "type": "Other",
-      "parentIndex": 7,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e29",
+      "kind": "text"
+    },
+    {
+      "index": 29,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 6 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 667.3333129882812,
+        "width": 370,
+        "height": 60
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e30",
+      "kind": "text"
+    },
+    {
+      "index": 30,
+      "parentIndex": 29,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 6 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 667.3333129882812,
+        "width": 370,
+        "height": 60
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
       "ref": "e31",
+      "kind": "text"
+    },
+    {
+      "index": 31,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 7",
+      "rect": {
+        "x": 16,
+        "y": 739.3333129882812,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e32",
+      "kind": "text"
+    },
+    {
+      "index": 32,
+      "parentIndex": 31,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 7",
+      "rect": {
+        "x": 16,
+        "y": 739.3333129882812,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e33",
+      "kind": "text"
+    },
+    {
+      "index": 33,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 7 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 761.3333129882812,
+        "width": 370,
+        "height": 60
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e34",
+      "kind": "text"
+    },
+    {
+      "index": 34,
+      "parentIndex": 33,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 7 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 761.3333129882812,
+        "width": 370,
+        "height": 60
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e35",
+      "kind": "text"
+    },
+    {
+      "index": 35,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Section 8",
+      "rect": {
+        "x": 16,
+        "y": 833.3333129882812,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e36",
+      "kind": "text"
+    },
+    {
+      "index": 36,
+      "parentIndex": 35,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Section 8",
+      "rect": {
+        "x": 16,
+        "y": 833.3333129882812,
+        "width": 370,
+        "height": 18
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e37",
+      "kind": "text"
+    },
+    {
+      "index": 37,
+      "parentIndex": 4,
+      "type": "StaticText",
+      "role": "RCTParagraphComponentView",
+      "subrole": "UIView",
+      "label": "Deterministic agreement paragraph 8 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 855.3333129882812,
+        "width": 370,
+        "height": 18.66668701171875
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": false,
+      "ref": "e38",
+      "kind": "text"
+    },
+    {
+      "index": 38,
+      "parentIndex": 37,
+      "type": "StaticText",
+      "role": "RCTAccessibilityElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Deterministic agreement paragraph 8 of 14. Nothing in this section is actionable; it only adds scroll distance between the top of the screen and the accept button.",
+      "rect": {
+        "x": 16,
+        "y": 855.3333129882812,
+        "width": 370,
+        "height": 18.66668701171875
+      },
+      "enabled": true,
+      "depth": 3,
+      "pid": 17064,
+      "hittable": false,
+      "ref": "e39",
+      "kind": "text"
+    },
+    {
+      "index": 39,
+      "parentIndex": 4,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Vertical scroll bar, 3 pages",
+      "value": "0%",
+      "rect": {
+        "x": 369,
+        "y": 144,
+        "width": 30,
+        "height": 668
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e40",
+      "kind": "other"
+    },
+    {
+      "index": 40,
+      "parentIndex": 4,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Horizontal scroll bar, 1 page",
+      "value": "0%",
+      "rect": {
+        "x": 62,
+        "y": 807,
+        "width": 278,
+        "height": 30
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e41",
+      "kind": "other"
+    },
+    {
+      "index": 41,
+      "parentIndex": 4,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Vertical scroll bar, 3 pages",
+      "value": "0%",
+      "rect": {
+        "x": 369,
+        "y": 144,
+        "width": 30,
+        "height": 668
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e42",
+      "kind": "other"
+    },
+    {
+      "index": 42,
+      "parentIndex": 4,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Horizontal scroll bar, 1 page",
+      "value": "0%",
+      "rect": {
+        "x": 62,
+        "y": 807,
+        "width": 278,
+        "height": 30
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e43",
+      "kind": "other"
+    },
+    {
+      "index": 43,
+      "parentIndex": 0,
+      "type": "Other",
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Continue",
+      "identifier": "continue-button",
+      "rect": {
+        "x": 16,
+        "y": 800.000020980835,
+        "width": 370,
+        "height": 46
+      },
+      "enabled": true,
+      "depth": 1,
+      "pid": 17064,
+      "hittable": true,
+      "ref": "e44",
       "kind": "other"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

@@ -162,6 +162,38 @@ Explore 使用 `e2e.config.ts` 中的测试目标、应用命令、模型和智�
 
 运行在[你的编码智能体](/subscriptions#use-your-coding-agent)上的智能体会在其上执行探索，无需模型。
 
+## 排除已审查的发现
+
+一次运行并不知道此前的运行报告过哪些发现。可以在智能体的 [`context`](/reference/config#context) 中列出团队已忽略的发现，并使用 `--agent explorer` 以该智能体进行探索：
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'The catalog lists books. A backorder is a book sold before it is in stock.';
+
+const reviewed = `
+Already reviewed by the team. Do not report these again unless the app now
+behaves clearly differently or worse, and then say what changed:
+- /catalog: a book shows a negative stock count (intended: backorders)
+- /checkout: "Recieve" is misspelled on the newsletter label (already filed)
+`;
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    explorer: { model: gateway('openai/gpt-6-luna-fast'), context: `${vocabulary}\n${reviewed}` },
+  },
+} satisfies E2EConfig;
+```
+
+- 智能体不会继承 `default`，因此 `explorer` 需要在列表之前重复共享词汇表。
+- 写明屏幕位置和原因。过于宽泛的条目会掩盖真正的缺陷。
+- 该列表只用于引导模型，不会过滤任何内容，因此同一发现仍可能再次出现。
+- 列表较长时，请同时调高 [`maxContextBytes`](/reference/config#maxcontextbytes) 和 [`maxInputTokens`](/reference/config#maxinputtokens)。
+
 ## 从代码中探索
 
 要从你自己的代码中启动探索，并使用配置值、取消操作和进度事件，请调用 [`e2e/runner` 中的 `explore`](/reference/runner#explore)。

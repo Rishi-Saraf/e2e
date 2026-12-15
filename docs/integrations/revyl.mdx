@@ -67,7 +67,7 @@ export default {
     },
   ],
   workers: 2,
-  assertionTimeout: 15_000,
+  expect: { timeout: 15_000 },
 } satisfies E2EConfig;
 ```
 
@@ -76,7 +76,7 @@ the target. For Android, `bundleId` is the app's package name.
 
 Without `app`, each device starts with no app, and the device provider uploads
 the target's `app.appPath` to it and installs it there: a zipped iOS
-simulator `.app` or an Android `.apk`. Do not also call `device.installApp()`
+simulator `.app` or an Android `.apk`. Do not also call `app.install()`
 for that build, because that uploads it a second time.
 
 ```ts title="e2e.config.ts"
@@ -88,8 +88,9 @@ for that build, because that uploads it a second time.
 ```
 
 A screen read on a Revyl device takes about 2.5 s (occasionally over 5 s),
-so set `assertionTimeout` to `15_000`. With the default 5 s, an `expect` can
-time out before it even reads the screen once.
+so set `expect.timeout` to `15_000` (`assertionTimeout` before `e2e`
+0.27.0). With the default 5 s, an `expect` can time out before it even reads
+the screen once.
 
 ## Test an app flow
 
@@ -103,7 +104,7 @@ test('opens the cart', async ({ app, screen }) => {
   await app.open();
   await screen.getByText('Cart').click();
   await expect(screen.getByText('Your cart is empty')).toBeVisible();
-  await app.screenshot('cart');
+  await screen.screenshot('cart');
 });
 ```
 
@@ -139,11 +140,11 @@ Unknown or invalid options fail config load with `INVALID_CONFIG`.
   available, so it cannot reach `localhost` or a server on your network.
   Point it at a server it can reach over `https`.
 - Revyl devices do not record video: an attempt that records one, such as
-  with `--video`, fails with `UNSUPPORTED_CAPABILITY`. Use `app.screenshot()`
-  for evidence instead.
+  with `--video`, fails with `UNSUPPORTED_CAPABILITY`. Use
+  `screen.screenshot()` for evidence instead.
 - Revyl enters text at a point. Use `fill`. `pressSequentially` and typing
   into the focused field fail with `UNSUPPORTED_CAPABILITY`.
-- `press('Backspace')` and `device.keyboard.press('Backspace')` fail with
+- `press('Backspace')` and `screen.keyboard.press('Backspace')` fail with
   `UNSUPPORTED_CAPABILITY` on both platforms, since the delete key is typed
   into the focused field. On Android, the error comes before anything is
   sent. On iOS, `locator.press('Backspace')` first taps an unfocused field,
@@ -225,16 +226,16 @@ Unknown or invalid options fail config load with `INVALID_CONFIG`.
   one browser context and its first tab. Each test pays for a session start,
   and the [limits of a per-attempt lease](/reference/web#pick-a-lease-scope) apply.
 - The web engine's `viewport` must be `null`. Revyl refuses to resize the
-  browser: `browser.setViewport` fails at once, and a set engine `viewport`
+  browser: `context.setViewport` fails at once, and a set engine `viewport`
   leaves the attempt waiting until the test times out.
 - The CDP URL works once. A dropped connection is not reattached, and the
   attempt fails; a retry starts a new session.
 - An attempt that records video, such as with `--video`, gets Revyl's own
   recording of the session as `video/recording.mp4`. Revyl publishes it only
   once the session ends, so stopping a recording ends the session. In a test
-  with `video: 'off'` that calls `app.startRecording()`, the
-  `app.stopRecording()` call ends the session, and the rest of the test has
-  no browser.
+  with `video: 'off'` that calls `screen.startRecording()`, the
+  `screen.stopRecording()` call ends the session, and the rest of the test
+  has no browser.
 - Downloads are unavailable: Revyl's browser refuses them.
 - The site runs on Revyl's network, so point `url` and `app.url` at a
   deployed URL, not `localhost`.
@@ -250,6 +251,6 @@ Unknown or invalid options fail config load with `INVALID_CONFIG`.
     Configure app launches, permissions, and mobile locators.
   </Card>
   <Card title="Mobile API" icon="code" href="/reference/mobile">
-    Look up the device fixture and provider contract.
+    Look up the device methods on `context` and the provider contract.
   </Card>
 </CardGroup>

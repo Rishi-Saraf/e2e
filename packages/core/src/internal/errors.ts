@@ -1,6 +1,7 @@
 /** Runner-owned error taxonomy and exit-code mapping. */
 
 import { stripVTControlCharacters } from 'node:util';
+import { ConfigurationError, E2E_ERROR_MARKER, E2EError, type E2EErrorOptions, type ErrorCategory, type ErrorDetails } from './error-classes.ts';
 import { realmSlot } from './realm-slot.ts';
 import { sourceLocation, type SourceLocation } from './source.ts';
 import {
@@ -9,6 +10,8 @@ import {
   RETRYABLE_ENGINE_ERROR_CODES,
   type EngineErrorCode,
 } from '../engine/contract.ts';
+
+export { ConfigurationError, E2EError, type E2EErrorOptions, type ErrorCategory, type ErrorDetails } from './error-classes.ts';
 
 /** Message of an arbitrary thrown value, for diagnostics that must not throw. */
 export function errorMessage(cause: unknown): string {
@@ -27,6 +30,11 @@ const redactorSlot = realmSlot<(text: string) => string>('e2e.error-redactor.v1'
 export function setErrorRedactor(redact: ((text: string) => string) | undefined): void {
   if (redact === undefined) redactorSlot.delete(globalThis);
   else redactorSlot.set(globalThis, redact);
+}
+
+/** The process-wide redactor, or text unchanged when none is installed: for diagnostics built with no session at hand. */
+export function redactDiagnostic(text: string): string {
+  return redactorSlot.get(globalThis)?.(text) ?? text;
 }
 
 /** Installs `redact` as that redactor unless one is installed already. */
@@ -140,13 +148,6 @@ function describeCause(cause: unknown): string {
   return String(cause);
 }
 
-export type ErrorCategory =
-  | 'test'
-  | 'configuration'
-  | 'infrastructure'
-  | 'internal'
-  | 'interrupted';
-
 export type ErrorPhase =
   | 'config'
   | 'collection'
@@ -159,23 +160,6 @@ export type ErrorPhase =
   | 'afterAll'
   | 'cleanup'
   | 'report';
-
-/**
- * Structured facts of one failure, beside its prose message. An assertion
- * carries what it expected and observed and how many nodes matched; a
- * locator failure carries the locator as written, what it asked for, and
- * how long it waited. Text fields are bounded when serialized.
- */
-export interface ErrorDetails {
-  readonly locator?: string;
-  readonly expected?: string;
-  readonly observed?: string;
-  readonly matches?: number;
-  readonly role?: string;
-  readonly name?: string;
-  readonly testId?: string;
-  readonly waitedMs?: number;
-}
 
 /** Where a suite hook ran, in the terms its tests' results use. */
 export interface HookScope {
@@ -200,9 +184,6 @@ export interface SerializedError {
   source?: SourceLocation;
   stack?: string;
 }
-
-/** Marks classified errors so instances survive isolated module realms. */
-const E2E_ERROR_MARKER = Symbol.for('e2e.error.v1');
 
 /**
  * Normalizes an engine failure, including one thrown by another copy of the
@@ -231,32 +212,6 @@ export function asEngineError(
 
 function isEngineErrorCode(value: unknown): value is EngineErrorCode {
   return typeof value === 'string' && (ENGINE_ERROR_CODES as readonly string[]).includes(value);
-}
-
-/** Base class for every runner-classified error. */
-/** Options every runner error accepts. */
-export interface E2EErrorOptions {
-  retryable?: boolean;
-  cause?: unknown;
-  /** Structured facts of the failure; see `ErrorDetails`. */
-  details?: ErrorDetails;
-}
-
-export class E2EError extends Error {
-  readonly category: ErrorCategory;
-  readonly code: string;
-  readonly retryable: boolean;
-  readonly details: ErrorDetails | undefined;
-  readonly [E2E_ERROR_MARKER] = true;
-
-  constructor(category: ErrorCategory, code: string, message: string, options: E2EErrorOptions = {}) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause });
-    this.name = 'E2EError';
-    this.category = category;
-    this.code = code;
-    this.retryable = options.retryable ?? false;
-    this.details = options.details;
-  }
 }
 
 /** Every error category, for checking one read off the wire. */
@@ -289,13 +244,6 @@ export function isE2EError(value: unknown): value is Error & {
     'code' in value &&
     typeof value.code === 'string'
   );
-}
-
-export class ConfigurationError extends E2EError {
-  constructor(code: string, message: string, options: Omit<E2EErrorOptions, 'retryable'> = {}) {
-    super('configuration', code, message, options);
-    this.name = 'ConfigurationError';
-  }
 }
 
 export class CollectionError extends ConfigurationError {
@@ -380,6 +328,8 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
         return new E2EError('configuration', 'UNSUPPORTED_CAPABILITY', engineError.message, { cause });
       case 'INVALID_STATE':
         return new TestError('APP_NOT_OPEN', engineError.message, { cause });
+      case 'APP_UNREACHABLE':
+        return new InfrastructureError('APP_UNREACHABLE', engineError.message, { cause });
       case 'ENGINE_FAILURE':
         return new E2EError('infrastructure', 'ENGINE_FAILURE', engineError.message, { cause });
     }
@@ -397,7 +347,9 @@ export function translateEngineError(cause: unknown, suffix = ''): E2EError {
  */
 export function translateProvisioningError(cause: unknown, suffix = ''): E2EError {
   if (isE2EError(cause)) return classifyError(cause);
-  if (asEngineError(cause)?.code === 'CANCELLED') return translateEngineError(cause);
+  const engineError = asEngineError(cause);
+  // Its message, not `translateEngineError`'s generic one: an interrupted `prepare` names there the leases its rollback could not release.
+  if (engineError?.code === 'CANCELLED') return new InfrastructureError('CANCELLED', engineError.message || 'operation cancelled', { cause });
   return new InfrastructureError('ENGINE_FAILURE', `${errorMessage(cause)}${suffix}`, { cause });
 }
 
@@ -448,7 +400,7 @@ export function serializeError(
   const serialized: SerializedError = {
     category: error.category,
     code: error.code,
-    message: truncateUtf8(sanitizeRecordedText(redact(error.message)), MAX_MESSAGE_BYTES),
+    message: recordedText(error.message, redact, MAX_MESSAGE_BYTES),
     retryable: error.retryable,
   };
   if (extras.phase !== undefined) serialized.phase = extras.phase;
@@ -459,7 +411,7 @@ export function serializeError(
     if (details !== undefined) serialized.details = details;
   }
   const stack = (error.cause instanceof Error ? error.cause.stack : undefined) ?? error.stack;
-  if (stack !== undefined) serialized.stack = truncateUtf8(sanitizeRecordedText(redact(stack)), 65536);
+  if (stack !== undefined) serialized.stack = recordedText(stack, redact, 65536);
   const source = sourceLocation(stack, extras.projectRoot);
   if (source !== undefined) serialized.source = source;
   return serialized;
@@ -515,7 +467,7 @@ export function redactSerializedError(error: SerializedError, redact: (text: str
 
 /** Details as the report carries them: text redacted, sanitized, and bounded, empty text dropped, nothing when nothing is left. */
 function boundedDetails(details: ErrorDetails, redact: (text: string) => string): ErrorDetails | undefined {
-  const bounded = mapDetailText(details, (text) => truncateUtf8(sanitizeRecordedText(redact(text)), MAX_DETAIL_BYTES));
+  const bounded = mapDetailText(details, (text) => recordedText(text, redact, MAX_DETAIL_BYTES));
   return Object.keys(bounded).length === 0 ? undefined : bounded;
 }
 
@@ -540,13 +492,27 @@ const RECORDED_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-
 
 /**
  * `sanitizeText` that keeps `\r\n` line breaks, for text the run records:
- * serialized errors and skip reasons, which reach report files, reporter
- * events, and `openHost` callers. A lone `\r` still becomes U+FFFD, since on
+ * serialized errors and skip reasons, which reach report files and reporter
+ * events. A lone `\r` still becomes U+FFFD, since on
  * a terminal it rewinds the line and the text after it overwrites the text
  * before.
  */
 export function sanitizeRecordedText(text: string): string {
   return stripVTControlCharacters(text).replace(RECORDED_CONTROL_PATTERN, '\uFFFD');
+}
+
+/**
+ * Text the run records, in the one order that keeps a value out of it: redact,
+ * strip terminal controls, redact again, then bound. Stripping can join the
+ * halves of a value an escape split, so the second redaction is the one that
+ * catches it; the first still catches a value the strip itself would mangle.
+ * A caller that records raw text should go through here rather than spell the
+ * order itself. A caller that re-records text already serialized through
+ * `serializeError` has had the strip and needs only the redaction.
+ */
+export function recordedText(text: string, redact: (text: string) => string, maxBytes?: number): string {
+  const recorded = redact(sanitizeRecordedText(redact(text)));
+  return maxBytes === undefined ? recorded : truncateUtf8(recorded, maxBytes);
 }
 
 /** Truncates a string so its UTF-8 encoding fits maxBytes without splitting a code point. */

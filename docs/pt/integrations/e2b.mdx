@@ -21,7 +21,7 @@ provedor falha com `INVALID_CONFIG`.
 
 Cada worker recebe o próprio sandbox Android, pronto com o seu `.apk` em cerca
 de 15 a 45 segundos. O provedor instala o `.apk` pelo agent-device, como
-`device.installApp()`, e exclui o sandbox quando a execução termina.
+`context.installApp()`, e exclui o sandbox quando a execução termina.
 
 <Tip>
 A máquina que roda o e2e não precisa de Android SDK, emulador nem `adb`.

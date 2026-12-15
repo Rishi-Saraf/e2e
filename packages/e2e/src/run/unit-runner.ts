@@ -33,7 +33,8 @@ export interface UnitRunner {
 /**
  * Starts one worker for a target; run-wide settings are closed over.
  * `workerSlot` is the worker's 0-based slot among that target's live workers,
- * the lowest one free at spawn time, so an engine can hand each slot its own
- * device.
+ * the lowest one free at spawn time: the worker gets the slot's entry of what
+ * the engine prepared (`EnginePrepareResult.workers`), and a replacement
+ * takes over the entry of the worker it replaces.
  */
 export type SpawnUnitRunner = (targetName: string, workerSlot: number, events: UnitRunnerEvents) => UnitRunner;

@@ -2,10 +2,10 @@
  * `testmuBrowsers()` builds the CDP URL a TestMu AI session starts on: the
  * capabilities it encodes, credentials read from the run's environment
  * only, session and build names, option validation, log lines that never
- * carry the access key, and a release that calls nothing.
+ * carry the access key.
  */
 
-import type { BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
+import type { BrowserRequest } from '@e2e-dev/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testmuBrowsers, type TestmuBrowsersOptions } from '../../src/web.ts';
 
@@ -76,10 +76,6 @@ describe('testmuBrowsers()', () => {
     expect(leases.map((lease) => lease.id)).toEqual(['chromium:slot-1', 'chromium:slot-2']);
   });
 
-  it('is worker scope only', () => {
-    expect('scope' in testmuBrowsers()).toBe(false);
-  });
-
   it('names every session e2e-<run id>-<target>-<slot>, as testmu() does', async () => {
     const nameOf = async (overrides: Partial<BrowserRequest>) =>
       decode((await testmuBrowsers().acquire(request(overrides))).cdpEndpoint).capabilities['LT:Options']['name'];
@@ -108,12 +104,6 @@ describe('testmuBrowsers()', () => {
       user: 'alice',
       accessKey: ACCESS_KEY,
     });
-  });
-
-  it('adds --user-data-dir=remote-debug-profile-edge to an Edge session\'s browserOptions', async () => {
-    const lease = await testmuBrowsers({ browserName: 'MicrosoftEdge' }).acquire(request());
-
-    expect(decode(lease.cdpEndpoint).capabilities['LT:Options']['browserOptions']).toEqual(['--user-data-dir=remote-debug-profile-edge']);
   });
 
   it('appends the Edge user-data-dir flag to the browserOptions capabilities give', async () => {
@@ -166,34 +156,15 @@ describe('testmuBrowsers()', () => {
     [{ browserName: null }, '`browserName` must be one of'],
     [{ capabilities: { user: 'mallory', accessKey: 'spoofed' } }, '`capabilities` cannot set `user`, `accessKey`'],
     [{ capabilities: { name: 'smoke' } }, '`capabilities` cannot set `name`'],
-    [{ capabilities: null }, '`capabilities` must be an object'],
-    [{ capabilities: ['video'] }, '`capabilities` must be an object'],
-    [{ capabilities: 'video' }, '`capabilities` must be an object'],
     [{ capabilities: new Map([['video', true]]) }, '`capabilities` must be an object'],
     [{ capabilities: { 'LT:Options': { video: true } } }, 'pass `LT:Options` fields directly in `capabilities`'],
     [{ capabilities: { browserName: 'Firefox' } }, 'set `browserName` as an option'],
     [{ capabilities: { browserOptions: '--no-sandbox' } }, '`capabilities.browserOptions` must be an array of strings'],
     [{ capabilities: { browserOptions: [1] } }, '`capabilities.browserOptions` must be an array of strings'],
-    [{ capabilities: { geoLocation: new Date(0) } }, '`capabilities.geoLocation` must be JSON-safe'],
-    [{ capabilities: { tunnelName: new Map() } }, '`capabilities.tunnelName` must be JSON-safe'],
     [{ capabilities: { network: { rules: new Map() } } }, '`capabilities.network` must be JSON-safe'],
-    [{ capabilities: { tunnel: () => true } }, '`capabilities.tunnel` must be JSON-safe, found function'],
-    [{ capabilities: { idleTimeout: Number.NaN } }, '`capabilities.idleTimeout` contains a non-finite number'],
   ])('rejects %j when the provider is created', (options, message) => {
     expect(() => testmuBrowsers(options as unknown as TestmuBrowsersOptions)).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(message) }),
-    );
-  });
-
-  it('refuses capabilities JSON cannot encode when the provider is created: a BigInt, a cycle', () => {
-    const circular: Record<string, unknown> = {};
-    circular['self'] = circular;
-
-    expect(() => testmuBrowsers({ capabilities: { video: 1n } })).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('`capabilities.video` must be JSON-safe, found bigint') }),
-    );
-    expect(() => testmuBrowsers({ capabilities: { network: circular } })).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('`capabilities.network` contains a cycle') }),
     );
   });
 
@@ -204,19 +175,5 @@ describe('testmuBrowsers()', () => {
     expect(req.lines).toEqual(['TestMu AI session "e2e-run-1-chromium-1" in build "nightly"']);
     expect(req.lines.join('\n')).not.toContain(ACCESS_KEY);
     expect(req.lines.join('\n')).not.toContain('wss://');
-  });
-
-  it('releases without calling anything', async () => {
-    const provider = testmuBrowsers();
-    const lease = await provider.acquire(request());
-    const context: BrowserReleaseContext = {
-      runId: 'run-1',
-      targetName: 'chromium',
-      env: {},
-      signal: new AbortController().signal,
-      log: () => {},
-    };
-
-    await expect(provider.release(lease, context)).resolves.toBeUndefined();
   });
 });

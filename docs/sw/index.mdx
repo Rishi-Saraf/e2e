@@ -1,0 +1,93 @@
+---
+title: Utangulizi
+description: "e2e ni framework ya chanzo huria ya test kwa AI, kwa programu za wavuti, iOS, na Android. Unaandika test za end-to-end kwa locator kamili, hatua za ajenti kwa lugha ya kawaida, au vyote viwili."
+---
+
+import { VideoCard } from '../snippets/video-card.jsx';
+
+e2e ni framework ya chanzo huria ya test kwa programu za wavuti na simu.
+Andika [locator](/core-concepts#locators) na
+[assertion](/reference/expect#locator-matchers) kamili, andika
+[malengo](/core-concepts#goals) kwa lugha ya kawaida ambayo ajenti wa AI
+anayatekeleza, au changanya vyote viwili katika test moja.
+
+<VideoCard
+  id="NEawZb6Hssw"
+  title="Tazama maelezo ya e2e kwa dakika 2"
+  subtitle="Unganisha malengo ya ajenti na ukaguzi wa locator, endesha test moja kwenye wavuti, iOS, na Android, na usanidi mradi ndani ya dakika moja."
+/>
+
+```ts title="tests/checkout.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('a member upgrades to Pro', async ({ app, agent, screen }) => {
+  await app.open('/settings/billing');
+
+  await agent.act('upgrade the workspace to the Pro plan');
+  await agent.assert('the invoice preview shows a prorated amount');
+
+  await expect(screen.getByRole('status')).toContainText('Pro');
+});
+```
+
+## Kwa nini e2e
+
+- **Utunzaji mdogo wa test.** Eleza lengo la mtumiaji badala ya minyororo
+  dhaifu ya selector na kusubiri. UI ikibadilika, ajenti hujirekebisha, hivyo
+  unarekebisha test chache zaidi.
+- **Kuendesha tena kwa haraka na kwa gharama ndogo.** Hatua ya `agent.act`
+  ikipita na ukaguzi unaofuata ukithibitisha matokeo, e2e
+  [inahifadhi vitendo vilivyorekodiwa kwenye cache](/cache). Uendeshaji
+  unaofuata unavicheza tena bila kuita modeli hata mara moja, na unarudi kwa
+  ajenti pale tu programu inapobadilika.
+
+## Jinsi inavyofanya kazi
+
+- **Target.** Andika test mara moja na uiendeshe kwenye Chromium, Firefox,
+  WebKit, simulator za iOS, au emulator za Android. [Engine ya wavuti](/web)
+  inadhibiti vivinjari kwa Playwright, [engine ya simu](/mobile) inadhibiti
+  vifaa kwa agent-device, na unaweza
+  [kuunganisha engine yako mwenyewe](/writing-an-engine).
+- **Hatua za ajenti.** `agent.act` hukamilisha lengo; `agent.assert`,
+  `agent.waitFor`, na `agent.extract` hukagua skrini. Tumia
+  [usajili](/subscriptions), [API key, au modeli ya ndani](/models) yako
+  mwenyewe.
+- **Ripoti na usalama.** e2e [inaficha siri zilizosajiliwa](/security)
+  kwenye maingizo ya modeli, na huandika hatua, picha za skrini, na trace
+  kwenye [ripoti](/debugging) ili wewe au ajenti wako wa kuandika code
+  muisome.
+
+## Lango la kutoa toleo kwenye CI
+
+Lango la kutoa toleo linahitaji matokeo deterministic kwenye kila commit.
+Unaweza kuendesha e2e kwenye CI bila kuita modeli:
+
+- **Test za locator pekee.** Andika test kwa locator na `expect()` (au mwache
+  [ajenti wako wa kuandika code](/coding-agents) aziandike). Hazihitaji modeli
+  wala API key.
+- **Rekodi zilizofanyiwa commit.** [Fanya commit ya replay cache yako](/cache#commit-the-replay-cache)
+  ili CI icheze tena hatua za `agent.act` zilizorekodiwa bila kuita modeli
+  hata mara moja. Ukipitisha
+  [`--strict-cache`](/cache#fail-on-a-stale-recording), `agent.act` haiiti
+  modeli kamwe: hatua ambayo rekodi yake haipo, haijakamilika, au imepitwa na
+  wakati inashindwa.
+- **Ukaguzi deterministic.** `expect(locator)` inaendeshwa kwenye kompyuta
+  yako bila modeli. Ukitumia ajenti aliyejengewa ndani, `agent.assert`,
+  `agent.waitFor`, na `agent.extract` huita modeli kila mara.
+
+## Anza
+
+<CardGroup cols={2}>
+  <Card title="Mwanzo wa haraka" icon="rocket" href="/quickstart">
+    Prompt moja kwa ajenti wako wa kuandika code, au usanidi kwa mkono.
+  </Card>
+  <Card title="Miradi ya mfano" icon="folder-open" href="/example-projects">
+    Endesha programu ya wavuti au ya simu inayojitegemea ambayo tayari ina test za e2e.
+  </Card>
+  <Card title="Dhana za msingi" icon="pen-to-square" href="/core-concepts">
+    Malengo, assertion, na locator.
+  </Card>
+  <Card title="Maajenti wa kuandika code" icon="robot" href="/coding-agents">
+    Mwache ajenti wako wa kuandika code aandike, aendeshe, na atatue hitilafu za test.
+  </Card>
+</CardGroup>

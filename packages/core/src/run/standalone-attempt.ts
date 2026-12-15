@@ -1,42 +1,46 @@
 /**
- * One attempt on a prepared standalone worker: reservation, launch, fixtures,
- * deadline, and close. What differs by kind (an `@e2e-dev/core` session, the
- * runner's hosted and one-shot attempts) comes in through `AttemptPolicy`.
+ * One attempt on a prepared standalone worker: launch, fixtures, optional
+ * session deadline, and close. Used by `@e2e-dev/core` sessions, made contexts,
+ * and `e2e mcp` sessions.
  */
 
 import path from 'node:path';
 import type { ExecutorAttempt } from '../agent/executor.ts';
 import type { AgentContext } from '../agent/invocation.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
+import type { EngineContextAliases } from '../engine/index.ts';
 import type { TargetSession } from '../engine/surface.ts';
-import { PollScope } from '../expect/poll-scope.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { classifyError, ConfigurationError, InfrastructureError, serializeError, TestTimeoutError, type E2EError, type SerializedError } from '../internal/errors.ts';
-import { timestamp, uuidv7 } from '../internal/ids.ts';
+import { uuidv7 } from '../internal/ids.ts';
 import { Deadline, MAX_TIMER_MS, withTimeout } from '../internal/time.ts';
-import { attemptVideo, type VideoRecording } from '../internal/recording-modes.ts';
-import type { TestFixtures } from '../types.ts';
+import type { VideoRecording } from '../internal/recording-modes.ts';
 import { createAttemptArtifacts, type AttemptArtifacts } from './artifacts.ts';
 import { AttemptBudget } from './budget.ts';
-import { classifyAttemptStatus, type ClosingRecord, type EngineSessions, type RestoredState } from './engine-sessions.ts';
-import { createFixtures, type AttemptEnvironment } from './fixtures.ts';
-import type { AttemptRecord, SessionRecording, SessionScreenshot, SessionVideo } from './records.ts';
+import type { ClosingRecord, WorkerEngine, RestoredState } from './worker-engine.ts';
+import { createFixtures, type AttemptFixtures, type AttemptEnvironment } from './fixtures.ts';
+import { routeDownloads } from './downloads.ts';
+import type { AttemptRecord, SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from './records.ts';
 import { redactForSession, sessionLedger } from './secrecy.ts';
 import { StepRecorder, type StepProgress, type StepRecord } from './steps.ts';
 import { WorkerModels } from './worker-models.ts';
 
 export interface StandaloneSessionOptions {
   readonly signal: AbortSignal;
-  /** Operation deadline from launch, positive and finite. */
-  readonly timeoutMs: number;
+  /** Session deadline from launch, positive and finite; omit for an unlimited session. */
+  readonly timeoutMs?: number | undefined;
   readonly agent?: string | undefined;
   readonly onProgress?: (progress: StepProgress) => void;
   /** See `StepRecorderOptions.mirror`. */
   readonly mirror?: (progress: StepProgress, record: StepRecord) => void;
   /** Called when a screenshot artifact is registered in this session, while its file is on disk. */
   readonly onScreenshot?: (screenshot: SessionScreenshot) => void;
-  /** Called when a recording of `app.startRecording` is registered in this session, while its file is on disk. */
+  /** Called when a recording of `screen.startRecording` is registered in this session, while its file is on disk. */
   readonly onRecording?: (recording: SessionRecording) => void;
+  /** Called when a recording of `screen.startRecording` that a hosted service keeps is linked in this session. */
+  readonly onRecordingLink?: (recording: SessionRecordingLink) => void;
+  /** Called when a download the app made is registered in this session, while its file is on disk. */
+  readonly onDownload?: (download: SessionDownload) => void;
   /**
    * Makes closing the way the session's owner cancels what runs on it.
    * Absent, a step still running at close was not awaited and fails the
@@ -52,12 +56,10 @@ export interface StandaloneSessionOptions {
   readonly redactThrown?: boolean;
   /** How many finished steps the session keeps; see `StepRecorderOptions.retainSteps`. */
   readonly retainSteps?: number;
-  /** The test title of a hosted attempt; its policy decides whether the attempt reads it. */
-  readonly name?: string;
   /** A state an earlier session captured, restored at launch. */
   readonly state?: RestoredState | undefined;
-  /** The video this session records, in place of what the target's mode says. */
-  readonly video?: VideoRecording | undefined;
+  /** The video this session records; absent records none. Kept always: a session's close records it as passed. */
+  readonly video?: (VideoRecording & { readonly keep: 'always' }) | undefined;
   /**
    * What the session's fixtures are built from over the attempt's own inputs,
    * given those: a context `context.create()` makes is given its test's
@@ -67,22 +69,31 @@ export interface StandaloneSessionOptions {
 }
 
 /** The inputs an attempt's own fixtures are built from, but for its budget and agent context. */
-export type FixtureBase = Omit<AttemptEnvironment, 'budget' | 'agentContext'>;
+export type FixtureBase = Omit<AttemptEnvironment, 'budget' | 'agentContext' | 'contextOwner'> & { readonly contextOwner: { readonly kind: 'none' } };
 
-export interface StandaloneAttempt<Extra = unknown> {
+export interface StandaloneAttempt {
   readonly runId: string;
   readonly attemptId: string;
-  readonly fixtures: TestFixtures;
+  readonly fixtures: ReturnType<typeof createFixtures>['fixtures'];
   readonly agentRuntime: AgentContext;
+  /** What the engine adds to `context` (`AttemptFixtures.engineMembers`). */
+  readonly engineMembers: () => Readonly<Record<string, unknown>>;
+  /** The deprecated top-level fixtures the engine keeps (`AttemptFixtures.engineAliases`). */
+  readonly engineAliases: () => EngineContextAliases;
   readonly session: TargetSession;
   readonly steps: StepRecorder;
   readonly budget: AttemptBudget;
+  readonly artifacts: AttemptArtifacts;
   readonly artifactsDir: string;
-  readonly tracePath: string;
-  /** What the policy's `launched` built on the attempt. */
-  readonly extra: Extra;
+  /** Build the test's separate fixture graph on this session, with its own budget and title. */
+  fixturesForTest(options: Pick<AttemptEnvironment, 'budget' | 'agentContext' | 'test' | 'cache'>, titlePath: ExecutorAttempt['titlePath']): AttemptFixtures['fixtures'];
+  /** The worker's, the caller's, and the attempt's own cancellation together. */
+  readonly signal: AbortSignal;
+  readonly redact: (text: string) => string;
   /** The videos the attempt recorded, files and hosted links, once it is closed. */
   videos(): readonly SessionVideo[];
+  /** Cuts the calls running on the session and refuses new ones, as `close()` does first; nothing else of the close. */
+  cancel(): void;
   close(): Promise<readonly SerializedError[]>;
 }
 
@@ -93,80 +104,22 @@ export interface AttemptIdentity {
   readonly segments: readonly string[];
 }
 
-/** What a policy's `reserve` publishes for the attempt, withdrawn by `release`. */
-export interface AttemptPublication {
-  /** Failures the publication holds at close, such as soft assertions; called once. */
-  close(): unknown;
-  readonly secondaryErrors?: readonly E2EError[];
-  release(): void;
-}
-
-/** What a policy's `launched` reads of the open attempt. */
-export interface LaunchedAttempt<Sessions extends EngineSessions> {
-  readonly worker: AttemptWorker<Sessions>;
-  readonly attemptId: string;
-  readonly session: TargetSession;
-  readonly steps: StepRecorder;
-  readonly artifacts: AttemptArtifacts;
-  /** The inputs the attempt's own fixtures were built from, for fixtures of another budget. */
-  readonly fixtureBase: FixtureBase;
-  /** The worker's, the caller's, and the attempt's own cancellation together. */
-  readonly signal: AbortSignal;
-  readonly redact: (text: string) => string;
-}
-
-/** What a policy's `closed` reads once the attempt's session is closed. */
-export interface ClosedAttempt<Sessions extends EngineSessions, Extra> {
-  readonly worker: AttemptWorker<Sessions>;
-  /** What `launched` returned. */
-  readonly extra: Extra;
-  readonly identity: AttemptIdentity;
-  readonly agent: string;
-  readonly options: StandaloneSessionOptions;
-  readonly tracePath: string;
-  readonly redact: (text: string) => string;
-  readonly record: Omit<AttemptRecord, 'index' | 'trace'>;
-}
-
-/**
- * What one kind of attempt adds to the shared lifecycle. Every hook but
- * `identity` is optional: an `@e2e-dev/core` session publishes nothing, runs no
- * test, and writes no trace.
- */
-export interface AttemptPolicy<Sessions extends EngineSessions = EngineSessions, Extra = undefined> {
+/** What one kind of attempt adds to the shared lifecycle. */
+export interface AttemptPolicy {
   /** The attempt's test id and results directory. */
-  identity(worker: AttemptWorker<Sessions>, attemptId: string, agent: string, redactedName: string): AttemptIdentity;
-  /** Runs synchronously at reservation, before any engine work, so nothing can publish over it. */
-  reserve?(worker: AttemptWorker<Sessions>, reserved: { readonly attemptId: string; readonly budget: AttemptBudget; readonly polls: PollScope }): AttemptPublication;
-  /** Runs once the attempt's fixtures exist; a throw closes the attempt and fails the launch. */
-  launched?(attempt: LaunchedAttempt<Sessions>): Extra;
-  /** Runs once the session is closed and its artifacts settled; a throw is a cleanup failure. */
-  closed?(attempt: ClosedAttempt<Sessions, Extra>): Promise<void>;
+  identity(attemptId: string): AttemptIdentity;
 }
 
 /** The prepared worker an attempt runs on. */
-export interface AttemptWorker<Sessions extends EngineSessions = EngineSessions> {
+export interface AttemptWorker {
   readonly config: ResolvedConfig;
   readonly target: ResolvedTarget;
   readonly runId: string;
-  readonly executor: Sessions;
+  readonly executor: WorkerEngine;
   readonly resultsDir: string;
   readonly debug: DebugTrace;
   /** Aborts when the host closes or its caller cancels it. */
   readonly signal: AbortSignal;
-}
-
-/** What `reserveAttempt` holds before any engine work: ids, budget, and the published expectations. */
-export interface AttemptReservation {
-  readonly attemptId: string;
-  readonly options: StandaloneSessionOptions;
-  /** Aborts the attempt's own operations; the attempt ends it at close. */
-  readonly end: AbortController;
-  /** The worker's, the caller's, and the attempt's own cancellation together. */
-  readonly signal: AbortSignal;
-  readonly budget: AttemptBudget;
-  readonly polls: PollScope;
-  readonly publication: AttemptPublication | undefined;
 }
 
 /** What the host learns when an attempt's close settles. */
@@ -176,50 +129,37 @@ export interface AttemptClosed {
   readonly launchErrors?: readonly SerializedError[];
 }
 
-/**
- * Validates the options and runs the policy's `reserve`, synchronously, so
- * what it publishes is there before launch and no second attempt can publish
- * over it.
- */
-export function reserveAttempt<Sessions extends EngineSessions, Extra>(
-  worker: AttemptWorker<Sessions>,
-  policy: AttemptPolicy<Sessions, Extra>,
-  options: StandaloneSessionOptions,
-): AttemptReservation {
-  if (worker.signal.aborted || options.signal.aborted) throw new InfrastructureError('CANCELLED', 'opening the e2e session was cancelled');
-  if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) {
+/** Validates session opening options before reserving the worker's slot. */
+export function checkStandaloneOptions(worker: Pick<AttemptWorker, 'signal'>, options: StandaloneSessionOptions): void {
+  if (worker.signal.aborted || options.signal.aborted) {
+    throw new InfrastructureError('CANCELLED', 'opening the session was cancelled');
+  }
+  if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
     throw new ConfigurationError('INVALID_CONFIG', 'session timeout must be a positive, finite number of milliseconds');
   }
-  const attemptId = uuidv7();
-  const end = new AbortController();
-  const signal = AbortSignal.any([worker.signal, options.signal, end.signal]);
-  const budget = new AttemptBudget(signal, new Deadline(options.timeoutMs));
-  const polls = new PollScope('the hosted session');
-  const publication = policy.reserve?.(worker, { attemptId, budget, polls });
-  return { attemptId, options, end, signal, budget, polls, publication };
 }
 
 /**
- * Launches the reserved attempt and hands back its fixtures. A launch that
+ * Launches one attempt on `worker` and hands back its fixtures. A launch that
  * fails has already ended what it opened, the same as a run's retry relies
  * on; the worker stays usable unless that ending failed. `onClosed` runs once
  * when `close` settles, before `close` returns, or before a failed launch
  * rejects when its cleanup failed, so the host can retire a worker whose
  * cleanup failed.
  */
-export async function launchAttempt<Sessions extends EngineSessions, Extra>(
-  worker: AttemptWorker<Sessions>,
-  policy: AttemptPolicy<Sessions, Extra>,
-  reservation: AttemptReservation,
+export async function launchAttempt(
+  worker: AttemptWorker,
+  policy: AttemptPolicy,
+  options: StandaloneSessionOptions,
   onClosed: (closed: AttemptClosed) => Promise<void>,
-): Promise<StandaloneAttempt<Extra>> {
+): Promise<StandaloneAttempt> {
   const { config, target, executor, runId } = worker;
-  const { attemptId, options, budget, polls, end } = reservation;
-  const attemptSignal = reservation.signal;
+  const attemptId = uuidv7();
+  const end = new AbortController();
+  const attemptSignal = AbortSignal.any([worker.signal, options.signal, end.signal]);
   let session: TargetSession | undefined;
   const redact = (text: string): string => redactForSession(session, config.allSecrets, text);
-  const agent = options.agent ?? config.agentNames[0] ?? '';
-  const identity = policy.identity(worker, attemptId, agent, redact(options.name ?? target.name));
+  const identity = policy.identity(attemptId);
   const steps = new StepRecorder(attemptId, {
     maxEventsPerStep: config.limits.maxEventsPerStep, projectRoot: config.projectRoot, redact, signal: attemptSignal,
     ...(options.onProgress === undefined ? {} : { onProgress: options.onProgress }),
@@ -227,12 +167,14 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
     ...(options.redactThrown === true ? { redactThrown: true } : {}),
     ...(options.retainSteps === undefined ? {} : { retainSteps: options.retainSteps }),
   });
-  steps.owner = 'the hosted session';
+  steps.owner = 'the session';
   const artifacts = createAttemptArtifacts({
     artifactsRoot: worker.resultsDir, segments: identity.segments, attemptId, currentStepId: () => steps.currentStepId,
     ...(config.artifactStore === undefined ? {} : { store: config.artifactStore }),
     ...(options.onScreenshot === undefined ? {} : { onScreenshot: options.onScreenshot }),
     ...(options.onRecording === undefined ? {} : { onRecording: options.onRecording }),
+    ...(options.onRecordingLink === undefined ? {} : { onRecordingLink: options.onRecordingLink }),
+    ...(options.onDownload === undefined ? {} : { onDownload: options.onDownload }),
     ledger: () => session === undefined ? undefined : sessionLedger(session, config.allSecrets),
     identity: { runId, testId: identity.testId, attemptId },
   });
@@ -240,15 +182,7 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
   const recordFailure = (cause: unknown, phase: 'body' | 'cleanup'): void => {
     attemptErrors.push(serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact }));
   };
-  /** One outcome drives recording retention and the trace. */
-  const verdict = (): { status: AttemptRecord['status']; error: SerializedError | undefined } => {
-    // A `test.step` a call failed in has no error of its own: the call after it does.
-    const step = steps.all().find((candidate) => candidate.status !== 'passed' && candidate.error !== undefined);
-    const error = attemptErrors[0] ?? step?.error;
-    if (error === undefined) return { status: 'passed', error };
-    return { status: classifyAttemptStatus(error, step?.status === 'timed-out', error.code === 'CANCELLED'), error };
-  };
-  const video = options.video ?? attemptVideo(target.video, 0);
+  const video = options.video;
   /** Rejects the launch, retiring the worker first when ending what it opened failed. */
   const failLaunch = async (cause: unknown, cleanup: AttemptRecord['cleanup']): Promise<never> => {
     if (cleanup === 'failed') await onClosed({ cleanup, launchErrors: attemptErrors });
@@ -257,121 +191,102 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
   let launchCleanup: AttemptRecord['cleanup'] = 'complete';
   try {
     session = await executor.launchSession(
-      { session: options.state, recordings: { trace: undefined, video } }, attemptId, artifacts.dir, attemptSignal,
+      { attemptId, session: options.state, recordings: { trace: undefined, video } }, artifacts.dir, attemptSignal,
       (cause) => { launchCleanup = 'failed'; recordFailure(cause, 'cleanup'); },
     );
   } catch (cause) { return failLaunch(cause, launchCleanup); }
   const opened = session;
   const closeOpened = (record: ClosingRecord): Promise<void> =>
-    executor.closeSession(opened, { attemptId, video }, record, artifacts.sink, attemptErrors);
+    executor.closeSession(opened, { video }, record, artifacts.sink, attemptErrors);
   if (attemptSignal.aborted) {
     const record: ClosingRecord = { status: 'interrupted', cleanup: 'complete' };
     await closeOpened(record);
-    return failLaunch(new InfrastructureError('CANCELLED', 'opening the e2e session was cancelled'), record.cleanup);
+    return failLaunch(new InfrastructureError('CANCELLED', 'opening the session was cancelled'), record.cleanup);
   }
   opened.appLog.route((event, at) => steps.recordAppEvent(event, at));
-  // Launch was the worker's work; the test's deadline starts once its fixtures exist.
-  budget.enter(attemptSignal, options.timeoutMs);
+  routeDownloads(opened, artifacts.sink, () => steps.captureAttachment(), () => sessionLedger(opened, config.allSecrets));
+  // Launch was the worker's work; the session's deadline (if bounded) starts once its fixtures exist.
+  const timeoutMs = options.timeoutMs ?? Number.POSITIVE_INFINITY;
+  const deadline = new Deadline(timeoutMs);
+  const budget = new AttemptBudget(attemptSignal, deadline);
   const attempt: ExecutorAttempt = { testId: identity.testId, attemptId, titlePath: [], index: 0, signal: end.signal, memory: new Map<string, unknown>() };
-  const base = {
+  const environment = {
     config, target, session: opened, steps, runId, attemptId, attempt, artifacts: artifacts.sink,
     priorSteps: () => steps.completed(), agent: options.agent, saveSession: undefined,
     models: new WorkerModels((error) => recordFailure(error, 'body')), debug: worker.debug, services: executor.services,
     contextOwner: { kind: 'none' },
   } satisfies FixtureBase;
   let acquired: ReturnType<typeof createFixtures>;
-  let extra: Extra;
   try {
-    acquired = createFixtures({ ...base, budget, agentContext: undefined, ...options.environment?.(base) });
-    extra = policy.launched === undefined
-      ? undefined as Extra
-      : policy.launched({ worker, attemptId, session: opened, steps, artifacts, fixtureBase: base, signal: attemptSignal, redact });
+    acquired = createFixtures({ ...environment, budget, agentContext: undefined, ...options.environment?.(environment) });
   } catch (cause) {
     end.abort();
     const record: ClosingRecord = { status: 'failed', cleanup: 'complete' };
     await closeOpened(record);
     return failLaunch(cause, record.cleanup);
   }
-  const { deadline } = budget;
   let timedOut = false;
-  /** Fails the attempt as timed out, once, and cuts whatever is still in flight. */
+  /** Fails a bounded session as timed out, once, and cuts whatever is still in flight. */
   const expire = (): void => {
     if (timedOut) return;
     timedOut = true;
-    const timeout = new TestTimeoutError(`session timed out after ${options.timeoutMs} ms`);
+    const timeout = new TestTimeoutError(`session timed out after ${timeoutMs} ms`);
     recordFailure(timeout, 'body');
     end.abort(timeout);
   };
   // An engine that ignores its operation's timeout, or a model call, must not
-  // outlive the deadline: the attempt is cut the way a run's body is. One
-  // tick after it, so an operation that honors the deadline reports its own
-  // failure first; whatever is still in flight then fails as timed out.
+  // outlive a bounded session's deadline. One tick after it, so an operation
+  // that honors the deadline reports its own failure first. A session with no
+  // deadline sets no timer.
   const remaining = deadline.remaining() + 1;
-  const expiry = remaining > MAX_TIMER_MS ? undefined : setTimeout(expire, remaining);
+  const expiry = remaining <= MAX_TIMER_MS ? setTimeout(expire, remaining) : undefined;
   expiry?.unref();
-  const startedAt = timestamp();
-  const startedMs = Date.now();
-  const tracePath = path.join(artifacts.dir, 'trace.md');
+  let cancelled = false;
+  const cancel = (): void => {
+    if (cancelled) return;
+    cancelled = true;
+    clearTimeout(expiry);
+    // The deadline decides the outcome, not whether the timer ran before close.
+    if (deadline.expired()) expire();
+    let reason: E2EError | undefined;
+    let abandonedStep: E2EError | undefined;
+    if (options.cancelsOnClose === undefined) {
+      abandonedStep = steps.abandonRunning();
+    } else {
+      reason = options.cancelsOnClose.closed();
+      steps.nameRunning(reason, options.cancelsOnClose.cut);
+    }
+    end.abort(reason);
+    if (abandonedStep !== undefined) recordFailure(abandonedStep, 'body');
+  };
   let ending: Promise<readonly SerializedError[]> | undefined;
   const close = (): Promise<readonly SerializedError[]> => {
     ending ??= (async () => {
-      clearTimeout(expiry);
-      // The deadline decides the outcome, not whether the timer ran before close.
-      if (deadline.expired()) expire();
-      const abandonedPoll = polls.close();
-      let reason: E2EError | undefined;
-      let abandonedStep: E2EError | undefined;
-      if (options.cancelsOnClose === undefined) {
-        abandonedStep = steps.abandonRunning();
-      } else {
-        reason = options.cancelsOnClose.closed();
-        steps.nameRunning(reason, options.cancelsOnClose.cut);
-      }
-      end.abort(reason);
-      for (const error of [abandonedStep, abandonedPoll, reservation.publication?.close()]) if (error !== undefined) recordFailure(error, 'body');
-      const secondaryErrors = reservation.publication?.secondaryErrors;
-      if (timedOut && secondaryErrors !== undefined) {
-        // Let cancelled retries record their last failures before closing the report.
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        for (const error of secondaryErrors) recordFailure(error, 'body');
-      }
+      cancel();
       try {
         await withTimeout(steps.settleAbandoned(), config.cleanupTimeout, () => new InfrastructureError('CLEANUP_TIMEOUT', 'abandoned session steps did not settle'));
       } catch (cause) { recordFailure(cause, 'cleanup'); }
       try {
         // Settling runs under the worker's signal; an interrupted host still ends its attempt below.
-        if (!worker.signal.aborted) await executor.settleAttempt(opened, attemptId);
+        if (!worker.signal.aborted) await executor.settleAttempt(opened);
       } catch (cause) { recordFailure(cause, 'body'); }
-      const record: ClosingRecord = { status: verdict().status, cleanup: 'complete' };
+      const record: ClosingRecord = { status: 'passed', cleanup: 'complete' };
       try {
         await closeOpened(record);
       } catch (cause) { recordFailure(cause, 'cleanup'); record.cleanup = 'failed'; }
+      // What the engine reports from here belongs to no attempt: a download routed past the settle registers into a closed record.
+      opened.appLog.route(undefined);
+      opened.downloads.route(undefined);
       try { await artifacts.settle(); } catch (cause) { recordFailure(cause, 'cleanup'); }
-      if (policy.closed !== undefined) {
-        try {
-          const { error, status } = verdict();
-          await policy.closed({
-            worker, extra, identity, agent, options, tracePath, redact,
-            record: {
-              id: attemptId, status, startedAt, durationMs: Date.now() - startedMs,
-              steps: [...steps.all()], appLog: [...steps.appLog()], artifacts: artifacts.records,
-              ...(error === undefined ? {} : { error }), secondaryErrors: attemptErrors.slice(1), cleanup: record.cleanup,
-            },
-          });
-        } catch (cause) { recordFailure(cause, 'cleanup'); }
-      }
-      try {
-        await onClosed({ cleanup: record.cleanup });
-      } finally {
-        reservation.publication?.release();
-      }
+      await onClosed({ cleanup: record.cleanup });
       return attemptErrors;
     })();
     return ending;
   };
   return {
-    runId, attemptId, fixtures: acquired.fixtures, agentRuntime: acquired.agentRuntime, session: opened, steps, budget,
-    artifactsDir: artifacts.dir, tracePath, extra, close,
+    runId, attemptId, fixtures: acquired.fixtures, agentRuntime: acquired.agentRuntime, engineMembers: acquired.engineMembers, engineAliases: acquired.engineAliases,
+    session: opened, steps, budget, artifacts, artifactsDir: artifacts.dir, signal: attemptSignal, redact, cancel, close,
+    fixturesForTest: (inputs, titlePath) => createFixtures({ ...environment, ...inputs, attempt: { ...attempt, titlePath } }).fixtures,
     videos: () => artifacts.records.flatMap((artifact): SessionVideo[] => {
       if (artifact.kind !== 'video') return [];
       if (artifact.path !== undefined) return [{ path: path.join(worker.resultsDir, artifact.path), startedAt: artifact.startedAt }];

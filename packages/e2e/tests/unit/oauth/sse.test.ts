@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldResponsesStream } from '../../../src/oauth/sse.ts';
-import { parseSse } from '../../../src/oauth/sse.ts';
+import { foldResponsesStream, parseSse } from '../../../src/oauth/sse.ts';
 
 function sse(events: Array<{ event?: string; data: unknown }>, headers: Record<string, string> = { 'content-type': 'text/event-stream' }): Response {
   const text = events.map(({ event, data }) => `${event === undefined ? '' : `event: ${event}\n`}data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`).join('');
@@ -27,6 +26,12 @@ describe('foldResponsesStream', () => {
     const folded = await foldResponsesStream(sse([{ data: { type: 'response.failed', response: { error: { code: 'rate_limit_exceeded', message: 'slow down' } } } }]));
     expect(folded.status).toBe(400);
     expect(await folded.json()).toEqual({ error: { code: 'rate_limit_exceeded', message: 'slow down' } });
+  });
+
+  it('turns an error event into an error body', async () => {
+    const folded = await foldResponsesStream(sse([{ event: 'error', data: { type: 'error', code: 'server_error', message: 'boom' } }]));
+    expect(folded.status).toBe(400);
+    expect(await folded.json()).toEqual({ error: { code: 'server_error', message: 'boom' } });
   });
 
   it('reports a stream that never completes', async () => {
@@ -74,7 +79,7 @@ describe('foldResponsesStream', () => {
     expect(await foldResponsesStream(empty)).toBe(empty);
   });
 
-  it('parses CRLF streams and multi-line data', () => {
-    expect(parseSse('event: a\r\ndata: 1\r\ndata: 2\r\n\r\ndata: {"b":1}\r\n\r\n')).toEqual([{ event: 'a', data: '1\n2' }, { data: '{"b":1}' }]);
+  it('parses CRLF streams and multi-line data, skipping the event field', () => {
+    expect(parseSse('event: a\r\ndata: 1\r\ndata: 2\r\n\r\nevent: b\r\n\r\ndata: {"b":1}\r\n\r\n')).toEqual(['1\n2', '{"b":1}']);
   });
 });

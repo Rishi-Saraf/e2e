@@ -16,7 +16,7 @@ export { type ExplorationOptions as ExploreOptions, type ExplorationResult as Ex
  * `targets` the selected target names in config order. An empty selection
  * throws `NO_TESTS` unless `passWithNoTests`. Config, collection, and
  * selection failures throw the same classified error `run` records, redacted
- * and without its raw cause, as `openHost` throws: a config that loads a key
+ * and without its raw cause: a config that loads a key
  * and then fails may quote it. Each call imports the test files again, so a
  * later call sees an edit. With `changedSince`, configured test filters
  * judge the selection and may call a model. `sinceLastRun` leaves out tests
@@ -33,13 +33,12 @@ export function list(options: ListOptions = {}): Promise<ListResult> {
  * cleanup before starting another run. A goal or budget out of range, a
  * config that does not load or resolve, an unknown target or agent, or an
  * agent with no model rejects before anything starts, as the CLI's flags
- * do, with a classified error, redacted and without its raw cause, as
- * `openHost` throws; once the run starts, failures and interruption resolve
- * with their status in the report.
+ * do, with a classified error, redacted and without its raw cause; once the
+ * run starts, failures and interruption resolve with their status in the
+ * report.
  */
 export function explore(options: ExplorationOptions = {}): Promise<ExplorationResult> {
   return redactOpening(() => runExploration(options));
 }
 export type { RunEventSink } from './run/events.ts';
-export { openHost, type E2EHost, type E2ESession, type OpenHostOptions, type OpenSessionOptions } from './run/open-session.ts';
-export type { StepProgress, StepRecord } from '@e2e-dev/core/lib/run/steps';
+export type { StepProgress } from '@e2e-dev/core/lib/run/steps';

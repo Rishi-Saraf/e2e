@@ -108,6 +108,24 @@ describe('locator expressions over a device snapshot', () => {
     expect(resolveExpression(query('text', 'Close'), index, 'android')).toHaveLength(1);
   });
 
+  it('keeps separate matching siblings and scopes a filter to its own subtree, even with nested scopes', () => {
+    let next = 0;
+    const { index } = projectSnapshot([
+      { index: 0, type: 'Cell', identifier: 'outer', label: 'Offer' },
+      { index: 1, parentIndex: 0, type: 'Cell', identifier: 'inner', label: 'Offer' },
+      { index: 2, parentIndex: 1, type: 'Other' },
+      { index: 3, parentIndex: 2, type: 'StaticText', identifier: 'leaf', label: 'Offer' },
+      { index: 4, parentIndex: 0, type: 'StaticText', identifier: 'price', label: 'Free' },
+      { index: 5, type: 'Cell', identifier: 'next', label: 'Offer' },
+    ], { mintId: () => String(++next) });
+    const cells = query('role', 'listitem');
+    const ids = (expression: LocatorExpression) => resolveExpression(expression, index, 'ios').map((entry) => entry.node.testId);
+    expect(ids(query('label', 'Offer'))).toEqual(['leaf', 'next']);
+    expect(ids({ kind: 'query', query: { kind: 'role', value: exact('text') }, scope: cells })).toEqual(['leaf', 'price']);
+    expect(ids({ kind: 'filter', source: cells, hasText: exact('Offer'), hasNot: query('text', 'Free') })).toEqual(['inner', 'next']);
+    expect(ids({ kind: 'filter', source: cells, has: query('text', 'Offer'), hasNotText: exact('Free') })).toEqual(['inner']);
+  });
+
   it('answers text and label queries with the innermost match when an ancestor echoes the text', () => {
     let counter = 0;
     const { index } = projectSnapshot(SETTINGS_NODES, { mintId: () => `n${++counter}` });
@@ -193,18 +211,18 @@ describe('locator expressions over a device snapshot', () => {
     expect(names({ kind: 'index', source: { kind: 'union', left: search, right: back }, index: 'first' })).toEqual(['Back']);
   });
 
-  it('routes agent-device selectors to the selector matcher, and rejects frames', () => {
-    expect(names({ kind: 'selector', selector: 'id=ABOUT' })).toEqual(['About']);
-    expect(names({ kind: 'selector', selector: 'id=NOPE || label="Airplane Mode"' })).toEqual(['Airplane Mode']);
-    expect(() => names({ kind: 'selector', selector: '@e3' })).toThrow(/invalid agent-device selector/);
+  it('routes agent-device selectors to the selector matcher, and rejects any other custom locator', () => {
+    expect(names({ kind: 'custom', type: 'selector', value: 'id=ABOUT' })).toEqual(['About']);
+    expect(names({ kind: 'custom', type: 'selector', value: 'id=NOPE || label="Airplane Mode"' })).toEqual(['Airplane Mode']);
+    expect(() => names({ kind: 'custom', type: 'selector', value: '@e3' })).toThrow(/invalid agent-device selector/);
     // A scoped selector matches among the scope's descendants only, and still parses when the scope matches nothing.
     const bar = query('testId', 'General');
-    expect(names({ kind: 'selector', selector: 'label="Back"', scope: bar })).toEqual(['Back']);
-    expect(names({ kind: 'selector', selector: 'id=ABOUT', scope: bar })).toEqual([]);
-    expect(names({ kind: 'selector', selector: 'id=General', scope: bar })).toEqual([]);
-    expect(() => names({ kind: 'selector', selector: '@e3', scope: query('testId', 'NOPE') })).toThrow(/invalid agent-device selector/);
-    expect(() => names({ kind: 'frame', selector: 'iframe', source: query('role', 'button') })).toThrowError(
-      expect.objectContaining({ code: 'FRAME_NOT_FOUND' }),
+    expect(names({ kind: 'custom', type: 'selector', value: 'label="Back"', scope: bar })).toEqual(['Back']);
+    expect(names({ kind: 'custom', type: 'selector', value: 'id=ABOUT', scope: bar })).toEqual([]);
+    expect(names({ kind: 'custom', type: 'selector', value: 'id=General', scope: bar })).toEqual([]);
+    expect(() => names({ kind: 'custom', type: 'selector', value: '@e3', scope: query('testId', 'NOPE') })).toThrow(/invalid agent-device selector/);
+    expect(() => names({ kind: 'custom', type: 'frame', value: 'iframe', source: query('role', 'button') })).toThrowError(
+      expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }),
     );
   });
 });

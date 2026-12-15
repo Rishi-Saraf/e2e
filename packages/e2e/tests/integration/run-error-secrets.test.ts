@@ -17,9 +17,15 @@ const node = { ref: { id: 'n1', revision: '' }, role: 'button', name: 'Go', stat
 
 export default {
   targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-    name: 'fake', version: '1.0.0', spiVersion: 1,
-    async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 100, height: 100 } }; },
-    async locate() { return [node]; },
+    name: 'fake', version: '1.0.0',
+    start: async () => ({
+      open: async () => ({
+        async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 100, height: 100 } }; },
+        async locate() { return [node]; },
+        dispose: async () => undefined,
+      }),
+      dispose: async () => undefined,
+    }),
   }) }],
   workers: 1,
   cache: 'off',

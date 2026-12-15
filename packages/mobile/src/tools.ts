@@ -11,12 +11,13 @@
 import type { Tool } from 'ai';
 import { z } from 'zod';
 import { defineTool, type DefinedTool, type ToolAnnotations } from '@e2e-dev/core/agent';
-import { EngineError, TestError, type EngineHandle } from '@e2e-dev/core/engine';
+import { EngineError, TestError, type Engine } from '@e2e-dev/core/engine';
 import { rawSession, type DeviceSession } from './device.ts';
-import { surfaceOf } from './engine.ts';
+import { runtimeOf } from './engine.ts';
 import { isAppNotInstalled } from './errors.ts';
 import { pressRemote, REMOTE_KEYS } from './remote.ts';
 import type { AgentDeviceSurface, FoldPose } from './surface.ts';
+import type { MobileRuntime } from './worker.ts';
 
 /**
  * Types a tool the way the SDK's `tool()` does, without importing it: `ai`
@@ -27,29 +28,31 @@ function deviceTool<INPUT>(definition: Tool<INPUT, string>): Tool<INPUT, string>
   return definition;
 }
 
-function requireSurface(engine: EngineHandle): AgentDeviceSurface {
-  const surface = surfaceOf(engine);
-  if (surface === undefined) {
+function requireRuntime(engine: Engine): MobileRuntime {
+  const runtime = runtimeOf(engine);
+  if (runtime === undefined) {
     throw new EngineError('INVALID_STATE', 'device tools need handles returned by mobile()', {
       retryable: false,
     });
   }
-  return surface;
+  return runtime;
 }
 
 /**
- * The one surface whose attempt is running. A worker runs one attempt at a
- * time, so a tool call made inside a step belongs to that attempt.
+ * The one device with a handle open. A worker runs one test at a time, so a
+ * tool call made inside a step belongs to that test's device; a test with a
+ * second context open (`context.create()`) drives two, and a tool cannot
+ * tell which one the agent means.
  */
-function runningSurface(surfaces: readonly AgentDeviceSurface[]): AgentDeviceSurface {
-  const running = surfaces.filter((surface) => surface.attemptRunning);
+function runningSurface(runtimes: readonly MobileRuntime[]): AgentDeviceSurface {
+  const running = [...new Set(runtimes.flatMap((runtime) => [...runtime.open]))];
   const [surface] = running;
   if (surface === undefined || running.length > 1) {
     throw new EngineError(
       'INVALID_STATE',
       running.length === 0
-        ? 'no mobile attempt is running; device tools act inside a test attempt only'
-        : 'several mobile attempts are running in one worker; tools cannot pick a device',
+        ? 'no mobile test is running; device tools act inside a test only'
+        : 'several mobile devices are open in one worker (context.create()); tools cannot pick a device',
       { retryable: false },
     );
   }
@@ -57,15 +60,15 @@ function runningSurface(surfaces: readonly AgentDeviceSurface[]): AgentDeviceSur
 }
 
 /**
- * The running attempt's raw driver session, for a custom tool that needs
- * capabilities e2e does not wrap yet: the object a test reads from `device.unstable_raw`,
+ * The open handle's raw driver session, for a custom tool that needs
+ * capabilities e2e does not wrap yet: the object a test reads from `context.unstable_raw`,
  * with a client bound to the engine's daemon, lease, and session. Pass every
- * device engine the config declares. Outside an attempt it throws
+ * device engine the config declares. With no handle open it throws
  * `INVALID_STATE`. Client calls are not steps, and like `unstable_raw` this
  * can change in any release.
  */
-export function unstable_deviceSession(...engines: readonly [EngineHandle, ...EngineHandle[]]): DeviceSession {
-  return rawSession(runningSurface(engines.map(requireSurface)));
+export function unstable_deviceSession(...engines: readonly [Engine, ...Engine[]]): DeviceSession {
+  return rawSession(runningSurface(engines.map(requireRuntime)));
 }
 
 /** The app the target pins for `app.open()`, which `open_app` returns to when the model names none. */
@@ -83,12 +86,12 @@ function appUnderTest(surface: AgentDeviceSurface): string {
 
 const abort = (options: { abortSignal?: AbortSignal }): AbortSignal | undefined => options.abortSignal;
 
-/** What every tool of a pack shares: the surface whose attempt is running, and the platforms the pack is offered on. */
-function pack(engines: readonly EngineHandle[]): { active(): AgentDeviceSurface; annotate(mutates: boolean): ToolAnnotations } {
-  const surfaces = engines.map(requireSurface);
-  const platforms = [...new Set(surfaces.map((surface) => surface.options.platform))];
+/** What every tool of a pack shares: the surface with a handle open, and the platforms the pack is offered on. */
+function pack(engines: readonly Engine[]): { active(): AgentDeviceSurface; annotate(mutates: boolean): ToolAnnotations } {
+  const runtimes = engines.map(requireRuntime);
+  const platforms = [...new Set(runtimes.map((runtime) => runtime.options.platform))];
   return {
-    active: () => runningSurface(surfaces),
+    active: () => runningSurface(runtimes),
     annotate: (mutates) => ({ mutates, platforms }),
   };
 }
@@ -97,16 +100,15 @@ function pack(engines: readonly EngineHandle[]): { active(): AgentDeviceSurface;
  * Builds the tool pack for one or more agent-device engines, keyed the way
  * an agents entry's `tools` expects. Pass every device engine a config
  * declares: tool names are fixed, so two packs cannot be merged, and each
- * tool is offered only on the platforms those engines drive. A worker runs
- * one attempt at a time, so at execution the pack dispatches to the surface
- * whose attempt is running.
+ * tool is offered only on the platforms those engines drive. At execution
+ * the pack dispatches to the one surface with a handle open in this worker.
  *
  * Mutating tools are recorded as replay gaps by the trace cache; a step that
  * stays within the grammar verbs replays zero-turn, so prefer the target's
  * `app.bundleId` over `open_app` when a test always starts in the same app.
  */
 export function mobileTools(
-  ...engines: readonly [EngineHandle, ...EngineHandle[]]
+  ...engines: readonly [Engine, ...Engine[]]
 ): Readonly<Record<string, DefinedTool>> {
   const { active, annotate } = pack(engines);
 
@@ -158,7 +160,7 @@ export function mobileTools(
  * the TV tests select.
  */
 export function tvTools(
-  ...engines: readonly [EngineHandle, ...EngineHandle[]]
+  ...engines: readonly [Engine, ...Engine[]]
 ): Readonly<Record<string, DefinedTool>> {
   const { active, annotate } = pack(engines);
   return {
@@ -181,7 +183,7 @@ export function tvTools(
   };
 }
 
-/** The poses `fold` takes, the ones `device.fold` accepts. */
+/** The poses `fold` takes, the ones `context.fold` accepts. */
 const FOLD_POSES = ['closed', 'half-open', 'open'] as const satisfies readonly FoldPose[];
 
 /** What `fold` answers once the device is in a pose. */
@@ -200,7 +202,7 @@ const FOLDED: Readonly<Record<FoldPose, string>> = {
  * foldable tests select, since that device answers `UNSUPPORTED_CAPABILITY`.
  */
 export function foldTools(
-  ...engines: readonly [EngineHandle, ...EngineHandle[]]
+  ...engines: readonly [Engine, ...Engine[]]
 ): Readonly<Record<string, DefinedTool>> {
   const { active, annotate } = pack(engines);
   return {

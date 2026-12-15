@@ -53,6 +53,10 @@
   "dependencies": {
     "@e2e-dev/dom": "workspace:*"
   },
+  "optionalDependencies": {
+    "@e2e-dev/desktop-darwin-arm64": "workspace:*",
+    "@e2e-dev/desktop-darwin-x64": "workspace:*"
+  },
   "peerDependencies": {
     "@e2e-dev/core": ">=0.27.0 <1",
     "e2e": ">=0.27.0 <1",
@@ -65,11 +69,11 @@
   },
   "devDependencies": {
     "@e2e-dev/core": "workspace:*",
-    "@swc/anyfiles-image": "0.2.2",
-    "@types/node": "26.6.11",
-    "devtools-protocol": "0.0.1763548",
+    "@swc/anyfiles-image": "0.3.1",
+    "@types/node": "26.6.12",
+    "devtools-protocol": "0.0.1768055",
     "e2e": "workspace:*",
-    "electron": "45.6.1",
+    "electron": "45.7.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },

@@ -9,8 +9,8 @@ test written against `screen`, `expect`, `app`, and `agent` runs on a desktop
 target unchanged.
 
 > [!NOTE]
-> **Desktop support is experimental.** The `desktop()` options, the `desktop`
-> fixture, and how the engine behaves can change in any release, including a
+> **Desktop support is experimental.** The engine API and behavior
+> can change in any release, including a
 > patch, until it's stable. Pin `@e2e-dev/desktop` to an exact version in
 > `package.json`, with no `^`, and read the
 > [release notes](https://github.com/e2e-inc/e2e/releases) before you upgrade.
@@ -69,11 +69,16 @@ test('signs in', async ({ app, screen }) => {
 
 ## How it works
 
-- `app.open()` launches the app fresh, in the background (in the foreground
-  with `e2e run --headed` or `desktop({ physicalInput: true })`), after quitting the
-  copy the engine launched before. A copy you opened yourself is never read,
+- `screen` stays on the first window. Use `context.screens()` to list
+  windows or `context.waitForScreen()` to wait for one, then send keys with
+  that screen's `keyboard`. The native driver version is in
+  `context.metadata.driverVersion`.
+- `app.open()` starts the app in the background (in the foreground with
+  `e2e run --headed` or `desktop({ physicalInput: true })`). It leaves a
+  running app alone. Use `app.open({ restart: true })` to relaunch it or
+  `app.close()` to quit. A copy you opened yourself is never read,
   driven, or quit; an app that runs one copy at a time hands the launch to
-  it, so `app.open()` fails and names that copy. Every test ends with the app
+  it, so the launch fails and names that copy. Every test ends with the app
   quit.
 - The app gets only a few variables of the run's environment (on macOS
   `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `TMPDIR`, `LANG`, `LC_*`, and
@@ -100,7 +105,9 @@ test('signs in', async ({ app, screen }) => {
   hands it to the app under test through the accessibility API; no helper
   process sees it. A secure field reports no value, and screenshots paint over its
   bounds; when a secure field has no bounds, the screenshot is withheld.
-- Not supported yet: the menu bar, and web content (a browser window, an
+- On macOS, an app's status items in the menu bar are read with its window,
+  and an app with no Dock icon opens on them alone.
+- Not supported yet: the app's own menus (File, Edit), and web content (a browser window, an
   Electron app, a web view).
 - One worker per target: its workers would share one screen. Two desktop
   targets run at the same time. With `physicalInput: true` they would share the

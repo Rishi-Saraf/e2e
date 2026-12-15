@@ -112,18 +112,29 @@ fn select_in_combo(combo: HWND, option: &str, guard: &Guard) -> Outcome<()> {
     }
     // `CB_SETCURSEL` tells no one, so the selection it had goes back unheard. An editable combo box may show text no
     // option holds, which only `WM_SETTEXT` puts back.
-    let restore = || {
+    let restore = |selected: isize, original: &str| {
         ask(combo, CB_SETCURSEL, selected as usize, 0);
-        if shown_text(combo).as_deref() != Some(original.as_str()) {
+        if shown_text(combo).as_deref() != Some(original) {
             let wide: Vec<u16> = original.encode_utf16().chain(std::iter::once(0)).collect();
             ask(combo, WM_SETTEXT, 0, wide.as_ptr() as isize);
         }
     };
     let mut chosen = None;
+    // What is put back is read after the wait for the window, as the app may have moved the selection while this waited,
+    // and nothing is put back before this action has written one.
+    let mut saved: Option<(isize, String)> = None;
     for index in matches {
         if let Err(failure) = guard.go("select") {
-            restore();
+            if let Some((selected, original)) = &saved {
+                restore(*selected, original);
+            }
             return Err(failure);
+        }
+        if saved.is_none() {
+            let selected = ask(combo, CB_GETCURSEL, 0, 0).ok_or_else(unanswered)?;
+            let original = shown_text(combo).ok_or_else(|| Failure::refused(codes::ACTION_FAILED, "select: the combo box's text could not be read"))?;
+            saved = Some((selected, original));
+            guard.live("select")?;
         }
         if ask(combo, CB_SETCURSEL, index, 0) == Some(index as isize) && shown_text(combo).as_deref().map(str::trim) == Some(wanted) {
             chosen = Some(index);
@@ -132,11 +143,15 @@ fn select_in_combo(combo: HWND, option: &str, guard: &Guard) -> Outcome<()> {
     }
     let Some(index) = chosen else {
         // Only a different case matched.
-        restore();
+        if let Some((selected, original)) = &saved {
+            restore(*selected, original);
+        }
         return Err(missing());
     };
     if let Err(failure) = guard.go("select") {
-        restore();
+        if let Some((selected, original)) = &saved {
+            restore(*selected, original);
+        }
         return Err(failure);
     }
     // The app acts on the pick in its handlers, which may open a dialog or stop answering: a notification it did not

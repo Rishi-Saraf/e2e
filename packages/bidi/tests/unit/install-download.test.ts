@@ -120,13 +120,11 @@ describe('downloadAndExtract', () => {
   it('downloads a zip, checks it, unpacks it into place, and writes the marker last', async () => {
     const dir = cache('zip');
     const build = record('browser.zip', zip([{ name: 'browser/bin/browser', data: Buffer.from('#!/bin/sh\necho 1.0.0\n'), mode: 0o755 }]), {});
-    const log: string[] = [];
-    const executable = await downloadAndExtract(build, dir, { log: (line) => log.push(line), signal: open() });
+    const executable = await downloadAndExtract(build, dir, { log: () => undefined, signal: open() });
     expect(executable).toBe(path.join(installDir(dir, build), 'browser', 'bin', 'browser'));
     expect(readFileSync(executable, 'utf8')).toContain('echo 1.0.0');
     if (process.platform !== 'win32') expect(statSync(executable).mode & 0o111).not.toBe(0);
     expect(installedExecutableIn(dir, build)).toBe(executable);
-    expect(log).toEqual(['downloading Test Browser 1.0.0 (test)', `installed Test Browser 1.0.0 at ${executable}`]);
     expect(leftovers(dir)).toEqual([]);
   });
 

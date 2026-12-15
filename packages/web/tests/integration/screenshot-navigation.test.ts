@@ -5,17 +5,14 @@
  */
 
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright-core';
-import type { OperationContext } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { decodePng } from '../helpers/png.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { blobBytes, decodePng } from '../helpers/png.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 // Caret cleanup awaits a frame evaluate before a capture rejection reaches the
 // caller, which lets a short timer fire before the retry decides. This file
@@ -43,47 +40,45 @@ function startHoppingServer(): Promise<{ server: Server; origin: string }> {
 }
 
 describe('surface.screenshot while navigating', () => {
-  const surface = new PlaywrightSurface({ viewport: { width: 320, height: 200 } });
-  const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-screenshot-navigation-'));
-  const signal = new AbortController().signal;
-  const operation = (timeoutMs = 10_000): OperationContext => ({ signal, timeoutMs, runId: 'shots', attemptId: 'shots', origin: 'test' });
+  const operation = (timeoutMs = 10_000) => call({ timeoutMs });
   let server: Server;
   let origin: string;
+  let worker: WebWorker;
+  let opened: OpenedHandle;
+  let surface: PlaywrightSurface;
   let page: Page;
 
   /** Takes a screenshot and asserts the password field is covered by the opaque mask, not left white. */
-  const expectMaskedShot = async (label: string): Promise<void> => {
-    const relative = await surface.screenshot(label, operation());
-    const image = decodePng(readFileSync(path.join(projectRoot, relative)));
+  const expectMaskedShot = async (): Promise<void> => {
+    const image = decodePng(await blobBytes(surface.artifacts.screenshot({}, operation())));
     expect(image.pixelAt(80, 40)).toEqual([0, 0, 0, 255]);
     expect(image.pixelAt(200, 150)).toEqual([255, 255, 255, 255]);
   };
 
   beforeAll(async () => {
     ({ server, origin } = await startHoppingServer());
-    await surface.init({ runId: 'shots', targetName: 'web', projectRoot, app: { site: '127.0.0.1' },
-      env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+    ({ worker } = await startWorker({ viewport: { width: 320, height: 200 } }, { app: appAt(`${origin}/`) }));
   });
 
   beforeEach(async () => {
-    await surface.startAttempt({ attemptId: 'shots', artifactsDir: projectRoot, signal, resolveSecret: noSecrets, ...ignoreTrace });
+    opened = await openHandle(worker);
+    surface = opened.handle;
     page = await surface.ensurePage();
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await surface.endAttempt({ signal, timeoutMs: 5_000 });
+    await opened?.close();
   });
 
   afterAll(async () => {
-    await surface.dispose({ signal, timeoutMs: 5_000 });
+    await worker?.dispose({ signal: AbortSignal.timeout(10_000) });
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    rmSync(projectRoot, { recursive: true, force: true });
   });
 
   it('captures each screenshot, masked, while the page hops between documents', async () => {
     await page.goto(`${origin}/hop?n=0`);
-    for (let shot = 0; shot < 10; shot += 1) await expectMaskedShot(`hop-${shot}`);
+    for (let shot = 0; shot < 10; shot += 1) await expectMaskedShot();
   });
 
   it('retries the capture when the navigation event arrives after the screenshot error', async () => {
@@ -97,7 +92,7 @@ describe('surface.screenshot while navigating', () => {
       }, 0);
       return Promise.reject(new Error(RACE));
     });
-    await expectMaskedShot('late-event');
+    await expectMaskedShot();
     expect(capture).toHaveBeenCalledTimes(2);
   });
 
@@ -107,14 +102,14 @@ describe('surface.screenshot while navigating', () => {
       await page.goto(`${origin}/hop?n=40`);
       throw new Error(RACE);
     });
-    await expectMaskedShot('replaced');
+    await expectMaskedShot();
     expect(capture).toHaveBeenCalledTimes(2);
   });
 
   it('fails with the race itself when no document was replaced, tried once', async () => {
     await page.goto(`${origin}/hop?n=40`);
     const capture = vi.spyOn(page, 'screenshot').mockRejectedValueOnce(new Error(RACE));
-    await expect(surface.screenshot('unreplaced', operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(surface.artifacts.screenshot({}, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     expect(capture).toHaveBeenCalledTimes(1);
   });
 
@@ -124,14 +119,14 @@ describe('surface.screenshot while navigating', () => {
       await page.goto(`${origin}/hop?n=40`);
       throw new Error(RACE);
     });
-    await expect(surface.screenshot('restless', operation(1_000))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false });
+    await expect(surface.artifacts.screenshot({}, operation(1_000))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false });
   });
 
   it('keeps any other capture failure an engine failure, tried once', async () => {
     await page.goto(`${origin}/hop?n=40`);
     const capture = vi.spyOn(page, 'screenshot')
       .mockRejectedValueOnce(new Error('Target page, context or browser has been closed'));
-    await expect(surface.screenshot('closed', operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(surface.artifacts.screenshot({}, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     expect(capture).toHaveBeenCalledTimes(1);
   });
 });

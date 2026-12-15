@@ -1,7 +1,8 @@
 /**
  * One pool for every fixture a piece of test code reads: the built-in ones
- * (`agent`, `app`, `screen`, `platform`, `request`, `services`, `session`), the target engine's, and
- * the `test.extend()` chain it was registered through. Each has a scope, and
+ * (`agent`, `app`, `screen`, `context`, `platform`, `request`, `services`, and
+ * each member the engine adds to `context`, under its own name) and the
+ * `test.extend()` chain it was registered through. Each has a scope, and
  * code sees the fixtures that live at least as long as it does: a test and
  * its per-test hooks see test and worker fixtures, a suite hook and a worker
  * fixture see worker fixtures only. A chain fixture is set up on demand: for
@@ -13,6 +14,7 @@
 
 import { planAttempt, type FixtureInputs, type FixturePlan, type FixtureUser, type PlannedFixture } from '../collect/fixture-plan.ts';
 import type { FixtureDefinition, RegisteredTest, TestBody, TestHook } from '../collect/registry.ts';
+import { HELD_FIXTURES, withHeldOverrides, type HeldOverrides } from '@e2e-dev/core/lib/run/context';
 import { builtInFixtures, type BuiltInFixtures, type BuiltInTarget } from '@e2e-dev/core/lib/run/fixtures';
 import { pollLineage, type PollLineage } from '@e2e-dev/core/lib/expect/poll-scope';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
@@ -43,12 +45,6 @@ export function attemptlessBuiltIns(target: BuiltInTarget, services: Readonly<Re
 export interface FixtureTeardown {
   readonly name: string;
   run(): Promise<void>;
-}
-
-/** A worker fixture's teardown, which runs when the worker ends, outside any test. */
-export interface WorkerFixtureTeardown extends FixtureTeardown {
-  /** Whether the fixture names an engine-backed built-in, itself or through a fixture it names: its teardown then needs an attempt. */
-  readonly usesEngine: boolean;
 }
 
 /**
@@ -156,31 +152,14 @@ interface WorkerInstance {
  */
 export class WorkerFixturePool {
   private readonly instances = new Map<FixtureDefinition | string, readonly WorkerInstance[]>();
-  private readonly active: WorkerFixtureTeardown[] = [];
+  private readonly active: FixtureTeardown[] = [];
   private closed = false;
-  /** The built-in fixtures of the attempt or suite hook running now; see `enter`. */
-  private current: BuiltInReader | undefined;
 
   private readonly builtInFixtures: BuiltInFixtures;
 
   /** `services` holds the service values started by the worker's entry point for the `services` fixture. */
   constructor(target: BuiltInTarget, services: Readonly<Record<string, unknown>> = {}) {
     this.builtInFixtures = builtInFixtures(target, services);
-  }
-
-  /**
-   * Makes `builtIns` the fixtures a worker fixture's built-ins forward to,
-   * until the returned function restores the previous ones. A worker
-   * fixture outlives the attempt it was set up in, so it holds a forwarder
-   * for `device`, `app`, and `screen`, never one attempt's object: the steps
-   * it takes land in the record of whatever runs at the time.
-   */
-  enter(builtIns: BuiltInReader): () => void {
-    const previous = this.current;
-    this.current = builtIns;
-    return () => {
-      this.current = previous;
-    };
   }
 
   /**
@@ -193,10 +172,9 @@ export class WorkerFixturePool {
    * hands over the very object it extends still gets instances of its own.
    * A setup that fails is forgotten, so the next test to need the fixture
    * tries again; one still running is shared by everyone who asks
-   * meanwhile. `usesEngine` is the plan's word on whether the fixture
-   * reaches the engine, kept for its teardown.
+   * meanwhile.
    */
-  acquire(definition: FixtureDefinition, inputs: readonly Promise<unknown>[], fixtures: object, usesEngine: boolean): Promise<unknown> {
+  acquire(definition: FixtureDefinition, inputs: readonly Promise<unknown>[], fixtures: object): Promise<unknown> {
     const key = definition.identity ?? definition;
     const known = this.instances.get(key) ?? [];
     const same = known.find((entry) => entry.inputs.length === inputs.length && entry.inputs.every((input, index) => input === inputs[index]));
@@ -205,7 +183,7 @@ export class WorkerFixturePool {
     const instance = startFixture(definition, fixtures, (provided, teardown) => {
       if (this.closed) return false;
       value = provided;
-      this.active.push({ ...teardown, usesEngine });
+      this.active.push(teardown);
       return true;
     }, true).then(() => value);
     const entry: WorkerInstance = { inputs, instance };
@@ -224,43 +202,20 @@ export class WorkerFixturePool {
    * set up first. A setup still running when the pool closes finds nobody to
    * hand its value to, and its teardown runs detached.
    */
-  close(): readonly WorkerFixtureTeardown[] {
+  close(): readonly FixtureTeardown[] {
     this.closed = true;
     this.instances.clear();
     return this.active.splice(0).toReversed();
   }
 
   /**
-   * Returns built-in fixture `name` for a worker fixture. If the value comes
-   * from the target or worker, it's returned directly. Otherwise, it returns
-   * an object that forwards to the attempt or suite hook running at the time.
+   * Returns built-in fixture `name` for a worker fixture: one derived from
+   * the target or worker. The plan refuses a worker fixture that names a
+   * test fixture, so any other name is a runner bug.
    */
   builtIn(name: string): unknown {
-    return this.builtInFixtures.needsAttempt(name) ? this.forwarder(name) : this.builtInFixtures.attemptless(name);
-  }
-
-  /** An object that reads `name` off the running attempt's fixtures at each access. */
-  private forwarder(name: string): object {
-    const resolve = (): object => {
-      if (this.current === undefined) {
-        throw new ConfigurationError(
-          'UNSUPPORTED_CAPABILITY',
-          `a worker fixture used "${name}" when no test or suite hook was running`,
-        );
-      }
-      return this.current(name) as object;
-    };
-    return new Proxy(
-      {},
-      {
-        get: (_, key) => {
-          const target = resolve();
-          const value = Reflect.get(target, key, target) as unknown;
-          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-        },
-        has: (_, key) => Reflect.has(resolve(), key),
-      },
-    );
+    if (this.builtInFixtures.needsAttempt(name)) throw new Error(`a worker fixture reached the test fixture "${name}"`);
+    return this.builtInFixtures.attemptless(name);
   }
 }
 
@@ -319,14 +274,37 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
   const provided = new Map<FixtureDefinition, unknown>();
   /** The pool's instance of each worker fixture acquired, which keys the worker fixtures that name it. */
   const workerInstances = new Map<FixtureDefinition, Promise<unknown>>();
+  /** The test's own context with each set of overrides it was handed with, so every function given the same ones gets the same object. */
+  const contexts: { readonly held: readonly (FixtureDefinition | undefined)[]; readonly context: object }[] = [];
+  /**
+   * The built-in `context` for a function that receives `inputs`: holding
+   * the overrides of `app`, `screen`, and `agent` among them, as the plan
+   * resolved them for that function. One whose setup never handed a value
+   * over (an `afterEach` after a failed setup) leaves the built-in in place.
+   */
+  const ownContext = (inputs: FixtureInputs, builtIn: BuiltInReader): unknown => {
+    const held = HELD_FIXTURES.map((name) => {
+      const definition = inputs.get(name);
+      return definition !== undefined && provided.has(definition) ? definition : undefined;
+    });
+    const context = builtIn('context');
+    if (held.every((definition) => definition === undefined) || typeof context !== 'object' || context === null) return context;
+    const known = contexts.find((each) => each.held.every((definition, index) => definition === held[index]));
+    if (known !== undefined) return known.context;
+    const overrides: HeldOverrides = {};
+    HELD_FIXTURES.forEach((name, index) => {
+      const definition = held[index];
+      if (definition !== undefined) overrides[name] = provided.get(definition);
+    });
+    const made = withHeldOverrides(context, overrides);
+    contexts.push({ held, context: made });
+    return made;
+  };
   const receive = (inputs: FixtureInputs, builtIn: BuiltInReader): object => {
     const fixtures = {};
     for (const [name, definition] of inputs) {
-      Object.defineProperty(
-        fixtures,
-        name,
-        definition === undefined ? { enumerable: true, get: () => builtIn(name) } : { enumerable: true, value: provided.get(definition) },
-      );
+      const read = name === 'context' ? () => ownContext(inputs, builtIn) : () => builtIn(name);
+      Object.defineProperty(fixtures, name, definition === undefined ? { enumerable: true, get: read } : { enumerable: true, value: provided.get(definition) });
     }
     return fixtures;
   };
@@ -347,18 +325,19 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
     if (abandoned) throw new ConfigurationError('TEST_SETUP_FAILED', 'fixture setup ended after the attempt was abandoned');
   };
 
-  const setUpOne = async ({ definition, scope, usesEngine, inputs }: PlannedFixture): Promise<void> => {
+  const setUpOne = async ({ definition, scope, inputs }: PlannedFixture): Promise<void> => {
     if (scope === 'worker') {
       // A worker fixture names worker fixtures only, each set up before it. A
-      // built-in stays out of the key: the pool hands every acquisition its own forwarder.
+      // built-in stays out of the key: it is the same for every acquisition.
       const chained = [...inputs.values()].flatMap((input) => {
         const instance = input === undefined ? undefined : workerInstances.get(input);
         return instance === undefined ? [] : [instance];
       });
-      // A worker fixture outlives this attempt, so a built-in reaches it through the pool, never as this attempt's object.
-      const instance = pool.acquire(definition, chained, receive(inputs, (name) => pool.builtIn(name)), usesEngine);
+      const instance = pool.acquire(definition, chained, receive(inputs, (name) => pool.builtIn(name)));
       workerInstances.set(definition, instance);
-      provided.set(definition, await instance);
+      const value = await instance;
+      // The pool keeps a value that came after the attempt gave up; the attempt's cleanup, already under way, does not take it, as for a test fixture.
+      if (!abandoned) provided.set(definition, value);
       return;
     }
     await startFixture(definition, receive(inputs, builtIns), (value, teardown) => {
@@ -379,13 +358,28 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
       }
     },
     call: (user) => user.fn(receive(inputsOf(user), builtIns)),
-    ready: (user) => [...inputsOf(user).values()].every((definition) => definition === undefined || provided.has(definition)),
+    ready: (user) => {
+      // Only what the function names: the overrides it gets only through `context` never make it skip.
+      const inputs = inputsOf(user);
+      return user.names.every((name) => {
+        const definition = inputs.get(name);
+        return definition === undefined || provided.has(definition);
+      });
+    },
     teardowns(): readonly FixtureTeardown[] {
       abandon();
       signal?.removeEventListener('abort', abandon);
       return active.toReversed();
     },
   };
+}
+
+/** What one attempt's fixtures are bound to. */
+export interface AttemptFixturesOptions {
+  /** The attempt's built-in fixtures, `createFixtures`' object. */
+  readonly builtIns: object;
+  readonly pool: WorkerFixturePool;
+  readonly signal: AbortSignal;
 }
 
 /** The `beforeEach` and `afterEach` hooks that apply to one test, each list in the order it runs. */
@@ -395,7 +389,7 @@ export interface AttemptHooks {
 }
 
 /** A fixture's setup as `StepRecorder.owner` names it. */
-export function fixtureSetup(fixture: string): string {
+function fixtureSetup(fixture: string): string {
   return `the fixture "${fixture}" setup`;
 }
 
@@ -407,8 +401,6 @@ export interface AttemptCleanup {
 
 /** The fixtures of one test attempt, bound to its built-ins. */
 export interface TestAttemptFixtures {
-  /** Makes this attempt the one worker fixtures read their built-ins off, until the returned function is called. */
-  enter(): () => void;
   /**
    * Sets the fixtures up, runs the `beforeEach` hooks, then the body.
    * `running` is told the phase about to run and the code that runs in it,
@@ -434,14 +426,12 @@ export function planAttemptFixtures(
   target: BuiltInTarget,
   test: RegisteredTest,
   hooks: AttemptHooks,
-): { open(options: { readonly builtIns: object; readonly pool: WorkerFixturePool; readonly signal: AbortSignal }): TestAttemptFixtures } {
+): { open(options: AttemptFixturesOptions): TestAttemptFixtures } {
   const plan = planAttempt(target, test, [...hooks.beforeEach, ...hooks.afterEach]);
   return {
     open({ builtIns, pool, signal }) {
-      const read = attemptBuiltIns(builtIns);
-      const bound = bindFixtures({ plan, builtIns: read, pool, signal });
+      const bound = bindFixtures({ plan, builtIns: attemptBuiltIns(builtIns), pool, signal });
       return {
-        enter: () => pool.enter(read),
         async run(running, stop) {
           running('beforeEach', 'the beforeEach hook');
           await bound.setUp((fixture) => running('beforeEach', fixtureSetup(fixture)));

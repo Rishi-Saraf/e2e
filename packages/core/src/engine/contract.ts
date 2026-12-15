@@ -10,6 +10,8 @@
  * on all of them.
  */
 
+import type { JsonValue } from '../types.ts';
+
 /** A swipe or scroll direction. */
 export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 /** Every scroll edge, in a fixed order; `ScrollEdge` is derived from it. */
@@ -25,38 +27,34 @@ export type SelectOption =
   | { value: string; label?: never; index?: never }
   | { index: number; label?: never; value?: never };
 
-/** The engine contract version this runner speaks. */
-export const ENGINE_SPI_VERSION = 1;
-export type EngineSpiVersion = typeof ENGINE_SPI_VERSION;
-
 /**
- * Names the first screen of a session wherever a screen id goes
- * (`OperationContext.screen`, `EngineScreens`): the one the app showed first
+ * Names the first screen of a handle wherever a screen id goes
+ * (`EngineCall.screenId`, `EngineScreens`): the one the app showed first
  * since the last launch, restart, or reset. A test's `screen` is pinned to
- * it. Once it has closed it stays closed, and a call that names it fails,
- * until the session has no open screen and opens one again. It shares the
- * namespace of `EngineScreen.id` and is never one: no engine may give a
- * screen this id.
+ * it. Closing it never promotes another screen: a call that names it fails
+ * until the engine opens a replacement, which navigating the first screen
+ * may do even while other screens stay open. It shares the namespace of
+ * `EngineScreen.id` and is never one: no engine may give a screen this id.
  */
 export const FIRST_SCREEN = 'first';
 
-/** What every engine call carries: budget, ids, and who is acting. */
-export interface OperationContext {
+/** What every engine operation carries as its last argument. */
+export interface EngineCall {
   /**
-   * Aborts when the attempt, or the hook running the call, ends. It does not
-   * abort at `timeoutMs`: bound each call by that budget yourself.
+   * Aborts when the call's timeout expires, or when the context or hook is
+   * cancelled. On timeout, `signal.reason` is an `OPERATION_TIMEOUT`
+   * `EngineError` (`isTimeoutReason`), so an engine tells a timeout from a
+   * cancellation and still throws `ACTION_MAY_HAVE_COMMITTED` when input was
+   * already dispatched.
    */
   readonly signal: AbortSignal;
   /**
-   * Remaining operation budget when the call starts. A waiting call's last
-   * locate or read can get more than its deadline leaves: as long as the
-   * slowest one it has seen.
+   * Remaining budget when the call starts, as a hint for APIs that take a
+   * millisecond timeout. A waiting call's last locate or read can get more
+   * than its deadline leaves: as long as the slowest one it has seen. Always
+   * finite, at most 2147483647 ms.
    */
   readonly timeoutMs: number;
-  /** The run id. */
-  readonly runId: string;
-  /** The attempt id. */
-  readonly attemptId: string;
   /**
    * Who asked: a test's own deterministic step, or the agent acting on a
    * screen it observed. A deterministic step verifies its outcome with
@@ -67,13 +65,13 @@ export interface OperationContext {
   readonly origin: 'test' | 'agent';
   /**
    * The screen the call reads or acts on: an id `EngineScreens.list` gave,
-   * or `FIRST_SCREEN`. Omitted, the call goes to the active screen. Only an
+   * or `FIRST_SCREEN`. Omitted, the call goes to the focused screen. Only an
    * engine that declares `screens` receives one. Naming a screen never makes
-   * it the active one. A screen that has closed is `ACTION_FAILED`, never a
+   * it the focused one. A screen that has closed is `ACTION_FAILED`, never a
    * read of another screen in its place. A call with no screen of its own (a
-   * restart, a state capture) ignores it.
+   * restart, a storage read) ignores it.
    */
-  readonly screen?: string;
+  readonly screenId?: string;
 }
 
 export type TextPattern =
@@ -108,21 +106,13 @@ export interface SemanticQuery {
 }
 
 /**
- * The location capability's query language. `selector` is a platform-native
- * selector string (CSS or XPath on a document platform, a predicate on a
- * device platform); `frame` scopes a query inside one nested document;
- * `union` matches either side, each node once, in document order.
- *
- * A `selector` with a `scope` runs from each node the scope matches, the way
- * the platform chains one selector after another (Playwright's
- * `scope.locator(selector)` on a document platform), each match once. The
- * order is the platform's: Playwright returns the matches under the first
- * scope match, then the new ones under the next. A position inside the
- * selector (Playwright's `>> nth=`) picks from those combined matches, not
- * from each scope match's. A tree-only resolver (`resolveExpression`)
- * answers it over the scope's descendants, in document order, and
- * `expressionSelectors` lists the scope's selectors too. An engine that resolves expressions itself must honor `scope`:
- * ignoring it matches the whole screen.
+ * The location capability's query language. `union` matches either side,
+ * each node once, in document order. `custom` is the open node an engine
+ * defines for what the shared vocabulary has no word for: a platform
+ * selector, a query inside a nested document or a WebView. Core passes it to
+ * `locate` untouched and walks its `source` and `scope` for descriptions,
+ * redaction, and absence checks. An engine that resolves expressions itself
+ * must honor every `scope`: ignoring it matches the whole screen.
  */
 export type LocatorExpression =
   | {
@@ -143,21 +133,29 @@ export type LocatorExpression =
       readonly source: LocatorExpression;
       readonly index: number | 'first' | 'last';
     }
-  | {
-      readonly kind: 'selector';
-      readonly selector: string;
-      readonly scope?: LocatorExpression;
-    }
-  | {
-      readonly kind: 'frame';
-      readonly selector: string;
-      readonly source: LocatorExpression;
-    }
+  | CustomLocatorExpression
   | {
       readonly kind: 'union';
       readonly left: LocatorExpression;
       readonly right: LocatorExpression;
     };
+
+/**
+ * The open node of `LocatorExpression`: an engine's own query, such as a
+ * platform selector or a query inside a nested document. `type` names the
+ * engine's kind of node and `value` its JSON payload; core never reads either.
+ */
+export interface CustomLocatorExpression {
+  readonly kind: 'custom';
+  /** The engine's name for this kind of node, such as `selector` or `frame`. */
+  readonly type: string;
+  /** The node's payload, as JSON. */
+  readonly value: JsonValue;
+  /** The expression this node wraps, such as the query inside a frame or a WebView. */
+  readonly source?: LocatorExpression;
+  /** The scope this node runs within, from each node the scope matches. */
+  readonly scope?: LocatorExpression;
+}
 
 export interface NodeRef {
   readonly id: string;
@@ -286,6 +284,14 @@ export interface SemanticNode {
    * outermost first. Absent for nodes in the main document.
    */
   readonly framePath?: readonly string[];
+  /**
+   * How many children the engine left out of `children` because they lie
+   * wholly out of view, such as the rows of a long list scrolled away: a
+   * scroll brings them into a later observation. Absent when the engine
+   * listed every child it read. The harness shows the count on the node's
+   * line, so a reader knows the list goes on.
+   */
+  readonly childrenOutOfView?: number;
   /** Child nodes. */
   readonly children?: readonly SemanticNode[];
 }
@@ -293,7 +299,7 @@ export interface SemanticNode {
 /**
  * Viewport point in CSS pixels, origin at the top-left of the viewport: the
  * space `SemanticNode.rect` is in, and the space `Engine.performAt` dispatches in.
- * A point read off `ObservationPixels` is divided by its `scale` to get here.
+ * A point read off an observation's screenshot is divided by its scale to get here.
  */
 export interface ViewportPoint {
   readonly x: number;
@@ -309,7 +315,7 @@ export interface ViewportSize {
 /**
  * How much of a node's box is inside the viewport, after clipping by the
  * viewport and by every ancestor that clips its content (a scroll container,
- * `overflow: hidden`, a frame), as `Engine.viewportIntersection` measures it.
+ * `overflow: hidden`, a frame), as `Engine.measureViewportIntersection` measures it.
  * It says nothing about another node covering the box.
  */
 export interface ViewportIntersection {
@@ -326,18 +332,26 @@ export interface ViewportIntersection {
 /**
  * Masked viewport pixels captured for one observation revision.
  *
- * `width` and `height` MUST be the true dimensions of `data`, because they are
- * the space every coordinate read off the image refers to. `scale` relates that
- * space to the CSS pixels of `SemanticNode.rect`, which is the space actions
- * dispatch in: one image pixel is `1 / scale` CSS pixels.
+ * e2e reads the image's size off the PNG's header, so an engine reports only
+ * how the image relates to the CSS pixels of `SemanticNode.rect`, the space
+ * actions dispatch in. Bytes without a readable PNG header fail the observation.
  */
 export interface ObservationPixels {
   readonly data: Uint8Array;
   readonly mediaType: 'image/png';
-  readonly width: number;
-  readonly height: number;
-  /** Image pixels per CSS pixel; 1 for a CSS-scale capture. */
-  readonly scale: number;
+  /**
+   * How many logical units (CSS pixels on web, points on native) wide the
+   * image is: e2e divides the image's pixel width by it for the scale. Absent
+   * means the observation's viewport width, right for a capture of the
+   * viewport; a capture of a wider surface sets that surface's width.
+   */
+  readonly logicalWidth?: number;
+  /**
+   * Image pixels per logical unit, for an engine that knows the ratio rather
+   * than measuring it, such as a display's scale factor or 1 for a capture
+   * taken at 1:1 logical scale. When set, `logicalWidth` is not read.
+   */
+  readonly scale?: number;
   /**
    * How far the page is scrolled, in CSS pixels, on a capture of the whole
    * page (`EngineObserveOptions.fullPage`): where the viewport's top-left
@@ -360,7 +374,7 @@ export type LocatorAction =
       readonly kind: 'tap' | 'doubleTap' | 'secondaryTap';
       /**
        * Keys held for the click, as a Shift-click extends a selection. Only
-       * an engine that declares `tapModifiers` receives it; the harness
+       * an engine that declares `actions.modifiers` receives it; the harness
        * refuses it for any other before dispatch.
        */
       readonly modifiers?: readonly KeyModifier[];
@@ -370,12 +384,12 @@ export type LocatorAction =
        * `count` taps in a row on one point: 3 or more, since 2 is
        * `doubleTap`. A browser reads them as one multi-click (a triple click
        * selects a paragraph); a device presses them at its own cadence,
-       * which a gesture detector may not read as one. Not a kind of SPI v1,
-       * so an engine lists it explicitly.
+       * which a gesture detector may not read as one. Not in
+       * `LOCATOR_ACTION_KINDS`, so an engine lists it explicitly.
        */
       readonly kind: 'multiTap';
       readonly count: number;
-      /** As on `tap`: only an engine that declares `tapModifiers` receives it. */
+      /** As on `tap`: only an engine that declares `actions.modifiers` receives it. */
       readonly modifiers?: readonly KeyModifier[];
     }
   | {
@@ -395,7 +409,7 @@ export type LocatorAction =
   | { readonly kind: 'setInputFiles'; readonly paths: readonly string[] }
   | {
       readonly kind: 'setInputFilePayloads';
-      /** In-memory files; an empty array clears the input. The protocol encodes bytes only on the wire. */
+      /** In-memory files; an empty array clears the input. */
       readonly files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Uint8Array }[];
     }
   | { readonly kind: 'dragTo'; readonly target: NodeRef }
@@ -403,6 +417,8 @@ export type LocatorAction =
       readonly kind: 'swipe';
       readonly direction: ScrollDirection;
       readonly momentum?: Momentum;
+      /** A further viewport swipe in the same scrollUntilVisible search, after a fresh check of the target. */
+      readonly continuation?: true;
     }
   | {
       /**
@@ -414,8 +430,8 @@ export type LocatorAction =
        * viewport's center. The engine resolves once the container
        * cannot scroll further toward `edge`, at once when it is there already
        * or nothing scrolls along that axis, and stops when the operation's
-       * budget runs out. Not a kind of SPI v1, so an engine lists it
-       * explicitly.
+       * budget runs out. Not in `LOCATOR_ACTION_KINDS`, so an engine lists
+       * it explicitly.
        */
       readonly kind: 'scrollTo';
       readonly edge: ScrollEdge;
@@ -424,7 +440,7 @@ export type LocatorAction =
 /** Every action kind; what an engine declares in `actions`. */
 export type LocatorActionKind = LocatorAction['kind'];
 
-/** The locator action kinds of SPI v1. List newer kinds explicitly. Use KNOWN_LOCATOR_ACTION_KINDS to check an action kind. */
+/** The base locator action kinds. An engine lists a later kind beside them explicitly. Use KNOWN_LOCATOR_ACTION_KINDS to check an action kind. */
 export const LOCATOR_ACTION_KINDS = [
   'tap',
   'doubleTap',
@@ -595,6 +611,7 @@ export const ENGINE_ERROR_CODES = [
   'CANCELLED',
   'UNSUPPORTED_CAPABILITY',
   'INVALID_STATE',
+  'APP_UNREACHABLE',
   'ENGINE_FAILURE',
 ] as const;
 
@@ -640,12 +657,14 @@ export class EngineError extends Error {
   }
 }
 
-/** Who holds a target, for the lifecycle hooks: `prepare`, `init`, `finish`. */
-export interface EngineHostIdentity {
-  /**
-   * Set when a `launch()` host holds the target: a token no other host has.
-   * Hosts name their targets alike, so an engine that names what it holds
-   * after the target (a device session) adds this to keep hosts apart.
-   */
-  readonly hostId?: string | undefined;
+/**
+ * Whether an abort reason is the timeout of an `EngineCall`, as opposed to a
+ * cancellation: an `OPERATION_TIMEOUT` engine error from any copy of the
+ * contract.
+ */
+export function isTimeoutReason(reason: unknown): boolean {
+  if (typeof reason !== 'object' || reason === null) return false;
+  const { name, code } = reason as { readonly name?: unknown; readonly code?: unknown };
+  return name === 'EngineError' && code === 'OPERATION_TIMEOUT';
 }
+

@@ -1,23 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolExecutionOptions } from 'ai';
-import { BASE_RULES } from '@e2e-dev/core/lib/agent/default-agent';
 import { withToolContext } from '@e2e-dev/core/lib/agent/tool';
-import { createFindingTool, resolveExplorer } from '../../src/explore/executor.ts';
-import { installFakeModel } from '../helpers/fake-model.ts';
+import { createFindingTool } from '../../src/explore/executor.ts';
 import { ExploreState } from '../../src/explore/state.ts';
-
-describe('the explorer agent', () => {
-  it('puts its own charter over the built-in commit rule: submitting twice and revisiting after a save are deliberate', () => {
-    const model = installFakeModel(() => ({}));
-    const explorer = resolveExplorer({ state: {} as never, agentName: 'default', entry: { system: 'Be careful.', model }, resolved: {} as never, notice: () => {} });
-    // The built-in rules come first in the system prompt; the explorer's guidance follows them and says it wins.
-    expect(BASE_RULES).toContain('Never repeat a commit');
-    expect(explorer.system).toContain('Be careful.');
-    expect(explorer.system).toContain('These rules take precedence over the built-in rules above where they differ');
-    expect(explorer.system).toContain('submitting twice quickly');
-    expect(explorer.system).toContain('After a save, reload or revisit and check what was kept.');
-  });
-});
 
 describe('the finding tool', () => {
   const report = { title: 'Total shows $0.00', kind: 'issue', severity: 4, expected: 'a total', actual: '$0.00', reproduction: ['open the cart'] };
@@ -32,9 +17,6 @@ describe('the finding tool', () => {
       observe: async () => {
         if (pending === 'observe') await released;
         return { revision: 3, pixels: {} } as never;
-      },
-      read: async () => {
-        throw new Error('not read');
       },
       attachScreenshot: async (_pixels, label) => {
         attached.push(label);

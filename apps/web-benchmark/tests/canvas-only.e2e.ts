@@ -15,30 +15,30 @@ const RED = [204, 0, 0];
 const GREY = [204, 204, 204];
 
 test.describe('canvas only', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/canvas-only');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/canvas-only');
   });
 
-  test('taps square, circle, then diamond at their pixel coordinates', async ({ screen, browser }) => {
-    await expect.poll(() => pixelAt(browser, FIRST_DOT)).toEqual(GREY);
-    expect(await pixelAt(browser, SECOND_DOT)).toEqual(GREY);
-    expect(await pixelAt(browser, THIRD_DOT)).toEqual(GREY);
+  test('taps square, circle, then diamond at their pixel coordinates', async ({ screen }) => {
+    await expect.poll(() => pixelAt(screen, FIRST_DOT)).toEqual(GREY);
+    expect(await pixelAt(screen, SECOND_DOT)).toEqual(GREY);
+    expect(await pixelAt(screen, THIRD_DOT)).toEqual(GREY);
 
-    await screen.tapAt(await onCanvas(browser, CANVAS, SQUARE));
-    await expect.poll(() => pixelAt(browser, FIRST_DOT)).toEqual(GREEN);
-    await screen.tapAt(await onCanvas(browser, CANVAS, CIRCLE));
-    await expect.poll(() => pixelAt(browser, SECOND_DOT)).toEqual(GREEN);
-    await screen.tapAt(await onCanvas(browser, CANVAS, DIAMOND));
-    await expect.poll(() => pixelAt(browser, THIRD_DOT)).toEqual(GREEN);
-    await expect.poll(() => countColor(browser, STATUS_BAND, GREEN)).toBeGreaterThan(0);
+    await screen.tapAt(await onCanvas(screen, CANVAS, SQUARE));
+    await expect.poll(() => pixelAt(screen, FIRST_DOT)).toEqual(GREEN);
+    await screen.tapAt(await onCanvas(screen, CANVAS, CIRCLE));
+    await expect.poll(() => pixelAt(screen, SECOND_DOT)).toEqual(GREEN);
+    await screen.tapAt(await onCanvas(screen, CANVAS, DIAMOND));
+    await expect.poll(() => pixelAt(screen, THIRD_DOT)).toEqual(GREEN);
+    await expect.poll(() => countColor(screen, STATUS_BAND, GREEN)).toBeGreaterThan(0);
   });
 
-  test('a shape out of order paints the error and resets progress', async ({ screen, browser }) => {
-    await screen.tapAt(await onCanvas(browser, CANVAS, SQUARE));
-    await expect.poll(() => pixelAt(browser, FIRST_DOT)).toEqual(GREEN);
+  test('a shape out of order paints the error and resets progress', async ({ screen }) => {
+    await screen.tapAt(await onCanvas(screen, CANVAS, SQUARE));
+    await expect.poll(() => pixelAt(screen, FIRST_DOT)).toEqual(GREEN);
 
-    await screen.tapAt(await onCanvas(browser, CANVAS, DIAMOND));
-    await expect.poll(() => countColor(browser, STATUS_BAND, RED)).toBeGreaterThan(0);
-    await expect.poll(() => pixelAt(browser, FIRST_DOT)).toEqual(GREY);
+    await screen.tapAt(await onCanvas(screen, CANVAS, DIAMOND));
+    await expect.poll(() => countColor(screen, STATUS_BAND, RED)).toBeGreaterThan(0);
+    await expect.poll(() => pixelAt(screen, FIRST_DOT)).toEqual(GREY);
   });
 });

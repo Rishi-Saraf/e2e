@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { credentials, holdSecretRegistry, isSecret, secrets, setSecretRegistry, type SecretRegistry } from '@e2e-dev/core/lib/secrets';
+import {
+  credentials,
+  holdSecretRegistry,
+  isSecret,
+  isSecretReference,
+  lookupSecret,
+  requireSecret,
+  secrets,
+  setSecretRegistry,
+  type SecretRegistry,
+} from '@e2e-dev/core/lib/secrets';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import type { ResolvedCredential, ResolvedSecret } from '@e2e-dev/core/lib/config/resolve';
 
@@ -9,8 +19,13 @@ const adminPassword: ResolvedSecret = {
   value: 'super-secret-password',
 };
 const admin: ResolvedCredential = { name: 'admin', username: 'admin@example.com', password: adminPassword };
+const viewerPassword: ResolvedSecret = {
+  name: 'viewer.password',
+  purpose: 'password',
+  value: 'viewer-secret-password',
+};
+const viewer: ResolvedCredential = { name: 'viewer', username: 'viewer@example.com', password: viewerPassword };
 const apiKey: ResolvedSecret = { name: 'api-key', purpose: 'generic-secret', value: 'sk_live_1' };
-const adminToken: ResolvedSecret = { name: 'admin-token', purpose: 'generic-secret', value: 'tok_admin_1' };
 
 /** A registry as the resolved config builds one: `secretList` is the `config.secrets` entries. */
 function registry(credentialList: ResolvedCredential[], secretList: ResolvedSecret[]): SecretRegistry {
@@ -43,6 +58,7 @@ describe('credentials.user', () => {
     expect(handle.username).toBe('admin@example.com');
     expect(Object.isFrozen(handle)).toBe(true);
     expect(Object.isFrozen(handle.password)).toBe(true);
+    expect(isSecretReference(handle.password)).toBe(false);
     expect(JSON.stringify(handle)).not.toContain('super-secret-password');
     expect(Object.values(handle)).not.toContain('super-secret-password');
     expect(Object.values(handle.password)).not.toContain('super-secret-password');
@@ -50,115 +66,121 @@ describe('credentials.user', () => {
 
   it('replacing the registry swaps the visible credential set', () => {
     setSecretRegistry(registry([admin], []));
-    setSecretRegistry(registry([{ name: 'viewer', username: 'viewer@example.com', password: { name: 'viewer.password', purpose: 'password', value: 'viewer-pass' } }], []));
+    setSecretRegistry(registry([viewer], []));
     expect(() => credentials.user('admin')).toThrow(/not configured/);
     expect(credentials.user('viewer').username).toBe('viewer@example.com');
   });
 });
 
 describe('secrets.get', () => {
-  it('throws SECRET_UNAVAILABLE for a name the running config does not declare', () => {
-    setSecretRegistry(registry([], [apiKey]));
-    expect(() => secrets.get('missing')).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
-    expect(() => secrets.get('missing')).toThrow(/E2E_SECRET_MISSING/);
+  it('always returns a frozen generic reference independent of any active registry', () => {
+    const before = secrets.get('api-key');
+    expect(isSecret(before)).toBe(true);
+    expect(isSecretReference(before)).toBe(true);
+    expect(Object.isFrozen(before)).toBe(true);
+    expect(before).toMatchObject({ name: 'api-key', purpose: 'generic-secret' });
+
+    // Even when a registry without this name (or with a credential of this name) is active,
+    // evaluating a config or helper module never crashes at secrets.get().
+    setSecretRegistry(registry([admin], [apiKey]));
+    const active = secrets.get('api-key');
+    const unknown = secrets.get('not-declared-in-active-config');
+    const credentialName = secrets.get('admin.password');
+    expect(active).toMatchObject({ name: 'api-key', purpose: 'generic-secret' });
+    expect(Object.isFrozen(active)).toBe(true);
+    expect(Object.values(active)).not.toContain('sk_live_1');
+    expect(unknown).toMatchObject({ name: 'not-declared-in-active-config', purpose: 'generic-secret' });
+    expect(credentialName).toMatchObject({ name: 'admin.password', purpose: 'generic-secret' });
   });
 
-  it('returns a frozen generic handle that never carries the value', () => {
-    setSecretRegistry(registry([], [apiKey]));
-    const handle = secrets.get('api-key');
-    expect(handle).toMatchObject({ name: 'api-key', purpose: 'generic-secret' });
-    expect(Object.isFrozen(handle)).toBe(true);
-    expect(JSON.stringify(handle)).not.toContain('sk_live_1');
+  it('always refuses to become a string or JSON, so neither a config nor a test can pass the reference off as the value', () => {
+    for (const withRegistry of [false, true]) {
+      setSecretRegistry(withRegistry ? registry([], [apiKey]) : undefined);
+      const ref = secrets.get('API_KEY');
+      const refused = expect.objectContaining({
+        code: 'INVALID_CONFIG',
+        message: expect.stringContaining('secrets.get("API_KEY") is a reference to a secret, not its value'),
+      });
+      expect(() => `${ref}`).toThrow(refused);
+      expect(() => String(ref)).toThrow(refused);
+      expect(() => 'key=' + (ref as unknown as string)).toThrow(refused);
+      expect(() => ref.toString()).toThrow(refused);
+      expect(() => JSON.stringify({ key: ref })).toThrow(refused);
+      expect(Object.keys(ref)).toEqual(['name', 'purpose']);
+      expect(isSecret(ref)).toBe(true);
+    }
+  });
+});
+
+describe('requireSecret', () => {
+  it('resolves a configured secret reference and throws SECRET_UNAVAILABLE for a missing one', () => {
+    const store = registry([], [apiKey]);
+    expect(requireSecret(secrets.get('api-key'), store)).toBe(apiKey);
+    expect(() => requireSecret(secrets.get('missing'), store)).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
+    expect(() => requireSecret(secrets.get('missing'), store)).toThrow(/E2E_SECRET_MISSING/);
   });
 
-  it('never hands out a credential password: that is credentials.user(name).password', () => {
-    setSecretRegistry(registry([admin], []));
-    expect(() => secrets.get('admin')).toThrow(expect.objectContaining({
-      code: 'SECRET_UNAVAILABLE',
-      message: expect.stringContaining('credential "admin"\'s password is credentials.user("admin").password'),
-    }));
-    expect(() => secrets.get('admin.password')).toThrow(expect.objectContaining({
-      code: 'SECRET_UNAVAILABLE',
-      message: expect.stringContaining('credential "admin"\'s password is credentials.user("admin").password'),
-    }));
+  it('never resolves a credential password from a secrets.get() reference: that is credentials.user(name).password', () => {
+    const store = registry([admin], []);
+    expect(lookupSecret(secrets.get('admin'), store)).toBeUndefined();
+    expect(lookupSecret(secrets.get('admin.password'), store)).toBeUndefined();
+    for (const name of ['admin', 'admin.password']) {
+      expect(() => requireSecret(secrets.get(name), store)).toThrow(expect.objectContaining({
+        code: 'SECRET_UNAVAILABLE',
+        message: expect.stringContaining('credential "admin"\'s password is credentials.user("admin").password'),
+      }));
+    }
+    setSecretRegistry(store);
+    expect(requireSecret(credentials.user('admin').password, store)).toBe(adminPassword);
   });
 
   it('keeps a secret and a credential of one name apart', () => {
-    setSecretRegistry(registry([admin], [{ name: 'admin', purpose: 'generic-secret', value: 'admin-api-key' }]));
-    expect(secrets.get('admin')).toMatchObject({ name: 'admin', purpose: 'generic-secret' });
-    expect(credentials.user('admin').password).toMatchObject({ name: 'admin.password', purpose: 'password' });
-  });
-
-  it('returns a reference by name before any run exists, for the config to hand an engine', () => {
-    const deferred = secrets.get('admin');
-    const unknown = secrets.get('not-declared-yet');
-    expect(isSecret(deferred)).toBe(true);
-    expect(Object.isFrozen(deferred)).toBe(true);
-    expect(deferred.name).toBe('admin');
-    expect(deferred.purpose).toBe('generic-secret');
-    expect(unknown.name).toBe('not-declared-yet');
-    // Only the resolved config knows the name is a credential's password.
-    const password = secrets.get('admin.password');
-    setSecretRegistry(registry([admin], []));
-    expect(password.purpose).toBe('password');
-  });
-
-  it('refuses to become a string before any run exists, so a config cannot pass the reference off as the value', () => {
-    const deferred = secrets.get('API_KEY');
-    const refused = expect.objectContaining({
-      code: 'INVALID_CONFIG',
-      message: expect.stringContaining('secrets.get("API_KEY") is a reference to a secret, not its value'),
-    });
-    expect(() => `${deferred}`).toThrow(refused);
-    expect(() => String(deferred)).toThrow(refused);
-    expect(() => 'key=' + (deferred as unknown as string)).toThrow(refused);
-    expect(() => deferred.toString()).toThrow(refused);
-    expect(() => JSON.stringify({ key: deferred })).toThrow(refused);
-    expect(Object.keys(deferred)).toEqual(['name', 'purpose']);
-    expect(isSecret(deferred)).toBe(true);
+    const adminSecret: ResolvedSecret = { name: 'admin', purpose: 'generic-secret', value: 'admin-api-key' };
+    const store = registry([admin], [adminSecret]);
+    setSecretRegistry(store);
+    expect(requireSecret(secrets.get('admin'), store)).toBe(adminSecret);
+    expect(requireSecret(credentials.user('admin').password, store)).toBe(adminPassword);
   });
 });
 
 describe('holdSecretRegistry', () => {
-  const withKey = registry([], [apiKey]);
-  const withAdmin = registry([admin], [adminToken]);
-  const throws = (name: string): boolean => {
+  const withViewer = registry([viewer], []);
+  const withAdmin = registry([admin], []);
+  const resolves = (name: string): boolean => {
     try {
-      secrets.get(name);
-      return false;
-    } catch {
+      credentials.user(name);
       return true;
+    } catch {
+      return false;
     }
   };
-  /** Whether an installed registry holds `name`: with none installed, `secrets.get()` defers instead of throwing, so an unknown name throws only under a registry. */
-  const resolves = (name: string): boolean => throws('never-configured') && !throws(name);
 
   it('installs the newest registry still held when a hold is released', () => {
-    const releaseKey = holdSecretRegistry(withKey);
+    const releaseViewer = holdSecretRegistry(withViewer);
     const releaseAdmin = holdSecretRegistry(withAdmin);
-    expect(resolves('admin-token')).toBe(true);
+    expect(resolves('admin')).toBe(true);
     releaseAdmin();
-    expect(resolves('api-key')).toBe(true);
-    expect(resolves('admin-token')).toBe(false);
+    expect(resolves('viewer')).toBe(true);
+    expect(resolves('admin')).toBe(false);
     releaseAdmin();
-    expect(resolves('api-key')).toBe(true);
-    releaseKey();
-    expect(resolves('api-key')).toBe(false);
+    expect(resolves('viewer')).toBe(true);
+    releaseViewer();
+    expect(resolves('viewer')).toBe(false);
   });
 
   it('keeps a newer registry installed when an older hold is released', () => {
-    const releaseKey = holdSecretRegistry(withKey);
+    const releaseViewer = holdSecretRegistry(withViewer);
     const releaseAdmin = holdSecretRegistry(withAdmin);
-    releaseKey();
-    expect(resolves('admin-token')).toBe(true);
+    releaseViewer();
+    expect(resolves('admin')).toBe(true);
     releaseAdmin();
-    expect(resolves('admin-token')).toBe(false);
+    expect(resolves('admin')).toBe(false);
   });
 
   it('leaves a registry a run installed since in place', () => {
-    const release = holdSecretRegistry(withKey);
+    const release = holdSecretRegistry(withViewer);
     setSecretRegistry(withAdmin);
     release();
-    expect(resolves('admin-token')).toBe(true);
+    expect(resolves('admin')).toBe(true);
   });
 });

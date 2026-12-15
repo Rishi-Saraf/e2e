@@ -1,14 +1,13 @@
-import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright-core';
-import { withTimeout, type EngineFixtureContext } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture, type Browser, type PageResponse, type WebRequest } from '../../src/browser.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { withTimeout, type EngineStepFactory } from '@e2e-dev/core/engine';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { createBrowser, type Browser, type PageResponse, type WebRequest } from '../../src/browser.ts';
+import { urlResolver } from '../../src/page-members.ts';
+import { appAt, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 /**
  * One origin with a body for every outcome `waitForResponse` reports: a full
@@ -121,10 +120,11 @@ function releaseHeld(): void {
   for (const response of held.splice(0)) response.end('released');
 }
 
-describe('browser.waitForResponse and waitForRequest', () => {
-  const surface = new PlaywrightSurface({});
-  const artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-wait-for-response-'));
+describe('context.waitForResponse and waitForRequest', () => {
   const signal = new AbortController().signal;
+  let worker: WebWorker;
+  let opened: OpenedHandle;
+  let surface: PlaywrightSurface;
   let server: Server;
   let origin: string;
   let page: Page;
@@ -135,32 +135,31 @@ describe('browser.waitForResponse and waitForRequest', () => {
 
   beforeAll(async () => {
     ({ server, url: origin } = await startBodyServer());
-    await surface.init({ runId: 'responses', targetName: 'web', projectRoot: process.cwd(),
-      app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+    ({ worker } = await startWorker({}, { app: appAt(`${origin}/`) }));
   });
 
   beforeEach(async () => {
-    await surface.startAttempt({ attemptId: 'responses', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
+    opened = await openHandle(worker);
+    surface = opened.handle;
     operationBudgetMs = 2_000;
     stepSignal = signal;
-    browser = createBrowserFixture(surface, {
-      app: { resolveUrl: (url: string) => new URL(url, `${origin}/`).href },
-      timeouts: { test: 5_000 },
-      operation: (timeoutMs = operationBudgetMs) => ({ signal: stepSignal, timeoutMs, runId: 'responses', attemptId: 'responses', origin: 'test' }),
-      expectable: (target: object) => target,
-      fixture: (_name: string, target: object) => target,
-    } as unknown as EngineFixtureContext);
+    // A step whose budget is the one a test names, else `operationBudgetMs`, and whose signal is `stepSignal`, which a test can abort.
+    const step: EngineStepFactory = (options, run) => (...args) => {
+      const declared = typeof options.timeout === 'function' ? options.timeout(...args) : options.timeout;
+      const timeoutMs = typeof declared === 'number' ? declared : operationBudgetMs;
+      return Promise.resolve().then(() => run({ signal: stepSignal, timeoutMs, origin: 'test' }, ...args));
+    };
+    browser = createBrowser(surface, step, urlResolver(surface.worker.app)).browser;
   });
 
   afterEach(async () => {
     releaseHeld();
-    await surface.endAttempt({ signal, timeoutMs: 5_000 });
+    await opened.close();
   });
 
   afterAll(async () => {
-    await surface.dispose({ signal, timeoutMs: 5_000 });
+    await worker.dispose({ signal: AbortSignal.timeout(5_000) });
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
   /**
@@ -222,19 +221,20 @@ describe('browser.waitForResponse and waitForRequest', () => {
     await expect(response.json()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
   });
 
-  it('matches on headers inside its timeout and lets text() wait for a slower body', async () => {
+  it('matches on headers before a slower body arrives and lets text() wait for it', async () => {
     const response = await observe('/api/slow', { timeout: 500 });
     expect(response.status).toBe(200);
     await expect(response.text()).resolves.toBe('slow-body');
   });
 
-  it('rejects reading a body that never finishes once the action budget runs out', async () => {
-    const response = await observe('/api/endless', { timeout: 500 });
+  it('rejects reading a body that never finishes once its own read step\'s budget runs out', async () => {
+    const response = await observe('/api/endless', { timeout: 2_000 });
     expect(response.status).toBe(200);
-    operationBudgetMs = 300;
+    // The read after the wait is a step on the action budget, a little short of it so the read names what it waited for.
+    operationBudgetMs = 500;
     await expect(response.text()).rejects.toMatchObject({
       code: 'ACTION_FAILED',
-      message: 'waitForResponse: response body did not finish within 300ms',
+      message: 'waitForResponse: response body did not finish within 450ms',
     });
   });
 
@@ -397,8 +397,8 @@ describe('browser.waitForResponse and waitForRequest', () => {
 
   it('refuses an option it does not take', async () => {
     const options = { signal: new AbortController().signal } as unknown as { timeout: number };
-    expect(() => browser.waitForResponse('**/api/full', options)).toThrow('browser.waitForResponse options has no key "signal"');
-    expect(() => browser.waitForRequest('**/api/full', options)).toThrow('browser.waitForRequest options has no key "signal"');
+    await expect(browser.waitForResponse('**/api/full', options)).rejects.toThrow('context.waitForResponse options has no key "signal"');
+    await expect(browser.waitForRequest('**/api/full', options)).rejects.toThrow('context.waitForRequest options has no key "signal"');
   });
 
   it('resolves a request wait before the response starts', async () => {

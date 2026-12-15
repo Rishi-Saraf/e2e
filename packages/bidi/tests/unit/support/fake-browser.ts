@@ -1,11 +1,12 @@
 /** A browser the surface drives over a connection nothing real is behind: each test answers the commands it cares about. */
 
-import type { EngineAttemptContext, EngineInitInfo, OperationContext } from '@e2e-dev/core/engine';
+import type { EngineCall, EngineEvent, EngineOpenOptions, EngineStartOptions } from '@e2e-dev/core/engine';
 import { vi } from 'vitest';
 import { launchBrowser, type LaunchedBrowser } from '../../../src/launch/launch.ts';
 import { resolveOptions, type BidiOptions } from '../../../src/options.ts';
 import { BidiConnection, type BidiTransport } from '../../../src/protocol/connection.ts';
-import { BidiSurface } from '../../../src/surface.ts';
+import type { BidiSurface } from '../../../src/surface.ts';
+import { BidiWorker } from '../../../src/worker.ts';
 
 /** A command the fake browser received. */
 interface Sent {
@@ -84,24 +85,36 @@ export function deferred<T>() {
 }
 
 export const signal = new AbortController().signal;
-const initInfo: EngineInitInfo = { runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined };
-export const attempt: EngineAttemptContext = {
-  attemptId: 'a',
-  artifactsDir: process.cwd(),
-  resolveSecret: () => Promise.reject(new Error('no secrets here')),
-  signal,
-  appLog: () => undefined,
-  navigation: () => undefined,
-  environment: () => undefined,
-};
-export const operation = (timeoutMs = 5_000, screen?: string): OperationContext => ({ signal, timeoutMs, runId: 'run', attemptId: 'a', origin: 'test', ...(screen === undefined ? {} : { screen }) });
-export const cleanup = { signal, timeoutMs: 5_000 };
+const startOptions: EngineStartOptions<undefined> = { projectRoot: process.cwd(), app: { declared: {}, base: { origin: 'http://localhost', href: 'http://localhost/', basePath: '/' } }, headed: false, signal, onEvent: () => undefined };
+export const operation = (timeoutMs = 5_000, screenId?: string): EngineCall => ({ signal, timeoutMs, origin: 'test', ...(screenId === undefined ? {} : { screenId }) });
+export const cleanup = { signal };
 
-/** A surface with an attempt running on the fake. The test file mocks `launchBrowser`. */
-export async function started(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}): Promise<BidiSurface> {
+/** What a handle reported: its events, and apart from them its failures no step awaited. */
+export interface Heard {
+  readonly events: EngineEvent[];
+  readonly errors: unknown[];
+}
+
+/** Open options that keep what the handle reports in `heard`. */
+export function listening(heard: Heard = { events: [], errors: [] }, extra: Partial<EngineOpenOptions> = {}): EngineOpenOptions & { readonly heard: Heard } {
+  return { signal, onEvent: (event) => (event.type === 'error' ? heard.errors.push(event.error) : heard.events.push(event)), ...extra, heard };
+}
+
+/** A worker started on the fake. The test file mocks `launchBrowser`. */
+export async function startedWorker(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}): Promise<BidiWorker> {
   vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
-  const surface = new BidiSurface(resolveOptions({ executablePath: process.execPath, ...options }));
-  await surface.init(initInfo);
-  await surface.startAttempt(attempt);
+  return await BidiWorker.start(resolveOptions({ executablePath: process.execPath, ...options }), startOptions);
+}
+
+/** A handle open on a worker started on the fake, with what it reports kept in `heard`. */
+export async function started(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}, open: EngineOpenOptions = listening()): Promise<BidiSurface> {
+  const worker = await startedWorker(fake, options);
+  return await withTab(worker, open);
+}
+
+/** A surface with one tab ready for input. */
+export async function withTab(worker: BidiWorker, open: EngineOpenOptions = listening()): Promise<BidiSurface> {
+  const surface = await worker.openSurface(open);
+  await surface.openTab(operation());
   return surface;
 }

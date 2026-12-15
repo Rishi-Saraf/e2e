@@ -1,11 +1,17 @@
 /**
  * The pages every intake reads: the web engine's cross-check pages, and the
- * frame pages below. None of the cross-check pages has a frame a read enters,
- * and frames are where the engines' readers and projections were written
- * apart, so these cover what those leave out.
+ * frame and locator pages below. None of the cross-check pages has a frame a
+ * read enters, and frames are where the engines' readers and projections were
+ * written apart, so these cover what those leave out. The locator pages cover
+ * cases that only locator queries distinguish and page reads don't show.
  */
 
 import { FIXTURE_PAGES, type FixturePage } from '../../../packages/web/tests/crosscheck/fixtures.ts';
+
+type Page = FixturePage & {
+  /** Extra labels to query in `src/queries.ts` when the reference read omits them. */
+  readonly labels?: readonly string[];
+};
 
 const FRAME_PAGES: readonly FixturePage[] = [
   {
@@ -39,4 +45,25 @@ const FRAME_PAGES: readonly FixturePage[] = [
   },
 ];
 
-export const PAGES: readonly FixturePage[] = [...FIXTURE_PAGES, ...FRAME_PAGES];
+const LOCATOR_PAGES: readonly Page[] = [
+  {
+    name: 'labels beside a name from content',
+    html: `
+      <button>Contacts</button>
+      <div role="tab" aria-label="Contacts">C</div>
+      <div id="shadow-email"></div>
+      <label for="email">Email</label><input id="email" data-testid="light-email">
+      <label for="x">Email <span aria-hidden="true">*</span></label><input id="x" data-testid="starred-email">
+      <label id="other-label">Other</label><input aria-label="Name" aria-labelledby="other-label">
+      <canvas><button aria-label="Chart options">Options</button></canvas>
+      <script>
+        document.getElementById('shadow-email').attachShadow({ mode: 'open' }).innerHTML =
+          '<label>Email <input data-testid="shadow-email"></label>';
+      </script>
+    `,
+    // The reader skips canvas fallback content, so the reference read produces no query for this button.
+    labels: ['Chart options'],
+  },
+];
+
+export const PAGES: readonly Page[] = [...FIXTURE_PAGES, ...FRAME_PAGES, ...LOCATOR_PAGES];

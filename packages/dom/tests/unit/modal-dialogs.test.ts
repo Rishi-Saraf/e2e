@@ -33,6 +33,7 @@ class FakeDialog extends FakeEventTarget {
   open = false;
   modal = false;
   firesToggle = true;
+  onAutoFocus?: () => void;
   show(): void {
     this.open = true;
   }
@@ -52,6 +53,7 @@ class FakeDialog extends FakeEventTarget {
     if (this.firesToggle) for (const listener of this.listeners) listener({ newState: 'open' });
     this.open = true;
     this.modal = true;
+    this.onAutoFocus?.();
   }
 }
 
@@ -131,6 +133,31 @@ describe('modal show-order record', () => {
     second.showModal();
     first.showModal();
     expect([order.get(first), order.get(second)]).toEqual([1, 2]);
+  });
+
+  it('numbers a dialog after showModal finishes so reentrant beforetoggle openings stay below it', () => {
+    const { order, Dialog } = recorded();
+    const first = new Dialog();
+    const second = new Dialog();
+    // Open and close `first` once so the init script's own beforetoggle listener is registered before the page's.
+    first.showModal();
+    first.close();
+    first.addEventListener('beforetoggle', (event) => {
+      if (event.newState === 'open' && !second.open) second.showModal();
+    });
+    first.showModal();
+    expect([order.get(first), order.get(second)]).toEqual([3, 2]);
+  });
+
+  it('numbers an outer dialog before an inner dialog opened reentrantly from its autofocus handler', () => {
+    const { order, Dialog } = recorded();
+    const outer = new Dialog();
+    const inner = new Dialog();
+    outer.onAutoFocus = () => {
+      if (!inner.open) inner.showModal();
+    };
+    outer.showModal();
+    expect([order.get(outer), order.get(inner)]).toEqual([1, 2]);
   });
 
   it('leaves a browser without showModal alone', () => {

@@ -6,29 +6,22 @@
  * once. The fixture is `/closed-form`; see its comment for the layout.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type {
-  EngineCleanupContext,
-  EngineHandle,
+  EngineCall,
   LocatorExpression,
-  OperationContext,
   SemanticNode,
   SemanticQuery,
   TextPattern,
 } from '@e2e-dev/core/engine';
-import { web } from '../../src/index.ts';
+import type { WebEngine } from '../../src/index.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
-function cleanup(): EngineCleanupContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000 };
-}
-
-function operation(attemptId: string): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs: 30_000, runId: 'run-closed', attemptId, origin: 'test' };
+function operation(): EngineCall {
+  return call({ timeoutMs: 30_000 });
 }
 
 function exact(value: string): TextPattern {
@@ -66,44 +59,44 @@ function* walk(node: SemanticNode): Generator<SemanticNode> {
   for (const child of node.children ?? []) yield* walk(child);
 }
 
-async function boot(engine: EngineHandle, app: FixtureApp): Promise<void> {
-  await engine.init!({
-    runId: 'run-closed',
-    targetName: 'web',
-    projectRoot: process.cwd(),
-    app: { site: new URL(app.url).hostname },
-    env: {},
-    headed: false,
-    workerSlot: 0,
-    log: () => undefined,
-    signal: new AbortController().signal,
-  });
+/** One worker on the fixture app's site, and one handle on it. */
+interface Booted {
+  readonly engine: WebEngine;
+  readonly worker: WebWorker;
+  readonly opened: OpenedHandle;
+}
+
+async function boot(app: FixtureApp): Promise<Booted> {
+  const { engine, worker } = await startWorker({}, { app: appAt(undefined, { site: new URL(app.url).hostname }) });
+  return { engine, worker, opened: await openHandle(worker) };
+}
+
+async function shutdown(booted: Booted | undefined): Promise<void> {
+  await booted?.opened.close();
+  await booted?.worker.dispose({ signal: AbortSignal.timeout(30_000) });
 }
 
 describe('locators inside closed shadow roots', () => {
   let app: FixtureApp;
-  let artifactsDir: string;
-  const engine = web();
-  const op = operation('closed-1');
-  const locate = (expression: LocatorExpression) => engine.locate!(expression, op);
+  let booted: Booted;
+  let handle: PlaywrightSurface;
+  const op = operation();
+  const locate = (expression: LocatorExpression) => handle.locate(expression, op);
 
   beforeAll(async () => {
     app = await startFixtureApp();
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-closed-'));
-    await boot(engine, app);
-    await engine.startAttempt!({ attemptId: 'closed-1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-    await engine.session!.open!(`${app.url}/closed-form`, op);
+    booted = await boot(app);
+    ({ opened: { handle } } = booted);
+    await handle.navigate({ url: `${app.url}/closed-form` }, op);
   });
 
   afterAll(async () => {
-    await engine.endAttempt!(cleanup());
-    await engine.dispose!(cleanup());
+    await shutdown(booted);
     await app.close();
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
   it('resolves every query kind to the node the observed tree names', async () => {
-    const observed = [...walk((await engine.observe!(op)).root)];
+    const observed = [...walk((await handle.observe({}, op)).root)];
     const observedSubmit = observed.find((node) => node.role === 'button' && node.name === 'Submit');
     expect(observedSubmit?.testId).toBe('submit');
 
@@ -169,7 +162,7 @@ describe('locators inside closed shadow roots', () => {
     expect(nested.map((node) => node.name)).toEqual(['Open inside closed', 'Closed inside open']);
 
     // The host is a light-DOM element; the button it must contain is inside its closed root.
-    const host: LocatorExpression = { kind: 'selector', selector: 'x-access' };
+    const host: LocatorExpression = { kind: 'custom', type: 'selector', value: 'x-access' };
     const withSubmit = await locate({ kind: 'filter', source: host, has: byRole('button', 'Submit') });
     expect(withSubmit).toHaveLength(1);
     const withSidecar = await locate({ kind: 'filter', source: host, has: byRole('button', 'Sidecar') });
@@ -179,7 +172,7 @@ describe('locators inside closed shadow roots', () => {
   });
 
   it('reads hasText as Playwright does, so text inside a closed root does not count toward the host', async () => {
-    const host: LocatorExpression = { kind: 'selector', selector: 'x-access' };
+    const host: LocatorExpression = { kind: 'custom', type: 'selector', value: 'x-access' };
     const byHostText = await locate({ kind: 'filter', source: host, hasText: loose('SHADOW-42') });
     expect(byHostText).toHaveLength(0);
     // Inside the root the text is ordinary text again.
@@ -188,7 +181,7 @@ describe('locators inside closed shadow roots', () => {
   });
 
   it('reads hasNotText as Playwright does, so text inside a closed root does not exclude the host', async () => {
-    const host: LocatorExpression = { kind: 'selector', selector: 'x-access' };
+    const host: LocatorExpression = { kind: 'custom', type: 'selector', value: 'x-access' };
     expect(await locate({ kind: 'filter', source: host, hasNotText: loose('SHADOW-42') })).toHaveLength(1);
     expect(await locate({ kind: 'filter', source: byTestId('hint'), hasNotText: loose('SHADOW-42') })).toHaveLength(0);
   });
@@ -203,7 +196,7 @@ describe('locators inside closed shadow roots', () => {
   });
 
   it('matches a label an aria-labelledby id names in the control\'s own tree, in a closed root and an open one below it', async () => {
-    const observed = [...walk((await engine.observe!(op)).root)];
+    const observed = [...walk((await handle.observe({}, op)).root)];
     expect(observed.find((node) => node.testId === 'pin')).toMatchObject({ role: 'textbox', name: 'PIN' });
     expect(observed.find((node) => node.testId === 'tone')).toMatchObject({ role: 'textbox', name: 'Tone' });
 
@@ -221,29 +214,29 @@ describe('locators inside closed shadow roots', () => {
     const focusedOf = async (testId: string) => (await locate(byTestId(testId)))[0]?.states?.['focused'];
 
     const [pin] = await locate(byTestId('pin'));
-    await engine.perform!(pin!.ref, { kind: 'tap' }, op);
+    await handle.perform(pin!.ref, { kind: 'tap' }, op);
     expect(await focusedOf('pin')).toBe(true);
     expect(await focusedOf('code')).toBeUndefined();
 
     const [tone] = await locate(byTestId('tone'));
-    await engine.perform!(tone!.ref, { kind: 'tap' }, op);
+    await handle.perform(tone!.ref, { kind: 'tap' }, op);
     expect(await focusedOf('tone')).toBe(true);
     expect(await focusedOf('pin')).toBeUndefined();
-    const focused = [...walk((await engine.observe!(op)).root)].filter((node) => node.states?.['focused'] === true);
+    const focused = [...walk((await handle.observe({}, op)).root)].filter((node) => node.states?.['focused'] === true);
     expect(focused.map((node) => node.testId)).toEqual(['tone']);
   });
 
   it('fills, presses, taps, and reads the nodes it located', async () => {
     const [code] = await locate(query({ kind: 'placeholder', value: exact('Access code') }));
-    await engine.perform!(code!.ref, { kind: 'fill', value: 'WRONG-1', sensitive: false }, op);
+    await handle.perform(code!.ref, { kind: 'fill', value: 'WRONG-1', sensitive: false }, op);
     expect((await locate(byTestId('code')))[0]?.value).toBe('WRONG-1');
-    await engine.perform!(code!.ref, { kind: 'press', key: 'Enter' }, op);
+    await handle.perform(code!.ref, { kind: 'press', key: 'Enter' }, op);
     expect((await locate(byText(exact('denied'))))).toHaveLength(1);
 
-    await engine.perform!(code!.ref, { kind: 'fill', value: 'SHADOW-42', sensitive: false }, op);
+    await handle.perform(code!.ref, { kind: 'fill', value: 'SHADOW-42', sensitive: false }, op);
     const [submit] = await locate(byRole('button', 'Submit'));
-    await engine.perform!(submit!.ref, { kind: 'tap' }, op);
-    const [status] = await locate({ kind: 'selector', selector: '#status' });
+    await handle.perform(submit!.ref, { kind: 'tap' }, op);
+    const [status] = await locate({ kind: 'custom', type: 'selector', value: '#status' });
     expect(status?.text).toBe('granted');
     expect((await locate(query({ kind: 'displayValue', value: exact('SHADOW-42') }))).map((node) => node.testId)).toEqual(['code']);
   });
@@ -251,33 +244,30 @@ describe('locators inside closed shadow roots', () => {
 
 describe('match order across one closed root', () => {
   let app: FixtureApp;
-  let artifactsDir: string;
-  const engine = web();
-  const op = operation('closed-order');
+  let booted: Booted;
+  let handle: PlaywrightSurface;
+  const op = operation();
 
   beforeAll(async () => {
     app = await startFixtureApp();
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-closed-order-'));
-    await boot(engine, app);
-    await engine.startAttempt!({ attemptId: 'closed-order', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-    await engine.session!.open!(`${app.url}/closed-order`, op);
+    booted = await boot(app);
+    ({ opened: { handle } } = booted);
+    await handle.navigate({ url: `${app.url}/closed-order` }, op);
   });
 
   afterAll(async () => {
-    await engine.endAttempt!(cleanup());
-    await engine.dispose!(cleanup());
+    await shutdown(booted);
     await app.close();
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
   it('lists light-DOM matches first and the closed root after, where the observed tree lists them in place', async () => {
     // The host comes before the light-DOM button, so the reader reads Alpha first.
-    const observed = [...walk((await engine.observe!(op)).root)].filter((node) => node.role === 'button');
+    const observed = [...walk((await handle.observe({}, op)).root)].filter((node) => node.role === 'button');
     expect(observed.map((node) => node.name)).toEqual(['Alpha', 'Beta']);
     // A locator searches the light DOM as one root and the closed root as the next.
-    const located = await engine.locate!(byRole('button'), op);
+    const located = await handle.locate(byRole('button'), op);
     expect(located.map((node) => node.name)).toEqual(['Beta', 'Alpha']);
-    const first = await engine.locate!({ kind: 'index', source: byRole('button'), index: 'first' }, op);
+    const first = await handle.locate({ kind: 'index', source: byRole('button'), index: 'first' }, op);
     expect(first.map((node) => node.name)).toEqual(['Beta']);
   });
 });

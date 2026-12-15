@@ -45,8 +45,8 @@ afterAll(async () => {
 async function scrollThrough(mode: 'none' | 'js' | 'css', ms = 450): Promise<{ status: string; summary: string }> {
   project = createProject({
     'tests/smooth.e2e.ts': `import { test } from 'e2e';
-test('reaches the row', async ({ app, agent }) => {
-  await app.open('/smooth-scroll?smooth=${mode}&ms=${String(ms)}');
+test('reaches the row', async ({ screen, agent }) => {
+  await screen.navigate('/smooth-scroll?smooth=${mode}&ms=${String(ms)}');
   await agent.act('reach the row');
 });`,
   });

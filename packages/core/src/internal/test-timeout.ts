@@ -32,7 +32,7 @@ export interface RunningSuiteHook {
   readonly budget: AttemptBudget;
   readonly assertionTimeout: number;
   readonly toPass: Readonly<Required<PassOptions>>;
-  readonly recordSecondaryError?: (error: TestError) => void;
+  readonly recordSecondaryError: (error: TestError) => void;
   /** Moves the hook's timeout to what `update` makes of it, and says what it did; core words any refusal. */
   readonly setTimeout?: (update: TimeoutUpdate) => TimeoutChange;
 }
@@ -70,12 +70,12 @@ function runningCode(outside: string): RunningCode {
 /**
  * Moves the running code's timeout to what `update` makes of the one in
  * force. Where the attempt or hook publishes no way to change it (teardown
- * on `cleanupTimeout`, or a hosted session that runs no e2e test), or its
- * timeout race already settled, it is a test error naming `api`.
+ * on `cleanupTimeout`), or its timeout race already settled, it is a test
+ * error naming `api`.
  */
 function changeTimeout(code: RunningCode, update: TimeoutUpdate, api: TimeoutApi): void {
   const set = code.hook === undefined ? code.attempt.setTimeout : code.hook.setTimeout;
-  const change = set?.(update) ?? (code.hook === undefined ? 'hosted' : 'teardown');
+  const change = set?.(update) ?? 'teardown';
   if (change === 'set') return;
   if (change === 'ended') {
     throw new TestError(
@@ -83,14 +83,8 @@ function changeTimeout(code: RunningCode, update: TimeoutUpdate, api: TimeoutApi
       `${api} cannot change the timeout from code left running after its test or hook ended: await the work the test or hook starts`,
     );
   }
-  if (change === 'teardown') {
-    const from = code.hook?.name ?? 'an afterEach hook or a fixture teardown';
-    throw new TestError('INVALID_ARGUMENT', `${api} cannot change the timeout from ${from}: teardown runs on cleanupTimeout, not the test timeout`);
-  }
-  throw new TestError(
-    'INVALID_ARGUMENT',
-    `${api} changes an e2e test's timeout, and a hosted session runs none: your test runner owns the test timeout, and host.openSession({ timeout }) sets the session deadline`,
-  );
+  const from = code.hook?.name ?? 'an afterEach hook or a fixture teardown';
+  throw new TestError('INVALID_ARGUMENT', `${api} cannot change the timeout from ${from}: teardown runs on cleanupTimeout, not the test timeout`);
 }
 
 /**

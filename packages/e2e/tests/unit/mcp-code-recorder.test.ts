@@ -49,6 +49,14 @@ function fakeScreen(seen: unknown[] = []) {
 }
 
 describe('run_code recorder', () => {
+  it('spells a member under the receiver its key names, as an alias whose own members keep its name', async () => {
+    const recorder = recording();
+    const browser = recorder.wrap({ reload: () => Promise.resolve(), newTab: () => Promise.resolve() }, 'context', false, (key) => (key === 'reload' ? 'context' : 'browser'));
+    await browser.reload();
+    await browser.newTab();
+    expect(sources(recorder.outcomes)).toEqual(['await context.reload();', 'await browser.newTab();']);
+  });
+
   it('spells each line as a test writes it, and tells a read from an action', async () => {
     const recorder = recording();
     const screen = recorder.wrap(fakeScreen(), 'screen', true);
@@ -62,6 +70,20 @@ describe('run_code recorder', () => {
       "await screen.getByRole('textbox', 'it\\'s \\\\ a\\nname').fill(/^a.b$/i);",
     ]);
     expect(await recorder.end(new AbortController().signal)).toEqual({ unawaited: 0, lost: undefined });
+  });
+
+  it('keeps each stopRecording as an action, though it answers with the videos', async () => {
+    const recorder = recording();
+    let take = 0;
+    const screen = recorder.wrap({
+      startRecording: () => Promise.resolve(),
+      stopRecording: () => Promise.resolve([{ path: `/artifacts/take-${String(++take)}.mp4` }]),
+    }, 'screen', true);
+    await screen.startRecording();
+    expect(await screen.stopRecording()).toEqual([{ path: '/artifacts/take-1.mp4' }]);
+    await screen.startRecording();
+    await screen.stopRecording();
+    expect(sources(recorder.outcomes)).toEqual(['await screen.startRecording();', 'await screen.stopRecording();', 'await screen.startRecording();', 'await screen.stopRecording();']);
   });
 
   it('keeps a locator screenshot as an action, though it answers with a path', async () => {

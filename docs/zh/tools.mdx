@@ -54,9 +54,11 @@ await expect(screen.getByText('Order confirmed')).toBeVisible();
 避免将自定义工具命名为内置操作（`tap`、`screenshot`、`complete_step`、`locate`、`run_code`、`test_lines`、`start_recording`、`stop_recording` 或 `report_finding`），因为保留名称会导致配置校验失败。请始终使用 `defineTool` 包装工具，不要将智能体的 `tools` 与自定义 `executor` 组合使用。
 </Note>
 
+不要将机密值写入工具定义中。智能体会在工具描述以及输入 schema 的 `description`、`title` 和 `$comment` 文本中看到 `<secret:name>` 来替代实际值。定义的其余部分（例如名称、字段名、允许的值和示例）会按原文发送。请参阅[脱敏的边界](/reference/security#where-redaction-stops)。
+
 ## 向单次调用传入工具
 
-要仅为单个步骤提供工具，请在对应 `agent.act` 调用的 `tools` 中传入它：
+要仅为单个步骤提供工具，请在对应 `agent.act` 调用的 `tools` 中传入它。该功能自 `e2e` 0.27.0 起可用：
 
 ```ts
 await agent.act('seed the cart with SKU {sku}, then check out', {
@@ -65,9 +67,9 @@ await agent.act('seed the cart with SKU {sku}, then check out', {
 });
 ```
 
-智能体仅在这次调用中同时获得这些工具和已配置的工具。这里传入的工具会替换同名的已配置工具。自定义执行器必须[声明 `tools: true`](/executors#what-the-executor-handles) 才能接收它们。
+智能体仅在这次调用中同时获得这些工具和已配置的工具。这里传入的工具会替换同名的已配置工具，包括[服务工厂](#use-a-service-from-a-tool)。这里应传入 `defineTool` 的返回值，而不是工厂函数：测试会从自身的 `services` 测试夹具读取服务。自定义执行器必须[声明 `tools: true`](/executors#what-the-executor-handles) 才能接收它们。
 
-智能体在工具返回某个值（或因该值失败）后输入该值时，不会[回放](/cache#limits-and-gaps)：步骤的这一部分每次运行都会实时执行。对于多次运行之间保持不变的值，请改用 `params` 传入。
+智能体在工具返回某个值（或因该值失败）后输入该值时，不会[回放](/cache#limits-and-gaps)：步骤的这一部分每次运行都会实时执行。`e2e` 0.27.0 之前的版本会回放录制的值，而且这些版本生成的录制仍会如此。要重新录制该步骤，请删除[缓存目录](/reference/config#cache)中对应的文件，或删除自定义 `cache.store` 中的对应条目。`npx e2e cache clear` 会删除目录中的所有文件。对于多次运行之间保持不变的值，请改用 `params` 传入。
 
 ## 声明工具的行为
 
@@ -76,8 +78,72 @@ await agent.act('seed the cart with SKU {sku}, then check out', {
 | 注解 | 含义 |
 | --- | --- |
 | `mutates: true` | 更改状态。调用会在执行前占用步骤操作预算中的一个名额，无论成功与否，并与其他操作按顺序运行。[回放缓存](/cache)无法回放它，因此智能体会实时执行步骤的这一部分。 |
-| `mutates: false` | 只读。运行时不占用操作名额，可以观察屏幕或读取节点属性。 |
+| `mutates: false` | 只读。运行时不占用操作名额，可以观察屏幕。 |
 | `platforms: ['ios', 'android']` | 仅在这些平台上提供工具。省略后会在所有测试目标上提供工具。 |
+
+## 在工具中使用服务
+
+要在工具中调用[服务](/services)，可将 `tools` 中的条目写成函数。该功能自 `e2e` 0.27.0 起可用。该函数接收配置中的 `services` 并返回工具：
+
+```ts title="e2e.config.ts"
+import { defineConfig } from 'e2e';
+import { defineTool } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+import { gateway, tool } from 'ai';
+import { z } from 'zod';
+import { email } from './services/email.ts';
+
+export default defineConfig({
+  services: { email },
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: {
+      model: gateway('openai/gpt-6-luna-fast'),
+      tools: {
+        readInbox: ({ services }) =>
+          defineTool(
+            tool({
+              description: 'Read the subjects of emails sent to an address',
+              inputSchema: z.object({ address: z.string() }),
+              execute: async ({ address }) =>
+                (await services.email.received(address)).map((message) => message.subject),
+            }),
+            { mutates: false },
+          ),
+      },
+    },
+  },
+});
+```
+
+请同步返回 `defineTool` 的值，并在 `execute` 内部调用服务。e2e 可能会多次调用该函数，因此不要在其中启动任何内容或保存状态。
+
+如果某个步骤调用了读取 `services` 的工具，它只会从[缓存](/cache#limits-and-gaps)回放到该次调用之前，以便智能体实时运行该工具并读取最新数据，即使设置了 `mutates: false` 也是如此。在 `cache.strict` 模式下，该调用会像任何其他缺口一样导致步骤因 `REPLAY_MISSING` 失败。
+
+只返回该步骤所需的内容，例如邮件主题而非整封邮件。配置中的机密值在工具结果中匹配到的位置会被脱敏，但其他服务数据会以明文形式传给模型。
+
+<Accordion title="在独立文件中定义工具">
+  使用来自 `e2e` 的 `ServiceValues` 为参数添加类型，这样 `defineConfig` 就会检查配置是否启动了该工具读取的服务：
+
+  ```ts title="tools/inbox.ts"
+  import type { ServiceValues } from 'e2e';
+  import { defineTool } from 'e2e/agent';
+  import { tool } from 'ai';
+  import { z } from 'zod';
+  import type { email } from '../services/email.ts';
+
+  export const readInbox = ({ services }: { services: ServiceValues<{ email: typeof email }> }) =>
+    defineTool(
+      tool({
+        description: 'Read the subjects of emails sent to an address',
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) =>
+          (await services.email.received(address)).map((message) => message.subject),
+      }),
+      { mutates: false },
+    );
+  ```
+</Accordion>
 
 ## 从工具中观察
 
@@ -110,34 +176,6 @@ const captureEvidence = defineTool(
 - `observe()` 返回脱敏后的文本快照。`tree: true` 添加节点树，`pixels: true` 添加经过遮罩处理的截图，遵循内置智能体的规则。
 - 在 `mutates: true` 的工具中，`observe()` 会失败并报 `POLICY_DENIED`。请在单独的只读工具中观察。
 - `attachScreenshot(pixels, label)` 将图像添加到步骤的产物中，并返回其产物 ID。重复使用同一标签会生成带编号的文件（`evidence-2.png`）。
-
-## 读取节点的计算样式
-
-在只读工具中，使用 `context.read` 测量网页端引擎中已列出节点的渲染样式：
-
-```ts
-const context = getToolContext(executionOptions);
-await context.observe();
-const result = await context.read({ id: nodeId }, {
-  style: ['color', 'font-weight', 'visibility', 'opacity'],
-});
-return result.style;
-```
-
-传入最新观察结果中的节点 ID。结果只包含请求的属性，机密值会像节点树中一样脱敏。属性值采用浏览器的计算 CSS 格式，例如红色为 `rgb(255, 0, 0)`。
-
-请求[计算样式允许列表](/reference/engine#rendered-node-properties)中的属性。自定义属性、生成内容、选择器和页面代码都会被拒绝。
-
-读取使用步骤的截止时间，与观察和操作按顺序执行，不占用操作名额。它们测量原始元素的当前值，不会刷新观察结果，也不会等待值发生变化。计算后的 `visibility` 和 `opacity` 描述的是元素的 CSS，而非它是否被其他元素遮挡，或是否因祖先元素而不可见。
-
-| 错误 | 触发条件 |
-| --- | --- |
-| `POLICY_DENIED` | `mutates: true` 的工具调用 `read`，或引擎没有 `readStyle` 方法，例如移动端引擎。 |
-| `INVALID_ARGUMENT` | 选项或属性名无效。 |
-| `LOCATOR_NOT_FOUND` | 没有语义观察结果、最新观察结果未列出该 ID，或元素已脱离页面。读取前请重新观察。 |
-| `STEP_TIMEOUT` | 读取耗尽步骤的剩余时间，包括在截止时间发生的引擎超时。捕获读取错误也不能让步骤通过。 |
-
-在测试上使用 `platforms`，跳过不支持样式读取的测试目标。
 
 ## 设备工具包
 

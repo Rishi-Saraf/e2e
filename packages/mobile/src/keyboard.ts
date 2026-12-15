@@ -117,7 +117,7 @@ function contains(rect: Rect, point: Point): boolean {
 /** The parts of a capture the keyboard answer reads. */
 export type KeyboardCapture = Partial<Pick<CaptureSnapshotResult, 'nodes' | 'keyboard' | 'viewport'>>;
 
-/** Why a capture cannot say whether the keyboard is shown, as the error `device.isKeyboardShown()` fails with. */
+/** Why a capture cannot say whether the keyboard is shown, as the error `context.isKeyboardShown()` fails with. */
 export type KeyboardUnknown = {
   readonly code: 'ENGINE_FAILURE' | 'UNSUPPORTED_CAPABILITY';
   readonly message: string;
@@ -129,7 +129,7 @@ const CANNOT_TELL = 'cannot tell whether the keyboard is shown:';
 
 /**
  * Whether a capture shows the soft keyboard: the one rule behind
- * `device.isKeyboardShown()`, the dismissing drag, and the keyboard state
+ * `context.isKeyboardShown()`, the dismissing drag, and the keyboard state
  * an action's target is bound with. An observation's `keyboardVisible`
  * reports only what agent-device measured, not this answer.
  * A visibility agent-device reported answers (a probe, or a rejected docked

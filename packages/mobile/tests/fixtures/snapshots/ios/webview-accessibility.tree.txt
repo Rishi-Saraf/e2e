@@ -5,11 +5,11 @@ screen
         button "Benchmark Examples" #BackButton
         text "WebView Accessibility"
       other "Apply the coupon shown inside the web page (accept the terms first)"
-        other
-          text
+        other "Apply the coupon shown inside the web page (accept the terms first)"
+          text "Apply the coupon shown inside the web page (accept the terms first)"
           other "Vertical scroll bar, 1 page" #coupon-webview
-            other
-              web-view
+            other "Vertical scroll bar, 1 page"
+              web-view "Vertical scroll bar, 1 page"
                 web-view
                   other "Checkout coupon"
                     other "Checkout coupon"
@@ -28,5 +28,5 @@ screen
                           text "I accept the terms" value="I accept the terms" [focused]
                       button "Apply coupon" [focused]
                       other "alert" [focused]
-                other value="0%"
+                other "Vertical scroll bar, 1 page" value="0%"
                 other "Horizontal scroll bar, 1 page" value="0%"

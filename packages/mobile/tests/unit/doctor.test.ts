@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EngineDoctorInfo } from '@e2e-dev/core/engine';
+import type { EngineDoctorOptions } from '@e2e-dev/core/engine';
 import { parsePlist, parsePlistDict } from '../../src/plist.ts';
 import { harness, PROJECT_ROOT, type Harness, type HarnessOptions } from '../helpers/harness.ts';
 
@@ -45,8 +45,8 @@ function doctorHarness(options: HarnessOptions, known: readonly string[] = []): 
   return h;
 }
 
-function info(h: Harness, projectRoot = PROJECT_ROOT): EngineDoctorInfo {
-  return { targetName: 'ios-simulator', projectRoot, app: h.app, env: {}, headed: false, signal: new AbortController().signal, log: () => undefined };
+function info(h: Harness, projectRoot = PROJECT_ROOT): EngineDoctorOptions {
+  return { projectRoot, app: h.app, headed: false, signal: new AbortController().signal, onEvent: () => undefined };
 }
 
 let dir: string | undefined;
@@ -65,7 +65,7 @@ describe('doctor', () => {
       { id: 'device', status: 'pass', message: '1 iOS device available; 1 booted.' },
     ]);
     expect(h.fake.lastArgs('command.doctor')).toMatchObject({ platform: 'ios', targetApp: 'Settings' });
-    expect(h.sessions).toEqual(['e2e-ios-simulator-0']);
+    expect(h.sessions).toEqual(['e2e-doctor']);
   });
 
   it('checks each configured device, machine checks once, and names the device it found missing', async () => {
@@ -182,7 +182,7 @@ describe('doctor', () => {
     });
 
     const unpinned = doctorHarness({ appPath: 'Mismatch.app' });
-    const unpinnedInfo: EngineDoctorInfo = { ...info(unpinned, dir), app: { appPath: 'Mismatch.app' } };
+    const unpinnedInfo: EngineDoctorOptions = { ...info(unpinned, dir), app: { declared: { appPath: 'Mismatch.app' } } };
     expect((await unpinned.engine.doctor!(unpinnedInfo))[0]).toEqual({
       id: 'app-path',
       status: 'pass',
@@ -287,13 +287,6 @@ describe('doctor', () => {
       { platform: 'ios', id: SIMULATOR_UDID, name: 'iPhone 17', kind: 'simulator', booted: true, claimedBy: { session: 'other-run' } },
     ]);
     expect((await allClaimed.engine.doctor!(info(allClaimed, dir)))[0]).toEqual({ id: 'app-path', status: 'pass', message: appDir });
-
-    const ownClaimedDevice = doctorHarness({ appPath: 'Mixed.app', bundleId: 'com.example.app' });
-    ownClaimedDevice.fake.respond('devices.list', () => [
-      { platform: 'ios', id: SIMULATOR_UDID, name: 'iPhone 17', kind: 'simulator', booted: true },
-      { platform: 'ios', id: '00008110-001A2B3C4D5E6F70', name: 'iPhone 15', kind: 'device', booted: true, claimedBy: { session: 'e2e-ios-simulator-0' } },
-    ]);
-    expect((await ownClaimedDevice.engine.doctor!(info(ownClaimedDevice, dir)))[0]).toEqual({ id: 'app-path', status: 'pass', message: appDir });
   });
 
   it('passes a plist nested past the parser stack as malformed instead of failing doctor', async () => {

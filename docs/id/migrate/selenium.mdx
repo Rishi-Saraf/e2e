@@ -94,7 +94,7 @@ test('signs in', async ({ app, screen, browser }) => {
 | `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`, `.toHaveText(...)`, `expect(browser).toHaveURL(/.../)` |
 | `switchTo().frame()`, `switchTo().alert().accept()` | `browser.frameLocator('#frame')`, `browser.onDialog('accept')` sebelum tindakan |
 | `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | `tab.activate()`, `browser.tabs()`, `browser.newTab()`; `browser.waitForPopup(() => trigger)` untuk tab yang dibuka aplikasi, lihat [Tab](/reference/web#tabs) |
-| `getCapabilities().getBrowserName()`, `getBrowserVersion()`, WebdriverIO `browser.capabilities` | [`browser.name`](/reference/web#name-version), yaitu `chromium`, `firefox`, atau `webkit` dan tidak pernah merek, serta `browser.version` |
+| `getCapabilities().getBrowserName()`, `getBrowserVersion()`, WebdriverIO `browser.capabilities` | [`browser.name`](/reference/web#metadata), yaitu `chromium`, `firefox`, atau `webkit` dan tidak pernah merek, serta `browser.version` |
 | `getCapabilities().getPlatformName()` | `process.platform` untuk browser di mesin runner; untuk browser cloud, `browser.evaluate(() => navigator.platform)` |
 | `executeScript(script, args)` | `browser.evaluate(fn, arg)`, hanya JSON masuk dan keluar |
 | Page object | Fixture dari `test.extend`, atau tujuan untuk `agent.act`, lihat [Page object](/page-object-model) |

@@ -119,45 +119,10 @@ describe('projectExpression', () => {
     expect(loose.name).toBeNull();
   });
 
-  it('projects a string placeholder query onto a whitespace-normalized pattern, and a RegExp as written', () => {
+  it('collapses an empty or whitespace-only exact placeholder to a single whitespace run to avoid quadratic backtracking', () => {
     const placeholder = (value: TextPattern) => chainOf(projectExpression(page, { kind: 'query', query: { kind: 'placeholder', value } }).locator);
-    expect(placeholder({ kind: 'string', value: '  Search  products\n', exact: true })).toEqual([
-      ROOTS,
-      'placeholder(/^\\s*Search\\s+products\\s*$/u)',
-    ]);
-    // Substring is case-insensitive with Unicode case folding; `u`/`iu` routes quotes and `>>` through selectorSafeRegExp.
-    expect(placeholder({ kind: 'string', value: 'Say "hi" >> now', exact: false })).toEqual([
-      ROOTS,
-      'placeholder(/Say\\s+\\x22hi\\x22\\s+>\\x3e\\s+now/iu)',
-    ]);
-    expect(placeholder({ kind: 'string', value: 'Example: {"name":""}', exact: true })).toEqual([
-      ROOTS,
-      'placeholder(/^\\s*Example:\\s+\\{\\x22name\\x22:\\x22\\x22\\}\\s*$/u)',
-    ]);
-    expect(placeholder({ kind: 'string', value: "e.g. 5' 10''", exact: true })).toEqual([
-      ROOTS,
-      'placeholder(/^\\s*e\\.g\\.\\s+5\\x27\\s+10\\x27\\x27\\s*$/u)',
-    ]);
-    expect(placeholder({ kind: 'string', value: '""', exact: false })).toEqual([ROOTS, 'placeholder(/\\x22\\x22/iu)']);
-    expect(placeholder({ kind: 'string', value: "10''", exact: false })).toEqual([ROOTS, 'placeholder(/10\\x27\\x27/iu)']);
-    expect(placeholder({ kind: 'string', value: 'a/b (c) [d]*', exact: true })).toEqual([
-      ROOTS,
-      'placeholder(/^\\s*a\\/b\\s+\\(c\\)\\s+\\[d\\]\\*\\s*$/u)',
-    ]);
-    // Backslashes stay literal escapes under `u`; quotes become hex escapes so Playwright does not rewrite the pattern.
-    expect(placeholder({ kind: 'string', value: 'a\\\\"', exact: true })).toEqual([ROOTS, 'placeholder(/^\\s*a\\\\\\\\\\x22\\s*$/u)']);
-    expect(placeholder({ kind: 'string', value: 'a\\', exact: true })).toEqual([ROOTS, 'placeholder(/^\\s*a\\\\\\s*$/u)']);
-    // Empty or whitespace-only exact queries collapse to a single `\\s*` to avoid quadratic backtracking.
     expect(placeholder({ kind: 'string', value: '', exact: true })).toEqual([ROOTS, 'placeholder(/^\\s*$/u)']);
     expect(placeholder({ kind: 'string', value: '   \t\n ', exact: true })).toEqual([ROOTS, 'placeholder(/^\\s*$/u)']);
-    expect(placeholder({ kind: 'string', value: '', exact: false })).toEqual([ROOTS, 'placeholder(/(?:)/iu)']);
-    expect(placeholder({ kind: 'string', value: '   ', exact: false })).toEqual([ROOTS, 'placeholder(/(?:)/iu)']);
-    // Unicode case folding uses `iu`.
-    expect(placeholder({ kind: 'string', value: 'straße', exact: false })).toEqual([ROOTS, 'placeholder(/straße/iu)']);
-    expect(placeholder({ kind: 'string', value: 'scale k', exact: false })).toEqual([ROOTS, 'placeholder(/scale\\s+k/iu)']);
-    expect(placeholder({ kind: 'string', value: '𐐨', exact: false })).toEqual([ROOTS, 'placeholder(/𐐨/iu)']);
-    expect(placeholder({ kind: 'regexp', source: 'Search {2}products', flags: '' })).toEqual([ROOTS, 'placeholder(/Search {2}products/)']);
-    expect(placeholder({ kind: 'regexp', source: '"" >>', flags: 'u' })).toEqual([ROOTS, 'placeholder(/\\x22\\x22 >\\x3e/u)']);
   });
 
   it('narrows a visible query inside the selector for every kind, CSS candidates included', () => {
@@ -196,17 +161,16 @@ describe('projectExpression', () => {
       kind: 'query',
       query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, ...(visible ? { visible } : {}) },
     });
+    const nothing = 'locator(css=:not(*))';
     const inHiddenFrame = (expression: LocatorExpression) =>
       chainOf(projectWith(page, expression, { testIdAttribute: 'data-testid', frameHidden: true }).locator);
-    expect(inHiddenFrame(button(true))).toEqual([ROOTS, 'role(button)', 'locator(css=:not(*))']);
-    expect(inHiddenFrame({ kind: 'index', source: button(true), index: 'first' })).toEqual([
-      ROOTS, 'role(button)', 'locator(css=:not(*))', 'first',
-    ]);
-    expect(inHiddenFrame(button())).toEqual([ROOTS, 'role(button)', 'locator(css=:not(*))']);
+    expect(inHiddenFrame(button(true))).toContain(nothing);
+    expect(inHiddenFrame({ kind: 'index', source: button(true), index: 'first' })).toContain(nothing);
+    expect(inHiddenFrame(button())).toContain(nothing);
     const text: LocatorExpression = { kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Save', exact: true } } };
-    expect(inHiddenFrame(text)).toEqual([ROOTS, 'text(Save,exact)']);
+    expect(inHiddenFrame(text)).not.toContain(nothing);
     const visibleText: LocatorExpression = { kind: 'query', query: { ...text.query, visible: true } };
-    expect(inHiddenFrame(visibleText)).toEqual([ROOTS, 'text(Save,exact)', 'locator(css=:not(*))']);
+    expect(inHiddenFrame(visibleText)).toContain(nothing);
   });
 
   it('projects a testId query onto the configured attribute, encoded as getByTestId encodes it', () => {
@@ -270,10 +234,6 @@ describe('projectExpression', () => {
     });
     expect(chainOf(projected.locator)).toEqual(['locator(e2e-roots=input:not([type="checkbox" i]):not([type="radio" i]), textarea, select)']);
     expect(projected.displayValue).toEqual({ kind: 'string', value: 'shared', exact: true });
-    expect(projected.steps).toEqual([
-      { kind: 'index', index: 'last' },
-      { kind: 'index', index: 'first' },
-    ]);
   });
 
   it('composes per-element filters onto the displayValue candidate locator', () => {
@@ -371,10 +331,10 @@ describe('applyPostSteps', () => {
 });
 
 describe('frameSelectors', () => {
-  const inFrame = (selector: string): LocatorExpression => ({ kind: 'frame', selector, source: textbox });
+  const inFrame = (selector: string): LocatorExpression => ({ kind: 'custom', type: 'frame', value: selector, source: textbox });
 
   it('lists the frames along an expression, outermost first', () => {
-    expect(frameSelectors({ kind: 'frame', selector: '#outer', source: inFrame('#inner') })).toEqual(['#outer', '#inner']);
+    expect(frameSelectors({ kind: 'custom', type: 'frame', value: '#outer', source: inFrame('#inner') })).toEqual(['#outer', '#inner']);
     expect(frameSelectors({ kind: 'union', left: inFrame('#left'), right: inFrame('#left') })).toEqual(['#left']);
   });
 

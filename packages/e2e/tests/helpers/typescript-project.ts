@@ -22,7 +22,7 @@ test('fails at a known line', () => {
 `;
 
 /** Config source that declares `engine`, a stub engine on the `test` platform that the fixture's `local` target runs on. */
-export const LOCAL_ENGINE = "import { defineEngine } from 'e2e/engine';\n\nconst engine = defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' });\n";
+export const LOCAL_ENGINE = "import { defineEngine } from 'e2e/engine';\n\nconst engine = defineEngine({ name: 'local', version: '1.0.0', platform: 'test',\n  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),\n});\n";
 
 export const FILES: Readonly<Record<string, string>> = {
   'tsconfig.json': `{

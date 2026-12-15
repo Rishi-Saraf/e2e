@@ -1,7 +1,7 @@
 /** Shared helpers for the agent-device engine: error constructors, filenames, PNG headers, gestures, the screen location and size. */
 
-import type { AppDeployResult, CaptureScreenshotResult, PressOptions } from 'agent-device';
-import { EngineError, withTimeout, type Momentum, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
+import type { CaptureScreenshotResult, PressOptions } from 'agent-device';
+import { EngineError, isTimeoutReason, withTimeout, type Momentum, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
 import type { AgentDeviceClient } from './options.ts';
 
 export interface Point {
@@ -27,9 +27,12 @@ export function cancelled(text: string): EngineError {
 const MIN_ANSWER_MS = 250;
 
 /**
- * One operation's budget (its `timeoutMs`), which the harness signal does not
- * enforce. Every device command the operation sends runs under it: the
- * inputs through `send`, the snapshots and screenshots through `read`.
+ * One operation's budget (its `timeoutMs`). The call's signal aborts at the
+ * same deadline, but an abort only cancels: the budget is what tells a
+ * timeout before any input went out (`OPERATION_TIMEOUT`) from one after
+ * (`ACTION_MAY_HAVE_COMMITTED`). Every device command the operation sends
+ * runs under it: the inputs through `send`, the snapshots and screenshots
+ * through `read`.
  */
 export class InputBudget {
   private readonly endsAt: number;
@@ -43,7 +46,7 @@ export class InputBudget {
   constructor(
     private readonly label: string,
     timeoutMs: number,
-    private readonly track: <T>(pending: Promise<T>) => Promise<T>,
+    private readonly track: <T>(pending: Promise<T>, kind: 'read' | 'input' | 'swipe') => Promise<T>,
     private readonly signal: AbortSignal,
   ) {
     this.endsAt = Date.now() + timeoutMs;
@@ -57,6 +60,11 @@ export class InputBudget {
     return this.send((signal) => client.interactions.press({ ...options, signal }));
   }
 
+  /** One swipe command, including a timed pan or a batch of drags toward an edge. */
+  swipe<T>(dispatch: () => Promise<T>, holdMs = 0): Promise<T> {
+    return this.send(dispatch, holdMs, 'swipe');
+  }
+
   /**
    * Sends one input with what is left of the budget. With none left it sends
    * nothing: `OPERATION_TIMEOUT`, or `ACTION_MAY_HAVE_COMMITTED` once an
@@ -65,7 +73,7 @@ export class InputBudget {
    * it is refused unsent. An input that does not answer in time may have
    * landed, so it is `ACTION_MAY_HAVE_COMMITTED` and the runner never repeats it.
    */
-  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, holdMs = 0): Promise<T> {
+  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, holdMs = 0, kind: 'input' | 'swipe' = 'input'): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
     if (holdMs >= remaining) {
@@ -80,7 +88,7 @@ export class InputBudget {
     const answerMs = Math.max(remaining, MIN_ANSWER_MS);
     const deadline = new AbortController();
     const requestSignal = AbortSignal.any([this.signal, deadline.signal]);
-    const pending = this.track(dispatch(requestSignal));
+    const pending = this.track(dispatch(requestSignal), kind);
     this.sent = true;
     return withTimeout(pending, answerMs, () => {
       deadline.abort();
@@ -97,11 +105,26 @@ export class InputBudget {
   read<T>(dispatch: () => Promise<T>): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
-    return withTimeout(this.track(dispatch()), remaining, () =>
+    return withTimeout(this.track(dispatch(), 'read'), remaining, () =>
       this.sent
         ? this.maybeCommitted()
         : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before the device answered`, { retryable: false }),
     );
+  }
+
+  /**
+   * The failure an operation ends with once its call's signal aborted on its
+   * timeout (`isTimeoutReason`): a cancellation the abort caused becomes
+   * `OPERATION_TIMEOUT`, or `ACTION_MAY_HAVE_COMMITTED` once an input of the
+   * operation went out or `mutated` says one may have. Any other failure,
+   * and every failure of a call that was not timed out, is returned as it is.
+   */
+  settle(cause: unknown, mutated = false): unknown {
+    if (!this.signal.aborted || !isTimeoutReason(this.signal.reason)) return cause;
+    if (!isCancellation(cause, this.signal.reason)) return cause;
+    return this.sent || mutated
+      ? this.maybeCommitted()
+      : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before it was sent`, { retryable: false, cause });
   }
 
   /** Milliseconds left of the budget; zero or less once it is spent. */
@@ -123,6 +146,17 @@ export class InputBudget {
   }
 }
 
+/**
+ * Whether a failure is the abort itself rather than something the device
+ * said: a cancellation, an `OPERATION_TIMEOUT` (the abort's own reason, or
+ * one an earlier wait raised), or a bare `AbortError`.
+ */
+function isCancellation(cause: unknown, reason: unknown): boolean {
+  if (cause === reason) return true;
+  if (cause instanceof EngineError) return cause.code === 'CANCELLED' || cause.code === 'OPERATION_TIMEOUT';
+  return cause instanceof Error && cause.name === 'AbortError';
+}
+
 export function invalidState(text: string): EngineError {
   return new EngineError('INVALID_STATE', text, { retryable: false });
 }
@@ -137,7 +171,8 @@ export function unsupported(text: string): EngineError {
 
 /** Constrains a caller-supplied artifact label to a safe filename. */
 export function sanitizeFilename(name: string): string {
-  return name.replaceAll(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'artifact';
+  // Leading dots go, so the result is never `.` or `..`, nor a hidden file.
+  return name.replaceAll(/[^A-Za-z0-9._-]/g, '_').slice(0, 64).replace(/^\.+/, '') || 'artifact';
 }
 
 /**
@@ -213,7 +248,7 @@ export function logicalScreenSize(
  * `app` is left out: it echoes the `app` passed in, else the identity, else
  * the build's path, so it cannot tell an id from a file.
  */
-export type InstallIdentity = Pick<AppDeployResult, 'appId' | 'bundleId' | 'package'>;
+export type InstallIdentity = Pick<Awaited<ReturnType<AgentDeviceClient['apps']['install']>>, 'appId' | 'bundleId' | 'package'>;
 
 /**
  * The app an install of `build` opens by: the identity agent-device reported,

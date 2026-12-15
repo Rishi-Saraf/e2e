@@ -1,10 +1,13 @@
-import { EngineError, sleep, type OperationContext } from '@e2e-dev/core/engine';
+import { EngineError, sleep, type EngineCall } from '@e2e-dev/core/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { Budget } from '../../src/budget.ts';
 
-function operation(timeoutMs: number): OperationContext {
-  return { signal: new AbortController().signal, timeoutMs, runId: 'run', attemptId: 'attempt' } as OperationContext;
+function operation(timeoutMs: number, signal = new AbortController().signal): EngineCall {
+  return { signal, timeoutMs, origin: 'test' };
 }
+
+/** The abort reason core gives a call whose budget ran out. */
+const timeoutReason = () => new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false });
 
 async function codeOf(work: Promise<unknown>): Promise<string | undefined> {
   const error = await work.then(() => undefined, (cause: unknown) => cause);
@@ -25,5 +28,26 @@ describe('Budget', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('reads a timeout abort of its call as OPERATION_TIMEOUT, and one with input sent as ACTION_MAY_HAVE_COMMITTED', async () => {
+    const quiet = new AbortController();
+    const waiting = new Budget(operation(5_000, quiet.signal), 'read').run(() => sleep(1_000));
+    quiet.abort(timeoutReason());
+    expect(await codeOf(waiting)).toBe('OPERATION_TIMEOUT');
+
+    const typing = new AbortController();
+    const budget = new Budget(operation(5_000, typing.signal), 'type');
+    const sent = budget.run(() => budget.send(() => sleep(1_000)));
+    typing.abort(timeoutReason());
+    expect(await codeOf(sent)).toBe('ACTION_MAY_HAVE_COMMITTED');
+    expect(() => budget.check()).toThrow(/timed out/);
+  });
+
+  it('reads any other abort as CANCELLED', async () => {
+    const cancelled = new AbortController();
+    const waiting = new Budget(operation(5_000, cancelled.signal), 'read').run(() => sleep(1_000));
+    cancelled.abort(new Error('the test ended'));
+    expect(await codeOf(waiting)).toBe('CANCELLED');
   });
 });

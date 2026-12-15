@@ -84,6 +84,7 @@ export const MODAL_ORDER_INIT_SCRIPT = `(() => {
   if (typeof HTMLDialogElement === 'undefined' || typeof HTMLDialogElement.prototype.showModal !== 'function') return;
   const order = new WeakMap();
   const watched = new WeakSet();
+  const pending = [];
   let opened = 0;
   Object.defineProperty(globalThis, key, { value: order, enumerable: false, configurable: false, writable: false });
   const listen = EventTarget.prototype.addEventListener;
@@ -91,20 +92,42 @@ export const MODAL_ORDER_INIT_SCRIPT = `(() => {
     opened += 1;
     order.set(dialog, opened);
   };
+  const flushPending = () => {
+    for (let i = 0; i < pending.length; ) {
+      const dialog = pending[i];
+      if (dialog.open) {
+        pending.splice(i, 1);
+        number(dialog);
+      } else {
+        i += 1;
+      }
+    }
+  };
   const showModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function () {
     const dialog = this;
     if (!watched.has(dialog)) {
       watched.add(dialog);
       listen.call(dialog, 'beforetoggle', (event) => {
-        if (event.newState === 'open') number(dialog);
+        if (event.newState === 'open') {
+          flushPending();
+          if (!pending.includes(dialog)) number(dialog);
+        }
       });
     }
     const opens = !dialog.open;
-    const before = order.get(dialog);
-    const result = showModal.call(dialog);
-    if (opens && order.get(dialog) === before) number(dialog);
-    return result;
+    flushPending();
+    const tracked = opens && !pending.includes(dialog);
+    if (tracked) pending.push(dialog);
+    try {
+      return showModal.call(dialog);
+    } finally {
+      flushPending();
+      if (tracked) {
+        const idx = pending.indexOf(dialog);
+        if (idx !== -1) pending.splice(idx, 1);
+      }
+    }
   };
 })();`;
 

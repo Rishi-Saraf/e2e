@@ -53,7 +53,7 @@ describe('WorkerModels', () => {
     expect(failures).toEqual([]);
     // The built-in agent without a model fails once to the run, and every later preflight rethrows the same failure.
     expect(() => models.preflight(resolved.get('modelless')!, 'modelless')).toThrow(
-      "the agent fixture requires a model, and agents.modelless has none: set model on it to an AI SDK model instance, e.g. agents: { modelless: { model: gateway('openai/gpt-6-luna-fast') } }",
+      "the agent requires a model, and agents.modelless has none: set model on it to an AI SDK model instance, e.g. agents: { modelless: { model: gateway('openai/gpt-6-luna-fast') } }",
     );
     expect(() => models.preflight(resolved.get('modelless')!, 'modelless')).toThrow();
     expect(() => models.preflight(resolved.get('default')!, 'default')).toThrow();

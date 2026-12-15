@@ -11,6 +11,7 @@
 
 import { resolveVision } from '../config/agent.ts';
 import { isFileApp } from '../config/app.ts';
+import { diagnosticCall } from '../engine/surface.ts';
 import { TestError, withHint } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { describeIssue, requireStandardSchema } from '../internal/standard-schema.ts';
@@ -81,7 +82,7 @@ export function createAgentFixture(runtime: AgentContext): Agent {
    * request was already degraded.
    */
   const visionHint = (): string | undefined => {
-    if (!runtime.engineCapabilities.has('artifacts')) return undefined;
+    if (runtime.engine.session.artifacts.screenshot === undefined) return undefined;
     const steps = runtime.steps.completed();
     if (steps.some((step) => step.visionDegraded !== undefined)) return undefined;
     return steps.some((step) => step.visionInput === true) ? VISION_HINT : VISION_HINT_UNPROVEN;
@@ -152,14 +153,12 @@ export function createAgentFixture(runtime: AgentContext): Agent {
     params: AgentParams | undefined,
     api: string,
   ): Readonly<Record<string, JsonValue>> | undefined => {
-    const { projected, templates } = validateParams(params, api);
+    const { projected, templates } = validateParams(params, api, runtime.config);
     return projected === undefined ? undefined : redactParams(projected, templates, runtime.redact, api).params;
   };
 
   const agent: Agent = {
-    // The rest parameter exists only to catch the pre-0.8 three-argument call.
-    act: (instruction, options, ...legacy: readonly unknown[]) =>
-      runActStep(runtime, instruction, options, legacy.length),
+    act: (instruction, options) => runActStep(runtime, instruction, options),
     waitFor(condition, options) {
       rejectUnknownOptions('agent.waitFor', options, WAIT_FOR_KEYS);
       const params = judgmentParams(options?.params, 'agent.waitFor');
@@ -318,12 +317,10 @@ export function createAgentFixture(runtime: AgentContext): Agent {
   /** Captures redacted judgment evidence; best-effort, never fails the step. */
   async function captureEvidence(invocation: Invocation): Promise<string | undefined> {
     // Nothing checks where a second capture is taken, and a file app's page can leave its directory in between.
-    if (isFileApp(runtime.app)) return undefined;
+    const { screenshot } = invocation.session.artifacts;
+    if (isFileApp(runtime.app) || screenshot === undefined) return undefined;
     try {
-      const relative = await invocation.session.artifacts.screenshot(
-        'assert',
-        invocation.operation(),
-      );
+      const relative = await screenshot('assert', diagnosticCall(invocation.operation()));
       runtime.steps.attachArtifact(runtime.artifacts.register('screenshot', relative));
       return relative;
     } catch {

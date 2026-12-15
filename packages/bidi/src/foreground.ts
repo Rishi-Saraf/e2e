@@ -20,6 +20,32 @@ const SANDBOX = 'e2e-foreground';
 
 export class Foreground {
   private turn: Promise<unknown> = Promise.resolve();
+  /** Whether Firefox's shared window pointer is known to sit at `(0, 0)`. */
+  private pointerAtOrigin = false;
+
+  /**
+   * `frontTakesInput`: the browser sends a pointer action to the tab in front, as Firefox does.
+   * `alwaysResetPointer`: physical mouse moves can move the pointer outside the engine (headed Firefox), so every new foreground tab resets it.
+   */
+  constructor(
+    private readonly frontTakesInput = false,
+    private readonly alwaysResetPointer = false,
+  ) {}
+
+  /** Whether a newly opened foreground tab must reset the window pointer to `(0, 0)`. */
+  needsPointerReset(): boolean {
+    return this.frontTakesInput && (this.alwaysResetPointer || !this.pointerAtOrigin);
+  }
+
+  /** Records whether a pointer move left the window pointer at `(0, 0)`. */
+  notePointer(atOrigin: boolean): void {
+    this.pointerAtOrigin = atOrigin;
+  }
+
+  /** Marks the window pointer position unknown after launching or relaunching the browser. */
+  resetPointer(): void {
+    this.pointerAtOrigin = false;
+  }
 
   /**
    * Runs `work` once everything that took a turn before it has ended,
@@ -33,28 +59,44 @@ export class Foreground {
   }
 
   /**
-   * Runs a gesture on `tab`. Where another tab can take its input (`shared`:
-   * Firefox, with more than one tab open) the gesture takes its turn after
-   * the gestures on every other tab, with its tab in front; else it runs as
-   * it is. A tab the gesture took the front for gives it back to the tab
-   * `shown` answers. The gesture's result is its caller's as the gesture
-   * ends: giving the front back is the turn's, not the step's, and the next
-   * turn starts once the browser answered it. A browser still moving one tab
-   * forward sends the next gesture's input there.
+   * Runs `work`, which may move the front, in turn where the front takes
+   * the input (Firefox), so it moves nothing under a gesture; else at once.
    */
-  hold<T>(tab: Tab, shared: boolean, budget: Budget, shown: () => Tab | undefined, gesture: () => Promise<T>): Promise<T> {
-    if (!shared) return gesture();
+  inInputTurn<T>(work: () => Promise<T>): Promise<T> {
+    return this.frontTakesInput ? this.inTurn(work) : work();
+  }
+
+  /**
+   * Runs a gesture on `tab`. Where the front takes the input (Firefox) the
+   * gesture takes its turn after every earlier one, and `shared` decides
+   * there, once the tabs opening before it have opened: with more than one
+   * tab open across the worker's handles, whose user contexts share the
+   * window, its tab comes to the front first. A tab the gesture took the
+   * front for gives it back to the tab `shown` answers. The gesture's result
+   * is its caller's as the gesture ends: giving the front back is the
+   * turn's, not the step's, and the next turn starts once the browser
+   * answered it. A browser still moving one tab forward sends the next
+   * gesture's input there. Elsewhere (Chromium) the gesture runs at once.
+   */
+  hold<T>(tab: Tab, shared: () => boolean, budget: Budget, shown: () => Tab | undefined, gesture: () => Promise<T>): Promise<T> {
+    if (!this.frontTakesInput) return gesture();
     let fronting: Promise<void> | undefined;
     const run = this.inTurn(async () => {
       // A gesture whose step ended while it waited its turn takes the front from no one.
       budget.check();
-      const sendable = (): boolean => !budget.deadline.expired() && !budget.operation.signal.aborted;
+      if (!shared()) return await gesture();
+      // A timer can fire a millisecond before the clock reaches the deadline: once the step's or this wait's fired, the step has ended.
+      let late = false;
+      const sendable = (): boolean => !late && budget.live();
       const forward = async (): Promise<void> => {
         if (!(await hidden(tab)) || !sendable()) return;
         fronting = toFront(tab, sendable);
         await fronting;
       };
-      await withTimeout(forward(), Math.max(1, budget.deadline.remaining()), () => new EngineError('OPERATION_TIMEOUT', `${budget.label} timed out before its tab came to the front`, { retryable: false }));
+      await withTimeout(forward(), Math.max(1, budget.deadline.remaining()), () => {
+        late = true;
+        return new EngineError('OPERATION_TIMEOUT', `${budget.label} timed out before its tab came to the front`, { retryable: false });
+      });
       budget.check();
       return await gesture();
     });

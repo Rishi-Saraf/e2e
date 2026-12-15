@@ -42,6 +42,19 @@ describe('call', () => {
     expect(started).toBe(false);
   });
 
+  it("reports the call's timeout abort as a timeout, never a cancel, and an input it cut off as possibly committed", async () => {
+    const timedOut = (): AbortSignal => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false })), 50);
+      return controller.signal;
+    };
+    await expect(call(() => later({ ok: true, data: {} }, 2_000), { label: 'click', input: true, signal: timedOut(), timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(call(() => later({ ok: true, data: {} }, 2_000), { label: 'read', input: false, signal: timedOut(), timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    // Out of budget before it started: nothing was sent, so even an input is only a timeout.
+    const spent = AbortSignal.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false }));
+    await expect(call(() => later({ ok: true, data: {} }, 10), { label: 'click', input: true, signal: spent, timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+  });
+
   it('reports a native call that threw as an engine failure', async () => {
     await expect(call(() => Promise.reject(new Error('addon crashed')), { label: 'read', input: false, signal, timeoutMs: 1_000 })).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/addon crashed/) });
   });
@@ -103,28 +116,33 @@ const NATIVE_FUNCTIONS = [
   'status',
   'screenLocked',
   'processStarted',
+  'inDock',
   'processesCarrying',
   'forgetProcess',
   'launch',
   'runningCopies',
+  'reopen',
   'listWindows',
   'snapshot',
+  'statusItems',
   'act',
   'inputId',
   'cancelInput',
   'press',
   'checkCombo',
+  'releaseClipboard',
   'focusWindow',
   'closeWindow',
   'pointer',
+  'menuBar',
+  'menuLevel',
+  'menuClick',
   'screenshot',
 ] as const satisfies readonly Exclude<keyof DesktopDriver, 'version'>[];
 type Missing = Exclude<Exclude<keyof DesktopDriver, 'version'>, (typeof NATIVE_FUNCTIONS)[number]>;
-const everyFunction: [Missing] extends [never] ? true : Missing = true;
+void (true satisfies [Missing] extends [never] ? true : Missing);
 
 describe('loadNativeDriver', () => {
-  it('lists every function of the driver interface', () => expect(everyFunction).toBe(true));
-
   // Skipped wherever no addon was built, but never in CI's `native` job, which sets REQUIRE_DESKTOP_NATIVE once it built one.
   // It runs only on a checkout build, which the loader must take before a platform package a canary left behind.
   it.skipIf(process.env.REQUIRE_DESKTOP_NATIVE !== '1' && !existsSync(new URL(`../../desktop.${process.platform}-${process.arch}.node`, import.meta.url)))(

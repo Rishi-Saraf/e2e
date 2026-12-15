@@ -8,6 +8,7 @@
  */
 
 import { readSemanticsFunction } from './in-page/read-semantics.ts';
+import { encodeJsonTransfer, type JsonTransfer } from './transfer.ts';
 
 /**
  * The one definition of a secure field.
@@ -116,6 +117,18 @@ export interface RegistryObservation extends ObservedDocument {
 
 export type RawObservation = HandleObservation | RegistryObservation;
 
+/**
+ * Optional candidate filter for an `all` read: restricts `describe` and wire
+ * output to elements that could match a locator query, skipping style and
+ * layout reads on non-candidates.
+ */
+export type AllCandidateFilter =
+  | { readonly kind: 'role'; readonly role: string }
+  | { readonly kind: 'label' }
+  | { readonly kind: 'testId' }
+  | { readonly kind: 'placeholder' }
+  | { readonly kind: 'keep' };
+
 export type SemanticMode =
   | { kind: 'node' }
   /** The element's `states.hidden` alone, for the `visible` narrowing a selector engine applies. */
@@ -139,8 +152,12 @@ export type SemanticMode =
   /** Every element under the root, hidden ones too, each read as `node` reads it, for locator resolution. */
   | {
       kind: 'all';
+      /** Count eligible elements skipped by the filter toward maxNodes as well as emitted nodes. */
+      countSkipped?: boolean;
       maxNodes: number;
       idSeed: number;
+      /** Restricts emitted nodes to candidates for one locator query when set. */
+      filter?: AllCandidateFilter;
     };
 
 /** Result of one read, selected by the mode discriminant and by whether the read named a registry. */
@@ -161,6 +178,11 @@ interface TreeReadOptions {
   readonly mode: Extract<SemanticMode, { kind: 'tree' }>;
 }
 
+/** One walked document and its `location.href`, taken in the same call as the walk. */
+interface DocumentObservation extends HandleObservation {
+  href: string;
+}
+
 /**
  * Walks a whole document from its root element in one in-page call. Built
  * from the reader's source, so the caller
@@ -169,5 +191,20 @@ interface TreeReadOptions {
  */
 export const readDocumentSemanticsFunction = new Function(
   'options',
-  `return (${readSemanticsFunction.toString()})(document.documentElement, options);`,
-) as (options: TreeReadOptions) => HandleObservation;
+  `return { ...(${readSemanticsFunction.toString()})(document.documentElement, options), href: location.href };`,
+) as (options: TreeReadOptions) => DocumentObservation;
+
+/** A walked document's JSON data: everything but its live elements. */
+export type DocumentMetadata = Omit<DocumentObservation, 'elements'>;
+
+/**
+ * Picks a `readDocumentSemanticsFunction` answer's JSON data, called on the
+ * handle to that answer, and encodes it for transfer (`encodeJsonTransfer`,
+ * with `base64` as its own): one string instead of every field of every
+ * node encoded on its own across the protocol.
+ */
+export const transferDocumentMetadataFunction = new Function(
+  'observation',
+  'base64',
+  `return (${encodeJsonTransfer.toString()})({ nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated, href: observation.href }, base64);`,
+) as (observation: DocumentObservation, base64: boolean) => JsonTransfer<DocumentMetadata>;

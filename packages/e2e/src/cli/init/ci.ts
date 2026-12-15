@@ -12,7 +12,7 @@ import { isAlias, isMap, isNode, isScalar, isSeq, parseAllDocuments, parseDocume
 import { TARGET_KEYS } from '@e2e-dev/core/lib/config/app';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { targetName } from '@e2e-dev/core/lib/config/targets';
-import { isEngineHandle } from '@e2e-dev/core/lib/engine/index';
+import { isEngine } from '@e2e-dev/core/lib/engine/results';
 import { isLoopbackHost } from '@e2e-dev/core/lib/internal/urls';
 import { runScriptCommand, type PackageManager } from '../../internal/package-manager.ts';
 import type { E2EConfig } from '../../run-types.ts';
@@ -285,7 +285,7 @@ export function configTargets(config: E2EConfig): CiTarget[] {
   return (Array.isArray(config.targets) ? config.targets : []).flatMap((target: unknown) => {
     if (!isRecord(target) || Object.keys(target).some((key) => !TARGET_KEYS.has(key))) return [];
     const { engine } = target;
-    if (!isEngineHandle(engine)) return [];
+    if (!isEngine(engine)) return [];
     const name = targetName(target, engine.platform);
     return typeof name === 'string' ? [{ name, platform: engine.platform }] : [];
   });

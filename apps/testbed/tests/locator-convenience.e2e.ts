@@ -29,36 +29,36 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('locator convenience', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('getAttribute should work', async ({ browser }) => {
-    await browser.goto('/dom.html');
-    const locator = browser.locator('#outer');
+  test('getAttribute should work', async ({ screen }) => {
+    await screen.navigate('/dom.html');
+    const locator = screen.locator('#outer');
     expect(await locator.getAttribute('name')).toBe('value');
     expect(await locator.getAttribute('foo')).toBe(null);
   });
 
-  test('inputValue should work', async ({ browser }) => {
-    await browser.goto('/dom.html');
+  test('inputValue should work', async ({ screen }) => {
+    await screen.navigate('/dom.html');
 
-    await browser.locator('#select').selectOption({ value: 'foo' });
-    expect(await browser.locator('#select').inputValue()).toBe('foo');
+    await screen.locator('#select').selectOption({ value: 'foo' });
+    expect(await screen.locator('#select').inputValue()).toBe('foo');
 
-    await browser.locator('#textarea').fill('text value');
-    expect(await browser.locator('#textarea').inputValue()).toBe('text value');
+    await screen.locator('#textarea').fill('text value');
+    expect(await screen.locator('#textarea').inputValue()).toBe('text value');
 
-    await browser.locator('#input').fill('input value');
-    expect(await browser.locator('#input').inputValue()).toBe('input value');
+    await screen.locator('#input').fill('input value');
+    expect(await screen.locator('#input').inputValue()).toBe('input value');
 
-    const error = await browser.locator('#inner').inputValue().catch((e: unknown) => e);
+    const error = await screen.locator('#inner').inputValue().catch((e: unknown) => e);
     expect(error).toEqual(expect.any(Error));
   });
 
-  test('isEnabled and isDisabled should work', async ({ screen, browser }) => {
-    await browser.goto(content(`
+  test('isEnabled and isDisabled should work', async ({ screen }) => {
+    await screen.navigate(content(`
       <button disabled>button1</button>
       <button>button2</button>
       <div>div</div>
     `));
-    const div = browser.locator('div');
+    const div = screen.locator('div');
     expect(await div.isEnabled()).toBe(true);
     expect(await div.isDisabled()).toBe(false);
     const button1 = screen.getByText('button1', { exact: false });
@@ -69,31 +69,31 @@ test.describe('locator convenience', { platforms: ['web'], tags: ['playwright'] 
     expect(await button2.isDisabled()).toBe(false);
   });
 
-  test('isChecked should work', async ({ browser }) => {
-    await browser.goto(content(`<input type='checkbox' checked><div>Not a checkbox</div>`));
-    const element = browser.locator('input');
+  test('isChecked should work', async ({ screen }) => {
+    await screen.navigate(content(`<input type='checkbox' checked><div>Not a checkbox</div>`));
+    const element = screen.locator('input');
     expect(await element.isChecked()).toBe(true);
-    await browser.evaluate("() => { document.querySelector('input').checked = false; }");
+    await screen.evaluate("() => { document.querySelector('input').checked = false; }");
     expect(await element.isChecked()).toBe(false);
-    const error = await browser.locator('div').isChecked().catch((e: unknown) => e);
+    const error = await screen.locator('div').isChecked().catch((e: unknown) => e);
     expect(error).toEqual(expect.any(Error));
   });
 
-  test('isChecked should work for indeterminate input', async ({ browser }) => {
-    await browser.goto(content(`<input type="checkbox" checked>`));
-    await browser.evaluate("() => { document.querySelector('input').indeterminate = true; }");
+  test('isChecked should work for indeterminate input', async ({ screen }) => {
+    await screen.navigate(content(`<input type="checkbox" checked>`));
+    await screen.evaluate("() => { document.querySelector('input').indeterminate = true; }");
 
-    expect(await browser.locator('input').isChecked()).toBe(true);
-    await expect(browser.locator('input')).toBeChecked();
+    expect(await screen.locator('input').isChecked()).toBe(true);
+    await expect(screen.locator('input')).toBeChecked();
 
-    await browser.locator('input').uncheck();
+    await screen.locator('input').uncheck();
 
-    expect(await browser.locator('input').isChecked()).toBe(false);
-    await expect(browser.locator('input')).not.toBeChecked();
+    expect(await screen.locator('input').isChecked()).toBe(false);
+    await expect(screen.locator('input')).not.toBeChecked();
   });
 
-  test('allTextContents should work', async ({ browser }) => {
-    await browser.goto(content(`<div>A</div><div>B</div><div>C</div>`));
-    expect(await browser.locator('div').allTextContents()).toEqual(['A', 'B', 'C']);
+  test('allTextContents should work', async ({ screen }) => {
+    await screen.navigate(content(`<div>A</div><div>B</div><div>C</div>`));
+    expect(await screen.locator('div').allTextContents()).toEqual(['A', 'B', 'C']);
   });
 });

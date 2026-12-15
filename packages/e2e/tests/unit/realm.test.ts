@@ -18,7 +18,7 @@ const noop = async () => {};
 const FILE = { file: 'tests/realm.e2e.ts', absolutePath: '/project/tests/realm.e2e.ts' };
 
 function manager(runErrors: RunError[] = [], timeouts = { timeout: 1000, cleanupTimeout: 1000 }) {
-  return new RealmManager({ targetName: 'web', openSuiteHooks: plainSuiteHooks(), runErrors, redactTitle: (title) => title, ...timeouts });
+  return new RealmManager({ targetName: 'web', suiteHooks: plainSuiteHooks(), runErrors, redactTitle: (title) => title, ...timeouts });
 }
 
 /** The pairs still to run, as `leaveFinished` sees them: only the title path matters here. */

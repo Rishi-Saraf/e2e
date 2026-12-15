@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Deadline, type OperationContext } from '@e2e-dev/core/engine';
+import { Deadline, type EngineCall } from '@e2e-dev/core/engine';
 import { performAtPoint, withModifiers, type ActionContext } from '../../src/actions.ts';
 import { Budget } from '../../src/budget.ts';
 import type { Session } from '../../src/cdp/connection.ts';
@@ -21,8 +21,8 @@ function slowWindow(): { readonly window: AppWindow; readonly events: string[]; 
   return { window, events, answer: () => waiting.shift()?.() };
 }
 
-function operation(signal: AbortSignal): OperationContext {
-  return { signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+function operation(signal: AbortSignal): EngineCall {
+  return { signal, timeoutMs: 5000, origin: 'test' };
 }
 
 describe('withModifiers', () => {
@@ -119,6 +119,19 @@ describe('withModifiers', () => {
     await next;
     expect(ran).toBe(true);
   }, 5000);
+
+  it('keeps the turn of a gesture whose operation has the longest budget a timer takes', async () => {
+    const session = { send: () => new Promise<object>(() => undefined) } as unknown as Session;
+    const page = new PageTarget('target', session, 'about:blank');
+    void page.exclusive(() => page.keyboard.down('Shift'), new Deadline(2 ** 31 - 1));
+    let ran = false;
+    void page.exclusive(() => {
+      ran = true;
+      return Promise.resolve();
+    }, new Deadline(5000));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ran).toBe(false);
+  });
 
   it('lets no gesture past one still holding input, however soon a gesture queued behind it gives up', async () => {
     const session = { send: () => new Promise<object>(() => undefined) } as unknown as Session;

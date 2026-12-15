@@ -32,6 +32,7 @@ interface Swipe {
   readonly ref: string;
   readonly direction: string;
   readonly momentum: string | undefined;
+  readonly continuation?: true;
 }
 
 interface ScrollScript {
@@ -50,11 +51,11 @@ interface ScrollScript {
 }
 
 /** A screen over a fake engine that pages through `screens` one swipe at a time and logs every swipe. */
-function scrollScreen(script: ScrollScript) {
+async function scrollScreen(script: ScrollScript) {
   const swipes: Swipe[] = [];
   const current = (): readonly SemanticNode[] =>
     script.screens[Math.min(swipes.length, script.screens.length - 1)] ?? [];
-  const { screen, steps } = screenOver({
+  const { screen, steps } = await screenOver({
     // The root stays one node whatever is on screen, since a viewport swipe is addressed to it.
     observe: () => ({ root: { ref: ROOT, role: 'root', children: current() }, viewport: VIEWPORT }),
     locate: (expression) => resolveExpression(expression, current()),
@@ -71,7 +72,7 @@ function scrollScreen(script: ScrollScript) {
             }
             // A swipe resolves once the scroll it caused is on screen, a frame or more later.
             await sleep(SWIPE_MS);
-            swipes.push({ ref: ref.id, direction: action.direction, momentum: action.momentum });
+            swipes.push({ ref: ref.id, direction: action.direction, momentum: action.momentum, ...(action.continuation ? { continuation: true } : {}) });
           },
         }),
     timeoutMs: script.actionTimeout ?? 1_000,
@@ -90,7 +91,7 @@ afterEach(() => {
 
 describe('screen.scrollUntilVisible', () => {
   it('on a locator, swipes that node instead of the viewport, so a scroll container pages', async () => {
-    const { screen, swipes } = scrollScreen({ screens: [[feed()], [feed()], [feed(TARGET)]] });
+    const { screen, swipes } = await scrollScreen({ screens: [[feed()], [feed()], [feed(TARGET)]] });
     await screen.getByRole('list', { name: 'Feed' }).scrollUntilVisible(screen.getByText('Accept'));
     expect(swipes).toEqual([
       { ref: 'feed', direction: 'down', momentum: 'slow' },
@@ -99,16 +100,16 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('takes a direction and a momentum for the stride of each step, on the screen and on a locator', async () => {
-    const viewport = scrollScreen({ screens: [[], [TARGET]] });
+    const viewport = await scrollScreen({ screens: [[], [TARGET]] });
     await viewport.screen.scrollUntilVisible(viewport.screen.getByText('Accept'), { direction: 'up', momentum: 'none' });
     expect(viewport.swipes).toEqual([{ ref: 'root', direction: 'up', momentum: 'none' }]);
-    const { screen, swipes } = scrollScreen({ screens: [[feed()], [feed(TARGET)]] });
+    const { screen, swipes } = await scrollScreen({ screens: [[feed()], [feed(TARGET)]] });
     await screen.getByRole('list', { name: 'Feed' }).scrollUntilVisible(screen.getByText('Accept'), { direction: 'right', momentum: 'none' });
     expect(swipes).toEqual([{ ref: 'feed', direction: 'right', momentum: 'none' }]);
   });
 
   it('refuses an option it does not take before any swipe', async () => {
-    const { screen, swipes } = scrollScreen({ screens: [[], [TARGET]] });
+    const { screen, swipes } = await scrollScreen({ screens: [[], [TARGET]] });
     await expect(
       screen.scrollUntilVisible(screen.getByText('Accept'), invalid<ScrollOptions>({ speed: 'fast' })),
     ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
@@ -116,28 +117,30 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('returns at once when the target is already visible, with no swipe', async () => {
-    const { screen, swipes } = scrollScreen({ screens: [[TARGET]] });
+    const { screen, swipes } = await scrollScreen({ screens: [[TARGET]] });
     await screen.scrollUntilVisible(screen.getByText('Accept'));
     expect(swipes).toEqual([]);
   });
 
-  it('swipes down slowly at the observation root until the target appears, then stops', async () => {
-    const { screen, swipes } = scrollScreen({ screens: [[], [], [TARGET]] });
+  it('marks only repeat swipes within the same viewport search', async () => {
+    const { screen, swipes } = await scrollScreen({ screens: [[], [], [TARGET], [feed()]] });
     await screen.scrollUntilVisible(screen.getByText('Accept'));
+    await screen.scrollUntilVisible(screen.getByRole('list'));
     expect(swipes).toEqual([
       { ref: 'root', direction: 'down', momentum: 'slow' },
+      { ref: 'root', direction: 'down', momentum: 'slow', continuation: true },
       { ref: 'root', direction: 'down', momentum: 'slow' },
     ]);
   });
 
   it('keeps scrolling past a target the engine reports hidden', async () => {
-    const { screen, swipes } = scrollScreen({ screens: [[HIDDEN_TARGET], [HIDDEN_TARGET], [TARGET]] });
+    const { screen, swipes } = await scrollScreen({ screens: [[HIDDEN_TARGET], [HIDDEN_TARGET], [TARGET]] });
     await screen.scrollUntilVisible(screen.getByText('Accept'));
     expect(swipes).toHaveLength(2);
   });
 
   it('fails as LOCATOR_NOT_FOUND naming the locator once the deadline passes, and records the failed step', async () => {
-    const { screen, steps, swipes } = scrollScreen({ screens: [[]] });
+    const { screen, steps, swipes } = await scrollScreen({ screens: [[]] });
     await expect(screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 250 })).rejects.toMatchObject({
       code: 'LOCATOR_NOT_FOUND',
       message: 'target did not become visible while scrolling: getByText("Accept")',
@@ -156,7 +159,7 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('bounds a viewport swipe by its own deadline: a hung swipe is LOCATOR_NOT_FOUND within the scroll timeout, not the action timeout', async () => {
-    const { screen, steps } = scrollScreen({ screens: [[]], hang: true, actionTimeout: 5_000 });
+    const { screen, steps } = await scrollScreen({ screens: [[]], hang: true, actionTimeout: 5_000 });
     const started = Date.now();
     await expect(screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 250 })).rejects.toMatchObject({
       code: 'LOCATOR_NOT_FOUND',
@@ -168,7 +171,7 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('bounds a locator swipe by the same deadline', async () => {
-    const { screen, steps } = scrollScreen({ screens: [[feed()]], hang: true, actionTimeout: 5_000 });
+    const { screen, steps } = await scrollScreen({ screens: [[feed()]], hang: true, actionTimeout: 5_000 });
     const started = Date.now();
     await expect(
       screen.getByRole('list', { name: 'Feed' }).scrollUntilVisible(screen.getByText('Accept'), { timeout: 250 }),
@@ -186,7 +189,7 @@ describe('screen.scrollUntilVisible', () => {
   it('owns the outcome whichever timer fires first: a swipe timing out on the budget the deadline left it is LOCATOR_NOT_FOUND', async () => {
     // A swipe whose budget is the deadline's remainder, ending on the engine's
     // own clock a moment before this one reads the deadline as passed.
-    const { screen } = scrollScreen({ screens: [[]], hang: 110, actionTimeout: 5_000 });
+    const { screen } = await scrollScreen({ screens: [[]], hang: 110, actionTimeout: 5_000 });
     await expect(screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 200 })).rejects.toMatchObject({
       code: 'LOCATOR_NOT_FOUND',
       cause: expect.objectContaining({ code: 'OPERATION_TIMEOUT' }),
@@ -194,13 +197,13 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('still swipes with less than a poll interval of the budget left', async () => {
-    const { screen, swipes } = scrollScreen({ screens: [[], [TARGET]] });
+    const { screen, swipes } = await scrollScreen({ screens: [[], [TARGET]] });
     await screen.scrollUntilVisible(screen.getByText('Accept'), { timeout: 50 });
     expect(swipes).toEqual([{ ref: 'root', direction: 'down', momentum: 'slow' }]);
   });
 
   it('keeps an engine timeout far from the deadline as the action failure it is', async () => {
-    const { screen, steps } = scrollScreen({ screens: [[feed()]], hang: 20, actionTimeout: 5_000 });
+    const { screen, steps } = await scrollScreen({ screens: [[feed()]], hang: 20, actionTimeout: 5_000 });
     await expect(
       screen.getByRole('list', { name: 'Feed' }).scrollUntilVisible(screen.getByText('Accept'), { timeout: 30_000 }),
     ).rejects.toMatchObject({
@@ -214,7 +217,7 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('rejects a target that is not an e2e locator before recording a step', async () => {
-    const { screen, steps, swipes } = scrollScreen({ screens: [[TARGET]] });
+    const { screen, steps, swipes } = await scrollScreen({ screens: [[TARGET]] });
     await expect(screen.scrollUntilVisible(invalid<Locator>({}))).rejects.toMatchObject({
       code: 'INVALID_LOCATOR',
       message: 'scrollUntilVisible requires an e2e locator',
@@ -224,7 +227,7 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('on a locator, labels the step with the target, whose description carries the scope once', async () => {
-    const { screen, steps } = scrollScreen({ screens: [[feed()], [feed(TARGET)]] });
+    const { screen, steps } = await scrollScreen({ screens: [[feed()], [feed(TARGET)]] });
     const container = screen.getByRole('list', { name: 'Feed' });
     await container.scrollUntilVisible(container.getByText('Accept'));
     expect(steps.all()).toEqual([
@@ -237,9 +240,9 @@ describe('screen.scrollUntilVisible', () => {
   });
 
   it('needs the swipe action only once it has to scroll: a visible target passes on an engine without one', async () => {
-    const visible = scrollScreen({ screens: [[TARGET]], swipeable: false });
+    const visible = await scrollScreen({ screens: [[TARGET]], swipeable: false });
     await visible.screen.scrollUntilVisible(visible.screen.getByText('Accept'));
-    const absent = scrollScreen({ screens: [[]], swipeable: false });
+    const absent = await scrollScreen({ screens: [[]], swipeable: false });
     await expect(absent.screen.scrollUntilVisible(absent.screen.getByText('Accept'))).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
     });
@@ -248,13 +251,13 @@ describe('screen.scrollUntilVisible', () => {
 
 describe("a locator made by another target's screen", () => {
   const FOREIGN = "the one given belongs to another screen, another target, or another engine session";
-  const targets = () => ({
-    web: scrollScreen({ screens: [[TARGET]] }),
-    mobile: scrollScreen({ screens: [[TARGET]] }),
+  const targets = async () => ({
+    web: await scrollScreen({ screens: [[TARGET]] }),
+    mobile: await scrollScreen({ screens: [[TARGET]] }),
   });
 
   it('is refused by scrollUntilVisible before any step on either target', async () => {
-    const { web, mobile } = targets();
+    const { web, mobile } = await targets();
     await expect(web.screen.scrollUntilVisible(mobile.screen.getByText('Accept'))).rejects.toMatchObject({
       code: 'INVALID_LOCATOR',
       message: `scrollUntilVisible requires a locator made by this screen; ${FOREIGN}`,
@@ -264,8 +267,8 @@ describe("a locator made by another target's screen", () => {
     expect(mobile.swipes).toEqual([]);
   });
 
-  it('is refused by dragTo', () => {
-    const { web, mobile } = targets();
+  it('is refused by dragTo', async () => {
+    const { web, mobile } = await targets();
     expect(() => web.screen.getByText('Accept').dragTo(mobile.screen.getByText('Accept'))).toThrowError(
       expect.objectContaining({
         code: 'INVALID_LOCATOR',
@@ -275,8 +278,8 @@ describe("a locator made by another target's screen", () => {
     expect(web.steps.all()).toEqual([]);
   });
 
-  it('is refused by filter({ has })', () => {
-    const { web, mobile } = targets();
+  it('is refused by filter({ has })', async () => {
+    const { web, mobile } = await targets();
     expect(() => web.screen.getByRole('list').filter({ has: mobile.screen.getByText('Accept') })).toThrowError(
       expect.objectContaining({
         code: 'INVALID_LOCATOR',

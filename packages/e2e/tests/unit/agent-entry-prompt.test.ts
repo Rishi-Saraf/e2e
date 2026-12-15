@@ -1,46 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
-import { Deadline } from '@e2e-dev/core/lib/internal/time';
-import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
-import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
-import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
+import { attemptFixtures, type AttemptFixturesOptions } from '../helpers/attempt-fixtures.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 import { fakeCalls, installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { startWith } from '../helpers/fake-engine.ts';
 
 runAgentStepsOnFakeTime();
 
-/** A real fixture graph with an in-memory engine and no runner process or model provider. */
-function runtime(overrides: Partial<E2EConfig>, agentContext?: string, titlePath?: readonly string[]) {
-  const engine = defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([]) });
-  const config = resolveConfig(
-    { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
-    { projectRoot: process.cwd(), env: {} },
-  );
-  const signal = new AbortController().signal;
-  const steps = new StepRecorder('attempt');
-  const { fixtures } = createFixtures({
-    config,
-    target: config.targets[0]!,
-    session: createEngineSession({ engine, targetName: 'fake' }),
-    steps,
-    budget: new AttemptBudget(signal, new Deadline(10_000)),
-    runId: 'run',
-    attemptId: 'attempt',
-    attempt: { testId: 'test', attemptId: 'attempt', titlePath: titlePath ?? [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
-    priorSteps: () => steps.completed(),
-    agentContext,
-    saveSession: undefined,
-    models: new WorkerModels(() => {}),
-    contextOwner: { kind: 'none' },
-  });
-  return fixtures;
+/** The fixtures of one attempt on a blank screen. */
+async function runtime(config: Partial<E2EConfig>, options: Omit<AttemptFixturesOptions, 'config'> = {}) {
+  const engine = defineEngine({ name: 'fake', version: '1', platform: 'custom', start: startWith({ observe: async () => snapshot([]) }) });
+  return (await attemptFixtures(engine, { config, ...options })).fixtures;
 }
 
 const conclude = [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
@@ -48,36 +21,16 @@ const conclude = [{ toolName: 'complete_step', input: { status: 'passed', summar
 describe('the built-in agent from its agents entry', () => {
   it('puts system and context in the act prompt', async () => {
     const model = installFakeLoopModel(() => conclude);
-    const fixtures = runtime({ agents: { default: { model, system: 'Be careful.', context: 'Plans are called tiers.' } } });
+    const fixtures = await runtime({ agents: { default: { model, system: 'Be careful.', context: 'Plans are called tiers.' } } });
     await fixtures.agent.act('open billing');
     const system = loopCalls[0]!.system;
     expect(system).toContain('Be careful.');
     expect(system).toContain('Project context:\nPlans are called tiers.');
   });
 
-  it('tells the act loop to check a commit before it presses the control again', async () => {
-    const model = installFakeLoopModel(() => conclude);
-    const fixtures = runtime({ agents: { default: { model } } });
-    await fixtures.agent.act('save the product');
-    const system = loopCalls[0]!.system;
-    expect(system).toContain('Never repeat a commit, by any route (the same control, Enter in a field, another submit button), before you check whether the first press committed.');
-    expect(system).toContain('Press it again only when the check shows that the first press did not commit, such as an error you corrected,');
-    expect(system).toContain('or when the result reports only the keyboard closing: then the tap was spent closing the keyboard, so press again without that check.');
-    expect(system).toContain('A step that asks for several commits (add two items, send two messages) presses once for each.');
-    expect(system).toContain('while the check still shows the commit in progress, observe again instead of pressing.');
-    expect(system).toContain('When the check shows neither and nothing in progress, do not press it again: do any check the step itself asks for, then conclude.');
-    expect(system).toContain('Do not leave the screen (navigate, go back, open another page) to confirm a commit unless the step asks for that.');
-    expect(system).toContain('or to check whether a press that commits something went through (see below).');
-    expect(system).toContain('or when a press that commits something (a save, a submit, a delete) showed no confirmation.');
-    expect(system).not.toContain('means the decisive action did not land: act again');
-  });
-
   it('joins the context with the test-level agentContext', async () => {
     const model = installFakeLoopModel(() => conclude);
-    const fixtures = runtime(
-      { agents: { default: { model, context: 'Plans are called tiers.' } } },
-      'Billing lives under Settings.',
-    );
+    const fixtures = await runtime({ agents: { default: { model, context: 'Plans are called tiers.' } } }, { agentContext: 'Billing lives under Settings.' });
     await fixtures.agent.act('open billing');
     expect(loopCalls[0]!.system).toContain('Project context:\nPlans are called tiers.\nBilling lives under Settings.');
   });
@@ -85,8 +38,8 @@ describe('the built-in agent from its agents entry', () => {
   it("opens the act prompt with the test's title path and keeps the system message the same across tests", async () => {
     const model = installFakeLoopModel(() => conclude);
     const config = { agents: { default: { model, context: 'Plans are called tiers.' } } };
-    await runtime(config, 'Billing lives under Settings.', ['billing', 'upgrades the plan']).agent.act('open billing');
-    await runtime(config, 'Billing lives under Settings.', ['billing', 'downgrades the plan']).agent.act('open billing');
+    await (await runtime(config, { agentContext: 'Billing lives under Settings.', titlePath: ['billing', 'upgrades the plan'] })).agent.act('open billing');
+    await (await runtime(config, { agentContext: 'Billing lives under Settings.', titlePath: ['billing', 'downgrades the plan'] })).agent.act('open billing');
     expect(loopCalls[0]!.prompt).toMatch(/^Test: billing > upgrades the plan\n\nExecute this test step: open billing/u);
     expect(loopCalls[1]!.prompt).toMatch(/^Test: billing > downgrades the plan\n/u);
     expect(loopCalls[0]!.system).toContain('Project context:\nPlans are called tiers.\nBilling lives under Settings.');
@@ -96,7 +49,7 @@ describe('the built-in agent from its agents entry', () => {
 
   it('redacts the title per step, so a secret the collection missed never reaches the act prompt', async () => {
     const model = installFakeLoopModel(() => conclude);
-    const fixtures = runtime({ agents: { default: { model } }, secrets: { probe: 'hunter2-probe-value' } }, undefined, ['uses hunter2-probe-value']);
+    const fixtures = await runtime({ agents: { default: { model } }, secrets: { probe: 'hunter2-probe-value' } }, { titlePath: ['uses hunter2-probe-value'] });
     await fixtures.agent.act('open billing');
     expect(loopCalls[0]!.prompt).toMatch(/^Test: uses <secret:probe>\n/u);
     expect(JSON.stringify(loopCalls)).not.toContain('hunter2-probe-value');
@@ -105,8 +58,8 @@ describe('the built-in agent from its agents entry', () => {
   it('puts the title in a judgment prompt after its fixed request, outside its system message', async () => {
     const judge = installFakeModel(() => judgment(true, 'shown'));
     const config = { agents: { default: { model: judge } } };
-    await runtime(config, undefined, ['billing', 'upgrades the plan']).agent.assert('the plan is upgraded');
-    await runtime(config, undefined, ['billing', 'downgrades the plan']).agent.assert('the plan is downgraded');
+    await (await runtime(config, { titlePath: ['billing', 'upgrades the plan'] })).agent.assert('the plan is upgraded');
+    await (await runtime(config, { titlePath: ['billing', 'downgrades the plan'] })).agent.assert('the plan is downgraded');
     const [first, second] = [fakeCalls[0]!.prompt, fakeCalls[1]!.prompt];
     expect(first).toMatch(/\n\nTest: billing > upgrades the plan\n\n<instruction>\n/u);
     // Two tests share every line before their titles, so a provider can cache them.
@@ -117,7 +70,7 @@ describe('the built-in agent from its agents entry', () => {
 
   it("builds each agent from its own entry: another agent's system never leaks in", async () => {
     const model = installFakeLoopModel(() => conclude);
-    const fixtures = runtime({ agents: { default: { model, system: 'Be careful.' }, ux: { model, system: 'Review the layout.' } } });
+    const fixtures = await runtime({ agents: { default: { model, system: 'Be careful.' }, ux: { model, system: 'Review the layout.' } } });
     await fixtures.agent.act('open billing', { agent: 'ux' });
     expect(loopCalls[0]!.system).toContain('Review the layout.');
     expect(loopCalls[0]!.system).not.toContain('Be careful.');

@@ -51,22 +51,22 @@ matcher passar.
 
 `request` não envia os cookies do navegador. Para chamar a API como o usuário
 que o teste autenticou, envie em um cabeçalho os cookies que o navegador
-guarda para aquela URL. `browser` precisa de um alvo web:
+guarda para aquela URL. `context.cookies()` precisa de um alvo web:
 
 ```ts title="tests/orders-api.e2e.ts"
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/web';
 
-test('lists my orders', async ({ app, browser, request }) => {
+test('lists my orders', async ({ app, context, request }) => {
   await app.open('/sign-in');
   // ...sign in through the UI...
-  const cookies = await browser.cookies('/api/orders');
+  const cookies = await context.cookies('/api/orders');
   const headers = { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
   expect(await request.get('/api/orders', { headers })).toBeOK();
 });
 ```
 
-[`browser.cookies(url)`](/reference/web#cookies) retorna só os cookies que o
+[`context.cookies(url)`](/reference/web#cookies) retorna só os cookies que o
 navegador enviaria para aquela URL, então os de outro site, como os de um
 provedor de login, ficam fora do cabeçalho. Sem URL, ele retorna todos os
 cookies do navegador.
@@ -80,7 +80,7 @@ testes de API sem navegador, use um alvo com uma engine que não controla nada:
 import type { E2EConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
-const empty = defineEngine({ name: 'empty', version: '1.0.0', spiVersion: 1, platform: 'none' });
+const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' });
 
 export default {
   targets: [{ name: 'api', engine: empty }],

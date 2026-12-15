@@ -1,0 +1,342 @@
+---
+title: कस्टम एक्ज़ीक्यूटर
+description: "agent.act और agent.assert चलाने वाले एजेंट लूप को कस्टमाइज़ करें, या जब सिस्टम प्रॉम्प्ट और टूल काफ़ी न हों तो उसकी जगह अपना स्टेप एक्ज़ीक्यूटर लगाएँ।"
+"og:image": "https://e2e.com/docs/images/og/executors.png?v=283f7962bb"
+"twitter:image": "https://e2e.com/docs/images/og/executors.png?v=283f7962bb"
+---
+
+स्टेप एक्ज़ीक्यूटर किसी एजेंट के `agent.act` और `agent.assert` स्टेप चलाता है। जब
+`system` प्रॉम्प्ट और [प्रोजेक्ट टूल](/tools) काफ़ी न हों, तो अपना खुद का एक्ज़ीक्यूटर
+लिखें।
+
+| ऑप्शन | आप क्या लिखते हैं | रनर क्या संभालता है |
+| --- | --- | --- |
+| `e2e/agent` से `createToolLoopExecutor` | टूल और प्रॉम्प्ट। लूप सिर्फ़ `complete_step` जोड़ता है। | बजट, बार-बार एक जैसी कॉल पकड़ना, फ़ैसले, यूसेज का हिसाब, और डीबग ट्रांसक्रिप्ट |
+| `StepExecutor` | `runStep(ctx)`। मॉडल ऑप्शनल है, और `e2e` और `e2e/engine` के टाइप `ai` पैकेज के बिना भी कंपाइल हो जाते हैं। | स्टेप की डेडलाइन, रेडैक्शन के बाद वाले ऑब्ज़र्वेशन, जाँचे गए एक्शन, और फ़ैसले का रिकॉर्ड |
+
+दोनों में से किसी को भी एजेंट एंट्री में `executor` की तरह सेट करें। एंट्री अब भी
+`model`, `judge`, `context` और बजट पढ़ती है, और `system` और `tools` को रिजेक्ट कर देती
+है: इन्हें `createToolLoopExecutor` को पास करें। सीमित चॉइस लौटाने वाले प्रोवाइडर के
+लिए [डिसीज़न एक्ज़ीक्यूटर](/decision-models) देखें।
+
+## लूप यही रखें, शब्दावली बदलें
+
+इस एजेंट के पास दो टूल हैं: एक स्क्रीन पढ़ता है, और एक किसी नोड को उसकी id से टैप
+करता है।
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { createToolLoopExecutor } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+import { gateway, tool } from 'ai';
+import { z } from 'zod';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: {
+      model: gateway('openai/gpt-6-luna-fast'),
+      maxModelCalls: 15,
+      executor: createToolLoopExecutor({
+        name: 'tap-only',
+        system: 'Read the screen before acting. Tap controls by their id from the latest read.',
+        buildPrompt: (ctx) => ctx.step.instruction,
+        tools: (ctx, { guard }) => ({
+          read_screen: tool({
+            description: 'Read the screen as text, one node per line as #id role "name"',
+            inputSchema: z.object({}),
+            execute: () => guard(async () => (await ctx.observe()).text),
+          }),
+          tap: tool({
+            description: 'Tap a node by its id from the latest read_screen',
+            inputSchema: z.object({ id: z.string() }),
+            execute: ({ id }) =>
+              guard(async () => {
+                await ctx.actions.tap({ id: id.replace(/^#/, '') });
+                return `Tapped ${id}.`;
+              }),
+          }),
+        }),
+      }),
+    },
+  },
+} satisfies E2EConfig;
+```
+
+यह लूप हर स्टेप में ज़्यादा से ज़्यादा `maxModelCalls` मॉडल टर्न चलाता है। इसके लिए वह
+एंट्री का `model` या `createToolLoopExecutor({ model })` से मिला अपना मॉडल इस्तेमाल
+करता है। एक्ज़ीक्यूटर अपना `judge` भी ला सकता है। जब एंट्री वही ऑप्शन सेट करे, तो
+दोनों में एक ही प्रोवाइडर और मॉडल का नाम होना चाहिए, वरना कॉन्फ़िग लोड
+`INVALID_CONFIG` के साथ फ़ेल हो जाता है।
+
+`buildPrompt` एक स्ट्रिंग या मैसेज हिस्ट्री लौटाता है, और `prepareMessages` से आप टर्न
+के बीच हिस्ट्री छोटी कर सकते हैं या कोई स्टेप अटकने पर उसे पहले ही रोक सकते हैं। अगर
+कोई प्रोवाइडर कॉन्टेक्स्ट लेंथ की वजह से रिक्वेस्ट रिजेक्ट कर दे, तो लूप हिस्ट्री को
+कॉम्पैक्ट करके फ़ेल होने से पहले एक बार फिर कोशिश करता है (ऐसे असर्शन लूप के लिए
+`inconclusiveOnOverflow: true` सेट करें जिन्हें इसकी जगह अनिर्णीत होकर खत्म होना
+चाहिए)। स्टेप समेटे जाते समय `guard()` नई टूल कॉल रोक देता है और एरर को टेक्स्ट के
+तौर पर मॉडल को वापस दिखाता है। `ctx.actions` के ज़रिए चलने वाले एक्शन ऑथराइज़्ड होते
+हैं, बजट में गिने जाते हैं और रिकॉर्ड होते हैं, ताकि वे हर उस इंजन पर
+[रीप्ले कैश](/cache) के साथ काम कर सकें जो इन एक्शन को सपोर्ट करता है।
+
+अपने टूल के साथ बिल्ट-इन एक्शन भी रखने के लिए टूलसेट में
+`createGrammarTools(ctx, { guard })` को स्प्रेड करें। यह टारगेट का इंजन जिन वर्ब को
+सपोर्ट करता है, उनके लिए बिल्ट-इन एजेंट के एक्शन टूल लौटाता है, और हर रिज़ल्ट बताता
+है कि स्क्रीन पर क्या बदला। `BASE_RULES` उन टूल के लिए बिल्ट-इन एजेंट की गाइडेंस है;
+अपने `system` की शुरुआत इसी से करें।
+
+```ts
+import { BASE_RULES, createGrammarTools, createToolLoopExecutor } from 'e2e/agent';
+
+createToolLoopExecutor({
+  name: 'with-inbox',
+  system: `${BASE_RULES}\n\nCheck the inbox with read_inbox when a step mentions an email.`,
+  buildPrompt: (ctx) => ctx.step.instruction,
+  tools: (ctx, { guard }) => ({ ...createGrammarTools(ctx, { guard }), read_inbox: readInbox }),
+});
+```
+
+लूप के बाहर ग्रामर टूल एक `ScreenOutput` लौटाता है: टेक्स्ट, या स्क्रीनशॉट के साथ
+टेक्स्ट। जब कोई टूल ऐसा एरर थ्रो करे जिसे `isRuntimeHardStop(error)` मानता है, तो
+स्टेप खत्म करें और उस एरर को फिर से थ्रो करें।
+
+जो टूल `ctx.actions` के बाहर काम करता है, जैसे आपके टेस्ट API की कोई कॉल, वह अपनी
+बॉडी को `ctx.budgets.runTool({ name, mutates })` में रैप करता है। यह एक एक्शन स्लॉट
+लेता है और नतीजा रिकॉर्ड करता है। `runTool` के अंदर `ctx.actions` या `ctx.observe`
+कॉल न करें: कॉल खुद के ही पीछे इंतज़ार करती रह जाती है और डेडलॉक हो जाता है।
+
+## एक्ज़ीक्यूटर बदलें
+
+यह एक्ज़ीक्यूटर कोई मॉडल इस्तेमाल नहीं करता और सिर्फ़ एक असर्शन सपोर्ट करता है,
+`agent.assert('the screen says Ready')`। कोई भी दूसरा स्टेप ब्लॉक्ड फ़ैसला लौटाता
+है।
+
+```ts title="e2e.config.ts"
+import type { E2EConfig, StepExecutor } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+const scripted: StepExecutor = {
+  name: 'scripted',
+  version: '1',
+  cache: 'off',
+  async runStep(ctx) {
+    if (ctx.step.kind !== 'assert' || ctx.step.instruction !== 'the screen says Ready') {
+      return {
+        status: 'blocked',
+        errorCode: 'AUTOMATION_UNSUPPORTED',
+        summary: 'This executor only checks whether the screen says Ready.',
+      };
+    }
+    const screen = await ctx.observe();
+    const ready = screen.text.includes('Ready');
+    return {
+      status: ready ? 'passed' : 'failed',
+      summary: ready ? 'The screen says Ready.' : 'Ready is absent from the screen.',
+    };
+  },
+};
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: { default: { executor: scripted } },
+} satisfies E2EConfig;
+```
+
+## कॉन्टेक्स्ट में क्या होता है
+
+| मेंबर | यह क्या है |
+| --- | --- |
+| `ctx.step` | `kind`, निर्देश, पैरामीटर, और अटेम्प्ट की टाइमलाइन में `index`। निर्देश या किसी पैरामीटर में कॉन्फ़िगर किए गए सीक्रेट की वैल्यू `<secret:name>` दिखती है। `secrets.get()` का हैंडल सिर्फ़ नाम वाले प्लेसहोल्डर के तौर पर आता है जिसे `typeSecret` भरता है |
+| `ctx.observe({ tree, pixels })` | रेडैक्शन के बाद वाला स्क्रीन टेक्स्ट, ऑप्शनल नोड ट्री और मास्क्ड स्क्रीनशॉट के साथ |
+| `ctx.actions` | जाँचे गए और रिकॉर्ड होने वाले एक्शन: `tap`, `doubleTap`, `longPress`, `secondaryTap`, `hover`, `type`, `typeSecret`, `press`, `select`, `check`, `drag`, `scrollTo`, `scrollUntil`, `upload`, `scroll`, `navigate`, `back`, `resize`, `switchTab`, `closeTab`, और नीचे दिए गए पॉइंट और कीबोर्ड एक्शन |
+| `ctx.target` | टारगेट का `name`, `platform`, और `verbs`, यानी वे एक्शन जो उसका इंजन सपोर्ट करता है। मॉडल को सिर्फ़ यही दें। जब `tap`, `doubleTap`, और `secondaryTap` `{ modifiers }` लेते हों, तो `tapModifiers` `true` होता है |
+| `ctx.signal` | कैंसलेशन पर, स्टेप की डेडलाइन पर, या किसी और हार्ड स्टॉप पर अबॉर्ट होता है। जो काम इसे अनदेखा करता है, उसे डेडलाइन रोक नहीं सकती |
+| `ctx.replayedPrefix` | तब सेट होता है जब कैश रीप्ले ने स्टेप का कुछ हिस्सा पहले चला दिया हो। [रीप्ले कैश](#replay-cache) देखें |
+| `ctx.model`, `ctx.providerOptions` | सेट होने पर एजेंट का कॉन्फ़िगर किया हुआ मॉडल और `providerOptions` |
+| `ctx.agentContext` | एजेंट का `context` और साथ में टेस्ट का `agentContext` |
+| `ctx.ledger` | टेस्ट के पूरे हो चुके स्टेप |
+| `ctx.attempt` | टेस्ट और अटेम्प्ट की id, टेस्ट का `titlePath` (`e2e run` के बाहर खाली), रीट्राई इंडेक्स, अबॉर्ट सिग्नल, और एक `memory` मैप जो कभी रिपोर्ट नहीं होता |
+| `ctx.budgets` | कस्टम टूल (`runTool`) और मॉडल कॉल (`recordModelCall`) का हिसाब |
+| `ctx.attachTranscript(text)` | `--debug` के तहत मॉडल ट्रांसक्रिप्ट को `log` आर्टिफ़ैक्ट की तरह अटैच करता है। इसे आख़िर में एक बार कॉल करें |
+| `ctx.attachTurns(turns)` | स्टेप पर मॉडल टर्न का काटकर छोटा किया गया रिकॉर्ड (`{ index, calls, outcome }`) रखता है। रिपोर्ट में फ़ेल हुए स्टेप के नीचे आख़िरी टर्न दिखते हैं |
+| `ctx.attachScreenshot(pixels, label)` | ऑब्ज़र्व किए गए पिक्सल को स्टेप के `screenshot` आर्टिफ़ैक्ट की तरह रखता है और उसकी रिपोर्ट id के साथ रिज़ॉल्व होता है |
+
+`tapAt(point)` और `hoverAt(point)` इंजन का कोऑर्डिनेट एक्शन कॉल करते हैं, या अगर
+इंजन में वह न हो तो उस पॉइंट पर लिस्ट में मौजूद कंट्रोल पर एक्शन करते हैं।
+`dragAt(from, to)` इंजन के `dragTo` पॉइंटर काइंड से दोनों पॉइंट के बीच ड्रैग करता है।
+इसके बिना, जिस इंजन में `dragTo` एक्शन हो वह तब id से ड्रैग करता है जब दोनों पॉइंट दो
+अलग-अलग लिस्टेड कंट्रोल पर पड़ते हैं। कोई भी दूसरा `dragAt` `UNSUPPORTED_CAPABILITY`
+के साथ फ़ेल होता है। `swipeAt(from, to)` `swipeTo` पॉइंटर काइंड से दोनों पॉइंट के बीच
+स्वाइप करता है। इसका शुरुआती पॉइंट `tapAt` की तरह रिकॉर्ड होता है, और रीप्ले वहीं से
+पाथ बनाए रखता है। `swipeAt` `e2e` 0.27.0 से उपलब्ध है। `hitTest(point)` बिना कोई
+एक्शन किए किसी पॉइंट पर मौजूद कंट्रोल ढूँढता है। जिन इंजनों में कीबोर्ड होता है वे
+फ़ोकस्ड कंट्रोल के लिए `typeText`, `pressKey` और `dismissKeyboard` जोड़ते हैं।
+`upload(target, paths)` प्रोजेक्ट-रिलेटिव पाथ और
+[अपलोड पॉलिसी](/reference/agent#action-tools) में दी गई `sample:` फ़ाइलें लेता है,
+प्रोजेक्ट रूट से बाहर के या छिपे हुए पाथ को `POLICY_DENIED` से मना करता है, और न
+मिलने वाली फ़ाइल पर `INVALID_ARGUMENT` देता है।
+
+ऑब्ज़र्वेशन का `keyboardVisible` बताता है कि ऑन-स्क्रीन कीबोर्ड दिख रहा है या नहीं,
+और जब इंजन यह न बता पाए तो यह फ़ील्ड नहीं होता।
+
+जब सिमैंटिक कैप्चर फ़ेल हो जाता है, तो ऑब्ज़र्वेशन में `treeUnavailable: true` सेट
+होता है, `tree` नहीं होता, और अगर पॉलिसी इसकी इजाज़त दे तो एक स्क्रीनशॉट शामिल होता
+है। पहले की नोड id इनवैलिड हो जाती हैं, और ट्री न होना यह साबित नहीं करता कि कोई
+कंट्रोल मौजूद नहीं है।
+
+## एक्ज़ीक्यूटर क्या संभालता है
+
+`act` और `assert` एजेंट के `maxSteps`, `maxModelCalls` और `timeout` के साथ `runStep`
+तक पहुँचते हैं। `assert` पर `vision` सिर्फ़ तब `ctx.step.vision` में आता है जब
+एक्ज़ीक्यूटर `vision: true` डिक्लेयर करे; वरना कॉल `UNSUPPORTED_CAPABILITY` के साथ
+फ़ेल हो जाती है। `screenshot` ऑप्शन आपके फ़ैसले के बाद भी सबूत अटैच करता है।
+
+`act` कॉल के `tools` (`e2e` 0.27.0 से उपलब्ध) पर भी यही नियम लागू होता है: वे
+`ctx.step.tools` में सिर्फ़ तब आते हैं जब एक्ज़ीक्यूटर `tools: true` डिक्लेयर करे।
+इन्हें अपने मॉडल को
+`createProjectTools(ctx, ctx.step.tools ?? {})` से दें। यह इन्हें स्टेप के हिसाब के
+तहत चलाता है, और रीड-ओनली कॉल को बिल्ट-इन एजेंट वाले
+[कैश्ड रन के नियमों](/tools#cached-runs) से रीप्ले होने देता है। जब लौटाए गए किसी टूल
+में `toModelOutput` हो, तो आपके मॉडल को दिखने वाला रिज़ल्ट रेंडर करने के लिए उसे कॉल
+करें।
+
+`waitFor` और `extract` एजेंट के `judge` या `model` पर बिल्ट-इन परख इस्तेमाल करते हैं।
+अगर दोनों में से कोई भी कॉन्फ़िगर न हो, तो वे एक्ज़ीक्यूटर के ऑप्शनल
+`answer(question)` तक पहुँचते हैं: e2e रेडैक्शन के बाद वाली स्क्रीन और निर्देश को
+टेक्स्ट के तौर पर भेजता है, और जब कॉल में `vision` माँगा गया हो तो `images` में
+स्क्रीनशॉट भी भेजता है, फिर वापस आने वाले JSON की जाँच करता है। `answer` न होने पर वे
+`MODEL_UNAVAILABLE` के साथ फ़ेल हो जाते हैं। यह JSON सीधा हो सकता है या `json` टैग
+वाले या बिना टैग वाले कोड फ़ेंस में। `e2e` 0.27.0 से यह टैग `jsonc` भी हो सकता है,
+और दोनों में से कोई भी टैग किसी भी लेटर केस में हो सकता है, जैसे `JSON`। टैग को
+तीन बैकटिक के ठीक बाद, बिना स्पेस के लिखें: ```` ``` json ```` से शुरू होने वाला जवाब
+जाँच में फ़ेल हो जाता है, और कमेंट वाला `jsonc` जवाब भी।
+
+```ts
+const own: StepExecutor = {
+  name: 'house-brain',
+  runStep,
+  async answer({ system, prompt, signal }) {
+    return { text: await complete(system, prompt, signal) };
+  },
+};
+```
+
+[`e2e explore`](/explore) ऐसे एक्ज़ीक्यूटर पर चलता है जिसमें `extend(extension)` हो।
+`extend` एक्ज़ीक्यूटर की एक कॉपी लौटाता है, जो `extension.system` मानती है और
+`extension.tools` देती है। `e2e/agent` से मिलने वाला `createProjectTools(ctx, tools)`
+उन टूल को स्टेप के हिसाब के तहत चलाता है। `extend` न होने पर explore एक्ज़ीक्यूटर की
+जगह बिल्ट-इन एजेंट चलाता है।
+
+## फ़ैसला
+
+एक समरी के साथ `passed`, `failed`, या `blocked` लौटाएँ। ब्लॉक्ड फ़ैसले के लिए एक एरर
+कोड ज़रूरी है, और पास हुए फ़ैसले में कोई कोड नहीं होता। कोड की लिस्ट
+[एजेंट स्टेप कैसे काम करते हैं](/agent-steps#how-a-step-ends) में है।
+`STEP_BUDGET_EXHAUSTED`, `STEP_TIMEOUT`, या `CANCELLED` तभी लौटाएँ जब वह बजट खत्म हो
+गया हो, डेडलाइन बीत गई हो, या टेस्ट कैंसल हुआ हो। रनर इनके किसी भी दूसरे इस्तेमाल को,
+और कोड वाले किसी पास हुए फ़ैसले को, `MODEL_OUTPUT_INVALID` के साथ मना कर देता है।
+
+जिस मॉडल को आपका एक्ज़ीक्यूटर खुद चलाता है, उसके लिए `e2e/agent` से मिलने वाला
+`createVerdictTool(ctx.step.kind)` बिल्ट-इन एजेंट का `complete_step` है। मॉडल को
+इसका `tool` और `VERDICT_RULES` दें, फिर `verdict()` लौटाएँ। `act` स्टेप पर यह फ़ेल
+हुए फ़ैसले से `ASSERTION_INCONCLUSIVE` हटा देता है।
+
+## रीप्ले कैश
+
+`StepExecutor` पर `cache` तय करता है कि उसके `act` स्टेप [रीप्ले कैश](/cache) कैसे
+इस्तेमाल करते हैं। `assert` स्टेप कभी कैश नहीं होते।
+
+डिफ़ॉल्ट `'inherit'` कॉन्फ़िगर किए गए कैश मोड के हिसाब से चलता है: रिकॉर्ड किया गया
+स्टेप `runStep` कॉल किए बिना रीप्ले हो जाता है। `'off'` न कभी रीप्ले करता है और न
+रिकॉर्ड। इसे तब इस्तेमाल करें जब एक्ज़ीक्यूटर की अपनी हिस्ट्री या मेमोरी ही असली आधार
+हो।
+
+जब रीप्ले बीच में रुक जाता है, तो e2e `ctx.replayedPrefix` के साथ `runStep` कॉल करता
+है, जिसमें रीप्ले हो चुके एक्शन और रीप्ले रुकने की वजह होती है। उन्हें दोहराए बिना
+मौजूदा स्क्रीन से आगे बढ़ें। जब रीप्ले ने `ctx.step.tools` के रीड-ओनली टूल चलाए हों,
+तो `ctx.replayedPrefix.replayedActions` में हर कॉल की एंट्री में टूल का ट्रिम किया
+हुआ JSON आउटपुट भी होता है, बशर्ते उसमें कोई सीक्रेट न हो।
+
+कैश `ctx.actions` के ज़रिए हुए एक्शन (`createGrammarTools` के टूल भी) रिकॉर्ड करता
+है, और `ctx.step.tools` के वे रीड-ओनली टूल भी जो
+`createProjectTools(ctx, ctx.step.tools ?? {})` से दिए गए हों, `@e2e-dev/acp` के
+`claudeCode()` और `codex()` जैसे एक्ज़ीक्यूटर में भी। `e2e` 0.27.0 से कैश सिर्फ़ नाम
+से तय करता है कि एक्ज़ीक्यूटर की कोई रीड-ओनली टूल कॉल रीप्ले हो सकती है या नहीं। अगर
+`createProjectTools` से रैप किए गए किसी रीड-ओनली टूल का नाम `agent.act` कॉल या एजेंट
+के कॉन्फ़िग के किसी टूल जैसा ही हो, तो कैश उसे उसी टूल की कॉल के रूप में रिकॉर्ड
+करता है, और रीप्ले उस नाम का स्टेप वाला टूल चलाता है। एक्ज़ीक्यूटर कोई भी दूसरा टूल
+खुद लाए, तो उसकी पहली कॉल पर रिकॉर्डिंग एक गैप के साथ खत्म हो जाती है, चाहे उसका
+`mutates` कुछ भी हो: किसी दूसरे नाम का टूल, `extend({ tools })` से आया टूल, सीधी
+`ctx.budgets.runTool` कॉल, या `createToolLoopExecutor` में जोड़ा गया कोई भी दूसरा
+टूल। कस्टम एक्ज़ीक्यूटर वाले एजेंट के कोई कॉन्फ़िगर किए गए `tools` नहीं होते, इसलिए
+सिर्फ़ `agent.act` के टूल ही मैच हो सकते हैं। पहले के रिलीज़ सिर्फ़ `mutates: true`
+कॉल पर गैप छोड़ते थे, और कस्टम लूप टूल वाले स्टेप पूरे रीप्ले करते थे। एंट्री की key
+कॉन्फ़िगर किए गए एजेंट और उसके कॉन्टेक्स्ट से बनती है, एक्ज़ीक्यूटर से नहीं, इसलिए
+किसी एजेंट का एक्ज़ीक्यूटर बदलने पर उसकी एंट्री बनी रहती हैं।
+
+## पेज को खुद चलाएँ
+
+वेब इंजन पर `@e2e-dev/web` से मिलने वाला `surfaceOf(handle)` आपको मौजूदा अटेम्प्ट का
+`Page` और `BrowserContext` देता है। किसी एक्टिव अटेम्प्ट के बाहर, या ऐसे हैंडल पर जिस
+पर कोई टारगेट नहीं चल रहा, दोनों एक्सेसर `INVALID_STATE` थ्रो करते हैं, और जब कोई पेज
+खुला न हो तो `page()` भी यही थ्रो करता है।
+
+```ts
+import type { E2EConfig, StepExecutor } from 'e2e';
+import { web, surfaceOf } from '@e2e-dev/web';
+
+const engine = web();
+const own: StepExecutor = {
+  name: 'own-tools',
+  version: '1',
+  cache: 'off',
+  async runStep(ctx) {
+    const page = surfaceOf(engine)!.page();   // the page app.open() navigated
+    await ctx.budgets.runTool({ name: 'click', mutates: true }, () =>
+      page.getByRole('button', { name: 'Save' }).click(),
+    );
+    return { status: 'passed', summary: 'saved' };
+  },
+};
+
+export default {
+  targets: [{ engine, app: { url: 'http://localhost:3000' } }],
+  agents: { default: { executor: own } },
+} satisfies E2EConfig;
+```
+
+सीधी Playwright कॉल एक्शन ऑथराइज़ेशन और रीप्ले कैश को छोड़ देती हैं, और कोई आर्टिफ़ैक्ट
+नहीं बनातीं। स्टेप की डेडलाइन और फ़ैसले का रिकॉर्ड फिर भी लागू रहते हैं।
+
+## प्रोवाइडर key
+
+एक्ज़ीक्यूटर जो कुछ भी लौटाता है, रन उसमें से एनवायरनमेंट में मिली
+[प्रोवाइडर key](/reference/security#provider-keys) छिपा देता है। बाकी मामलों के लिए
+`e2e/agent` के ये पाँच फ़ंक्शन हैं:
+
+| फ़ंक्शन | इस्तेमाल |
+| --- | --- |
+| `registerProviderKey(name, value)` | ऐसी key जिससे आपका एजेंट साइन इन करता है और जो किसी लिस्टेड वेरिएबल में नहीं है, जैसे उसकी अपनी लॉगिन फ़ाइल से पढ़ी गई key। इसके बाद से यह `<secret:name>` दिखती है। `name` में अक्षर, अंक, `_`, `.`, और `-` चलते हैं; 20 कैरेक्टर से छोटी, 8,192 से बड़ी, या जो स्ट्रिंग न हो ऐसी वैल्यू को वैसे ही छोड़ दिया जाता है। |
+| `registerProviderKeys(env)` | जिस एनवायरनमेंट के साथ आप एजेंट शुरू करते हैं, उसके लिस्टेड वेरिएबल, जब वह रन का अपना एनवायरनमेंट न हो। |
+| `redactSecrets(text)` | ऐसा टेक्स्ट जिसे आप लौटाने से पहले छोटा करते हैं या कहीं सेव रखते हैं। पहले छिपाएँ: आधी key मैच नहीं होती। |
+| `redactProviderKeys(text)` | ऐसा टेक्स्ट जिसे रन पहले ही रेडैक्ट कर चुका है, जैसे `answer` का सवाल, ठीक बाहर जाने से पहले: इसमें सिर्फ़ अभी तक पता चली प्रोवाइडर key छिपाई जाती हैं। |
+| `redactStepText(ctx, text)` | ऐसा टेक्स्ट जो आप अपने एजेंट को भेजते हैं और जिसे रन ने नहीं बनाया, जैसे आपके अपने `system` वाला प्रॉम्प्ट: इसमें स्टेप के सीक्रेट और अभी तक पता चली प्रोवाइडर key छिपाई जाती हैं, न कि ऐसी कोई वैल्यू जो किसी पिछले टेस्ट में पता चली हो। टेक्स्ट बाहर जाने से ठीक पहले इसे कॉल करें। |
+
+कोड में key के साथ बनाया गया मॉडल भी उसे `e2e.config.ts` में रजिस्टर कर सकता है:
+
+```ts
+import { registerProviderKey } from 'e2e/agent';
+
+registerProviderKey('llm-key', apiKey);
+```
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="agent रेफ़रेंस" icon="wand-magic-sparkles" href="/reference/agent">
+    हर मेथड, ऑप्शन, और बजट।
+  </Card>
+  <Card title="इंजन लिखना" icon="plug" href="/writing-an-engine">
+    किसी दूसरे प्लेटफ़ॉर्म के लिए सपोर्ट जोड़ें।
+  </Card>
+</CardGroup>

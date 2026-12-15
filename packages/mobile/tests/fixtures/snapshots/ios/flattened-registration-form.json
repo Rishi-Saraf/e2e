@@ -1,161 +1,128 @@
 {
   "nodes": [
     {
-      "type": "Application",
-      "enabled": true,
-      "hittable": false,
       "index": 0,
-      "depth": 0,
-      "rect": {
-        "y": 0,
-        "height": 874,
-        "width": 402,
-        "x": 0
-      },
+      "type": "Application",
+      "role": "UIApplication",
       "label": "e2e Benchmark",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 402,
+        "height": 874
+      },
+      "enabled": true,
+      "depth": 0,
+      "pid": 16000,
+      "hittable": false,
       "ref": "e1",
       "kind": "application"
     },
     {
-      "parentIndex": 0,
-      "type": "Other",
-      "enabled": true,
-      "hittable": true,
       "index": 1,
-      "depth": 1,
-      "rect": {
-        "y": 0,
-        "height": 874,
-        "width": 402,
-        "x": 0
-      },
-      "label": "Benchmark Examples",
-      "ref": "e2",
-      "kind": "other"
-    },
-    {
-      "identifier": "Flattened Registration Form",
+      "parentIndex": 0,
       "type": "NavigationBar",
-      "parentIndex": 1,
-      "enabled": true,
-      "hittable": true,
-      "index": 2,
-      "depth": 2,
+      "role": "UINavigationBar",
+      "identifier": "Flattened Registration Form",
       "rect": {
-        "width": 402,
-        "y": 62,
         "x": 0,
+        "y": 62,
+        "width": 402,
         "height": 54
       },
-      "label": "Benchmark Examples",
-      "ref": "e3",
+      "enabled": true,
+      "depth": 1,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e2",
       "kind": "navigation-bar"
     },
     {
-      "identifier": "BackButton",
+      "index": 2,
+      "parentIndex": 1,
       "type": "Button",
-      "parentIndex": 2,
-      "enabled": true,
-      "hittable": true,
-      "index": 3,
-      "depth": 3,
+      "role": "UIAccessibilityBackButtonElement",
+      "subrole": "UIAccessibilityElement",
+      "label": "Benchmark Examples",
+      "identifier": "BackButton",
       "rect": {
         "x": 16,
         "y": 62,
         "width": 44,
         "height": 44
       },
-      "label": "Benchmark Examples",
-      "ref": "e4",
+      "enabled": true,
+      "depth": 2,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e3",
       "kind": "button"
     },
     {
-      "hittable": true,
+      "index": 3,
+      "parentIndex": 1,
+      "type": "StaticText",
+      "role": "UILabel",
+      "label": "Flattened Registration Form",
       "rect": {
+        "x": 90.33333333333331,
         "y": 73.66666666666666,
-        "height": 20.66666666666667,
         "width": 221.33333333333331,
-        "x": 90.33333333333331
+        "height": 20.66666666666667
       },
       "enabled": true,
-      "index": 4,
-      "label": "Flattened Registration Form",
-      "depth": 3,
-      "type": "StaticText",
-      "parentIndex": 2,
-      "ref": "e5",
+      "depth": 2,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e4",
       "kind": "text"
     },
     {
-      "hittable": true,
-      "label": "Vertical scroll bar, 2 pages",
-      "enabled": true,
-      "index": 5,
+      "index": 4,
+      "parentIndex": 0,
+      "type": "ScrollView",
+      "role": "RCTEnhancedScrollView",
+      "subrole": "UIScrollView",
       "rect": {
         "x": 0,
         "y": 116,
         "width": 402,
         "height": 758
       },
-      "depth": 2,
+      "enabled": true,
+      "depth": 1,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e5",
+      "kind": "scroll-area"
+    },
+    {
+      "index": 5,
+      "parentIndex": 4,
       "type": "Other",
-      "parentIndex": 1,
+      "role": "RCTViewComponentView",
+      "subrole": "UIView",
+      "label": "Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multiple pages, matching the production app this scenario was distilled from., CREATE ACCOUNT, More filler content below the primary action: support links, privacy policy, and terms and conditions would normally live here. It pads the scroll extent so off-screen estimation has something to measure.",
+      "rect": {
+        "x": 0,
+        "y": 116,
+        "width": 402,
+        "height": 758
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 16000,
+      "hittable": true,
       "ref": "e6",
       "kind": "other"
     },
     {
-      "hittable": true,
-      "label": "Create your benchmark account, First name, Last name, Email address, Set password, Passwords must contain a minimum of 8 characters. By signing up you confirm you have read the benchmark terms. This filler paragraph exists so the form spans roughly two screens and the scroll indicator reports multiple pages, matching the production app this scenario was distilled from., CREATE ACCOUNT, More filler content below the primary action: support links, privacy policy, and terms and conditions would normally live here. It pads the scroll extent so off-screen estimation has something to measure.",
-      "enabled": true,
       "index": 6,
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "width": 402,
-        "height": 758
-      },
-      "depth": 3,
+      "parentIndex": 4,
       "type": "Other",
-      "parentIndex": 5,
-      "ref": "e7",
-      "kind": "other"
-    },
-    {
-      "hittable": true,
-      "enabled": true,
-      "index": 7,
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "width": 402,
-        "height": 758
-      },
-      "depth": 4,
-      "type": "ScrollView",
-      "parentIndex": 6,
-      "ref": "e8",
-      "kind": "scroll-area",
-      "inheritsLabel": true
-    },
-    {
-      "hittable": true,
-      "enabled": true,
-      "index": 8,
-      "rect": {
-        "x": 0,
-        "y": 116,
-        "width": 402,
-        "height": 758
-      },
-      "depth": 5,
-      "type": "Other",
-      "parentIndex": 7,
-      "ref": "e9",
-      "kind": "other",
-      "inheritsLabel": true
-    },
-    {
-      "hittable": true,
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Vertical scroll bar, 2 pages",
+      "value": "0%",
       "rect": {
         "x": 369,
         "y": 144,
@@ -163,17 +130,19 @@
         "height": 668
       },
       "enabled": true,
-      "index": 9,
-      "label": "Vertical scroll bar, 2 pages",
-      "value": "0%",
-      "depth": 5,
-      "type": "Other",
-      "parentIndex": 7,
-      "ref": "e10",
+      "depth": 2,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e7",
       "kind": "other"
     },
     {
-      "hittable": true,
+      "index": 7,
+      "parentIndex": 4,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Horizontal scroll bar, 1 page",
+      "value": "0%",
       "rect": {
         "x": 62,
         "y": 807,
@@ -181,16 +150,57 @@
         "height": 30
       },
       "enabled": true,
-      "index": 10,
+      "depth": 2,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e8",
+      "kind": "other"
+    },
+    {
+      "index": 8,
+      "parentIndex": 4,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
+      "label": "Vertical scroll bar, 2 pages",
+      "value": "0%",
+      "rect": {
+        "x": 369,
+        "y": 144,
+        "width": 30,
+        "height": 668
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e9",
+      "kind": "other"
+    },
+    {
+      "index": 9,
+      "parentIndex": 4,
+      "type": "Other",
+      "role": "_UIScrollViewScrollIndicator",
       "label": "Horizontal scroll bar, 1 page",
       "value": "0%",
-      "depth": 5,
-      "type": "Other",
-      "parentIndex": 7,
-      "ref": "e11",
+      "rect": {
+        "x": 62,
+        "y": 807,
+        "width": 278,
+        "height": 30
+      },
+      "enabled": true,
+      "depth": 2,
+      "pid": 16000,
+      "hittable": true,
+      "ref": "e10",
       "kind": "other"
     }
   ],
+  "viewport": {
+    "width": 402,
+    "height": 874
+  },
   "truncated": false,
   "appName": "dev.e2e.benchmark",
   "appBundleId": "dev.e2e.benchmark"

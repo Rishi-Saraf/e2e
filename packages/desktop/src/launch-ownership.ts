@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { EngineError } from '@e2e-dev/core/engine';
-import type { DesktopDriver } from './driver.ts';
+import { abortError, type DesktopDriver } from './driver.ts';
 import type { DesktopPlatform } from './options.ts';
 
 const execFileAsync = promisify(execFile);
@@ -267,7 +267,7 @@ async function keepOnlyRecord(directory: string): Promise<void> {
  * of time, before the kill sends none: the caller gave the app up as running, and keeps it to quit again.
  */
 export async function killed(pids: readonly number[], until: number, signal: AbortSignal): Promise<boolean> {
-  if (pids.length > 0 && signal.aborted) throw new EngineError('CANCELLED', 'quitting the app was cancelled before it was killed', { retryable: false });
+  if (pids.length > 0 && signal.aborted) throw abortError(signal, 'quitting the app before it was killed');
   if (pids.length > 0 && Date.now() >= until) throw new EngineError('OPERATION_TIMEOUT', 'quitting the app ran out of time before it was killed', { retryable: false });
   for (const pid of pids) {
     try {

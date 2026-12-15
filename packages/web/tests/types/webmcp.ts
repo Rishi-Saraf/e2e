@@ -1,4 +1,4 @@
-/** Compile-time assertions for `browser.webmcp` and the `webmcp` option. */
+/** Compile-time assertions for `context.webmcp` and the `webmcp` option. */
 import type { Browser, WebMcpTool, WebOptions } from '../../src/index.ts';
 import type { JsonValue } from '@e2e-dev/core';
 

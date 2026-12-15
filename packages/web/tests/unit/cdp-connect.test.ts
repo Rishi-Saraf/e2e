@@ -1,52 +1,34 @@
 /**
  * The CDP-attach seam without a real browser: the factory rejects a non-chromium
- * browser, and `init` fails cleanly when the endpoint resolver yields nothing.
+ * browser, and a worker's start fails cleanly when the endpoint resolver yields nothing.
  * The end-to-end attach against a live Chrome is in tests/integration.
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { EngineInitInfo } from '@e2e-dev/core/engine';
 import { web, type WebConnectOptions } from '../../src/index.ts';
-import { PlaywrightSurface } from '../../src/surface.ts';
-
-function initInfo(signal = new AbortController().signal): EngineInitInfo {
-  return {
-    runId: 'run-cdp',
-    targetName: 'web',
-    projectRoot: '/project',
-    app: { site: 'localhost' },
-    env: {},
-    headed: false,
-    workerSlot: 0,
-    signal,
-    log: () => undefined,
-  };
-}
+import { isPersistent, persistentContextLimit } from '../../src/options.ts';
+import { webSettings } from '../../src/worker.ts';
+import { startWorker } from '../helpers/harness.ts';
 
 describe('web({ connect })', () => {
-  it('declares persistent recovery without context replacement capabilities, and names why a reset is refused', async () => {
-    const engine = web({ connect: { cdpEndpoint: () => 'ws://localhost:0', reconnectEndpoint: () => 'ws://localhost:0' } });
-    expect(engine.state).toBeUndefined();
-    await expect(engine.session!.reset!({ timeoutMs: 1_000, signal: new AbortController().signal, runId: 'run-connect', attemptId: 'a1', origin: 'test' })).rejects.toMatchObject({
+  it('rides a persistent context with persistent recovery, and names why a reset is refused', () => {
+    const settings = webSettings({ connect: { cdpEndpoint: () => 'ws://localhost:0', reconnectEndpoint: () => 'ws://localhost:0' } }, undefined);
+    expect(isPersistent(settings)).toBe(true);
+    expect(persistentContextLimit(settings)).toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
-      message: 'app.clearState() is unavailable with connect.reconnectEndpoint: it replaces the browser context, and the attempt rides one persistent context',
+      message: 'context.storage.clear() is unavailable with connect.reconnectEndpoint: it replaces the browser context, and the context rides one persistent context',
     });
-    expect(engine.session?.restart).toBeTypeOf('function');
   });
 
-  it('names why a second context is refused on the persistent one, and hands a fresh handle without it', () => {
-    const cdpEndpoint = (): string => 'ws://localhost:0';
-    expect(() => web({ connect: { cdpEndpoint, reconnectEndpoint: cdpEndpoint } }).sibling!()).toThrow(expect.objectContaining({
-      code: 'UNSUPPORTED_CAPABILITY',
-      message: 'context.create() is unavailable with connect.reconnectEndpoint: it makes a second browser context, and the attempt rides one persistent context',
-    }));
-    expect(web({ connect: { cdpEndpoint } }).sibling!()).toMatchObject({ name: 'web' });
+  it('creates contexts it can replace on an attach without persistent recovery', () => {
+    expect(isPersistent(webSettings({ connect: { cdpEndpoint: () => 'ws://localhost:0' } }, undefined))).toBe(false);
   });
 
   it('rejects creation-time credentials, headers, user agent, locale, and time zone with persistent recovery', () => {
     const connect = { cdpEndpoint: () => 'ws://localhost:0', reconnectEndpoint: () => 'ws://localhost:0' };
     expect(() => web({ connect, headers: { 'x-preview': 'synthetic' } })).toThrow(/persistent context/);
-    expect(() => web({ connect, basicAuth: { username: 'user', password: 'synthetic' } })).toThrow(/persistent context/);
+    expect(() => web({ connect }).validate!({ url: 'https://app.test', basicAuth: { username: 'user', password: 'synthetic' } }, {}))
+      .toThrow(/persistent context; app.basicAuth requires/);
     expect(() => web({ connect, userAgent: 'synthetic playwright' })).toThrow(/persistent context/);
     expect(() => web({ connect, locale: 'de-DE' })).toThrow(/persistent context; locale requires/);
     expect(() => web({ connect, timezoneId: 'Europe/Berlin' })).toThrow(/persistent context; timezoneId requires/);
@@ -80,39 +62,37 @@ describe('web({ connect })', () => {
   });
 });
 
-describe('PlaywrightSurface CDP attach', () => {
-  it('fails init with ENGINE_FAILURE when the endpoint resolves empty or the resolver throws, without touching a browser', async () => {
-    const empty = new PlaywrightSurface({ connect: { cdpEndpoint: () => '   ' } });
-    await expect(empty.init(initInfo())).rejects.toMatchObject({
+describe('a worker attaching over CDP', () => {
+  it('fails start with ENGINE_FAILURE when the endpoint resolves empty or the resolver throws, without touching a browser', async () => {
+    await expect(startWorker({ connect: { cdpEndpoint: () => '   ' } })).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       retryable: false,
       message: expect.stringContaining('connect.cdpEndpoint resolved to an empty CDP endpoint'),
     });
-    const throwing = new PlaywrightSurface({
+    const throwing = {
       connect: {
-        cdpEndpoint: () => {
+        cdpEndpoint: (): string => {
           throw new Error('vault down');
         },
       },
-    });
-    await expect(throwing.init(initInfo())).rejects.toMatchObject({
+    };
+    await expect(startWorker(throwing)).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining('vault down'),
     });
   });
 
-  it('hands the init signal to the resolver and cancels promptly while it is still pending', async () => {
+  it('hands the start signal to the resolver and cancels promptly while it is still pending', async () => {
     const controller = new AbortController();
     let seen: AbortSignal | undefined;
-    const surface = new PlaywrightSurface({
+    const pending = startWorker({
       connect: {
         cdpEndpoint: (signal) => {
           seen = signal;
           return new Promise<string>(() => undefined);
         },
       },
-    });
-    const pending = surface.init(initInfo(controller.signal));
+    }, { signal: controller.signal });
     await vi.waitFor(() => expect(seen).toBeDefined());
     expect(seen!.aborted).toBe(false);
     controller.abort();
@@ -124,15 +104,15 @@ describe('PlaywrightSurface CDP attach', () => {
     const controller = new AbortController();
     controller.abort();
     let resolved = 0;
-    const surface = new PlaywrightSurface({
+    const options = {
       connect: {
-        cdpEndpoint: () => {
+        cdpEndpoint: (): string => {
           resolved += 1;
           return 'ws://localhost:0';
         },
       },
-    });
-    await expect(surface.init(initInfo(controller.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
+    };
+    await expect(startWorker(options, { signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(resolved).toBe(0);
   });
 });

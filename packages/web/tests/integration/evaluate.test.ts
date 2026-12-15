@@ -1,44 +1,33 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright-core';
-import type { EngineFixtureContext } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture, type Browser } from '../../src/browser.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { Browser } from '../../src/browser.ts';
+import { selectorNode } from '../../src/locators.ts';
+import { browserOf, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
-describe('browser.evaluate error boundaries', () => {
-  const surface = new PlaywrightSurface({});
-  const artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-evaluate-'));
-  const signal = new AbortController().signal;
+describe('screen.evaluate error boundaries', () => {
+  let worker: WebWorker;
+  let opened: OpenedHandle;
   let page: Page;
   let browser: Browser;
 
   beforeAll(async () => {
-    await surface.init({ runId: 'evaluate', targetName: 'web', projectRoot: process.cwd(),
-      app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+    ({ worker } = await startWorker());
   });
 
   beforeEach(async () => {
-    await surface.startAttempt({ attemptId: 'evaluate', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
-    page = await surface.ensurePage();
-    browser = createBrowserFixture(surface, {
-      operation: () => ({ signal, timeoutMs: 1_000, runId: 'evaluate', attemptId: 'evaluate', origin: 'test' }),
-      expectable: (target: object) => target,
-      // The recorder is the harness's concern; these tests exercise evaluate's error boundaries only.
-      fixture: (_name: string, target: object) => target,
-    } as unknown as EngineFixtureContext);
+    opened = await openHandle(worker);
+    page = await opened.handle.ensurePage();
+    browser = browserOf(opened.handle, [], { action: 1_000 });
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    await surface.endAttempt({ signal, timeoutMs: 5_000 });
+    await opened.close();
   });
 
   afterAll(async () => {
-    await surface.dispose({ signal, timeoutMs: 5_000 });
-    rmSync(artifactsDir, { recursive: true, force: true });
+    await worker.dispose({ signal: AbortSignal.timeout(5_000) });
   });
 
   it.each([
@@ -129,8 +118,7 @@ describe('browser.evaluate error boundaries', () => {
   it('fails a later evaluate and a locate as EVALUATE_FAILED once the page replaced Map', async () => {
     await page.setContent('<div>cart</div><script>window.Map = 1;</script>');
     await expect(browser.evaluate('() => 1')).rejects.toMatchObject({ code: 'EVALUATE_FAILED' });
-    const operation = { signal, timeoutMs: 5_000, runId: 'evaluate', attemptId: 'evaluate', origin: 'test' as const };
-    await expect(surface.locate({ kind: 'selector', selector: 'div' }, operation))
+    await expect(opened.handle.locate(selectorNode('div'), call({ timeoutMs: 5_000 })))
       .rejects.toMatchObject({ code: 'EVALUATE_FAILED', category: 'test' });
   });
 

@@ -1,0 +1,258 @@
+---
+title: फ़िक्स्चर लिखना
+description: "हर टेस्ट से पहले टेस्ट डेटा और बाकी रिसोर्स बनाने, और टेस्ट के बाद उन्हें क्लीन अप करने के लिए test.extend से टेस्ट फ़िक्स्चर लिखें, चाहे टेस्ट फ़ेल ही क्यों न हो जाए।"
+"og:image": "https://e2e.com/docs/images/og/fixtures.png?v=a85d0155da"
+"twitter:image": "https://e2e.com/docs/images/og/fixtures.png?v=a85d0155da"
+---
+
+फ़िक्स्चर एक ऐसी वैल्यू है जो टेस्ट को मिलती है। इसे टेस्ट से पहले सेट अप किया जाता है
+और टेस्ट के बाद टियरडाउन, चाहे टेस्ट फ़ेल ही क्यों न हो जाए। इसे टेस्ट डेटा
+बनाने के लिए इस्तेमाल करें। साइन इन करने के लिए इसकी जगह
+[सेव किया हुआ सेशन](/authentication) इस्तेमाल करें।
+
+## एक फ़ाइल में फ़िक्स्चर डिफ़ाइन करें
+
+अपने इंजन के `test` को एक्सटेंड करें और उसे एक्सपोर्ट करें। फ़िक्स्चर `agent` इस्तेमाल
+कर सकता है, इसलिए वह [लक्ष्यों](/core-concepts#goals) के ज़रिए ऐप से ही अपना डेटा बना
+सकता है:
+
+```ts title="tests/fixtures.ts" expandable
+import { test as base } from '@e2e-dev/web';
+import { expect, unique } from 'e2e';
+
+export const test = base.extend<{ project: string; task: string }>({
+  /** A fresh project, created and deleted through the app. */
+  project: async ({ app, agent, screen }, use) => {
+    const name = `Launch plan ${Date.now()}`;
+    await app.open('/projects');
+    await agent.act('create a project named {name}', { params: { name: unique(name) } });
+    await expect(screen.getByRole('heading', name)).toBeVisible();
+    await use(name);
+    await app.open('/projects');
+    await agent.act('delete the project {name}', { params: { name: unique(name) } });
+    await expect(screen.getByRole('link', name)).toBeHidden();
+  },
+  /** One task in that project. Deleting the project deletes it too. */
+  task: async ({ project, agent, screen }, use) => {
+    const title = 'Write the announcement';
+    await agent.act('add a task {title} to the project {project}', { params: { title, project } });
+    await expect(screen.getByRole('checkbox', title)).toBeVisible();
+    await use(title);
+  },
+});
+```
+
+`await use(value)` से पहले का कोड सेटअप है, और उसके बाद का कोड टियरडाउन। अपनी टेस्ट
+फ़ाइलों में एक्सटेंड किया हुआ `test` इंपोर्ट करें:
+
+```ts title="tests/tasks.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('completes a task', { session: 'admin' }, async ({ screen, task }) => {
+  await screen.getByRole('checkbox', task).check();
+  await expect(screen.getByRole('checkbox', task)).toBeChecked();
+});
+```
+
+फ़िक्स्चर चलने से पहले सेव किया हुआ सेशन रीस्टोर हो जाता है।
+
+<Note>
+फ़िक्स्चर में लिखे एजेंट स्टेप हर उस टेस्ट के लिए चलते हैं जो उसे इस्तेमाल करता है।
+अगर आपके ऐप में टेस्ट API है, तो `fetch` कॉल ज़्यादा तेज़ होती है।
+</Note>
+
+## एक फ़िक्स्चर को दूसरे पर बनाएँ
+
+फ़िक्स्चर अपने पहले पैरामीटर में उन फ़िक्स्चर के नाम लेता है जिनकी उसे ज़रूरत है, और
+e2e पहले उन्हें सेट अप करता है। `task`, `project` का नाम लेता है, इसलिए जो टेस्ट
+`task` का नाम लेता है उसे एक प्रोजेक्ट भी मिलता है। टियरडाउन उल्टे क्रम में चलता है।
+
+फ़िक्स्चर उस `test` के फ़िक्स्चर का नाम ले सकता है जिसे वह एक्सटेंड करता है, और अपने
+साथ डिक्लेयर किए गए फ़िक्स्चर का भी, किसी भी क्रम में। जिसे किसी की ज़रूरत नहीं, वह
+`({}, use)` लेता है।
+
+## सिर्फ़ वही सेट अप करें जिसका टेस्ट नाम ले
+
+e2e कोई फ़िक्स्चर सिर्फ़ उसी टेस्ट के लिए सेट अप करता है जो उसका नाम लेता है: टेस्ट
+बॉडी में, `beforeEach` या `afterEach` हुक में, या किसी दूसरे फ़िक्स्चर में जिसे वह
+टेस्ट इस्तेमाल करता है। जो टेस्ट किसी फ़िक्स्चर का नाम नहीं लेता, उसके लिए कोई फ़िक्स्चर
+सेट अप नहीं होता, इसलिए एक ही `test` में पूरे सूट के सारे फ़िक्स्चर रखे जा सकते हैं।
+
+पहले पैरामीटर को डीस्ट्रक्चर करके फ़िक्स्चर के नाम लें। e2e नाम वहीं से पढ़ता है,
+इसलिए `async (fixtures) => {}` और रेस्ट प्रॉपर्टी (`{ app, ...rest }`) फ़ाइल कलेक्ट
+होते समय फ़ेल हो जाते हैं।
+
+## हर टेस्ट के लिए फ़िक्स्चर चलाएँ
+
+जिस फ़िक्स्चर की टेस्ट को ज़रूरत हो, लेकिन टेस्ट उसका नाम न ले, जैसे डेटा रीसेट करने वाला
+फ़िक्स्चर, उस पर `auto: true` सेट करें:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend<{ cleanData: void }>({
+  cleanData: [async ({ app }, use) => {
+    await fetch(`${app.baseUrl}/api/test/reset`, { method: 'POST' });
+    await use();
+  }, { auto: true }],
+});
+```
+
+`{ scope: 'worker', auto: true }` के साथ यह हर वर्कर के लिए एक बार चलता है।
+
+## बिल्ट-इन फ़िक्स्चर एक्सटेंड करें
+
+किसी बिल्ट-इन फ़िक्स्चर, जैसे `app` या `device`, के आसपास कोड चलाने के लिए फ़िक्स्चर
+को वही नाम दें। फ़ंक्शन के अंदर इस नाम से बिल्ट-इन फ़िक्स्चर ही मिलता है। जो टेस्ट और
+हुक उसका नाम लेते हैं, उन्हें वही वैल्यू मिलती है जो आप `use` को पास करते हैं:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend({
+  device: async ({ device }, use) => {
+    await device?.setPermission('camera', 'deny');
+    await use(device);
+  },
+});
+```
+
+यह ओवरराइड एक टेस्ट फ़िक्स्चर है, इसलिए हर उस टेस्ट के लिए चलता है जो `device`
+इस्तेमाल करता है। इसे हर वर्कर के लिए एक बार चलाने और `beforeAll` में इस्तेमाल करने
+के लिए `[fn, { scope: 'worker' }]` की तरह डिफ़ाइन करें।
+[फ़िक्स्चर एक्सटेंड करना](/reference/test#extending-a-fixture) देखें।
+
+## एक ही टेस्ट वेब और मोबाइल पर चलाएँ
+
+आप एक ही टेस्ट ऐसे टारगेट पर चला सकते हैं जिनके इंजन अलग-अलग फ़िक्स्चर देते हैं।
+उदाहरण के लिए, वेब और iOS टारगेट वाले कॉन्फ़िग में वेब पर `device` की वैल्यू
+`undefined` होती है।
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [
+    { engine: web(), app: { url: 'http://localhost:3000' } },
+    { engine: mobile({ platform: 'ios' }), app: { bundleId: 'com.example.app' } },
+  ],
+} as const satisfies E2EConfig;
+```
+
+कॉन्फ़िग का इन्फ़र किया हुआ टाइप बनाए रखने के लिए `as const satisfies E2EConfig` या
+[`defineConfig`](/reference/config#defineconfig) इस्तेमाल करें।
+`const config: E2EConfig` जैसे टाइप एनोटेशन के साथ `typeof config` सादा `E2EConfig`
+रह जाता है, इसलिए टारगेट के टाइप इन्फ़र नहीं होते। अगर आप वह टाइप
+`test.extend<{}, {}, typeof config>()` को पास करें, तो टाइप एरर आएगा।
+
+`test.extend` के तीसरे टाइप आर्गुमेंट में `typeof config` पास करें। `device` को
+`Device` तक नैरो करने के लिए `platform === 'ios'` चेक करें:
+
+```ts title="tests/fixtures.ts"
+import { test as base } from 'e2e';
+import type config from '../e2e.config.ts';
+
+export const test = base.extend<{ signedOut: void }, {}, typeof config>({
+  /** Signs the app out. On iOS, the keychain is cleared first, since `app.clearState()` doesn't clear it. */
+  signedOut: async ({ app, platform, device }, use) => {
+    if (platform === 'ios') {
+      await device.clearKeychain();
+    }
+
+    await app.clearState();
+    await use();
+  },
+});
+```
+
+टेस्ट पर `platforms` देने से उसके फ़िक्स्चर उन्हीं टारगेट के हिसाब से टाइप होते हैं जो
+उसे चलाते हैं:
+
+```ts title="tests/menu.e2e.ts"
+import { test } from './fixtures.ts';
+
+test('closes the menu with Escape', { platforms: ['web'] }, async ({ browser }) => {
+  await browser.keyboard.press('Escape');
+});
+```
+
+अगर आप [`device` को एक्सटेंड](#extend-a-built-in-fixture) करते हैं, तो आपका ओवरराइड
+वेब पर भी कॉल होता है, जहाँ `device` की वैल्यू `undefined` होती है।
+
+## पूरे वर्कर में फ़िक्स्चर शेयर करें
+
+वर्कर फ़िक्स्चर हर वर्कर और टारगेट के लिए एक बार सेट अप होता है (उसे इस्तेमाल करने वाले
+पहले टेस्ट या सूट हुक पर) और वर्कर के बंद होने पर टियरडाउन होता है। इसे ऐसे डेटाबेस,
+सर्वर या API क्लाइंट के लिए इस्तेमाल करें जो कई टेस्ट में शेयर होता है। इसे
+`{ scope: 'worker' }` के साथ डिक्लेयर करें और दूसरे टाइप आर्गुमेंट में इसका टाइप दें:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend<{}, { database: Database }>({
+  database: [async ({}, use) => {
+    const database = await startDatabase();
+    await use(database);
+    await database.stop();
+  }, { scope: 'worker' }],
+});
+```
+
+वर्कर फ़िक्स्चर हर टेस्ट से ज़्यादा समय तक चलता है, इसलिए इसे सिर्फ़ वर्कर फ़िक्स्चर ही
+दिखते हैं: अपने जैसे वर्कर फ़िक्स्चर, और वे [बिल्ट-इन फ़िक्स्चर](/reference/test#fixtures)
+जिनका स्कोप उस टारगेट पर वर्कर है।
+
+शेयर्ड वर्कर फ़िक्स्चर ऐसे मॉड्यूल में डिक्लेयर करें जिसे आपकी टेस्ट फ़ाइलें इंपोर्ट
+करती हैं। रनर किसी फ़ेल हुए टेस्ट के बाद, और हर सीरियल ग्रुप और सेटअप टेस्ट के लिए टेस्ट
+फ़ाइल को दोबारा लोड करता है, और Node.js पर किसी मॉड्यूल के हुक रजिस्टर करने के लिए उसे
+दोबारा लोड करता है। हर रनटाइम इन रीलोड को अलग तरह से संभालता है:
+
+- Node.js पर फ़िक्स्चर रजिस्ट्रेशन सिंक्रोनस रखें। फ़िक्स्चर मॉड्यूल या उसकी किसी
+  डिपेंडेंसी में टॉप-लेवल `await` होने से रीलोड पर एक और सेटअप चल सकता है, जबकि
+  पहला इंस्टेंस अभी एक्टिव हो। असिंक्रोनस सेटअप को फ़िक्स्चर फ़ंक्शन के अंदर await
+  करें। रीलोड पर फ़िक्स्चर की वैल्यू बनी रहती है, मॉड्यूल के वेरिएबल नहीं, इसलिए शेयर्ड
+  स्टेट को टेस्ट तक फ़िक्स्चर की वैल्यू के ज़रिए पहुँचाएँ।
+- Node.js पर अलग-अलग URL क्वेरी या फ़्रैगमेंट वाले ES मॉड्यूल इंपोर्ट में से हर एक को
+  अपना अलग फ़िक्स्चर इंस्टेंस मिलता है। अगर उसी प्रोसेस में e2e के किसी पुराने वर्शन ने
+  मॉड्यूल लोडर पहले रजिस्टर कर दिया हो, तो वर्कर फ़िक्स्चर फ़ाइल पाथ से पहचाने जाते
+  हैं, और वे इंपोर्ट एक ही इंस्टेंस शेयर कर सकते हैं। मिक्स्ड-वर्शन के केस
+  [वर्कर फ़िक्स्चर](/reference/test#worker-fixtures) में दिए हैं।
+- Node.js पर कोई दूसरा मॉड्यूल `resolve` हुक, जो एक लोड से अगले लोड में मॉड्यूल का URL
+  अलग तरह से बदल दे, फ़िक्स्चर को फिर से सेट अप कर सकता है जबकि पहला इंस्टेंस अभी
+  एक्टिव हो। जिस केस से बचना है, वह
+  [वर्कर फ़िक्स्चर](/reference/test#worker-fixtures) में दिया है।
+- Bun पर टेस्ट फ़ाइल में डिक्लेयर किए गए वर्कर फ़िक्स्चर को हर बार नया इंस्टेंस मिलता
+  है जब Bun उस फ़ाइल को दोबारा लोड करता है। पुराना इंस्टेंस वर्कर खत्म होने तक सेट अप
+  रहता है।
+
+## हुक में फ़िक्स्चर पढ़ें
+
+फ़िक्स्चर के टाइप पाने के लिए हुक को अपने एक्सटेंड किए हुए `test` पर रजिस्टर करें। हुक
+अपने फ़िक्स्चर के नाम ठीक वैसे ही लेता है जैसे टेस्ट लेता है:
+
+```ts
+test.beforeEach(async ({ screen, project }) => {
+  await expect(screen.getByRole('heading', project)).toBeVisible();
+});
+```
+
+`beforeAll` और `afterAll` को सिर्फ़ वर्कर फ़िक्स्चर मिलते हैं। डिवाइस दो टेस्ट के बीच
+अपना स्टेट बनाए रखता है, इसलिए मोबाइल पर बिल्ट-इन फ़िक्स्चर `device`, `app` और
+`screen` भी वर्कर फ़िक्स्चर होते हैं। ब्राउज़र टेस्ट को नया कॉन्टेक्स्ट मिलता है, इसलिए
+UI सेटअप `beforeEach` में रखें। हर [बिल्ट-इन फ़िक्स्चर](/reference/test#fixtures) का
+स्कोप देखें।
+
+## जब कोई फ़िक्स्चर फ़ेल हो जाए
+
+सेटअप में एरर आने पर टेस्ट `beforeEach` में फ़ेल हो जाता है, और जो `afterEach` हुक
+फ़ेल हुए फ़िक्स्चर का नाम लेता है वह स्किप हो जाता है। टियरडाउन में आने वाला एरर
+`afterEach` में रिपोर्ट होता है। [ग़लतियों की पूरी लिस्ट](/reference/test#your-own-fixtures)
+देखें।
+
+## आगे
+
+<CardGroup cols={2}>
+  <Card title="test रेफ़रेंस" icon="code" href="/reference/test#your-own-fixtures">
+    फ़िक्स्चर का कॉन्ट्रैक्ट, टाइप, और हर फ़ेलियर।
+  </Card>
+  <Card title="ऑथेंटिकेशन" icon="key" href="/authentication">
+    सेशन एक बार सेव करें और हर टेस्ट में रीस्टोर करें।
+  </Card>
+</CardGroup>

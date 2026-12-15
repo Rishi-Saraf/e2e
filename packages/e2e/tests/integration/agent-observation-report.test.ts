@@ -6,6 +6,7 @@ import { installFakeLoopModel } from '../helpers/fake-loop-model.ts';
 import { installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { resultByTitle, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
+import { startWith } from '../helpers/fake-engine.ts';
 
 const SUITE = `import { test } from 'e2e';
 
@@ -39,9 +40,8 @@ describe('agent observation report fields', () => {
     const engine = defineEngine({
       name: 'truncated-observation-fixture',
       version: '1',
-      spiVersion: 1,
+      start: startWith({ observe: async () => truncatedSnapshot() }),
       platform: 'fixture',
-      observe: async () => truncatedSnapshot(),
     });
     const model = installFakeLoopModel(() => [
       { toolName: 'complete_step', input: { status: 'passed', summary: 'the result is visible' } },

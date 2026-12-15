@@ -16,8 +16,6 @@ import { machineInfo, runnerInfo, type RunnerInfo } from './run-context.ts';
 import { summarizeResults } from './summary.ts';
 import type { SkipInfo } from '@e2e-dev/core/lib/run/records';
 import { expectedFailureOf, someSkippedAfterFailure } from '@e2e-dev/core/lib/run/records';
-import { describeTarget, type TargetProvenance } from '@e2e-dev/core/lib/run/provision';
-import type { EngineSpiVersion } from '@e2e-dev/core/lib/engine/contract';
 import type {
   ArtifactRecord,
   AttemptRecord,
@@ -56,7 +54,6 @@ export interface BuildReportOptions {
   results: readonly ResultRecord[];
   serialGroups: readonly SerialGroupRecord[];
   runErrors: readonly RunError[];
-  targetProvenance: ReadonlyMap<string, TargetProvenance>;
   /** The exploration record of an `e2e explore` run; absent for a test run. */
   explore?: ReportExplore | undefined;
   /** The commit the code under test came from; absent outside git and CI. */
@@ -69,6 +66,8 @@ export interface BuildReportOptions {
   filters?: readonly ReportFilter[] | undefined;
   /** The one shard of the selection the run ran (`--shard 2/3`); absent when the run was not sharded. */
   shard?: ReportShard | undefined;
+  /** How hard the runner machine worked while tests ran; absent when no sample was taken. */
+  systemLoad?: ReportSystemLoad | undefined;
 }
 
 /** One shard of a run split `total` ways, `index` counted from 1. */
@@ -95,6 +94,30 @@ export interface ReportMergeShard {
   changes?: ReportChanges | undefined;
   /** The source shard's `run.filters`, when present. */
   filters?: readonly ReportFilter[] | undefined;
+  /** The source shard's `run.systemLoad`, when present. */
+  systemLoad?: ReportSystemLoad | undefined;
+}
+
+/** How hard the runner machine worked while tests ran. */
+export interface ReportSystemLoad {
+  /** Peak concurrent workers observed while tests executed. */
+  workers: number;
+  /** Logical CPUs visible to the runner (`os.availableParallelism()`). */
+  cpus: number;
+  /** Samples taken while tests executed. */
+  samples: number;
+  /** Share of samples where at least one resource crossed its saturation threshold (0-100, integer). */
+  saturatedPercent: number;
+  /** Peak CPU utilization observed across samples (0-100, integer). */
+  peakCpuPercent: number;
+  /** Highest per-sample p99 event-loop lag in milliseconds (integer >= 0). */
+  peakEventLoopDelayMs: number;
+  /** Peak memory utilization observed (0-100, integer); present when the OS reports available memory accurately (Linux, Windows). */
+  peakMemoryPercent?: number | undefined;
+  /** Highest share of cgroup CPU quota periods throttled (0-100, integer); present on Linux containers with a CPU quota. */
+  peakCgroupThrottledPercent?: number | undefined;
+  /** Present when the runner judged load high enough to risk flaky tests, explaining what saturated. */
+  warning?: string | undefined;
 }
 
 /** Source-shard provenance on a report produced by `e2e merge-reports`. */
@@ -236,7 +259,7 @@ export interface ReportStep {
   kind: StepRecord['kind'];
   api: string;
   label: string;
-  /** The session the step ran on when it is not the test's own: one the test opened with `launch()`. */
+  /** The context the step ran on when it is not the test's own: one the test made with `context.create()`. */
   actor?: string | undefined;
   /** The index of the `test.step` the step ran inside; absent for a step outside one. */
   parent?: number | undefined;
@@ -398,10 +421,7 @@ export interface ReportTarget {
   /** Origin of the target's declared app URL; absent for a surface without one. */
   baseOrigin?: string;
   environment: string;
-  engine: { name: string; version: string; spiVersion: EngineSpiVersion };
-  capabilities: readonly string[];
-  artifactCapabilities: readonly string[];
-  stateCapability: boolean;
+  engine: { name: string; version: string };
 }
 
 /**
@@ -499,6 +519,8 @@ export interface Report1Document {
      * absent on an unmerged run.
      */
     merge?: ReportMerge | undefined;
+    /** How hard the runner machine worked while tests ran; absent when no sample was taken. */
+    systemLoad?: ReportSystemLoad | undefined;
     targets: readonly ReportTarget[];
     serialGroups: readonly ReportSerialGroup[];
     results: readonly ReportResult[];
@@ -690,13 +712,7 @@ function expectedFailureField(result: ResultRecord): Pick<ReportResult, 'expecte
   return mark === undefined ? {} : { expectedFailure: { reason: mark.reason } };
 }
 
-function serializeTarget(
-  config: ResolvedConfig,
-  target: ResolvedTarget,
-  provenance: TargetProvenance | undefined,
-): ReportTarget {
-  // Provenance exists for every selected target; an unselected one is
-  // described from its declaration the same way.
+function serializeTarget(target: ResolvedTarget): ReportTarget {
   return {
     ...obj({
       id: target.name,
@@ -706,7 +722,7 @@ function serializeTarget(
       baseOrigin: isFileApp(target.app) ? undefined : target.app.base?.origin,
       environment: target.app.environment,
     }),
-    ...(provenance ?? describeTarget(target)),
+    engine: { name: target.engine.name, version: target.engine.version },
   };
 }
 
@@ -842,12 +858,7 @@ function computeUsage(options: {
 /** Builds the complete report-1 document. */
 export function buildReport(options: BuildReportOptions): Report1Document {
   const { config } = options;
-  const targets =
-    config === undefined
-      ? []
-      : config.targets.map((target) =>
-          serializeTarget(config, target, options.targetProvenance.get(target.name)),
-        );
+  const targets = config?.targets.map((target) => serializeTarget(target)) ?? [];
 
   const results = options.results
     .toSorted(compareResults)
@@ -886,6 +897,7 @@ export function buildReport(options: BuildReportOptions): Report1Document {
       ...(options.git === undefined ? {} : { git: options.git }),
       ...(options.ci === undefined ? {} : { ci: options.ci }),
       ...(options.shard === undefined ? {} : { shard: { index: options.shard.index, total: options.shard.total } }),
+      ...(options.systemLoad === undefined ? {} : { systemLoad: options.systemLoad }),
       targets,
       serialGroups,
       results,

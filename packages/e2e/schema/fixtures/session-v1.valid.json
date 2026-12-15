@@ -6,8 +6,7 @@
   "platform": "web",
   "engine": {
     "name": "playwright",
-    "version": "1.0.0",
-    "spiVersion": 1
+    "version": "1.0.0"
   },
   "appIdentity": "0000000000000000000000000000000000000000000000000000000000000000",
   "createdAt": "2026-07-24T12:00:00.000Z",
@@ -16,8 +15,6 @@
     "names": ["password"]
   },
   "state": {
-    "format": "playwright-storage-state",
-    "version": 1,
     "algorithm": "A256GCM",
     "iv": "AAAAAAAAAAAAAAAA",
     "tag": "AAAAAAAAAAAAAAAAAAAAAA==",

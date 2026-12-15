@@ -1,13 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { screenshotFile } from '../../src/capture.ts';
+import { describe, expect, it } from 'vitest';
+import { screenshotPng } from '../../src/capture.ts';
 import type { MaskState } from '@e2e-dev/dom';
 import { BidiConnection, type BidiTransport } from '../../src/protocol/connection.ts';
 import { Tab } from '../../src/tab.ts';
 
-/** A 1x1 PNG's signature and header: all `readPngSize` reads. */
+/** A 1x1 PNG. */
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 /** What one browsing context answers to the mask calls; undefined throws in the page, as a document that is gone does. */
@@ -57,19 +54,11 @@ function fakeTab(scripted: Record<string, Scripted>, frames: { before: string[];
 }
 
 describe('masked capture', () => {
-  let dir: string | undefined;
-  afterEach(() => {
-    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
-    dir = undefined;
-  });
-  const shoot = (tab: Tab): Promise<string> => {
-    dir = mkdtempSync(path.join(tmpdir(), 'e2e-bidi-capture-'));
-    return screenshotFile(tab, dir, 'shot.png');
-  };
+  const shoot = (tab: Tab): Promise<Uint8Array> => screenshotPng(tab);
 
   it('keeps a capture whose masks held in every document', async () => {
     const tab = fakeTab({ top: { place: CLEAN, remove: CLEAN }, frame: { place: CLEAN, remove: CLEAN } }, { before: ['frame'], after: ['frame'] });
-    await expect(shoot(tab)).resolves.toBe('screenshots/shot.png');
+    await expect(shoot(tab)).resolves.toEqual(new Uint8Array(PNG));
   });
 
   it('withholds a capture of a password-free document that another one replaced under it', async () => {
@@ -106,7 +95,7 @@ describe('masked capture', () => {
 
   it('keeps a capture when a frame with no password field appeared under it', async () => {
     const tab = fakeTab({ top: { place: CLEAN, remove: CLEAN }, late: { place: CLEAN, remove: CLEAN } }, { before: [], after: ['late'] });
-    await expect(shoot(tab)).resolves.toBe('screenshots/shot.png');
+    await expect(shoot(tab)).resolves.toEqual(new Uint8Array(PNG));
   });
 
   it('withholds a capture when a document with a masked password field cannot be read after it', async () => {
@@ -126,11 +115,59 @@ describe('masked capture', () => {
 
   it('keeps a capture whose password field stayed under its mask', async () => {
     const tab = fakeTab({ top: { place: PASSWORD, remove: PASSWORD } }, { before: [], after: [] });
-    await expect(shoot(tab)).resolves.toBe('screenshots/shot.png');
+    await expect(shoot(tab)).resolves.toEqual(new Uint8Array(PNG));
   });
 
   it('keeps a capture when a password-free frame went away under it', async () => {
     const tab = fakeTab({ top: { place: CLEAN, remove: CLEAN }, frame: { place: CLEAN, remove: undefined } }, { before: ['frame'], after: [] });
-    await expect(shoot(tab)).resolves.toBe('screenshots/shot.png');
+    await expect(shoot(tab)).resolves.toEqual(new Uint8Array(PNG));
+  });
+
+  it('waits for in-flight placeMasks calls to settle before running removeMasks when metrics rejects', async () => {
+    let receive: (message: string) => void = () => undefined;
+    let releaseFramePlace: (() => void) | undefined;
+    const events: string[] = [];
+    const answer = (id: number, result: unknown): void => queueMicrotask(() => receive(JSON.stringify({ type: 'success', id, result })));
+    const transport: BidiTransport = {
+      send: (message) => {
+        const command = JSON.parse(message) as { id: number; method: string; params: { target?: { context: string }; arguments?: { value: string }[] } };
+        if (command.method === 'browsingContext.getTree') {
+          answer(command.id, { contexts: [{ context: 'top', children: [{ context: 'frame', children: [] }] }] });
+          return;
+        }
+        const name = command.params.arguments?.[0]?.value;
+        const context = command.params.target?.context ?? '';
+        if (name === 'metrics') {
+          events.push('metrics:reject');
+          answer(command.id, { type: 'exception', realm: 'r', exceptionDetails: { text: 'metrics failed' } });
+          return;
+        }
+        if (name === 'placeMasks' && context === 'frame') {
+          events.push('place:frame:start');
+          releaseFramePlace = () => {
+            events.push('place:frame:done');
+            answer(command.id, { type: 'success', realm: 'r', result: { type: 'string', value: JSON.stringify(PASSWORD) } });
+          };
+          return;
+        }
+        if (name === 'removeMasks') events.push(`remove:${context}`);
+        answer(command.id, { type: 'success', realm: 'r', result: { type: 'string', value: JSON.stringify(CLEAN) } });
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    const tab = new Tab(new BidiConnection(transport), 'top');
+    const pending = shoot(tab).catch((cause: unknown) => cause);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toContain('metrics:reject');
+    expect(events).toContain('place:frame:start');
+    expect(events.filter((event) => event.startsWith('remove:'))).toEqual([]);
+    releaseFramePlace?.();
+    const error = await pending;
+    expect(error).toBeInstanceOf(Error);
+    expect(events.indexOf('place:frame:done')).toBeLessThan(events.indexOf('remove:frame'));
   });
 });

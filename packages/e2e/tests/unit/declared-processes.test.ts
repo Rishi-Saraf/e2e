@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { assignPorts } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
+import { stubEngine } from '../helpers/fake-engine.ts';
 import { declaredCommands } from '@e2e-dev/core/lib/run/declared-processes';
 import type { TargetApp } from '@e2e-dev/core/lib/types';
-import { snapshot } from '../helpers/snapshot.ts';
 
 const ROOT = '/tmp/e2e-declared-processes';
 
@@ -14,7 +13,7 @@ function configOf(...apps: TargetApp[]) {
     {
       targets: apps.map((app, index) => ({
         name: `t${index}`,
-        engine: defineEngine({ name: 'fake', version: '1.0.0', spiVersion: 1, platform: 'web', observe: async () => snapshot([]) }),
+        engine: stubEngine('web', 'fake'),
         app,
       })),
     },

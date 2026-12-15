@@ -43,7 +43,7 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 自分で追加するか、`npx e2e guide [topic]` でスキルを表示します。パッケージにはオフライン用の
 ドキュメントも `node_modules/e2e/docs/` に同梱されています。
 
-Claude Code、Codex、Cursor では、3 つの e2e スキルを
+Claude Code、Codex、Cursor では、4 つの e2e スキルを
 [プラグイン](/reference/cli#plugins-and-skill-registries) としてインストールすることもでき、
 pnpm ではコピーを保持する代わりに [スキルをリンク](/reference/cli#skills-linked-by-pnpm) できます。
 
@@ -61,7 +61,7 @@ pnpm ではコピーを保持する代わりに [スキルをリンク](/referen
 | PR で変更を見せる | 文章で説明する | 動画を録画する |
 
 サーバー自体にモデルは不要です。モデルが必要になるのは、エージェントが未キャッシュの
-エージェントステップを含むテストを実行する場合だけです。
+エージェントステップを含むテストを実行する場合だけです。それらのステップをコーディングエージェント自身のログインで実行するには、[コーディングエージェントを使う](/subscriptions#use-your-coding-agent)を参照してください。
 
 ### サーバーを登録する
 
@@ -162,7 +162,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **ユーザーごとに別のセッションを使い、テストにシークレットを書かない。**
   [セットアップテスト](/authentication) が `credentials.user(name)` でサインインしてそのユーザーの
   セッションを保存します。チャットのようなフローでは
-  [2 つ目のセッションを開き](/core#open-a-host-inside-a-test)、`launch({ secrets })` でシークレットを
+  [2 つ目のセッションを開き](/reference/context#create)、`launch({ secrets })` でシークレットを
   渡します。
 
 修正を繰り返す間、エージェントは `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000` のように
@@ -214,6 +214,12 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 `migrate-to-e2e` スキルは、Playwright、Cypress、Selenium、Appium、Detox、Maestro、TesterArmy の
 スイートを、古いスイートを動かし続けたままセッションごとに一部ずつ e2e に移行します。
 [エージェントにスイートの移行を任せる](/migrate#let-an-agent-migrate-the-suite) を参照してください。
+
+## デスクトップアプリを操作する
+
+`desktop-computer-use` スキルを使うと、「計算機を開いて 12 × 34 を計算して」のように、エージェントにコンピューター上のネイティブアプリを操作させられます。エージェントはプロジェクトや設定なしで `e2e mcp` 経由でアプリを開き、アクセシビリティツリーからコントロールをテキストとして読み取って操作します。ほとんどのアプリでは、その間もポインターとキーボードを自由に使えます。プラグインまたは `npx skills add e2e-inc/e2e --skill desktop-computer-use` でインストールしてください。[デスクトップエンジン](/desktop)が対応する環境で動作し、最初のセッションで `~/.e2e/engines` にエンジンを一度インストールするようエージェントに指示します。
+
+ボタン、リスト、フォーム、設定画面など、コントロールで構成されたアプリに適しています。スプレッドシートのセルグリッドやデザインキャンバスなど、アプリが独自に描画する内容はアクセシビリティツリーには含まれません。macOS では、バックグラウンドのアプリは太字や保存などのコマンドを無効にするため、ドキュメントを編集するときにエージェントはアプリを前面に出します。その間もポインターは自由に使えますが、キーボード入力は前面にあるそのアプリへ届きます。
 
 ## 次のステップ
 

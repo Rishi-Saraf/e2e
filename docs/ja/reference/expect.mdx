@@ -33,7 +33,7 @@ test('checkout summary', async ({ screen }) => {
 
 `expect` は、渡された引数の種類に応じて使うマッチャーを決めます。
 
-- エンジンが提供する組み込みフィクスチャは、`expect(browser).toHaveURL()` のようなマッチャーを提供できます。エンジンは [`expectable`](/reference/engine#contributed-fixtures) を通じてこれらを付与します。
+- エンジンが提供する組み込みフィクスチャは、`expect(browser).toHaveURL()` のようなマッチャーを提供できます。エンジンは [`expectable`](/reference/engine#extensions) を通じてこれらを付与します。
 - それ以外の引数には、Promise も含めて値のマッチャーを使います。Promise の結果を検証するには、先に await してから `expect` に渡すか、[`resolves` と `rejects`](#resolves-and-rejects) で確定結果を検証してください。
 
 宣言は[型](#types)にあります。
@@ -230,6 +230,8 @@ await expect(screen.getByRole('link', 'Help')).toHaveAttribute('href', '/help');
 await expect(screen.getByTestId('todo')).toHaveCount(3);
 ```
 
+0 以上の整数でない件数は `INVALID_ARGUMENT` になります。
+
 #### `toHaveAccessibleName`
 
 アクセシブルな名前が一致するまで待ちます。
@@ -263,7 +265,7 @@ await expect(screen.getByTestId('wifi')).not.toHaveRole('checkbox');
 
 #### `toHaveScreenshot`
 
-画面、またはロケーターが指す 1 つのノードが、保存済みのスクリーンショットと同じ見た目になるまで待ちます。保存名は `name`、またはテスト名から生成した名前です。
+画面、またはロケーターが指す 1 つのノードが、保存済みのスクリーンショットと同じ見た目になるまで待ちます。保存名は `name`、またはテスト名から生成した名前です。[`context.create()`](/reference/context) で作成したコンテキストでは、デフォルトの名前にテストタイトルとコンテキスト名が含まれます。
 
 ```ts
 await expect(screen).toHaveScreenshot('home.png');
@@ -284,7 +286,7 @@ await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
 | `--update-snapshots`, `-u` | 保存画像がない、または異なる場合、安定した画面から保存画像を書き込み、マッチャーは成功します |
 | `.not` | 画面が異なれば成功します。保存画像がなければ `ASSERTION_FAILED` です |
 | 許容範囲 | `maxDiffPixels` と `maxDiffPixelRatio` の両方がある場合、小さい方を適用します |
-| [`ignoreSnapshots`](/reference/config#ignoresnapshots), `--ignore-snapshots` | マッチャーとその `.not` は引数を検証したうえで、画面も保存済みスクリーンショットも読み取らずに成功します |
+| [`ignoreSnapshots`](/reference/config#ignoresnapshots), `--ignore-snapshots` | マッチャーとその `.not` は引数を検証したうえで、画面も保存済みスクリーンショットも読み取らずに成功します。`e2e` 0.27.0 から利用できます |
 
 | エラー | 発生条件 |
 | --- | --- |
@@ -309,13 +311,14 @@ await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
 - `threshold` は、1 ピクセルの色がどれだけ異なっても同じとみなすかの許容幅（0 が完全一致、1 まで）です。
 - `maxDiffPixels` は、異なってよいピクセル数です。
 - `maxDiffPixelRatio` は、異なってよいピクセルの割合（0 から 1）です。
-- [`config.expect.toHaveScreenshot`](/reference/config#expect-tohavescreenshot) は、デフォルトの `threshold` と、呼び出し時にどちらも指定しない場合のデフォルトの `maxDiffPixels`・`maxDiffPixelRatio` を設定します。
+- [`config.expect.toHaveScreenshot`](/reference/config#expect-tohavescreenshot) は、デフォルトの `threshold` と、呼び出し時にどちらも指定しない場合のデフォルトの `maxDiffPixels`・`maxDiffPixelRatio` を設定します。`e2e` 0.27.0 から利用できます。
 - `mask` は、実行ごとに変化する内容を隠すため、比較前に塗りつぶすロケーターの一覧です。
 - `maskColor` は、`mask` の塗りつぶし色（`#rrggbb` 形式）です。
 - `timeout` は、アサーションの予算（ミリ秒）です。
 
 型は [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions) です。
 
+- `fullPage` と `clip` は `e2e` 0.27.0 から利用できます。`fullPage` には `@e2e-dev/web` 0.18.0 または `@e2e-dev/electron` 0.2.0 も必要です。
 - `fullPage` はスクロール可能なページ全体を比較します。Web エンジンと Electron エンジンが対応しており、モバイルとデスクトップのエンジンは未対応です。マスクはスクロール位置にかかわらず、ページ上でロケーターが置かれている位置に適用されます。
 - `clip` は、ビューポートの左上隅（`fullPage` 時はページの左上隅）から CSS ピクセル単位で測った 1 つの矩形を比較します。スクリーンショットの外に出る部分は省かれます。ビューポートにまったく重ならない `clip` は直ちに `INVALID_ARGUMENT` になります。ページの末尾より先の領域は、ページが後から伸びる可能性があるためタイムアウトまでリトライします。
 
@@ -415,6 +418,8 @@ expect(payload).toEqual({ ok: true, items: [{ sku: 'a' }] });
 
 #### `toStrictEqual`
 
+`e2e` 0.27.0 から利用できます。
+
 [`toEqual`](#toequal) の等価性比較に加えて、`toEqual` が無視する点も比較します。
 
 ```ts
@@ -464,6 +469,8 @@ expect(row).toBeDefined();
 expect(items).toHaveLength(3);
 ```
 
+0 以上の整数でない `expected` は `INVALID_ARGUMENT` になります。
+
 #### `toHaveProperty`
 
 `path` のプロパティが存在することを求めます。`expected` があれば、`toEqual` のルールでその値と等しいことも求めます。
@@ -491,6 +498,8 @@ expect(rows).toContain(expect.objectContaining({ status: 'paid' }));
 - コレクションでは、`expected` と等しい要素が必要です。この形式では[非対称マッチャー](#asymmetric-matchers)を使えます。
 
 #### `toContainEqual`
+
+`e2e` 0.27.0 から利用できます。
 
 [`toEqual`](#toequal) のルールで `expected` と等しい要素をコレクションが含むことを求めます。
 
@@ -521,6 +530,8 @@ expect(count).toBeGreaterThan(1);
 expect(count).toBeLessThanOrEqual(10);
 ```
 
+数値でも bigint でもない境界値は、否定した場合も含めて `INVALID_ARGUMENT` になります。
+
 #### `toBeCloseTo`
 
 数値と `expected` の差が `10 ** -digits / 2` 未満であることを求めます。
@@ -529,9 +540,11 @@ expect(count).toBeLessThanOrEqual(10);
 expect(totals.lineTotal).toBeCloseTo(60); // digits default: 2
 ```
 
-`toBeCloseTo(60)` は 59.996 を受け付け、59.99 は拒否します。無限大は、同じ符号の無限大と比較したときだけ成功します。
+`toBeCloseTo(60)` は 59.996 を受け付け、59.99 は拒否します。無限大は、同じ符号の無限大と比較したときだけ成功します。数値でない `expected` は `INVALID_ARGUMENT` です。
 
 #### `toBeInstanceOf`
+
+`e2e` 0.27.0 から利用できます。
 
 `instanceof` により、指定したクラスのインスタンスであることを求めます。
 
@@ -542,6 +555,8 @@ expect(error).toBeInstanceOf(TypeError);
 クラスでない引数は `INVALID_ARGUMENT` です。
 
 #### `toThrow`
+
+`e2e` 0.27.0 から利用できます。
 
 関数を 1 回呼び出し、例外をスローすることを求めます。
 
@@ -570,6 +585,8 @@ expect(() => parsePrice('abc')).toThrow(new Error('abc is not a price'));
 - 関数内で `test.skip()` を呼ぶとテストがスキップされます。
 
 #### `resolves` と `rejects`
+
+`e2e` 0.27.0 から利用できます。
 
 `expect(promise).resolves` は Promise を待ち、その結果に対して値のマッチャーを実行します。`expect(promise).rejects` は拒否理由に対して実行します。すべての値のマッチャーが利用でき、いずれも Promise を返すため await してください。
 
@@ -649,7 +666,7 @@ expect(created, 'the company exists through the API').toBeTruthy();
 | `expect.arrayContaining(sample)` | `sample` の全要素を含む配列。順序は問いません。各要素を `toEqual` のルールで比較します |
 | `expect.stringContaining(text)` | `text` を部分文字列として含む文字列 |
 | `expect.stringMatching(text \| RegExp)` | RegExp の判定が true になる文字列。テキストも RegExp にコンパイルするため、`'a.b'` は `'axb'` に一致します |
-| `expect.closeTo(number, digits?)` | `number` との差が `10 ** -digits / 2` 未満の数値（[`toBeCloseTo`](#tobecloseto) と同じルール）。`digits` のデフォルトは 2 |
+| `expect.closeTo(number, digits?)` | `number` との差が `10 ** -digits / 2` 未満の数値（[`toBeCloseTo`](#tobecloseto) と同じルール）。`digits` のデフォルトは 2。`e2e` 0.27.0 から利用できます |
 
 ```ts
 expect(created).toEqual({

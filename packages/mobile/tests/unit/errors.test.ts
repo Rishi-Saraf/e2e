@@ -1,13 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { AppError } from 'agent-device';
-import { EngineError, TestError, type OperationContext, type SemanticNode } from '@e2e-dev/core/engine';
+import { EngineError, TestError } from '@e2e-dev/core/engine';
 import { isAppNotInstalled, isRunnerFailure, isSnapshotPresentationFailure, staleOr, translateError } from '../../src/errors.ts';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { boot, harness, PROJECT_ROOT, type Harness } from '../helpers/harness.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import { harness, operation, openHandle, IOS_TARGET, OWNER } from '../helpers/harness.ts';
+import { walk } from '../helpers/engine.ts';
 
 describe('error translation', () => {
   it('passes classified errors through untouched', () => {
@@ -29,17 +26,17 @@ describe('error translation', () => {
           reason: 'session_or_device_selector_required',
           dispatched: 'no',
         }),
-        'device.foregroundApp',
+        'context.foregroundApp',
       ),
     ).toMatchObject({ code: 'INVALID_STATE', retryable: false });
     // Keyed on the code and reason, never the text: a message that only reads like a missing session stays an engine failure.
-    expect(translateError(new AppError('INVALID_ARGS', 'appstate requires an active session'), 'device.foregroundApp')).toMatchObject({
+    expect(translateError(new AppError('INVALID_ARGS', 'appstate requires an active session'), 'context.foregroundApp')).toMatchObject({
       code: 'ENGINE_FAILURE',
     });
     expect(
       translateError(
         new AppError('SESSION_NOT_FOUND', 'iOS appstate requires an active session on the target device. Run open first.'),
-        'device.foregroundApp',
+        'context.foregroundApp',
       ),
     ).toMatchObject({ code: 'INVALID_STATE' });
     expect(translateError(new AppError('UNSUPPORTED_OPERATION', 'hover is macOS only'), 'perform hover')).toMatchObject({
@@ -48,14 +45,14 @@ describe('error translation', () => {
     expect(
       translateError(
         new AppError('COMMAND_FAILED', 'Android shell clipboard write is not supported on this device.'),
-        'device.setClipboard',
+        'context.setClipboard',
       ),
     ).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     // An agent-device 0.21.42 daemon, as a provider may pin, has no lock-screen runtime and says so as COMMAND_FAILED.
     expect(
       translateError(
         new AppError('COMMAND_FAILED', 'lock-screen has no runtime execution on the generic route', { reason: 'generic-route-runtime-missing' }),
-        'device.lock',
+        'context.lock',
       ),
     ).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('lock-screen has no runtime execution') });
   });
@@ -172,7 +169,7 @@ describe('error translation', () => {
     const advised = new AppError('COMMAND_FAILED', 'permission setting requires an active app in session', {
       hint: 'Check command arguments and run --help for usage examples.',
     });
-    expect(translateError(advised, 'device.setPermission').message).toBe('device.setPermission failed: permission setting requires an active app in session');
+    expect(translateError(advised, 'context.setPermission').message).toBe('context.setPermission failed: permission setting requires an active app in session');
   });
 
   it("drops the per-code default hint the daemon carries over, which names agent-device's CLI", () => {
@@ -219,10 +216,10 @@ const RECOVERY =
 
 describe('automation runner failures', () => {
   it('names a busy runner, the session and device, and the recovery under ENGINE_FAILURE, without the model-facing hint', () => {
-    const translated = translateError(runnerBusy(), 'snapshot', 'session e2e-ios-0 on iPhone 17 Pro');
+    const translated = translateError(runnerBusy(), 'snapshot', 'session e2e-run-1-0 on iPhone 17 Pro');
     expect(translated).toMatchObject({ code: 'ENGINE_FAILURE', retryable: false });
     expect(translated.message).toContain(
-      'snapshot failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-ios-0 on iPhone 17 Pro): ',
+      'snapshot failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-run-1-0 on iPhone 17 Pro): ',
     );
     expect(translated.message).toContain(RECOVERY);
     expect(translated.message).not.toContain('Hint:');
@@ -252,10 +249,10 @@ describe('automation runner failures', () => {
   });
 
   it('names a snapshot the runner could not present, by the failed check or the upstream code', () => {
-    const byReason = translateError(invalidViewport(), 'snapshot', 'session e2e-ios-0 on iPhone 17 Pro');
+    const byReason = translateError(invalidViewport(), 'snapshot', 'session e2e-run-1-0 on iPhone 17 Pro');
     expect(byReason).toMatchObject({ code: 'ENGINE_FAILURE', retryable: false });
     expect(byReason.message).toContain(
-      'snapshot failed: the iOS automation runner could not present the accessibility snapshot (session e2e-ios-0 on iPhone 17 Pro): ',
+      'snapshot failed: the iOS automation runner could not present the accessibility snapshot (session e2e-run-1-0 on iPhone 17 Pro): ',
     );
     expect(byReason.message).toContain(RECOVERY);
     expect(isSnapshotPresentationFailure(byReason)).toBe(true);
@@ -293,71 +290,39 @@ describe('automation runner failures', () => {
 });
 
 describe('automation runner failures through the engine', () => {
-  let artifactsDir: string | undefined;
-
-  afterEach(() => {
-    if (artifactsDir !== undefined) rmSync(artifactsDir, { recursive: true, force: true });
-    artifactsDir = undefined;
-  });
-
   function prepareInfo(lines: string[]) {
-    return {
-      runId: 'run-1',
-      targetName: 'ios',
-      projectRoot: PROJECT_ROOT,
-      slots: 1,
-      env: {},
-      signal: new AbortController().signal,
-      headed: false,
-      log: (line: string) => lines.push(line),
-    };
+    return { maxWorkers: 1, onEvent: ({ message }: { message: string }) => lines.push(message) };
   }
 
-  function operation(): OperationContext {
-    return { signal: new AbortController().signal, timeoutMs: 30_000, runId: 'run-1', attemptId: 'a1', origin: 'agent' };
-  }
-
-  async function openAttempt(h: Harness): Promise<void> {
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-mobile-errors-'));
-    await boot(h, 'ios');
-    await h.engine.startAttempt!({ attemptId: 'a1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
-  }
-
-  /** Every node under the root, the root excluded. */
-  function* walk(root: SemanticNode): Generator<SemanticNode> {
-    for (const node of root.children ?? []) {
-      yield node;
-      yield* walk(node);
-    }
-  }
-
-  it('fails prepare when the runner is busy at warm-up, with the session and device in the message; any other open failure is still logged', async () => {
+  it('fails prepare when the runner is busy at warm-up, with the session and device in the message; any other runner failure is still logged', async () => {
     const h = harness({ device: 'iPhone 17 Pro' });
-    h.fake.respond('apps.open', () => {
+    h.fake.respond('command.prepare', () => {
       throw runnerBusy();
     });
     const lines: string[] = [];
     await expect(h.prepare(prepareInfo(lines))).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining(
-        'open Settings failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-ios-0 on iPhone 17 Pro)',
+        `prepare ios-runner failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0 on iPhone 17 Pro)`,
       ),
     });
     await expect(h.prepare(prepareInfo(lines))).rejects.toMatchObject({
       message: expect.stringContaining('npx agent-device daemon stop'),
     });
-    // A failed open is timed too: the step times are logged as the error propagates.
-    const stepTimes = expect.stringMatching(/^iPhone 17 Pro: boot \d+\.\ds, iOS runner \d+\.\ds, open Settings \d+\.\ds$/);
-    expect(lines).toEqual(['booting iPhone 17 Pro (1 of 1)', stepTimes, 'booting iPhone 17 Pro (1 of 1)', stepTimes]);
+    // A failed runner start is timed too: the step times are logged as the error propagates.
+    const stepTimes = expect.stringMatching(/^iPhone 17 Pro: boot \d+\.\ds, iOS runner \d+\.\ds$/);
+    // The name is not in the inventory, so each prepare boots it once to learn its id.
+    const learning = 'booting iPhone 17 Pro to learn its id';
+    expect(lines).toEqual([learning, 'booting iPhone 17 Pro (1 of 1)', stepTimes, learning, 'booting iPhone 17 Pro (1 of 1)', stepTimes]);
 
-    h.fake.respond('apps.open', () => {
+    h.fake.respond('command.prepare', () => {
       throw new Error('runner still installing');
     });
     await h.prepare(prepareInfo(lines));
-    expect(lines[5]).toMatch(/Settings did not open.*runner still installing/);
+    expect(lines[8]).toMatch(/automation runner not prepared.*runner still installing/);
   });
 
-  it('closes every session a failed warm-up opened at finish, and still releases the leases when a close fails', async () => {
+  it('closes every session a failed warm-up opened, and still releases the leases when a close fails', async () => {
     const released: string[] = [];
     const cloud = {
       name: 'toy-cloud',
@@ -371,52 +336,33 @@ describe('automation runner failures through the engine', () => {
       },
     };
     const h = harness({ device: cloud });
-    h.fake.respond('apps.open', (args) => {
+    h.fake.respond('command.prepare', (args) => {
       if ((args as { device?: string }).device === 'sim-1') throw runnerBusy();
       return {};
     });
-    const closes = () => h.fake.methods().filter((method) => method === 'sessions.close').length;
-    const info = { ...prepareInfo([]), slots: 2 };
-    await expect(h.prepare(info)).rejects.toMatchObject({
-      message: expect.stringContaining('(session e2e-ios-1 on sim-1)'),
-    });
-    expect(h.sessions).toEqual(['e2e-ios-0', 'e2e-ios-1']);
-    expect(closes()).toBe(0);
-
     h.fake.respond('sessions.close', () => {
       throw new Error('daemon gone');
     });
-    const finish = { ...info, timeoutMs: 5_000 };
-    await h.engine.finish!(finish);
+    const closes = () => h.fake.methods().filter((method) => method === 'sessions.close').length;
+    await expect(h.prepare({ ...prepareInfo([]), maxWorkers: 2 })).rejects.toMatchObject({
+      message: expect.stringContaining(`(session e2e-${OWNER}-run_1-${IOS_TARGET}-1 on sim-1)`),
+    });
+    expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`, `e2e-${OWNER}-run_1-${IOS_TARGET}-1`]);
+    // A prepare that fails gives back what it took before it rethrows.
     expect(closes()).toBe(2);
     expect(released).toEqual(['lease-0', 'lease-1']);
-    // Nothing left: a second finish closes and releases nothing.
-    await h.engine.finish!(finish);
-    expect(closes()).toBe(2);
-    expect(released).toHaveLength(2);
   });
 
-  it('closes the sessions a local pool warmed too, a boot that failed included', async () => {
+  it('closes the sessions a failed local prepare warmed, a boot that failed included', async () => {
     const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
     h.fake.respond('devices.boot', (args) => {
       if ((args as { device?: string }).device === 'iPhone 17 Pro') throw new AppError('DEVICE_NOT_FOUND', 'no such device');
       return {};
     });
-    const info = { ...prepareInfo([]), slots: 2 };
-    await expect(h.prepare(info)).rejects.toMatchObject({ message: 'boot failed: no such device' });
-    await h.engine.finish!({ ...info, timeoutMs: 5_000 });
-    expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(2);
-  });
-
-  it('fails prepare when the runner is wedged at warm-up', async () => {
-    const h = harness({ device: 'iPhone 17 Pro' });
-    h.fake.respond('apps.open', () => {
-      throw new AppError('RUNNER_WEDGED', 'The iOS runner main thread has been stuck in abandoned work for 120 seconds and cannot recover on its own.');
-    });
-    await expect(h.prepare(prepareInfo([]))).rejects.toMatchObject({
-      code: 'ENGINE_FAILURE',
-      message: expect.stringContaining('the iOS automation runner is wedged'),
-    });
+    await expect(h.prepare({ ...prepareInfo([]), maxWorkers: 2 })).rejects.toMatchObject({ message: expect.stringContaining('boot failed: no such device') });
+    // Each name is booted once to learn its id, then under its session; the failed boot is the second device's first.
+    expect(h.sessions.filter((session) => session !== 'e2e-inventory' && !session.startsWith(`e2e-${OWNER}-boot-`))).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`]);
+    expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(3);
   });
 
   it('takes a snapshot the runner could not present once more, and fails the observation on the second failure', async () => {
@@ -429,16 +375,16 @@ describe('automation runner failures through the engine', () => {
       }
       return SETTINGS_SNAPSHOT;
     });
-    await openAttempt(h);
-    const snapshot = await h.engine.observe!(operation());
+    await openHandle(h);
+    const snapshot = await h.handle.observe!({}, operation());
     expect(snapshot.root.children?.length).toBeGreaterThan(0);
     expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(2);
 
     failures = 2;
-    await expect(h.engine.observe!(operation())).rejects.toMatchObject({
+    await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining(
-        'snapshot failed: the iOS automation runner could not present the accessibility snapshot (session e2e-ios-0 on iPhone 17 Pro)',
+        `snapshot failed: the iOS automation runner could not present the accessibility snapshot (session e2e-${OWNER}-run_1-${IOS_TARGET}-0 on iPhone 17 Pro)`,
       ),
     });
     expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(4);
@@ -446,27 +392,27 @@ describe('automation runner failures through the engine', () => {
 
   it('names the session and device when a node action or the screen scroll meets a busy runner', async () => {
     const h = harness({ device: 'iPhone 17 Pro' });
-    await openAttempt(h);
-    const screen = await h.engine.observe!(operation());
+    await openHandle(h);
+    const screen = await h.handle.observe!({}, operation());
     const about = [...walk(screen.root)].find((node) => node.name === 'About');
     if (about === undefined) throw new Error('no About node');
     h.fake.respond('interactions.press', () => {
       throw runnerBusy();
     });
-    await expect(h.engine.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       retryable: false,
       message: expect.stringContaining(
-        'perform tap failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-ios-0 on iPhone 17 Pro)',
+        `perform tap failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0 on iPhone 17 Pro)`,
       ),
     });
     h.fake.respond('interactions.scroll', () => {
       throw runnerBusy();
     });
-    await expect(h.engine.perform!(screen.root.ref, { kind: 'swipe', direction: 'down' }, operation())).rejects.toMatchObject({
+    await expect(h.handle.perform!(screen.root.ref, { kind: 'swipe', direction: 'down' }, operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining(
-        'swipe failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-ios-0 on iPhone 17 Pro)',
+        `swipe failed: the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0 on iPhone 17 Pro)`,
       ),
     });
   });
@@ -476,10 +422,10 @@ describe('automation runner failures through the engine', () => {
     h.fake.respond('capture.snapshot', () => {
       throw runnerBusy();
     });
-    await openAttempt(h);
-    await expect(h.engine.observe!(operation())).rejects.toMatchObject({
+    await openHandle(h);
+    await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
-      message: expect.stringContaining('the iOS automation runner is still finishing a command that overran its watchdog (session e2e-ios-0)'),
+      message: expect.stringContaining(`the iOS automation runner is still finishing a command that overran its watchdog (session e2e-${OWNER}-run_1-${IOS_TARGET}-0)`),
     });
     expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(1);
   });

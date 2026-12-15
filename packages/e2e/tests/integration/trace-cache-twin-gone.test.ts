@@ -18,14 +18,14 @@ import type { TraceTargetDescriptor } from '@e2e-dev/core/lib/cache/trace';
 
 const SUITE = `import { test, expect } from 'e2e';
 
-test('sets up without test ids', async ({ app, agent, screen }) => {
-  await app.open('/setup-twins');
+test('sets up without test ids', async ({ agent, screen }) => {
+  await screen.navigate('/setup-twins');
   await agent.act('set up the first integration');
   await expect(screen.getByRole('status')).toHaveText('Setup opened');
 });
 
-test('sets up by test id', async ({ app, agent, screen }) => {
-  await app.open('/setup-twins?ids=1');
+test('sets up by test id', async ({ agent, screen }) => {
+  await screen.navigate('/setup-twins?ids=1');
   await agent.act('set up the first integration');
   await expect(screen.getByRole('status')).toHaveText('Setup opened');
 });
@@ -161,8 +161,8 @@ describe('trace cache: one step presses two twins from one look', () => {
     project = createProject({
       'tests/remove.e2e.ts': `import { test, expect } from 'e2e';
 
-test('removes both drafts', async ({ app, agent, screen }) => {
-  await app.open('/remove-twins');
+test('removes both drafts', async ({ agent, screen }) => {
+  await screen.navigate('/remove-twins');
   await agent.act('remove both drafts');
   await expect(screen.getByRole('status')).toHaveText('2 removed');
 });
@@ -217,8 +217,8 @@ describe('trace cache: one step presses two twins with a look between', () => {
     project = createProject({
       'tests/both.e2e.ts': `import { test, expect } from 'e2e';
 
-test('sets up both', async ({ app, agent, screen }) => {
-  await app.open('/setup-twins');
+test('sets up both', async ({ agent, screen }) => {
+  await screen.navigate('/setup-twins');
   await agent.act('set up both integrations');
   await expect(screen.getByRole('status')).toHaveText('Setup opened');
 });
@@ -266,8 +266,8 @@ describe('trace cache: one step presses a twin and a lone control from one look'
     project = createProject({
       'tests/done.e2e.ts': `import { test, expect } from 'e2e';
 
-test('sets up and finishes', async ({ app, agent, screen }) => {
-  await app.open('/setup-twins?done=1');
+test('sets up and finishes', async ({ agent, screen }) => {
+  await screen.navigate('/setup-twins?done=1');
   await agent.act('set up the first integration and finish');
   await expect(screen.getByRole('status')).toHaveText('Setup opened');
 });

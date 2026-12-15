@@ -222,6 +222,12 @@ export function resolveExecutable(projectRoot: string, executablePath: string | 
   }
 }
 
+/** The version of the project's installed Electron, or undefined for a packaged app or one not downloaded yet. */
+export function installedVersion(projectRoot: string, executablePath: string | undefined, env: RunEnv, platform: NodeJS.Platform = process.platform): string | undefined {
+  const found = locateExecutable(projectRoot, executablePath, env, platform);
+  return found.kind === 'installed' ? found.version : undefined;
+}
+
 /**
  * Downloads the project's Electron binary when it is missing. Nothing to do
  * with `executablePath`, or with the binary in place; a wrong path fails

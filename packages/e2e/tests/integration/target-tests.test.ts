@@ -31,7 +31,7 @@ const FILES = {
 
 /** A fake target with `extra` keys spliced in, as config source. */
 const fakeTarget = (name: string, extra = ''): string =>
-  `{ name: '${name}', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP${extra} }`;
+  `{ name: '${name}', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP${extra} }`;
 
 /** A file-backed config on the fake engine with `targets` as source. */
 const configSource = (targets: readonly string[], extra = ''): string => `import type { E2EConfig } from 'e2e';
@@ -399,7 +399,7 @@ test('smoke elsewhere', async () => {});
   it('takes a .only on a test its platforms option keeps off the selected target as one the run did not name', async () => {
     const created = project({
       'tests/a.e2e.ts': "import { test } from 'e2e';\ntest('login', async () => {});\ntest('export', { only: true, platforms: ['ios'] }, async () => {});\n",
-      'e2e.config.ts': configSource([fakeTarget('api'), "{ name: 'phone', engine: createFakeEngine({ state: true, platform: 'ios' }).engine, app: FAKE_APP }"]),
+      'e2e.config.ts': configSource([fakeTarget('api'), "{ name: 'phone', engine: createFakeEngine({ storage: true, platform: 'ios' }).engine, app: FAKE_APP }"]),
     });
     await expect(listExisting(created, { env: cleanEnv(), targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);
     await expect(listExisting(created, { env: { ...cleanEnv(), CI: 'true' }, targets: ['api'] }).then(({ pairs }) => runPairs(pairs))).resolves.toEqual([['api', 'login']]);

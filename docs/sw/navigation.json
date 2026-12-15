@@ -1,0 +1,26 @@
+{
+  "tabs": {
+    "Documentation": "Nyaraka",
+    "Reference": "Marejeleo",
+    "Examples": "Mifano"
+  },
+  "groups": {
+    "Get started": "Anza",
+    "Platforms": "Majukwaa",
+    "Frameworks": "Frameworks",
+    "Features": "Vipengele",
+    "Models and agents": "Modeli na maajenti",
+    "Run in CI": "Endesha kwenye CI",
+    "Integrations": "Miunganisho",
+    "Extend": "Upanuzi",
+    "Engines": "Engines",
+    "Guides": "Miongozo",
+    "Migrate": "Kuhamia e2e",
+    "Test API": "API ya test",
+    "Project": "Mradi",
+    "Browsers and devices": "Vivinjari na vifaa",
+    "Email": "Barua pepe",
+    "Digital twins": "Digital twins",
+    "Ecosystem": "Jumuiya"
+  }
+}

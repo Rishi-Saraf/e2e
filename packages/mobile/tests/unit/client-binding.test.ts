@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { mobile } from '../../src/engine.ts';
-import { bindingsVariable, decodeBindings, encodeBindings, type SlotBinding } from '../../src/bindings.ts';
+import type { SlotBinding } from '../../src/bindings.ts';
 import { createFakeClient } from '../helpers/fake-client.ts';
 
 const created = vi.hoisted(() => vi.fn());
@@ -19,22 +19,20 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
     ...(remote ? { daemon: { baseUrl: 'https://leased.example', authToken: 'lease-token' } } : {}),
   };
   const engine = mobile({ platform: 'ios', device: 'leased-device' });
-  await engine.init!({
-    runId: 'run', targetName: 'ios', projectRoot: '/project', app: {},
-    env: { [bindingsVariable('ios')]: encodeBindings([binding]) },
-    headed: false, workerSlot: 0, log() {}, signal: new AbortController().signal,
+  const worker = await engine.start!({
+    app: { declared: { bundleId: 'com.example.app' } },
+    projectRoot: '/project',
+    worker: { binding: { ...binding, session: 'e2e-lease-lease-1' }, session: 'e2e-lease-lease-1', runId: 'run', targetName: 'ios' },
+    headed: false,
+    onEvent() {},
+    signal: new AbortController().signal,
   });
+  await worker.dispose({ signal: new AbortController().signal });
   expect(created).toHaveBeenCalledWith({
-    stateDir: '/leased-daemon', leaseId: 'lease-1', session: 'e2e-ios-0',
+    stateDir: '/leased-daemon', leaseId: 'lease-1', session: 'e2e-lease-lease-1',
     daemonBaseUrl: remote ? 'https://leased.example' : '',
     daemonAuthToken: remote ? 'lease-token' : '',
     ...(remote ? {} : { daemonTransport: 'auto' }),
   });
   expect(process.env.AGENT_DEVICE_DAEMON_BASE_URL).toBe('http://127.0.0.1:1');
-});
-
-it('carries a slot\'s kept session through the worker environment, and reads a binding with any other session as not its own', () => {
-  const kept: SlotBinding[] = [{ deviceId: 'B', session: 'e2e-ios-1' }];
-  expect(decodeBindings(encodeBindings(kept))).toEqual(kept);
-  expect(decodeBindings(JSON.stringify([{ deviceId: 'B', session: 7 }]))).toBeUndefined();
 });

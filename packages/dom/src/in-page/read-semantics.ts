@@ -41,6 +41,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     keep?: ReadonlySet<Element>;
   },
 ): SemanticResult<Mode, Registry> => {
+  // A named form control can shadow a method on its form.
+  const hasAttribute = Element.prototype.hasAttribute;
   const SKIP_TAGS = [
     'script',
     'style',
@@ -153,9 +155,24 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     'tablist', 'tabpanel', 'term', 'textbox', 'time', 'timer', 'toolbar', 'tooltip',
     'tree', 'treegrid', 'treeitem',
   ];
+  /**
+   * An ARIA boolean state, whose value browsers read without case sensitivity.
+   * Null when the attribute is absent; any value other than `true` reads as
+   * false, as it did before.
+   */
+  const ariaBoolean = (el: Element, attribute: string): boolean | null => {
+    const value = el.getAttribute(attribute);
+    return value === null ? null : value.toLowerCase() === 'true';
+  };
+
   /** ARIA uses the first recognized token, then native semantics if none is recognized. */
-  const explicitRole = memoized((el: Element): string | null =>
-    (el.getAttribute('role') ?? '').split(/[ \t\n\f\r]+/).find((role) => ARIA_ROLES.indexOf(role) !== -1) ?? null);
+  const explicitRole = memoized((el: Element): string | null => {
+    for (const token of (el.getAttribute('role') ?? '').split(/[ \t\n\f\r]+/)) {
+      const role = token.toLowerCase();
+      if (ARIA_ROLES.indexOf(role) !== -1) return role;
+    }
+    return null;
+  });
 
   /**
    * True when an element carries a name of its own (HTML-AAM: `aria-label`,
@@ -167,7 +184,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const SECTIONING_SCOPE = [
     'article', 'aside', 'main', 'nav', 'section',
-    ...['article', 'complementary', 'main', 'navigation', 'region'].map((role) => `[role~="${role}"]`),
+    ...['article', 'complementary', 'main', 'navigation', 'region'].map((role) => `[role~="${role}" i]`),
   ].join(', ');
 
   /**
@@ -234,7 +251,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   /** True when the element carries a global ARIA attribute that counts on `role`. */
   const hasGlobalAriaAttribute = (el: Element, role: string | null): boolean =>
     GLOBAL_ARIA_ATTRIBUTES.some(([name, prohibited]) =>
-      (role === null || prohibited.indexOf(role) === -1) && el.hasAttribute(name));
+      (role === null || prohibited.indexOf(role) === -1) && hasAttribute.call(el, name));
 
   /** True when `tabindex` parses as a number, as Playwright reads it. */
   const hasTabIndex = (el: Element): boolean => !Number.isNaN(Number(String(el.getAttribute('tabindex'))));
@@ -246,7 +263,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       return false;
     }
     if (hasTabIndex(el) || ['button', 'details', 'select', 'textarea'].indexOf(tag) !== -1) return true;
-    if (tag === 'a' || tag === 'area') return el.hasAttribute('href');
+    if (tag === 'a' || tag === 'area') return hasAttribute.call(el, 'href');
     return tag === 'input' && !(el as HTMLInputElement).hidden;
   };
 
@@ -292,13 +309,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const type = (el.getAttribute('type') ?? '').toLowerCase();
     switch (tag) {
       case 'a':
-        return el.hasAttribute('href') ? 'link' : null;
+        return hasAttribute.call(el, 'href') ? 'link' : null;
       case 'button':
         return 'button';
       // HTML-AAM: a select that shows several rows is a listbox; only a
       // one-row drop-down is a combobox.
       case 'select':
-        return el.hasAttribute('multiple') || (el as HTMLSelectElement).size > 1 ? 'listbox' : 'combobox';
+        return hasAttribute.call(el, 'multiple') || (el as HTMLSelectElement).size > 1 ? 'listbox' : 'combobox';
       case 'textarea':
         return 'textbox';
       case 'img':
@@ -476,9 +493,12 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     readonly fromContent: boolean;
   }
 
-  /** Computed style of any element, SVG included, or undefined in a document with no view. */
-  const styleOf = (el: Element): CSSStyleDeclaration | undefined =>
-    el.ownerDocument.defaultView?.getComputedStyle(el);
+  /** Computed style of any element, SVG included, or undefined in a document with no view, memoized for the duration of this read. */
+  const styleOf = memoized((el: Element): CSSStyleDeclaration | undefined =>
+    el.ownerDocument.defaultView?.getComputedStyle(el));
+
+  /** Bounding client rect of any element, memoized for the duration of this read. */
+  const rectOf = memoized((el: Element): DOMRect => el.getBoundingClientRect());
 
   /** `display` values on which `content-visibility: hidden` skips nothing (checked against `checkVisibility()` in Chromium). */
   const BOXES_THAT_SKIP_NOTHING = new Set(['contents', 'inline', 'inline list-item', 'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'ruby', 'ruby-text']);
@@ -687,7 +707,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // Only a native range control has a value beyond its ARIA attributes, so a
     // stray `value` attribute on a generic widget is not read. By name, since
     // an element adopted from another frame keeps that frame's prototype.
-    if (!isHtml(el) || (el.localName !== 'meter' && el.localName !== 'progress') || !el.hasAttribute('value')) {
+    if (!isHtml(el) || (el.localName !== 'meter' && el.localName !== 'progress') || !hasAttribute.call(el, 'value')) {
       return null;
     }
     // The built-in getter, never `el.value`, which a page's own getter (a
@@ -728,14 +748,14 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const listbox = role === 'combobox' ? ariaOwnedOf(el).find((owned) => implicitRole(owned) === 'listbox') : el;
         selected = listbox === undefined
           ? []
-          : ariaOwnedOf(listbox).filter((owned) => owned.getAttribute('aria-selected') === 'true' && implicitRole(owned) === 'option');
+          : ariaOwnedOf(listbox).filter((owned) => ariaBoolean(owned, 'aria-selected') === true && implicitRole(owned) === 'option');
       }
       if (selected.length === 0 && el instanceof HTMLInputElement) return el.value;
       return selected.map((option) => contentNameOf(option, styleOf(option), walk)).join(' ');
     }
     if (RANGE_ROLES.indexOf(role ?? '') !== -1) {
-      if (el.hasAttribute('aria-valuetext')) return el.getAttribute('aria-valuetext') ?? '';
-      if (el.hasAttribute('aria-valuenow')) return el.getAttribute('aria-valuenow') ?? '';
+      if (hasAttribute.call(el, 'aria-valuetext')) return el.getAttribute('aria-valuetext') ?? '';
+      if (hasAttribute.call(el, 'aria-valuenow')) return el.getAttribute('aria-valuenow') ?? '';
       return el.getAttribute('value') ?? '';
     }
     return role === 'menu' ? '' : null;
@@ -1001,7 +1021,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (LINE_BREAKING_TAGS.indexOf(el.tagName.toLowerCase()) !== -1 || isEditingHost(el)) return false;
     const style = styleOf(el);
     if (style === undefined || hidesSubtree(el, style)) return false;
-    if (el instanceof HTMLSlotElement ? style.visibility !== 'visible' : isHidden(el, style)) return false;
+    if (el instanceof HTMLSlotElement ? style.visibility !== 'visible' : isHidden(el)) return false;
     return isInlineLevel(style);
   });
 
@@ -1042,7 +1062,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const style = styleOf(inner);
       if (style === undefined || hidesSubtree(inner, style)) continue;
       const breaking = LINE_BREAKING_TAGS.indexOf(inner.tagName.toLowerCase()) !== -1;
-      if (breaking || !isInlineLevel(style) || !isHidden(inner, style)) out += ' ';
+      if (breaking || !isInlineLevel(style) || !isHidden(inner)) out += ' ';
     }
     return out;
   };
@@ -1076,7 +1096,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const offersAction = memoized((el: Element): boolean => {
     const tabindex = el.getAttribute('tabindex');
     if (tabindex !== null && /^\s*[-+]?\d/.test(tabindex)) return true;
-    if (el.tagName.toLowerCase() === 'a' || el.hasAttribute('onclick')) return true;
+    if (el.tagName.toLowerCase() === 'a' || hasAttribute.call(el, 'onclick')) return true;
     return el instanceof HTMLElement && el.onclick !== null;
   });
 
@@ -1283,7 +1303,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * which a range's box does not reflect, so text under a hidden one is
    * hidden, where Playwright calls it visible.
    */
-  const isHidden = (el: Element, style = styleOf(el)): boolean => {
+  const isHidden = memoized((el: Element): boolean => {
+    const style = styleOf(el);
     if (style === undefined) return true;
     if (isSkippedContent(el)) return true;
     if (style.display === 'contents') {
@@ -1295,9 +1316,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     }
     if (style.display === 'none' || style.visibility !== 'visible') return true;
     if (isInClosedDetails(el)) return true;
-    const rect = el.getBoundingClientRect();
+    const rect = rectOf(el);
     return !(rect.width > 0 && rect.height > 0);
-  };
+  });
 
   /**
    * True for a checkbox or radio hidden only by having no box, under a shown
@@ -1350,7 +1371,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * (`modalScopeOf`).
    */
   const isInert = (el: Element, style: CSSStyleDeclaration | undefined): boolean =>
-    el.hasAttribute('inert') || style?.getPropertyValue('interactivity') === 'inert';
+    hasAttribute.call(el, 'inert') || style?.getPropertyValue('interactivity') === 'inert';
 
   /**
    * The order the context's init script saw each modal dialog shown in, when
@@ -1436,35 +1457,104 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return false;
   };
 
+  /** Probes `(x, y)` through open and closed shadow roots and returns the hit element plus its open modal ancestors (innermost first). */
+  const modalAncestorsAt = (doc: Document, open: ReadonlySet<Element>, x: number, y: number): { readonly hit: Element; readonly ancestors: readonly Element[] } | undefined => {
+    if (typeof doc.elementFromPoint !== 'function') return undefined;
+    let hit = doc.elementFromPoint(x, y);
+    const visited = new Set<Element>();
+    while (hit !== null && !visited.has(hit)) {
+      visited.add(hit);
+      const shadow = shadowRootOf(hit);
+      if (shadow === null || typeof shadow.elementFromPoint !== 'function') break;
+      const inner = shadow.elementFromPoint(x, y);
+      if (inner === null || inner === hit) break;
+      hit = inner;
+    }
+    if (hit === null) return undefined;
+    const ancestors: Element[] = [];
+    for (let current: Element | null = hit; current !== null; current = flatParentOf(current)) {
+      if (open.has(current)) ancestors.push(current);
+    }
+    return ancestors.length > 0 ? { hit, ancestors } : undefined;
+  };
+
   /**
-   * The modal dialog on top of several open ones, the only one left live: the
-   * innermost one holding focus, since `showModal()` moves focus into the
-   * dialog it shows and inert content cannot take focus back, and a modal
-   * nested in another leaves the outer one's own controls inert; else the
-   * one the init script saw shown last (`modalOrder`), for a page that
-   * blurred. Tree order alone is wrong: `showModal()` on a later dialog, then
-   * an earlier one, leaves the earlier one on top. When the record never saw
-   * one of them (opened by a `show-modal` command, or before the script ran),
-   * nothing tells which is on top, and none is picked: a guess can drop the
-   * one dialog that takes input, which is worse than listing the page.
+   * Resolves the topmost modal dialog from native top-layer hit-testing:
+   * `definite` is an unambiguous winner (a hit inside only one open modal, or
+   * a hit on a dialog's own `::backdrop` outside its border box); `nested` is
+   * a consistent innermost nested dialog across all probes, kept as a fallback
+   * after complete `modalOrder` and single-modal focus.
    */
-  const topModalOf = (dialogs: readonly Element[]): Element | undefined => {
+  const hitTopModalIn = (doc: Document, open: ReadonlySet<Element>, dialogs: readonly Element[]): { readonly definite?: Element; readonly nested?: Element } => {
+    const win = doc.defaultView;
+    const vw = win?.innerWidth ?? 0;
+    const vh = win?.innerHeight ?? 0;
+    let nestedCandidate: Element | undefined;
+    let nestedConsistent = true;
+    const probeAt = (x: number, y: number): Element | undefined => {
+      const res = modalAncestorsAt(doc, open, x, y);
+      if (res === undefined) return undefined;
+      if (res.ancestors.length === 1) return res.ancestors[0];
+      const innermost = res.ancestors[0]!;
+      if (res.hit === innermost && typeof innermost.getBoundingClientRect === 'function') {
+        const rect = innermost.getBoundingClientRect();
+        if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) return innermost;
+      }
+      if (nestedCandidate === undefined) nestedCandidate = innermost;
+      else if (nestedCandidate !== innermost) nestedConsistent = false;
+      return undefined;
+    };
+    const fromViewport = probeAt(0, 0) ?? (vw > 0 && vh > 0 ? probeAt(Math.floor(vw / 2), Math.floor(vh / 2)) : undefined);
+    if (fromViewport !== undefined) return { definite: fromViewport };
+    for (const dialog of dialogs) {
+      if (typeof dialog.getBoundingClientRect !== 'function') continue;
+      const rect = dialog.getBoundingClientRect();
+      const left = Math.max(0, rect.left);
+      const topEdge = Math.max(0, rect.top);
+      const right = Math.min(vw, rect.right);
+      const bottom = Math.min(vh, rect.bottom);
+      if (right <= left || bottom <= topEdge) continue;
+      const hit = probeAt(Math.floor((left + right) / 2), Math.floor((topEdge + bottom) / 2)) ?? probeAt(Math.floor(left + 1), Math.floor(topEdge + 1));
+      if (hit !== undefined) return { definite: hit };
+    }
+    return nestedConsistent && nestedCandidate !== undefined ? { nested: nestedCandidate } : {};
+  };
+
+  /**
+   * The modal dialog on top of several open ones, the only one left live:
+   * first an unambiguous native top-layer hit-test (which reflects the
+   * browser's real top-layer order even for `show-modal` invokers or reentrant
+   * `beforetoggle` handlers); else the recorded `showModal()` order when every
+   * open modal has one; else focus when it sits inside a single open modal;
+   * else a consistent innermost nested hit (for full-viewport unrecorded
+   * `show-modal` dialogs after blur).
+   */
+  const topModalOf = (doc: Document, dialogs: readonly Element[]): Element | undefined => {
     if (dialogs.length <= 1) return dialogs[0];
     const open = new Set(dialogs);
-    for (let current = focusedElement; current !== null; current = flatParentOf(current)) {
-      if (open.has(current)) return current;
-    }
+    const hit = hitTopModalIn(doc, open, dialogs);
+    if (hit.definite !== undefined) return hit.definite;
     let top: Element | undefined;
     let topOrder = 0;
+    let complete = true;
     for (const dialog of dialogs) {
       const order = modalOrder?.get(dialog);
-      if (order === undefined) return undefined;
+      if (order === undefined) {
+        complete = false;
+        break;
+      }
       if (order > topOrder) {
         top = dialog;
         topOrder = order;
       }
     }
-    return top;
+    if (complete && top !== undefined) return top;
+    const focusedModals: Element[] = [];
+    for (let current = focusedElement; current !== null; current = flatParentOf(current)) {
+      if (open.has(current)) focusedModals.push(current);
+    }
+    if (focusedModals.length === 1) return focusedModals[0];
+    return hit.nested;
   };
 
   /** What an open modal dialog leaves of the page for the walk (`modalScopeOf`). */
@@ -1489,7 +1579,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * none can be told to be on top (`topModalOf`).
    */
   const modalScopeOf = (doc: Document): ModalScope | undefined => {
-    const dialog = topModalOf(openModalDialogsIn(doc));
+    const dialog = topModalOf(doc, openModalDialogsIn(doc));
     if (dialog === undefined) return undefined;
     const ancestors = new Set<Element>();
     for (let up = parentOrHostOf(dialog); up !== null; up = parentOrHostOf(up)) ancestors.add(up);
@@ -1548,7 +1638,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const explicit = (el.getAttribute('role') ?? '').trim();
     if (explicit !== '') return false;
     if (directTextOf(el) !== '') return false;
-    const rect = el.getBoundingClientRect();
+    const rect = rectOf(el);
     if (rect.width < MIN_BOX_SIDE || rect.height < MIN_BOX_SIDE) return false;
     return hasPaint(style);
   });
@@ -1733,7 +1823,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    */
   const isDisabled = (el: Element): boolean => {
     if (el.matches(':disabled')) return true;
-    if (el.getAttribute('aria-disabled') === 'true') return true;
+    if (ariaBoolean(el, 'aria-disabled') === true) return true;
     const role = implicitRole(el);
     return role !== null && ARIA_DISABLED_ROLES.indexOf(role) !== -1 && ariaDisabledInChain(el);
   };
@@ -1753,7 +1843,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * read-only state: Playwright's `toBeEditable` throws on it.
    */
   const readOnlyOf = (el: Element, tag: string, role: string | null): boolean | null => {
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return el.hasAttribute('readonly');
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return hasAttribute.call(el, 'readonly');
     // Playwright reads `aria-readonly` by the element's ARIA role, and an
     // editing host with no ARIA role is editable whatever that attribute says.
     const ariaRole = isEditingHost(el) ? ariaRoleOf(el) : role;
@@ -1826,19 +1916,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // stale aria-checked on a checkbox or aria-selected on an option says
     // nothing about what the browser will submit. ARIA fills in only where the
     // element has no native state.
-    if (checked === null) {
-      const ariaChecked = el.getAttribute('aria-checked');
-      if (ariaChecked !== null) checked = ariaChecked === 'true';
-    }
-    if (selectedState === null) {
-      const ariaSelected = el.getAttribute('aria-selected');
-      if (ariaSelected !== null) selectedState = ariaSelected.toLowerCase() === 'true';
-    }
+    if (checked === null) checked = ariaBoolean(el, 'aria-checked');
+    if (selectedState === null) selectedState = ariaBoolean(el, 'aria-selected');
 
     const disabled = isDisabled(el);
 
-    const ariaExpanded = el.getAttribute('aria-expanded');
-    const ariaPressed = el.getAttribute('aria-pressed');
+    const expanded = ariaBoolean(el, 'aria-expanded');
+    const pressed = ariaBoolean(el, 'aria-pressed');
     // Matched against the shared selector rather than re-derived from tag and
     // type, so this node's `secure` flag and the screenshot mask agree by
     // construction.
@@ -1890,7 +1974,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // No layout box at all (`display: none`, an empty `display: contents`) is
     // no rect, as Playwright's `boundingBox()` answers null; a box with no
     // size, or one `visibility: hidden` keeps, is still a rect.
-    const rect = el.getClientRects().length === 0 ? null : el.getBoundingClientRect();
+    const rawRect = rectOf(el);
+    const rect = rawRect.width > 0 || rawRect.height > 0 || el.getClientRects().length > 0 ? rawRect : null;
     const borderLeft = Number.parseFloat(style?.borderLeftWidth ?? '') || 0;
     const borderTop = Number.parseFloat(style?.borderTopWidth ?? '') || 0;
     const role = isDocumentRoot ? 'document' : roleOf(el, tag);
@@ -1916,10 +2001,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         checked,
         disabled,
         selected: selectedState,
-        expanded: ariaExpanded === null ? null : ariaExpanded === 'true',
-        pressed: ariaPressed === null ? null : ariaPressed === 'true',
+        expanded,
+        pressed,
         focused: focusedElement === el,
-        hidden: isHidden(el, style),
+        hidden: isHidden(el),
         secure,
         readonly: readOnlyOf(el, tag, role),
         empty: projection.emptyState ? emptyOf(el, secure) : null,
@@ -2044,7 +2129,143 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   };
 
   if (options.mode.kind === 'all') {
-    const keep = options.keep;
+    const { keep } = options;
+    const { filter, countSkipped = false } = options.mode;
+    if (filter !== undefined) {
+      // Candidate-filtered locator read: skips getComputedStyle, describe, and
+      // serialization for elements that cannot match the query.
+      const slotAriaHiddenOf = (el: Element): boolean => {
+        const host = el.parentElement;
+        for (let at = slotOf(el); at !== null && at !== host; at = flatParentOf(at)) {
+          if ((at.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true') return true;
+        }
+        return false;
+      };
+      const isDropped = memoized((el: Element): boolean => {
+        if (hidesSubtree(el, styleOf(el))) return true;
+        if (slotPathOf(el).dropped) return true;
+        const parent = parentOrHostOf(el);
+        return parent !== null && isDropped(parent);
+      });
+      const matchesCandidate = (el: Element, tag: string, listed: boolean): boolean => {
+        switch (filter.kind) {
+          case 'role': {
+            if (!listed) return false;
+            const implicit = implicitRole(el);
+            if (implicit !== null) return implicit === filter.role;
+            if (tag === 'iframe') return filter.role === 'iframe';
+            return filter.role === 'box' && isVisibleEmptyBox(el);
+          }
+          case 'label':
+            if (!listed) return false;
+            return (
+              hasAttribute.call(el, 'aria-label') ||
+              hasAttribute.call(el, 'aria-labelledby') ||
+              ((el as Element & { labels?: NodeListOf<HTMLLabelElement> | null }).labels?.length ?? 0) > 0
+            );
+          case 'testId':
+            return hasAttribute.call(el, options.testIdAttribute);
+          case 'placeholder':
+            return listed && hasAttribute.call(el, 'placeholder');
+          case 'keep':
+            return keep?.has(el) === true;
+        }
+      };
+      const includeCandidate = (el: Element, parent: number, tag: string, ariaHidden: boolean): number | undefined => {
+        const style = styleOf(el);
+        if (filter.kind === 'role') {
+          if (isHidden(el)) {
+            if (!(el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio'))) return undefined;
+            if (isDropped(el) || !isDrawnByLabel(el, style)) return undefined;
+          }
+        }
+        if (nodes.length >= maxNodes) {
+          truncated = true;
+          return undefined;
+        }
+        const index = include(el, parent, style);
+        const node = nodes[index]!;
+        if (ariaHidden) node.ariaHidden = true;
+        if (node.states.hidden && !isDropped(el) && isDrawnByLabel(el, style)) node.states.hidden = false;
+        if (tag === 'iframe') markFrame(node, el, style);
+        return index;
+      };
+      const rootTag = element.tagName.toLowerCase();
+      const rootAriaHidden = (element.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true';
+      let rootIncluded = false;
+      if (!(filter.kind === 'role' && rootAriaHidden) && matchesCandidate(element, rootTag, true)) {
+        rootIncluded = includeCandidate(element, -1, rootTag, rootAriaHidden) !== undefined;
+      }
+      if (!rootIncluded) {
+        // Placeholder root avoids calling documentElement.innerText on every filtered locate.
+        const placeholder: RawObservedNode = {
+          parent: -1,
+          role: null,
+          name: null,
+          labels: null,
+          text: null,
+          value: null,
+          selection: null,
+          inputPurpose: 'none',
+          states: { checked: null, disabled: false, selected: null, expanded: null, pressed: null, focused: false, hidden: true, secure: false, readonly: null, empty: null },
+          level: null,
+          attributes: Object.create(null) as Record<string, string>,
+          testId: null,
+          rect: null,
+          origin: null,
+        };
+        if (rootAriaHidden) placeholder.ariaHidden = true;
+        nodes.push(placeholder);
+        if (registry === undefined) elements.push(element);
+        ids.push(stamp(element));
+      }
+      // Counting skipped elements rules out stopping at an aria-hidden subtree or the last selector match.
+      let visited = 1;
+      if (!countSkipped && filter.kind === 'role' && rootAriaHidden) return observation() as SemanticResult<Mode, Registry>;
+      let remaining = -1;
+      if (!countSkipped && filter.kind === 'keep') {
+        if (keep === undefined || keep.size === 0) return observation() as SemanticResult<Mode, Registry>;
+        remaining = keep.size - (keep.has(element) ? 1 : 0);
+      }
+      if (remaining === 0) return observation() as SemanticResult<Mode, Registry>;
+      const walkFiltered = (el: Element, parent: number, aboveUnread: boolean, aboveAriaHidden: boolean): void => {
+        if (truncated || remaining === 0) return;
+        const tag = el.tagName.toLowerCase();
+        const unread = aboveUnread || SKIP_TAGS.indexOf(tag) !== -1;
+        const ariaHidden = aboveAriaHidden || (el.getAttribute('aria-hidden') ?? '').toLowerCase() === 'true' || slotAriaHiddenOf(el);
+        const skipRole = filter.kind === 'role' && ariaHidden;
+        if (skipRole && !countSkipped) return;
+        const listed = !unread || keep?.has(el) === true || hasAttribute.call(el, options.testIdAttribute);
+        if (countSkipped && listed) {
+          if (visited >= maxNodes) {
+            truncated = true;
+            return;
+          }
+          visited += 1;
+        }
+        let index = parent;
+        if (!skipRole && matchesCandidate(el, tag, listed)) {
+          const added = includeCandidate(el, parent, tag, ariaHidden);
+          if (added !== undefined) {
+            index = added;
+            if (remaining > 0) remaining -= 1;
+          }
+        }
+        if (tag === 'iframe' && listed) return;
+        if (truncated || remaining === 0) return;
+        const innerUnread = unread || (OPAQUE_TAGS.indexOf(tag) !== -1 && tag !== 'svg' && tag !== 'math');
+        const kids = childrenOf(el);
+        for (let i = 0; i < kids.length; i += 1) walkFiltered(kids[i]!, index, innerUnread, ariaHidden);
+        const shadow = shadowRootOf(el);
+        if (shadow !== null) {
+          const skids = childrenOf(shadow);
+          for (let i = 0; i < skids.length; i += 1) walkFiltered(skids[i]!, index, innerUnread, ariaHidden);
+        }
+      };
+      const rootKids = childrenOf(element);
+      for (let i = 0; i < rootKids.length; i += 1) walkFiltered(rootKids[i]!, 0, false, rootAriaHidden);
+      return observation() as SemanticResult<Mode, Registry>;
+    }
     /** What an element inherits from the elements above it. */
     interface Above {
       /** Under an element the walk does not read: only an element a locator asks for is listed. */
@@ -2067,7 +2288,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       let index = parent;
       // An element the walk does not read (a `<title>`, a `<col>`, a canvas's fallback content) is still one a CSS
       // selector or a test id names, as a browser's own locator finds it: it is listed when a locator asks for it.
-      if (!unread || keep?.has(el) === true || el.hasAttribute(options.testIdAttribute)) {
+      if (!unread || keep?.has(el) === true || hasAttribute.call(el, options.testIdAttribute)) {
         if (nodes.length >= maxNodes) {
           truncated = true;
           return;
@@ -2101,7 +2322,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   /** True when a node carries semantics worth sending to a model. */
   const isInteresting = (el: Element): boolean => {
-    if (el.hasAttribute(options.testIdAttribute)) return true;
+    if (hasAttribute.call(el, options.testIdAttribute)) return true;
     if (implicitRole(el) !== null && !isPresentational(el)) return true;
     if (accessibleName(el) !== null) return true;
     if (offersAction(el) && isReadInLine(el)) return lineTextOf(el) !== '';
@@ -2120,7 +2341,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // dialog's ancestors are walked to reach it and list nothing of their own.
     const place = modal === undefined ? 'inside' : modal.placeOf(el);
     if (place === 'outside') return;
-    const hidden = isHidden(el, style);
+    const hidden = isHidden(el);
     // The two elements listed by a rule of their own carry nothing a person
     // sees past their edges: a frame with no box shows none of its document,
     // and a select with none offers no options.

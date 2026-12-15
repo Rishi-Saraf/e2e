@@ -1,7 +1,7 @@
 /**
  * Minimal HTTP fixture for engine-level integration tests.
  *
- * Engine tests assert on the engine's own behaviour: pooling, attempt
+ * Engine tests assert on the engine's own behaviour: pooling, handle
  * lifecycle, navigation, location, state, artifacts. They need a reachable
  * origin and a few stable pages, not the runner's full multi-page fixture app.
  */
@@ -399,7 +399,9 @@ setTimeout(() => { document.getElementById('timer').textContent = 'fired'; }, 10
 /**
  * A form for the screenshot caret test: light-DOM editables, a secure field,
  * an editable inside a closed shadow root whose own stylesheet asks for a red
- * caret, and an iframe holding one more input.
+ * caret, one more inside an open root nested in it, an editing host holding a
+ * nested `[contenteditable]` with its own red caret, and an iframe holding one
+ * more input.
  */
 const CARET = `<!doctype html>
 <html>
@@ -408,11 +410,14 @@ const CARET = `<!doctype html>
 <input id="plain" value="plain" style="width:120px;height:20px">
 <textarea id="notes" style="width:120px;height:40px">notes</textarea>
 <input id="secret" type="password" value="secret" style="width:120px;height:20px">
+<div id="editor" contenteditable="true" style="width:120px">editor</div>
+<div id="outer" contenteditable="true" style="width:120px">outer <span id="leaf" contenteditable="true" style="caret-color:rgb(255,0,0)">leaf</span></div>
 <x-caret id="caret-host"></x-caret>
 <iframe id="framed-page" srcdoc='<input id="framed" value="framed" style="width:120px;height:20px;background:#fff">'></iframe>
 <script>
   const root = document.getElementById('caret-host').attachShadow({ mode: 'closed' });
-  root.innerHTML = '<style>input { caret-color: rgb(255, 0, 0); }</style><input id="shadowed" value="shadow">';
+  root.innerHTML = '<style>input { caret-color: rgb(255, 0, 0); }</style><input id="shadowed" value="shadow"><x-inner id="inner-host"></x-inner>';
+  root.getElementById('inner-host').attachShadow({ mode: 'open' }).innerHTML = '<input id="nested" value="nested">';
 </script>
 </body>
 </html>`;
@@ -452,9 +457,85 @@ self.addEventListener('fetch', (event) => {
     caches.match(event.request).then((cached) => cached ?? Response.error())));
 });
 `;
+/** A page that logs one message of each console level, one call per line, so each has its own location. */
+const CONSOLE = `<!doctype html>
+<html>
+<head><title>Fixture Console</title></head>
+<body><script>
+console.log('ready');
+console.info('note');
+console.warn('slow');
+console.error('broken', 42);
+console.debug('details');
+console.assert(false, 'checked');
+console.table(['row']);
+console.log('   ');
+</script></body>
+</html>`;
+
+/** A page with one unhandled rejection and one error thrown from a timer. */
+const PAGE_ERRORS = `<!doctype html>
+<html>
+<head><title>Fixture Page Errors</title></head>
+<body><script>
+  Promise.reject(new Error('rejected'));
+  setTimeout(() => { throw new TypeError('thrown'); });
+</script></body>
+</html>`;
+
+/** A page that throws and rejects with non-Error values. */
+const THROWN_VALUES = `<!doctype html>
+<html>
+<head><title>Fixture Thrown Values</title></head>
+<body><script>
+  Promise.reject('plain');
+  Promise.reject('Request failed: 500');
+  setTimeout(() => { throw 7; });
+  setTimeout(() => { throw 'token:hunter2'; });
+  setTimeout(() => { throw ':ready'; });
+  setTimeout(() => { throw 'UI:'; });
+</script></body>
+</html>`;
+
+/** A page that throws 101 values at once, each with a colon. */
+const THROWN_BURST = `<!doctype html>
+<html>
+<head><title>Fixture Thrown Burst</title></head>
+<body><script>
+  for (let index = 0; index <= 100; index += 1) setTimeout(() => { throw 'burst:' + index; });
+</script></body>
+</html>`;
+
+/** A page whose worker throws a value and rejects with one, neither of them an `Error`. */
+const WORKER_THROWS = `<!doctype html>
+<html>
+<head><title>Fixture Worker Throws</title></head>
+<body><script>
+  const source = "setTimeout(() => { throw 'plain'; }); Promise.reject({ status: 500 });";
+  new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+</script></body>
+</html>`;
+
+/** A page that logs and throws on a timer for as long as it is open. */
+const CONSOLE_TICKS = `<!doctype html>
+<html>
+<head><title>Fixture Console Ticks</title></head>
+<body><script>
+  setInterval(() => {
+    console.log('still open');
+    throw new Error('still open');
+  });
+</script></body>
+</html>`;
 
 const PAGES: Readonly<Record<string, string>> = {
   '/': HOME,
+  '/console': CONSOLE,
+  '/page-errors': PAGE_ERRORS,
+  '/thrown-values': THROWN_VALUES,
+  '/thrown-burst': THROWN_BURST,
+  '/worker-throws': WORKER_THROWS,
+  '/console-ticks': CONSOLE_TICKS,
   '/pointer': POINTER,
   '/closed-shadow': CLOSED_SHADOW,
   '/closed-form': CLOSED_FORM,

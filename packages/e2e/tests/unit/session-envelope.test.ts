@@ -13,12 +13,16 @@ const identity: SessionIdentity = {
   targetId: 'web',
   engineName: 'playwright',
   engineVersion: '1.61.1',
-  spiVersion: 1,
   platform: 'web',
   appIdentity: 'a'.repeat(64),
 };
 
 const SECRET_VALUE = 'provider-minted-token-7391';
+
+/** Engine storage holding `value` as JSON, the way an engine's `storage.get` might encode it. */
+const encoded = (value: unknown): Blob => new Blob([JSON.stringify(value)]);
+/** The JSON value storage holds. */
+const decoded = async (data: Blob): Promise<unknown> => JSON.parse(await data.text()) as unknown;
 
 /** Temp dirs the cases in this file create, removed after each so a run leaves nothing behind. */
 const tempDirs: string[] = [];
@@ -36,7 +40,7 @@ async function saveEnvelope(
   const runId = uuidv7();
   const store = SessionStore.create(runId, root);
   await store.save('member', identity, {
-    state: { format: 'playwright-state', version: 1, data: { cookies: [{ name: 'sid', value: 'abc' }] } },
+    state: { data: encoded({ cookies: [{ name: 'sid', value: 'abc' }] }) },
     secrets,
   });
   const [file] = await readdir(path.join(root, runId));
@@ -55,7 +59,7 @@ describe('session envelope', () => {
       expect(raw).not.toContain(SECRET_VALUE);
       expect(raw).not.toContain('rotated-token-0042');
       const loaded = await store.load('member', identity);
-      expect(loaded.state.data).toEqual({ cookies: [{ name: 'sid', value: 'abc' }] });
+      expect(await decoded(loaded.state.data)).toEqual({ cookies: [{ name: 'sid', value: 'abc' }] });
       expect(loaded.secrets).toEqual([['token', SECRET_VALUE], ['token', 'rotated-token-0042']]);
     } finally {
       store.cleanup();
@@ -106,7 +110,7 @@ describe('session load', () => {
         await expect(store.load('member', other)).rejects.toMatchObject({ code: 'SESSION_MISMATCH' });
       }
       const loaded = await store.load('member', identity);
-      expect(loaded.state.data).toEqual({ cookies: [{ name: 'sid', value: 'abc' }] });
+      expect(await decoded(loaded.state.data)).toEqual({ cookies: [{ name: 'sid', value: 'abc' }] });
       expect(loaded.secrets).toEqual([]);
     } finally {
       store.cleanup();
@@ -213,7 +217,7 @@ describe('session file names', () => {
   /** A session whose payload names the pair that produced it. */
   function stateFor(targetId: string, name: string): SavedSession {
     return {
-      state: { format: 'state', version: 1, data: { pair: `${targetId}/${name}` } },
+      state: { data: encoded({ pair: `${targetId}/${name}` }) },
       secrets: [],
     };
   }
@@ -227,8 +231,8 @@ describe('session file names', () => {
       await store.save('b--c', second, stateFor('a', 'b--c'));
       const one = await store.load('c', first);
       const two = await store.load('b--c', second);
-      expect(one.state.data).toEqual({ pair: 'a--b/c' });
-      expect(two.state.data).toEqual({ pair: 'a/b--c' });
+      expect(await decoded(one.state.data)).toEqual({ pair: 'a--b/c' });
+      expect(await decoded(two.state.data)).toEqual({ pair: 'a/b--c' });
     } finally {
       store.cleanup();
     }
@@ -241,8 +245,8 @@ describe('session file names', () => {
     try {
       await store.save('c', first, stateFor('a.b', 'c'));
       await store.save('c', second, stateFor('a-b', 'c'));
-      expect((await store.load('c', first)).state.data).toEqual({ pair: 'a.b/c' });
-      expect((await store.load('c', second)).state.data).toEqual({ pair: 'a-b/c' });
+      expect(await decoded((await store.load('c', first)).state.data)).toEqual({ pair: 'a.b/c' });
+      expect(await decoded((await store.load('c', second)).state.data)).toEqual({ pair: 'a-b/c' });
     } finally {
       store.cleanup();
     }
@@ -262,10 +266,10 @@ describe('session file names', () => {
       for (const file of files) {
         expect(Buffer.byteLength(file)).toBeLessThan(200);
       }
-      expect((await store.load(longName, wide)).state.data).toEqual({
+      expect(await decoded((await store.load(longName, wide)).state.data)).toEqual({
         pair: `${longTarget}/${longName}`,
       });
-      expect((await store.load(longName, twin)).state.data).toEqual({
+      expect(await decoded((await store.load(longName, twin)).state.data)).toEqual({
         pair: `${longTarget}x/${longName}`,
       });
     } finally {
@@ -285,7 +289,7 @@ describe('session file names', () => {
         expect(file).toMatch(/^[A-Za-z0-9_%-]+\.json$/);
       }
       expect(await readdir(root)).toEqual([runId]);
-      expect((await store.load('..', hostile)).state.data).toEqual({ pair: '../../escape/..' });
+      expect(await decoded((await store.load('..', hostile)).state.data)).toEqual({ pair: '../../escape/..' });
     } finally {
       store.cleanup();
     }

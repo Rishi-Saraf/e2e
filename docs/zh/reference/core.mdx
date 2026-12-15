@@ -154,6 +154,7 @@ await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
 | --- | --- |
 | `screen` | [`Screen`](/reference/screen) |
 | `app` | [`App`](/reference/app) |
+| [`context`](#context) | `SessionContext` |
 | `platform` | `string` |
 | `browser` | 使用 `web()` 时为 [`Browser`](/reference/web) |
 | `device` | 使用 `mobile()` 时为 [`Device`](/reference/mobile) |
@@ -163,6 +164,24 @@ await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
 | `close` | `Promise<void>` |
 
 `close` 会结束会话，`await using` 也一样。仍在运行的调用会以 `CANCELLED` 失败，`close` 之后的所有操作也是如此。
+
+#### `context`
+
+自 `@e2e-dev/core` 0.27.0 起提供。
+
+以 [`context`](/reference/context) 形式表示的会话：包含其 `name`、`target`、`app` 和 `screen`，以及在支持标签页或窗口的引擎上的 `screens()` 和 `waitForScreen()`。`session.screen` 始终停留在第一个标签页或窗口上。
+
+```ts
+const receipt = await session.context.waitForScreen(() => session.screen.getByRole('link', 'Receipt').tap());
+```
+
+其类型 `SessionContext` 不包含 `agent`、`create()` 或 `close()`：
+
+| 要替代 | 请改用 |
+| --- | --- |
+| `context.agent` | 来自 `@e2e-dev/core/agent` 的 [`createAgent(session)`](#createagent) |
+| `context.create()` | 在第二个 `launch()` 宿主上调用 [`newSession()`](#newsession) |
+| `context.close()` | `session.close()` |
 
 #### `saveState`
 
@@ -235,6 +254,8 @@ const step = await agent.act('Add the item to the cart', { cacheKey: 'add-to-car
 | --- | --- | --- |
 | `model`、`judge`、`context` 及其余选项 | [`agents` 条目](/reference/config#agents) | - |
 | [`cache`](#cache) | `AgentCacheOptions` | 无缓存 |
+
+选项类型为 `CreateAgentOptions`。其 `tools` 仅接受 `defineTool` 值，因为程序不会启动服务，工具工厂只在配置中有效。
 
 <a id="cache" />
 

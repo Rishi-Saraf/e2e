@@ -1,0 +1,324 @@
+---
+title: Continuous integration
+sidebarTitle: Kusanidi CI
+description: "Endesha test za e2e kwenye CI ukitumia GitHub Actions, Vercel, GitLab CI/CD, Expo Workflows, Bitrise, Codemagic, Norrix, au huduma yoyote ya CI inayoendesha Node, pamoja na ripoti na sharding."
+"og:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
+"twitter:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
+keywords: [CI, continuous integration, pipeline, sharding]
+---
+
+e2e inafanya kazi kwenye mtoa huduma yeyote wa CI anayeendesha Node 24.8+
+(22.22.3+ kwenye Node 22), au [Bun](/reference/cli#bun) 1.4.3+ kwa test za
+wavuti. Job ya kawaida husakinisha dependencies, huwasha programu au kifaa,
+huendesha `e2e run`, na hupakia `.e2e/`.
+
+## Chagua huduma yako ya CI
+
+<CardGroup cols={2}>
+  <Card title="GitHub Actions" icon="/images/integrations/github-actions.svg" href="/ci/github-actions">
+    Workflow za wavuti na simu. Chapisha matokeo kama comment kwenye pull request.
+  </Card>
+  <Card title="Vercel Previews" icon="/images/integrations/vercel.svg" href="/ci/vercel-previews">
+    Fanyia test kila deploy na uzuie matoleo ya production hadi test zipite.
+  </Card>
+  <Card title="GitLab CI/CD" icon="/images/integrations/gitlab.svg" href="/ci/gitlab">
+    Job za wavuti na simu. Onyesha matokeo ndani ya merge request.
+  </Card>
+  <Card title="Expo Workflows" icon="/images/integrations/expo.svg" href="/ci/eas-workflows">
+    Jenga programu ya Expo kwa Expo Build, kisha endesha test za iOS na Android juu yake.
+  </Card>
+  <Card title="Bitrise" icon="/images/integrations/bitrise.svg" href="/ci/bitrise">
+    Workflow za iOS na Android zenye hatua za Bitrise kwa simulator na emulator.
+  </Card>
+  <Card title="Codemagic" icon="/images/integrations/codemagic.svg" href="/ci/codemagic">
+    Workflow za iOS na Android kwenye Mac mini na mashine za Linux.
+  </Card>
+  <Card title="Norrix" icon="/images/integrations/norrix.png" href="/ci/norrix">
+    Jenga programu ya NativeScript kwa Norrix, kisha endesha kundi lake la test kwenye simulator au emulator ya Norrix.
+  </Card>
+</CardGroup>
+
+Kwa huduma nyingine ya CI, nakili workflow ya
+[GitHub Actions](/ci/github-actions). Ili kukodi vivinjari au vifaa kutoka
+kwa huduma ya hosted, angalia [Miunganisho](/integrations).
+
+## Pakia ripoti
+
+Daima pakia `.e2e/` mwishoni mwa job, hata test zikishindwa:
+
+| Njia | Kilichomo |
+| --- | --- |
+| `report.json` | Ripoti kamili ya JSON ya uendeshaji |
+| `junit.xml` | JUnit XML (kwa `--reporter list,junit`), ikijumuisha test zilizochujwa kama zilizorukwa na kushindwa wakati wa kuanza |
+| `results/` | Kurasa za trace, picha za skrini, nakala za skrini, na video (kwa `--video`) |
+
+Elekeza sehemu ya ripoti za test ya mtoa huduma wako wa CI kwenye
+`.e2e/junit.xml`. Kwenye GitLab, `junit.xml` huunganisha picha za skrini za
+kushindwa moja kwa moja. Unaweza kuhamisha `.e2e/` kwa chaguo la
+[`output`](/reference/config#output).
+
+## Vitambulisho vya modeli
+
+Pitisha API key ambayo mtoa huduma wako anaitarajia, kama
+`AI_GATEWAY_API_KEY` (angalia [Modeli](/models)). Makundi ya test ya locator
+pekee hayahitaji key yoyote ya modeli.
+
+<Warning>
+Job yoyote yenye API key huiweka wazi kwa code yako ya test, usanidi, na
+dependencies. Toa siri kwa branch unazoziamini pekee. Endesha code ya pull
+request isiyoaminika bila siri na bila token za kuandika. Angalia [Usalama](/security).
+</Warning>
+
+Hifadhi key kwenye siri za CI na uweke mipaka ya matumizi pale mtoa huduma
+wako anapoiruhusu. GitHub Actions huzuia siri kwa pull request kutoka kwenye
+fork kiotomatiki.
+
+## Kile ambacho CI hubadilisha
+
+Hali ya CI huwashwa kila variable ya mazingira `CI` inapowekwa kuwa kitu
+chochote isipokuwa tupu, `0`, au `false`. Ili kufanyia test tabia ya CI
+kwenye kompyuta yako, endesha `CI=1 npx e2e run`.
+
+Kwa chaguo-msingi, e2e hutumia worker mmoja, hujaribu tena test
+zilizoshindwa mara moja, na husoma cache bila kuandika. CI pia hukataa test
+zilizolengwa (`.only`) na hupuuza `command.reuseExisting`. Angalia
+[Chaguo-msingi za CI](/reference/config#ci) kwa maelezo zaidi.
+
+Ili kubadilisha chaguo-msingi za worker na retry, tumia flag:
+
+<CodeGroup>
+```bash npm
+npx e2e run --workers 4 --retries 0
+```
+
+```bash pnpm
+pnpm exec e2e run --workers 4 --retries 0
+```
+
+```bash bun
+bunx e2e run --workers 4 --retries 0
+```
+</CodeGroup>
+
+Ili usitume [telemetry](/telemetry#in-ci) yoyote kutoka CI, ongeza
+`E2E_TELEMETRY_DISABLED: '1'` kwenye `env` ya job.
+
+## Job za simu
+
+Bila [huduma ya hosted device](/mobile#hosted-devices), kila jukwaa
+linahitaji mashine, build, na kifaa chake:
+
+| | iOS | Android |
+| --- | --- | --- |
+| Mashine | macOS yenye Xcode na runtime ya simulator | Linux yenye KVM (nested virtualization) |
+| Build | Release `.app` ya simulator, bila kusaini | Release `.apk` |
+| Kifaa | Simulator iliyowashwa | Emulator iliyowashwa |
+
+Tengeneza Release build kwenye majukwaa yote mawili. Debug build ya React
+Native au Expo hupakia JavaScript yake kutoka Metro, ambayo job hizi
+haziiwashi, hivyo hufunguka kwenye skrini ya hitilafu. Mifano inatumia
+mradi wa React Native wenye `ios/` na `android/` ndani ya repository. Kwa
+mradi wa Expo usio nazo, endesha `npx expo prebuild` kwanza.
+
+Sakinisha build, kisha endesha kundi la test:
+
+<CodeGroup>
+```bash npm
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+npx e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+npx e2e run --target android --reporter list,junit
+```
+
+```bash pnpm
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+pnpm exec e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+pnpm exec e2e run --target android --reporter list,junit
+```
+
+```bash bun
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+bunx e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+bunx e2e run --target android --reporter list,junit
+```
+</CodeGroup>
+
+Amri hizi zinachukulia kuwa kuna target mbili zinazoitwa `ios` na `android`,
+kila moja ikiwa engine ya `mobile()` yenye `bundleId` ya programu. Angalia
+[Elekeza kwenye programu yako](/mobile#point-at-your-app). Ili kundi la test
+lisakinishe build lenyewe, weka `app.appPath` na uite `device.installApp()`.
+
+Kanuni hizi zinatumika kwenye kila huduma:
+
+- **Job moja kwa kila jukwaa.** Endesha `--target ios` kwenye Mac na
+  `--target android` kwenye Linux yenye KVM. Mac za hosted hutumia Apple
+  Silicon, ambayo haiwezi nested virtualization, hivyo emulator ya Android
+  haiwaki juu yake.
+- **Washa kifaa katika hatua yake mwenyewe.** Kama hakuna kifaa
+  kilichowashwa, engine humwomba agent-device awashe kimoja, lakini runner
+  mpya ya Linux haina image ya emulator. Hatua tofauti pia hutofautisha
+  kifaa kilichoshindwa kuwaka na test iliyoshindwa.
+- **Funga runtime ya iOS.** Simulator inayochaguliwa kwa jina (`iPhone 17`)
+  huendesha iOS ya chaguo-msingi ya image, na accessibility tree hubadilika
+  kati ya matoleo ya iOS. Sasisho la image ya runner linaweza basi kufanya
+  assertion ya locator ishindwe bila badiliko lolote kwenye code yako.
+  Mifano huunda simulator kwenye runtime yenye jina na huiwasha kwa UDID.
+  Badilisha `iOS-26-5` kwa runtime ambayo image inayo
+  (`xcrun simctl list runtimes`).
+- **Weka `~/.agent-device/apple-runner/derived` kwenye cache.** agent-device
+  hujenga runner yake ya XCUITest hapo mara ya kwanza inapodhibiti
+  simulator. Usiweke `~/.agent-device` yote kwenye cache. Kilichobaki ni
+  hali ya daemon ya mwisho, na nakala iliyorejeshwa inaweza kusimamisha
+  uendeshaji unaofuata kwa `Failed to communicate with daemon`.
+- **Cheza tena rekodi za kwenye kompyuta yako.** Key ya replay cache
+  hushikilia programu, si kifaa, hivyo hatua iliyorekodiwa kwenye simulator
+  yako huchezwa tena kwenye ile ya CI.
+  [Fanya commit ya replay cache](/cache#commit-the-replay-cache).
+
+## Lango la pull request
+
+Exit yoyote isiyo sifuri hufanya job ishindwe, zikiwemo hatua za ajenti
+zilizoshindwa. Fanya job ya e2e iwe ukaguzi wa lazima (required check) ili
+kuzuia merge zenye kushindwa; usitegemee tu kuhesabu test zilizoshindwa
+kutoka kwenye faili ya ripoti, kwa sababu hiyo hukosa hitilafu za kiwango
+cha uendeshaji. Angalia [Hitilafu](/reference/errors#exit-codes) kwa exit code.
+
+Ili ukaguzi wa PR uwe wa haraka na unaotabirika:
+
+- Mpe kila `agent.act` hatua za kufikia [lengo](/core-concepts#goals) moja,
+  ikifuatiwa na assertion ya locator au `agent.assert`.
+- [Fanya commit ya replay cache](/cache#commit-the-replay-cache) ili hatua
+  za `agent.act` zilizorekodiwa zichezwe tena bila kuita modeli hata mara
+  moja. (Kukosekana kwenye cache, kumkabidhi ajenti, na maamuzi ya ajenti
+  bado huita modeli.)
+- Fuatilia flaky test: e2e huiweka alama ya flaky test yoyote inayopita
+  baada ya retry pekee.
+- Tumia `--max-failures <n>` kusimama mapema kwenye deploy iliyoharibika
+  badala ya kupoteza wito wa modeli kwa kila test iliyobaki.
+- Tumia `--max-duration <ms>` kuweka kikomo cha muda wa kuendesha test
+  (saa huanza test zinapoanza, bila kujumuisha kuwashwa kwa programu).
+
+## Endesha test zilizoathiriwa pekee
+
+Pitisha `--changed-since` kwenye pull request ili [chujio la test](/filters)
+liruke test ambazo diff haina uwezekano wa kuziathiri na liendeshe faili
+zenye hatari zaidi kwanza. Bila flag hiyo (kama kwenye `main`), kundi lote
+la test huendeshwa. Angalia
+[Ongeza chujio la maamuzi](/filters#add-the-decision-filter).
+
+## Weka historia ya muda kwenye cache
+
+Unapoendesha kwa worker wengi, `e2e run` hutumia `<output>/timings.json`
+(`.e2e/timings.json` kwa chaguo-msingi) kuanza faili za test zinazochukua
+muda mrefu zaidi kwanza. Hifadhi na urejeshe faili hii kwenye cache yako ya
+CI ili checkout mpya ziendelee kupata kasi hiyo. Angalia
+[GitHub Actions](/ci/github-actions#cache-the-timings-history) kwa mfano.
+
+- Ni ushauri tu: faili isiyokuwepo au isiyo sahihi haiathiri kamwe matokeo
+  ya test.
+- Uendeshaji wa sehemu (`--grep`, `--last-failed`) hauandiki juu ya muda wa
+  faili ambazo haukuziendesha kikamilifu.
+- Weka key ya cache kwa branch huku `main` ikiwa mbadala (na ujumuishe
+  index ya shard ukitumia [sharding](#sharding)).
+- Kumbuka CI hutumia `workers: 1` kwa chaguo-msingi; weka `workers` au
+  pitisha `--workers` ili kuendesha sambamba.
+
+## Sharding
+
+Pitisha `--shard <index/total>` kugawanya kundi la test katika job za CI
+zinazoendeshwa sambamba. Kila mashine hukata kundi la test kwa njia
+deterministic. Ikiwa shard inaweza kuishia bila test yoyote (kwa mfano,
+matrix pana kuliko kundi la test), ongeza `--pass-with-no-tests`. Angalia
+[marejeleo ya CLI](/reference/cli#flags) kwa maelezo ya ukataji.
+
+Kwenye GitHub Actions, matrix huendesha job moja kwa kila shard:
+
+```yaml
+jobs:
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      # ...
+      - run: npx e2e run --shard ${{ matrix.shard }}/3 --pass-with-no-tests --output .e2e/shard-${{ matrix.shard }}
+```
+
+Ili kuendesha tena kushindwa kwa shard kabla ya kupakia, endesha
+`e2e run --last-failed` na `--output` ya awali ya shard hiyo. Acha `--shard`
+ili uendeshaji huo utumie kushindwa ambako tayari kumechaguliwa kutoka
+kwenye shard hiyo.
+
+Tumia job ya mwisho kuchapisha ripoti moja kwa matrix:
+
+1. Pakia folda ya output ya kila shard kwa `if: always()`. Jumuisha
+   `report.json`, `report-with-reruns.json` ikiwepo, na `results/`.
+2. Ipe job ya kuunganisha `needs: e2e` na `if: always()`. Fanya checkout ya
+   revision ile ile, sakinisha mradi, na upakue artifact kutoka kwenye
+   uendeshaji na jaribio hili la workflow ndani ya folda tofauti kama
+   `.e2e/shard-1`, `.e2e/shard-2`, na `.e2e/shard-3`.
+3. Endesha [`e2e merge-reports`](/reference/cli#e2e-merge-reports) kwenye
+   folda hizo. Kila shard lazima iwepo, zikiwemo zisizo na kitu. Pakia folda
+   nzima iliyounganishwa kwa `if: always()` ili viungo vya trace viendelee
+   kufanya kazi.
+
+<CodeGroup>
+```bash npm
+npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash pnpm
+pnpm exec e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash bun
+bunx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+</CodeGroup>
+
+Sanidi wachapishaji wa PR kama `github()` kwenye job ya kuunganisha pekee,
+kwa mfano kwa kupitisha `--config` tofauti hapo. Ipe job hiyo ruhusa za
+mchapishaji. Ukiweka usanidi wa kuunganisha ndani ya folda ndogo, pitisha
+njia kamili ya `--output` ili kuweka ripoti nje ya folda hiyo. Ili kuendesha
+tena kushindwa kwa matrix nzima, pakua folda iliyounganishwa na upitishe
+`--last-failed --output` pamoja na njia ya folda hiyo kwenye amri ya
+kuendesha.
+
+## Kuendesha tena kushindwa
+
+`--last-failed` huendesha tena test zilizoshindwa kwenye uendeshaji
+uliopita pekee (zinasomwa kutoka `.e2e/report.json`). Unaweza kuiunganisha
+katika hatua ile ile ya CI:
+
+```yaml
+      - run: npx e2e run || npx e2e run --last-failed
+```
+
+Uendeshaji huo wa pili huhifadhi artifact za awali, huhifadhi zake chini ya
+`rerun-<n>/`, na huandika `report-with-reruns.json` iliyounganishwa kando ya
+`report.json`. Ukiendesha retry kwenye job tofauti ya CI, pakua
+`report.json` ya job iliyopita (pamoja na `report-with-reruns.json` na
+`results/` ikiwa unataka historia kamili).
+
+## Hatua zinazofuata
+
+<CardGroup cols={2}>
+  <Card title="Comment za pull request" icon="code-pull-request" href="/github">
+    Comment moja kwa kila uendeshaji, inayohaririwa pale pale ikiendeshwa tena.
+  </Card>
+  <Card title="Marejeleo ya CLI" icon="terminal" href="/reference/cli">
+    Flag, reporter, na kila exit code.
+  </Card>
+</CardGroup>

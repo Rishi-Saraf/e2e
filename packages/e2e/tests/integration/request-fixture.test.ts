@@ -3,7 +3,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import type { E2EConfig } from '../../src/index.ts';
 import { createFakeEngine, stubEngine } from '../helpers/fake-engine.ts';
 import { freePort } from '../helpers/free-port.ts';
@@ -555,11 +554,5 @@ test('a secret across the cut', async ({ request }) => {
     expect(reported!.label).toHaveLength(8192);
     expect(reported!.label).not.toContain(secret.slice(0, 10));
     expect(JSON.stringify(outcome.report)).not.toContain(secret.slice(0, 10));
-  });
-
-  it('is a name no engine may contribute', () => {
-    expect(() => defineEngine({ name: 'shadow', version: '1.0.0', spiVersion: 1, platform: 'shadow', fixtures: { request: () => ({}) } })).toThrow(
-      'fixture name "request" shadows a universal fixture',
-    );
   });
 });

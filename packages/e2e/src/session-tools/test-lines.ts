@@ -1,6 +1,6 @@
 /**
  * The test line each grammar action of an `e2e mcp` session answers with:
- * the `screen.*` or `app.*` call that repeats the action in a test, so a
+ * the `screen.*` call that repeats the action in a test, so a
  * coding agent can write the test while it walks the flow instead of calling
  * `locate` for every control afterwards. The locator comes from the target as
  * the newest observation listed it, read before the action runs, since the
@@ -21,6 +21,7 @@
  * sees a line.
  */
 
+import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
@@ -29,13 +30,15 @@ import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
 import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
 import { SAMPLE_PREFIX } from '@e2e-dev/core/lib/agent/sample-files';
 import type { ScreenOutput } from '@e2e-dev/core/lib/agent/screen-update';
-import type { LocatorExpression, NodeRef, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
+import type { LocatorExpression, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
 import { codedMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { filterExpression, indexExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import { relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
+import { DECLARED_BUILT_INS } from '@e2e-dev/core/lib/run/fixtures';
 import type { Role } from '@e2e-dev/core/lib/types';
+import { oxcParser, oxcTransform } from '../config/typescript.ts';
 
 /** Matches read per locator while looking for the target among them. */
 const MAX_READ_MATCHES = 50;
@@ -85,10 +88,8 @@ interface Located {
 export interface TestLineOptions {
   /** Builds a query's expression and `screen.*` code, as `locate` does (`locateQuery`). */
   readonly query: (query: LineQuery) => Located;
-  /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.resolveNow`). */
-  readonly resolve: (expression: LocatorExpression) => Promise<readonly NodeRef[]>;
-  /** One node a resolve returned. */
-  readonly read: (ref: NodeRef) => Promise<SemanticNode>;
+  /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.readAllNow`). */
+  readonly resolve: (expression: LocatorExpression) => Promise<readonly SemanticNode[]>;
   /** The attempt's secret ledger, for what a read node says before it goes into a line. */
   readonly redact: (text: string) => string;
   /**
@@ -101,8 +102,8 @@ export interface TestLineOptions {
   readonly appBase?: { readonly href: string; readonly origin: string } | undefined;
   /** The configured credentials and secrets a fill is written with. */
   readonly fills?: TestLineFills | undefined;
-  /** The engine's fixture names, which a line of `run_code`'s may use anywhere in it. */
-  readonly engineFixtures?: readonly string[] | undefined;
+  /** The names `run_code` binds for the engine (`context`), which a line of its may use anywhere in it. */
+  readonly engineNames?: readonly string[] | undefined;
   /** The test the session ran before it went live, as `file:line`: the lines carry on from where it stopped. */
   readonly testRan?: string | undefined;
   /** Whether the session is attached to a held running test (`screen.pause()` or `--step`). */
@@ -220,9 +221,10 @@ export class SessionTestLines {
     });
   }
 
-  /** Records the session's opening of the app, which a test does with `app.open()`. */
-  opened(path?: string): void {
-    this.entries.push({ tool: 'open_session', line: path === undefined ? 'await app.open();' : navigationLine(path, this.options.appBase) });
+  /** Records the session's first navigation or launch. */
+  opened(url?: string): void {
+    const line = url === undefined ? 'await app.open();' : navigationLine(url, this.options.appBase);
+    this.entries.push({ tool: 'open_session', line });
   }
 
   /** Records the lines `run_code` ran and passed, as its recorder wrote them. */
@@ -249,7 +251,7 @@ export class SessionTestLines {
       description:
         "The test lines this session's actions printed so far, in order, as a draft test body. They are the screen.* and app.* calls that repeat each action, with a comment where an action has none, and the lines run_code passed. " +
         guidance +
-        ' See topic writing-tests, Structure.',
+        ' See e2e://guide.',
       inputSchema: z.object({}).strict(),
       execute: async () => this.draft(),
     };
@@ -273,16 +275,16 @@ export class SessionTestLines {
       testRan !== undefined
         ? [
             `Test lines from this session's actions after test ${testRan} stopped, ${count}:`,
-            "Put them in that test where it stopped, in place of the line that failed or after its last step. Keep the test's checks together at its end, with one that checks its outcome. See topic writing-tests, Structure.",
+            "Put them in that test where it stopped, in place of the line that failed or after its last step. Keep the test's checks together at its end, with one that checks its outcome. See e2e://guide.",
           ]
         : attached === true
           ? [
               `Test lines from this session's actions while the test was held, ${count}:`,
-              "Put them in the held test at the pause point. Keep the test's checks together at its end, with one that checks its outcome. See topic writing-tests, Structure.",
+              "Put them in the held test at the pause point. Keep the test's checks together at its end, with one that checks its outcome. See e2e://guide.",
             ]
           : [
               `Draft test body from this session's actions, ${count}:`,
-              `Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ ${fixturesIn(body, this.options.engineFixtures ?? []).join(', ')} }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice.${agentGuidance} See topic writing-tests, Structure.`,
+              `Split these lines into tests, one behavior each: its arrange lines, the act under test, then its checks together at the end. Each test body is async ({ ${fixturesIn(body, this.options.engineNames ?? []).join(', ')} }) => { ... }. Every test needs a check of its outcome; add one where none is here. A check of a screen the flow later leaves belongs to its own test. Name a locator a test uses twice.${agentGuidance} See e2e://guide.`,
             ];
     return [
       lead,
@@ -433,7 +435,8 @@ export class SessionTestLines {
       case 'navigate':
         return { line: navigationLine(stringField(input, 'url') ?? '', this.options.appBase) };
       case 'back':
-        return { line: 'await app.back();' };
+        if (!this.context?.target.verbs.has('back')) return { reason: 'this engine does not support screen.back() in a test' };
+        return { line: 'await screen.back();' };
       case 'resize_viewport':
         return { reason: `set ${String(input['width'])}x${String(input['height'])} with the engine fixture's viewport call` };
       case 'switch_tab':
@@ -661,10 +664,9 @@ export class SessionTestLines {
    * certain.
    */
   private async probe(expression: LocatorExpression, listed: Listed, within: ExecutorNode): Promise<Probe> {
-    const refs = await this.options.resolve(expression);
-    const matches: SemanticNode[] = [];
-    for (const ref of refs.slice(0, MAX_READ_MATCHES)) matches.push(await this.options.read(ref));
-    const count = refs.length;
+    const nodes = await this.options.resolve(expression);
+    const matches = nodes.slice(0, MAX_READ_MATCHES);
+    const count = nodes.length;
     const target = listed.node;
     if (matches.length === count) {
       const self = identityOf(target);
@@ -701,17 +703,25 @@ export function nodeQueries(node: ExecutorNode): readonly LineQuery[] {
 }
 
 /**
- * The `app.open` line for a navigation: a URL on the app's origin as its
- * path, so the line holds on the port the next run gets, the base URL itself
- * as `app.open()`, anything else as given.
+ * The `screen.navigate` line for a navigation: a URL on the app's origin as
+ * its path, so the line holds on the port the next run gets, a file beside a
+ * `file:` app relative to the app's file, so it holds in another checkout,
+ * and anything else as given.
  */
 export function navigationLine(url: string, base: { readonly href: string; readonly origin: string } | undefined): string {
-  if (base !== undefined && URL.canParse(url, base.href)) {
-    const resolved = new URL(url, base.href);
-    if (resolved.href === base.href) return 'await app.open();';
-    if (resolved.origin === base.origin) return `await app.open(${JSON.stringify(`${resolved.pathname}${resolved.search}${resolved.hash}`)});`;
+  const line = (target: string): string => `await screen.navigate(${JSON.stringify(target)});`;
+  if (base === undefined || !URL.canParse(url, base.href)) return line(url);
+  const resolved = new URL(url, base.href);
+  const rest = `${resolved.search}${resolved.hash}`;
+  const app = new URL(base.href);
+  if (app.protocol === 'file:') {
+    if (resolved.protocol !== 'file:' || resolved.host !== app.host) return line(url);
+    const relative = path.posix.relative(path.posix.dirname(app.pathname), resolved.pathname);
+    // Leading `./` keeps a name with a colon from reading as a URL scheme.
+    return relative === '' || relative === '..' || relative.startsWith('../') ? line(url) : line(`./${relative}${rest}`);
   }
-  return `await app.open(${JSON.stringify(url)});`;
+  if (resolved.origin === base.origin && !resolved.pathname.startsWith('//')) return line(`${resolved.pathname}${rest}`);
+  return line(url);
 }
 
 /**
@@ -882,14 +892,22 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
-const IMPORTED: ReadonlySet<string> = new Set(['expect', 'credentials', 'secrets']);
-
-/** The fixtures a draft's lines start from, `app` and `screen` first, so the test body asks for each one. */
+/**
+ * Oxc injects imports only for unbound references. It handles local bindings,
+ * destructuring and nested scopes without treating strings or property names
+ * as fixtures. Keep screen first, then the names in draft order.
+ */
 function fixturesIn(body: readonly string[], engine: readonly string[]): readonly string[] {
-  const declared = new Set(body.flatMap((line) => /^const ([A-Za-z_$][\w$]*) = /.exec(line)?.[1] ?? []));
-  const named = body.flatMap((line) => /^(?:const [A-Za-z_$][\w$]* = )?await (?:expect\()?([A-Za-z_$][\w$]*)[.([]/.exec(line)?.[1] ?? []);
-  // `expect` and the secret handles are imports, not fixtures.
-  // An engine's fixture or `services` may be an argument, as in `expect(browser)`, where no line starts from it.
-  const passed = [...engine, 'services'].filter((name) => body.some((line) => new RegExp(`(?<![.\\w$'"\`])${name.replaceAll('$', '\\$')}(?=[.(),\\s])`).test(line)));
-  return [...new Set(['app', 'screen', ...[...named, ...passed].filter((name) => !declared.has(name) && !IMPORTED.has(name))])];
+  const source = body.join('\n');
+  const names = [...DECLARED_BUILT_INS.names, ...engine];
+  const inject = Object.fromEntries(names.map((name) => [name, 'fixtures']));
+  const { code, errors } = oxcTransform().transformSync('draft.ts', `${source}\n;void screen;`, { inject });
+  // Duplicate bindings across calls can leave a draft unparseable. Skip quoted text and member names then.
+  const candidates = errors.length === 0 ? source : source.replace(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\.\s*[\w$]+/g, ' ');
+  const ordered = [...new Set(['screen', ...(candidates.match(/[\w$]+/g) ?? [])])];
+  if (errors.length > 0) return ordered.filter((name) => names.includes(name));
+  const { staticImports } = oxcParser().parseSync('draft.js', code).module;
+  const used = new Set(staticImports.filter((entry) => entry.moduleRequest.value === 'fixtures').flatMap((entry) => entry.entries.map(({ localName }) => localName.value)));
+  // Injection order is unspecified. Only use the source for ordering, never for deciding which names are free.
+  return ordered.filter((name) => used.has(name));
 }

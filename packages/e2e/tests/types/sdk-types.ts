@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { ctrf, json, junit, line, list as listReporter, markdown } from '../../src/reporters.ts';
 import {
   credentials,
+  createTest,
   defineConfig,
   defineService,
   expect,
@@ -24,7 +25,7 @@ import {
   type App,
   type ArtifactStore,
   type AsyncExpectation,
-  type Context,
+  type Context as TestContext,
   type E2EConfig,
   type ExecutorVerb,
   type FinishedRun,
@@ -40,6 +41,7 @@ import {
   type Role,
   type RoleAlias,
   type RunEvent,
+  type RunEventOf,
   type RunExitCode,
   type RunStatus,
   type Screen,
@@ -70,7 +72,21 @@ import {
   describe,
   foldLastRun,
 } from '../../src/index.ts';
-import type { AppPermissionState, Engine, EngineAppInfo, EngineAttemptContext, EngineCleanupContext, EngineDisposeContext, EngineFixtureContext, EngineHandle, EngineObserveOptions, EngineSnapshot } from '../../src/engine/index.ts';
+import type {
+  AnyEngineExtension,
+  Engine,
+  EngineApp,
+  EngineCall,
+  EngineDisposeOptions,
+  EngineEvent,
+  EngineExtension,
+  EngineObserveOptions,
+  EngineOpenOptions,
+  EngineSessionHandle,
+  EngineSnapshot,
+  EngineStepFactory,
+  EngineWorker,
+} from '../../src/engine/index.ts';
 import {
   BASE_RULES,
   createGrammarTools,
@@ -86,7 +102,6 @@ import {
   VERDICT_RULES,
   type ScreenOutput,
 } from '../../src/agent/public.ts';
-import { connectEngine, socketTransport, type EngineManifest } from '../../src/engine/index.ts';
 import type { AgentToolFactory, Report, ServiceValues, TestFixtures, WorkerFixtures } from '../../src/index.ts';
 import type { ToolSet } from 'ai';
 import type { LanguageModelV2, LanguageModelV3, LanguageModelV4 } from '@ai-sdk/provider';
@@ -95,11 +110,15 @@ import { copilot } from '../../src/oauth/copilot.ts';
 import { grok } from '../../src/oauth/grok.ts';
 import { opencodeConsole } from '../../src/oauth/opencode-console.ts';
 import {
-  createAgent as createCoreAgent, type CacheStore as CoreCacheStore, type CreateAgentOptions, type StepExecutor as CoreStepExecutor, type UncheckedAgent,
+  builtInAgent, defineExecutor, type CacheStore as CoreCacheStore, type StepExecutor as CoreStepExecutor,
 } from '@e2e-dev/core/agent';
-import { launch, SessionState, type Host, type Session } from '@e2e-dev/core';
-import { engineBrand, expectationBrand, locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
-import { defineEngine } from '../../src/engine/index.ts';
+import { launch, secrets as coreSecrets, type Context, type WindowContext, type Secrets as CoreSecrets } from '@e2e-dev/core';
+import { mobile } from '../../../mobile/dist/engine-entry.js';
+import { electron } from '../../../electron/dist/engine-entry.js';
+import { web as webEngine, type FrameScreen, type WebFixtures, type WebScreen } from '@e2e-dev/web';
+import type { WindowScreen } from '@e2e-dev/core';
+import { expectationBrand, locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
+import { callAborted, CallBudget, defineEngine, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from '../../src/engine/index.ts';
 // @ts-expect-error isDefinedTool left e2e/agent: config loading checks each tools entry itself
 import { isDefinedTool } from '../../src/agent/public.ts';
 // @ts-expect-error createAgent left e2e/agent: an agents entry is the plain object it took
@@ -110,18 +129,12 @@ import { BLOCKABLE_CODES } from '../../src/index.ts';
 import { list as listFromE2E } from '../../src/index.ts';
 // @ts-expect-error suite execution belongs to e2e/runner, not the test SDK
 import { run as runFromE2E } from '../../src/index.ts';
-// @ts-expect-error openHost is e2e/runner: importing e2e does not load the runner
-import { openHost as openHostFromE2E } from '../../src/index.ts';
 // @ts-expect-error exploration belongs to e2e/runner, not the test SDK
 import { explore as exploreFromE2E } from '../../src/index.ts';
-// @ts-expect-error host types belong to e2e/runner, not the test SDK
-import type { E2EHost as E2EHostFromE2E } from '../../src/index.ts';
-// @ts-expect-error the unpublished top-level openSession was replaced by openHost
-import { openSession as removedOpenSession } from '../../src/runner.ts';
+// @ts-expect-error openHost was removed from e2e/runner: use launch() from @e2e-dev/core
+import { openHost as removedOpenHost } from '../../src/runner.ts';
 import {
   ConfigurationError,
-  type E2EHost,
-  type E2ESession,
   explore,
   type ExploreOptions,
   type ExploreResult,
@@ -129,16 +142,12 @@ import {
   list,
   type ListedPair,
   type ListOptions,
-  openHost,
   run,
   type RunEventSink,
   type RunOptions,
   type RunResult,
-  type OpenHostOptions,
-  type OpenSessionOptions,
   type SerializedError,
   type StepProgress,
-  type StepRecord,
 } from '../../src/runner.ts';
 
 isDefinedTool;
@@ -146,37 +155,45 @@ createAgent;
 BLOCKABLE_CODES;
 listFromE2E;
 runFromE2E;
-openHostFromE2E;
 exploreFromE2E;
-removedOpenSession;
-declare const rootHost: E2EHostFromE2E;
-rootHost;
+removedOpenHost;
 
 declare const agent: Agent;
-declare const appFixture: App;
+declare const appFixture: TestFixtures['app'];
+declare const coreApp: App;
+// @ts-expect-error restart is an open option on the fixture too
+void appFixture.restart();
+// @ts-expect-error generic fixtures take the same options as context.app
+void appFixture.open('/cart');
+// @ts-expect-error a plain app has no screenshot: screen.screenshot() replaces it
+void coreApp.screenshot();
+void (coreApp.open({ restart: true, timeout: 1_000 }) satisfies Promise<void>);
+// @ts-expect-error app.open() takes options, not a path: screen.navigate() opens one
+void coreApp.open('/cart');
+void (coreApp.close({ timeout: 1_000 }) satisfies Promise<void>);
 declare const remoteStore: CacheStore;
 // @ts-expect-error TraceCacheStore is CacheStore: the store serves the replay cache
 declare const renamedStore: import('../../src/index.ts').TraceCacheStore;
 renamedStore;
 declare const artifactStore: ArtifactStore;
 const toolContext = getToolContext({});
-void toolContext.read({ id: 'n1' }, { style: ['color', 'font-weight', 'visibility', 'opacity'] });
-// @ts-expect-error arbitrary CSS properties, URLs and generated content are not readable
-void toolContext.read({ id: 'n1' }, { style: ['content'] });
-// @ts-expect-error custom properties are not readable
-void toolContext.read({ id: 'n1' }, { style: ['--token'] });
-// @ts-expect-error reads address listed nodes, never selectors
-void toolContext.read('body', { style: ['color'] });
-// @ts-expect-error reads cannot evaluate code
-void toolContext.read({ id: 'n1' }, { style: ['color'], evaluate: 'document.cookie' });
+void toolContext.observe({ tree: true });
+// @ts-expect-error project tools have no computed-style reader
+void toolContext.read;
 declare const asyncExpectation: AsyncExpectation;
 declare const screen: Screen;
-declare const engine: EngineHandle;
+declare const engine: Engine;
 declare const targets: readonly Target[];
+// The worker of the toy engines below: an engine's start returns a worker, and its open, a handle with the operations.
+declare const toyWorker: EngineWorker<EngineExtension<{}, {}, {}>>;
+const toyStart = async (): Promise<EngineWorker<EngineExtension<{}, {}, {}>>> => toyWorker;
+type ToyEngine = Engine<undefined, string>;
+/** A start whose every handle adds what `extend` builds, as a handle's own `extend` does. */
+declare function startExtending<const Extension extends AnyEngineExtension>(extend: (step: EngineStepFactory, screen: Screen) => Extension): () => Promise<EngineWorker<Extension>>;
 
 void (async () => {
-  await appFixture.startRecording({ name: 'dialog' });
-  const [video] = await appFixture.stopRecording();
+  await screen.startRecording({ name: 'dialog' });
+  const [video] = await screen.stopRecording();
   // A recording returns at least one video, so the first needs no undefined check.
   if ('path' in video) video.path satisfies string;
   else video.url satisfies string;
@@ -194,24 +211,34 @@ void screen.getByRole('list').pause();
 // @ts-expect-error pause doesn't take options
 void screen.pause({ timeout: 1000 });
 
-declare const cleanupContext: EngineCleanupContext;
-declare const disposeContext: EngineDisposeContext;
-cleanupContext satisfies EngineDisposeContext;
-disposeContext.reuseSignal satisfies AbortSignal | undefined;
-({ signal: cleanupContext.signal, timeoutMs: 100, reuseSignal: cleanupContext.signal }) satisfies EngineDisposeContext;
-// @ts-expect-error Reuse permission is an AbortSignal, not a worker message.
-({ signal: cleanupContext.signal, timeoutMs: 100, reuseSignal: 'shutdown' }) satisfies EngineDisposeContext;
-// @ts-expect-error Reuse permission cannot be reassigned by an engine.
-disposeContext.reuseSignal = cleanupContext.signal;
-// @ts-expect-error Attempt cleanup does not receive worker reuse permission.
-cleanupContext.reuseSignal;
-declare const attemptCleanupContext: Parameters<NonNullable<Engine['endAttempt']>>[0];
-// @ts-expect-error Only disposal receives worker reuse permission.
-attemptCleanupContext.reuseSignal;
+// Every dispose takes the same options: a cleanup signal and its budget, and on a worker handed to its replacement, reuseSignal.
+declare const disposeOptions: EngineDisposeOptions;
+disposeOptions.reuseSignal satisfies AbortSignal | undefined;
+({ signal: disposeOptions.signal, reuseSignal: new AbortController().signal }) satisfies EngineDisposeOptions;
+// @ts-expect-error reuse is a revocable permission, not a yes or no: a parent gone mid-dispose revokes it.
+({ signal: disposeOptions.signal, reuseSignal: true }) satisfies EngineDisposeOptions;
+// @ts-expect-error reuse permission cannot be reassigned by an engine.
+disposeOptions.reuseSignal = new AbortController().signal;
+// The signal still aborts a dispose; the budget it aborts at is told too, so a dispose can split it.
+disposeOptions.timeoutMs satisfies number | undefined;
+({ signal: disposeOptions.signal, timeoutMs: 100 }) satisfies EngineDisposeOptions;
+// An engine starts a worker, and each test's handle is one the worker opens: the handle's dispose ends it.
+({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart }) satisfies ToyEngine;
+// An engine without start opens handles that declare nothing, for tests that drive no UI.
+({ name: 'toy', version: '1.0.0', platform: 'web' }) satisfies ToyEngine;
+// @ts-expect-error there is no attempt lifecycle: open begins a handle and its dispose ends it
+({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart, async endAttempt() {} }) satisfies ToyEngine;
+// Every operation is a member of the handle open returns, and takes its call last.
+({ back: async (call: EngineCall) => void call.timeoutMs, dispose: async () => {} }) satisfies EngineSessionHandle;
+// @ts-expect-error CSS inspection is outside the engine contract
+'readStyle' satisfies keyof EngineSessionHandle;
+// @ts-expect-error an operation is the handle's, never the engine's
+({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart, back: async (call: EngineCall) => void call.timeoutMs }) satisfies ToyEngine;
 ({
-  name: 'legacy-cleanup', version: '1.0.0', spiVersion: 1, platform: 'web',
-  async dispose(_context: EngineCleanupContext) {},
-}) satisfies Engine;
+  // @ts-expect-error a handle's operation takes no handle: the call is its only parameter
+  back: async (handle: EngineSessionHandle, call: EngineCall) => void [handle, call.timeoutMs],
+  dispose: async () => {},
+}) satisfies EngineSessionHandle;
 
 ({ pixels: false, pixelFallback: true }) satisfies EngineObserveOptions;
 interface CustomSnapshot extends EngineSnapshot { readonly projectMetadata?: string }
@@ -294,28 +321,67 @@ declare const tokenFromEnv: string | undefined;
 ({ targets: [{ engine, app: { bundleId: 'dev.shop.app', launchArguments: { locale: { language: 'fr' } } } }] }) satisfies E2EConfig;
 // @ts-expect-error a list value holds strings only
 ({ targets: [{ engine, app: { bundleId: 'dev.shop.app', launchArguments: { languages: [1] } } }] }) satisfies E2EConfig;
-// An engine that predates the object form spreads `launchArguments`; the object arrives in `launchArgumentValues` only.
-declare const engineApp: EngineAppInfo;
-[...(engineApp.launchArguments ?? [])] satisfies string[];
-engineApp.launchArgumentValues?.['AppleLanguages'] satisfies string | number | boolean | readonly string[] | undefined;
-// An engine says it opens a file app, and is told at the check when the target's app is one.
-({ fileApps: true }) satisfies Pick<import('../../src/engine/index.ts').Engine, 'fileApps'>;
-({ targetName: 'web', fileApp: true }) satisfies import('../../src/engine/index.ts').EngineAppCheckInfo;
-// @ts-expect-error the declaration is a boolean, not a list of schemes
-({ fileApps: ['file:'] }) satisfies Pick<import('../../src/engine/index.ts').Engine, 'fileApps'>;
+// An engine reads the app as the target declares it: core resolves only the origin and site of its url.
+declare const engineApp: EngineApp;
+engineApp.origin satisfies string | undefined;
+engineApp.declared.url satisfies string | undefined;
+engineApp.declared['launchArguments'] satisfies unknown;
+// @ts-expect-error launch arguments are the engine's to read off the declaration, never resolved for it
+void engineApp.launchArgumentValues;
+// An engine is told at validate when the target's app is a file, and refuses it there if it cannot open one.
+({
+  name: 'toy', version: '1.0.0', platform: 'web', start: toyStart,
+  validate: (app, { fileApp }) => void [app.url, fileApp satisfies boolean | undefined],
+}) satisfies ToyEngine;
+// @ts-expect-error there is no fileApps declaration: validate refuses a file app
+({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart, fileApps: true }) satisfies ToyEngine;
 
 // @ts-expect-error the app URL is the target's app.url, not a key of the target itself
 ({ targets: [{ engine, url: 'http://localhost:3000' }] }) satisfies E2EConfig;
 // @ts-expect-error an engine only drives the app: the target declares it
-({ name: 'toy', version: '1.0.0', spiVersion: 1, platform: 'web', app: { url: 'http://localhost:3000' } }) satisfies Engine;
-({ name: 'toy', version: '1.0.0', spiVersion: 1, platform: 'web', validateApp: (app, { targetName }) => void [app.bundleId, targetName] }) satisfies Engine;
-// An engine reads `app.permissions` as a map; `'all'` reaches only one that declares `grantsAllPermissions`, as `allPermissions`.
+({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart, app: { url: 'http://localhost:3000' } }) satisfies ToyEngine;
+// validate checks the declaration at config load and may name the app a saved session binds to.
 ({
-  name: 'toy', version: '1.0.0', spiVersion: 1, platform: 'web', grantsAllPermissions: true,
-  validateApp: (app) => void [app.permissions?.['camera'] satisfies AppPermissionState | undefined, app.allPermissions satisfies true | undefined],
-}) satisfies Engine;
-// `e2e run --device`: an engine that selects devices reads the name `prepare` hands it.
-({ name: 'toy', version: '1.0.0', spiVersion: 1, platform: 'web', selectsDevice: true, prepare: async ({ device }) => void (device satisfies string | undefined) }) satisfies Engine;
+  name: 'toy', version: '1.0.0', platform: 'ios', start: toyStart,
+  validate: (app) => ({ appIdentity: String(app['bundleId']) }),
+}) satisfies ToyEngine;
+// @ts-expect-error validateApp is validate
+({ name: 'toy', version: '1.0.0', platform: 'ios', start: toyStart, validateApp: () => {} }) satisfies ToyEngine;
+// @ts-expect-error there is no grantsAllPermissions: an engine reads app.permissions as declared, 'all' included
+({ name: 'toy', version: '1.0.0', platform: 'ios', start: toyStart, grantsAllPermissions: true }) satisfies ToyEngine;
+// prepare provisions at most maxWorkers and hands each worker its entry, which start reads as WorkerData.
+const leasedEngine = defineEngine({
+  name: 'leased', version: '1.0.0', platform: 'ios',
+  prepare: async ({ maxWorkers }) => ({ workers: Array.from({ length: maxWorkers }, (_, slot) => ({ slot })) }),
+  start: async ({ worker }) => {
+    worker satisfies { readonly slot: number } | undefined;
+    return toyWorker;
+  },
+});
+void (leasedEngine satisfies Engine<{ slot: number }, 'ios', {}>);
+// A prepare() entry crosses to a worker process as JSON, so worker data that JSON loses does not compile.
+// @ts-expect-error a URL is a class instance: JSON writes it as a string, and the worker reads no URL
+defineEngine({
+  name: 'leased', version: '1.0.0', platform: 'ios', start: async () => toyWorker,
+  prepare: async () => ({ workers: [{ grid: new URL('https://grid.example.com') }] }),
+});
+// @ts-expect-error a function does not cross to a worker process
+defineEngine({
+  name: 'leased', version: '1.0.0', platform: 'ios', start: async () => toyWorker,
+  prepare: async () => ({ workers: [{ connect: () => undefined }] }),
+});
+interface DeviceEntry {
+  readonly device: string;
+  readonly lock?: string | undefined;
+  readonly ports: readonly number[];
+}
+// An interface of JSON fields, optional ones included, is worker data.
+defineEngine({
+  name: 'leased', version: '1.0.0', platform: 'ios', start: async () => toyWorker,
+  prepare: async (): Promise<{ workers: DeviceEntry[] }> => ({ workers: [{ device: 'A', ports: [4723] }] }),
+});
+// @ts-expect-error there is no selectsDevice: `e2e run --device` sets E2E_DEVICE, which an engine reads itself
+({ name: 'toy', version: '1.0.0', platform: 'ios', start: toyStart, selectsDevice: true }) satisfies ToyEngine;
 // @ts-expect-error a target declares its app; there is no services list in this version
 ({ targets: [{ engine, app: { url: 'http://localhost:3000' }, services: [] }] }) satisfies E2EConfig;
 declare const model: ModelInstance;
@@ -338,23 +404,24 @@ subscriptionModel satisfies ModelInstance;
 // @ts-expect-error a secret is a string or a provider
 ({ targets, secrets: { key: 42 } }) satisfies E2EConfig;
 secrets.get('key') satisfies Secret;
-// An engine declares the secrets its options hold and resolves them per attempt.
-({ name: 'gated', version: '1.0.0', spiVersion: 1, platform: 'web', secrets: [secrets.get('key')] }) satisfies Engine;
-// @ts-expect-error an engine declares secrets.get() handles, never the values.
-({ name: 'gated', version: '1.0.0', spiVersion: 1, platform: 'web', secrets: ['sk_test'] }) satisfies Engine;
-declare const attemptContext: EngineAttemptContext;
-attemptContext.resolveSecret(secrets.get('key')) satisfies Promise<string>;
-// The forms the app sees in place of the value join its redaction.
-void attemptContext.resolveSecret(secrets.get('key'), { derived: (plaintext) => [Buffer.from(`ada:${plaintext}`).toString('base64')] });
-// @ts-expect-error a derived form is a string computed from the value, never the handle itself.
-void attemptContext.resolveSecret(secrets.get('key'), { derived: () => [secrets.get('key')] });
-// An engine reports what the app logged, one line from a closed source and level each.
-attemptContext.appLog({ source: 'network', level: 'error', text: 'GET /api/todos 500' });
-// @ts-expect-error an app log source is a closed union.
-attemptContext.appLog({ source: 'stdout', level: 'error', text: 'boom' });
-// @ts-expect-error where the app went is its own report, not an app log line.
-attemptContext.appLog({ source: 'navigation', level: 'info', text: 'navigated to /login' });
-attemptContext.navigation('navigated to /login');
+// @ts-expect-error an engine declares no secrets: open receives the app's basicAuth resolved
+({ name: 'gated', version: '1.0.0', platform: 'web', start: toyStart, secrets: [secrets.get('key')] }) satisfies ToyEngine;
+declare const openOptions: EngineOpenOptions;
+openOptions.basicAuth?.password satisfies string | undefined;
+// An engine reports what the app did as events on the handle open made: a closed set of types and levels.
+openOptions.onEvent?.({ type: 'network', method: 'GET', url: '/api/todos', status: 500, statusText: 'Internal Server Error' });
+openOptions.onEvent?.({ type: 'console', level: 'error', text: 'boom' });
+openOptions.onEvent?.({ type: 'console', level: 'debug', text: 'boom' });
+// @ts-expect-error a console level is a closed union.
+openOptions.onEvent?.({ type: 'console', level: 'verbose', text: 'boom' });
+// @ts-expect-error a system line has no debug level: debug reaches app.logs only.
+openOptions.onEvent?.({ type: 'system', level: 'debug', text: 'boom' });
+// @ts-expect-error where the app went is a navigation event, not a console line.
+openOptions.onEvent?.({ type: 'console', level: 'info', line: 'navigated to /login' });
+openOptions.onEvent?.({ type: 'navigation', line: 'navigated to /login' });
+openOptions.onEvent?.({ type: 'error', error: new Error('a route handler threw') });
+// @ts-expect-error a failure no step awaited is an error event, not a callback of its own.
+openOptions.onError?.(new Error('a route handler threw'));
 declare const actCache: NonNullable<Awaited<ReturnType<Agent['act']>>['cache']>;
 actCache.entry satisfies string | undefined;
 actCache.recordedBy satisfies { readonly provider: string; readonly model: string } | undefined;
@@ -558,6 +625,14 @@ finishedRun.report.run.shard?.index satisfies number | undefined;
 finishedRun.report.run.merge?.shardDurationMs satisfies number | undefined;
 finishedRun.report.run.merge?.shards[0]?.configDigest satisfies string | undefined;
 finishedRun.report.run.merge?.shards[0]?.exitCode satisfies RunExitCode | undefined;
+finishedRun.report.run.systemLoad?.workers satisfies number | undefined;
+finishedRun.report.run.systemLoad?.peakCgroupThrottledPercent satisfies number | undefined;
+finishedRun.report.run.systemLoad?.warning satisfies string | undefined;
+finishedRun.report.run.merge?.shards[0]?.systemLoad?.warning satisfies string | undefined;
+declare const runFinished: RunEventOf<'run-finished'>;
+runFinished.systemLoad satisfies Report['run']['systemLoad'];
+// @ts-expect-error a load reading is a number, never a label
+'high' satisfies NonNullable<Report['run']['systemLoad']>['peakCpuPercent'];
 // @ts-expect-error the shard marker is set or absent, never false
 ({ cause: 'filtered', reason: 'outside the shard', otherShard: false }) satisfies NonNullable<Report['run']['results'][number]['skip']>;
 // @ts-expect-error the run status is a closed union
@@ -565,7 +640,8 @@ finishedRun.report.run.merge?.shards[0]?.exitCode satisfies RunExitCode | undefi
 // @ts-expect-error the exit codes are the closed set a run ends with
 5 satisfies RunExitCode;
 declare const executorContext: StepExecutorContext;
-void executorContext.read({ id: 'n1' }, { style: ['color'] });
+// @ts-expect-error executors have no computed-style reader
+void executorContext.read;
 executorContext.target.verbs satisfies ReadonlySet<ExecutorVerb>;
 executorContext.attempt.titlePath satisfies readonly string[];
 'tapAt' satisfies ExecutorVerb;
@@ -936,6 +1012,12 @@ test.describe.only('asynchronous', async () => {});
 // @ts-expect-error only is true or false, never a reason
 test.describe('checkout', { only: 'debugging' }, () => {});
 
+type SwipeAction = Extract<import('../../src/engine/index.ts').LocatorAction, { kind: 'swipe' }>;
+({ kind: 'swipe', direction: 'down' }) satisfies SwipeAction;
+({ kind: 'swipe', direction: 'down', continuation: true }) satisfies SwipeAction;
+// @ts-expect-error Only a repeat swipe carries the hint.
+({ kind: 'swipe', direction: 'down', continuation: false }) satisfies SwipeAction;
+
 declare const payloadUploadAction: Extract<import('../../src/engine/index.ts').LocatorAction, { kind: 'setInputFilePayloads' }>;
 payloadUploadAction.files[0]!.buffer satisfies Uint8Array;
 // Existing engines can keep reading paths after narrowing the original action kind.
@@ -957,17 +1039,17 @@ void screen.getByLabel('Plan').selectOption({ value: 'pro', index: 1 });
 // @ts-expect-error role queries never match hidden nodes; visible is the one visibility knob
 screen.getByRole('button', { hidden: true });
 
-// A locator's screenshot is a file path under a label, as app.screenshot's is.
+// A locator's screenshot is a file path under a label, as screen.screenshot's is.
 void (screen.getByTestId('summary').screenshot('summary') satisfies Promise<string>);
 // @ts-expect-error the file goes with the attempt's artifacts; there is no path option.
 void screen.getByTestId('summary').screenshot({ path: 'summary.png' });
-// app.screenshot takes the whole page or a clip, with a label or without one.
-void (appFixture.screenshot('home', { fullPage: true }) satisfies Promise<string>);
-void (appFixture.screenshot({ clip: { x: 0, y: 0, width: 320, height: 200 } }) satisfies Promise<string>);
+// screen.screenshot takes the whole page or a clip, with a label or without one.
+void (screen.screenshot('home', { fullPage: true }) satisfies Promise<string>);
+void (screen.screenshot({ clip: { x: 0, y: 0, width: 320, height: 200 } }) satisfies Promise<string>);
 // @ts-expect-error the file goes with the attempt's artifacts; there is no path option.
-void appFixture.screenshot({ path: 'home.png' });
+void screen.screenshot({ path: 'home.png' });
 // @ts-expect-error a clip is a rectangle in CSS pixels
-void appFixture.screenshot({ clip: { x: 0, y: 0 } });
+void screen.screenshot({ clip: { x: 0, y: 0 } });
 
 // Coordinate input: a viewport point on screen, a node-relative one on a locator.
 declare const point: import('../../src/index.ts').Point;
@@ -1034,11 +1116,8 @@ void executorContext.actions.tapAt({ x: '50%', y: 0 });
 void screen.getByRole('image').swipe({ from: point, to: point });
 // @ts-expect-error a directional swipe takes no duration.
 void screen.swipe({ direction: 'up', duration: 300 });
-// @ts-expect-error a surface without a url has no base URL; a test must handle undefined
-const appOrigin: string = appFixture.baseUrl;
-void appOrigin;
-// @ts-expect-error the base URL is the runner's to resolve, never a test's to set
-appFixture.baseUrl = 'http://127.0.0.1:3000/';
+// @ts-expect-error only WebApp and BidiApp have a base URL
+void appFixture.baseUrl;
 
 const actResult = await agent.act('open billing', { params: { plan: 'pro' }, timeout: 10_000 });
 await agent.act('open billing', { onBeforeAction: async event => {
@@ -1167,14 +1246,15 @@ test.extend<{ count: number }>({ count: async ({}, use) => { await use('one'); }
 test('uses its context', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
   context.name satisfies string;
   context.target satisfies string;
-  context.app satisfies App;
   context.screen satisfies Screen;
   context.agent satisfies Agent;
   const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
-  reviewer satisfies Context;
+  reviewer satisfies TestContext;
+  void (reviewer.storage.get() satisfies Promise<Blob>);
+  await context.create({ name: 'guest', storage: new Blob(), signal: AbortSignal.timeout(5_000) });
   await reviewer.close();
-  // @ts-expect-error a context needs a name
-  await context.create({ session: 'reviewer' });
+  await (await context.create({ session: 'reviewer' })).close();
+  await (await context.create()).close();
   // @ts-expect-error screens come from an engine with tabs or windows, not from the base context
   await context.screens();
 });
@@ -1244,17 +1324,17 @@ test.extend<{ watch: undefined }>({ watch: [async ({}, use) => { await use(undef
 test.extend<{ watch: undefined }>({ watch: [async ({}, use) => { await use(undefined); }, { auto: 'yes' }] });
 // @ts-expect-error auto does not make a worker fixture: it still needs its scope
 test.extend<{}, { install: undefined }>({ install: [async ({}, use) => { await use(undefined); }, { auto: true }] });
-// A worker fixture of the engine's (a device) reaches the suite hooks through the second type argument.
-const deviceTest = test.extend<{}, { device: { reset(): Promise<void> } } & Pick<TestFixtures, 'app' | 'screen'>>();
-deviceTest.beforeAll(async ({ device, app, screen: deviceScreen }) => {
+// A worker fixture of the project's own (a device) reaches the suite hooks through the second type argument.
+const deviceTest = test.extend<{}, { device: { reset(): Promise<void> } }>();
+deviceTest.beforeAll(async ({ device }) => {
   await device.reset();
-  await app.open();
-  void deviceScreen;
 });
+// @ts-expect-error a suite hook opens no engine handle: app is a test fixture
+deviceTest.beforeAll(async ({ app }) => { await app.open(); });
 
 // A fixture named like a built-in extends it: its own name is the built-in, and it keeps the built-in's type. Its scope is the one it declares, else test.
-test.extend({ app: async ({ app, screen: s }, use) => { void s; await app.open('/'); await use(app); } })('opens first', async ({ app }) => {
-  await app.open('/next');
+test.extend({ app: async ({ app, screen: s }, use) => { await s.navigate('/'); await use(app); } })('opens first', async ({ app }) => {
+  await app.open({ restart: true });
 });
 test.extend({ screen: [async ({ screen: s }, use) => { await use(s); }, { scope: 'test' }] });
 // @ts-expect-error an override hands over the built-in's type
@@ -1265,117 +1345,159 @@ test.extend({ app: [async ({ app }, use) => { await use(app); }, { scope: 'worke
 test.extend({ platform: async ({ platform, app }, use) => { void app; await use(platform.toUpperCase()); } });
 // @ts-expect-error a worker-scoped override does not see test fixtures
 test.extend({ platform: [async ({ platform, app }, use) => { void app; await use(platform); }, { scope: 'worker' }] });
-// On an engine whose state outlives a test, device, app, and screen are worker fixtures. A worker-scoped override reaches the suite hooks.
+// A worker-scoped override of a worker fixture reaches the suite hooks.
 deviceTest.extend({ device: [async ({ device }, use) => { await device.reset(); await use(device); }, { scope: 'worker' }] }).beforeAll(async ({ device }) => {
   await device.reset();
 });
-deviceTest.extend({ app: [async ({ app }, use) => { await use(app); }, { scope: 'worker' }] });
 const testScopedDevice = deviceTest.extend({ device: async ({ device, agent: testAgent }, use) => { void testAgent; await use(device); } });
 testScopedDevice('resets the device', async ({ device }) => { await device.reset(); });
 // @ts-expect-error a test-scoped override doesn't reach the suite hooks
 testScopedDevice.beforeAll(async ({ device }) => { await device.reset(); });
-testScopedDevice.beforeAll(async ({ app }) => { await app.open(); });
 // With type arguments for new fixtures, an override sits beside them and sees them.
 test.extend<{ draft: string }>({
   draft: async ({ app }, use) => { void app; await use('draft'); },
-  app: async ({ app, draft }, use) => { await app.open(`/${draft}`); await use(app); },
+  app: async ({ app, draft, screen: s }, use) => { await s.navigate(`/${draft}`); await use(app); },
 });
 // A fixture of an earlier extend is extended the same way.
 withWorkspace.extend({ workspace: async ({ workspace }, use) => { await use(workspace); } });
 
-// With the config type as the third argument, each target has the fixture
-// types of its engine. A fixture that only other targets have is possibly
-// undefined until a platform check.
+// With the config type as the third argument, each target's context has the
+// members its engine's extend() adds. A member only other targets have is
+// missing until a platform check.
 interface Pane { goto(url: string): Promise<void> }
 interface Handset { closeApp(): Promise<void> }
-// app has a narrower type on pane, like WebApp on the web engine. Every target still has app.
-const paneEngine = defineEngine<{ readonly pane: Pane; readonly app: App }, 'web', 'attempt'>({ name: 'pane', version: '1.0.0', spiVersion: 1, platform: 'web', fixtures: { pane: () => ({ goto: async () => {} }) } });
-const handsetEngine = defineEngine<{ readonly handset: Handset }, 'ios', 'worker'>({ name: 'handset', version: '1.0.0', spiVersion: 1, platform: 'ios', isolation: 'worker', fixtures: { handset: () => ({ closeApp: async () => {} }) } });
+declare function createPane(): Pane;
+declare function createHandset(): Handset;
+const paneEngine = defineEngine({
+  name: 'pane', version: '1.0.0', platform: 'web',
+  start: startExtending(() => ({ context: createPane() })),
+});
+const handsetEngine = defineEngine({
+  name: 'handset', version: '1.0.0', platform: 'ios',
+  start: startExtending(() => ({ context: createHandset() })),
+});
 const mixedConfig = { targets: [{ engine: paneEngine }, { engine: handsetEngine }] } satisfies E2EConfig;
 const configTest = test.extend<{}, {}, typeof mixedConfig>();
-configTest('narrows on the platform', async ({ app, platform, pane, handset }) => {
-  await app.open('/');
+configTest('narrows on the platform', async ({ app, platform, context }) => {
+  await app.open();
   if (platform === 'web') {
-    await pane.goto('/');
+    await context.goto('/');
     return;
   }
-  await handset.closeApp();
+  await context.closeApp();
 });
-configTest('narrows on the fixture', async ({ handset }) => {
-  if (handset !== undefined) await handset.closeApp();
+configTest('narrows on the member', async ({ context }) => {
+  if (context.platform === 'ios') await context.closeApp();
 });
-// @ts-expect-error handset is undefined on the web target
-configTest('reads a fixture without a check', async ({ handset }) => { await handset.closeApp(); });
+configTest('narrows on context.platform', async ({ context }) => {
+  if (context.platform === 'ios') {
+    await context.closeApp();
+    return;
+  }
+  context.platform satisfies 'web';
+  await context.goto('/');
+});
+// Each target's context carries its engine's metadata.
+interface PaneMetadata { readonly browser: string; readonly version: string }
+// A deprecated fixture the engine keeps (browser, device) is a test fixture of its name; the members are flat on context.
+const browserEngine = defineEngine({
+  name: 'browser', version: '1.0.0', platform: 'web',
+  start: startExtending(() => ({ context: createPane(), metadata: { browser: 'toy', version: '1' } as PaneMetadata, aliases: { browser: createPane() } })),
+});
+const browserConfig = { targets: [{ engine: browserEngine }] } satisfies E2EConfig;
+const browserTest = test.extend<{}, {}, typeof browserConfig>();
+browserTest('reads the alias as a fixture', async ({ browser, context }) => {
+  void (browser satisfies Pane);
+  void (browser.goto === context.goto);
+  void (context.metadata.version satisfies string);
+  // @ts-expect-error the alias is a top-level fixture only
+  void context.browser;
+});
+// @ts-expect-error a member is the context's alone
+browserTest('reads a member as a fixture', async ({ goto }) => { await goto('/'); });
+// On a config with targets of several engines, each alias is undefined on the other targets, so a test destructures every one.
+const deviceEngine = defineEngine({
+  name: 'device', version: '1.0.0', platform: 'ios',
+  start: startExtending(() => ({ context: { closeApp: async () => {} }, aliases: { device: { closeApp: async () => {} } } })),
+});
+const aliasesConfig = { targets: [{ engine: browserEngine }, { engine: deviceEngine }] } satisfies E2EConfig;
+test.extend<{}, {}, typeof aliasesConfig>()('reads every alias', async ({ browser, device }) => {
+  void (browser satisfies Pane | undefined);
+  await device?.closeApp();
+  // @ts-expect-error an alias another target keeps may be undefined on this one
+  void (browser satisfies Pane);
+});
+// @ts-expect-error an alias is a test fixture, which never reaches a suite hook
+browserTest.beforeAll(async ({ browser }) => { void browser; });
+// Every target's context keeps the core members.
+configTest('reads the core context', async ({ context }) => { void (context.screen satisfies Screen); });
+// @ts-expect-error handset is missing on the web target
+configTest('reads a member without a check', async ({ context }) => { await context.closeApp(); });
 // @ts-expect-error the config has no Android target
 configTest('compares a platform no target has', async ({ platform }) => { void (platform === 'android'); });
-configTest.beforeAll(async ({ platform, handset }) => {
-  if (platform === 'ios') await handset.closeApp();
-});
-// @ts-expect-error pane has test scope on web and is unavailable in suite hooks
-configTest.beforeAll(async ({ pane }) => { void pane; });
-// Fixture types are narrowed by a platform check inside a definition in the same extend call.
+configTest.beforeAll(async ({ platform }) => { platform satisfies 'web' | 'ios'; });
+// @ts-expect-error a context is the test's: engine members never reach a suite hook
+configTest.beforeAll(async ({ context }) => { void context; });
+// The context is narrowed by a platform check inside a definition in the same extend call.
 test.extend<{ start: () => Promise<void> }, {}, typeof mixedConfig>({
-  start: async ({ platform, pane, handset }, use) => {
+  start: async ({ platform, context }, use) => {
     await use(async () => {
-      if (platform === 'web') await pane.goto('/');
-      else await handset.closeApp();
+      if (platform === 'web') await context.goto('/');
+      else await context.closeApp();
     });
   },
-})('starts', async ({ start, handset }) => {
+})('starts', async ({ start, context }) => {
   await start();
-  if (handset !== undefined) await handset.closeApp();
+  if (context.platform === 'ios') await context.closeApp();
 });
 test.extend<{}, { warmed: boolean }, typeof mixedConfig>({
-  warmed: [async ({ platform, handset }, use) => {
-    if (platform === 'ios') await handset.closeApp();
-    await use(true);
-  }, { scope: 'worker' }],
+  warmed: [async ({ platform }, use) => { await use(platform === 'ios'); }, { scope: 'worker' }],
 }).beforeAll(async ({ warmed }) => { warmed satisfies boolean; });
-// A fixture typed on the base `test`, as in an engine package's `test`, is still undefined on targets without it.
-const handsetBase = test.extend<{ pane: Pane }, { handset: Handset }>().extend<{}, {}, typeof mixedConfig>();
-// @ts-expect-error handset is undefined on the web target
-handsetBase('reads handset without a check', async ({ handset }) => { await handset.closeApp(); });
-// @ts-expect-error pane is undefined on the ios target
-handsetBase('reads pane without a check', async ({ pane }) => { await pane.goto('/'); });
-handsetBase('narrows the base fixtures on the platform', async ({ platform, pane, handset }) => {
-  if (platform === 'web') await pane.goto('/');
-  else await handset.closeApp();
+test.extend<{}, { warmed: boolean }, typeof mixedConfig>({
+  // @ts-expect-error a worker fixture never sees a context: engine members are the test's
+  warmed: [async ({ context }, use) => { void context; await use(true); }, { scope: 'worker' }],
 });
-// A test's platforms option narrows the fixtures to the targets it keeps.
-configTest('runs on web', { platforms: ['web'] }, async ({ platform, pane }) => {
+// A fixture a base test declares keeps its type on every target: only app, screen, context, services, and engine members are per target.
+const sharedBase = test.extend<{ shared: Pane }>().extend<{}, {}, typeof mixedConfig>();
+sharedBase('reads a base fixture on any target', async ({ shared }) => { await shared.goto('/'); });
+// A base fixture named like a member an engine adds keeps its type on every target: the member is the context's alone.
+const paneBase = test.extend<{ pane: Pane }>().extend<{}, {}, typeof mixedConfig>();
+paneBase('reads a base fixture an engine member shares a name with', async ({ pane }) => { await pane.goto('/'); });
+// A test's platforms option narrows the context to the targets it keeps.
+configTest('runs on web', { platforms: ['web'] }, async ({ platform, context }) => {
   platform satisfies 'web';
-  await pane.goto('/');
+  await context.goto('/');
 });
-configTest('runs on ios', { platforms: ['ios'] }, async ({ handset }) => { await handset.closeApp(); });
-configTest.skipIf(false)('runs on ios after skipIf', { platforms: ['ios'] }, async ({ app, handset }) => {
-  await app.open('/');
-  await handset.closeApp();
+configTest('runs on ios', { platforms: ['ios'] }, async ({ context }) => { await context.closeApp(); });
+configTest.skipIf(false)('runs on ios after skipIf', { platforms: ['ios'] }, async ({ app, context }) => {
+  await app.open();
+  await context.closeApp();
 });
-// A targets option keeps every target's fixture types, and narrows with platforms beside it.
-configTest('runs on a named target', { targets: ['phone'], platforms: ['ios'] }, async ({ handset }) => { await handset.closeApp(); });
-// @ts-expect-error targets alone does not narrow the fixtures
-configTest('runs on a named target', { targets: ['phone'] }, async ({ handset }) => { await handset.closeApp(); });
+// A targets option keeps every target's context type, and narrows with platforms beside it.
+configTest('runs on a named target', { targets: ['phone'], platforms: ['ios'] }, async ({ context }) => { await context.closeApp(); });
+// @ts-expect-error targets alone does not narrow the context
+configTest('runs on a named target', { targets: ['phone'] }, async ({ context }) => { await context.closeApp(); });
 const options: TestOptions = { platforms: ['ios'] };
 // @ts-expect-error options typed as TestOptions keep every target
-configTest('takes options', options, async ({ handset }) => { await handset.closeApp(); });
+configTest('takes options', options, async ({ context }) => { await context.closeApp(); });
 // @ts-expect-error a fixture in the first type argument still needs a definition
 test.extend<{ start: () => Promise<void> }, {}, typeof mixedConfig>({});
-// The original fixture value passed to an override is undefined on targets without the fixture.
-configTest.extend({ handset: async ({ handset }, use) => { await use(handset); } })('narrows the override', async ({ platform, handset }) => {
-  if (platform === 'ios') await handset.closeApp();
+// An override of the context hands over each target's own.
+configTest.extend({ context: async ({ context }, use) => { await use(context); } })('narrows the override', async ({ platform, context }) => {
+  if (platform === 'ios') await context.closeApp();
 });
-// @ts-expect-error handset has type Handset | undefined, so a string can't be passed to use
-configTest.extend({ handset: async ({}, use) => { await use('not a handset'); } });
+// @ts-expect-error the context is the target's, so a string can't be passed to use
+configTest.extend({ context: async ({}, use) => { await use('not a context'); } });
 // With a string platform, every target still has app and screen.
-const stringEngine = defineEngine<{}, string>({ name: 'plain', version: '1.0.0', spiVersion: 1, platform: 'plain' });
+const stringEngine = defineEngine<undefined, string>({ name: 'plain', version: '1.0.0', platform: 'plain', start: toyStart });
 const plainConfig = { targets: [{ engine: stringEngine }, { engine: handsetEngine }] } satisfies E2EConfig;
 test.extend<{}, {}, typeof plainConfig>()('opens on a string platform', async ({ app, screen: view }) => {
-  await app.open('/');
+  await app.open();
   void view;
 });
-// With engines that declare a literal platform, a platform check narrows the fixtures.
-const apiEngine = defineEngine({ name: 'api', version: '1.0.0', spiVersion: 1, platform: 'api' });
-const plainEngine = defineEngine({ name: 'plain', version: '1.0.0', spiVersion: 1, platform: 'plain' });
+// With engines that declare a literal platform, a platform check narrows the context.
+const apiEngine = defineEngine({ name: 'api', version: '1.0.0', platform: 'api', start: toyStart });
+const plainEngine = defineEngine({ name: 'plain', version: '1.0.0', platform: 'plain', start: toyStart });
 const constConfig = {
   targets: [
     { name: 'api', engine: apiEngine, app: { url: 'http://localhost:3000' } },
@@ -1383,9 +1505,9 @@ const constConfig = {
     { engine: handsetEngine, app: { bundleId: 'dev.shop.app', launchArguments: ['-reset'], permissions: { camera: 'grant' } } },
   ],
 } as const satisfies E2EConfig;
-test.extend<{}, {}, typeof constConfig>()('narrows a target platform', async ({ app, platform, handset }) => {
-  await app.open('/');
-  if (platform === 'ios') await handset.closeApp();
+test.extend<{}, {}, typeof constConfig>()('narrows a target platform', async ({ app, platform, context }) => {
+  await app.open();
+  if (platform === 'ios') await context.closeApp();
   platform satisfies 'api' | 'plain' | 'ios';
 });
 // With an E2EConfig type annotation, the config has no target types, so test.extend rejects it.
@@ -1408,32 +1530,128 @@ const helperConfig = { targets: [appTarget()] } satisfies E2EConfig;
 test.extend<{}, {}, typeof helperConfig>();
 // A target spread from an annotated one that sets an inferred engine of its own has engine types again.
 interface Kiosk { print(text: string): Promise<void> }
-const kioskEngine = defineEngine<{ readonly kiosk: Kiosk }, 'kiosk'>({ name: 'kiosk', version: '1.0.0', spiVersion: 1, platform: 'kiosk', fixtures: { kiosk: () => ({ print: async () => {} }) } });
+declare function createKiosk(): Kiosk;
+const kioskEngine = defineEngine({
+  name: 'kiosk', version: '1.0.0', platform: 'kiosk',
+  start: startExtending(() => ({ context: createKiosk() })),
+});
 const sharedTarget: Target = { engine: paneEngine, trace: 'off' };
 const sharedConfig = defineConfig({ targets: [{ ...sharedTarget, engine: kioskEngine }] });
-test.extend<{}, {}, typeof sharedConfig>()('prints on a kiosk spread from a shared target', async ({ kiosk, platform }) => {
-  await kiosk.print('receipt');
+test.extend<{}, {}, typeof sharedConfig>()('prints on a kiosk spread from a shared target', async ({ context, platform }) => {
+  await context.print('receipt');
   platform satisfies 'kiosk';
 });
 // A target the config writes is inferred, whether it spreads an app in or not.
 declare const serveApp: boolean;
 const conditionalConfig = { targets: [{ engine: paneEngine, ...(serveApp ? { app: { url: 'http://localhost:3000' } } : {}) }] } satisfies E2EConfig;
-test.extend<{}, {}, typeof conditionalConfig>()('opens a pane beside a conditional app', async ({ pane }) => { await pane.goto('/'); });
+test.extend<{}, {}, typeof conditionalConfig>()('opens a pane beside a conditional app', async ({ context }) => { await context.goto('/'); });
 const conditionalConstConfig = { targets: [{ engine: paneEngine, ...(serveApp ? { app: { url: 'http://localhost:3000' } } : {}) }] } as const satisfies E2EConfig;
-test.extend<{}, {}, typeof conditionalConstConfig>()('opens a pane beside a const conditional app', async ({ pane }) => { await pane.goto('/'); });
+test.extend<{}, {}, typeof conditionalConstConfig>()('opens a pane beside a const conditional app', async ({ context }) => { await context.goto('/'); });
 const conditionalDefined = defineConfig({ targets: [{ engine: paneEngine, ...(serveApp ? { app: { url: 'http://localhost:3000' } } : {}) }] });
-test.extend<{}, {}, typeof conditionalDefined>()('opens a pane beside a defined conditional app', async ({ pane }) => { await pane.goto('/'); });
-const inferredEngine = defineEngine({ name: 'tv', version: '1.0.0', spiVersion: 1, platform: 'tv', isolation: 'worker' });
-void (inferredEngine.platform satisfies 'tv' | undefined);
-void (inferredEngine.isolation satisfies 'worker' | undefined);
+test.extend<{}, {}, typeof conditionalDefined>()('opens a pane beside a defined conditional app', async ({ context }) => { await context.goto('/'); });
+const inferredEngine = defineEngine({ name: 'tv', version: '1.0.0', platform: 'tv', start: toyStart });
+void (inferredEngine.platform satisfies 'tv');
+// @ts-expect-error there is no isolation: every handle a worker opens is isolated
+void inferredEngine.isolation;
 // @ts-expect-error the literal 'ios' requires platform: 'ios' in the spec
-defineEngine<{}, 'ios'>({ name: 'tv', version: '1.0.0', spiVersion: 1, platform: 'android' });
-// @ts-expect-error the literal 'worker' requires isolation: 'worker' in the spec
-defineEngine<{}, string, 'worker'>({ name: 'tv', version: '1.0.0', spiVersion: 1, platform: 'tv' });
+defineEngine<undefined, 'ios'>({ name: 'tv', version: '1.0.0', platform: 'android', start: toyStart });
 // @ts-expect-error every engine declares the platform it drives
-defineEngine({ name: 'tv', version: '1.0.0', spiVersion: 1 });
-// @ts-expect-error a protocol manifest declares the platform too
-void ({ name: 'tv', version: '1.0.0', spiVersion: 1, methods: ['engine/observe'] } satisfies EngineManifest);
+defineEngine({ name: 'tv', version: '1.0.0', start: toyStart });
+// @ts-expect-error an engine declares no fixtures: extend() adds members to the test's context
+defineEngine({ name: 'tv', version: '1.0.0', platform: 'tv', start: toyStart, fixtures: {} });
+
+// createTest(config) infers the config's target, platform, and service types directly from its argument.
+const mixedDefined = defineConfig({
+  targets: [
+    { name: 'pane', engine: paneEngine },
+    { name: 'handset', engine: handsetEngine },
+  ],
+});
+const createdTest = createTest(mixedDefined);
+createdTest('narrows on platform or context', async ({ app, platform, context }) => {
+  await app.open();
+  if (platform === 'web') {
+    await context.goto('/');
+    return;
+  }
+  await context.closeApp();
+});
+createdTest('narrows on context.platform', async ({ context }) => {
+  if (context.platform === 'web') await context.goto('/');
+  else await context.closeApp();
+});
+// @ts-expect-error closeApp is not on the web context
+createdTest('reads closeApp without narrowing', async ({ context }) => { await context.closeApp(); });
+// @ts-expect-error goto is not on the ios context
+createdTest('reads goto without narrowing', async ({ context }) => { await context.goto('/'); });
+createdTest('narrows with platforms option', { platforms: ['web'] }, async ({ context, platform }) => {
+  platform satisfies 'web';
+  await context.goto('/');
+});
+// @ts-expect-error context is a test fixture and unavailable in beforeAll
+createdTest.beforeAll(async ({ context }) => { void context; });
+// Custom fixtures chain onto createTest(config) via .extend().
+createdTest.extend<{ extra: string }>({
+  extra: async ({ platform, context }, use) => {
+    if (platform === 'web') await context.goto('/');
+    else await context.closeApp();
+    await use('ok');
+  },
+})('uses custom fixture beside inferred targets', async ({ extra, context }) => {
+  extra satisfies string;
+  if (context.platform === 'ios') await context.closeApp();
+});
+// createTest works with inline literals, `as const satisfies E2EConfig`, and plain `satisfies E2EConfig` too.
+createTest({ targets: [{ name: 'pane', engine: paneEngine }] })('infers inline literal targets', async ({ context, platform }) => {
+  platform satisfies 'web';
+  await context.goto('/');
+});
+createTest(constConfig)('infers const config platforms', async ({ platform, context }) => {
+  platform satisfies 'api' | 'plain' | 'ios';
+  if (platform === 'ios') await context.closeApp();
+});
+createTest(mixedConfig)('infers satisfies config targets', async ({ context }) => {
+  if (context.platform === 'web') await context.goto('/');
+  else await context.closeApp();
+});
+// createTest rejects annotated configs, annotated targets, and non-config values.
+// @ts-expect-error the annotated config type is rejected
+createTest(annotatedConfig);
+// @ts-expect-error a target spread from an annotated Target has no engine type either
+createTest(spreadConfig);
+// @ts-expect-error an inline array holding an annotated Target has no engine type either
+createTest({ targets: [annotatedTarget] });
+// @ts-expect-error a target without an engine is rejected
+createTest({ targets: [{ name: 'bad' }] });
+// @ts-expect-error createTest requires a config with targets
+createTest({});
+// @ts-expect-error createTest requires a config object
+createTest(42);
+
+// Engines that differ in screens/waitForScreen and MultiContext preserve their narrowed context and create() type through createTest.
+declare const singleContextWindowWorker: EngineWorker<EngineExtension<{}, {}, {}, {}, true, App, false>>;
+const singleContextWindowEngine = defineEngine({ name: 'desktop-like', version: '1.0.0', platform: 'macos', start: async () => singleContextWindowWorker });
+const mixedContextTest = createTest(defineConfig({
+  targets: [
+    { name: 'macos', engine: singleContextWindowEngine },
+    { name: 'ios', engine: handsetEngine },
+  ],
+}));
+mixedContextTest('keeps screens and omits create() on single-context window platform', { platforms: ['macos'] }, async ({ context }) => {
+  await context.screens();
+  await context.waitForScreen({ title: 'Settings' });
+  // @ts-expect-error single-context engine omits context.create()
+  await context.create({ name: 'second' });
+});
+mixedContextTest('preserves engine members on context.create() and omits screens on single-screen platform', { platforms: ['ios'] }, async ({ context }) => {
+  await context.closeApp();
+  const second = await context.create({ name: 'second' });
+  await second.closeApp();
+  // @ts-expect-error ios target holds one screen and has no screens()
+  await context.screens();
+});
+// @ts-expect-error context is unavailable in beforeAll on mixed configs too
+mixedContextTest.beforeAll(async ({ context }) => { void context; });
 
 // defineConfig types the services an app.command.env function receives from
 // the config's services. Data keeps its type, and each function of a
@@ -1484,6 +1702,12 @@ const servicesConfig = defineConfig({
 
 // The config type passed to test.extend types the services fixture in tests, hooks, and fixtures of both scopes.
 const servicesTest = test.extend<{}, {}, typeof servicesConfig>();
+createTest(servicesConfig)('infers service types through createTest', async ({ services, context }) => {
+  services.mailbox.url satisfies string;
+  await services.mailbox.clear();
+  (await services.mailbox.admin.reset()) satisfies boolean;
+  await context.goto('/');
+});
 
 servicesTest.beforeEach(async ({ services }) => {
   await services.mailbox.clear();
@@ -1493,10 +1717,10 @@ servicesTest.beforeAll(async ({ services }) => {
   services.mailbox.url satisfies string;
 });
 
-servicesTest('reads a service', async ({ services, pane }) => {
+servicesTest('reads a service', async ({ services, context }) => {
   (await services.mailbox.count('ada')) satisfies number;
 
-  await pane.goto(services.mailbox.url);
+  await context.goto(services.mailbox.url);
 
   // @ts-expect-error a function of a service's value returns a promise in a test
   services.mailbox.count('ada') satisfies number;
@@ -1701,7 +1925,7 @@ defineConfig({ targets: [{ engine: paneEngine, platform: 'web' }] });
 // @ts-expect-error a target that sets platform on one branch of a condition is refused too
 defineConfig({ targets: [serveApp ? { engine: paneEngine, platform: 'web' } : { engine: paneEngine }] });
 const paneDefined = defineConfig({ targets: [{ name: 'pane', engine: paneEngine }] });
-test.extend<{}, {}, typeof paneDefined>()('keeps the pane through defineConfig', async ({ pane }) => { await pane.goto('/'); });
+test.extend<{}, {}, typeof paneDefined>()('keeps the pane through defineConfig', async ({ context }) => { await context.goto('/'); });
 // defineConfig takes the config's type as its first type argument.
 type PaneOnlyConfig = { readonly targets: readonly [{ readonly engine: typeof paneEngine }] };
 defineConfig<PaneOnlyConfig>({ targets: [{ engine: paneEngine }] });
@@ -1998,7 +2222,7 @@ describe('async group', async () => {});
 beforeAll((fixtures) => void fixtures.screen);
 beforeAll((fixtures) => void (fixtures satisfies WorkerFixtures));
 
-// Suite execution accepts project selection, progress, and cancellation; execution settings live in config.
+// Suite execution accepts selection, progress, and cancellation; execution settings live in config.
 declare const runResult: RunResult;
 void (run() satisfies Promise<RunResult>);
 void run({
@@ -2023,8 +2247,14 @@ void (((event: RunEvent) => { event.type; }) satisfies RunEventSink);
 void run({ rawConfig: { targets } });
 // @ts-expect-error targetIds is an internal runner option
 void run({ targetIds: ['web'] });
-// @ts-expect-error public execution settings belong in the config
-void run({ targets: ['web'] });
+// Suite execution selects with every list option, under the same names.
+void run({
+  targets: ['web'], tags: ['smoke'], tagMode: 'all', excludeTags: ['slow'], grep: [/^plain$/], grepInvert: [/other/],
+  lastFailed: false, shard: { index: 1, total: 2 }, passWithNoTests: true, output: 'out', env: {},
+} satisfies RunOptions);
+({}) as ListOptions satisfies RunOptions;
+// @ts-expect-error grep is an array of RegExp, not strings
+void run({ grep: ['plain'] });
 // @ts-expect-error freshGraph is a CLI option, not an embedded execution option
 void run({ freshGraph: true });
 // @ts-expect-error debug terminal output is a CLI option
@@ -2085,86 +2315,10 @@ void disposition;
 declare const listedPair: ListedPair;
 listedPair.filter satisfies string | undefined;
 
-// `e2e/runner` hosts worker resources and opens a named, test-lifetime session with typed fixtures.
-type HostedFixtures = { device: { tap(): void } };
-declare const host: E2EHost<HostedFixtures>;
-declare const session: E2ESession<HostedFixtures>;
-declare const signal: AbortSignal;
-void (openHost() satisfies Promise<E2EHost>);
-void (openHost<HostedFixtures>({
-  cwd: '.', config: 'e2e.config.ts', target: 'web', env: {}, signal, headed: true,
-  onNotice: (target, message) => {
-    target satisfies string;
-    message satisfies string;
-  },
-} satisfies OpenHostOptions) satisfies Promise<E2EHost<HostedFixtures>>);
-void openHost({ config: { targets } });
-void (host.runId satisfies string);
-void (host.target satisfies string);
-void (host.close() satisfies Promise<readonly SerializedError[]>);
-void (host satisfies AsyncDisposable);
-void (host[Symbol.asyncDispose]() satisfies PromiseLike<void>);
-// @ts-expect-error the deadline belongs to each session, not the host
-void openHost({ timeout: 1000 });
-// @ts-expect-error steps belong to each session, not the host
-void openHost({ onStep: (_step: StepProgress) => {} });
-// @ts-expect-error the default agent is selected per session
-void openHost({ agent: 'buyer' });
-// @ts-expect-error the host has no test fixtures until a session opens
-host.fixtures;
-
-void (host.openSession({ name: 'checkout' }) satisfies Promise<E2ESession<HostedFixtures>>);
-void host.openSession({
-  name: 'checkout', timeout: 30_000, signal, agent: 'buyer',
-  onStep: (step) => {
-    step satisfies StepProgress;
-    if (step.phase === 'end') step.status satisfies StepRecord['status'];
-    if (step.phase === 'end') step.cache?.mode satisfies 'self-finalized' | 'agent-concluded' | 'missed' | undefined;
-  },
-} satisfies OpenSessionOptions);
-// @ts-expect-error every hosted session requires options with a name
-void host.openSession();
-// @ts-expect-error name is required even when a timeout is supplied
-void host.openSession({ timeout: 1000 });
-// @ts-expect-error name is a string, not a title path array
-void host.openSession({ name: ['checkout'] });
-// @ts-expect-error the deadline is milliseconds, not a duration string
-void host.openSession({ name: 'checkout', timeout: '30s' });
-// @ts-expect-error a session is opened on its host's config
-void host.openSession({ name: 'checkout', config: { targets } });
-// @ts-expect-error the project directory belongs to the host
-void host.openSession({ name: 'checkout', cwd: '.' });
-// @ts-expect-error a session is opened on its host's target
-void host.openSession({ name: 'checkout', target: 'web' });
-// @ts-expect-error the environment belongs to the host
-void host.openSession({ name: 'checkout', env: {} });
-// @ts-expect-error headed mode belongs to the host
-void host.openSession({ name: 'checkout', headed: true });
-// @ts-expect-error provisioning notices belong to the host
-void host.openSession({ name: 'checkout', onNotice: (_target: string, _message: string) => {} });
-
-void (session.runId satisfies string);
-void (session.attemptId satisfies string);
-void (session.target satisfies string);
-void (session.fixtures.agent satisfies Agent);
-void (session.fixtures.app satisfies App);
-void (session.fixtures.screen satisfies Screen);
-void (session.fixtures.device.tap satisfies () => void);
-void (session.artifactsDir satisfies string);
-void (session.tracePath satisfies string);
-void (session.steps() satisfies readonly StepRecord[]);
-declare const stepRecord: StepRecord;
-void (stepRecord.observationTruncated satisfies boolean | undefined);
-void (session.report() satisfies Report | undefined);
-void (session.close() satisfies Promise<readonly SerializedError[]>);
-void (session satisfies AsyncDisposable);
-void (session[Symbol.asyncDispose]() satisfies PromiseLike<void>);
-// @ts-expect-error the session's steps are the report's, read-only
-session.steps().push({} as StepRecord);
-// @ts-expect-error the generated trace path is not caller-controlled
-session.tracePath = '/tmp/trace.md';
-// @ts-expect-error closing returns a read-only list of failures
-(await session.close()).push({} as SerializedError);
+declare const stepProgress: StepProgress;
+if (stepProgress.phase === 'end') stepProgress.cache?.mode satisfies 'self-finalized' | 'agent-concluded' | 'missed' | undefined;
+declare const serializedError: SerializedError;
+serializedError.code satisfies string;
 
 /** Serial verdict provenance is optional on reports written by older runners. */
 type SerialReportAttempt = Report['run']['serialGroups'][number]['attempts'][number];
@@ -2177,77 +2331,122 @@ serialReportAttempt.cutRetry = 'interrupted';
 void (screen.getByRole('tab').or(screen.getByText('Discover')) satisfies Locator);
 // @ts-expect-error an alternative must be a Locator
 void screen.getByRole('tab').or('tab');
-// The engine protocol: a connected server is an engine handle like any other.
-const protocolManifest = { name: 'kiosk', version: '1.0.0', spiVersion: 1, platform: 'kiosk', methods: ['engine/observe'] } satisfies EngineManifest;
-void (connectEngine({ manifest: protocolManifest, transport: socketTransport({ host: '127.0.0.1', port: 7000 }) }) satisfies EngineHandle);
-// @ts-expect-error a manifest names only protocol methods
-void ({ ...protocolManifest, methods: ['engine/teleport'] } satisfies EngineManifest);
-// @ts-expect-error initialization options cross the wire, so they are JSON
-void connectEngine({ manifest: protocolManifest, transport: socketTransport({ host: '127.0.0.1', port: 7000 }), initializationOptions: { onReady: () => {} } });
 
 await agent.assert('all settings are reachable', { explore: true, maxSteps: 10, maxModelCalls: 6, vision: 'only' });
 
-// @e2e-dev/core: an engine handle types the fixtures its sessions hold.
+// @e2e-dev/core: an engine's extend() types the context its sessions hold.
 interface Gadget { poke(label: string): Promise<void> }
-declare function createGadget(context: EngineFixtureContext): Gadget;
-const gadgetEngine = defineEngine<{ readonly gadget: Gadget }>({ name: 'gadget', version: '1.0.0', spiVersion: 1, platform: 'web', fixtures: { gadget: createGadget } });
-// @ts-expect-error a fixture the engine names needs a factory in its fixtures
-defineEngine<{ readonly gadget: Gadget }>({ name: 'gadget', version: '1.0.0', spiVersion: 1, platform: 'web' });
-// @ts-expect-error each factory returns the fixture the engine names
-defineEngine<{ readonly gadget: Gadget }>({ name: 'gadget', version: '1.0.0', spiVersion: 1, platform: 'web', fixtures: { gadget: () => ({ poke: 'no' }) } });
-// @ts-expect-error a union of fixture sets needs the factories of one of them
-defineEngine<{ readonly gadget: Gadget } | { readonly widget: Gadget }>({ name: 'gadget', version: '1.0.0', spiVersion: 1, platform: 'web' });
-void defineEngine<{ readonly gadget: Gadget } | { readonly widget: Gadget }>({ name: 'gadget', version: '1.0.0', spiVersion: 1, platform: 'web', fixtures: { gadget: createGadget } });
-// Narrowing a fixture every session holds needs no factory.
-void defineEngine<{ readonly app: App & { readonly baseUrl: string } }>({ name: 'site', version: '1.0.0', spiVersion: 1, platform: 'site' });
-void (gadgetEngine satisfies EngineHandle);
-const gadgetHost = await launch(gadgetEngine);
-void (gadgetHost satisfies Host<{ readonly gadget: Gadget }>);
-const gadgetSession = await gadgetHost.newSession();
-await gadgetSession.gadget.poke('typed without an argument');
-void (gadgetSession.screen satisfies Screen);
-// @ts-expect-error a session holds no agent: @e2e-dev/core/agent creates one over it
-void gadgetSession.agent;
-const plainSession: Session = gadgetSession;
-// @ts-expect-error a session typed by no engine holds only screen, app, and platform
-void plainSession.gadget;
-// @ts-expect-error saved state leaves only encrypted, under a key
-void (await gadgetSession.saveState()).data;
-await SessionState.import(new Uint8Array(), { key: new Uint8Array(32) });
-// @ts-expect-error a state key is bytes, never a passphrase
-await SessionState.import(new Uint8Array(), { key: 'passphrase' });
+declare function createGadget(step: EngineStepFactory): Gadget;
+const gadgetEngine = defineEngine({
+  name: 'gadget', version: '1.0.0', platform: 'web',
+  start: async () => ({
+    open: async () => ({
+      extend: (step: EngineStepFactory) => ({ context: { gadget: createGadget(step) } }),
+      dispose: async () => {},
+    }),
+    dispose: async () => {},
+  }),
+});
+// @ts-expect-error extend returns the members the engine's type names
+defineEngine<undefined, 'web', EngineExtension<{ readonly gadget: Gadget }>>({ name: 'gadget', version: '1.0.0', platform: 'web', start: startExtending(() => ({ context: { gadget: { poke: 'no' } } })) });
+// A step extend() builds is one recorded, budgeted step: run gets the call first, then the member's arguments.
+const steppedEngine = defineEngine({
+  name: 'stepped', version: '1.0.0', platform: 'web',
+  start: startExtending((step) => ({
+    context: {
+      resize: step({ name: 'gadget.resize', viewport: (width: number, height: number) => ({ width, height, scale: 1 }) }, async () => {}),
+      poke: step({ name: 'gadget.poke', label: (label: string) => `poke ${label}` }, async (call, label: string) => void [call.signal, label]),
+    },
+  })),
+});
+defineEngine({
+  name: 'stepped', version: '1.0.0', platform: 'web',
+  start: startExtending((step) => ({
+    // @ts-expect-error a step names itself for reports and traces
+    context: { poke: step({}, async () => {}) },
+  })),
+});
+// An engine offers the agent its own tools beside the grammar, by the name the model calls each.
+declare const engineTool: ReturnType<typeof defineTool>;
+defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startExtending(() => ({ agentTools: { engineTool } })) });
+// @ts-expect-error an engine's agent tool is a defineTool value, never a factory
+defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startExtending(() => ({ agentTools: { engineTool: () => engineTool } })) });
+void (gadgetEngine satisfies Engine);
+// launch() opens a context typed with the engine's members, flat.
+const gadgetContext = await launch(gadgetEngine);
+void (gadgetContext satisfies Context<typeof gadgetEngine>);
+await gadgetContext.gadget.poke('typed without an argument');
+void (gadgetContext.screen satisfies Screen);
+void (gadgetContext.agent satisfies Agent);
+void ((await gadgetContext.storage.get()) satisfies Blob);
+await gadgetContext.storage.set(new Blob());
+void gadgetContext.screen.navigate('/cart');
+void (gadgetContext.app.open() satisfies Promise<void>);
+void (gadgetContext.close() satisfies Promise<void>);
+// @ts-expect-error storage restores a Blob storage.get() read, nothing else
+await gadgetContext.storage.set('state');
+const gadgetSibling = await gadgetContext.create({ name: 'second', storage: new Blob(), signal: AbortSignal.timeout(1_000) });
+await gadgetSibling.gadget.poke('typed on a sibling too');
+void (gadgetContext.create({ storage: new Blob() }) satisfies Promise<Context<typeof gadgetEngine>>);
+void (coreSecrets.get('SHOP_PASSWORD') satisfies Secret);
+await using disposed = gadgetContext;
+void disposed;
+// @ts-expect-error a program's context has no test name
+void gadgetContext.name;
+// @ts-expect-error restart is an option on app.open()
+void gadgetContext.app.restart();
+// @ts-expect-error the app restarts with app.open({ restart: true })
+void gadgetContext.restart();
+// @ts-expect-error launch takes no env: the process's is read
+void launch(gadgetEngine, { env: {} });
+// @ts-expect-error nor handleSignals: a program installs its own handlers
+void launch(gadgetEngine, { handleSignals: false });
+// @ts-expect-error storage is the Blob storage.get() read
+void launch(gadgetEngine, { storage: 'saved' });
+// A deprecated fixture the engine keeps is not on a program's context: its members are.
+const browserContext = await launch(browserEngine);
+void (browserContext.metadata.browser satisfies string);
+// @ts-expect-error the deprecated alias is a test fixture only
+void browserContext.browser;
+const steppedContext = await launch(steppedEngine);
+void (steppedContext.poke('typed') satisfies Promise<void>);
+// @ts-expect-error a step's member takes the arguments its run takes after the call
+void steppedContext.poke(1);
+const plainContext: Context = gadgetContext;
+// @ts-expect-error a context typed by no engine has no engine members
+void plainContext.gadget;
+void launch(gadgetEngine, { storage: new Blob(), agents: { default: { model } }, cache: 'read-only', secrets: { TOKEN: 'secret-value' } });
+// @ts-expect-error launch() starts no services, so an agent's tool is the tool, never a factory of one
+void launch(gadgetEngine, { agents: { default: { model, tools: { readInbox: () => defineTool({ inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false }) } } } });
+void (coreSecrets satisfies CoreSecrets);
 // A brand's key is typed by its name, never `unique symbol`: a project that updates `e2e` or an engine alone holds two
-// copies of @e2e-dev/core, and their branded types (an engine handle, a locator under `expect`) must still agree.
-void (engineBrand satisfies 'e2e.engine.v1');
+// copies of @e2e-dev/core, and their branded types (a locator under `expect`, secrets) must still agree.
 void (expectationBrand satisfies 'e2e.expectation.v1');
 void (locatorBrand satisfies 'e2e.locator');
 void (secretBrand satisfies 'e2e.secret');
-// @e2e-dev/core/agent: an agent with a cache names every act's recording.
-const cachingAgent = createCoreAgent(gadgetSession, { cache: { dir: '.e2e/cache' } });
-void ((await cachingAgent.act('checkout', { cacheKey: 'checkout' })).summary satisfies string);
-await cachingAgent.act('look around', { cache: false });
-// @ts-expect-error an agent with a cache names the recording each act replays
-await cachingAgent.act('checkout');
-// @ts-expect-error a recording key and a live run are exclusive
-await cachingAgent.act('checkout', { cacheKey: 'checkout', cache: false });
-const liveAgent = createCoreAgent(gadgetSession, {});
-await liveAgent.act('checkout');
-// @ts-expect-error an @e2e-dev/core agent takes no agent name: create another agent instead
-await liveAgent.act('checkout', { agent: 'other' });
-// Options held in a variable hide the cache from the compiler: act takes either form, and the runtime refuses the wrong one.
-declare const heldAgentOptions: CreateAgentOptions;
-const uncheckedAgent = createCoreAgent(gadgetSession, heldAgentOptions);
-void (uncheckedAgent satisfies UncheckedAgent);
-await uncheckedAgent.act('checkout', { cacheKey: 'checkout' });
-await uncheckedAgent.act('checkout');
-// @ts-expect-error an agent is created over a session, not a host
-createCoreAgent(gadgetHost, {});
-// @ts-expect-error nor over any object
-createCoreAgent({}, {});
-// A custom executor and a custom store are typed from the agent entry alone.
+// A launch and a test share agent options, tools and stores.
+void (gadgetContext.agent satisfies Agent);
+void ((await gadgetContext.agent.act('checkout', { agent: 'shop' })).summary satisfies string);
+// @ts-expect-error a context name scopes recordings
+await gadgetContext.agent.act('checkout', { cacheKey: 'checkout' });
+// @ts-expect-error createAgent was removed in favor of launch({ agents })
+void (await import('@e2e-dev/core/agent')).createAgent;
 declare const coreExecutor: CoreStepExecutor;
 declare const coreStore: CoreCacheStore;
-void createCoreAgent(gadgetSession, { executor: coreExecutor, cache: { store: coreStore } });
+const coreAgents = { shop: { executor: coreExecutor } } satisfies import('@e2e-dev/core').AgentsConfig;
+const coreOptions = { agents: coreAgents, cache: { store: coreStore }, secrets: { PASSWORD: undefined } } satisfies import('@e2e-dev/core').LaunchOptions;
+void launch(gadgetEngine, coreOptions);
+void defineConfig({ targets: [{ engine: gadgetEngine }], ...coreOptions });
+void (builtInAgent() satisfies CoreStepExecutor);
+void (defineExecutor({ name: 'script', async runStep(step) { await step.observe(); return { status: 'passed', summary: 'seen' }; } }) satisfies CoreStepExecutor);
+declare const runnerOptions: import('../../src/index.ts').ContextOptions;
+void (runnerOptions satisfies import('@e2e-dev/core').ContextOptions);
+declare const coreAppConfig: import('@e2e-dev/core').AppConfig;
+void (coreAppConfig satisfies import('../../src/index.ts').TargetApp);
+// @ts-expect-error launch has no session registry
+await gadgetContext.create({ name: 'guest', session: 'saved' });
+// @ts-expect-error only a runner target labels its environment
+void launch(gadgetEngine, { app: { environment: 'test' } });
 
 // An agent's tool may be a factory that builds it from the services, typed from the config's own services.
 const lookupTool = defineTool({ inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false });
@@ -2329,16 +2528,187 @@ void ({ targets: [{ engine: paneEngine }], agents: { default: { tools: { later: 
 // An executor entry still takes no tools, factories included.
 // @ts-expect-error a custom executor brings its own tools
 defineConfig({ targets: [{ engine: paneEngine }], agents: { default: { executor: coreExecutor, tools: { lookup: () => lookupTool } } } });
-// createAgent starts no services, so it takes tools from defineTool only.
-void createCoreAgent(gadgetSession, { model, tools: { lookupTool } });
-// @ts-expect-error createAgent takes no tool factory
-void createCoreAgent(gadgetSession, { model, tools: { readInbox: () => lookupTool } });
-// @ts-expect-error createAgent keeps the executor and tools apart
-void createCoreAgent(gadgetSession, { executor: coreExecutor, tools: { lookupTool } });
+void launch(gadgetEngine, { agents: { default: { model, tools: { lookupTool } } } });
+// @ts-expect-error a custom executor brings its own tools
+void launch(gadgetEngine, { agents: { default: { executor: coreExecutor, tools: { lookupTool } } } });
 
 declare const blurTarget: Locator;
 void (blurTarget.blur satisfies (options?: ActionOptions) => Promise<void>);
 // @ts-expect-error blur accepts action options, not a selector
 void blurTarget.blur('input');
 
-void (true satisfies (Exclude<import('e2e/engine').LocatorActionKind, (typeof import('e2e/engine').KNOWN_LOCATOR_ACTION_KINDS)[number]> extends never ? true : false));
+void (true satisfies (Exclude<import('e2e/engine').LocatorActionKind, (typeof import('@e2e-dev/core/lib/engine/contract').KNOWN_LOCATOR_ACTION_KINDS)[number]> extends never ? true : false));
+
+// An engine's extension types its screens and app too, so launch() and a config's test.extend read them without a hand-written type.
+const mixedContext = await launch(Math.random() > 0.5 ? webEngine() : mobile({ platform: 'ios' }));
+// @ts-expect-error A mobile context cannot open tabs.
+void mixedContext.newScreen();
+// @ts-expect-error A mobile screen has no document title.
+void mixedContext.screen.title();
+if (mixedContext.platform === 'ios') {
+  await mixedContext.app.install();
+  // @ts-expect-error Mobile has no URL reader.
+  void mixedContext.screen.url();
+} else if (mixedContext.platform === 'web') {
+  await mixedContext.screen.url();
+  await mixedContext.newScreen();
+  // @ts-expect-error Web has no app installation.
+  void mixedContext.app.install();
+}
+const webContext = await launch(webEngine());
+const plainWeb: Context = await launch(webEngine());
+void ((await plainWeb.create()).storage.get() satisfies Promise<Blob>);
+void (webContext satisfies WindowContext<WebScreen>);
+void ((await webContext.create()).newScreen() satisfies Promise<WebScreen>);
+// @ts-expect-error a launched context has no configured target
+void webContext.target;
+// @ts-expect-error saved test sessions belong to the runner
+await webContext.create({ name: 'guest', session: 'saved' });
+// web() refuses a launch() without app.url, so its context's baseUrl is a string.
+void (webContext.app.baseUrl satisfies string);
+// @ts-expect-error the resolved base URL is read-only
+webContext.app.baseUrl = 'http://127.0.0.1:3000/';
+void new URL('/api', webContext.app.baseUrl);
+// @ts-expect-error the base URL is the app's
+void webContext.baseUrl;
+void ((await webContext.screens()) satisfies readonly WebScreen[]);
+void ((await webContext.newScreen('/help')) satisfies WebScreen);
+void ((await webContext.waitForScreen({ title: 'Help' })) satisfies WebScreen);
+void (webContext.screen.locator('#save') satisfies Locator);
+void (webContext.screen.frameLocator('iframe').locator('#save') satisfies Locator);
+void (webContext.screen.frameLocator('iframe') satisfies FrameScreen);
+await webContext.screen.keyboard.down('Shift');
+await webContext.screen.mouse.move(1, 2);
+await webContext.screen.reload();
+// @ts-expect-error navigation is the screen's
+void webContext.goto('/');
+await webContext.app.close();
+await webContext.app.open({ timeout: 1_000 });
+// @ts-expect-error a web app opens with core's options alone
+void webContext.app.open({ bogus: 1 });
+await webContext.screen.navigate('/');
+await webContext.screen.back({ timeout: 1_000 });
+await expect(webContext.screen).toHaveURL('/');
+await expect(webContext.screen).not.toHaveTitle('Gone');
+// @ts-expect-error reads are the screen's
+void webContext.url();
+await webContext.screen.waitForURL('/done');
+// The engine's metadata replaces core's open record: a key it does not declare is a mistake.
+void (webContext.metadata.browser satisfies string);
+// @ts-expect-error web metadata names its fields
+void webContext.metadata.nope;
+// @ts-expect-error launch() runs no app process: command belongs to a config target
+void launch(webEngine(), { app: { url: 'http://localhost:3000', command: 'pnpm dev' } });
+// @ts-expect-error nor does it wait on a readyUrl
+void launch(webEngine(), { app: { url: 'http://localhost:3000', readyUrl: 'http://localhost:3000/health' } });
+// An engine on a bare EngineExtension, whose context members are any string, keeps core's members on its context.
+declare const bareWorker: EngineWorker<EngineExtension>;
+const bareEngine = defineEngine({ name: 'bare', version: '1.0.0', platform: 'web', start: async () => bareWorker });
+const bareContext = await launch(bareEngine);
+void (bareContext.platform satisfies string);
+void (bareContext.close() satisfies Promise<void>);
+// @ts-expect-error platform stays a string, not whatever an untyped member may be
+void (bareContext.platform satisfies number);
+const nativeConfig = { targets: [{ engine: mobile({ platform: 'ios' }) }, { engine: electron() }] } satisfies E2EConfig;
+test.extend<{}, {}, typeof nativeConfig>()('opens either native app', async ({ app }) => {
+  await app.open();
+  await app.open({ restart: true });
+  const p: string | undefined = process.env['TEST_PATH'];
+  // @ts-expect-error paths belong to screen.navigate()
+  await app.open(p);
+});
+test('navigates with the shared screen', async ({ screen: shared, context }) => {
+  await shared.navigate('/orders');
+  await shared.back();
+  await shared.startRecording({ name: 'orders' });
+  await context.screen.stopRecording();
+  // @ts-expect-error start recordings on a screen
+  void context.startRecording();
+  // @ts-expect-error stop recordings on a screen
+  void context.stopRecording();
+  // @ts-expect-error locators cannot record video
+  void shared.getByText('Order').startRecording();
+});
+const webConfig = { targets: [{ engine: webEngine(), app: { url: 'http://localhost:3000' } }] } satisfies E2EConfig;
+test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, context, screen: tab }) => {
+  void (app.baseUrl satisfies string);
+  const [first] = await context.screens();
+  void (first?.locator('#save') satisfies Locator | undefined);
+  void ((await context.newScreen()).frameLocator('iframe') satisfies FrameScreen);
+  void (tab.locator('#save') satisfies Locator);
+  void (tab.frameLocator('iframe') satisfies FrameScreen);
+  // @ts-expect-error frame scopes cannot record video
+  void tab.frameLocator('iframe').stopRecording();
+  void (context.screen satisfies WebScreen);
+  void (context satisfies WebFixtures['context']);
+  const guest = await context.create({ name: 'guest', session: 'signed-in' });
+  void (guest satisfies WebFixtures['context']);
+  void (guest.app.baseUrl satisfies string);
+  void (guest.storage.set(await context.storage.get()) satisfies Promise<void>);
+});
+// An engine whose app opens windows, as desktop() and electron() hold them: screens() and waitForScreen(), but no newScreen().
+declare const windowsWorker: EngineWorker<EngineExtension<{}, {}, {}, {}, true>>;
+const windowsEngine = defineEngine({ name: 'windows', version: '1.0.0', platform: 'macos', start: async () => windowsWorker });
+const windowsContext = await launch(windowsEngine);
+void ((await windowsContext.screens()) satisfies readonly WindowScreen[]);
+void (windowsContext.screen satisfies WindowScreen);
+// @ts-expect-error an engine that opens no screen of its own has no newScreen()
+void windowsContext.newScreen();
+const windowsConfig = { targets: [{ engine: windowsEngine }, { engine: handsetEngine }] } satisfies E2EConfig;
+test.extend<{}, {}, typeof windowsConfig>()('reads the windows on the target that has them', async ({ context, screen: view }) => {
+  // @ts-expect-error the handset target holds one screen
+  await context.screens();
+  if (context.platform === 'macos') {
+    void ((await context.waitForScreen({ title: 'Settings' })) satisfies WindowScreen);
+    void (view satisfies Screen);
+  }
+});
+// @ts-expect-error an engine that leaves its screens untyped holds one: no screens()
+void gadgetContext.screens();
+// The call primitives engines share, exported through e2e/engine.
+declare const primitiveCall: EngineCall;
+const callBudget = new CallBudget(primitiveCall, 'kiosk tap');
+void (callBudget.run(() => callBudget.send(async () => 'sent')) satisfies Promise<string>);
+void (callBudget.withdraw() satisfies () => void);
+void (callBudget.sent satisfies boolean);
+void (callBudget.waits satisfies typeof callBudget.deadline);
+void (callAborted(primitiveCall.signal, 'tap').code satisfies string);
+void (raceAbort(async () => 1, primitiveCall.signal, 'tap') satisfies Promise<number>);
+void (waitDeadline(1000).remaining() satisfies number);
+const callTranslation: CallFailureTranslation = translateCallFailure;
+void new CallBudget(primitiveCall, 'kiosk tap', (cause, label, committed) => callTranslation(cause, label, committed));
+// @ts-expect-error a translation returns an Error
+void new CallBudget(primitiveCall, 'kiosk tap', () => 'failed');
+// The app's console and its uncaught errors: on the app, never on a screen or a locator.
+declare const windowScreen: WindowScreen;
+void (appFixture.logs.snapshot() satisfies Promise<readonly import('../../src/index.ts').LogEntry[]>);
+void (appFixture.errors.snapshot() satisfies Promise<readonly import('../../src/index.ts').AppError[]>);
+void (appFixture.logs.watch() satisfies import('../../src/index.ts').LogStream<import('../../src/index.ts').LogEntry>);
+void appFixture.logs.snapshot().then(([entry]) => {
+  entry?.level satisfies import('../../src/index.ts').LogLevel | undefined;
+  entry?.location?.line satisfies number | undefined;
+  // @ts-expect-error an entry is read-only
+  if (entry !== undefined) entry.text = '';
+});
+void appFixture.errors.snapshot().then(([error]) => error?.stack satisfies string | undefined);
+// @ts-expect-error a window screen has no logs: only the app does
+void windowScreen.logs;
+// @ts-expect-error a plain screen has no errors: only the app does
+void screen.errors;
+// @ts-expect-error a locator has no logs
+void screen.getByRole('button').logs;
+// @ts-expect-error a level is one of the four the engine reports
+({ at: '', level: 'verbose', text: '' }) satisfies import('../../src/index.ts').LogEntry;
+// @ts-expect-error snapshot takes no filter
+void appFixture.logs.snapshot({ level: 'error' });
+// @ts-expect-error a stream has no subscribe
+void appFixture.logs.subscribe;
+// A handle reports structured console lines and errors as its events, and declares that it does.
+({ type: 'console', level: 'debug', text: 'tick', location: { url: 'https://shop.test/app.js', line: 3, column: 7 } }) satisfies EngineEvent;
+({ type: 'pageError', error: { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f' } }) satisfies EngineEvent;
+({ type: 'console', level: 'warning', text: 'engine notice', traceOnly: true }) satisfies EngineEvent;
+// @ts-expect-error an error's parts are all strings
+({ type: 'pageError', error: { name: 'TypeError', message: 'x' } }) satisfies EngineEvent;
+// @ts-expect-error a console line names no screen
+({ type: 'console', level: 'info', text: 'x', screenId: 'tab-1' }) satisfies EngineEvent;
+({ logs: true, errors: true, dispose: async () => undefined }) satisfies EngineSessionHandle;

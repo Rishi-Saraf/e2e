@@ -12,8 +12,8 @@ const CHECKOUT = content(`<title>Checkout</title>
 <p id="status" role="status">Unpaid</p>`);
 
 test.describe('context screens', { platforms: ['web'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open(CHECKOUT);
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate(CHECKOUT);
   });
 
   test('fails as ACTION_FAILED when the trigger opens no screen', async ({ screen, context }) => {
@@ -21,13 +21,13 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await expect(waiting).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('no new screen was open in time') });
   });
 
-  test('drives a popup as its own screen while screen stays on the opener', async ({ screen, context, browser }) => {
+  test('drives a popup as its own screen while screen stays on the opener', async ({ screen, context }) => {
     const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
     // A popup is listed once its navigation commits, which is before its document has a title.
     await expect.poll(() => popup.title()).toBe('Receipt');
     expect(await popup.url()).toContain('/content?html=');
     // Opening it did not make it the active tab.
-    await expect(browser).toHaveTitle('Checkout');
+    await expect(screen).toHaveTitle('Checkout');
     expect([await screen.isActive(), await popup.isActive()]).toEqual([true, false]);
     // A matcher finds the open popup by its URL or title, and waits for one that is not open yet.
     expect((await context.waitForScreen({ title: 'Receipt', url: /\/content\?html=/ })) === popup).toBe(true);
@@ -40,7 +40,7 @@ test.describe('context screens', { platforms: ['web'] }, () => {
 
     await popup.activate();
     expect([await screen.isActive(), await popup.isActive()]).toEqual([false, true]);
-    await expect(browser).toHaveTitle('Receipt');
+    await expect(popup).toHaveTitle('Receipt');
     // The popup is the active tab, and `screen` still reads the opener.
     await expect(screen.getByRole('status')).toHaveText('Paid: order 7');
     await expect(screen.getByRole('heading', 'Receipt')).toHaveCount(0);
@@ -52,7 +52,7 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await popup.close();
     expect(await popup.isClosed()).toBe(true);
     expect((await context.screens()).map((each) => each === screen)).toEqual([true]);
-    await expect(browser).toHaveTitle('Checkout');
+    await expect(screen).toHaveTitle('Checkout');
     await expect(screen.getByRole('status')).toHaveText('Paid: order 7');
   });
 
@@ -62,5 +62,34 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await popup.keyboard.type('by keys');
     await popup.keyboard.press('Backspace');
     await expect(popup.getByRole('textbox', 'Note')).toHaveValue('by key');
+  });
+});
+
+const OTHER_TAB = content(`<title>Other</title>
+<section data-testid="box"><span>Other</span><button onclick="this.textContent = 'Tapped'">Act</button></section>`);
+
+const FIRST_TAB = content(`<title>Main</title>
+<button onclick="window.open('${OTHER_TAB}')">Open</button>
+<section data-testid="box"><span>Main</span><button onclick="this.textContent = 'Tapped'">Act</button></section>`);
+
+test.describe('a locator built on a screen\'s locator', { platforms: ['web'] }, () => {
+  test('reads and acts on the screen its part came from, while another tab is active', async ({ screen, context }) => {
+    await screen.navigate(FIRST_TAB);
+    const other = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap());
+    await other.activate();
+    await expect(other).toHaveTitle('Other');
+
+    const first = screen.getByTestId('box');
+    // The other tab is active, but a selector within `screen`'s locator keeps the first tab, as `within.locator(selector)` would.
+    await expect(screen.locator('span', { within: first })).toHaveText('Main');
+    await screen.locator('button', { within: first }).tap();
+    await expect(screen.getByRole('button', 'Tapped')).toHaveCount(1);
+    await expect(other.getByRole('button', 'Act')).toHaveCount(1);
+    // A held screen's selector reads that screen, and refuses a part from another one.
+    await expect(other.locator('span', { within: other.getByTestId('box') })).toHaveText('Other');
+    expect(() => other.locator('span', { within: first })).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR' }));
+    // `filter({ has })` and `or` keep the screen their parts name.
+    await expect(screen.locator('section').filter({ has: screen.getByText('Main') })).toHaveCount(1);
+    await expect(screen.locator('h1').or(first.getByText('Main'))).toHaveText('Main');
   });
 });

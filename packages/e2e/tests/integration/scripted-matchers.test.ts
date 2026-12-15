@@ -11,8 +11,8 @@ import { failed, passed, scriptedSuite, step } from '../helpers/scripted-suite.t
 
 const MATCHERS = `import { test, expect } from 'e2e';
 
-test('every matcher passes on the scripted screen', async ({ app, screen }) => {
-  await app.open('/');
+test('every matcher passes on the scripted screen', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
   await expect(screen.getByText('Hidden content')).toBeHidden();
   await expect(screen.getByText('Hidden content')).toBeAttached();
@@ -47,8 +47,8 @@ test('every matcher passes on the scripted screen', async ({ app, screen }) => {
   await expect(screen.getByTestId('missing')).toHaveCount(0);
 });
 
-test('negated matchers pass on the scripted screen', async ({ app, screen }) => {
-  await app.open('/');
+test('negated matchers pass on the scripted screen', async ({ screen }) => {
+  await screen.navigate('/');
   // Half a second: the first observation must land inside the budget on a loaded CI box.
   const soon = { timeout: 500 };
   await expect(screen.getByText('Hidden content')).not.toBeVisible(soon);
@@ -61,148 +61,148 @@ test('negated matchers pass on the scripted screen', async ({ app, screen }) => 
 
 const fast = { timeout: 50 };
 
-test('toBeVisible fails on a hidden node', async ({ app, screen }) => {
-  await app.open('/');
+test('toBeVisible fails on a hidden node', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByText('Hidden content')).toBeVisible(fast);
 });
 
-test('toBeHidden fails on a visible node', async ({ app, screen }) => {
-  await app.open('/');
+test('toBeHidden fails on a visible node', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Submit' })).toBeHidden(fast);
 });
 
-test('toBeAttached fails on a missing node', async ({ app, screen }) => {
-  await app.open('/');
+test('toBeAttached fails on a missing node', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByText('Never rendered')).toBeAttached(fast);
 });
 
-test('toBeEnabled fails on a disabled node', async ({ app, screen }) => {
-  await app.open('/');
+test('toBeEnabled fails on a disabled node', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Disabled action' })).toBeEnabled(fast);
 });
 
-test('toBeChecked fails on an unchecked node', async ({ app, screen }) => {
-  await app.open('/');
+test('toBeChecked fails on an unchecked node', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('checkbox', { name: 'Notifications' })).toBeChecked(fast);
 });
 
-test('toBeExpanded fails on a collapsed node', async ({ app, screen }) => {
-  await app.open('/');
+test('toBeExpanded fails on a collapsed node', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Menu' })).toBeExpanded(fast);
 });
 
-test('toHaveText fails on other text', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveText fails on other text', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('heading', { level: 1 })).toHaveText('Recent', fast);
 });
 
-test('toContainText fails on absent text', async ({ app, screen }) => {
-  await app.open('/');
+test('toContainText fails on absent text', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByTestId('card')).toContainText('footer', fast);
 });
 
-test('toHaveValue fails on a node without a value', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveValue fails on a node without a value', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('heading', { level: 1 })).toHaveValue('Dashboard', fast);
 });
 
-test('toHaveValue never normalizes the value', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveValue never normalizes the value', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByLabel('Notes')).toHaveValue('line1 line2', fast);
 });
 
-test('toHaveValue on a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveValue on a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByLabel('Password')).toHaveValue('');
 });
 
-test('a negated toHaveValue on a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('a negated toHaveValue on a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByLabel('Password')).not.toHaveValue('');
 });
 
-test('toHaveText on a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveText on a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByLabel('Password')).toHaveText('');
 });
 
-test('a negated toHaveText on a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('a negated toHaveText on a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByLabel('Password')).not.toHaveText('');
 });
 
-test('the list form of toHaveText over a secure field is denied', async ({ app, screen }) => {
-  await app.open('/');
+test('the list form of toHaveText over a secure field is denied', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('textbox')).toHaveText(['', '', '', '']);
 });
 
-test('toBeEmpty fails on a node with text', async ({ app, screen }) => {
-  await app.open('/');
+test('toBeEmpty fails on a node with text', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('heading', { level: 1 })).toBeEmpty(fast);
 });
 
-test('toHaveAttribute fails on an absent attribute', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveAttribute fails on an absent attribute', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByTestId('card')).toHaveAttribute('hidden', fast);
 });
 
-test('toHaveAttribute fails on another value', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveAttribute fails on another value', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByTestId('card')).toHaveAttribute('data-state', 'closed', fast);
 });
 
-test('toHaveAccessibleName fails on another name', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveAccessibleName fails on another name', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('list', { name: 'Todos' })).toHaveAccessibleName('Done', fast);
 });
 
-test('toHaveCount fails on another count', async ({ app, screen }) => {
-  await app.open('/');
+test('toHaveCount fails on another count', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByTestId('todo')).toHaveCount(2, fast);
 });
 
-test('the list form of toHaveText fails on a shorter list', async ({ app, screen }) => {
-  await app.open('/');
+test('the list form of toHaveText fails on a shorter list', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByTestId('todo')).toHaveText(['Write spec', 'Ship runner'], fast);
 });
 
-test('the negated list form of toContainText fails when one match contains the entry', async ({ app, screen }) => {
-  await app.open('/');
+test('the negated list form of toContainText fails when one match contains the entry', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByTestId('todo')).not.toContainText(['runner'], fast);
 });
 
-test('a negated matcher fails while the condition holds', async ({ app, screen }) => {
-  await app.open('/');
+test('a negated matcher fails while the condition holds', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Submit' })).not.toBeVisible(fast);
 });
 
-test('a message opens a locator failure', async ({ app, screen }) => {
-  await app.open('/');
+test('a message opens a locator failure', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByText('Hidden content'), 'the hidden note shows').toBeVisible(fast);
 });
 
-test('a message opens a negated locator failure', async ({ app, screen }) => {
-  await app.open('/');
+test('a message opens a negated locator failure', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Submit' }), 'the form submitted').not.toBeVisible(fast);
 });
 
-test('a matcher honors its timeout', async ({ app, screen }) => {
-  await app.open('/');
+test('a matcher honors its timeout', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByText('Never rendered')).toBeVisible({ timeout: 250 });
 });
 
-test('an ambiguous locator fails an assertion at once', async ({ app, screen }) => {
-  await app.open('/');
+test('an ambiguous locator fails an assertion at once', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByText('Duplicated')).toBeVisible({ timeout: 3000 });
 });
 
-test('a message opens an ambiguous locator failure', async ({ app, screen }) => {
-  await app.open('/');
+test('a message opens an ambiguous locator failure', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByText('Duplicated'), 'the banner shows').toBeVisible({ timeout: 3000 });
 });
 
-test('a message opens an ambiguous locator screenshot failure', async ({ app, screen }) => {
-  await app.open('/');
+test('a message opens an ambiguous locator screenshot failure', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByText('Duplicated'), 'the banner shows').toHaveScreenshot('duplicated', { timeout: 3000 });
 });
 `;

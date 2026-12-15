@@ -7,9 +7,7 @@
  */
 
 import type { BrowserContext } from 'playwright-core';
-import type { ResolveSecretOptions, Secret } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
-import type { WebBasicAuth } from './surface.ts';
 
 /** The credentials Playwright answers an HTTP authentication challenge from `origin` with, or from any origin without one. */
 export interface PlaywrightHttpCredential {
@@ -104,39 +102,24 @@ export async function installConfiguredHeaders(
  * with an IPv6 host (Playwright 1.64 compares the challenge's port 443 with
  * the origin's absent port as 0), so when one of `origins` is such an
  * origin, WebKit gets one unscoped credential that answers every origin, as
- * Playwright's own default does. A `Secret` password resolves through the
- * attempt, which registers the value for redaction, and the `Authorization`
- * credential Playwright sends with it too: a page that echoes its request
- * headers shows that, not the password.
+ * Playwright's own default does. The harness resolved the password and
+ * registered it for redaction before the handle opened, with the
+ * `Authorization` credential Playwright sends with it.
  */
-export async function httpCredentials(
-  basicAuth: WebBasicAuth,
+export function httpCredentials(
+  basicAuth: { readonly username: string; readonly password: string },
   origins: ReadonlySet<string>,
   browser: BrowserName,
-  resolveSecret: (secret: Secret, options?: ResolveSecretOptions) => Promise<string>,
-): Promise<PlaywrightHttpCredential[]> {
+): PlaywrightHttpCredential[] {
   const { username, password } = basicAuth;
-  const plaintext =
-    typeof password === 'string' ? password : await resolveSecret(password, { derived: (value) => basicCredentials(username, value) });
-  if (browser === 'webkit' && [...origins].some(webkitCannotScope)) return [{ username, password: plaintext }];
-  return [...origins].map((origin) => ({ username, password: plaintext, origin }));
+  if (browser === 'webkit' && [...origins].some(webkitCannotScope)) return [{ username, password }];
+  return [...origins].map((origin) => ({ username, password, origin }));
 }
 
 /** Whether WebKit drops a credential scoped to `origin`: a default port, which `URL.origin` leaves out, or an IPv6 host. */
 function webkitCannotScope(origin: string): boolean {
   const url = new URL(origin);
   return url.port === '' || url.hostname.startsWith('[');
-}
-
-/**
- * The credential an `Authorization: Basic` header carries for `username` and
- * `password`, base64 of `username:password` as Playwright encodes it, with
- * and without its `=` padding: an echo may drop or escape the padding.
- */
-function basicCredentials(username: string, password: string): string[] {
-  const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
-  const unpadded = encoded.replace(/={1,2}$/, '');
-  return unpadded === encoded ? [encoded] : [encoded, unpadded];
 }
 
 /**

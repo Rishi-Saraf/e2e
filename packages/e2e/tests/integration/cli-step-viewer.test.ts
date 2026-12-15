@@ -46,9 +46,9 @@ process.channel.unref();
 
 const STEPS = `import { test } from 'e2e';
 
-test('checks out', async ({ app }) => {
-  await app.open('/cart');
-  await app.open('/receipt');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
+  await screen.navigate('/receipt');
   console.log('The test reached the receipt.');
 });
 `;
@@ -56,26 +56,26 @@ test('checks out', async ({ app }) => {
 const TIMED_STEPS = `import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'e2e';
 
-test('checks out', async ({ app }) => {
-  await app.open('/cart');
-  await app.open('/receipt');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
+  await screen.navigate('/receipt');
   await sleep(${ACTIVE_WORK_MS});
 });
 `;
 
 const PAUSE = `import { test } from 'e2e';
 
-test('checks out', async ({ app, screen }) => {
-  await app.open('/cart');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
   await screen.pause();
-  await app.open('/receipt');
+  await screen.navigate('/receipt');
   console.log('The test reached the receipt.');
 });
 `;
 
 const APP = `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
-let log;
+let emit;
 const { engine } = createFakeEngine({
   tree: {
     ref: { id: 'items', revision: '' },
@@ -86,16 +86,16 @@ const { engine } = createFakeEngine({
       name: 'Item ' + String(index + 1).padStart(2, '0') + (index === 0 ? ' ' + 'x'.repeat(140) : ''),
     })),
   },
-  onStartAttempt(context) {
-    log = context.appLog;
-    log({ source: 'console', level: 'info', text: 'App started' });
+  onOpen(options) {
+    emit = options.onEvent;
+    emit({ type: 'console', level: 'info', text: 'App started' });
   },
   onNavigate(url) {
     if (url.endsWith('/cart')) {
       for (let line = 1; line <= 9; line++) {
-        log({ source: 'console', level: 'info', text: 'Cart line ' + line });
+        emit({ type: 'console', level: 'info', text: 'Cart line ' + line });
       }
-      log({ source: 'network', level: 'error', text: 'GET /checkout 500 | \`details\`\\u001b[31m' });
+      emit({ type: 'network', method: 'GET', url: '/checkout', error: '500 | \`details\`\\u001b[31m' });
     }
   },
 });
@@ -276,8 +276,8 @@ describe('the terminal run duration', () => {
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'e2e';
 
-test('keeps working during the pause', async ({ app }) => {
-  await app.open('/cart');
+test('keeps working during the pause', async ({ screen }) => {
+  await screen.navigate('/cart');
   while (!existsSync(new URL('../work', import.meta.url))) {
     await sleep(20);
   }
@@ -310,8 +310,8 @@ test('keeps working during the pause', async ({ app }) => {
     const suite = `import { existsSync, writeFileSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('checks out', async ({ app, screen }) => {
-  await app.open('/cart');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
   const receipt = new URL('../.e2e/has-paused', import.meta.url);
 
   if (!existsSync(receipt)) {
@@ -319,7 +319,7 @@ test('checks out', async ({ app, screen }) => {
     writeFileSync(receipt, '');
   }
 
-  await app.open('/receipt');
+  await screen.navigate('/receipt');
 });
 `;
     const run = await heldRun(context, { suite, args: ['--watch'], prompt: PAUSE_PROMPT });
@@ -340,11 +340,11 @@ describe('the terminal screen and app log viewer', () => {
   it('uses the prompt and trace step number on an app log line after a nested step', async (context) => {
     const config = `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
-let log;
+let emit;
 const { engine } = createFakeEngine({
   pointerActions: ['tap'],
-  onStartAttempt(context) { log = context.appLog; },
-  onNavigate(url) { log({ source: 'console', level: 'info', text: new URL(url).pathname }); },
+  onOpen(options) { emit = options.onEvent; },
+  onNavigate(url) { emit({ type: 'console', level: 'info', text: new URL(url).pathname }); },
 });
 const executor = {
   name: 'tap',
@@ -357,10 +357,10 @@ export default { targets: [{ name: 'fake', engine, app: FAKE_APP }], agents: { d
 `;
     const suite = `import { test } from 'e2e';
 
-test('checks out', async ({ app, agent, screen }) => {
-  await app.open('/');
-  await agent.act('submit', { onAction: () => app.open('/cart') });
-  await app.open('/receipt');
+test('checks out', async ({ agent, screen }) => {
+  await screen.navigate('/');
+  await agent.act('submit', { onAction: () => screen.navigate('/cart') });
+  await screen.navigate('/receipt');
   await screen.pause();
 });
 `;
@@ -534,14 +534,14 @@ test('checks out', async ({ app, agent, screen }) => {
     const suite = `import { existsSync } from 'node:fs';
 import { test } from 'e2e';
 
-test('checks out', async ({ app }) => {
-  await app.open('/cart');
+test('checks out', async ({ screen }) => {
+  await screen.navigate('/cart');
   const timer = setInterval(() => {
     if (existsSync(new URL('../exit-worker', import.meta.url))) process.exit(7);
   }, 20);
 
   try {
-    await app.open('/receipt');
+    await screen.navigate('/receipt');
   } finally {
     clearInterval(timer);
   }
@@ -650,7 +650,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
 const { engine } = createFakeEngine({
-  state: true,
+  storage: true,
   async observe() {
     if (!existsSync(new URL('./retry', import.meta.url))) {
       throw new Error('The app closed the screen.');

@@ -167,6 +167,8 @@ actionTimeout: 10_000, // default: 30000
 
 #### `expect`
 
+自 `e2e` 0.27.0 起可用。早期版本在顶层使用 [`assertionTimeout`](#assertiontimeout) 和 [`toPass`](#topass)。
+
 匹配器的默认值。
 
 ```ts
@@ -187,12 +189,16 @@ expect: {
 
 #### `expect.timeout`
 
+自 `e2e` 0.27.0 起可用，此前为 `assertionTimeout`。
+
 默认的 `expect` 截止时间，以毫秒为单位。
 
 - 匹配器自身的 `timeout` 选项优先。`timeout: 0` 表示该匹配器不设截止时间；测试超时或 `afterEach` 中的 `cleanupTimeout` 仍会限制它。
 - `--assertion-timeout <ms>` 可在单次运行中覆盖此值。
 
 #### `expect.toPass`
+
+自 `e2e` 0.27.0 起可用，此前为顶层 `toPass`。
 
 [重试代码块](/reference/expect#retrying-a-block)的默认超时和间隔。每次调用传入的选项优先于对应的配置字段。
 
@@ -207,6 +213,8 @@ expect: {
 在 `beforeAll`、`afterAll` 和工作进程测试夹具清理中，配置的默认值适用于 `expect.poll` 和 `toPass`。重试受钩子截止时间限制。
 
 #### `expect.toHaveScreenshot`
+
+自 `e2e` 0.27.0 起可用。
 
 每次 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 调用的默认容差。
 
@@ -246,7 +254,7 @@ retries: 2, // default: 1 in CI, else 0
 ```
 
 - 0 到 10。
-- 无论失败原因是测试、引擎、设备、应用还是模型提供方，失败或超时的尝试都会重试。随后通过的测试记为 `flaky`。
+- 无论失败原因是测试、引擎、设备、应用还是模型提供方，失败或超时的尝试都会重试。随后通过的测试记为 `flaky`。重试引擎、设备、应用和模型提供方失败的功能自 `e2e` 0.27.0 起可用：早期版本仅重试测试失败和超时。
 - 不重试的情况：配置失败（退出码 2），因为重跑会以同样方式失败；引擎无法在其工作进程上启动；[`HOOK_FAILED`](/reference/test#hooks) 套件钩子失败；[预期失败](/reference/test#test-fail)；以及工作进程崩溃或挂起的尝试。
 
 #### `failOnSkippedFailure`
@@ -329,6 +337,8 @@ ID 等同于不带选项调用其工厂函数。未知 ID 会导致 `INVALID_CON
 
 #### `snapshotPathTemplate`
 
+自 `e2e` 0.27.0 起可用。
+
 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 保存每张基准截图的路径，相对于项目根目录。
 
 ```ts
@@ -355,6 +365,8 @@ snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
 
 #### `telemetry`
 
+自 `e2e` 0.27.0 起可用。
+
 为整个项目关闭匿名使用[遥测](/telemetry)，在每台机器和 CI 上均生效。
 
 ```ts
@@ -368,6 +380,8 @@ telemetry: false, // default: true
 - 不会影响回放缓存。
 
 #### `ignoreSnapshots`
+
+自 `e2e` 0.27.0 起可用。
 
 跳过比对并让所有 [`toHaveScreenshot`](/reference/expect#screenshot-matchers) 直接通过，适用于本地没有对应基准截图的机器。
 
@@ -472,7 +486,7 @@ targets: [
 
 - `web()` 测试目标需要 `app.url`，不接受 `bundleId`、`appPath` 和 `launchArguments`。
 - `mobile()` 测试目标需要 `app.bundleId` 或 `app.appPath`。移动端测试目标尚不支持 `app.url`。
-- `desktop()` 测试目标需要 `app.bundleId` 或 `app.appPath`，不接受 `app.url` 和 `app.permissions`。同时设置两者时，它会启动 `appPath` 对应的构建产物，且其 bundle ID 必须等于 `bundleId`。
+- `desktop()` 测试目标需要 `app.bundleId` 或 `app.appPath`，不接受 `app.url` 和 `app.permissions`。同时设置两者时，它会启动 `appPath` 对应的构建产物，且 `bundleId` 必须指定该构建产物：在 macOS 上为其 bundle ID，在 Windows 上为其可执行文件名（带或不带 `.exe`，不区分大小写）。
 - `app.linkBase` 需要支持打开链接的引擎，例如 `mobile()`。
 - `app` 或 `app.command` 中的未知键会导致失败，并提示可能想使用的键。
 
@@ -504,7 +518,7 @@ url: 'http://localhost:3000',
 
 #### `bundleId`
 
-设备要启动的已安装应用：bundle ID、Android 包名，或设备能够解析的显示名称（`Settings`）。在 `desktop()` 测试目标上，为已安装 macOS 应用的 bundle ID 或名称。
+设备要启动的已安装应用：bundle ID、Android 包名，或设备能够解析的显示名称（`Settings`）。在 `desktop()` 测试目标上，为已安装 macOS 应用的 bundle ID 或名称，或已安装 Windows 应用的可执行文件名（`mspaint`）。
 
 ```ts
 bundleId: 'com.example.app',
@@ -514,7 +528,7 @@ bundleId: 'com.example.app',
 
 #### `appPath`
 
-测试套件使用的构建产物，为 iOS `.app` 包或 Android `.apk`，相对于项目根目录解析。在 `desktop()` 测试目标上，为 macOS `.app` 应用包。
+测试套件使用的构建产物，为 iOS `.app` 包或 Android `.apk`，相对于项目根目录解析。在 `desktop()` 测试目标上，为 macOS `.app` 应用包或 Windows `.exe`。
 
 ```ts
 appPath: './build/App.app',
@@ -754,10 +768,6 @@ output: 'test-results/e2e', // default: '.e2e'
 
 比较路径时会解析符号链接。通过符号链接写出的绝对路径（macOS 上以 `/tmp` 表示 `/private/tmp`）与其目标指向同一个目录。即使符号链接的目标尚不存在，也会沿链接解析，因此通过符号链接指向项目根目录外的输出路径会被拒绝。
 
-<Note>
-已移除的 `--artifacts <dir>` 标志会报错，并给出它对应的 `--output`。报告过去写入该目录的父目录，因此 `--artifacts out/artifacts` 对应 `--output out`。如果父目录不能用作输出目录（项目根目录或其外部），则映射到 `--output .e2e`。
-</Note>
-
 ### artifacts
 
 `artifacts` 决定产物保存到哪里，而非生成哪些产物。`{ store }` 会在每个产物生成时将其交给宿主存储；未设置时，文件仅保留在本地。
@@ -781,7 +791,7 @@ artifacts: {
 - [`trace` 和 `video`](#recording) 决定录制内容。只要引擎支持，运行器就会捕获失败时的截图和屏幕文本。
 - 每个工作进程根据配置模块构建自己的存储。
 - `put` 或 `putLink` 失败不会导致运行失败。
-- 尝试对每次调用最多等待 5 分钟。超时后会中止调用的 `signal`，不记录 `ref` 并继续前进，因此挂起的存储最多使对应测试延迟 5 分钟。如需重试，请在此时限内完成。
+- 尝试对每次调用最多等待 5 分钟。超时后会中止调用的 `signal`，不记录 `ref` 并继续前进，因此挂起的存储最多使对应测试延迟 5 分钟。如需重试，请在此时限内完成。该时限和 `signal` 自 `e2e` 0.27.0 起可用。
 
 旧写法（`artifacts: ['screenshot', 'trace']`、`artifacts.kinds`、`artifacts.trace`、`artifacts.video`）会以 `INVALID_CONFIG` 失败，并指出对应的顶层 [`trace` 或 `video`](#recording) 选项。
 
@@ -798,7 +808,7 @@ async put(artifact, { signal }) {
 ```
 
 - 每个存储都必须提供。
-- `artifact.file` 是文件的绝对路径。请从该路径流式读取，避免长视频常驻内存。
+- `artifact.file` 是文件的绝对路径。请从该路径流式读取，避免长视频常驻内存。该字段自 `e2e` 0.27.0 起可用：早期版本通过 `artifact.bytes` 传入文件内容。
 - `artifact.bytes` 已弃用：首次访问时会同步读取整个文件，最早于 2027 年 4 月 1 日移除。
 - `artifact.redaction` 是报告中的标签。如果存储只导出运行器确认已脱敏的内容，就应拦下 `incomplete` 产物：即运行器未改写的视频或下载文件。
 
@@ -977,7 +987,7 @@ export default {
 | [`judge`](#judge) | `ModelInstance` | `model` |
 | [`context`](#context) | `string` | - |
 | [`system`](#system) | `string` | - |
-| [`tools`](#tools) | `Record<string, AgentTool \| undefined>` | - |
+| [`tools`](#tools) | `Record<string, AgentToolEntry \| undefined>` | - |
 | [`executor`](#executor) | `StepExecutor` | 内置智能体 |
 | [`maxSteps`](#maxsteps) | `number` | `25` |
 | [`maxModelCalls`](#maxmodelcalls) | `number` | `25` |
@@ -1015,7 +1025,7 @@ model: gateway('openai/gpt-6-luna-fast'),
 | 网关 | 构造函数 | 包 | 读取的值 |
 | --- | --- | --- | --- |
 | [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | `gateway('openai/gpt-6-luna-fast')` | `ai` | `AI_GATEWAY_API_KEY`，没有时使用 Vercel OIDC 令牌 |
-| [OpenRouter](https://openrouter.ai/models) | `openrouter('openai/gpt-6-luna-fast')` | `@openrouter/ai-sdk-provider` | `OPENROUTER_API_KEY` |
+| [OpenRouter](https://openrouter.ai/models) | `openrouter('openai/gpt-6-luna')` | `@openrouter/ai-sdk-provider` | `OPENROUTER_API_KEY` |
 | 任意兼容 OpenAI 的端点 | `createOpenAICompatible({ name, baseURL, apiKey? }).chatModel('llama3.2')` | `@ai-sdk/openai-compatible` | 端点需要时读取 `apiKey` |
 | 直接使用提供方 | `openai('gpt-6-luna')`、`anthropic(...)`、…… | `@ai-sdk/openai`、`@ai-sdk/anthropic`、…… | 提供方自己的变量 |
 
@@ -1061,13 +1071,30 @@ system: 'You are a first-time buyer.',
 
 #### `tools`
 
-通过 `defineTool`（`e2e/agent`）定义的项目工具，与内置工具集一起提供。
+智能体可与内置操作一同调用的自定义工具。每个条目可以是 `defineTool`（`e2e/agent`）的返回值，或用于读取已配置[服务](#services)的同步函数 `({ services }) => defineTool(...)`。函数形式条目自 `e2e` 0.27.0 起可用。
 
 ```ts
-tools: { lookupOrder },
+tools: {
+  lookupOrder,
+  readInbox: ({ services }) =>
+    defineTool(
+      tool({
+        inputSchema: z.object({ address: z.string() }),
+        execute: async ({ address }) => (await services.email.received(address)).length,
+      }),
+      { mutates: false },
+    ),
+},
 ```
 
-与 `executor` 同用会导致 `INVALID_CONFIG`：执行器自带工具。设为 `undefined` 的条目视为省略该工具。
+- 请以无副作用的方式同步返回 `defineTool` 的值，并在 `execute` 内部调用服务。无效函数会在应用命令启动前导致运行失败。
+- `tools` 与 `executor` 同用会导致 `INVALID_CONFIG`：执行器自带工具。设为 `undefined` 的条目视为省略该工具。
+
+| 抛出的错误 | 触发条件 |
+| --- | --- |
+| `INVALID_CONFIG` | 工具使用了保留名称、条目不是 `defineTool` 值或函数，或函数抛出错误、返回 `Promise`，或返回了除带 `execute` 的 `defineTool` 值之外的任何内容。 |
+
+参阅[项目工具](/tools#use-a-service-from-a-tool)。
 
 #### `executor`
 
@@ -1133,6 +1160,7 @@ maxInputTokens: 128_000, // default: 64000
 
 - 1 到 1000000。
 - 内容密集的屏幕会被裁剪以符合此上限。
+- 步骤的指令和 `params` 会计入该上限，从而压缩屏幕可用空间。自 `e2e` 0.27.0 起，`agent.act` 步骤以及探索式或在自定义执行器上运行的 `agent.assert` 会计入其 `params`：早期版本仅计入其指令。
 
 #### `maxContextBytes`
 
@@ -1229,7 +1257,7 @@ export default defineConfig({
 
 如果某个服务启动失败，所有已启动的服务都会被停止。设为 `undefined` 的条目不会启动任何服务，其在测试中的值为 `undefined`。
 
-每个服务的单个实例在所有工作进程间共享。测试通过 [`services` 测试夹具](/reference/test#services)获取这些值，`app.command` 上的 [`env` 函数](#command)也可以在参数中读取它们。完整示例见[服务](/services)。
+每个服务的单个实例在所有工作进程间共享。测试可通过 [`services` 测试夹具](/reference/test#services)获取这些值，`app.command` 上的 [`env` 函数](#command)以及 [`tools`](#tools) 函数也可以在参数中读取它们。完整示例见[服务](/services)。
 
 | 抛出的错误 | 触发条件 |
 | --- | --- |
@@ -1416,6 +1444,7 @@ cache: { strict: true }, // default: false
 
 - `--strict-cache` 可在单次运行中启用此选项。
 - 启用后，运行绝不会写入缓存。
+- `REPLAY_MISSING` 自 `e2e` 0.27.0 起可用：早期版本会实时运行没有可回放录制的步骤。
 - 与 `mode: 'off'` 同用会导致 `INVALID_CONFIG`。`--no-cache` 仍会覆盖设置了该选项的配置。
 - `agent.assert`、`agent.waitFor` 和 `agent.extract` 仍会调用模型。
 - 仅在使用缓存的场景生效：`e2e explore`、`e2e mcp` 会话（[`open_session {test}`](/reference/mcp#running-a-test) 除外）和 `openHost` 会话不使用缓存，因此它们仍会实时运行 `agent.act`。
@@ -1550,8 +1579,6 @@ e2e 自行编译 TypeScript 和 JSX。这类文件中的导入按照 TypeScript 
 
 ### `E2EConfig`
 
-`Services` 是传给 `env` 函数的 `services` 的类型，由 `defineConfig` 推断。
-
 ```ts
 export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   projectId?: string;
@@ -1581,7 +1608,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   output?: string;
   snapshotPathTemplate?: string;
   reporters?: readonly (BuiltinReporter | Reporter)[];
-  agents?: Readonly<Record<string, AgentConfig | undefined>>;
+  agents?: Readonly<Record<string, AgentConfig<Services> | undefined>>;
   filters?: readonly TestFilter[];
   services?: Readonly<Record<string, Service | undefined>>;
   cache?: CacheMode | CacheConfig;
@@ -1708,6 +1735,8 @@ export interface StoredArtifactLink {
 
 ### `AgentConfig`
 
+`AgentToolFactory` 和 `AgentToolEntry` 自 `e2e` 0.27.0 起可用。
+
 ```ts
 export interface AgentTool {
   readonly tool: object;
@@ -1727,11 +1756,19 @@ export interface AgentOptions {
   providerOptions?: Readonly<Record<string, ProviderOptions[string] | undefined>>;
 }
 
-export type AgentConfig = AgentOptions &
+export type AgentToolFactory<Services = Readonly<Record<string, unknown>>> = (
+  context: { readonly services: Services },
+) => AgentTool;
+
+export type AgentToolEntry<Services = Readonly<Record<string, unknown>>> =
+  | AgentTool
+  | AgentToolFactory<Services>;
+
+export type AgentConfig<Services = Readonly<Record<string, unknown>>> = AgentOptions &
   (
     | {
         system?: string;
-        tools?: Readonly<Record<string, AgentTool | undefined>>;
+        tools?: Readonly<Record<string, AgentToolEntry<Services> | undefined>>;
       }
     | {
         executor: StepExecutor;
@@ -1766,6 +1803,7 @@ interface TestFilterCandidate {
   readonly titlePath: readonly string[];
   readonly tags: readonly string[];
   readonly setupFile?: string;
+  readonly setupFiles?: readonly string[];
 }
 
 interface TestFilterContext {
@@ -1798,6 +1836,7 @@ interface TestFilterResult {
 | `TestFilterCandidate.titlePath` | describe 标题，最后是测试标题。 |
 | `TestFilterCandidate.tags` | describe 链上的标签，最后是测试自身的标签。 |
 | `TestFilterCandidate.setupFile` | 保存该测试会话的准备测试文件相对于项目根目录的路径。没有时省略。 |
+| `TestFilterCandidate.setupFiles` | 保存该测试的 `session` 及各个 [`sessions`](/reference/test#sessions) 的准备测试文件相对于项目根目录的路径。没有时省略。自 `e2e` 0.27.0 起可用。 |
 | `TestFilterContext.projectRoot` | 项目根目录的绝对路径，拼写与磁盘上一致，与 `changes.root` 相同。 |
 | `TestFilterContext.configFile` | 本次运行加载的配置文件，相对于 `changes.root`（与 `changes.files` 一致）。对于配置对象或仓库外的文件为 `undefined`。 |
 | `TestFilterContext.signal` | 运行被中断时中止，或在 5 分钟后以 `TimeoutError` 中止。 |

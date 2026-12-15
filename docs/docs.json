@@ -146,6 +146,7 @@
               "integrations/smol",
               "integrations/eas",
               "integrations/limrun",
+              "integrations/argent",
               "integrations/browserstack",
               "integrations/testmu",
               "integrations/e2b",
@@ -195,7 +196,9 @@
               "migrate/selenium",
               "migrate/appium",
               "migrate/detox",
+              "migrate/espresso",
               "migrate/maestro",
+              "migrate/xcuitest",
               "migrate/testerarmy"
             ]
           },
@@ -255,10 +258,8 @@
             "icon": "gears",
             "pages": [
               "engines",
-              "bidi",
               "writing-an-engine",
-              "reference/engine",
-              "reference/engine-protocol"
+              "reference/engine"
             ]
           }
         ]
@@ -273,6 +274,10 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/bidi",
+      "destination": "/web"
+    },
     {
       "source": "/acp",
       "destination": "/subscriptions#use-your-coding-agent"
@@ -383,7 +388,11 @@
     },
     {
       "source": "/engine-servers",
-      "destination": "/reference/engine-protocol#engine-servers"
+      "destination": "/engines"
+    },
+    {
+      "source": "/reference/engine-protocol",
+      "destination": "/reference/engine"
     },
     {
       "source": "/agentic-vs-deterministic",

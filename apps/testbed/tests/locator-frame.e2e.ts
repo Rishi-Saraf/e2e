@@ -42,69 +42,69 @@ function delay(ms: number): Promise<void> {
 }
 
 test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work for iframe', async ({ browser }) => {
-    await browser.goto(routed);
-    const button = browser.frameLocator('iframe').locator('button');
+  test('should work for iframe', async ({ screen }) => {
+    await screen.navigate(routed);
+    const button = screen.frameLocator('iframe').locator('button');
     await button.waitFor();
     expect(await button.textContent()).toBe('Hello iframe');
     await expect(button).toHaveText('Hello iframe');
     await button.tap();
   });
 
-  test('should work for nested iframe', async ({ browser }) => {
-    await browser.goto(routed);
-    const button = browser.frameLocator('iframe').frameLocator('iframe').locator('button');
+  test('should work for nested iframe', async ({ screen }) => {
+    await screen.navigate(routed);
+    const button = screen.frameLocator('iframe').frameLocator('iframe').locator('button');
     await button.waitFor();
     expect(await button.textContent()).toBe('Hello nested iframe');
     await expect(button).toHaveText('Hello nested iframe');
     await button.tap();
   });
 
-  test('should work for $ and $$', async ({ browser }) => {
-    await browser.goto(routed);
-    const locator = browser.frameLocator('iframe').locator('button');
+  test('should work for $ and $$', async ({ screen }) => {
+    await screen.navigate(routed);
+    const locator = screen.frameLocator('iframe').locator('button');
     await expect(locator).toHaveText('Hello iframe');
-    const spans = browser.frameLocator('iframe').locator('span');
+    const spans = screen.frameLocator('iframe').locator('span');
     await expect(spans).toHaveCount(2);
   });
 
-  test('should wait for frame 2', async ({ browser }) => {
-    await browser.goto('about:blank');
-    const navigated = delay(300).then(() => browser.goto(routed));
-    await browser.frameLocator('iframe').locator('button').tap();
+  test('should wait for frame 2', async ({ screen }) => {
+    await screen.navigate('about:blank');
+    const navigated = delay(300).then(() => screen.navigate(routed));
+    await screen.frameLocator('iframe').locator('button').tap();
     await navigated;
   });
 
-  test('should wait for frame to go', async ({ browser }) => {
-    await browser.goto(routed);
-    const removed = delay(300).then(() => browser.evaluate("() => { document.querySelector('iframe').remove(); }"));
-    await expect(browser.frameLocator('iframe').locator('button')).toBeHidden();
+  test('should wait for frame to go', async ({ screen }) => {
+    await screen.navigate(routed);
+    const removed = delay(300).then(() => screen.evaluate("() => { document.querySelector('iframe').remove(); }"));
+    await expect(screen.frameLocator('iframe').locator('button')).toBeHidden();
     await removed;
   });
 
-  test('should not wait for frame', async ({ browser }) => {
-    await browser.goto('/empty.html');
-    await expect(browser.frameLocator('iframe').locator('span')).toBeHidden();
+  test('should not wait for frame', async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    await expect(screen.frameLocator('iframe').locator('span')).toBeHidden();
   });
 
-  test('should not wait for frame 2', async ({ browser }) => {
-    await browser.goto('/empty.html');
-    await expect(browser.frameLocator('iframe').locator('span')).not.toBeVisible();
+  test('should not wait for frame 2', async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    await expect(screen.frameLocator('iframe').locator('span')).not.toBeVisible();
   });
 
-  test('should not wait for frame 3', async ({ browser }) => {
-    await browser.goto('/empty.html');
-    await expect(browser.frameLocator('iframe').locator('span')).toHaveCount(0);
+  test('should not wait for frame 3', async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    await expect(screen.frameLocator('iframe').locator('span')).toHaveCount(0);
   });
 
-  test('should click in lazy iframe', async ({ browser }) => {
+  test('should click in lazy iframe', async ({ screen }) => {
     const lazy = content('<html><button>Hello iframe</button></html>');
-    await browser.goto('/empty.html');
+    await screen.navigate('/empty.html');
     const attached = delay(500)
-      .then(() => browser.evaluate("() => { document.body.appendChild(document.createElement('iframe')); }"))
+      .then(() => screen.evaluate("() => { document.body.appendChild(document.createElement('iframe')); }"))
       .then(() => delay(500))
-      .then(() => browser.evaluate("(src) => { document.querySelector('iframe').src = src; }", lazy));
-    const button = browser.frameLocator('iframe').locator('button');
+      .then(() => screen.evaluate("(src) => { document.querySelector('iframe').src = src; }", lazy));
+    const button = screen.frameLocator('iframe').locator('button');
     const [, text] = await Promise.all([
       button.tap(),
       button.textContent(),
@@ -114,50 +114,50 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(text).toBe('Hello iframe');
   });
 
-  test('waitFor should survive frame reattach', async ({ browser }) => {
-    await browser.goto(routed);
-    const button = browser.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
+  test('waitFor should survive frame reattach', async ({ screen }) => {
+    await screen.navigate(routed);
+    const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.waitFor();
-    await browser.evaluate("() => { document.querySelector('iframe').remove(); }");
-    await browser.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
+    await screen.evaluate("() => { document.querySelector('iframe').remove(); }");
+    await screen.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
     await promise;
   });
 
-  test('click should survive frame reattach', async ({ browser }) => {
-    await browser.goto(routed);
-    const button = browser.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
+  test('click should survive frame reattach', async ({ screen }) => {
+    await screen.navigate(routed);
+    const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
-    await browser.evaluate("() => { document.querySelector('iframe').remove(); }");
-    await browser.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
+    await screen.evaluate("() => { document.querySelector('iframe').remove(); }");
+    await screen.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
     await promise;
   });
 
-  test('click should survive iframe navigation', async ({ browser }) => {
-    await browser.goto(routed);
-    const button = browser.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
+  test('click should survive iframe navigation', async ({ screen }) => {
+    await screen.navigate(routed);
+    const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
-    const navigated = browser.evaluate("(src) => { document.querySelector('iframe').src = src; }", nested);
+    const navigated = screen.evaluate("(src) => { document.querySelector('iframe').src = src; }", nested);
     await promise;
     await navigated;
   });
 
-  test('getBy coverage (role, text, test id, label, placeholder)', async ({ browser }) => {
-    await browser.goto(routed);
-    const button1 = browser.frameLocator('iframe').getByRole('button');
-    const button2 = browser.frameLocator('iframe').getByText('Hello', { exact: false });
-    const button3 = browser.frameLocator('iframe').getByTestId('buttonId');
+  test('getBy coverage (role, text, test id, label, placeholder)', async ({ screen }) => {
+    await screen.navigate(routed);
+    const button1 = screen.frameLocator('iframe').getByRole('button');
+    const button2 = screen.frameLocator('iframe').getByText('Hello', { exact: false });
+    const button3 = screen.frameLocator('iframe').getByTestId('buttonId');
     await expect(button1).toHaveText('Hello iframe');
     await expect(button2).toHaveText('Hello iframe');
     await expect(button3).toHaveText('Hello iframe');
-    const input1 = browser.frameLocator('iframe').getByLabel('Name');
+    const input1 = screen.frameLocator('iframe').getByLabel('Name');
     await expect(input1).toHaveValue('');
-    const input2 = browser.frameLocator('iframe').getByPlaceholder('Placeholder');
+    const input2 = screen.frameLocator('iframe').getByPlaceholder('Placeholder');
     await expect(input2).toHaveValue('');
   });
 
-  test('wait for hidden should succeed when frame is not in dom', async ({ browser }) => {
-    await browser.goto('about:blank');
-    const button = browser.frameLocator('iframe1').locator('button');
+  test('wait for hidden should succeed when frame is not in dom', async ({ screen }) => {
+    await screen.navigate('about:blank');
+    const button = screen.frameLocator('iframe1').locator('button');
     expect(await button.isHidden()).toBeTruthy();
     await button.waitFor({ state: 'hidden', timeout: 1000 });
     await button.waitFor({ state: 'detached', timeout: 1000 });
@@ -165,8 +165,8 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(error).toBeDefined();
   });
 
-  test('should treat elements inside hidden iframe as hidden', async ({ browser }) => {
-    await browser.goto(content(`
+  test('should treat elements inside hidden iframe as hidden', async ({ screen }) => {
+    await screen.navigate(content(`
       <iframe name="hidden" style="visibility: hidden" srcdoc="<button>Hidden</button>"></iframe>
       <div style="visibility: hidden">
         <iframe name="hidden-parent" srcdoc="<button>Hidden parent</button>"></iframe>
@@ -176,9 +176,9 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     `));
 
     for (const button of [
-      browser.frameLocator('[name=hidden]').locator('button'),
-      browser.frameLocator('[name=hidden-parent]').locator('button'),
-      browser.frameLocator('[name=outer]').frameLocator('[name=inner]').locator('button'),
+      screen.frameLocator('[name=hidden]').locator('button'),
+      screen.frameLocator('[name=hidden-parent]').locator('button'),
+      screen.frameLocator('[name=outer]').frameLocator('[name=inner]').locator('button'),
     ]) {
       await expect(button).toBeAttached();
       expect(await button.isVisible()).toBe(false);
@@ -188,41 +188,41 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
       await button.waitFor({ state: 'hidden' });
     }
 
-    const button = browser.frameLocator('[name=visible-override]').locator('button');
+    const button = screen.frameLocator('[name=visible-override]').locator('button');
     expect(await button.isVisible()).toBe(true);
     await expect(button).toBeVisible();
     await button.waitFor({ state: 'visible' });
   });
 
-  test('should wait for hidden iframe to become visible', async ({ browser }) => {
-    await browser.goto(content(`<iframe name="frame" style="visibility: hidden" srcdoc="<button onclick='window.__clicked = true'>Button</button>"></iframe>`));
-    const button = browser.frameLocator('[name=frame]').locator('button');
+  test('should wait for hidden iframe to become visible', async ({ screen }) => {
+    await screen.navigate(content(`<iframe name="frame" style="visibility: hidden" srcdoc="<button onclick='window.__clicked = true'>Button</button>"></iframe>`));
+    const button = screen.frameLocator('[name=frame]').locator('button');
     await expect(button).toBeHidden();
 
     const error = await button.tap({ timeout: 1000 }).catch((caught: unknown) => caught);
     expect(error).toBeDefined();
-    expect(await browser.evaluate("() => document.querySelector('iframe').contentWindow.__clicked === true")).toBe(false);
+    expect(await screen.evaluate("() => document.querySelector('iframe').contentWindow.__clicked === true")).toBe(false);
 
     const clickPromise = button.tap();
     const visiblePromise = expect(button).toBeVisible();
-    await browser.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
+    await screen.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
     await Promise.all([clickPromise, visiblePromise]);
-    expect(await browser.evaluate("() => document.querySelector('iframe').contentWindow.__clicked")).toBe(true);
+    expect(await screen.evaluate("() => document.querySelector('iframe').contentWindow.__clicked")).toBe(true);
 
-    await browser.evaluate("() => { document.querySelector('iframe').style.visibility = 'hidden'; }");
+    await screen.evaluate("() => { document.querySelector('iframe').style.visibility = 'hidden'; }");
     await expect(button).toBeHidden();
     expect(await button.isVisible()).toBe(false);
   });
 
-  test('should treat elements inside hidden cross-origin iframe as hidden', async ({ browser }) => {
-    await browser.goto('/empty.html');
-    await browser.goto(content(`<iframe style="visibility: hidden" src="${CROSS}/frames/frame.html"></iframe>`));
-    const div = browser.frameLocator('iframe').locator('div');
+  test('should treat elements inside hidden cross-origin iframe as hidden', async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    await screen.navigate(content(`<iframe style="visibility: hidden" src="${CROSS}/frames/frame.html"></iframe>`));
+    const div = screen.frameLocator('iframe').locator('div');
     await expect(div).toHaveText(`Hi, I'm frame`);
     expect(await div.isVisible()).toBe(false);
     await expect(div).toBeHidden();
 
-    await browser.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
+    await screen.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
     await expect(div).toBeVisible();
     expect(await div.isVisible()).toBe(true);
   });

@@ -6,114 +6,89 @@
  * chromium-bidi mapper, which this package runs in a child process over
  * the browser's DevTools endpoint. Core imports nothing from here, and this
  * package imports nothing from another engine and no automation library.
- * It contributes the `browser` fixture the way `@e2e-dev/web` does, a subset
- * of it with the same names.
+ * It adds browser members on `context`, a subset of `@e2e-dev/web`'s with the
+ * same names, and `locator` and `frameLocator` on each screen.
  */
 
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import {
   ConfigurationError,
   defineEngine,
-  LOCATOR_ACTION_KINDS,
-  POINTER_ACTION_KINDS,
-  type EngineAppCheckInfo,
+  rejectUnknownKeys,
+  type Engine,
   type EngineAppDeclaration,
-  type EngineHandle,
+  type EngineDoctorCheck,
+  type EngineDoctorOptions,
+  type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
-import { createBrowserFixture } from './browser.ts';
-import type { BidiFixtures } from './fixtures.ts';
-import { resolveOptions, type BidiOptions } from './options.ts';
-import { createScreenMembers } from './page-members.ts';
-import { BidiSurface } from './surface.ts';
+import type { BidiExtension } from './fixtures.ts';
+import { describeBrowser, ensureBrowser } from './install/index.ts';
+import { isExecutableFile } from './launch/executable.ts';
+import { resolveOptions, type BidiOptions, type ResolvedBidiOptions } from './options.ts';
+import { BidiWorker } from './worker.ts';
 
 /**
  * The handle `bidi()` returns. Declared here so a config's inferred type
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface BidiEngine extends EngineHandle<BidiFixtures, 'web', 'attempt'> {}
+export interface BidiEngine extends Engine<undefined, 'web', BidiExtension> {}
 
 /** App fields that describe an installed native app, which a browser target cannot open. */
 const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments'] as const;
 
+/** Every field a bidi target's app takes; `command` and `readyUrl` are core's and never reach `validate`. */
+const APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'command', 'readyUrl'];
+
 /**
  * Creates one WebDriver BiDi engine: one browser per worker, launched from a
  * pinned build the engine downloads (or `executablePath`), and one user
- * context per attempt, so every test starts with no cookies, storage, or
- * tabs of another. Experimental: the `browser` fixture covers navigation,
- * reads, `evaluate`, the keyboard and mouse, cookies, the viewport, dialogs,
- * and tabs; routes, the clock, downloads, and video are not implemented yet.
+ * context per handle, so every context starts with no cookies, storage, or
+ * tabs of another and runs beside the others on the same browser.
+ * Experimental: its `context` members cover navigation, reads, `evaluate`, the
+ * keyboard and mouse, cookies, the viewport, dialogs, and tabs; routes, the
+ * clock, downloads, and video are not implemented yet.
  */
 export function bidi(options: BidiOptions = {}): BidiEngine {
   const resolved = resolveOptions(options);
-  const surface = new BidiSurface(resolved);
-  return defineEngine<BidiFixtures, 'web', 'attempt'>({
+  return defineEngine<undefined, 'web', BidiExtension>({
     name: 'bidi',
     version: ownVersion(),
-    spiVersion: 1,
     platform: 'web',
-    prepare: (info) => surface.prepare(info),
-    doctor: (info) => surface.doctor(info),
-    init: (info) => surface.init(info),
-    startAttempt: (context) => surface.startAttempt(context),
-    settleAttempt: (context) => surface.settleAttempt(context),
-    endAttempt: (context) => surface.endAttempt(context),
-    dispose: (context) => surface.dispose(context),
-    observe: (operation, observeOptions) => surface.observe(operation, observeOptions),
-    locate: (expression, operation) => surface.locate(expression, operation),
-    readStyle: (ref, properties, operation) => surface.readStyle(ref, properties, operation),
-    viewportIntersection: (ref, operation) => surface.viewportIntersection(ref, operation),
-    perform: (ref, action, operation) => surface.perform(ref, action, operation),
-    actions: [...LOCATOR_ACTION_KINDS, 'blur', 'multiTap', 'scrollTo'],
-    tapModifiers: true,
-    // Both browsers paint the whole page past the viewport, and the masks with it.
-    fullPageScreenshots: true,
-    performAt: (point, action, operation) => surface.performAt(point, action, operation),
-    pointerActions: POINTER_ACTION_KINDS,
-    keyboard: {
-      type: (text, keyboardOptions, operation) => surface.typeText(text, keyboardOptions, operation),
-      press: (key, operation) => surface.pressKey(key, operation),
+    validate: (app, validateOptions) => validate(app, validateOptions),
+    doctor: (doctorOptions) => doctor(resolved, doctorOptions),
+    async prepare({ headed, signal, onEvent }) {
+      // The pinned build the run takes (Chromium's headless shell unless it is headed), unless `executablePath` names one.
+      if (resolved.executablePath === undefined) await ensureBrowser(resolved.browser, headed, { env: process.env, log: (message) => onEvent({ type: 'notice', message }), signal });
+      return {};
     },
-    validateApp: (app, info) => validateApp(app, info),
-    session: {
-      open: (url, operation) => surface.open(url, operation),
-      back: (operation) => surface.back(operation),
-      resize: (size, operation) => surface.resize(size, operation),
-      switchTab: (index, operation) => surface.switchTab(index, operation),
-      closeTab: (index, operation) => surface.closeTab(index, operation),
-      restart: (operation) => surface.restart(operation),
-      reset: (operation) => surface.reset(operation),
-    },
-    state: {
-      capture: (operation) => surface.captureState(operation),
-      restore: (state, operation) => surface.restoreState(state, operation),
-    },
-    artifacts: {
-      screenshot: (label, operation, screenshotOptions) => surface.screenshot(label, operation, screenshotOptions),
-    },
-    screens: {
-      list: (operation) => surface.listScreens(operation),
-      activate: (id, operation) => surface.activateScreen(id, operation),
-      close: (id, operation) => surface.closeScreen(id, operation),
-      open: (operation) => surface.openScreen(operation),
-    },
-    fixtures: {
-      browser: (context) => createBrowserFixture(surface, context),
-    },
-    members: {
-      screen: (context) => createScreenMembers(surface, context),
-    },
-    sibling: () => bidi(options),
+    start: (startOptions) => BidiWorker.start(resolved, startOptions),
   });
 }
 
-/** A bidi target opens its app at `app.url`, over http(s): it has no installed app and sets no permissions yet. */
-function validateApp(app: EngineAppDeclaration, { targetName }: EngineAppCheckInfo): void {
+/** A bidi target opens its app at `app.url`, over http(s): it has no installed app, sets no permissions, and reads no local file yet. */
+function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions): void {
   for (const key of NATIVE_APP_KEYS) {
-    if (app[key] !== undefined) throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}" declares app.${key}, which describes an installed device app; a bidi() target opens app.url`);
+    if (app[key] !== undefined) throw new ConfigurationError('INVALID_CONFIG', `declares app.${key}, which describes an installed device app; a bidi() target opens app.url`);
   }
-  if (app.url === undefined) throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}" needs app.url: bidi() opens the app at a URL, such as app: { url: 'http://localhost:3000' }`);
-  if (app.permissions !== undefined) throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}" declares app.permissions, which a bidi() target cannot set yet`);
+  if (app['permissions'] !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.permissions, which a bidi() target cannot set yet');
+  if (app['linkBase'] !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.linkBase, which opens links on a device; a bidi() target opens paths against app.url');
+  rejectUnknownKeys('app', app, APP_KEYS);
+  if (app.url === undefined) throw new ConfigurationError('INVALID_CONFIG', "needs app.url: bidi() opens the app at a URL, such as app: { url: 'http://localhost:3000' }");
+  if (fileApp === true) throw new ConfigurationError('INVALID_CONFIG', 'names a file for app.url, which a bidi() target cannot open yet: serve it over http(s)');
+  if (app.basicAuth !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.basicAuth, which a bidi() target cannot send yet');
+}
+
+/** For `e2e doctor`: whether a run has a browser to start. */
+async function doctor(options: ResolvedBidiOptions, { projectRoot, headed }: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]> {
+  if (options.executablePath !== undefined) {
+    const executable = path.resolve(projectRoot, options.executablePath);
+    if (!isExecutableFile(executable)) return [{ id: 'browser', status: 'fail', message: `bidi({ executablePath }) names ${executable}, which is not an executable file` }];
+    return [{ id: 'browser', status: 'pass', message: `${options.browser} at ${executable}` }];
+  }
+  const found = describeBrowser(options.browser, headed, process.env);
+  return [{ id: 'browser', status: found.status, message: found.message }];
 }
 
 /** This package's published version, read through require resolution. */

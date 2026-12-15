@@ -1,6 +1,6 @@
 /**
- * Compile-time assertions for `browser.clearCookies`, the filters it takes,
- * each a string or RegExp, and for the URLs `browser.cookies` takes.
+ * Compile-time assertions for `context.clearCookies`, the filters it takes,
+ * each a string or RegExp, and for the URLs `context.cookies` takes.
  */
 import type { Browser, Cookie, CookieFilter } from '../../src/index.ts';
 

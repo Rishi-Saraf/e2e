@@ -1,17 +1,19 @@
 ---
 title: "e2e/runner"
-description: "Referência da API de e2e/runner, que roda uma suíte de testes ou uma exploração a partir do código, lista uma seleção ou hospeda sessões do e2e em outro runner de testes."
+description: "Referência da API de e2e/runner, que roda uma suíte de testes ou uma exploração a partir do código, ou lista uma seleção."
 "og:image": "https://e2e.com/docs/images/og/reference/runner.png?v=a4609b13d7"
 "twitter:image": "https://e2e.com/docs/images/og/reference/runner.png?v=a4609b13d7"
 ---
 
 `e2e/runner` roda uma suíte a partir do código, sem chamar a CLI. `run` roda
 os testes e retorna o relatório deles, `explore` roda uma exploração e
-retorna os achados dela, `list` retorna uma seleção, e `openHost` hospeda
-sessões do e2e em outro runner de testes.
+retorna os achados dela, e `list` retorna uma seleção. `openHost` foi removido
+no `e2e` 0.27.0; para controlar as engines e o agente do e2e dentro do
+Playwright Test, do Vitest ou de outro runner de testes, use o
+[`@e2e-dev/core`](/core#use-in-another-test-runner).
 
 <Note>
-`run`, `list`, `explore` e `openHost` precisam do Node.js. No Bun, eles lançam
+`run`, `list` e `explore` precisam do Node.js. No Bun, eles lançam
 `NODE_UNSUPPORTED`; lá, rode os testes com a [CLI](/reference/cli#bun).
 </Note>
 
@@ -45,7 +47,6 @@ console.log(result.status, result.report.run.summary);
 | [`run`](#run) | `Promise<RunResult>` |
 | [`explore`](#explore) | `Promise<ExploreResult>` |
 | [`list`](#list) | `Promise<ListResult>` |
-| [`openHost`](#openhost) | `Promise<E2EHost<Fixtures>>` |
 | [`isE2EError`](#ise2eerror) | `boolean` |
 
 #### `run`
@@ -65,11 +66,13 @@ process.exitCode = result.exitCode;
 | `cwd` | `'apps/web'` | `string` | o diretório de trabalho atual |
 | `config` | `'e2e.ci.config.ts'` | `string \| E2EConfig` | o `e2e.config.ts` descoberto |
 | `files` | `['tests/signup.e2e.ts:12']` | `readonly string[]` | a suíte configurada |
-| `changedSince` | `'origin/main'` | `string` | - |
-| `sinceLastRun` | `true` | `boolean` | - |
+| `targets`, `tags`, `grep` e as outras [opções de `list`](#list) | `{ grep: [/checkout/] }` | como em `list` | - |
 | `interruptSignal` | `controller.signal` | `AbortSignal` | - |
 | `onEvent` | `(event) => {}` | `RunEventSink` | - |
 
+- `run` seleciona os testes com todas as [opções de `list`](#list), com os
+  mesmos nomes e o mesmo significado. As opções além de `files`,
+  `changedSince` e `sinceLastRun` estão disponíveis a partir do `e2e` 0.27.0.
 - `files` aceita caminhos, globs, nomes simples ou `file:line`.
 - `changedSince` funciona como [`--changed-since`](/filters).
 - `sinceLastRun` funciona como [`--since-last-run`](/reference/cli#since-last-run).
@@ -99,7 +102,7 @@ o status e os erros no relatório.
 
 | Lança | Quando |
 | --- | --- |
-| `RUNNER_BUSY` | Outra suíte está rodando, ou há um host aberto. Feche todos os hosts antes de rodar uma suíte, e aguarde a suíte antes de abrir um host. |
+| `RUNNER_BUSY` | Outra suíte ou tentativa está rodando. Aguarde o fim dela antes de iniciar outra. |
 
 - Os módulos auxiliares que seus arquivos de teste importam ficam em cache
   entre chamadas de `run` no mesmo processo. Uma edição neles exige um novo
@@ -188,8 +191,8 @@ Depois que a exploração começa, achados, falhas e interrupção resolvem a
 promise, com o status no relatório. Opções ou uma configuração que não
 conseguem iniciar uma exploração rejeitam antes, como fazem as flags
 correspondentes de `e2e explore`. Reconheça esses erros com
-[`isE2EError`](#ise2eerror). Como uma falha de [`openHost`](#openhost), eles
-passam pela ocultação e não trazem um `cause` bruto.
+[`isE2EError`](#ise2eerror). Eles passam pela ocultação e não trazem um
+`cause` bruto.
 
 | Lança | Quando |
 | --- | --- |
@@ -197,7 +200,7 @@ passam pela ocultação e não trazem um `cause` bruto.
 | `UNKNOWN_TARGET` | `target` não nomeia nenhum alvo configurado. |
 | `MODEL_UNAVAILABLE` | O agente não tem modelo. |
 | `INVALID_CHANGED_SINCE` | `changedSince` está vazio, começa com `-` ou nomeia uma ref a partir da qual o git não consegue medir uma mudança. |
-| `RUNNER_BUSY` | Uma suíte ou uma exploração está rodando, ou há um host aberto. |
+| `RUNNER_BUSY` | Uma suíte ou uma exploração está rodando. |
 | Os códigos que `run` registra | A configuração não existe, ou o loader a recusou. |
 
 Cada exploração que retorna um relatório envia um evento anônimo
@@ -295,9 +298,8 @@ deixou de fora. `list` retorna todos os pares `filtered`.
 
 Uma falha é o mesmo erro classificado com que `e2e list` sai. Reconheça o
 erro com [`isE2EError`](#ise2eerror) e escolha o tratamento pelo
-`error.code`. Como uma falha de [`openHost`](#openhost), o erro passa pela
-ocultação e não traz um `cause` bruto: uma configuração que carrega uma chave
-e depois falha pode citar essa chave.
+`error.code`. O erro passa pela ocultação e não traz um `cause` bruto: uma
+configuração que carrega uma chave e depois falha pode citar essa chave.
 
 | Lança | Quando |
 | --- | --- |
@@ -306,70 +308,6 @@ e depois falha pode citar essa chave.
 | `INVALID_CHANGED_SINCE` | `changedSince` está vazio ou começa com `-`, ou os filtros de testes rodam e ele nomeia uma ref a partir da qual o git não consegue medir uma mudança. |
 | `SINCE_LAST_RUN_UNAVAILABLE` | `sinceLastRun` está definido e o git não conseguiu registrar a árvore de trabalho: não há repositório git, não há git, o `git add` recusou um arquivo ou não houve resposta a tempo. |
 | Os códigos que `run` registra | A configuração não existe, o loader a recusou ou a coleta falhou. |
-
-#### `openHost`
-
-`openHost<Fixtures>(options?: OpenHostOptions)` prepara o e2e para o
-Playwright Test, o Vitest, o Jest ou o seu próprio harness, e retorna um
-[host](#host).
-
-```ts
-import { openHost } from 'e2e/runner';
-
-await using host = await openHost({ target: 'web' });
-await using session = await host.openSession({ name: 'checkout' });
-await session.fixtures.app.open('/checkout');
-```
-
-- A coleta, as novas tentativas e os relatórios ficam a cargo do seu runner.
-- O host inicia os [serviços](/services) da configuração e os processos do
-  app, e inicializa a engine do alvo uma vez por tempo de vida do worker. Use
-  um host com escopo por worker e uma sessão com escopo por teste; veja o
-  [exemplo com o Playwright Test](#playwright-test-fixtures).
-- Se a abertura falhar, antes de lançar o erro, o e2e desmonta
-  o que já tinha iniciado.
-
-##### Opções
-
-| Opção | Exemplo | Tipo | Padrão |
-| --- | --- | --- | --- |
-| `config` | `'e2e.config.ts'` | `string \| E2EConfig` | o `e2e.config.ts`, `.mts`, `.js` ou `.mjs` mais próximo |
-| `cwd` | `'apps/web'` | `string` | `process.cwd()` |
-| `target` | `'android'` | `string` | o único alvo |
-| `env` | `process.env` | `NodeJS.ProcessEnv` | `process.env` |
-| `signal` | `controller.signal` | `AbortSignal` | - |
-| `headed` | `true` | `boolean` | `false` |
-| `onNotice` | `(target, message) => {}` | `(target: string, message: string) => void` | - |
-
-- `config` é o caminho de um arquivo de configuração relativo a `cwd`, ou um
-  valor `E2EConfig`. Sem essa opção, a configuração é descoberta a partir de
-  `cwd`, com a mesma busca que `list` faz.
-- `cwd` é o diretório onde a configuração é descoberta, e a raiz do projeto
-  de uma configuração passada como valor.
-- `target` é obrigatório quando a configuração declara vários alvos.
-- `env` é o ambiente que a configuração, as engines e os provedores leem.
-- `signal` cancela o provisionamento do host, a abertura pendente de uma
-  sessão ou chamadas de fixtures em andamento.
-- `headed` roda uma engine de navegador em modo headed.
-- `onNotice` recebe o progresso fora de um passo, como o provisionamento, um
-  serviço ou um processo do app. O callback não pode lançar.
-
-Um host que recebe o caminho de uma configuração carrega do zero o arquivo e
-os arquivos do projeto que esse arquivo importa. Os imports de pacotes
-continuam compartilhados, então o estado singleton deles não é recriado a cada
-host. Uma configuração passada como valor usa as próprias instâncias de
-engine. Cada instância pertence a um host até esse host fechar, então um
-segundo host precisa usar outra instância.
-
-| Lança | Quando |
-| --- | --- |
-| `UNKNOWN_TARGET` | `target` não nomeia nenhum alvo configurado. |
-| `TARGET_REQUIRED` | A configuração declara vários alvos e `target` não nomeia nenhum. |
-| `RUNNER_BUSY` | Uma suíte está rodando. Aguarde a suíte antes de abrir um host. |
-
-As falhas de abertura são erros classificados que passaram pela ocultação; as
-causas brutas da engine não são expostas. Identifique esses erros com
-[`isE2EError`](#ise2eerror) e `error.code`.
 
 #### `isE2EError`
 
@@ -384,187 +322,6 @@ if (isE2EError(error) && error.code === 'NO_TESTS') process.exitCode = 0;
 pacote, então use `isE2EError`. Tanto `ConfigurationError` quanto `isE2EError`
 são exportados de `e2e/runner`.
 
-### Host
-
-`E2EHost<Fixtures>` é o que [`openHost`](#openhost) retorna.
-
-| Membro | Retorna |
-| --- | --- |
-| `runId`, `target` | `string` |
-| [`host.openSession`](#host-opensession) | `Promise<E2ESession<Fixtures>>` |
-| [`host.close`](#host-close) | `Promise<readonly SerializedError[]>` |
-
-`runId` e `target` são a identidade que as sessões do host compartilham.
-
-Só uma tentativa hospedada por processo pode estar em abertura, ao vivo ou em
-fechamento, mesmo entre hosts diferentes, seja a configuração um arquivo ou um
-valor.
-
-- Uma abertura sobreposta é rejeitada. Aguarde `session.close()` antes de
-  abrir a próxima sessão no mesmo host.
-- Uma inicialização que falha ou é cancelada encerra o que abriu e deixa o
-  host utilizável.
-- Quando a limpeza da engine falha em uma sessão ou em uma inicialização que
-  falhou, o host fecha de vez; abra um novo host. A falha de limpeza de uma
-  sessão volta de `session.close()`, e a de uma inicialização que falhou, de
-  `host.close()`.
-
-| Lança | Quando |
-| --- | --- |
-| `WORKER_PROTOCOL` | Uma tentativa hospedada sobreposta, ou uma chamada em um host fechado. |
-
-#### `host.openSession`
-
-`host.openSession(options: OpenSessionOptions)` abre uma [sessão](#session)
-nova no alvo deste host. Uma sessão é uma tentativa de teste sem ciclo de
-novas tentativas. Uma nova tentativa abre outra sessão no mesmo host do worker.
-
-```ts
-const session = await host.openSession({
-  name: 'checkout',
-  timeout: 60_000, // default: the config's timeout
-  onStep: (step) => {
-    if (step.phase === 'end') console.log(`${step.api} ${step.label}: ${step.status}`);
-  },
-});
-```
-
-##### Opções
-
-| Opção | Exemplo | Tipo | Padrão |
-| --- | --- | --- | --- |
-| `name` | `'checkout'` | `string` | obrigatório |
-| `timeout` | `60_000` | `number` | o `timeout` da configuração |
-| `signal` | `controller.signal` | `AbortSignal` | - |
-| `agent` | `'smart'` | `string` | o primeiro agente configurado |
-| `onStep` | `(step) => {}` | `(progress: StepProgress) => void` | - |
-
-- `name` é o nome do teste nos relatórios de passos e no trace.
-- `timeout` é o prazo das operações da sessão, em milissegundos, positivo e
-  finito, contado a partir da abertura da sessão. Ele não limita o
-  provisionamento nem a abertura, e não fecha a sessão.
-- `signal` cancela a abertura ou chamadas de fixtures em andamento. O `signal`
-  do host também vale. O provisionamento acontece em `openHost`, então só o
-  `signal` do host cancela essa etapa; qualquer um dos dois sinais cancela uma
-  inicialização.
-- `agent` é o agente que a fixture `agent` usa quando uma chamada não nomeia
-  nenhum.
-- `onStep` recebe o `StepProgress` ao vivo, o mesmo fluxo que os reporters
-  recebem. O callback não pode bloquear nem lançar. O campo `phase` de cada
-  evento é `start`, `event`, `activity`, `replay` ou `end`. Um evento `end`
-  traz `status`, `durationMs`, `modelCalls`, o `cache` do cache de replay em um
-  passo de `agent.act` e um `error` já com a ocultação aplicada quando o passo
-  falhou.
-
-| Lança | Quando |
-| --- | --- |
-| `INVALID_CONFIG` | `name` não é uma string, ou `timeout` não é positivo e finito. |
-| `CANCELLED` | O `signal` da sessão ou o do host abortou antes ou durante a abertura. |
-| `WORKER_PROTOCOL` | Outra tentativa hospedada está em abertura, ao vivo ou em fechamento, ou o host está fechado. |
-
-#### `host.close`
-
-`host.close()` cancela e fecha qualquer sessão ativa ou pendente, depois
-encerra a engine, os processos do app e os serviços da configuração, e libera
-o provisionamento.
-
-```ts
-const failures = await host.close();
-if (failures.length > 0) throw new AggregateError(failures, 'e2e host close failed');
-```
-
-- Idempotente: descarta e libera os recursos uma única vez.
-- Um host é `AsyncDisposable`: `await using host = await openHost()` fecha o
-  host na saída do escopo e lança um `AggregateError` quando o fechamento
-  relata falhas.
-
-### Sessão
-
-`E2ESession<Fixtures>` é o que [`host.openSession`](#host-opensession) retorna.
-
-| Membro | Retorna |
-| --- | --- |
-| `fixtures` | `TestFixtures & Fixtures` |
-| `runId`, `attemptId`, `target` | `string` |
-| `steps()` | `readonly StepRecord[]` |
-| `report()` | `Report \| undefined` |
-| `artifactsDir` | `string` |
-| `tracePath` | `string` |
-| [`session.close`](#session-close) | `Promise<readonly SerializedError[]>` |
-
-- `fixtures` contém `agent`, `app`, `screen`, `platform`, `request` e as
-  fixtures da engine.
-- `runId` e `target` são a execução e o alvo do host; `attemptId` é exclusivo
-  desta tentativa.
-- `steps()` retorna `StepRecord`s somente leitura dos passos rodados até agora,
-  como o [relatório](/reference/reporters) os registra.
-- `report()` retorna o `Report` da sessão a partir do qual o trace é
-  renderizado, depois do fechamento e de uma escrita bem-sucedida do trace;
-  caso contrário, `undefined`. O status desse relatório descreve a sessão do
-  SDK, não o veredito do corpo do teste no seu runner.
-- `artifactsDir` é o diretório absoluto das capturas de tela, das gravações e
-  do trace desta tentativa.
-- `tracePath` é o caminho absoluto para `trace.md`; anexe ou leia esse arquivo
-  depois que `close()` terminar.
-
-#### `session.close`
-
-`session.close()` cancela as operações restantes, encerra a tentativa e escreve
-o trace dela. O método retorna as falhas de expectativas suaves, de operações
-abandonadas (um polling ou um passo não concluído) e de limpeza, em vez de
-lançá-las.
-
-```ts
-const failures = await session.close();
-if (failures.length > 0) throw new AggregateError(failures, 'e2e session close failed');
-```
-
-- Idempotente: chamadas posteriores retornam as mesmas falhas.
-- O host continua aberto para o próximo teste.
-- Uma sessão é `AsyncDisposable`:
-  `await using session = await host.openSession({ name: 'checkout' })`
-  fecha a sessão na saída do escopo e lança um `AggregateError` com as falhas
-  retornadas.
-
-#### Prazo e falhas suaves
-
-`expect.soft` acumula falhas durante todo o tempo de vida da sessão. Verifique
-o resultado de `close()` para fazer o teste do seu runner falhar.
-
-- `expect.poll` usa o orçamento restante da sessão, mesmo quando o tempo
-  limite do próprio polling é maior.
-- As operações de uma fixture embutida que uma engine fornece também respeitam
-  esse orçamento, incluindo operações que desativam o próprio tempo limite.
-- Quando o prazo passa, um polling ou uma operação que acompanhava esse prazo
-  relata o próprio corte. Todo o resto que ainda está rodando, incluindo uma
-  operação à qual uma engine ou um modelo nunca respondeu, falha com
-  `TEST_TIMEOUT`.
-- Nos dois casos, a sessão termina com o tempo limite excedido, e `close()` retorna o
-  erro de tempo limite. As operações seguintes falham com `TEST_TIMEOUT`;
-  feche a sessão.
-
-#### Artefatos
-
-Os artefatos ficam em `<output>/results/host/<resultSegment>/`. No
-fechamento, o e2e escreve ali um `trace.md` com a ocultação aplicada.
-
-- `resultSegment` vem do nome e da identidade única da tentativa, então
-  nomes repetidos e novas tentativas ganham diretórios separados.
-- Com segredos fornecidos por um provedor, o segmento contém só a
-  identidade. Mesmo assim, o trace mostra o nome, com a ocultação aplicada.
-- Os caminhos de artefatos são relativos a `<output>/results`, não a
-  `session.artifactsDir`.
-- O vídeo segue o modo do alvo em uma primeira tentativa. O vídeo só em falhas é
-  mantido em falhas suaves e em passos que falharam, ficaram bloqueados,
-  excederam o tempo limite ou foram cancelados.
-
-<Note>
-Uma sessão hospedada escreve o trace dela, não o `report.json`. Para os
-relatórios do seu runner, use `onStep`, `steps()`, `report()` e as falhas de
-`close()`. As falhas do corpo do teste no seu runner não são repassadas ao e2e.
-Não existe uma exportação `openSession` de nível superior.
-</Note>
-
 ## Tipos
 
 `e2e/runner` exporta estes tipos junto com as funções.
@@ -575,59 +332,6 @@ Não existe uma exportação `openSession` de nível superior.
 | `ExploreOptions`, `ExploreResult` | As opções e o resultado de [`explore`](#explore) |
 | `RunEventSink` | O callback `onEvent` |
 | `ListOptions`, `ListResult`, `ListedPair` | As opções, o resultado e um par de [`list`](#list) |
-| `OpenHostOptions`, `E2EHost` | As opções de [`openHost`](#openhost) e o [host](#host) |
-| `OpenSessionOptions`, `E2ESession` | As opções de [`openSession`](#host-opensession) e a [sessão](#session) |
-| `StepProgress`, `StepRecord` | Um evento de progresso de `onStep`, e um passo que `steps()` retorna |
-| `SerializedError` | Uma falha que `close()` retorna |
+| `StepProgress` | Um payload de progresso de passo entregue por `onEvent` |
+| `SerializedError` | Um payload de erro serializado entregue por `onEvent` ou por um relatório |
 
-## Exemplos
-
-### Fixtures do Playwright Test
-
-Um host com escopo por worker e uma sessão com escopo por teste:
-
-```ts title="tests/fixtures.ts"
-import { test as base } from '@playwright/test';
-import { openHost, type E2EHost, type E2ESession } from 'e2e/runner';
-import type { Device } from '@e2e-dev/mobile';
-
-type Fixtures = { device: Device };
-
-const test = base.extend<
-  { e2e: E2ESession<Fixtures> },
-  { e2eHost: E2EHost<Fixtures> }
->({
-  e2eHost: [async ({}, use) => {
-    const host = await openHost<Fixtures>({ target: 'android' });
-    try {
-      await use(host);
-    } finally {
-      const failures = await host.close();
-      if (failures.length > 0) throw new AggregateError(failures, 'e2e host close failed');
-    }
-  }, { scope: 'worker' }],
-  e2e: async ({ e2eHost }, use, testInfo) => {
-    const session = await e2eHost.openSession({
-      name: testInfo.titlePath.join(' › '),
-      // Playwright's 0 disables its timeout; e2e then falls back to the config's.
-      timeout: testInfo.timeout || undefined,
-      onStep: (step) => {
-        if (step.phase === 'end') console.log(`${step.api} ${step.label}: ${step.status}`);
-      },
-    });
-    try {
-      await use(session);
-    } finally {
-      const failures = await session.close();
-      await testInfo.attach('e2e trace', { path: session.tracePath, contentType: 'text/markdown' });
-      if (failures.length > 0) throw new AggregateError(failures, 'e2e session close failed');
-    }
-  },
-});
-
-test('turns on dark mode', async ({ e2e }) => {
-  const { agent, app } = e2e.fixtures;
-  await agent.act('open settings and turn on dark mode');
-  await app.screenshot();
-});
-```

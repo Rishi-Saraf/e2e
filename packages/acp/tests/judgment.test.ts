@@ -71,7 +71,7 @@ describe('acp judgments', () => {
     const first = question(undefined, { prompt: 'first question' });
     const second = question(first.attempt, { prompt: 'second question' });
     const [failed, answered] = await Promise.allSettled([executor.answer!(first.asked), executor.answer!(second.asked)]);
-    expect(failed).toMatchObject({ status: 'rejected', reason: { code: 'MODEL_PROVIDER_FAILED' } });
+    expect(failed).toMatchObject({ status: 'rejected', reason: { code: 'MODEL_PROVIDER_FAILED', message: expect.stringContaining('overloaded') } });
     expect(answered).toMatchObject({ status: 'fulfilled', value: { text: '2' } });
     expect(log().filter((entry) => 'session' in entry)).toHaveLength(2);
   });
@@ -129,10 +129,5 @@ describe('acp judgments', () => {
   it('reports a refusal as the model refusing', async () => {
     const { executor } = scripted([[{ refuse: true }]]);
     await expect(executor.answer!(question().asked)).rejects.toMatchObject({ code: 'MODEL_REFUSED' });
-  });
-
-  it('reports an agent that fails the turn', async () => {
-    const { executor } = scripted([[{ fail: 'overloaded' }]]);
-    await expect(executor.answer!(question().asked)).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED', message: expect.stringContaining('overloaded') });
   });
 });

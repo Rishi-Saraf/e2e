@@ -95,13 +95,11 @@ function runningFakes(): number {
 }
 
 describe('lightpanda()', () => {
-  it('starts a server on a free loopback port, logs it, and stops it on release', async () => {
+  it('starts a server on a free loopback port and stops it on release', async () => {
     const provider = lightpanda({ binary });
-    const req = request();
-    const lease = await provider.acquire(req);
+    const lease = await provider.acquire(request());
     expect(lease.cdpEndpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/$/);
     expect(lease.id).toBe(lease.cdpEndpoint);
-    expect(req.lines).toEqual([`lightpanda 1.1.0-test at ${lease.cdpEndpoint}`]);
     expect(await serverArgs(lease)).toEqual(['serve', '--host', '127.0.0.1', '--port', new URL(lease.cdpEndpoint).port, '--load-resources', 'stylesheet']);
     await provider.release(lease, releaseContext);
     expect(await serverArgs(lease)).toBeUndefined();

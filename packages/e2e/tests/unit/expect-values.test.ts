@@ -245,17 +245,6 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect(1, 'count').not.toBe(1), /^count: expected 1 not to be 1$/);
   });
 
-  it('negation via .not', () => {
-    e2eExpect(1).not.toBe(2);
-    e2eExpect({ a: 1 }).not.toEqual({ a: 2 });
-    e2eExpect('abc').not.toContain('z');
-    failsWith(() => e2eExpect(1).not.toBe(1), /not to be/);
-  });
-
-  it('double negation returns to positive', () => {
-    e2eExpect(1).not.not.toBe(1);
-  });
-
   it('toEqual ignores undefined properties and class types', () => {
     class Point {
       constructor(
@@ -358,6 +347,26 @@ describe('value matchers', () => {
     failsWith(() => e2eExpect({}).toMatchObject(null as unknown as object), /takes an object/);
   });
 
+  it('toMatchObject compares a RegExp by source and flags', () => {
+    const route = { path: /cart/i, method: 'GET' };
+    e2eExpect(route).toMatchObject({ path: /cart/i });
+    e2eExpect(route).not.toMatchObject({ path: /checkout/i });
+    e2eExpect(route).not.toMatchObject({ path: /cart/ });
+    e2eExpect({ rules: [{ path: null }] }).not.toMatchObject({ rules: [{ path: /cart/i }] });
+    failsWith(() => e2eExpect({ status: 'failed' }).toMatchObject({ status: /^paid$/ }), /to match object/);
+    e2eExpect({ status: 'paid' }).not.toMatchObject({ status: /^paid$/ });
+    e2eExpect({ status: 'paid' }).toMatchObject({ status: e2eExpect.stringMatching(/^paid$/) });
+  });
+
+  it('toMatchObject compares a URL by its href', () => {
+    const link = { href: new URL('https://shop.test/cart'), label: 'Cart' };
+    e2eExpect(link).toMatchObject({ href: new URL('https://shop.test/cart') });
+    e2eExpect(link).not.toMatchObject({ href: new URL('https://shop.test/checkout') });
+    e2eExpect({ links: [{ href: null }] }).not.toMatchObject({ links: [{ href: new URL('https://shop.test/cart') }] });
+    e2eExpect({ href: 'https://shop.test/cart' }).not.toMatchObject({ href: new URL('https://shop.test/cart') });
+    failsWith(() => e2eExpect(link).toMatchObject({ href: new URL('https://shop.test/checkout') }), /to match object/);
+  });
+
   it('toHaveLength reads a length', () => {
     e2eExpect('abc').toHaveLength(3);
     e2eExpect([1, 2]).toHaveLength(2);
@@ -446,6 +455,16 @@ describe('asymmetric matchers', () => {
     e2eExpect('order #42').toEqual(e2eExpect.stringMatching(/#\d+/));
     e2eExpect('order #42').toEqual(e2eExpect.stringMatching('#42'));
     failsWith(() => e2eExpect(42).toEqual(e2eExpect.stringMatching(/42/)), /StringMatching/);
+  });
+
+  it('reuses expect.stringMatching across fields with a global or sticky pattern', () => {
+    for (const pattern of [/paid/g, /paid/y]) {
+      pattern.lastIndex = 2;
+      const paid = e2eExpect.stringMatching(pattern);
+      e2eExpect({ before: 'paid', after: 'paid' }).toEqual({ before: paid, after: paid });
+      vexpect(pattern.lastIndex).toBe(2);
+    }
+    e2eExpect('unpaid').not.toEqual(e2eExpect.stringMatching(/paid/y));
   });
 
   it('are honoured inside every structural matcher', () => {

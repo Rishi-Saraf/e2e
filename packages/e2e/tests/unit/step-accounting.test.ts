@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { OperationContext } from '@e2e-dev/core/lib/engine/surface';
+import type { EngineCall } from '@e2e-dev/core/lib/engine/surface';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import type { AgentContext } from '@e2e-dev/core/lib/agent/invocation';
 import { StepAccounting } from '@e2e-dev/core/lib/agent/step-accounting';
@@ -12,11 +12,9 @@ function runtime(): AgentContext & { steps: StepRecorder } {
   const engine = {
     signal,
     deadline: (timeoutMs: number) => new Deadline(timeoutMs),
-    operation: (timeoutMs?: number): OperationContext => ({
+    operation: (timeoutMs?: number): EngineCall => ({
       signal,
       timeoutMs: timeoutMs ?? 1_000,
-      runId: 'run-1',
-      attemptId: 'a1',
       origin: 'test',
     }),
   };

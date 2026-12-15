@@ -140,9 +140,9 @@ describe('test.setTimeout', () => {
   );
 
   it(
-    'moves the budget of the engine attempt a beforeAll runs in, and refuses a worker fixture teardown',
+    'refuses a timeout change from a worker fixture teardown',
     async () => {
-      const file = `import { test as base, beforeAll } from 'e2e';
+      const file = `import { test as base } from 'e2e';
 
 const test = base.extend<{}, { kept: string }>({
   kept: [async ({}, use) => {
@@ -151,28 +151,16 @@ const test = base.extend<{}, { kept: string }>({
   }, { scope: 'worker' }],
 });
 
-test.describe('seeds through the device', () => {
-  // The click runs on the hook's attempt budget, which the raise moves past the config's 500 ms.
-  beforeAll(async ({ screen }) => {
-    test.setTimeout(60_000);
-    await screen.getByRole('button', { name: 'Submit' }).click();
-  });
-
-  test('runs after the seeding', async ({ kept }) => {});
-});
+test('runs with the worker fixture', async ({ kept }) => {});
 `;
-      const fake = createFakeEngine({ fixtures: true, isolation: 'worker' });
+      const fake = createFakeEngine();
       const { outcome, project } = await runProject(
         { 'tests/device.e2e.ts': file },
         { config: engineConfig(fake.engine, { timeout: 500, actionTimeout: 5_000, retries: 0 }) },
       );
       try {
         assertValidReport(outcome.report);
-        expect(resultByTitle(outcome, 'runs after the seeding').status).toBe('passed');
-        // The hook's engine calls got the action timeout, not the 500 ms the hook started with.
-        const hookCalls = fake.operations.filter((operation) => operation.attemptIndex === 0);
-        expect(hookCalls.length).toBeGreaterThan(0);
-        for (const call of hookCalls) expect(call.timeoutMs, call.method).toBeGreaterThan(1_000);
+        expect(resultByTitle(outcome, 'runs with the worker fixture').status).toBe('passed');
         expect(outcome.report.run.errors.map(({ code, phase, message }) => ({ code, phase, message }))).toEqual([
           {
             code: 'INVALID_ARGUMENT',

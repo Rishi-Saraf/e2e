@@ -1,19 +1,23 @@
 /** `test.extend()` fixtures named like a built-in extend it: user code gets the override, with the scope the override declares. */
 
 import { describe, expect, it } from 'vitest';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
 import { hookLog, LOG_MODULE } from '../helpers/hook-log.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { resultByTitle, runProject } from '../helpers/run-project.ts';
 
-/** `test` with `gadget` extended: the override pokes the gadget, then hands over a wrapper that tags every poke. */
+/**
+ * `test` with a `gadget` over the engine's `context.gadget`: it pokes the
+ * engine's gadget, then hands over a wrapper that tags every poke.
+ */
 const SUPPORT = `import { test as base } from 'e2e';
 import { log } from './log.ts';
 
 type Gadget = { poke(what: string): Promise<string> };
-export const test = base.extend<{ gadget: Gadget }>().extend({
-  gadget: async ({ gadget, platform }, use) => {
+export const test = base.extend<{ gadget: Gadget }>({
+  gadget: async ({ context, platform }, use) => {
+    const { gadget } = context as unknown as { gadget: Gadget };
     log('setup:gadget:' + await gadget.poke('override on ' + platform));
     await use({ poke: async (what: string) => 'wrapped ' + await gadget.poke(what) });
     log('teardown:gadget:' + await gadget.poke('teardown'));
@@ -21,23 +25,9 @@ export const test = base.extend<{ gadget: Gadget }>().extend({
 });
 `;
 
-/** `SUPPORT` with the override declared as a worker fixture. */
-const WORKER_SUPPORT = `import { test as base } from 'e2e';
-import { log } from './log.ts';
-
-type Gadget = { poke(what: string): Promise<string> };
-export const test = base.extend<{}, { gadget: Gadget }>().extend({
-  gadget: [async ({ gadget, platform }, use) => {
-    log('setup:gadget:' + await gadget.poke('override on ' + platform));
-    await use({ poke: async (what: string) => 'wrapped ' + await gadget.poke(what) });
-    log('teardown:gadget:' + await gadget.poke('teardown'));
-  }, { scope: 'worker' }],
-});
-`;
-
 describe('fixtures that extend a built-in', () => {
   it(
-    'runs a test-scoped override for each test that names the built-in, and chains a second override on it',
+    'runs a fixture for each test that names it, and chains an override on it and on the app built-in',
     async () => {
       const file = `import { test } from './support.ts';
 import { log } from './log.ts';
@@ -60,7 +50,7 @@ test('names nothing', ({ platform }) => log('body:' + platform));
 twice('chained', async ({ gadget, app }) => log('body:' + await gadget.poke('two') + ':' + typeof app.open));
 `;
       const log = hookLog('override-test-scope');
-      const fake = createFakeEngine({ fixtures: true });
+      const fake = createFakeEngine({ gadget: true });
       const { outcome, project } = await runProject(
         { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': SUPPORT, 'tests/a.e2e.ts': file },
         { config: engineConfig(fake.engine) },
@@ -87,96 +77,9 @@ twice('chained', async ({ gadget, app }) => log('body:' + await gadget.poke('two
           'teardown:second',
           'teardown:gadget:poked teardown',
         ]);
-        // The engine's own fixture recorded every call as a step of the test that made it.
+        // The engine's own member recorded every call as a step of the test that made it.
         const steps = resultByTitle(outcome, 'extended').attempts[0]!.steps.map((step) => `${step.api} ${step.label}`);
         expect(steps).toEqual(['gadget.poke override on fake', 'gadget.poke each', 'gadget.poke one', 'gadget.poke teardown']);
-      } finally {
-        project.cleanup();
-      }
-    },
-    120_000,
-  );
-
-  it(
-    'runs a worker-scoped override once per worker on an engine whose state outlives a test, for beforeAll too',
-    async () => {
-      const file = `import { test } from './support.ts';
-import { log } from './log.ts';
-
-test.describe('device suite', () => {
-  test.beforeAll(async ({ gadget }) => log('beforeAll:' + await gadget.poke('hook')));
-  test.afterAll(({ platform }) => log('afterAll:' + platform));
-  test('one', async ({ gadget }) => log('body:' + await gadget.poke('one')));
-  test('two', async ({ gadget, app }) => log('body:' + await gadget.poke('two') + ':' + typeof app.open));
-  test('names nothing', () => log('body:nothing'));
-});
-`;
-      const log = hookLog('override-worker-scope');
-      const fake = createFakeEngine({ fixtures: true, isolation: 'worker' });
-      const { outcome, project } = await runProject(
-        { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': WORKER_SUPPORT, 'tests/device.e2e.ts': file },
-        { config: engineConfig(fake.engine) },
-      );
-      try {
-        assertValidReport(outcome.report);
-        expect(outcome.report.run.errors).toEqual([]);
-        for (const title of ['one', 'two', 'names nothing']) expect(resultByTitle(outcome, title).status).toBe('passed');
-        expect(log.lines()).toEqual([
-          'setup:gadget:poked override on fake',
-          'beforeAll:wrapped poked hook',
-          'body:wrapped poked one',
-          'body:wrapped poked two:function',
-          'body:nothing',
-          'afterAll:fake',
-          'teardown:gadget:poked teardown',
-        ]);
-        // The override's calls land in whatever runs at the time: the test's own pokes are that test's steps.
-        expect(resultByTitle(outcome, 'one').attempts[0]!.steps.map((step) => `${step.api} ${step.label}`)).toEqual(['gadget.poke one']);
-        // Attempts: the beforeAll pass, three tests, and the override's teardown; the afterAll that reads `platform` opens none.
-        expect(fake.events.filter((event) => event.startsWith('startAttempt'))).toHaveLength(5);
-      } finally {
-        project.cleanup();
-      }
-    },
-    120_000,
-  );
-
-  it(
-    'lets a worker fixture name an app override declared with scope \'worker\' on an engine whose state outlives a test',
-    async () => {
-      const support = `import { test as base } from 'e2e';
-import { log } from './log.ts';
-
-export const test = base
-  .extend({
-    app: [async ({ app }, use) => {
-      log('setup:app');
-      await use(app);
-    }, { scope: 'worker' }],
-  })
-  .extend<{}, { seeded: string }>({
-    seeded: [async ({ app }, use) => {
-      log('setup:seeded:' + typeof app.open);
-      await use('seeded');
-    }, { scope: 'worker' }],
-  });
-`;
-      const file = `import { test } from './support.ts';
-import { log } from './log.ts';
-
-test.beforeAll(({ seeded }) => log('beforeAll:' + seeded));
-test('one', ({ seeded }) => log('body:' + seeded));
-`;
-      const log = hookLog('override-worker-dependent');
-      const { outcome, project } = await runProject(
-        { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': support, 'tests/device.e2e.ts': file },
-        { config: engineConfig(createFakeEngine({ fixtures: true, isolation: 'worker' }).engine) },
-      );
-      try {
-        assertValidReport(outcome.report);
-        expect(outcome.report.run.errors).toEqual([]);
-        expect(resultByTitle(outcome, 'one').status).toBe('passed');
-        expect(log.lines()).toEqual(['setup:app', 'setup:seeded:function', 'beforeAll:seeded', 'body:seeded']);
       } finally {
         project.cleanup();
       }
@@ -240,30 +143,97 @@ test('names it', ({ seed }) => log('body:' + seed));
     120_000,
   );
 
-  it.each([
-    ['an auto fixture', `[async ({}, use) => { await use('mine'); }, { auto: true }]`],
-    ['a fixture declared with scope \'test\'', `[async ({}, use) => { await use('mine'); }, { scope: 'test' }]`],
-    ['a fixture that names app', `async ({ app }, use) => { void app; await use('mine'); }`],
-  ])(
-    'runs %s named like another target\'s worker fixture on a target without it',
-    async (_kind, definition) => {
-      const support = `import { test as base } from 'e2e';\n\nexport const test = base.extend({ gadget: ${definition} } as never);\n`;
-      const file = `import { test } from './support.ts';\ntest('plain only', { platforms: ['plain'] }, async ({ gadget }) => { if (gadget !== 'mine') throw new Error(String(gadget)); });\n`;
+  it('sets up the app override when a test requests only context', async () => {
+    const file = `import { test as base, expect } from 'e2e';
+
+const test = base.extend({
+  app: async ({ app }, use) => {
+    await app.open();
+    await use({ ...app, extended: true });
+  },
+});
+test('uses the extended app', async ({ context }) => {
+  expect(context.app.extended).toBe(true);
+});
+`;
+    const { outcome, project } = await runProject({ 'tests/app.e2e.ts': file }, { config: engineConfig(createFakeEngine().engine) });
+    try {
+      const result = resultByTitle(outcome, 'uses the extended app');
+      expect(result.status).toBe('passed');
+      expect(result.attempts[0]!.steps.map((step) => step.api)).toContain('app.open');
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it(
+    "hands the test's own context the overrides of screen, and a context the test made its own",
+    async () => {
+      const support = `import { test as base } from 'e2e';
+import { log } from './log.ts';
+
+export const test = base.extend({
+  screen: async ({ screen }, use) => {
+    log('setup:screen');
+    await use(new Proxy(screen, {}));
+  },
+});
+
+// An override of screen that names context: the context it gets holds the screen it extends,
+// and no other override, so the agent override naming screen closes no cycle through it.
+export const extending = base.extend({
+  screen: async ({ screen, context }, use) => {
+    log('extends:' + (context.screen === screen));
+    await use(screen);
+  },
+  agent: async ({ screen }, use) => {
+    log('agent:' + (typeof screen.navigate));
+    await use(undefined);
+  },
+});
+`;
+      const file = `import { test, extending } from './support.ts';
+import { log } from './log.ts';
+
+test('names screen and context', async ({ screen, context }) => {
+  const [first] = await context.screens();
+  log('same:' + (context.screen === screen) + ':' + (first === screen));
+});
+test('names context only', async ({ context }) => {
+  log('context:' + typeof context.screen);
+});
+test('makes a context', async ({ context }) => {
+  const other = await context.create({ name: 'other' });
+  log('made:' + (other.screen === context.screen));
+});
+extending('extends screen through context', ({ screen, context }) => log('body:' + (context.screen === screen)));
+`;
+      const log = hookLog('override-context');
+      const fake = createFakeEngine({ screens: {} });
       const { outcome, project } = await runProject(
-        { 'tests/support.ts': support, 'tests/a.e2e.ts': file },
-        {
-          config: {
-            targets: [
-              { name: 'plain', engine: createFakeEngine({ platform: 'plain' }).engine, app: FAKE_APP },
-              { name: 'fake', engine: createFakeEngine({ fixtures: true, isolation: 'worker' }).engine, app: FAKE_APP },
-            ],
-          },
-        },
+        { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': support, 'tests/a.e2e.ts': file },
+        { config: engineConfig(fake.engine) },
       );
       try {
         assertValidReport(outcome.report);
         expect(outcome.report.run.errors).toEqual([]);
-        expect(outcome.results.map((result) => `${result.target.name}: ${result.status}`).toSorted()).toEqual(['fake: skipped', 'plain: passed']);
+        for (const title of ['names screen and context', 'names context only', 'makes a context', 'extends screen through context']) {
+          expect(resultByTitle(outcome, title).status).toBe('passed');
+        }
+        expect(log.lines()).toEqual([
+          'setup:screen',
+          'same:true:true',
+          // Naming context sets the override of screen up, as naming screen does.
+          'setup:screen',
+          'context:object',
+          // A made context holds its own screen: no override reaches it.
+          'setup:screen',
+          'made:false',
+          'extends:true',
+          // The test names context, so the agent override is set up, on the screen override.
+          'agent:function',
+          'body:true',
+        ]);
       } finally {
         project.cleanup();
       }
@@ -272,80 +242,29 @@ test('names it', ({ seed }) => log('body:' + seed));
   );
 
   it(
-    'fails nothing on a target that lacks the built-in until code there names it',
-    async () => {
-      const file = `import { test } from './support.ts';
-import { log } from './log.ts';
-
-test('everywhere', ({ platform }) => log('body:' + platform));
-test('gadget only', { platforms: ['fake'] }, async ({ gadget }) => log('body:' + await gadget.poke('only')));
-`;
-      const targets = [
-        { name: 'plain', engine: createFakeEngine({ platform: 'plain' }).engine, app: FAKE_APP },
-        { name: 'fake', engine: createFakeEngine({ fixtures: true }).engine, app: FAKE_APP },
-      ];
-      const log = hookLog('override-lacking-target');
-      const ran = await runProject(
-        { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': SUPPORT, 'tests/a.e2e.ts': file },
-        { config: { targets, workers: 1 } },
-      );
-      try {
-        assertValidReport(ran.outcome.report);
-        expect(ran.outcome.report.run.errors).toEqual([]);
-        expect(log.lines().toSorted()).toEqual(['body:fake', 'body:plain', 'body:wrapped poked only', 'setup:gadget:poked override on fake', 'teardown:gadget:poked teardown']);
-      } finally {
-        ran.project.cleanup();
-      }
-      const named = await runProject(
-        { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': SUPPORT, 'tests/a.e2e.ts': `import { test } from './support.ts';\ntest('names it', async ({ gadget }) => void gadget);\n` },
-        { config: { targets: [targets[0]!], workers: 1 } },
-      );
-      try {
-        expect(named.outcome.report.run.errors.map(({ code, message }) => ({ code, message }))).toEqual([
-          {
-            code: 'COLLECTION_ERROR',
-            message: expect.stringMatching(/^tests\/support\.ts:\d+: fixture "gadget" names "gadget": target "plain" has no "gadget" fixture; available: agent, app, context, platform, request, screen, services, session \(engine fake contributes no fixtures\)$/),
-          },
-        ]);
-      } finally {
-        named.project.cleanup();
-      }
-    },
-    120_000,
-  );
-
-  it(
-    'refuses a worker-scoped override of a built-in that is a test fixture on the target, before anything runs',
+    'refuses a worker-scoped override of a built-in that is a test fixture, before anything runs',
     async () => {
       const support = `import { test as base } from 'e2e';
 
 export const test = base.extend({
-  gadget: [async ({ gadget }, use) => { await use(gadget); }, { scope: 'worker' }],
+  app: [async ({ app }, use) => { await use(app); }, { scope: 'worker' }],
 } as never);
 `;
-      const file = `import { test } from './support.ts';\ntest('one', async ({ gadget }) => void gadget);\n`;
-      const fake = createFakeEngine({ fixtures: true });
+      const file = `import { test } from './support.ts';\ntest('one', async ({ app }) => void app);\n`;
+      const fake = createFakeEngine();
       const refused = await runProject({ 'tests/support.ts': support, 'tests/a.e2e.ts': file }, { config: engineConfig(fake.engine) });
       try {
         expect(refused.outcome.report.run.errors.map(({ code, message }) => ({ code, message }))).toEqual([
           {
             code: 'COLLECTION_ERROR',
             message: expect.stringMatching(
-              /^tests\/support\.ts:\d+: worker fixture "gadget" names "gadget", a test fixture on target "fake": beforeAll, afterAll, and worker fixtures see worker fixtures only/,
+              /^tests\/support\.ts:\d+: worker fixture "app" names "app", a test fixture: beforeAll, afterAll, and worker fixtures see worker fixtures only/,
             ),
           },
         ]);
         expect(fake.events).toEqual([]);
       } finally {
         refused.project.cleanup();
-      }
-      // The same declaration is right where the engine keeps the gadget for the worker.
-      const accepted = await runProject({ 'tests/support.ts': support, 'tests/a.e2e.ts': file }, { config: engineConfig(createFakeEngine({ fixtures: true, isolation: 'worker' }).engine) });
-      try {
-        expect(accepted.outcome.report.run.errors).toEqual([]);
-        expect(resultByTitle(accepted.outcome, 'one').status).toBe('passed');
-      } finally {
-        accepted.project.cleanup();
       }
     },
     120_000,

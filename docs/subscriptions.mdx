@@ -447,7 +447,8 @@ bunx e2e run --no-cache tests/agent.e2e.ts
 </CodeGroup>
 
 <Accordion title="Troubleshoot an ACP run">
-Add `--trace=on` to keep a trace with the ACP transcript.
+Add `--debug` to save the ACP transcript as a `log` artifact of the step, and
+`--trace=on` to keep the trace.
 
 | What you see | What to check |
 | --- | --- |
@@ -503,7 +504,12 @@ behind `secrets: { apiKey: process.env.API_KEY }`, or the variable an
 One agent session serves one test attempt. The first agent step that the
 cache can't replay starts it. Each later step is one more message in the
 same conversation, and the session closes when the attempt ends, or
-earlier on a `POLICY_DENIED` step.
+earlier on a `POLICY_DENIED` step. A step that passes `agent.act` a tool
+the session does not list starts a fresh session that lists it. The
+session matches tools by the `defineTool` value, so define a tool once and
+pass the same value to each step. A value built again for each call starts
+a fresh session every time. A tool limited to other platforms is not listed,
+and starts no session.
 
 Each message carries the step, its non-secret params, the steps done so
 far, and the current screen. Action results say what changed on screen, and
@@ -524,7 +530,9 @@ does.
     per test attempt that has no tools. There, `vision` needs an agent that takes
     images in a prompt.
   - An agents entry with an `executor` takes no `tools`, so the agent gets no
-    project tools from `defineTool`.
+    project tools from `defineTool`. From `@e2e-dev/acp` 0.1.6 with `e2e`
+    0.27.0, pass them to [`agent.act`](/tools#pass-a-tool-to-one-call)
+    instead, each with a `z.object()` `inputSchema`.
   </Accordion>
 </AccordionGroup>
 

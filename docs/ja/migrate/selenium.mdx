@@ -78,12 +78,12 @@ test('signs in', async ({ app, screen, browser }) => {
 | --- | --- |
 | `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `app.open(path)`、`app.back()`、`browser.forward()`、`browser.reload()` |
 | `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `browser.url()`、`browser.title()`、`browser.setCookies`、`app.screenshot('label')` |
-| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`、`app.screenshot('label', { fullPage: true })` |
+| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`、`app.screenshot('label', { fullPage: true })`。`fullPage` は `e2e` 0.27.0 から利用でき、`@e2e-dev/web` 0.18.0 が必要 |
 | `By.id('x')` | `browser.locator('#x')`。ID に `:`、`.`、`$` があるか、数字で始まる場合は `'[id="x"]'` |
 | `By.name`, `By.cssSelector`, `By.xpath` | `browser.locator('[name="x"]')`、`browser.locator('css or xpath')` |
 | `By.linkText`, `By.partialLinkText` | `screen.getByRole('link', { name })`、`name: /part/` |
 | `findElements(...).size()`, `.get(n)` | `await locator.count()`、`locator.nth(n)` |
-| `element.findElement(By.cssSelector)`、WebdriverIO の `$('a').$('b')` | `browser.locator('b', { within: a })`。`a` はロケーター |
+| `element.findElement(By.cssSelector)`、WebdriverIO の `$('a').$('b')` | `browser.locator('b', { within: a })`。`a` はロケーターで、`e2e` 0.27.0 と `@e2e-dev/web` 0.18.0 から利用できます。それより前のリリースでは 1 つのセレクターを指定します: `browser.locator('a >> b')` |
 | `.click()`, `.clear()`, `Actions.moveToElement`, `Actions.dragAndDrop` | `.tap()`、`.clear()`、`.hover()`、`.dragTo(target)` |
 | `.sendKeys('text')` | `.fill('text')` は内容を置換、`.pressSequentially('text')` は追記 |
 | `.sendKeys(Keys.ENTER)`, `Actions.keyDown(CONTROL).sendKeys('a')` | `.press('Enter')`、`.press('ControlOrMeta+a')` |
@@ -92,7 +92,8 @@ test('signs in', async ({ app, screen, browser }) => {
 | `.getAttribute('value')`, `.getAttribute('checked')` | `.inputValue()`、`.isChecked()`。e2e の `.getAttribute()` はプロパティではなく DOM 属性を読む |
 | `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`、`.toHaveText(...)`、`expect(browser).toHaveURL(/.../)` |
 | `switchTo().frame()`, `switchTo().alert().accept()` | `browser.frameLocator('#frame')`、操作前に `browser.onDialog('accept')` |
-| `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | `tab.activate()`、`browser.tabs()`、`browser.newTab()`。アプリが開くタブには `browser.waitForPopup(() => trigger)`。[タブ](/reference/web#tabs)を参照 |
+| `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | 切り替えは不要で、各タブを 1 つの画面として直接操作できます。`context.screens()`、`context.newScreen()`、アプリが開くタブには `context.waitForScreen(() => trigger)`。[タブ](/reference/web#tabs)を参照 |
+| 1 テストに 2 つのドライバー、WebdriverIO の `multiremote` | テストに `sessions: ['reviewer']` を指定して `await context.create({ name: 'reviewer', session: 'reviewer' })`。[1 つのテストで 2 人のユーザーを使う](/authentication#two-users-in-one-test)を参照 |
 | `executeScript(script, args)` | `browser.evaluate(fn, arg)`。入出力は JSON のみ |
 | ページオブジェクト | `test.extend` のフィクスチャ、または `agent.act` のゴール。[ページオブジェクト](/page-object-model)を参照 |
 
@@ -116,7 +117,6 @@ test('signs in', async ({ app, screen, browser }) => {
 | Selenium | 現在使える方法 |
 | --- | --- |
 | `new RemoteWebDriver(gridUrl)`、リモートノード上の Firefox または Safari | `web({ connect })` で CDP エンドポイントに接続。`firefox` と `webkit` のターゲットはローカルで実行 |
-| 1 テストに 2 つのドライバー、WebdriverIO の `multiremote` | 2 人目のユーザーをアプリの API で操作 |
 | `getPageSource()`, `getLocalStorage()`, `getSessionStorage()` | `browser.evaluate`。例: `() => localStorage.getItem('k')` |
 | Java、Python、C#、Ruby のバインディング | テストは TypeScript または JavaScript |
 

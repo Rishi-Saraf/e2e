@@ -5,18 +5,16 @@
  * nothing scrolls.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { EngineError, type EngineHandle, type NodeRef, type ScrollEdge } from '@e2e-dev/core/engine';
+import { EngineError, type NodeRef, type ScrollEdge } from '@e2e-dev/core/engine';
 import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
-import { web } from '../../src/index.ts';
 import { scrollToEdge } from '../../src/scroll-to.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { appAt, call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
+import type { WebWorker } from '../../src/worker.ts';
 
 let browser: Browser;
 let page: Page;
@@ -257,11 +255,12 @@ describe('scrollTo out of budget', () => {
 describe('scrollTo through the engine', () => {
   let server: Server;
   let origin: string;
-  let artifactsDir: string;
-  let engine: EngineHandle;
+  let worker: WebWorker | undefined;
+  let opened: OpenedHandle | undefined;
+  let handle: PlaywrightSurface;
   const ENDLESS = `<!doctype html><div data-testid="feed">${ROWS}</div>
     <script>addEventListener('scroll', () => document.body.insertAdjacentHTML('beforeend', '<p style="height: 400px">More</p>'));</script>`;
-  const operation = (timeoutMs = 1_000) => ({ signal: new AbortController().signal, timeoutMs, runId: 'run-scroll', attemptId: 'scroll', origin: 'test' as const });
+  const operation = (timeoutMs = 1_000) => call({ timeoutMs });
 
   beforeAll(async () => {
     server = createServer((_request, response) => {
@@ -270,31 +269,25 @@ describe('scrollTo through the engine', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-scroll-to-'));
-    engine = web();
-    await engine.init!({
-      runId: 'run-scroll', targetName: 'web', projectRoot: process.cwd(), app: { site: '127.0.0.1' }, env: {},
-      headed: false, workerSlot: 0, log: () => undefined, signal: new AbortController().signal,
-    });
-    await engine.startAttempt!({ attemptId: 'scroll', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+    ({ worker } = await startWorker({}, { app: appAt(undefined, { site: '127.0.0.1' }) }));
+    opened = await openHandle(worker);
+    handle = opened.handle;
   });
 
   afterAll(async () => {
-    const cleanup = { signal: new AbortController().signal, timeoutMs: 10_000 };
-    await engine.endAttempt!(cleanup);
-    await engine.dispose!(cleanup);
+    await opened?.close();
+    await worker?.dispose({ signal: AbortSignal.timeout(30_000) });
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
-    rmSync(artifactsDir, { recursive: true, force: true });
   });
 
   it.each(['screen', 'locator'] as const)('keeps the reason an endless feed ran out of budget on the %s form', async (form) => {
-    await engine.session!.open!(`${origin}/`, operation(10_000));
-    const { root } = await engine.observe!(operation(10_000));
+    await handle.navigate({ url: `${origin}/` }, operation(10_000));
+    const { root } = await handle.observe({}, operation(10_000));
     const ref = form === 'screen'
       ? root.ref
-      : (await engine.locate!({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'feed', exact: true } } }, operation(10_000)))[0]!.ref;
-    const failure = await engine.perform!(ref as NodeRef, { kind: 'scrollTo', edge: 'bottom' }, operation()).catch((cause: unknown) => cause);
+      : (await handle.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'feed', exact: true } } }, operation(10_000)))[0]!.ref;
+    const failure = await handle.perform(ref as NodeRef, { kind: 'scrollTo', edge: 'bottom' }, operation()).catch((cause: unknown) => cause);
     expect(failure).toMatchObject({ code: 'OPERATION_TIMEOUT', message: expect.stringContaining('more content kept loading at the bottom edge') });
   });
 });

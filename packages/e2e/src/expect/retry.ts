@@ -4,7 +4,7 @@ import { checkIntervals } from '@e2e-dev/core/lib/config/validate';
 import { ConfigurationError, errorMessage, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import { abortError, cancelledError, Deadline, MAX_TIMER_MS, sleep, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { currentAttempt, type PublishedAttempt } from '@e2e-dev/core/lib/expect/attempt';
+import type { PublishedAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { currentPollScope, pollRead, pollReadSignal } from '@e2e-dev/core/lib/expect/poll-scope';
 import { isRuntimeSkip } from '../internal/skip.ts';
 
@@ -88,7 +88,7 @@ function callStack(): string | undefined {
  * work runs untracked, without a signal.
  */
 export function track<T>(label: string, work: (signal?: AbortSignal) => Promise<T>): Promise<T> {
-  const scope = currentPollScope() ?? currentAttempt()?.polls;
+  const scope = currentPollScope();
   // Work started inside a poll read ends with that read: a read the poll gave up on must leave nothing running in the phase.
   const readSignal = pollReadSignal();
   if (scope === undefined) return work(readSignal);
@@ -184,7 +184,7 @@ export function retry(
     } catch (error) {
       const deadline = currentDeadline();
       if (deadline !== own && deadline.expired() && phaseSignal?.aborted === true && last !== undefined) {
-        context?.recordSecondaryError?.(assertionFailure(deadline, end?.deadline === deadline ? end.at : Date.now()));
+        context?.recordSecondaryError(assertionFailure(deadline, end?.deadline === deadline ? end.at : Date.now()));
       }
       throw error;
     }

@@ -3,4 +3,4 @@
 '@e2e-dev/web': patch
 ---
 
-`@e2e-dev/web` builds an observation's tree with the implementation in `@e2e-dev/dom`, which `@e2e-dev/bidi` shares. Nothing a test or a config uses changes.
+Share observation tree projection from `@e2e-dev/dom` across browser engines (no public API or behavior change).

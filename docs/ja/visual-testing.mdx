@@ -26,7 +26,7 @@ test('checkout looks right', async ({ app, screen }) => {
 });
 ```
 
-`expect(screen)` は画面全体を比較します。`expect(locator)` は、唯一の一致要素が見える位置までスクロールし、その矩形を比較します。`clip` は画面内の 1 つの矩形を比較し、Web と Electron では `{ fullPage: true }` でスクロール可能なページ全体を比較できます。
+`expect(screen)` は画面全体を比較します。`expect(locator)` は、唯一の一致要素が見える位置までスクロールし、その矩形を比較します。`clip` は画面内の 1 つの矩形を比較し、Web と Electron では `{ fullPage: true }` でスクロール可能なページ全体を比較できます。どちらも `e2e` 0.27.0 から利用でき、`fullPage` には `@e2e-dev/web` 0.18.0 または `@e2e-dev/electron` 0.2.0 も必要です。
 
 ```ts
 await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
@@ -46,7 +46,7 @@ tests/checkout.e2e.ts-snapshots/pay-button-web-linux.png
 
 フォントや描画が異なるため、ファイルはターゲットと OS ごとに分かれます。名前を指定しなければ、`checkout-looks-right-1-web-linux.png` のようにテスト名を使います。
 
-別の場所に保存したり、OS 間で 1 つのファイルを共有したりするには、[`snapshotPathTemplate`](/reference/config#snapshotpathtemplate) を設定します。
+別の場所に保存したり、OS 間で 1 つのファイルを共有したりするには、[`snapshotPathTemplate`](/reference/config#snapshotpathtemplate)（`e2e` 0.27.0 から利用できます）を設定します。
 
 ```ts title="e2e.config.ts"
 snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
@@ -93,7 +93,7 @@ jobs:
 
 アーティファクトをプロジェクト内にダウンロードし、画像を確認してコミットしてください。
 
-CI が Linux 用のスクリーンショットを保存しているときの Mac のように、自身の OS 用のスクリーンショットを持たないマシンでは比較をスキップできます。その場合、すべての `toHaveScreenshot` が成功します。1 回の実行だけスキップするには `--ignore-snapshots` を渡すか、設定に記述してください。
+CI が Linux 用のスクリーンショットを保存しているときの Mac のように、自身の OS 用のスクリーンショットを持たないマシンでは比較をスキップできます。その場合、すべての `toHaveScreenshot` が成功します。1 回の実行だけスキップするには `--ignore-snapshots` を渡すか、設定に記述してください。どちらも `e2e` 0.27.0 から利用できます。
 
 ```ts title="e2e.config.ts"
 ignoreSnapshots: process.platform !== 'linux',
@@ -132,7 +132,7 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `maskColor` | `#ff00ff` | マスク領域の色 |
 | `timeout` | `assertionTimeout` | アサーションの制限時間。ミリ秒単位 |
 
-すべての呼び出しに許容差を設定するには、設定ファイルに記述します。呼び出し側で指定したオプションが優先されます。
+すべての呼び出しに許容差を設定するには、設定ファイルに記述します（`e2e` 0.27.0 から利用できます）。呼び出し側で指定したオプションが優先されます。
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';

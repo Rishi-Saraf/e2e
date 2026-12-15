@@ -38,8 +38,9 @@ export interface ProcessExit {
 
 /** The command line an app starts with: the engine's switches, the caller's own (the app path first), then the engine's for the OS. */
 export function processArguments(args: readonly string[], platform: NodeJS.Platform = process.platform): string[] {
+  const separator = args.indexOf('--');
   return [
-    ...engineArguments(args, platform),
+    ...engineArguments(separator === -1 ? args : args.slice(0, separator), platform),
     ...args,
     // macOS asks, in a modal alert before the app is ready, whether to reopen the windows of an app that quit uncleanly,
     // as the engine's kills leave it: the launch would wait out its timeout. After the app's own arguments, since Electron
@@ -52,7 +53,7 @@ export function processArguments(args: readonly string[], platform: NodeJS.Platf
 /** The switches the engine starts every app with, before the caller's own. */
 function engineArguments(args: readonly string[], platform: NodeJS.Platform): string[] {
   return [
-    // The main process's inspector, on a port of its own choosing, for electron.evaluate.
+    // The main process's inspector, on a port of its own choosing, for app.evaluate.
     '--inspect=0',
     // The windows' DevTools protocol on a pipe: no port, so no other process can connect.
     '--remote-debugging-pipe',
@@ -96,6 +97,11 @@ export class ElectronProcess {
   private readonly stderr: string[] = [];
   private readonly child: ChildProcess;
   private readonly waitingHandlers: (() => void)[] = [];
+
+  /** The id of the process the binary started, the app's main process; undefined for a binary that could not be started. */
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
 
   constructor(command: LaunchCommand) {
     killAtExit();

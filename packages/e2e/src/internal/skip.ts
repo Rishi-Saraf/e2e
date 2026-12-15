@@ -16,32 +16,32 @@ import type { SelfSkipCause } from '@e2e-dev/core/lib/run/records';
 
 const runtimeSkipBrand: unique symbol = Symbol.for('e2e.runtimeSkip.v1');
 
+/**
+ * The test APIs that skip the running test: the cause each reports, and the
+ * collection form an outside-body call is pointed at.
+ */
+const RUNTIME_SKIP_APIS = {
+  'test.skip': { cause: 'explicit', hint: 'to skip at collection, pass { skip: true } or a reason string as the test option' },
+  'test.fixme': { cause: 'fixme', hint: 'to mark a test fixme at collection, register it with test.fixme(title, fn)' },
+} as const satisfies Record<string, { readonly cause: SelfSkipCause; readonly hint: string }>;
+
+type RuntimeSkipCause = (typeof RUNTIME_SKIP_APIS)[keyof typeof RUNTIME_SKIP_APIS]['cause'];
+
 class RuntimeSkip {
   readonly [runtimeSkipBrand] = true as const;
   readonly reason: string;
-  readonly cause: SelfSkipCause;
+  readonly cause: RuntimeSkipCause;
 
-  constructor(reason: string | undefined, cause: SelfSkipCause) {
+  constructor(reason: string | undefined, cause: RuntimeSkipCause) {
     this.reason = reason === undefined || reason.trim() === '' ? 'skipped' : reason;
     this.cause = cause;
   }
 }
 
-/**
- * The skip cause a runtime skip reports: its own, or `explicit` for one with
- * none, which a copy of this package from before `test.fixme` throws.
- */
-export function runtimeSkipCause(skip: CaughtRuntimeSkip): SelfSkipCause {
-  return skip.cause === 'fixme' ? 'fixme' : 'explicit';
-}
-
-/**
- * A caught runtime skip, which may come from another copy of this package.
- * Its `cause` is not typed, so a reader goes through `runtimeSkipCause`.
- */
+/** A caught runtime skip, which may come from another copy of this package. */
 export interface CaughtRuntimeSkip {
   readonly reason: string;
-  readonly cause?: unknown;
+  readonly cause: RuntimeSkipCause;
 }
 
 /** Whether `value` is a runtime skip thrown by any copy of this package. */
@@ -50,8 +50,14 @@ export function isRuntimeSkip(value: unknown): value is CaughtRuntimeSkip {
     typeof value === 'object' &&
     value !== null &&
     (value as { [runtimeSkipBrand]?: unknown })[runtimeSkipBrand] === true &&
-    typeof (value as { reason?: unknown }).reason === 'string'
+    typeof (value as { reason?: unknown }).reason === 'string' &&
+    isRuntimeSkipCause((value as { cause?: unknown }).cause)
   );
+}
+
+/** Whether `value` is one of the self-skip causes a runtime skip records. */
+function isRuntimeSkipCause(value: unknown): value is RuntimeSkipCause {
+  return value === 'explicit' || value === 'fixme';
 }
 
 /**
@@ -82,15 +88,6 @@ export function parseModifierCall(first: unknown, second: unknown): ModifierCall
     reason: typeof first === 'string' ? first : typeof second === 'string' ? second : undefined,
   };
 }
-
-/**
- * The test APIs that skip the running test: the cause each reports, and the
- * collection form an outside-body call is pointed at.
- */
-const RUNTIME_SKIP_APIS = {
-  'test.skip': { cause: 'explicit', hint: 'to skip at collection, pass { skip: true } or a reason string as the test option' },
-  'test.fixme': { cause: 'fixme', hint: 'to mark a test fixme at collection, register it with test.fixme(title, fn)' },
-} as const satisfies Record<string, { readonly cause: SelfSkipCause; readonly hint: string }>;
 
 /**
  * The skip reason of a `test.fixme` test: `fixme`, or `fixme: <reason>` when

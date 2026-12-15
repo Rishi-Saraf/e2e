@@ -12,7 +12,7 @@ pub(super) const KEY_SETTLE: Duration = Duration::from_millis(250);
 pub(super) const KEY_SETTLE_UNREAD: Duration = Duration::from_millis(30);
 
 pub(super) fn type_text(entry: &Entry, text: &str, physical: bool, deadline: Instant) -> Outcome<()> {
-    let window = windows::find(entry.pid, entry.window)?;
+    let window = window_of(entry, "typing")?;
     // Text sent to the app goes to its key window, which must be the one the field is in, as for `press`.
     if !physical {
         key_window(entry.pid, &window)?;

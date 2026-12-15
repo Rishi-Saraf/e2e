@@ -147,7 +147,7 @@ describe('Copilot requests', () => {
   });
 
   it('lists past an entry it cannot read, and fails on a listing that is not one', async () => {
-    const list = (body: string) => createCopilotProvider().models!(async () => new Response(body));
+    const list = (body: string) => createCopilotProvider().models(async () => new Response(body));
     expect(await list(JSON.stringify({ data: [null, { id: 'gpt-4.1', vendor: 7, policy: 'enabled' }] }))).toEqual([{ id: 'gpt-4.1' }]);
     await expect(list('null')).rejects.toMatchObject({ code: 'FLOW_FAILED', message: 'the GitHub Copilot model list is malformed' });
     await expect(list('<html>')).rejects.toMatchObject({ code: 'FLOW_FAILED', message: 'the GitHub Copilot model list is not JSON' });
@@ -233,7 +233,7 @@ describe('Copilot requests', () => {
       });
     });
     const provider = createCopilotProvider();
-    const models = await provider.models!(async (input, init) => {
+    const models = await provider.models(async (input, init) => {
       const request = new Request(input, init);
       const rerouted = new Request(request.url.replace('https://api.githubcopilot.com', api.url), request);
       return sendCopilotRequest(rerouted, { access: 'gho_x', refresh: '', expires: 0 }, fetch);

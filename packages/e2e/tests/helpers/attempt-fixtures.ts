@@ -4,16 +4,19 @@
  * unit tests of what a test body receives.
  */
 
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
+import type { AgentCacheContext } from '@e2e-dev/core/lib/cache/context';
+import { engineApp } from '@e2e-dev/core/lib/config/app';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
+import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFixtures, type AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createFixtures, type ArtifactSink, type AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { TargetApp } from '@e2e-dev/core/lib/types';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import type { E2EConfig } from '../../src/run-types.ts';
+import { openEngineSession } from './engine-session.ts';
 
 /** The target name every attempt of this helper runs on. */
 export const ATTEMPT_TARGET = 'fake';
@@ -25,28 +28,55 @@ export interface AttemptFixturesOptions {
   readonly app?: TargetApp;
   /** The attempt's signal, for a test that ends the attempt itself. */
   readonly signal?: AbortSignal;
+  /** The test's title path, as the act and judgment prompts open with it; default none. */
+  readonly titlePath?: readonly string[];
+  /** The test-level `agentContext`, joined to the agents entry's context. */
+  readonly agentContext?: string;
+  /** The attempt's budget in milliseconds; default 10 s. */
+  readonly budgetMs?: number;
+  /** Where the attempt keeps its artifacts, the session's videos included; default one that registers nothing under `/tmp`. */
+  readonly artifacts?: ArtifactSink;
+  /** The attempt's trace-cache context; omitted when caching is off. */
+  readonly cache?: AgentCacheContext;
+  /** Replaces secret values in what the attempt's steps and reads return. */
+  readonly redact?: (text: string) => string;
 }
 
-export function attemptFixtures(engine: EngineHandle, options: AttemptFixturesOptions = {}): { fixtures: AttemptFixtures['fixtures']; steps: StepRecorder; config: ReturnType<typeof resolveConfig> } {
+export interface AttemptFixturesResult {
+  readonly fixtures: AttemptFixtures['fixtures'];
+  readonly steps: StepRecorder;
+  readonly config: ReturnType<typeof resolveConfig>;
+  /** The open session, for a test that releases what it registered on it. */
+  readonly session: TargetSession;
+}
+
+/** The fixtures of one attempt on `engine`, its session's handle open. */
+export async function attemptFixtures(
+  engine: Engine,
+  options: AttemptFixturesOptions = {},
+): Promise<AttemptFixturesResult> {
   const target = { name: ATTEMPT_TARGET, engine, ...(options.app === undefined ? {} : { app: options.app }) };
   const config = resolveConfig({ targets: [target], cache: 'off', ...options.config }, { projectRoot: process.cwd(), env: {} });
   const signal = options.signal ?? new AbortController().signal;
-  const steps = new StepRecorder('attempt');
+  const steps = new StepRecorder('attempt', options.redact === undefined ? {} : { redact: options.redact });
+  const artifacts: ArtifactSink = options.artifacts ?? { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' };
+  const session = await openEngineSession(engine, { targetName: ATTEMPT_TARGET, app: engineApp(config.targets[0]!.app), signal, artifactsDir: artifacts.dir });
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,
-    session: createEngineSession({ engine, targetName: ATTEMPT_TARGET }),
+    session,
     steps,
-    budget: new AttemptBudget(signal, new Deadline(10_000)),
+    budget: new AttemptBudget(signal, new Deadline(options.budgetMs ?? 10_000)),
     runId: 'run',
     attemptId: 'attempt',
-    attempt: { testId: 'test', attemptId: 'attempt', titlePath: [], index: 0, signal, memory: new Map() },
-    artifacts: { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' },
+    attempt: { testId: 'test', attemptId: 'attempt', titlePath: options.titlePath ?? [], index: 0, signal, memory: new Map() },
+    artifacts,
     priorSteps: () => steps.completed(),
-    agentContext: undefined,
+    agentContext: options.agentContext,
     saveSession: undefined,
     models: new WorkerModels(() => {}),
     contextOwner: { kind: 'none' },
+    ...(options.cache === undefined ? {} : { cache: options.cache }),
   });
-  return { fixtures, steps, config };
+  return { fixtures, steps, config, session };
 }

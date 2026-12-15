@@ -7,6 +7,8 @@ description: "すべてのプラットフォームで利用でき、テスト対
 
 `app` フィクスチャは、テスト対象のアプリを開く、再起動する、状態をリセットするといった操作に加え、スクリーンショットの撮影と録画を行います。すべてのターゲットで利用できます。エンジンが対応していないメソッドを呼び出すと、`UNSUPPORTED_CAPABILITY` で失敗します。
 
+タブやウィンドウがあるエンジンでは、`open`、`back`、`screenshot` はどのタブやウィンドウがアクティブであっても、`screen` が読み取る[最初の画面](/reference/context#which-screen-a-call-goes-to)に対して動作します。
+
 ```ts title="tests/billing.e2e.ts"
 import { expect, test } from 'e2e';
 
@@ -125,6 +127,7 @@ const header = await app.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 8
 | `fullPage` | `boolean` | `false` |
 | `clip` | `{ x, y, width, height }` | - |
 
+- `fullPage` と `clip` は `e2e` 0.27.0 から利用できます。`fullPage` には `@e2e-dev/web` 0.18.0 または `@e2e-dev/electron` 0.2.0 も必要です。
 - `fullPage` はスクロール可能なページ全体を撮影します。[`fullPageScreenshots`](/reference/engine#capabilities) を宣言するエンジンが必要で、Web エンジンと Electron エンジンは対応していますが、モバイルエンジンとデスクトップエンジンは対応していません。
 - `clip` は、ビューポートの左上（`fullPage` 時はページの左上）を基準とした CSS ピクセル単位の矩形を切り出します。スクリーンショットの範囲外の部分は除外されます。ビューポートの切り出しにはフラグは不要で、観測に対応し PNG スクリーンショットを書き出すエンジンであれば、そのスクリーンショットの解像度で e2e が切り出します。
 

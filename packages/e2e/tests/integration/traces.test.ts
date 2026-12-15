@@ -9,7 +9,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { AppLogEntry, EngineAttemptContext } from '@e2e-dev/core/lib/engine/index';
 import type { E2EConfig } from '../../src/index.ts';
 import type { RunEvent } from '../../src/run/events.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
@@ -18,8 +17,8 @@ import { runProject } from '../helpers/run-project.ts';
 
 const SUITE = `import { test, expect } from 'e2e';
 
-test.beforeEach(async ({ app }) => {
-  await app.open('/');
+test.beforeEach(async ({ screen }) => {
+  await screen.navigate('/');
 });
 
 test('saves, then expects two buttons', async ({ screen }) => {
@@ -32,15 +31,13 @@ describe('traces', () => {
   it(
     "keeps each step's events, files what the app logged under the step it happened in, and writes the page the last event names",
     async () => {
-      let log: ((entry: AppLogEntry) => void) | undefined;
       const fake = createFakeEngine({
         platform: 'web',
-        onStartAttempt: (context: EngineAttemptContext) => {
-          log = context.appLog;
-          log({ source: 'console', level: 'warning', text: 'booting' });
+        onOpen: (options) => {
+          options.onEvent?.({ type: 'console', level: 'warning', text: 'booting' });
         },
-        perform: () => {
-          log?.({ source: 'network', level: 'error', text: `POST ${FAKE_APP_URL}/api/save 500 Internal Server Error` });
+        perform: (_ref, _action, _call, index) => {
+          fake.emit(index, { type: 'network', method: 'POST', url: `${FAKE_APP_URL}/api/save`, status: 500 });
         },
       });
       const events: RunEvent[] = [];
@@ -56,14 +53,14 @@ describe('traces', () => {
         assertValidReport(outcome.report);
         const attempt = outcome.report.run.results[0]!.attempts[0]!;
         const [open, tap, count] = attempt.steps;
-        expect(open).toMatchObject({ api: 'app.open', phase: 'beforeEach' });
+        expect(open).toMatchObject({ api: 'screen.navigate', phase: 'beforeEach' });
         expect(open!.events).toEqual([]);
         expect(tap!.phase).toBeUndefined();
         expect(tap!.events).toEqual([expect.objectContaining({ kind: 'engine', name: 'tap', status: 'passed', detail: 'tap button "Submit"' })]);
         // Launched before any step, the warning belongs to none; the failed request to the tap that sent it.
         expect(attempt.appLog).toEqual([
           { source: 'console', level: 'warning', text: 'booting', at: expect.any(String) },
-          { source: 'network', level: 'error', text: `POST ${FAKE_APP_URL}/api/save 500 Internal Server Error`, at: expect.any(String), step: tap!.index },
+          { source: 'network', level: 'error', text: `POST ${FAKE_APP_URL}/api/save 500`, at: expect.any(String), step: tap!.index },
         ]);
         expect(count!.events).toEqual([expect.objectContaining({ kind: 'poll', name: 'expect', status: 'failed', detail: expect.stringMatching(/^count 1 \(1 match\) x\d+$/) })]);
         expect(count!.events[0]!.count).toBeGreaterThan(1);
@@ -72,9 +69,9 @@ describe('traces', () => {
         const pages = finished?.type === 'run-finished' ? Object.values(finished.traces ?? {}) : [];
         expect(pages).toEqual([expect.stringMatching(/^\.e2e\/results\/save-saves-then-expects-two-buttons-[0-9a-f]{16}\/trace\.md$/)]);
         const page = readFileSync(path.join(project.dir, pages[0]!), 'utf8');
-        expect(page).toContain('1. ✓ `app.open` `/` (');
+        expect(page).toContain('1. ✓ `screen.navigate` `/` (');
         expect(page).toContain('in beforeEach)');
-        expect(page).toContain('   - ✗ network error: `POST /api/save 500 Internal Server Error`');
+        expect(page).toContain('   - ✗ network error: `POST /api/save 500`');
         expect(page).toContain('- before step 1 · ⚠ console warning: `booting`');
         expect(page).toContain('   - tap button "Submit" (');
         expect(page).toMatch(/ {3}- expect gave up after \d+ reads in [\d.]+m?s: count 1 \(1 match\) x\d+/);
@@ -88,29 +85,29 @@ describe('traces', () => {
   it(
     'keeps the screen each step left and what the engine said the attempt ran on, in the report and on the page',
     async () => {
-      let context: EngineAttemptContext | undefined;
       let taps = 0;
-      const screenAfter = (names: readonly string[]) =>
-        context?.screen?.({
-          root: { ref: { id: 'root', revision: '' }, role: 'document', children: names.map((name, index) => ({ ref: { id: `t${taps}-${index}`, revision: '' }, role: 'button', name })) },
-          viewport: { width: 390, height: 844 },
-          location: `${FAKE_APP_URL}/`,
+      const screenAfter = (index: number, names: readonly string[]) =>
+        fake.emit(index, {
+          type: 'snapshot',
+          snapshot: {
+            root: { ref: { id: 'root', revision: '' }, role: 'document', children: names.map((name, child) => ({ ref: { id: `t${taps}-${child}`, revision: '' }, role: 'button', name })) },
+            viewport: { width: 390, height: 844 },
+            location: `${FAKE_APP_URL}/`,
+          },
         });
       const fake = createFakeEngine({
         platform: 'web',
-        onStartAttempt: (attempt: EngineAttemptContext) => {
-          context = attempt;
-          attempt.environment({ device: 'Pixel 9', os: 'Android 16' });
-        },
-        perform: () => {
+        perform: (_ref, _action, _call, index) => {
           taps += 1;
-          screenAfter(taps === 1 ? ['Submit'] : ['Submit', 'Undo']);
+          screenAfter(index, taps === 1 ? ['Submit'] : ['Submit', 'Undo']);
         },
+        info: { device: 'Pixel 9', os: 'Android 16' },
       });
+      const { engine } = fake;
       const suite = SUITE.replace("await screen.getByRole('button', { name: 'Submit' }).tap();", "await screen.getByRole('button', { name: 'Submit' }).tap();\n  await screen.getByRole('button', { name: 'Submit' }).tap();");
       const { outcome, project } = await runProject(
         { 'tests/save.e2e.ts': suite },
-        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }], actionTimeout: 300 } as E2EConfig },
+        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine, app: FAKE_APP }], actionTimeout: 300 } as E2EConfig },
       );
       try {
         assertValidReport(outcome.report);
@@ -127,8 +124,8 @@ describe('traces', () => {
       }
       // An attempt that keeps no trace asks the engine for no screens, and takes none from what the test observes.
       let asked: boolean | undefined;
-      const untraced = createFakeEngine({ onStartAttempt: (attempt: EngineAttemptContext) => {
-        asked = attempt.screen !== undefined;
+      const untraced = createFakeEngine({ onOpen: (options) => {
+        asked = options.traced === true;
       } });
       const off = await runProject(
         { 'tests/save.e2e.ts': suite },
@@ -153,8 +150,8 @@ describe('traces', () => {
       });
       const suite = `import { test, expect } from 'e2e';
 
-test.beforeEach(async ({ app }) => {
-  await app.open('/');
+test.beforeEach(async ({ screen }) => {
+  await screen.navigate('/');
 });
 
 test('tolerates a missing banner, then expects two buttons', async ({ screen }) => {
@@ -180,7 +177,7 @@ test('tolerates a missing banner, then expects two buttons', async ({ screen }) 
         const attempt = result.attempts[0]!;
         expect(attempt.error?.code).toBe('ASSERTION_FAILED');
         expect(attempt.steps.map((step) => [step.api, step.status, step.error?.code])).toEqual([
-          ['app.open', 'passed', undefined],
+          ['screen.navigate', 'passed', undefined],
           ['locator.waitFor', 'failed', 'LOCATOR_NOT_FOUND'],
           ['locator.tap', 'passed', undefined],
           ['expect.toHaveCount', 'failed', 'ASSERTION_FAILED'],
@@ -208,8 +205,8 @@ test('tolerates a missing banner, then expects two buttons', async ({ screen }) 
       const fake = createFakeEngine({ platform: 'web' });
       const suite = `import { test, expect } from 'e2e';
 
-test('split call', async ({ app, screen }) => {
-  await app.open('/');
+test('split call', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('button', { name: 'Submit' }))
     .toHaveCount(2, { timeout: 300 });
 });
@@ -260,12 +257,12 @@ test('split call', async ({ app, screen }) => {
     async () => {
       const suite = `import { test, expect } from 'e2e';
 
-test('passes', async ({ app }) => {
-  await app.open('/');
+test('passes', async ({ screen }) => {
+  await screen.navigate('/');
 });
 
-test('fails', async ({ app }) => {
-  await app.open('/');
+test('fails', async ({ screen }) => {
+  await screen.navigate('/');
   throw new Error('nope');
 });
 `;

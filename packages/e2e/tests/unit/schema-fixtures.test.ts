@@ -24,6 +24,10 @@ describe.each(schemas)('%s schema', (name) => {
   addFormats.default(ajv);
   const validate = ajv.compile(readJson(`${name}.schema.json`) as Record<string, unknown>);
 
+  it('names itself by its file', () => {
+    expect((readJson(`${name}.schema.json`) as { $id?: unknown }).$id).toBe(`https://e2e.dev/schema/${name}.schema.json`);
+  });
+
   it('accepts the valid fixture', () => {
     const ok = validate(readJson('fixtures', `${name}.valid.json`));
     expect(validate.errors ?? []).toEqual([]);
@@ -42,91 +46,24 @@ describe.each(schemas)('%s schema', (name) => {
           expect.objectContaining({ instancePath: '/run/ci/attempt', keyword: 'minimum' }),
           expect.objectContaining({ instancePath: '/run/merge/shardDurationMs', keyword: 'minimum' }),
           expect.objectContaining({ instancePath: '/run/merge/shards/0/index', keyword: 'minimum' }),
+          expect.objectContaining({ instancePath: '/run/systemLoad/workers', keyword: 'minimum' }),
+          expect.objectContaining({ instancePath: '/run/systemLoad/saturatedPercent', keyword: 'maximum' }),
+          expect.objectContaining({ instancePath: '/run/systemLoad/warning', keyword: 'minLength' }),
           expect.objectContaining({ instancePath: '/run/results/0/skip/otherShard', keyword: 'const' }),
           expect.objectContaining({ keyword: 'minimum', instancePath: expect.stringMatching(/\/steps\/\d+\/parent$/) }),
+          // A tool's output no longer makes a typed value this run's data: a changed output ends the replay instead.
+          expect.objectContaining({ instancePath: '/run/results/0/attempts/0/steps/1/cache/derived', keyword: 'enum', params: { allowedValues: ['pixels', 'whole-node', 'minted-token', 'date'] } }),
         ]),
       );
-    }
-  });
-
-  if (name === 'doctor-v1') {
-    it('rejects the invalid fixture for an unknown status and a target without its engine', () => {
-      expect(validate(readJson('fixtures', 'doctor-v1.invalid.json'))).toBe(false);
+    } else if (name === 'doctor-v1') {
       expect(validate.errors).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ instancePath: '/checks/0/status', keyword: 'enum' }),
           expect.objectContaining({ instancePath: '/checks/1/targets/0', keyword: 'required', params: { missingProperty: 'engine' } }),
         ]),
       );
-    });
-  }
-
-  if (name === 'engine-manifest-v1') {
-    it('accepts a web manifest declaring payload uploads', () => {
-      expect(validate({
-        name: 'web', version: '0.1.0', spiVersion: 1, platform: 'web',
-        methods: ['engine/observe', 'engine/perform'],
-        actions: ['setInputFiles', 'setInputFilePayloads'],
-      })).toBe(true);
-    });
-
-    it('rejects the duplicate payload action specifically', () => {
-      expect(validate({
-        name: 'web', version: '0.1.0', spiVersion: 1, platform: 'web',
-        methods: ['engine/observe', 'engine/perform'],
-        actions: ['setInputFiles', 'setInputFilePayloads', 'setInputFilePayloads'],
-      })).toBe(false);
-      expect(validate.errors).toEqual([expect.objectContaining({ instancePath: '/actions', keyword: 'uniqueItems' })]);
-    });
-
-    it('rejects the invalid fixture for a missing platform, viewportIntersection without engine/observe, a non-boolean fileApps or fullPageScreenshots, and an unknown action kind', () => {
-      expect(validate(readJson('fixtures', 'engine-manifest-v1.invalid.json'))).toBe(false);
-      expect(validate.errors).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ instancePath: '', keyword: 'required', params: { missingProperty: 'platform' } }),
-          expect.objectContaining({ instancePath: '/methods', keyword: 'contains' }),
-          // `screens/list` alone: `screens/activate` and `screens/close` are missing.
-          expect.objectContaining({ instancePath: '/methods', schemaPath: expect.stringMatching(/methods\/allOf\/1\/contains$/) }),
-          expect.objectContaining({ instancePath: '/methods', schemaPath: expect.stringMatching(/methods\/allOf\/2\/contains$/) }),
-          expect.objectContaining({ instancePath: '/fileApps', keyword: 'type' }),
-          expect.objectContaining({ instancePath: '/fullPageScreenshots', keyword: 'type' }),
-          expect.objectContaining({ instancePath: '/actions/1', keyword: 'enum' }),
-        ]),
-      );
-      // `scrollTo`, the newest kind, is in the enum; only the made-up kind beside it fails.
-      expect(validate.errors?.some((error) => error.instancePath === '/actions/0')).toBe(false);
-    });
-
-    it('rejects a method listed twice', () => {
-      const manifest = readJson('fixtures', 'engine-manifest-v1.valid.json') as { methods: string[] };
-      manifest.methods.push('lifecycle/doctor');
-      expect(validate(manifest)).toBe(false);
-    });
-
-    it('rejects selectsDevice without lifecycle/prepare', () => {
-      const manifest = readJson('fixtures', 'engine-manifest-v1.valid.json') as { methods: string[]; selectsDevice: boolean };
-      expect(manifest.selectsDevice).toBe(true);
-      manifest.methods = manifest.methods.filter((method) => method !== 'lifecycle/prepare');
-      expect(validate(manifest)).toBe(false);
-    });
-
-    it('takes screens only with observe, and list, activate, and close together', () => {
-      const manifest = (...screens: string[]) => ({ name: 'web', version: '0.1.0', spiVersion: 1, platform: 'web', methods: ['engine/observe', ...screens] });
-      expect(validate(manifest('screens/list', 'screens/activate', 'screens/close'))).toBe(true);
-      expect(validate(manifest('screens/list', 'screens/activate', 'screens/close', 'screens/open'))).toBe(true);
-      for (const partial of [['screens/list'], ['screens/open'], ['screens/list', 'screens/activate'], ['screens/activate', 'screens/close', 'screens/open']]) {
-        expect(validate(manifest(...partial)), partial.join(' ')).toBe(false);
-      }
-      expect(validate({ ...manifest(), methods: ['screens/list', 'screens/activate', 'screens/close'] })).toBe(false);
-    });
-
-    it('rejects fullPageScreenshots without artifacts/screenshot', () => {
-      const manifest = readJson('fixtures', 'engine-manifest-v1.valid.json') as { methods: string[]; fullPageScreenshots: boolean };
-      expect(manifest.fullPageScreenshots).toBe(true);
-      manifest.methods = manifest.methods.filter((method) => method !== 'artifacts/screenshot');
-      expect(validate(manifest)).toBe(false);
-    });
-  }
+    }
+  });
 
   if (name === 'report-v1') {
     it('accepts optional runner cut-retry decisions and rejects other types', () => {
@@ -490,6 +427,36 @@ describe.each(schemas)('%s schema', (name) => {
       delete cache.reason;
       delete (cache as { derived?: string }).derived;
       expect(validate(report)).toBe(false);
+    });
+
+    it('bounds run.systemLoad and a merged shard\'s systemLoad, and keeps both optional', () => {
+      const report = readJson('fixtures', 'report-v1.valid.json') as {
+        run: { systemLoad?: Record<string, unknown>; merge: { shards: { systemLoad?: Record<string, unknown> }[] } };
+      };
+      const load = report.run.systemLoad!;
+      const shardLoad = report.run.merge.shards[1]!.systemLoad!;
+      expect(validate(report)).toBe(true);
+      const cases: [() => void, () => void][] = [
+        [() => (load['cpus'] = 0), () => (load['cpus'] = 2)],
+        [() => (load['samples'] = 0), () => (load['samples'] = 1)],
+        [() => (load['peakCpuPercent'] = 101), () => (load['peakCpuPercent'] = 100)],
+        [() => (load['peakEventLoopDelayMs'] = 1.5), () => (load['peakEventLoopDelayMs'] = 2)],
+        [() => (load['peakMemoryPercent'] = -1), () => delete load['peakMemoryPercent']],
+        [() => (load['peakCgroupThrottledPercent'] = 101), () => delete load['peakCgroupThrottledPercent']],
+        [() => (load['warning'] = 'x'.repeat(1025)), () => (load['warning'] = 'x'.repeat(1024))],
+        [() => (load['extra'] = true), () => delete load['extra']],
+        [() => delete load['saturatedPercent'], () => (load['saturatedPercent'] = 0)],
+        [() => (shardLoad['workers'] = 0), () => (shardLoad['workers'] = 1)],
+      ];
+      for (const [breakIt, fixIt] of cases) {
+        breakIt();
+        expect(validate(report), JSON.stringify({ load, shardLoad })).toBe(false);
+        fixIt();
+        expect(validate(report)).toBe(true);
+      }
+      delete report.run.systemLoad;
+      delete report.run.merge.shards[1]!.systemLoad;
+      expect(validate(report)).toBe(true);
     });
 
     it('validates run.merge provenance and rejects empty or malformed shards', () => {

@@ -1,6 +1,6 @@
 ---
 title: サブスクリプション
-description: ChatGPT、GitHub Copilot、OpenCode Console、SuperGrok の契約、Claude Max や Team の API クレジット、Claude Code や Codex のログインでエージェントステップを実行します。
+description: 既存のサブスクリプションや、Claude Code、Codex、Devin、Antigravity などの ACP コーディングエージェントで AI テストステップを実行します。
 "og:image": "https://e2e.com/docs/images/og/subscriptions.png?v=174d49a0e9"
 "twitter:image": "https://e2e.com/docs/images/og/subscriptions.png?v=174d49a0e9"
 ---
@@ -14,7 +14,7 @@ description: ChatGPT、GitHub Copilot、OpenCode Console、SuperGrok の契約�
 | OpenCode Console（OpenCode Zen と OpenCode Go） | `npx e2e login opencode-console` |
 | SuperGrok または X Premium+ | `npx e2e login spacexsi` |
 | Claude Max または Team（Claude Code） | API キー。プランの利用枠ではなく、月間 API クレジットから支払う |
-| Claude Code または Codex のログイン | [コーディングエージェントでステップを実行する](#use-your-coding-agent) |
+| Claude Code、Codex、Devin、または Antigravity のログイン | [コーディングエージェントでステップを実行する](#use-your-coding-agent) |
 
 ## セットアップする
 
@@ -193,13 +193,7 @@ ID は、ベンダーのアプリに表示される名前と同じとは限り�
 - OpenCode Console はデバイスコードを表示します。承認してワークスペースを選んでください。ページでは e2e が不明なクライアントとして表示されます。ワークスペースを変えるには、`npx e2e logout opencode-console` を実行してから再ログインします。
 - SuperGrok は、デバイスコードと入力先の URL を表示します。
 
-プロバイダーを指定せずに `npx e2e login` を実行すると、ログイン済みアカウントがわかる選択画面が開きます。`npx e2e logout` はログイン情報を削除します。保存済みログインが使えなくなると、ステップは `MODEL_PROVIDER_FAILED` で失敗し、実行すべき `npx e2e login <provider>` コマンドがメッセージに表示されます。全フラグは [CLI リファレンス](/reference/cli#e2e-login)を参照してください。
-
-モデル呼び出しのキャンセルは、トークン更新の待機中にも適用されます。
-
-`npx e2e login` で保存したログインの期限が切れると、並列のワーカーの間で、更新は 1 回だけ行われます。
-ワーカーは、別のワーカーによる更新を最大 30 秒待ちます。
-それを過ぎると、そのワーカーのステップは `MODEL_PROVIDER_FAILED` で失敗します。ただし、先にステップ自身のタイムアウトに達した場合は `STEP_TIMEOUT` になります。
+プロバイダーを指定せずに `npx e2e login` を実行すると接続済みのアカウントが確認でき、`npx e2e logout` でアカウントを削除できます。期限切れのトークンは自動的に更新されます（並列ワーカー間でも同様です）。保存済みログインが使えなくなった場合、e2e は再実行すべき `npx e2e login <provider>` コマンドを表示します。`e2e` 0.27.0 以降では、更新されたログインを認証情報ファイルに保存できない場合（ディスク容量不足など）、その理由とともに呼び出しが失敗し、そのプロセスは引き続きそのログインを使い続けます。全フラグは [CLI リファレンス](/reference/cli#e2e-login)を参照してください。
 
 ## CI
 
@@ -209,93 +203,190 @@ CI では API キーを使ってください。Claude Max と Team は、もと�
 
 ## コーディングエージェントを使う
 
-`@e2e-dev/acp` は、[Agent Client Protocol](https://agentclientprotocol.com) 経由で、Claude Code または Codex 上ですべてのエージェントステップと [`e2e explore`](/explore) を実行します。エージェント自身のログインまたは API キーで認証するため、e2e 側にモデルプロバイダーは不要です。
+`@e2e-dev/acp` は、コーディングエージェント自身のログインまたは API キーを使ってエージェントステップと `e2e explore` を実行します。Claude Code、Codex、Devin、Antigravity にはプリセットが使えます。その他のエージェントには、`acp({ command, args, env })` を使って、e2e MCP サーバーを受け入れ stdio 上で ACP を話す CLI を起動します。[Agent Client Protocol](https://agentclientprotocol.com)
 
-エージェントには `complete_step` と、ターゲットのエンジンが対応する動詞に応じた組み込みエージェントの操作ツールが渡されます。ランナーがすべての操作を記録するため、ステップはエージェントを使わずに[キャッシュ](/cache)から再生できます。テストの変更は不要です。
+### エグゼキューターをインストールする
+
+<CodeGroup>
+```bash npm
+npm install -D @e2e-dev/acp
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/acp
+```
+
+```bash bun
+bun add -d @e2e-dev/acp
+```
+</CodeGroup>
+
+### エージェントを選ぶ
+
+使用するエージェントのスニペットを `e2e.config.ts` に追加し、`agents.default.executor` に `executor` を設定します。
 
 <Tabs>
   <Tab title="Claude Code">
-パッケージと Zed の Claude Code アダプターをインストールします。`claude` でログインするか、`ANTHROPIC_API_KEY` を設定します。
+Claude Code ACP アダプターをインストールします。`claude` でログインするか、`ANTHROPIC_API_KEY` を設定します。
 
 <CodeGroup>
 ```bash npm
-npm install -D @e2e-dev/acp @agentclientprotocol/claude-agent-acp
+npm install -D @agentclientprotocol/claude-agent-acp
 ```
 
 ```bash pnpm
-pnpm add -D @e2e-dev/acp @agentclientprotocol/claude-agent-acp
+pnpm add -D @agentclientprotocol/claude-agent-acp
 ```
 
 ```bash bun
-bun add -d @e2e-dev/acp @agentclientprotocol/claude-agent-acp
+bun add -d @agentclientprotocol/claude-agent-acp
 ```
 </CodeGroup>
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
-import { web } from '@e2e-dev/web';
 import { claudeCode } from '@e2e-dev/acp';
 
-export default {
-  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
-  agents: { default: { executor: claudeCode({ model: 'sonnet' }) } },
-} satisfies E2EConfig;
+const executor = claudeCode({ model: 'sonnet' });
 ```
+
+実行ファイルが `PATH` にある場合は、`acp({ command: 'claude-agent-acp' })` でアダプターを起動することもできます。ローカルにインストールされたアダプターを見つけ、後述の Claude Code 設定を適用するには `claudeCode()` を選んでください。
   </Tab>
   <Tab title="Codex">
-パッケージと Codex アダプターをインストールし、`codex login` でログインするか、`OPENAI_API_KEY` または `CODEX_API_KEY` を設定します。Codex にログインがない場合、`codex()` はそのキーを使ってログインできます。Codex は `codex logout` を実行するまでそれをログイン情報として保持します。デフォルトのストアは `CODEX_HOME/auth.json` に保存します。キーの優先順位とサインインのルールについては、[環境リファレンス](/reference/environment#model)を参照してください。
-
-`APP_SERVER_LOGS` に空でない値が設定されている場合は、保存済みのログインを使ってください。アダプターが認証情報を平文でログに書き込むため、`codex()` は API キーでのサインインをスキップします。
-
-どちらの環境変数キーも Codex に渡さないようにするには、`env: { CODEX_API_KEY: '', OPENAI_API_KEY: '' }` を渡します。これにより、保存済みのログインはそのまま残ります。新しい `CODEX_HOME` では、Codex がローカルの状態を正しく初期化できるよう、最初のセッションを単独で実行してください。
+Codex ACP アダプターをインストールし、`codex login` を実行するか、`CODEX_API_KEY` または `OPENAI_API_KEY` を設定します。
 
 <CodeGroup>
 ```bash npm
-npm install -D @e2e-dev/acp @agentclientprotocol/codex-acp
+npm install -D @agentclientprotocol/codex-acp
 ```
 
 ```bash pnpm
-pnpm add -D @e2e-dev/acp @agentclientprotocol/codex-acp
+pnpm add -D @agentclientprotocol/codex-acp
 ```
 
 ```bash bun
-bun add -d @e2e-dev/acp @agentclientprotocol/codex-acp
+bun add -d @agentclientprotocol/codex-acp
 ```
 </CodeGroup>
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
-import { web } from '@e2e-dev/web';
 import { codex } from '@e2e-dev/acp';
 
-export default {
-  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
-  agents: { default: { executor: codex() } },
-} satisfies E2EConfig;
+const executor = codex();
 ```
+
+<Accordion title="Codex のサインインオプション">
+Codex に保存済みのログインがない場合、`codex()` は API キーでサインインできます。Codex は `codex logout` を実行するまでそのログインを保持します。デフォルトのストアは `CODEX_HOME/auth.json` です。新しい `CODEX_HOME` では、Codex がローカルの状態を正しく初期化できるよう、最初のセッションを単独で実行してください。[キーの優先順位とサインインのルール](/reference/environment#model)
+
+`APP_SERVER_LOGS` に空でない値が設定されている場合は、API キーでのサインイン中にアダプターが認証情報をログに書き込むため、保存済みのログインを使ってください。どちらのキーも Codex プロセスに渡さないようにするには、`env: { CODEX_API_KEY: '', OPENAI_API_KEY: '' }` を渡します。
+</Accordion>
+  </Tab>
+  <Tab title="Devin">
+`@e2e-dev/acp` 0.1.6 から利用できます。
+
+最新の Devin CLI をインストールし、`devin` を `PATH` に通します。macOS または Linux では `curl -fsSL https://cli.devin.ai/install.sh | bash` を実行します。Homebrew では `brew install --cask devin-cli` を実行します。`devin auth login` を実行するか、`WINDSURF_API_KEY` を設定します。[Devin CLI インストールガイド](https://docs.devin.ai/cli/)
+
+```ts title="e2e.config.ts"
+import { devin } from '@e2e-dev/acp';
+
+const executor = devin({ model: 'swe' });
+```
+
+`devin()` は `model` を `--model` として渡すため、Devin は `swe` などのファミリー名やエイリアスを解決できます。SWE-2.1 のような特定のモデルには、Devin の `/model` ピッカーに表示される名前を使ってください。Devin が名前を解決できない場合、デフォルトにフォールバックすることがあります。環境変数でモデルを選ぶには、`model` を省略して `DEVIN_MODEL` を設定します。[Devin ACP オプション](https://docs.devin.ai/cli/reference/commands.md#devin-acp)
+
+Devin が e2e ツールに接続できない場合は、`devin update` で更新してください（Homebrew でインストールした場合は `brew upgrade --cask devin-cli`）。
+
+テスト専用の設定を使うには、`devin({ args: ['--config', '/absolute/path/to/devin-e2e.json'], model: 'swe' })` を指定します。設定ファイルでは権限、サブエージェント、設定のインポートを制御できます。[Devin CLI 設定](https://docs.devin.ai/cli/reference/configuration/config-file.md)
+  </Tab>
+  <Tab title="Antigravity">
+`@e2e-dev/acp` 0.1.6 から利用できます。
+
+Antigravity CLI をインストールし、`agy` を `PATH` に通します。[Antigravity CLI インストール](https://antigravity.google/docs/install/?tab=cli)
+
+`agy acp --login` を実行して、エグゼキューター用のサインインを保存します。[Antigravity ACP セットアップ](https://antigravity.google/docs/cli/acp/#quick-start)
+
+```ts title="e2e.config.ts"
+import { antigravity } from '@e2e-dev/acp';
+
+const executor = antigravity();
+```
+  </Tab>
+  <Tab title="その他の ACP エージェント">
+エージェントまたはそのアダプターをインストールし、CLI でサインインするか、認証に使う環境変数を設定します。stdio 上で ACP サーバーを起動するコマンドを確認してください。すでに ACP 対応エディターでそのエージェントを使っている場合は、実行ファイル、引数、環境設定をコピーします。[ACP Registry でエージェントを探す](https://agentclientprotocol.com/get-started/registry)
+
+たとえば起動コマンドが `my-agent --acp` の場合、次の設定を使い、コマンドと引数を自分のものに置き換えます。
+
+```ts title="e2e.config.ts"
+import { acp } from '@e2e-dev/acp';
+
+const executor = acp({ command: 'my-agent', args: ['--acp'] });
+```
+
+`command` には `PATH` 上の実行ファイル名または絶対パスを指定します。各引数は `args` の別々の要素として渡します。エージェントに環境変数の上書きが必要な場合は、`env` で渡してください。e2e はそれらをエージェントに渡す環境に追加します。
+
+エージェントは、セッションを開くときに e2e が提供する MCP サーバーを受け入れる必要があります。エージェントが HTTP 経由の MCP に対応していることを通知した場合、e2e はループバック HTTP を使います。`@e2e-dev/acp` 0.1.6 以降では、それ以外の場合に stdio を使います。エージェントは、e2e が認識できる構造化されたサーバー識別子とツール識別子でツール呼び出しを報告する必要があります。e2e はセッションごとに MCP サーバーへ一意の名前を付けます。[ACP セッションセットアップ](https://agentclientprotocol.com/protocol/v1/session-setup#mcp-servers)
   </Tab>
 </Tabs>
 
-`claudeCode()` と `codex()` は、次のオプションを受け取ります。
+```ts title="e2e.config.ts"
+export default {
+  // Keep your existing targets and settings.
+  agents: { default: { executor } },
+};
+```
+
+<Accordion title="エグゼキューターのオプション">
+`acp()` では、CLI のモデルエイリアスを選ぶために、`args` に CLI のモデルフラグを指定するか、`env` にモデル用の環境変数を指定します。
 
 | オプション | 動作 |
 | --- | --- |
-| `model` | `sonnet` など、エージェントが提供するモデル。提供されていない場合、セッションの開始が失敗し、使えるモデルがエラーに列挙されます。省略するとエージェントのデフォルトを使います。 |
-| `env` | エージェントの環境に追加する変数。 |
-| `system` | 最初のステップで渡すルールに追記するテキスト。 |
-| `name` | レポートに表示するエグゼキューター名。 |
+| `model` | エージェントの ACP セッションオプションから正確な ID を指定します。`devin()` は CLI のモデル名やエイリアスを受け付けます。省略するとエージェントが選択します。 |
+| `args` | `acp()` のコマンドに渡す引数。`devin()` と `antigravity()` では、`acp` の前に渡すグローバル CLI 引数を指定します。 |
+| `env` | エージェントプロセスの環境変数を追加または上書きします。 |
+| `system` | 最初のステップで渡すエージェントのルールに指示を追記します。 |
+| `name` | レポートに表示するエグゼキューターのラベルを設定します。 |
+| `mode` | ACP セッションモードを ID で選択します。`acp()` で利用できます。 |
+| `sessionMeta` | エージェントがドキュメント化しているオプションを ACP セッションメタデータで送信します。`acp()` で利用できます。 |
+</Accordion>
+
+### エージェントがステップを実行できるか確認する
+
+アプリの状態を変更する `agent.act` ステップと、その結果を検証する `expect` を含むテストを選びます。ステップに記録があってもエージェントを起動するため、`--no-cache` を付けて実行します。コマンド内のパスは自分のテストのパスに置き換えてください。[エージェントステップを書く](/quickstart#add-an-agent-step)
+
+<CodeGroup>
+```bash npm
+npx e2e run --no-cache tests/agent.e2e.ts
+```
+
+```bash pnpm
+pnpm exec e2e run --no-cache tests/agent.e2e.ts
+```
+
+```bash bun
+bunx e2e run --no-cache tests/agent.e2e.ts
+```
+</CodeGroup>
+
+<Accordion title="ACP 実行のトラブルシューティング">
+`--debug` を付けると ACP のトランスクリプトがステップの `log` アーティファクトとして保存され、`--trace=on` でトレースを保持できます。
+
+| 表示される症状 | 確認すること |
+| --- | --- |
+| e2e がエージェントを起動できない | プリセット用の CLI またはアダプターをインストールしてください。`acp()` の場合は、エージェントの ACP 起動手順と照らし合わせて `command` と `args` を確認してください。ランナーが異なる `PATH` を使っている場合は、実行ファイルの絶対パスを試してください。 |
+| エージェントがサインアウト状態になっている | e2e を実行するアカウントでエージェントの CLI にサインインするか、ランナー環境にエージェントの API キー変数を設定してください。 |
+| エージェントがそのモデルを提供していない | エラーに一覧表示された ID を使うか、`model` を省略してエージェント自身の CLI オプションで選択してください。 |
+| エージェントがステップツールを見つけられない | CLI のバージョンが ACP クライアントから提供される MCP サーバーに対応しているか確認してください。 |
+| `POLICY_DENIED` | 報告されたツールを確認してください。エージェント自身のツールであれば、エージェントの設定で無効にしてください。e2e のツールであれば、このバージョンの e2e が認識できない形式でエージェントが識別子を報告している可能性があります。 |
+</Accordion>
 
 ### エージェントが使えるもの
 
-エージェントが受け取るのはステップツールだけです。自身のツール（シェルコマンドや Web 検索など）で行った操作は記録されず、再生できません。
+e2e は ACP セッションに一時的な作業ディレクトリを割り当て、ACP のファイルシステムやターミナルへのアクセスは提供しません。エージェントプロセスはランナーの作業ディレクトリで起動します。OS の権限で動作し、自身のツールや設定を読み込むことができます。e2e は、自身の MCP サーバーへの呼び出しまたはツール検出と認識した要求だけを許可します。エージェントが許可を求めずに別のツールを実行したと報告した場合、e2e はステップを失敗させてセッションを閉じます。
 
-- 両プリセットは、エージェント自身のツール、ユーザーの MCP サーバー、シェルコマンド、Web 検索を無効にします。セッションは空の一時ディレクトリで開始され、e2e の ACP クライアントはファイルシステムやターミナルへのアクセスを提供しません。
-- e2e はステップツールの権限要求だけを許可し、他はすべて拒否します。
-- それでもエージェントが自身のツールを実行した場合、e2e はステップを失敗させてセッションを閉じ、後続のステップをクリーンな状態で開始します。
-
-<Accordion title="プリセットごとの分離の詳細">
-- **Claude Code:** ユーザー・プロジェクト・ローカル設定なし、セッション保存なし、権限確認プロンプトの回避なし。
-- **Codex:** 読み取り専用モードで、アプリ、プラグイン、ブラウザ、コンピューター操作、およびシェルスナップショット（環境変数のキーをディスクにコピーしてしまうため）は無効です。Codex がサブエージェントを起動した場合、e2e は他の未許可ツールと同様にステップを失敗させます。
+<Accordion title="エージェントの分離の詳細">
+- **`claudeCode()`** は、組み込みツール、ユーザーおよびプロジェクト設定、ユーザーの MCP サーバー、保存済みセッション、権限確認プロンプトの回避を無効にします。
+- **`codex()`** は読み取り専用モードを使い、シェルコマンド、ユーザーの MCP サーバー、Web 検索、アプリ、プラグイン、ブラウザ、コンピューター操作、シェルスナップショットを無効にします。ただし Codex はサブエージェントを起動できます。
+- **Devin** は設定済みの MCP サーバーを読み込み、検出時にそれらの名前を一覧表示できます。e2e が許可するのは自身のサーバーへの MCP ツール呼び出しだけです。Devin は `read` や `grep` などの読み取り専用ツールを許可を求めずに実行できます。実行できるツールを制限するには、Devin の設定を構成してください。[Devin CLI の権限](https://docs.devin.ai/cli/reference/permissions.md)
+- **Antigravity** は自身のツールと設定を読み込めます。エージェントが直接実行できる操作は CLI の権限で制御されます。[Antigravity の権限](https://antigravity.google/docs/permissions/)
 </Accordion>
 
 ### シークレット

@@ -14,8 +14,18 @@ it('closes the browser a first launch produces when dispose arrives before that 
   const connection = new BrowserConnection();
   const acquiring = connection.acquire({ name: 'chromium', headed: false, timeoutMs: 1_000, chromiumSandbox: true, connect: async () => browser });
   await connection.dispose();
-  await acquiring;
+  // The caller never gets the browser the dispose closed.
+  await expect(acquiring).rejects.toMatchObject({ code: 'INVALID_STATE' });
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('launches nothing for an acquire after dispose, such as a relaunch racing the worker\'s end', async () => {
+  const { browser } = fakeBrowser();
+  const connect = vi.fn(async () => browser);
+  const connection = new BrowserConnection();
+  await connection.dispose();
+  await expect(connection.acquire({ name: 'chromium', headed: false, timeoutMs: 1_000, chromiumSandbox: true, connect })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  expect(connect).not.toHaveBeenCalled();
 });
 
 it('launches once for two callers that ask before the first launch settles', async () => {

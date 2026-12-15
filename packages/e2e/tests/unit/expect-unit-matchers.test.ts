@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
+import { DEFAULT_PASS_OPTIONS } from '@e2e-dev/core/lib/config/validate';
 import { serializeError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
@@ -480,7 +481,7 @@ describe('toThrow', () => {
   });
 
   it('lets test.skip() inside the function skip the test', async () => {
-    const skip = { [Symbol.for('e2e.runtimeSkip.v1')]: true, reason: 'feature unavailable' };
+    const skip = { [Symbol.for('e2e.runtimeSkip.v1')]: true, reason: 'feature unavailable', cause: 'explicit' };
     const skipping = (): never => {
       throw skip;
     };
@@ -645,7 +646,7 @@ describe('resolves', () => {
       const end = new AbortController();
       const cut = new AbortController();
       publishAttempt(
-        { attemptId: 'attempt', owner: 'suite', testKind: 'test', assertionTimeout: 5000, budget: new AttemptBudget(cut.signal, new Deadline(10_000)), soft: new SoftFailures() },
+        { attemptId: 'attempt', testKind: 'test', assertionTimeout: 5000, budget: new AttemptBudget(cut.signal, new Deadline(10_000)), soft: new SoftFailures(), toPass: DEFAULT_PASS_OPTIONS, recordSecondaryError: () => undefined },
         end.signal,
       );
       try {
@@ -678,7 +679,7 @@ describe('resolves', () => {
     const end = new AbortController();
     const cut = new AbortController();
     publishAttempt(
-      { attemptId: 'attempt', owner: 'suite', testKind: 'test', assertionTimeout: 5000, budget: new AttemptBudget(cut.signal, new Deadline(10_000)), soft: new SoftFailures() },
+      { attemptId: 'attempt', testKind: 'test', assertionTimeout: 5000, budget: new AttemptBudget(cut.signal, new Deadline(10_000)), soft: new SoftFailures(), toPass: DEFAULT_PASS_OPTIONS, recordSecondaryError: () => undefined },
       end.signal,
     );
     try {
@@ -814,11 +815,11 @@ describe('resolves and rejects inside a test', () => {
     publishAttempt(
       {
         attemptId: 'attempt',
-        owner: 'suite',
         testKind: 'test',
         assertionTimeout: 5000,
         budget: new AttemptBudget(new AbortController().signal, new Deadline(10_000)),
         soft,
+        toPass: DEFAULT_PASS_OPTIONS, recordSecondaryError: () => undefined,
       },
       end.signal,
     );
@@ -828,7 +829,7 @@ describe('resolves and rejects inside a test', () => {
       await e2eExpect.soft(Promise.resolve(1)).rejects.toThrow();
       await e2eExpect.soft(Promise.resolve(1)).resolves.toBe(1);
       vexpect(await e2eExpect.soft(Promise.resolve('x')).resolves.toMatchSchema(z.number())).toBeUndefined();
-      vexpect(soft.close()?.message.split('\n').slice(0, 4)).toEqual([
+      vexpect(soft.close(String)?.message.split('\n').slice(0, 4)).toEqual([
         '4 soft assertions failed',
         '1. expected 1 to be 2',
         '2. expected 1 not to be 1',
@@ -837,16 +838,5 @@ describe('resolves and rejects inside a test', () => {
     } finally {
       end.abort();
     }
-  });
-});
-
-describe('the new matchers under expect.poll', () => {
-  it('re-reads until a strict or instance matcher holds', async () => {
-    let reads = 0;
-    const read = (): unknown => (++reads < 3 ? { id: 1, note: undefined } : { id: 1 });
-    await e2eExpect.poll(read, { intervals: [1] }).toStrictEqual({ id: 1 });
-    vexpect(reads).toBe(3);
-    await e2eExpect.poll(() => [{ sku: 'a' }], { intervals: [1] }).toContainEqual({ sku: 'a' });
-    await e2eExpect.poll(() => new Order(1), { intervals: [1] }).toBeInstanceOf(Order);
   });
 });

@@ -12,17 +12,18 @@
 
 import { isKeyModifier, KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
-import { asEngineError, TestError } from '../internal/errors.ts';
+import { asEngineError, ConfigurationError, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
 import { sleep } from '../internal/time.ts';
 import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare } from '../internal/geometry.ts';
-import { resolveNavigationUrl } from '../internal/urls.ts';
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, Momentum, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
-import { actionEvent, containerKey, describeAction, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
+import { actionEvent, containerText, describeAction, withinKey, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
 import { describePosition, hasTwinsWithoutTestId } from '../cache/relocate.ts';
+import type { CompletedToolCall } from '../cache/recorder.ts';
+import { jsonWords, plainToolOutput, sanitizeToolInput } from '../cache/tool-call.ts';
 import { appNavigation } from '../cache/route.ts';
-import { isTapActionName, type NodeActionName, type PointActionName, type PointPathActionName, type RecordedAction } from '../cache/trace.ts';
+import { isTapActionName, type DerivedReason, type NodeActionName, type PointActionName, type PointPathActionName, type RecordedAction } from '../cache/trace.ts';
 import { derivedJoinReason, derivedReason } from './derived.ts';
 import { ActionHookError, AgentError, toAgentError } from './error.ts';
 import {
@@ -36,19 +37,35 @@ import {
 import type { AgentContext } from './invocation.ts';
 import type { ObservationFeed, Resolved } from './observation-feed.ts';
 import { resolveScrollTarget } from './scroll-target.ts';
-import type { OperationQueue } from './operation-queue.ts';
+import type { OperationQueue } from '../internal/operation-queue.ts';
 import { instrumentPhase, recordPolicyEvent } from './phases.ts';
 import { describePointAction, describePointDrag, describePointHit, hitTest, POINT_VERBS, type PointProse } from './point-tap.ts';
 import { nodeReading, normalizeReading, pageLanded, pageMoved, readPage, type PageReading } from './reading.ts';
 import { SETTLE_POLL_MS, type AgentObservation, type RedactedNode, type SemanticAgentObservation } from './observation.ts';
 import { authorizeSecretFill } from './secrets.ts';
-import { HELD_STILL_MS, SETTLE_AFTER } from './settle-policy.ts';
+import { changeWaitAfter, HELD_STILL_MS, SETTLE_AFTER } from './settle-policy.ts';
 import type { StepAccounting } from './step-accounting.ts';
 import type { StepTraceSession } from './step-cache.ts';
 import { authorizeUploadPaths } from './upload-paths.ts';
 
 /** Actions available during assertions, shared by every dispatcher. */
 const ASSERTION_ACTIONS = new Set<string>(Object.values(READ_ONLY_GRAMMAR).flat());
+
+/**
+ * What a read-only call a replay may run again hands `runTool`: its input
+ * and the check that the replay can feed that input back through the tool's
+ * schema.
+ */
+export type ToolReplay = {
+  readonly input: unknown;
+  readonly replayable: (stored: JsonValue) => Promise<boolean>;
+};
+
+/** What `navigate` reads a URL against to find its credentials, never navigated to. */
+const CREDENTIAL_PROBE_BASE = 'http://navigate.invalid/';
+
+/** Bare integers in a tool's input below this are never this run's data; see `derivedInput`. */
+const SMALL_INPUT_NUMBER = 1000;
 
 /**
  * How many times a targeted action re-finds its node after the engine reports
@@ -150,9 +167,25 @@ export interface ActionDispatcherOptions {
   readonly onAction?: ActionHook | undefined;
   /** The test's `onBeforeAction` hook, handed each action before it runs. */
   readonly onBeforeAction?: BeforeActionHook | undefined;
-  /** Whether a project tool reads `services`, so its read-only calls still record a trace gap. */
-  readonly serviceTool?: (name: string) => boolean;
+  /**
+   * Whether a trace replay finds this project tool: one of the agent's
+   * configured tools or of this `agent.act` call, under this name. A call
+   * is recorded to replay only then, so a tool an executor brought itself,
+   * which no replay can find, is a gap, whatever its name.
+   */
+  readonly replaysTool?: (name: string) => boolean;
 }
+
+/**
+ * A read-only tool call waiting for its place in the recording, which is the
+ * order the calls started in, not the order they ended in.
+ */
+type QueuedToolCall = {
+  readonly name: string;
+  readonly trace: StepTraceSession | undefined;
+  derived?: DerivedReason;
+  ended?: { readonly completed: CompletedToolCall | undefined };
+};
 
 export class ActionDispatcher {
   /**
@@ -164,6 +197,11 @@ export class ActionDispatcher {
    * rather than a guess.
    */
   readonly actions: ExecutorActions;
+  /** The grammar actions and mutating tool calls running now; see `inFlight`. */
+  private actionsRunning = 0;
+
+  /** Read-only tool calls not yet recorded, in the order they started; see `recordToolCalls`. */
+  private toolCalls: QueuedToolCall[] = [];
 
   /**
    * The step's run of typed values, oldest first and at most
@@ -404,10 +442,21 @@ export class ActionDispatcher {
 
   /**
    * Records project tools through the same budget and operation queue as
-   * grammar actions. A mutating call records a gap in the trace, and so does
-   * a read-only call of a tool that reads `services`.
+   * grammar actions. A call that names its `replay` (`runProjectTool`, a
+   * read-only tool a replay may run again) is recorded as a replayable
+   * `callTool` when a replay can find the step's tools, the input as stored
+   * passes `replay.replayable`, it overlaps no other action or tool call,
+   * and JSON can hold its output with no secret in it, recorded as JSON writes
+   * and reads it back. Any other call, and one that throws, is a replay-ending
+   * `tool` gap, and so is one whose input holds a value that is this run's
+   * data (`derivedInput`), with the rule that said so. The checks run only
+   * while the step records. A trace replay records the calls it runs itself,
+   * the one whose output changed and ended the replay included.
    */
-  runTool<T>(call: { name: string; mutates: boolean }, body: () => Promise<T>): Promise<T> {
+  runTool<T>(
+    call: { name: string; mutates: boolean; replay?: ToolReplay },
+    body: () => Promise<T>,
+  ): Promise<T> {
     const run = async (): Promise<T> => {
       this.accounting.checkpoint();
       if (this.accounting.closed) throw new AgentError('CANCELLED', 'the step has ended');
@@ -417,18 +466,87 @@ export class ActionDispatcher {
         await this.before();
         this.typedRun = [];
       }
+      const trace = this.accounting.replayingTrace ? undefined : this.options.trace();
+      const redact = this.runtime.redact;
+      // Queued before anything awaits, so its place is the order the calls started in.
+      const queued: QueuedToolCall | undefined = call.mutates ? undefined : { name: call.name, trace };
+      if (queued !== undefined) this.toolCalls.push(queued);
       // `typedRun` stays intact for read-only calls so a split code typed
       // before and after one still moves the gap back to its first piece.
-      if (call.mutates || this.options.serviceTool?.(call.name) === true) this.options.trace()?.recordGap(call.name);
-      const name = `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`;
-      const value = await instrumentPhase(this.runtime, { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name }, body);
       if (call.mutates) {
-        this.armAfter('tool');
-        await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));
+        this.cutToolCalls();
+        trace?.recordGap(call.name);
       }
-      return value;
+      const replay = !call.mutates && trace?.recording === true && call.replay !== undefined && this.options.replaysTool?.(call.name) === true ? call.replay : undefined;
+      const name = `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`;
+      let completed: CompletedToolCall | undefined;
+      try {
+        let input: JsonValue | undefined;
+        if (replay !== undefined) {
+          // Taken before the body runs: `execute` may change the object it was handed.
+          const snapshot = sanitizeToolInput(replay.input, redact);
+          const derived = snapshot === undefined ? undefined : this.derivedInput(snapshot);
+          if (queued !== undefined && derived !== undefined) queued.derived = derived;
+          // The schema checks the input as stored, which the replay feeds it.
+          if (snapshot !== undefined && derived === undefined && (await replay.replayable(snapshot))) input = snapshot;
+        }
+        // A read that starts beside an action says nothing of their order: a gap. An action that starts
+        // beside a read records the read as a gap when it starts (`cutToolCalls`).
+        const overlapped = this.actionsRunning > 0;
+        const timed = () => instrumentPhase(this.runtime, { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name }, body);
+        const value = call.mutates ? await this.inFlight(timed) : await timed();
+        const output = input === undefined || overlapped ? undefined : plainToolOutput(value, redact);
+        if (input !== undefined && output !== undefined) completed = { tool: call.name, input, output };
+        if (call.mutates) {
+          this.armAfter({ name: 'tool' });
+          await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));
+        }
+        return value;
+      } finally {
+        // Recorded once it ends, a throw included. A read-only call is no repair after an end-mismatch, even as a gap.
+        if (queued !== undefined) {
+          queued.ended = { completed };
+          this.recordToolCalls();
+        }
+      }
     };
     return call.mutates ? this.queue.run(run) : run();
+  }
+
+  /** Records the queued read-only tool calls that have ended, up to the first still running. */
+  private recordToolCalls(): void {
+    let head = this.toolCalls[0];
+    while (head?.ended !== undefined) {
+      this.toolCalls.shift();
+      head.trace?.recordToolCall(head.name, head.ended.completed, head.derived);
+      head = this.toolCalls[0];
+    }
+  }
+
+  /**
+   * Settles the queue before an action or a mutating tool starts, and as the
+   * step ends. The calls that ended are recorded, and the first still
+   * running is recorded as the gap it will be, since it runs beside this
+   * action or past the verdict. The rest come after that gap and never
+   * replay, but each is still noted as a gap, which decides whether the
+   * entry is kept after a replayed call of the same tool threw.
+   */
+  cutToolCalls(): void {
+    this.recordToolCalls();
+    const cut = this.toolCalls;
+    this.toolCalls = [];
+    for (const call of cut) call.trace?.recordToolCall(call.name, undefined, call.derived);
+  }
+
+  /** Runs one grammar action or mutating tool call, which settles the read-only calls running beside it first. */
+  private async inFlight<T>(body: () => Promise<T>): Promise<T> {
+    this.cutToolCalls();
+    this.actionsRunning += 1;
+    try {
+      return await body();
+    } finally {
+      this.actionsRunning -= 1;
+    }
   }
 
   private get session() {
@@ -731,13 +849,21 @@ export class ActionDispatcher {
     if (typeof url !== 'string' || url.trim() === '') {
       throw new TestError('INVALID_ARGUMENT', 'navigate requires a URL');
     }
-    const resolved = resolveNavigationUrl(url, this.runtime.app.base).url;
-    // The argument is recorded without the app's origin, not the resolved URL:
-    // replay re-resolves it through the same base and scheme rule wherever the app runs then.
-    const recorded = appNavigation(url, this.runtime.app.base?.origin);
+    const trimmed = url.trim();
+    // A credential would land in the step log and the replay cache as typed.
+    // Read against an http base, so a scheme-relative `//user:pass@host` shows
+    // its credentials whatever the app's base is, a file's included.
+    if (URL.canParse(trimmed, CREDENTIAL_PROBE_BASE)) {
+      const parsed = new URL(trimmed, CREDENTIAL_PROBE_BASE);
+      if (parsed.username !== '' || parsed.password !== '') {
+        throw new ConfigurationError('POLICY_DENIED', 'navigate refuses a URL with credentials; configure app.basicAuth instead');
+      }
+    }
     await this.runAction('navigate', async () => {
-      await this.session.app.open(resolved, this.accounting.operation());
-      return { name: 'navigate', url: recorded };
+      // The engine's `navigate` resolves the URL and enforces its scheme policy.
+      await this.session.app.navigate(trimmed, this.accounting.operation());
+      // Recorded without the app's origin, so replay opens the same path wherever the app runs then.
+      return { name: 'navigate', url: appNavigation(trimmed, this.runtime.app.base?.origin) };
     });
   }
 
@@ -793,11 +919,13 @@ export class ActionDispatcher {
     const redaction = { redact: this.runtime.redact, redactCut: this.runtime.redactCut };
     let action: RecordableAction;
     try {
-      action = await instrumentPhase(
-        this.runtime,
-        { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name },
-        body,
-        (committed) => ({ detail: describeAction(committed, redaction).summary }),
+      action = await this.inFlight(() =>
+        instrumentPhase(
+          this.runtime,
+          { api: this.accounting.api, kind: 'engine', phase: 'agent.action', name },
+          body,
+          (committed) => ({ detail: describeAction(committed, redaction).summary }),
+        ),
       );
     } catch (cause) {
       this.accounting.checkpoint(cause);
@@ -809,7 +937,7 @@ export class ActionDispatcher {
     // text on the look in hand took no page and no look, and leaves the mark.
     if (action.name !== 'scrollUntil' || this.verbs.has('scrollTo')) this.actedFrom = this.feed.latest;
     else if (action.screens > 0) this.actedFrom = undefined;
-    this.armAfter(action.name);
+    this.armAfter(action);
     this.recordTrace(action);
     await this.notify(action.name, (fields) => actionEvent(action, { ...fields, summary: describeAction(action, redaction).summary }));
   }
@@ -840,6 +968,25 @@ export class ActionDispatcher {
     }
     if (!keepsTypedRun(action)) this.typedRun = [];
     trace.record(action);
+  }
+
+  /**
+   * The rule that makes a read-only tool's input this run's data, judged on
+   * each string and number in it, not its keys (the tool's own field names),
+   * as a typed value is (`derivedReason`): one read off the screen, a screenshot, or the date would replay last
+   * run's. A value the instruction or the params spell out, `unique()` ones
+   * included, replays, and so does a bare integer under
+   * `SMALL_INPUT_NUMBER`: a page, a limit, or a count is the model's own
+   * choice, and a "1" on screen says nothing of where it came from.
+   */
+  private derivedInput(input: JsonValue): DerivedReason | undefined {
+    const evidence = this.feed.evidence();
+    for (const word of jsonWords(input, { keys: false })) {
+      if (typeof word === 'number' && Number.isInteger(word) && Math.abs(word) < SMALL_INPUT_NUMBER) continue;
+      const reason = derivedReason(String(word), this.options.instruction, this.options.params, evidence);
+      if (reason !== undefined) return reason;
+    }
+    return undefined;
   }
 
   /**
@@ -919,21 +1066,22 @@ export class ActionDispatcher {
    * before. Scrolling to text already settled its final page unless the
    * engine then scrolled that node into view: waiting for another change
    * would wait against the destination screen. An action whose effect the
-   * tree cannot show arms nothing.
+   * tree cannot show, or shows at once (`changeWaitAfter`), arms nothing.
    */
-  private armAfter(name: RecordedAction['name']): void {
-    if (name === 'scrollUntil' && !this.verbs.has('scrollTo')) return;
-    const { changeWaitMs } = SETTLE_AFTER[name];
+  private armAfter(action: RecordableAction | { readonly name: 'tool' }): void {
+    if (action.name === 'scrollUntil' && !this.verbs.has('scrollTo')) return;
+    const changeWaitMs = changeWaitAfter(action, { replaying: this.options.trace()?.replaying === true });
     if (changeWaitMs !== undefined) this.feed.armChange(changeWaitMs);
   }
 
   /**
-   * One action against a resolved node. A node the engine reports stale is
-   * re-found by its descriptor against a fresh capture and the action retried
-   * (`MAX_STALE_RELOCATIONS` times): a list that remounts its rows between
-   * the observation and the action keeps the control on screen under a dead
-   * handle, and the control, not the handle, is what the model asked for. A
-   * descriptor that matches nothing or several nodes fails the action instead.
+   * One action against a resolved node. A node the engine reports stale,
+   * and says the action may be retried on, is re-found by its descriptor
+   * against a fresh capture and the action retried (`MAX_STALE_RELOCATIONS`
+   * times): a list that remounts its rows between the observation and the
+   * action keeps the control on screen under a dead handle, and the control,
+   * not the handle, is what the model asked for. A descriptor that matches
+   * nothing or several nodes fails the action instead.
    */
   private commitTargeted(
     name: GrammarActionName,
@@ -959,7 +1107,8 @@ export class ActionDispatcher {
       try {
         return { ...(await perform(node, observation)), ...placement };
       } catch (cause) {
-        if (asEngineError(cause)?.code !== 'NODE_STALE') throw cause;
+        const engineError = asEngineError(cause);
+        if (engineError?.code !== 'NODE_STALE' || !engineError.retryable) throw cause;
         const relocated = relocations < MAX_STALE_RELOCATIONS ? await this.feed.relocate(node) : undefined;
         if (relocated === undefined) {
           throw new AgentError('LOCATOR_NOT_FOUND', 'the target node left the screen before the action reached it', {
@@ -980,12 +1129,13 @@ export class ActionDispatcher {
    * ran from is marked: that action may have changed the twins.
    */
   private placementOf({ node, observation }: Resolved): Placement {
-    const within = containerKey(node.ref.id, observation.nodes, observation.parents);
+    const whole = containerText(node.ref.id, observation.nodes, observation.parents);
+    const within = whole === undefined ? undefined : withinKey(whole);
     const position = describePosition(node, within, observation.nodes);
     const twinned = hasTwinsWithoutTestId(node, within, observation.nodes);
     const earlier = (position !== undefined || twinned) && observation === this.actedFrom;
     return {
-      ...(within === undefined ? {} : { within }),
+      ...(whole === undefined ? {} : { within: whole }),
       ...(position === undefined ? {} : { position }),
       ...(twinned ? { twinsWithoutTestId: true } : {}),
       ...(earlier ? { countedOnEarlierLook: true } : {}),

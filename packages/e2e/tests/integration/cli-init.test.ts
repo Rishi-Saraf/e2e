@@ -10,6 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { getStaticTOMLValue, parseTOML } from 'toml-eslint-parser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dependencyRange } from '../../src/cli/init/versions.ts';
+import { linkPackageModules, linkWorkspacePackages } from '../helpers/link-workspace.ts';
 
 // Use the built modules, just as config and test imports use the installed packages.
 const loaderModule = '../../dist/config/load.js';
@@ -26,25 +27,17 @@ const { GATEWAYS } = await import(gatewaysModule) as typeof import('../../src/cl
 const execFileAsync = promisify(execFile);
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
-const CONFIG = "import { defineEngine } from 'e2e/engine';\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' }) }] };\n";
+const CONFIG = "import { defineEngine } from 'e2e/engine';\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: async () => ({ open: async () => ({ dispose: async () => {} }), dispose: async () => {} }) }) }] };\n";
 let dir: string;
 
 /** Links workspace packages into the fixture's node_modules, standing in for an install: the runner as `e2e`, everything else under `@e2e-dev`. */
 function linkPackages(...names: readonly string[]): void {
-  for (const name of names) {
-    const target = path.join(dir, 'node_modules', ...(name === 'e2e' ? [name] : ['@e2e-dev', name]));
-    mkdirSync(path.dirname(target), { recursive: true });
-    symlinkSync(path.resolve(PACKAGE_ROOT, '..', name), target, 'junction');
-  }
+  linkWorkspacePackages(dir, ...names);
 }
 
 /** Links provider packages the generated config imports (`ai`, a gateway's provider) from this package's own install. */
 function linkModules(...names: readonly string[]): void {
-  for (const name of names) {
-    const target = path.join(dir, 'node_modules', name);
-    mkdirSync(path.dirname(target), { recursive: true });
-    symlinkSync(path.join(PACKAGE_ROOT, 'node_modules', name), target, 'junction');
-  }
+  linkPackageModules(dir, ...names);
 }
 
 beforeEach(() => {
@@ -137,6 +130,16 @@ describe('initializing standalone projects', () => {
     expect(readFileSync(path.join(dir, '.mcp.json'), 'utf8')).toBe(original);
   });
 
+  it('collects the generated example when bare imports also resolve against the tests directory', async () => {
+    mkdirSync(path.join(dir, 'tests'));
+    writeFileSync(path.join(dir, 'tests/tsconfig.json'), JSON.stringify({ compilerOptions: { paths: { '*': ['./*'] } } }));
+    await execFileAsync(process.execPath, [CLI, 'init', '--yes', '--gateway', 'none', '--skills', 'none', '--mcp', 'none', '--no-install'], { cwd: dir });
+    linkPackages('e2e', 'web');
+
+    const { stdout } = await execFileAsync(process.execPath, [CLI, 'list'], { cwd: dir });
+    expect(stdout).toContain('app opens');
+  });
+
   it.each([undefined, 'http://localhost:4173'])(
     'loads the generated config and collects its example with APP_URL=%s',
     async (appUrl) => {
@@ -189,6 +192,7 @@ describe('initializing standalone projects', () => {
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
     mkdirSync(path.join(dir, 'tests'));
+    writeFileSync(path.join(dir, 'tests', 'e2e-fixtures.ts'), scaffold.fixture);
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'mobile');
     linkModules('ai');
@@ -215,6 +219,7 @@ describe('initializing standalone projects', () => {
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
     mkdirSync(path.join(dir, 'tests'));
+    writeFileSync(path.join(dir, 'tests', 'e2e-fixtures.ts'), scaffold.fixture);
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'web', 'mobile');
 
@@ -347,6 +352,14 @@ describe('initializing standalone projects', () => {
     await expect(execFileAsync(process.execPath, [CLI, 'run'], { cwd: dir })).rejects.toMatchObject({
       code: 2,
       stdout: expect.stringMatching(
+        /Cannot find package 'e2e' imported from [\s\S]*?e2e is declared in \S+package\.json but is not installed: run pnpm install/,
+      ),
+    });
+    // Once e2e itself is present, the missing engine package still gets the install hint.
+    linkPackages('e2e', 'core');
+    await expect(execFileAsync(process.execPath, [CLI, 'run'], { cwd: dir })).rejects.toMatchObject({
+      code: 2,
+      stdout: expect.stringMatching(
         /Cannot find package '@e2e-dev\/web' imported from [\s\S]*?@e2e-dev\/web is declared in \S+package\.json but is not installed: run pnpm install/,
       ),
     });
@@ -372,7 +385,7 @@ describe('initializing standalone projects', () => {
     writeFileSync(path.join(dir, 'package.json'), '{}');
     writeFileSync(
       path.join(dir, config),
-      "import { defineEngine } from 'e2e/engine';\n/** @type {import('e2e').E2EConfig} */\nexport default { tests: 'tests/**/*.e2e.js', targets: [{ name: 'local', engine: defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' }) }] };\n",
+      "import { defineEngine } from 'e2e/engine';\n/** @type {import('e2e').E2EConfig} */\nexport default { tests: 'tests/**/*.e2e.js', targets: [{ name: 'local', engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: async () => ({ open: async () => ({ dispose: async () => {} }), dispose: async () => {} }) }) }] };\n",
     );
     mkdirSync(path.join(dir, 'tests'));
     writeFileSync(path.join(dir, 'tests', 'example.e2e.js'), "import { expect, test } from 'e2e';\n\ntest('plain JavaScript', () => {\n  expect(1 + 1).toBe(2);\n});\n");

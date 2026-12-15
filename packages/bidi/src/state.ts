@@ -1,18 +1,25 @@
 /**
- * Saved sessions: what a setup test's `session.save` keeps of the attempt
+ * Saved sessions: what a setup test's `session.save` keeps of a handle
  * and an ordinary test's restore puts back. The snapshot holds the user
  * context's cookies, `httpOnly` ones included, and the `localStorage` of
- * every origin an open tab shows. Restoring replaces the attempt's whole
- * user context, never merges into it. The harness owns the snapshot once
- * `capture` returns; nothing here keeps, logs, or prints it.
+ * every origin an open tab shows, as a JSON `Blob`. Restoring replaces the
+ * handle's whole user context, never merges into it. The harness owns the
+ * bytes once `storage.get` returns; nothing here keeps, logs, or prints them.
  */
 
-import { EngineError, type EngineState } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError, type EngineStorageData } from '@e2e-dev/core/engine';
 import type { Network, Storage } from 'webdriver-bidi-protocol';
 import { BidiError, type BidiConnection } from './protocol/connection.ts';
 
 const STATE_FORMAT = 'e2e-bidi-storage';
 const STATE_VERSION = 1;
+
+/** The snapshot as JSON: its format and version, and its data. */
+interface StoredEnvelope {
+  readonly format: typeof STATE_FORMAT;
+  readonly version: typeof STATE_VERSION;
+  readonly data: StoredState;
+}
 
 /** The snapshot's data. */
 interface StoredState {
@@ -21,7 +28,7 @@ interface StoredState {
 }
 
 /** Captures the user context's cookies and the `localStorage` of each origin the `contexts` show. */
-export async function captureState(connection: BidiConnection, userContext: string, contexts: readonly string[]): Promise<EngineState> {
+export async function captureState(connection: BidiConnection, userContext: string, contexts: readonly string[]): Promise<EngineStorageData> {
   const { cookies } = await connection.send('storage.getCookies', { partition: { type: 'storageKey', userContext } });
   const origins = new Map<string, (readonly [string, string])[]>();
   for (const context of contexts) {
@@ -48,16 +55,24 @@ export async function captureState(connection: BidiConnection, userContext: stri
     })),
     origins: [...origins].map(([origin, localStorage]) => ({ origin, localStorage })),
   };
-  return { format: STATE_FORMAT, version: STATE_VERSION, data };
+  const envelope: StoredEnvelope = { format: STATE_FORMAT, version: STATE_VERSION, data };
+  return { data: new Blob([JSON.stringify(envelope)], { type: 'application/json' }) };
 }
 
-/** The data of a snapshot this engine wrote, or `INVALID_STATE` for any other, without echoing its contents. */
-export function readState(state: EngineState): StoredState {
-  if (state.format !== STATE_FORMAT || state.version !== STATE_VERSION) {
-    throw new EngineError('INVALID_STATE', `unsupported state format ${state.format}@${String(state.version)}`, { retryable: false });
+/** The data of the snapshot bytes this engine wrote, or `SESSION_INVALID` for any other, without echoing its contents. */
+export function readState(bytes: Uint8Array): StoredState {
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  } catch {
+    throw new ConfigurationError('SESSION_INVALID', 'the saved session is not a bidi storage snapshot');
   }
-  if (!isStoredState(state.data)) throw new EngineError('INVALID_STATE', 'the saved session is not a bidi storage snapshot', { retryable: false });
-  return state.data;
+  const { format, version, data } = (typeof envelope === 'object' && envelope !== null ? envelope : {}) as Partial<Record<'format' | 'version' | 'data', unknown>>;
+  if (format !== STATE_FORMAT || version !== STATE_VERSION) {
+    throw new ConfigurationError('SESSION_INVALID', `unsupported state format ${typeof format === 'string' ? format : 'unknown'}@${typeof version === 'number' ? String(version) : 'unknown'}`);
+  }
+  if (!isStoredState(data)) throw new ConfigurationError('SESSION_INVALID', 'the saved session is not a bidi storage snapshot');
+  return data;
 }
 
 /** What the browser needs to seed one origin's storage: a tab of the user context to load it in, and a way to close that tab. */

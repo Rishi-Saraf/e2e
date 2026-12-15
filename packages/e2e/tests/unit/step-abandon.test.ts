@@ -101,7 +101,7 @@ describe('StepRecorder.abandonRunning', () => {
     steps.owner = 'the fixture "account" setup';
     const inFixture = steps.run('app', 'app.reload', '', () => left.promise);
     steps.owner = 'the test body';
-    await steps.run('app', 'app.back', '', async () => {});
+    await steps.run('app', 'screen.back', '', async () => {});
 
     expect(steps.abandonRunning()?.message).toBe(notAwaited('the beforeEach hook', 'app.open "/" and 1 more'));
     expect(steps.all().map((step) => step.error?.message)).toEqual([

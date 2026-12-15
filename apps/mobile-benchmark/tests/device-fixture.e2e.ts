@@ -1,8 +1,9 @@
 /**
- * The `device` methods no scenario flow needs, each with something the app
+ * The device methods on `context` no scenario flow needs, each with something the app
  * shows or the fixture reads back: the Control Inventory screen prints the
- * color scheme and the orientation, the home list is where a relaunch lands,
- * and `foregroundApp` says which app is in front.
+ * color scheme, the orientation, and the user defaults it launched with, the
+ * home list is where a relaunch lands, and `foregroundApp` says which app is
+ * in front.
  */
 
 import { BUILDS, expect, openScenario, test } from './fixtures.ts';
@@ -13,58 +14,92 @@ const APP_ID = 'dev.e2e.benchmark';
 const MISSING_ID = 'dev.e2e.benchmark.missing';
 
 test.describe('device fixture', () => {
-  test.beforeEach(async ({ app, device, screen }) => {
-    await openScenario({ app, device, screen }, 'Control Inventory');
+  test.beforeEach(async ({ context }) => {
+    await openScenario(context, 'Control Inventory');
   });
 
   // Only the iOS build follows the system appearance (`ios.userInterfaceStyle`
   // in app.json); the Android build stays light.
-  test('setAppearance flips the color scheme the app reads', { platforms: ['ios'] }, async ({ device, screen }) => {
+  test('setAppearance flips the color scheme the app reads', { platforms: ['ios'] }, async ({ context, screen }) => {
     const scheme = screen.getByTestId('color-scheme');
     await expect(scheme).toHaveText('scheme: light');
     try {
-      await device.setAppearance('dark');
+      await context.setAppearance('dark');
       await expect(scheme).toHaveText('scheme: dark');
     } finally {
-      await device.setAppearance('light');
+      await context.setAppearance('light');
     }
     await expect(scheme).toHaveText('scheme: light');
   });
 
-  test('setOrientation rotates the window and viewport dimensions', async ({ device, screen }) => {
+  test('setOrientation rotates the window and viewport dimensions', async ({ context, screen }) => {
     const orientation = screen.getByTestId('orientation');
     await expect(orientation).toHaveText('orientation: portrait');
-    const portrait = await device.viewport();
+    const portrait = await context.viewport();
     expect(Number.isFinite(portrait.width)).toBe(true);
     expect(Number.isFinite(portrait.height)).toBe(true);
     expect(portrait.width).toBeGreaterThan(0);
     expect(portrait.height).toBeGreaterThan(portrait.width);
     try {
-      await device.setOrientation('landscape-left');
+      await context.setOrientation('landscape-left');
       await expect(orientation).toHaveText('orientation: landscape');
-      expect(await device.viewport()).toEqual({ width: portrait.height, height: portrait.width });
+      expect(await context.viewport()).toEqual({ width: portrait.height, height: portrait.width });
     } finally {
-      await device.setOrientation('portrait');
+      await context.setOrientation('portrait');
     }
     await expect(orientation).toHaveText('orientation: portrait');
-    expect(await device.viewport()).toEqual(portrait);
+    expect(await context.viewport()).toEqual(portrait);
   });
 
   // Android 14 and later ship no shell command for the clipboard service, so
   // agent-device refuses both calls on the emulator as unsupported; its own
   // advice is to paste into a field and read that. The text is new each run:
   // a write that does nothing reads back the last run's text, not an error.
-  test('the clipboard reads back what was written', { platforms: ['ios'] }, async ({ device }) => {
+  test('the clipboard reads back what was written', { platforms: ['ios'] }, async ({ context }) => {
     const text = `e2e clipboard ${Date.now()}`;
-    await device.setClipboard(text);
-    expect(await device.clipboard()).toBe(text);
+    await context.setClipboard(text);
+    expect(await context.clipboard()).toBe(text);
   });
 
-  test('home leaves the app, openApp brings it back where it was', async ({ device, screen }) => {
-    expect((await device.foregroundApp()).bundleId).toBe(APP_ID);
-    await device.home();
-    await device.openApp(APP_ID);
-    expect((await device.foregroundApp()).bundleId).toBe(APP_ID);
+  // An iOS app reads its locale when it launches, so the app is closed and
+  // opened again after setLocale. The Device section prints the locale the
+  // app launched in. The app ships English only, so iOS keeps its language
+  // and takes the region: fr-FR reaches it as en-FR. The target region is
+  // picked to differ from the one the simulator starts in. iOS only for now.
+  let startingLocale: string | undefined;
+
+  test('setLocale relaunches the app in the new locale', { platforms: ['ios'] }, async ({ context, screen }) => {
+    const locale = screen.getByTestId('locale');
+    await screen.getByTestId('tab-device').tap();
+    await expect(locale).toHaveText(/^locale: [a-z]{2,3}(-[A-Za-z0-9]+)*$/);
+    startingLocale = ((await locale.textContent()) ?? '').trim();
+    const [target, expected] = startingLocale === 'locale: en-FR' ? ['de-DE', 'en-DE'] : ['fr-FR', 'en-FR'];
+    await context.setLocale(target);
+    await openScenario(context, 'Control Inventory');
+    await screen.getByTestId('tab-device').tap();
+    await expect(locale).toHaveText(`locale: ${expected}`);
+  });
+
+  // e2e restores the device's locale when the attempt above ends, so this
+  // attempt, a later one, starts on the restored device when it runs on the
+  // same worker, where `startingLocale` is set. On another worker, or run
+  // alone (`--grep`), there is no starting locale to compare with and it only
+  // checks that neither locale the test above sets is left behind.
+  test('the next test returns to the locale the device started in', { platforms: ['ios'] }, async ({ screen }) => {
+    const locale = screen.getByTestId('locale');
+    await screen.getByTestId('tab-device').tap();
+    if (startingLocale === undefined) {
+      await expect(locale).not.toHaveText(/^locale: en-(FR|DE)$/);
+    } else {
+      await expect(locale).toHaveText(startingLocale);
+    }
+  });
+
+  test('home leaves the app, app.open brings it back where it was', async ({ app, context, screen }) => {
+    expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
+    await context.home();
+    await app.open();
+    expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('inventory-header')).toBeVisible();
   });
 
@@ -72,17 +107,17 @@ test.describe('device fixture', () => {
   // session, surface: app) and refuses a device selector without one, so on
   // iOS home() leaves foregroundApp() naming the pinned app; Android reads
   // the device's foreground activity.
-  test('foregroundApp sees the home screen after home()', { platforms: ['android'] }, async ({ device }) => {
-    await device.home();
-    expect((await device.foregroundApp()).bundleId).not.toBe(APP_ID);
+  test('foregroundApp sees the home screen after home()', { platforms: ['android'] }, async ({ context }) => {
+    await context.home();
+    expect((await context.foregroundApp()).bundleId).not.toBe(APP_ID);
   });
 
   // The close names the app, so agent-device terminates it before ending the
   // session; a bare close would leave it running and openApp would resume it here.
-  test('closeApp then openApp relaunches on the home list', async ({ device, screen }) => {
-    await device.closeApp();
-    await device.openApp(APP_ID);
-    expect((await device.foregroundApp()).bundleId).toBe(APP_ID);
+  test('closeApp then openApp relaunches on the home list', async ({ app, context, screen }) => {
+    await app.close();
+    await app.open();
+    expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('Login Form')).toBeVisible();
     await expect(screen.getByTestId('inventory-header')).toBeHidden();
   });
@@ -90,18 +125,19 @@ test.describe('device fixture', () => {
   // closeApp ends agent-device's session, so what follows reaches this
   // worker's device only by naming it. CI boots two iOS simulators, where a
   // command that named none failed with "2 devices match this request equally".
-  test('closeApp leaves the next commands on the same device', async ({ app, device, platform, screen }) => {
-    await device.closeApp();
-    if (platform === 'ios') await device.clearKeychain();
-    await app.clearState();
-    expect((await device.foregroundApp()).bundleId).toBe(APP_ID);
+  test('closeApp leaves the next commands on the same device', async ({ app, context, platform, screen }) => {
+    await app.close();
+    if (platform === 'ios') await context.clearKeychain();
+    await context.storage.clear();
+    await app.open();
+    expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('Login Form')).toBeVisible();
   });
 
   // The reference promises APP_NOT_OPEN for a lost session.
-  test('foregroundApp after closeApp reports the closed session as APP_NOT_OPEN', async ({ device }) => {
-    await device.closeApp();
-    const lost = await device.foregroundApp().then(
+  test('foregroundApp after closeApp reports the closed session as APP_NOT_OPEN', async ({ app, context }) => {
+    await app.close();
+    const lost = await context.foregroundApp().then(
       () => undefined,
       (error: unknown) => error as { code?: string },
     );
@@ -114,8 +150,8 @@ test.describe('device fixture', () => {
   // a custom-scheme link at an "Open in “e2e Benchmark”?" prompt (it did on
   // a freshly booted one, not on the runs after), so the prompt is answered
   // only while it shows.
-  test('openLink opens the scenario a deep link names', async ({ device, screen }) => {
-    await device.openLink('e2e-benchmark://login-form');
+  test('openLink opens the scenario a deep link names', async ({ context, screen }) => {
+    await screen.navigate('e2e-benchmark://login-form');
     const prompt = screen.getByRole('button', 'Open');
     const email = screen.getByTestId('email-input');
     await expect
@@ -124,45 +160,69 @@ test.describe('device fixture', () => {
         return email.isVisible();
       }, { timeout: 10_000 })
       .toBe(true);
-    expect((await device.foregroundApp()).bundleId).toBe(APP_ID);
+    expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('inventory-header')).toBeHidden();
   });
 
-  test('isAppInstalled finds the app under test and no app that is absent', async ({ device }) => {
-    expect(await device.isAppInstalled()).toBe(true);
-    expect(await device.isAppInstalled(APP_ID)).toBe(true);
-    expect(await device.isAppInstalled(MISSING_ID)).toBe(false);
-    expect(await device.uninstallApp(MISSING_ID)).toBe(false);
+  // A normal launch passes no arguments, so the line stays off the screen
+  // on both platforms (Android has no user defaults for the app to read).
+  test('Control Inventory shows no launch arguments on a normal launch', async ({ screen }) => {
+    await expect(screen.getByTestId('inventory-header')).toBeVisible();
+    await expect(screen.getByTestId('launch-arguments')).toBeHidden();
+  });
+
+  // Named launch arguments reach an iOS app as `-name value` user defaults,
+  // in the encoding the mobile reference's table documents: a string the
+  // plist parser would misread (one that reads as an array, such as
+  // `(draft)`, or a leading `-` that reads as the next flag) gets quotes,
+  // `true` becomes YES, and a list becomes a plist array, with quotes on an
+  // item that holds a space. Control Inventory prints the user defaults it
+  // reads.
+  test('openApp hands named launch arguments to the app as user defaults', { platforms: ['ios'] }, async ({ app, context }) => {
+    await openScenario(context, 'Control Inventory', async () => {
+      await app.close();
+      await app.open({ launchArguments: { e2eQuoted: '(draft)', e2eFlag: true, e2eCount: -1, e2eList: ['fr', 'a b'] } });
+    });
+    await expect(context.screen.getByTestId('launch-arguments')).toHaveText(
+      'e2eQuoted="(draft)" e2eFlag="YES" e2eCount="-1" e2eList=["fr","a b"]',
+    );
+  });
+
+  test('isAppInstalled finds the app under test and no app that is absent', async ({ app }) => {
+    expect(await app.isInstalled()).toBe(true);
+    expect(await app.isInstalled(APP_ID)).toBe(true);
+    expect(await app.isInstalled(MISSING_ID)).toBe(false);
+    expect(await app.uninstall(MISSING_ID)).toBe(false);
   });
 
   // Removing the app under test needs its build to put it back, which only a
   // run that names one has (CI always does); the next test opens it fresh.
-  test('uninstallApp removes the app until installApp puts it back', async ({ device, platform, screen }) => {
+  test('uninstallApp removes the app until installApp puts it back', async ({ app, context, platform, screen }) => {
     test.skip(BUILDS[platform] === undefined, 'no build to reinstall the app from');
     // The reinstall runs whatever fails, so the tests after this one still find the app.
     try {
-      expect(await device.uninstallApp()).toBe(true);
-      expect(await device.isAppInstalled()).toBe(false);
+      expect(await app.uninstall()).toBe(true);
+      expect(await app.isInstalled()).toBe(false);
     } finally {
-      await device.installApp();
+      await app.install();
     }
-    expect(await device.isAppInstalled()).toBe(true);
-    await device.openApp(APP_ID, { relaunch: true });
-    expect((await device.foregroundApp()).bundleId).toBe(APP_ID);
+    expect(await app.isInstalled()).toBe(true);
+    await app.open();
+    expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('Login Form')).toBeVisible();
   });
 
-  test('device.back pops the scenario', async ({ device, screen }) => {
-    await device.back();
+  test('device.back pops the scenario', async ({ screen }) => {
+    await screen.back();
     await expect(screen.getByTestId('Control Inventory')).toBeVisible();
     await expect(screen.getByTestId('inventory-header')).toBeHidden();
   });
 
   // The client is bound to this worker's session, so a raw call reads the
   // screen this test is on, on the device the engine booted.
-  test('unstable_raw reaches the test session through the raw driver', async ({ device, platform }) => {
-    const { client, session, deviceId, deviceName } = device.unstable_raw;
-    expect(platform).toBe(device.unstable_raw.platform);
+  test('unstable_raw reaches the test session through the raw driver', async ({ context, platform }) => {
+    const { client, session, deviceId, deviceName } = context.unstable_raw;
+    expect(platform).toBe(context.unstable_raw.platform);
     const own = (await client.sessions.list()).find((entry) => entry.name === session);
     expect(own?.device).toMatchObject({ id: deviceId, name: deviceName });
     const { nodes } = await client.capture.snapshot({});
@@ -181,7 +241,7 @@ test.describe('device fixture', () => {
   // so Wi-Fi off hands the app over to cellular; only airplane mode cuts both.
   // A radio that comes back re-associates and validates before Android makes
   // it the default network again, 5.5 s for Wi-Fi on an idle emulator.
-  test('setNetwork and setAirplaneMode change what the app sees', { platforms: ['android'] }, async ({ device, screen }) => {
+  test('setNetwork and setAirplaneMode change what the app sees', { platforms: ['android'] }, async ({ context, screen }) => {
     const reconnect = { timeout: 30_000 };
     await screen.getByTestId('tab-device').tap();
     const network = screen.getByTestId('network-state');
@@ -189,15 +249,15 @@ test.describe('device fixture', () => {
     await expect(network).toHaveText('network: connected');
     await expect(type).toHaveText('network type: wifi', reconnect);
     try {
-      await device.setNetwork('offline');
+      await context.setNetwork('offline');
       await expect(type).toHaveText(/^network type: (cellular|none)$/);
-      await device.setNetwork('online');
+      await context.setNetwork('online');
       await expect(type).toHaveText('network type: wifi', reconnect);
-      await device.setAirplaneMode(true);
+      await context.setAirplaneMode(true);
       await expect(network).toHaveText('network: disconnected');
     } finally {
-      await device.setAirplaneMode(false);
-      await device.setNetwork('online');
+      await context.setAirplaneMode(false);
+      await context.setNetwork('online');
     }
     await expect(type).toHaveText('network type: wifi', reconnect);
   });
@@ -207,10 +267,10 @@ test.describe('device fixture', () => {
   // On Android clearLocation switches location services off and the emulator
   // keeps that across runs; setLocation switches them back on first, and the
   // first fix after that takes the emulator's provider a while to produce.
-  test('setLocation and clearLocation change what the app reads', async ({ device, screen }) => {
+  test('setLocation and clearLocation change what the app reads', async ({ context, screen }) => {
     await screen.getByTestId('tab-device').tap();
     // Granted up front, so the read never waits on the system's permission dialog.
-    await device.setPermission('location', 'grant');
+    await context.setPermission('location', 'grant');
     const read = screen.getByTestId('read-location');
     const status = screen.getByTestId('location-status');
     // Switching device location off can make Play services put its "No
@@ -231,12 +291,12 @@ test.describe('device fixture', () => {
         .toMatch(expected);
     };
     try {
-      await device.setLocation({ latitude: 52.2297, longitude: 21.0122 });
+      await context.setLocation({ latitude: 52.2297, longitude: 21.0122 });
       await readsBack(/^location: 52\.2297, 21\.0122$/);
-      await device.setLocation({ latitude: 37.7749, longitude: -122.4194 });
+      await context.setLocation({ latitude: 37.7749, longitude: -122.4194 });
       await readsBack(/^location: 37\.7749, -122\.4194$/);
     } finally {
-      await device.clearLocation();
+      await context.clearLocation();
     }
     // Android has no provider left and errors; iOS clears the simulated fix together with the app's authorization.
     await readsBack(/^location: (unavailable|permission denied)/);
@@ -246,24 +306,24 @@ test.describe('device fixture', () => {
   // fingerprint are enrolled by hand, so only the simulator's Face ID runs.
   // The status reads "authenticating" before the system sheet listens, and a
   // match posted to no sheet is dropped, so the match repeats until one lands.
-  test('enrollBiometrics and setBiometrics answer a biometric prompt', { platforms: ['ios'] }, async ({ device, screen }) => {
+  test('enrollBiometrics and setBiometrics answer a biometric prompt', { platforms: ['ios'] }, async ({ context, screen }) => {
     await screen.getByTestId('tab-device').tap();
     const status = screen.getByTestId('biometrics-status');
-    await device.enrollBiometrics('faceid', true);
+    await context.enrollBiometrics('faceid', true);
     try {
       await screen.getByTestId('unlock-biometrics').tap();
       await expect(status).toHaveText('biometrics: authenticating');
       await expect
         .poll(
           async () => {
-            await device.setBiometrics('faceid', 'match');
+            await context.setBiometrics('faceid', 'match');
             return status.textContent();
           },
           { timeout: 10_000 },
         )
         .toBe('biometrics: unlocked');
     } finally {
-      await device.enrollBiometrics('faceid', false);
+      await context.enrollBiometrics('faceid', false);
     }
   });
 
@@ -271,18 +331,18 @@ test.describe('device fixture', () => {
   // tree reads its sliders. The second press lowers the level again (one step
   // below where it started if it started at the top); no test reads it. The
   // panel hides itself a few seconds later, before the next test taps.
-  test('pressButton shows the volume panel on Android', { platforms: ['android'] }, async ({ device, screen }) => {
+  test('pressButton shows the volume panel on Android', { platforms: ['android'] }, async ({ context, screen }) => {
     const media = screen.getByRole('slider', { name: 'Media' });
-    await device.pressButton('volume-up');
+    await context.pressButton('volume-up');
     await expect(media).toBeVisible();
-    await device.pressButton('volume-down');
+    await context.pressButton('volume-down');
     await expect(media).toBeHidden({ timeout: 10_000 });
   });
 
   // XCUIDevice has no volume press on a simulator, so agent-device refuses
   // before it sends anything.
-  test('pressButton is refused on an iOS simulator', { platforms: ['ios'] }, async ({ device }) => {
-    const refused = await device.pressButton('volume-up').then(() => undefined, (error: unknown) => error);
+  test('pressButton is refused on an iOS simulator', { platforms: ['ios'] }, async ({ context }) => {
+    const refused = await context.pressButton('volume-up').then(() => undefined, (error: unknown) => error);
     expect(refused).toHaveProperty('code', 'UNSUPPORTED_CAPABILITY');
   });
 });

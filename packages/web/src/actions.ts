@@ -1,9 +1,10 @@
 /** Locator action dispatch for the Playwright engine. */
 
 import type { ElementHandle, Page } from 'playwright-core';
-import { Deadline, EngineError, pollCondition, TestError, type KeyModifier, type LocatorAction, type NodeRef, type PointerAction, type ViewportPoint } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, pollCondition, TestError, type KeyModifier, type LocatorAction, type NodeRef, type PointerAction, type SelectOption, type ViewportPoint } from '@e2e-dev/core/engine';
 import {
   asActionable,
+  describe,
   isClassified,
   isNavigationRace,
   isPwTimeout,
@@ -479,22 +480,57 @@ function redactSensitive(text: string, action: LocatorAction): string {
   return text.replaceAll(action.value, '[redacted]');
 }
 
-/** A call-log line naming what kept a node from being acted on: an element over it, or a state it never reached. */
-const BLOCKER_PATTERN = /^element is (?:not (?:visible|enabled|stable|editable)|outside of the viewport)$| intercepts pointer events$/i;
+/** A call-log line naming what kept a node from being acted on: an element over it, a state it never reached, or a disabled option to select. */
+const BLOCKER_PATTERN =
+  /^element is (?:not (?:visible|enabled|stable|editable)|outside of the viewport|inert)$|^option being selected is not enabled$| intercepts pointer events$/i;
 
 /**
- * Playwright's timeout cut to its headline and the last blocker its call log
- * names: `<div data-popover>… intercepts pointer events` says what to close,
- * where the whole log repeats it once per retry, thousands of characters a
- * report prints and the agent pays for as model input. A log without a
- * blocker is kept whole.
+ * A fractional timeout in the headline Playwright writes for an API call,
+ * `<call>: Timeout <ms>ms exceeded`. `scrollIntoViewIfNeeded` on a locator
+ * resolves the element first and hands the element call the time left on a
+ * float clock, which its timeout error prints as is:
+ * `Timeout 1622.4099999999999ms`. Only the headline matches: the call log
+ * below it quotes page text and locators.
  */
-function actionabilitySummary(text: string): string {
+const FRACTIONAL_TIMEOUT_PATTERN = /^([\w.]+: Timeout )(\d+\.\d+)(ms exceeded)/;
+
+/**
+ * A Playwright timeout's text with the fractional timeout in its headline
+ * rounded up to whole milliseconds.
+ */
+function roundTimeoutHeadline(text: string): string {
+  return text.replace(
+    FRACTIONAL_TIMEOUT_PATTERN,
+    (_match, head: string, ms: string, tail: string) => `${head}${Math.ceil(Number(ms))}${tail}`,
+  );
+}
+
+/**
+ * The last blocker in Playwright's call log explains the timeout. A select
+ * can become disabled after a missing option, or vice versa. Keep the log
+ * for a missing option or an unknown blocker, and condense repeated
+ * actionability failures to the headline and the blocker.
+ */
+function actionabilitySummary(text: string, action: LocatorAction): string {
   const [headline = text, ...log] = text.split('\n');
-  const blocker = log
-    .map((line) => line.trim().replace(/^- /, ''))
-    .findLast((line) => BLOCKER_PATTERN.test(line));
-  return blocker === undefined ? text : `${headline} ${blocker}`;
+  const prefix = `${action.kind} did not become actionable in time: `;
+  for (const line of log.toReversed()) {
+    const entry = line.trim();
+    if (action.kind === 'selectOption' && entry === '- did not find some options') {
+      return `selectOption found no option ${wantedOption(action.value)}: ${text}`;
+    }
+    const blocker = entry.replace(/^- /, '');
+    if (BLOCKER_PATTERN.test(blocker)) return `${prefix}${headline} ${blocker}`;
+  }
+  return prefix + text;
+}
+
+/** What `selectOption` was asked for, in the words of the headline: `labeled "Poland"`, `with value "pl"`, `at index 9`. */
+function wantedOption(value: SelectOption): string {
+  if (typeof value === 'string') return `labeled ${describe(value)}`;
+  if (value.index !== undefined) return `at index ${describe(value.index)}`;
+  if (value.value !== undefined) return `with value ${describe(value.value)}`;
+  return `labeled ${describe(value.label)}`;
 }
 
 /**
@@ -540,11 +576,10 @@ export function classifyActionError(rawCause: unknown, action: LocatorAction): E
         { retryable: false, cause },
       );
     }
-    return new EngineError(
-      'NOT_ACTIONABLE',
-      `${action.kind} did not become actionable in time: ${actionabilitySummary(text)}`,
-      { retryable: false, cause },
-    );
+    // Rounded after redaction, and only on Playwright's own timeout: page
+    // text that merely reads like one keeps its digits.
+    const shown = isPwTimeout(rawCause) ? roundTimeoutHeadline(text) : text;
+    return new EngineError('NOT_ACTIONABLE', actionabilitySummary(shown, action), { retryable: false, cause });
   }
   if (/not an? <?(input|checkbox|radio|select)|not editable|not checkable/i.test(text)) {
     return new EngineError('NOT_ACTIONABLE', text, { retryable: false, cause });

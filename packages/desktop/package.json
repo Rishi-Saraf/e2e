@@ -52,7 +52,7 @@
     "test:unit": "vitest run tests/unit"
   },
   "dependencies": {
-    "@swc/anyfiles-image": "0.2.2"
+    "@swc/anyfiles-image": "0.3.1"
   },
   "optionalDependencies": {
     "@e2e-dev/desktop-darwin-arm64": "workspace:*",
@@ -70,7 +70,7 @@
   },
   "devDependencies": {
     "@e2e-dev/core": "workspace:*",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "e2e": "workspace:*",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

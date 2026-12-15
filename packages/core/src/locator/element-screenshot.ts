@@ -5,7 +5,7 @@ import type { LocatorExpression, SemanticNode, ViewportSize } from '../engine/su
 import { asEngineError, TestError } from '../internal/errors.ts';
 import { cutScreenshotFile } from '../internal/screenshot-region.ts';
 import { pollReads, type ReadWindow } from '../internal/time.ts';
-import { artifactFile } from '../run/artifacts.ts';
+import { artifactFile, requireScreenshot } from '../run/artifacts.ts';
 import { isNodeVisible, locatorDetails, translateLocatorError, type LocatorEngine } from './engine.ts';
 import { describeExpression } from './expression.ts';
 
@@ -62,7 +62,7 @@ export async function captureMatch(
           return false;
         }
         if (deadline.expired()) return false;
-        const relative = await engine.session.artifacts.screenshot(label, engine.operationWithin(deadline));
+        const relative = await requireScreenshot(engine.session.artifacts, 'locator.screenshot()')(label, engine.operationWithin(deadline));
         file = artifactFile(artifactsDir, relative);
         const after = await boxOf(reads);
         const settled = await viewportOf(reads);

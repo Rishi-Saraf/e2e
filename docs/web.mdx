@@ -14,8 +14,9 @@ keywords: [browser, Chromium, Firefox, WebKit, Safari]
 
 ## Starting your app
 
-Set your app's URL in the target's `app`. `app.open('/path')` resolves
-against it:
+Set your app's URL in the target's `app`. `screen.navigate('/path')` resolves
+against it (available from `e2e` 0.27.0 with `@e2e-dev/web` 0.18.0; earlier
+releases call `app.open('/path')`):
 
 ```ts title="Target fragment"
 engine: web(),
@@ -125,7 +126,7 @@ Setting `headers` disables the browser's HTTP cache and blocks service
 workers.
 </Note>
 
-For HTTP basic auth, use `basicAuth`. It answers a `401` from `app.url` and
+For HTTP basic auth, set `app.basicAuth`. It answers a `401` from `app.url` and
 any origin in `credentialOrigins` (on WebKit, from any origin if one of them
 uses a default port or an IPv6 host). Declare the password under `secrets`
 and pass `secrets.get(name)` so e2e keeps it out of reports, logs, and model
@@ -139,23 +140,24 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [
     {
-      engine: web({
+      engine: web(),
+      app: {
+        url: 'https://staging.example.com',
         basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
-      }),
-      app: { url: 'https://staging.example.com' },
+      },
     },
   ],
   secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
 } satisfies E2EConfig;
 ```
 
-Plain string passwords also work, though only `secrets.get()` passwords are
-redacted.
+A plain string password works too, and is redacted the same way. Before
+`e2e` 0.27.0 and `@e2e-dev/web` 0.18.0, `basicAuth` was a `web()` option.
 
 ## Viewports
 
 Set a viewport on the target to run a suite at that size, or call
-`browser.setViewport()` during a test. The agent resizes with its
+`context.setViewport()` during a test. The agent resizes with its
 [`resize_viewport`](/reference/agent#action-tools) tool.
 
 ### One size per target
@@ -215,31 +217,31 @@ corner:
 ```
 
 A local headed launch opens a small window. A hosted browser uses the
-window size you requested from the service. `browser.setViewport` still
+window size you requested from the service. `context.setViewport` still
 works.
 
 ### Resize inside a test
 
-`browser.setViewport` resizes the page for the rest of the attempt, also
-after `app.restart()` and `app.clearState()`. Use it when one test checks a
-layout before and after a resize:
+`context.setViewport` resizes the page for the rest of the attempt, also
+after `app.open({ restart: true })` and `context.storage.clear()`. Use it when one
+test checks a layout before and after a resize:
 
 ```ts
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the menu collapses on a narrow screen', async ({ app, screen, browser }) => {
-  await app.open('/');
+test('the menu collapses on a narrow screen', async ({ screen, context }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('navigation')).toBeVisible();
 
-  await browser.setViewport({ width: 390, height: 844 });
+  await context.setViewport({ width: 390, height: 844 });
   await expect(screen.getByRole('button', 'Menu')).toBeVisible();
   await expect(screen.getByRole('navigation')).toBeHidden();
 });
 ```
 
-Call it before `app.open` to load the first page at that size, with no
-desktop render first.
+Call it before `screen.navigate` to load the first page at that size, with
+no desktop render first.
 
 ### What the agent sees
 
@@ -262,8 +264,8 @@ platform `web`. Name the targets in
 It's available from `e2e` 0.27.0:
 
 ```ts
-test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
-  await app.open('/');
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.getByRole('complementary')).toBeVisible();
 });
 ```
@@ -318,8 +320,8 @@ and returns it.
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('pays in the checkout popup', async ({ app, screen, context }) => {
-  await app.open('/cart');
+test('pays in the checkout popup', async ({ screen, context }) => {
+  await screen.navigate('/cart');
   const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
   await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
   await checkout.getByRole('button', 'Confirm').tap();
@@ -329,12 +331,13 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 });
 ```
 
-The popup has every `screen` query and action, and `title()`, `url()`,
-`goto()`, `evaluate()`, and `close()`. It runs in the background: nothing
-switches tabs. `context.screens()` lists the open tabs, and
-`context.newScreen()` opens a blank one.
+The popup has everything `screen` has, such as `navigate()`, `keyboard`,
+and `evaluate()`, and `title()`, `url()`, and `close()`. It runs in the
+background: nothing switches tabs. `context.screens()` lists the open tabs,
+and `context.newScreen(url)` opens one, blank without a URL.
 
-The agent and `browser` act on the active tab, which is still the first one.
+Only the agent and the deprecated `browser` fixture act on the active tab.
+Here that's still the first tab.
 Call `checkout.activate()` before an `agent.act` that should work in the
 popup. See the [`context` reference](/reference/context).
 

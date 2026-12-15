@@ -128,7 +128,7 @@ import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
   workers: 1,
   cache: 'off',
 } satisfies E2EConfig;
@@ -421,8 +421,8 @@ import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
 const marks = globalThis as { failNextCleanup?: boolean };
 const { engine } = createFakeEngine({
-  state: true,
-  onEndAttempt: () => {
+  storage: true,
+  onClose: () => {
     if (marks.failNextCleanup !== true) return;
     marks.failNextCleanup = false;
     throw new Error('cleanup broke');
@@ -463,7 +463,7 @@ export default {
     const config = `import type { E2EConfig } from 'e2e';
 import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
-const fake = createFakeEngine({ state: true }).engine;
+const fake = createFakeEngine({ storage: true }).engine;
 const engine = { ...fake, async prepare() { if (process.env['SINCE_LAST_RUN_PREPARE'] === '1') throw new Error('prepare broke'); return {}; } };
 
 export default {
@@ -563,7 +563,7 @@ export default {
 
   it('lists what a run would leave out without moving the record, through the public list() and run()', async () => {
     const project = fixture();
-    const config = { targets: [{ name: 'fake', engine: createFakeEngine({ state: true }).engine, app: FAKE_APP }] } satisfies E2EConfig;
+    const config = { targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }] } satisfies E2EConfig;
     const ran = await publicRunner.run({ cwd: project.dir, config, sinceLastRun: true });
     expect(ran.exitCode).toBe(0);
     const file = path.join(project.dir, '.e2e', 'since-last-run.json');

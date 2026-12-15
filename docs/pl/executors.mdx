@@ -1,0 +1,360 @@
+---
+title: Własne executory
+description: "Dostosuj pętlę agenta, która wykonuje agent.act i agent.assert, albo zastąp ją własnym executorem kroków, gdy prompt systemowy i narzędzia nie wystarczają."
+"og:image": "https://e2e.com/docs/images/og/executors.png?v=283f7962bb"
+"twitter:image": "https://e2e.com/docs/images/og/executors.png?v=283f7962bb"
+---
+
+Executor kroków wykonuje kroki `agent.act` i `agent.assert` agenta.
+Napisz własny, gdy prompt `system` i [narzędzia projektu](/tools) nie
+wystarczają.
+
+| Opcja | Co piszesz | Co runner nadal obsługuje |
+| --- | --- | --- |
+| `createToolLoopExecutor` z `e2e/agent` | Narzędzia i prompt. Pętla dodaje tylko `complete_step`. | Budżety, wykrywanie powtarzanych wywołań, werdykty, rozliczanie zużycia i transkrypty do debugowania |
+| `StepExecutor` | `runStep(ctx)`. Model jest opcjonalny, a typy `e2e` i `e2e/engine` kompilują się bez pakietu `ai`. | Limit czasu kroku, zamaskowane obserwacje, sprawdzane akcje i zapis werdyktu |
+
+Każdą z tych opcji ustawiasz jako `executor` we wpisie agenta. Wpis
+nadal odczytuje `model`, `judge`, `context` i budżety, ale odrzuca `system`
+i `tools`: przekaż je do `createToolLoopExecutor`. Dla dostawcy, który
+zwraca wybór z ograniczonego zestawu opcji, zobacz
+[executor decyzyjny](/decision-models).
+
+## Zachowaj pętlę, zmień słownictwo
+
+Ten agent ma dwa narzędzia: jedno odczytuje ekran, drugie tapuje węzeł
+o podanym ID.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { createToolLoopExecutor } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+import { gateway, tool } from 'ai';
+import { z } from 'zod';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: {
+      model: gateway('openai/gpt-6-luna-fast'),
+      maxModelCalls: 15,
+      executor: createToolLoopExecutor({
+        name: 'tap-only',
+        system: 'Read the screen before acting. Tap controls by their id from the latest read.',
+        buildPrompt: (ctx) => ctx.step.instruction,
+        tools: (ctx, { guard }) => ({
+          read_screen: tool({
+            description: 'Read the screen as text, one node per line as #id role "name"',
+            inputSchema: z.object({}),
+            execute: () => guard(async () => (await ctx.observe()).text),
+          }),
+          tap: tool({
+            description: 'Tap a node by its id from the latest read_screen',
+            inputSchema: z.object({ id: z.string() }),
+            execute: ({ id }) =>
+              guard(async () => {
+                await ctx.actions.tap({ id: id.replace(/^#/, '') });
+                return `Tapped ${id}.`;
+              }),
+          }),
+        }),
+      }),
+    },
+  },
+} satisfies E2EConfig;
+```
+
+Pętla wykonuje najwyżej `maxModelCalls` tur modelu na krok, z `model`
+ustawionym we wpisie albo z własnym modelem z
+`createToolLoopExecutor({ model })`. Executor może też mieć własny `judge`.
+Gdy wpis ustawia tę samą opcję, obie wartości muszą wskazywać tego samego dostawcę
+i ten sam model, inaczej wczytanie konfiguracji kończy się błędem
+`INVALID_CONFIG`.
+
+`buildPrompt` zwraca string albo historię wiadomości, a `prepareMessages`
+pozwala przycinać historię między turami albo zakończyć krok wcześniej, gdy
+utknie. Jeśli dostawca odrzuci żądanie z powodu długości kontekstu, pętla
+skraca historię i ponawia żądanie raz, zanim zakończy się błędem (ustaw
+`inconclusiveOnOverflow: true` dla pętli asercji, które zamiast tego mają
+zakończyć się wynikiem nierozstrzygniętym). `guard()` blokuje nowe wywołania
+narzędzi, gdy krok już się kończy, i przekazuje błędy z powrotem do modelu
+jako tekst. Akcje wykonywane przez `ctx.actions` są autoryzowane, wliczane
+do budżetu i nagrywane, więc działają z [cache'em odtwarzania](/cache)
+w każdym silniku, który je obsługuje.
+
+Żeby zachować wbudowane akcje obok własnych narzędzi, dołącz
+`createGrammarTools(ctx, { guard })` do zestawu narzędzi operatorem spread.
+Funkcja zwraca narzędzia akcji (grammar tools) wbudowanego agenta dla akcji obsługiwanych
+przez silnik targetu, a każdy wynik opisuje, co zmieniło się na ekranie.
+`BASE_RULES` to wskazówki wbudowanego agenta do tych narzędzi; zacznij
+swój `system` od tych wskazówek.
+
+```ts
+import { BASE_RULES, createGrammarTools, createToolLoopExecutor } from 'e2e/agent';
+
+createToolLoopExecutor({
+  name: 'with-inbox',
+  system: `${BASE_RULES}\n\nCheck the inbox with read_inbox when a step mentions an email.`,
+  buildPrompt: (ctx) => ctx.step.instruction,
+  tools: (ctx, { guard }) => ({ ...createGrammarTools(ctx, { guard }), read_inbox: readInbox }),
+});
+```
+
+Poza pętlą narzędzie akcji zwraca `ScreenOutput`: tekst albo
+tekst ze zrzutem ekranu. Gdy narzędzie rzuci błąd rozpoznawany przez
+`isRuntimeHardStop(error)`, zakończ krok i rzuć ten błąd ponownie.
+
+Narzędzie, które działa poza `ctx.actions`, na przykład wywołanie twojego
+testowego API, opakowuje swój kod w `ctx.budgets.runTool({ name, mutates })`.
+Ta metoda zajmuje jedno miejsce w budżecie akcji i zapisuje wynik. Nie
+wywołuj `ctx.actions` ani `ctx.observe` wewnątrz `runTool`: wywołanie czeka
+samo na siebie i dochodzi do zakleszczenia (deadlock).
+
+## Zastąp executor
+
+Ten executor nie używa modelu i obsługuje jedną asercję,
+`agent.assert('the screen says Ready')`. Każdy inny krok zwraca werdykt
+blocked.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig, StepExecutor } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+const scripted: StepExecutor = {
+  name: 'scripted',
+  version: '1',
+  cache: 'off',
+  async runStep(ctx) {
+    if (ctx.step.kind !== 'assert' || ctx.step.instruction !== 'the screen says Ready') {
+      return {
+        status: 'blocked',
+        errorCode: 'AUTOMATION_UNSUPPORTED',
+        summary: 'This executor only checks whether the screen says Ready.',
+      };
+    }
+    const screen = await ctx.observe();
+    const ready = screen.text.includes('Ready');
+    return {
+      status: ready ? 'passed' : 'failed',
+      summary: ready ? 'The screen says Ready.' : 'Ready is absent from the screen.',
+    };
+  },
+};
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: { default: { executor: scripted } },
+} satisfies E2EConfig;
+```
+
+## Co zawiera kontekst
+
+| Pole | Co to jest |
+| --- | --- |
+| `ctx.step` | `kind`, instrukcja, parametry i `index` na osi czasu próby. Wartość skonfigurowanego sekretu w instrukcji albo parametrze ma postać `<secret:name>`. Referencja z `secrets.get()` przychodzi jako placeholder z samą nazwą, wypełniany przez `typeSecret` |
+| `ctx.observe({ tree, pixels })` | Zamaskowany tekst ekranu z opcjonalnym drzewem węzłów i zamaskowanym zrzutem ekranu |
+| `ctx.actions` | Sprawdzane i nagrywane akcje: `tap`, `doubleTap`, `longPress`, `secondaryTap`, `hover`, `type`, `typeSecret`, `press`, `select`, `check`, `drag`, `scrollTo`, `scrollUntil`, `upload`, `scroll`, `navigate`, `back`, `resize`, `switchTab`, `closeTab` oraz opisane niżej akcje na współrzędnych i akcje klawiatury |
+| `ctx.target` | `name`, `platform` i `verbs` targetu, czyli akcje obsługiwane przez jego silnik. Udostępniaj modelowi tylko te akcje. `tapModifiers` ma wartość true, gdy `tap`, `doubleTap` i `secondaryTap` przyjmują `{ modifiers }` |
+| `ctx.signal` | Zostaje przerwany przy anulowaniu, po przekroczeniu limitu czasu kroku albo przy każdym innym twardym zatrzymaniu. Limit czasu nie zatrzyma pracy, która ignoruje ten sygnał |
+| `ctx.replayedPrefix` | Ustawione, gdy odtwarzanie z cache'u wykonało najpierw część kroku. Zobacz [Cache odtwarzania](#replay-cache) |
+| `ctx.model`, `ctx.providerOptions` | Model skonfigurowany dla agenta i jego `providerOptions`, jeśli są ustawione |
+| `ctx.agentContext` | `context` agenta plus `agentContext` testu |
+| `ctx.ledger` | Ukończone kroki testu |
+| `ctx.attempt` | ID testu i próby, `titlePath` testu (pusty poza `e2e run`), numer ponownej próby (retry), sygnał przerwania i mapa `memory`, która nigdy nie trafia do raportu |
+| `ctx.budgets` | Rozliczanie własnych narzędzi (`runTool`) i wywołań modelu (`recordModelCall`) |
+| `ctx.attachTranscript(text)` | Przy `--debug` dołącza transkrypt modelu jako artefakt `log`. Wywołaj tę metodę raz, na końcu |
+| `ctx.attachTurns(turns)` | Zachowuje przy kroku przycięty zapis tur modelu (`{ index, calls, outcome }`). Raport pokazuje ostatnie z nich pod krokiem zakończonym błędem |
+| `ctx.attachScreenshot(pixels, label)` | Zachowuje obserwowane piksele jako artefakt `screenshot` kroku i zwraca ID tego artefaktu w raporcie |
+
+`tapAt(point)` i `hoverAt(point)` wywołują akcję silnika na współrzędnych,
+a gdy silnik takiej nie ma, działają na kontrolce, która leży w tym punkcie
+i jest wymieniona w obserwacji. `dragAt(from, to)` przeciąga między punktami przez rodzaj wskaźnika
+(pointer kind) `dragTo` silnika. Bez tego rodzaju wskaźnika silnik z akcją `dragTo`
+przeciąga po ID, gdy punkty trafiają w dwie różne kontrolki wymienione
+w obserwacji. Każde inne
+`dragAt` kończy się błędem `UNSUPPORTED_CAPABILITY`. `swipeAt(from, to)`
+wykonuje swipe między punktami przez rodzaj wskaźnika `swipeTo`. Początek
+tego gestu jest nagrywany jak punkt `tapAt`, a odtwarzanie zachowuje ścieżkę
+od tego miejsca. `swipeAt` jest dostępne od `e2e`
+0.27.0. `hitTest(point)` znajduje kontrolkę w danym punkcie
+bez wykonywania akcji. Silniki z klawiaturą dodają `typeText`, `pressKey`
+i `dismissKeyboard` dla kontrolki z fokusem. `upload(target, paths)`
+przyjmuje ścieżki względem katalogu projektu i pliki `sample:` wymienione w
+[zasadach przesyłania plików](/reference/agent#action-tools), odrzuca z błędem
+`POLICY_DENIED` ścieżkę spoza katalogu głównego projektu albo ukrytą,
+a brakujący plik z błędem `INVALID_ARGUMENT`.
+
+Pole `keyboardVisible` obserwacji mówi, czy widać klawiaturę ekranową, i nie
+występuje, gdy silnik nie może tego określić.
+
+Gdy odczyt drzewa semantycznego się nie powiedzie, obserwacja ustawia
+`treeUnavailable: true`, nie ma `tree` i zawiera zrzut ekranu, jeśli
+pozwalają na to zasady. Wcześniejsze ID węzłów tracą ważność, a brak drzewa
+nie dowodzi, że kontrolki nie ma.
+
+## Czym zajmuje się executor
+
+`act` i `assert` trafiają do `runStep` z `maxSteps`, `maxModelCalls`
+i `timeout` agenta. Przy `assert` opcja `vision` trafia do
+`ctx.step.vision` tylko wtedy, gdy executor deklaruje `vision: true`;
+w przeciwnym razie wywołanie kończy się błędem `UNSUPPORTED_CAPABILITY`.
+`screenshot` nadal dołącza dowody po twoim werdykcie.
+
+`tools` wywołania `act` (dostępne od `e2e` 0.27.0) podlegają tej samej
+zasadzie: trafiają do `ctx.step.tools` tylko wtedy, gdy executor deklaruje
+`tools: true`. Udostępnij je swojemu modelowi przez
+`createProjectTools(ctx, ctx.step.tools ?? {})`. Ta funkcja uruchamia je
+w ramach rozliczania kroku i pozwala odtwarzać wywołania tylko do odczytu
+według tych samych [zasad przebiegów z cache'u](/tools#cached-runs) co
+wbudowany agent. Gdy zwrócone narzędzie ma metodę `toModelOutput`, wywołaj
+ją, żeby wyrenderować wynik odczytywany przez twój model.
+
+`waitFor` i `extract` korzystają z wbudowanych mechanizmów oceny opartych
+na `judge` albo `model` agenta. Gdy żaden z nich nie jest skonfigurowany, trafiają do
+opcjonalnej metody `answer(question)` executora: e2e wysyła zamaskowany
+ekran i instrukcję jako tekst, a gdy wywołanie prosi o `vision`, także
+zrzut ekranu w `images`. Potem e2e sprawdza zwrócony JSON. Bez `answer` obie metody kończą się błędem `MODEL_UNAVAILABLE`.
+JSON może być podany bezpośrednio albo w bloku kodu z tagiem `json` lub bez tagu.
+Od `e2e` 0.27.0 tagiem może być też `jsonc`, a każdy z tych tagów może mieć
+dowolną wielkość liter, na przykład `JSON`. Wpisz tag zaraz po trzech
+backtickach, bez spacji: odpowiedź, która zaczyna się od ```` ``` json ````,
+nie przechodzi sprawdzenia, tak samo jak odpowiedź `jsonc` z komentarzami.
+
+```ts
+const own: StepExecutor = {
+  name: 'house-brain',
+  runStep,
+  async answer({ system, prompt, signal }) {
+    return { text: await complete(system, prompt, signal) };
+  },
+};
+```
+
+[`e2e explore`](/explore) korzysta z executora, który ma `extend(extension)`.
+Ta metoda zwraca kopię executora, która stosuje się do `extension.system`
+i udostępnia `extension.tools`. `createProjectTools(ctx, tools)` z
+`e2e/agent` uruchamia te narzędzia w ramach rozliczania kroku. Bez `extend`
+explore uruchamia wbudowanego agenta zamiast executora.
+
+## Werdykt
+
+Zwróć `passed`, `failed` albo `blocked` z podsumowaniem. Werdykt blocked
+wymaga kodu błędu, a werdykt passed nie ma żadnego kodu.
+Kody wymienia strona [Jak działają kroki agenta](/agent-steps#how-a-step-ends).
+Zwracaj `STEP_BUDGET_EXHAUSTED`, `STEP_TIMEOUT` albo `CANCELLED` tylko
+wtedy, gdy budżet kroku się wyczerpał, minął limit czasu albo test został
+anulowany. Runner odrzuca błędem `MODEL_OUTPUT_INVALID` każde inne
+użycie, a także werdykt passed z kodem.
+
+Gdy twój executor sam steruje modelem, `createVerdictTool(ctx.step.kind)`
+z `e2e/agent` to `complete_step` wbudowanego agenta. Przekaż modelowi
+`VERDICT_RULES` oraz `tool` zwrócony przez tę funkcję, a potem zwróć `verdict()`. W kroku `act`
+to narzędzie usuwa `ASSERTION_INCONCLUSIVE` z werdyktu failed.
+
+## Cache odtwarzania
+
+`cache` w `StepExecutor` określa, jak kroki `act` tego executora korzystają z
+[cache'u odtwarzania](/cache). Kroki `assert` nigdy nie trafiają do cache'u.
+
+`'inherit'`, wartość domyślna, stosuje skonfigurowany tryb cache'u: nagrany
+krok jest odtwarzany bez wywołania `runStep`. `'off'` nigdy nie odtwarza
+ani nie nagrywa. Wybierz tę wartość, gdy źródłem prawdy jest własna
+historia albo pamięć executora.
+
+Gdy odtwarzanie zatrzyma się w trakcie kroku, e2e wywołuje `runStep`
+z `ctx.replayedPrefix`, które zawiera odtworzone akcje i powód zatrzymania
+odtwarzania. Kontynuuj od bieżącego ekranu, bez powtarzania tych akcji.
+Jeśli odtwarzanie wykonało narzędzia tylko do odczytu z `ctx.step.tools`,
+wpis każdego wywołania w `ctx.replayedPrefix.replayedActions` zawiera
+przycięty wynik JSON narzędzia, o ile nie ma w nim sekretu.
+
+Cache nagrywa akcje wykonane przez `ctx.actions` (w tym narzędzia
+z `createGrammarTools`) i narzędzia tylko do odczytu z `ctx.step.tools`
+udostępnione przez `createProjectTools(ctx, ctx.step.tools ?? {})`, także
+w executorach `@e2e-dev/acp`, takich jak `claudeCode()` i `codex()`. Od
+`e2e` 0.27.0 cache decyduje wyłącznie na podstawie nazwy, czy wywołanie
+narzędzia tylko do odczytu w executorze może zostać odtworzone. Jeśli
+narzędzie tylko do odczytu opakowane przez `createProjectTools` ma tę samą
+nazwę co narzędzie z wywołania `agent.act` albo z konfiguracji agenta, cache
+nagrywa jego wywołanie jako wywołanie tamtego narzędzia,
+a odtwarzanie wykonuje narzędzie kroku o tej nazwie. Każde inne narzędzie
+dostarczane bezpośrednio przez executor kończy nagranie luką przy swoim
+pierwszym wywołaniu, niezależnie od wartości `mutates`: narzędzie o innej
+nazwie, narzędzie z `extend({ tools })`, zwykłe wywołanie
+`ctx.budgets.runTool` albo dowolne inne narzędzie dodane do
+`createToolLoopExecutor`. Agent z własnym executorem nie ma
+skonfigurowanych `tools`, więc dopasować się mogą tylko narzędzia
+z `agent.act`. Wcześniejsze wersje zostawiały lukę tylko przy wywołaniach
+z `mutates: true` i odtwarzały w całości kroki z własnymi
+narzędziami pętli. Kluczem wpisów jest skonfigurowany agent i jego kontekst, a nie
+executor, więc po zmianie executora agent zachowuje swoje wpisy w cache'u.
+
+## Samodzielne sterowanie stroną
+
+W silniku webowym `surfaceOf(handle)` z `@e2e-dev/web` daje dostęp do
+`Page` i `BrowserContext` bieżącej próby. Obie metody dostępu rzucają
+`INVALID_STATE` poza aktywną próbą albo dla referencji silnika, na której nie
+działa żaden target, a `page()` także wtedy, gdy nie jest otwarta żadna
+strona.
+
+```ts
+import type { E2EConfig, StepExecutor } from 'e2e';
+import { web, surfaceOf } from '@e2e-dev/web';
+
+const engine = web();
+const own: StepExecutor = {
+  name: 'own-tools',
+  version: '1',
+  cache: 'off',
+  async runStep(ctx) {
+    const page = surfaceOf(engine)!.page();   // the page app.open() navigated
+    await ctx.budgets.runTool({ name: 'click', mutates: true }, () =>
+      page.getByRole('button', { name: 'Save' }).click(),
+    );
+    return { status: 'passed', summary: 'saved' };
+  },
+};
+
+export default {
+  targets: [{ engine, app: { url: 'http://localhost:3000' } }],
+  agents: { default: { executor: own } },
+} satisfies E2EConfig;
+```
+
+Bezpośrednie wywołania Playwrighta pomijają autoryzację akcji i cache
+odtwarzania oraz nie zostawiają artefaktów. Limit czasu kroku i zapis
+werdyktu nadal obowiązują.
+
+## Klucze dostawców
+
+Przebieg maskuje [klucze dostawców](/reference/security#provider-keys),
+które znajduje w środowisku, we wszystkim, co executor zwraca. Pięć
+funkcji z `e2e/agent` obsługuje pozostałe przypadki:
+
+| Funkcja | Zastosowanie |
+| --- | --- |
+| `registerProviderKey(name, value)` | Klucz, którym twój agent się loguje, a którego nie zawiera żadna z wymienionych zmiennych, na przykład klucz odczytany z jego własnego pliku logowania. Od tej chwili jest widoczny jako `<secret:name>`. `name` może zawierać litery, cyfry, `_`, `.` i `-`; wartość krótsza niż 20 znaków, dłuższa niż 8192 albo niebędąca stringiem jest pomijana. |
+| `registerProviderKeys(env)` | Wymienione zmienne środowiska, z którym uruchamiasz agenta, gdy nie jest to środowisko samego przebiegu. |
+| `redactSecrets(text)` | Tekst, który skracasz albo zachowujesz przed zwróceniem. Najpierw zamaskuj: połowa klucza już nie pasuje do wzorca. |
+| `redactProviderKeys(text)` | Tekst, który przebieg już zamaskował, na przykład pytanie dla `answer`, tuż przed jego wysłaniem: tylko klucze dostawców znane w tej chwili. |
+| `redactStepText(ctx, text)` | Tekst, który wysyłasz agentowi, a który nie został zbudowany przez przebieg, na przykład prompt z własnym `system`: sekrety kroku i klucze dostawców znane w tej chwili, bez żadnej wartości, którą poznał wcześniejszy test. Wywołaj tę funkcję tuż przed wysłaniem tekstu. |
+
+Jeśli tworzysz model z kluczem podanym w kodzie, możesz też
+zarejestrować ten klucz w `e2e.config.ts`:
+
+```ts
+import { registerProviderKey } from 'e2e/agent';
+
+registerProviderKey('llm-key', apiKey);
+```
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Referencja API agent" icon="wand-magic-sparkles" href="/reference/agent">
+    Każda metoda, opcja i budżet.
+  </Card>
+  <Card title="Pisanie silnika" icon="plug" href="/writing-an-engine">
+    Dodaj obsługę kolejnej platformy.
+  </Card>
+</CardGroup>

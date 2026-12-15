@@ -67,22 +67,3 @@ export async function request(url: string, method: 'POST' | 'DELETE', headers: R
     return response;
   }
 }
-
-interface CloudflareEnvelope {
-  readonly result: unknown;
-}
-
-/** Recognizes the API envelope before reading its unparsed result. */
-function isEnvelope(value: unknown): value is CloudflareEnvelope {
-  return value !== null && typeof value === 'object' && 'result' in value;
-}
-
-/** Validates either response format at the HTTP boundary without exposing response text. */
-export async function resultOf<T>(response: Response, valid: (value: unknown) => value is T, message: string): Promise<T> {
-  const body: unknown = await response.json().catch(() => { throw new Error('Cloudflare Browser Run returned invalid JSON'); });
-  const result = isEnvelope(body) ? body.result : body;
-
-  if (!valid(result)) throw new Error(message);
-
-  return result;
-}

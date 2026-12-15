@@ -9,7 +9,7 @@ description: ऑब्ज़र्वेशन, एक्शन, लाइफ़
 चलाने के लिए लागू करता है। इंजन नोड्स, लोकेटर, एक्शन, और एरर के साझा टाइप लागू करता है।
 `defineEngine` इम्प्लीमेंटेशन को जाँचता और फ़्रीज़ करता है, उसकी कैपेबिलिटीज़ निकालता है,
 और कॉन्फ़िग में `targets` के लिए एक हैंडल लौटाता है। रनर इसे अपने अलग प्रोसेस में
-[इंजन प्रोटोकॉल](/reference/engine-protocol) पर चलाता है; [इंजन](/engines) देखें। UI
+[इंजन प्रोटोकॉल](/reference/engine) पर चलाता है; [इंजन](/engines) देखें। UI
 के बाहर के रिसोर्स (जैसे API या डेटाबेस) के लिए `test.extend` फ़िक्स्चर इस्तेमाल करें।
 `@e2e-dev/core/engine` यही मॉड्यूल है: पब्लिश किया गया इंजन इसे वहीं से इम्पोर्ट करता है
 और `@e2e-dev/core` पर पीयर करता है, ताकि वह रनर और [@e2e-dev/core](/core) दोनों के
@@ -95,7 +95,7 @@ export interface EngineHandle<
 हैंडल पर हर फ़ंक्शन उसी स्पेक से बाइंड होता है जिससे वह आया है, इसलिए क्लास इंस्टेंस भी
 ऑब्जेक्ट लिटरल जितना ही वैध है।
 
-`Fixtures` उन फ़िक्स्चर्स का टाइप बताता है जो इंजन के [`fixtures`](#contributed-fixtures)
+`Fixtures` उन फ़िक्स्चर्स का टाइप बताता है जो इंजन के [`fixtures`](#extensions)
 देते हैं, जैसे `{ browser: Browser }`। कंपाइलर को इसमें बताए गए हर फ़िक्स्चर के लिए
 `fixtures` में एक फ़ैक्ट्री चाहिए होती है जो वही फ़िक्स्चर लौटाए; `screen`, `app`, और
 `platform` के लिए किसी फ़ैक्ट्री की ज़रूरत नहीं, क्योंकि हर सेशन में ये होते हैं। रनटाइम
@@ -128,9 +128,9 @@ export interface EngineHandle<
 | `spiVersion` | `1` के अलावा कुछ भी। |
 | `platform` | खाली हो। |
 | `workers` | धनात्मक सुरक्षित इंटीजर न हो। |
-| `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | फ़ंक्शन न हो। |
+| `observe`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | फ़ंक्शन न हो। |
 | कोई और टॉप-लेवल की | ऑब्जेक्ट लिटरल पर, `app` समेत: ऐप को टारगेट पर डिक्लेयर करें और `validateApp` में चेक करें। क्लास इंस्टेंस के अपने फ़ील्ड चेक नहीं होते। |
-| `readStyle`, `perform`, `locate`, `performAt`, `keyboard` | `observe` के बिना डिक्लेयर किए गए हों। |
+| `perform`, `locate`, `performAt`, `keyboard` | `observe` के बिना डिक्लेयर किए गए हों। |
 | `viewportIntersection` | `locate` के बिना डिक्लेयर किया गया हो। |
 | `perform`, `actions` | एक बिना दूसरे के हो। ऐसी `actions` लिस्ट जो खाली हो, किसी काइंड को दोहराए, या `KNOWN_LOCATOR_ACTION_KINDS` से बाहर का नाम दे। |
 | `performAt`, `pointerActions` | एक बिना दूसरे के हो। ऐसी `pointerActions` लिस्ट जो खाली हो, किसी काइंड को दोहराए, या `POINTER_ACTION_KINDS` से बाहर का नाम दे। |
@@ -163,7 +163,6 @@ export interface EngineHandle<
 | `platform` | `string` |
 | `workers` | `number` |
 | [`observe`](#observation) | मेथड |
-| [`readStyle`](#rendered-node-properties) | मेथड |
 | [`viewportIntersection`](#viewport-intersection) | मेथड |
 | [`perform`, `actions`](#actions) | मेथड, काइंड्स |
 | [`locate`](#capabilities) | मेथड |
@@ -171,16 +170,16 @@ export interface EngineHandle<
 | [`tapModifiers`](#capabilities) | `boolean` |
 | [`selectsDevice`](#capabilities) | `boolean` |
 | [`grantsAllPermissions`](#capabilities) | `boolean` |
-| [`launchArgumentValues`](#engineappinfo) | `boolean` |
+| [`launchArgumentValues`](#engineapp) | `boolean` |
 | [`fileApps`](#capabilities) | `boolean` |
 | [`keyboard`](#keyboard) | `EngineKeyboard` |
-| [`fixtures`](#contributed-fixtures) | फ़ैक्ट्रीज़ |
-| [`isolation`](#fixture-isolation) | `'attempt' \| 'worker'` |
-| [`state`](#state) | `EngineStateCapability` |
+| [`fixtures`](#extensions) | फ़ैक्ट्रीज़ |
+| [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
+| [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | मेथड |
-| [`secrets`](#startattempt) | `Secret[]` |
-| [`session`](#session) | `EngineSession` |
+| [`secrets`](#open) | `Secret[]` |
+| [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | हुक्स |
 
 ```ts
@@ -214,8 +213,6 @@ export interface Engine {
   readonly workers?: number;
   /** capability: observation. */
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
-  /** capability: computed-style, requires observation. Read-only rendered properties of an observation ref. */
-  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
   /** capability: viewport-intersection, requires location. How much of a located node is inside the viewport. */
   viewportIntersection?(ref: NodeRef, context: OperationContext): Promise<ViewportIntersection>;
   /**
@@ -446,7 +443,6 @@ export interface OperationContext {
 | मेंबर | कैपेबिलिटी | ज़रूरत | क्या अनलॉक करता है |
 | --- | --- | --- | --- |
 | `observe` | `observation` | - | परख टियर, प्रॉम्प्ट स्नैपशॉट, ट्रेस रीप्ले, व्यूपोर्ट स्वाइप का रूट। |
-| `readStyle` | `computed-style` | `observe` | रीड-ओनली प्रोजेक्ट टूल्स के लिए अलाउ-लिस्टेड रेंडर्ड प्रॉपर्टीज़। |
 | `perform` + `actions` | `actions` | `observe` | डिक्लेयर किए गए काइंड्स के नोड एक्शन, प्लेटफ़ॉर्म एक्शनेबिलिटी चेक के साथ। |
 | `locate` | `location` | `observe` | `screen`, `Locator`, `expect(locator)`। |
 | `viewportIntersection` | `viewport-intersection` | `locate` | `expect(locator).toBeInViewport()`। |
@@ -462,28 +458,6 @@ export interface OperationContext {
 | `artifacts` | `artifacts` | - | स्क्रीनशॉट और वीडियो। |
 | `validateApp` | - | - | कॉन्फ़िग लोड पर टारगेट के `app` की जाँच। |
 | `session` | - | - | `app` के स्टियरिंग मेथड और एजेंट के `navigate`, `back`, `resize_viewport`, `switch_tab`, और `close_tab` वर्ब्स। |
-
-#### रेंडर्ड नोड प्रॉपर्टीज़
-
-`readStyle(ref, properties, context)` ऐप का स्टेट बदले बिना माँगी गई प्रॉपर्टीज़ की
-कंप्यूटेड CSS स्ट्रिंग्स लौटाता है। इसकी `computed-style` कैपेबिलिटी को `observe` चाहिए,
-और `ref` सबसे ताज़ा ऑब्ज़र्वेशन से आता है। हर माँगी गई प्रॉपर्टी के लिए एक स्ट्रिंग
-लौटाएँ। अगर नोड अब बाइंड न हो, तो रीट्राई करने लायक `NODE_STALE` थ्रो करें। टूल्स को
-लौटाने से पहले हार्नेस वैल्यूज़ छिपाता है।
-
-```ts
-export type ComputedStyleProperty =
-  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
-  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
-
-export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
-```
-
-`COMPUTED_STYLE_PROPERTIES` अलाउ-लिस्ट को फ़्रोज़न ऐरे के रूप में एक्सपोर्ट करता है।
-`validateComputedStyleProperties(properties)` डुप्लिकेट हटाकर कॉपी लौटाता है और खाली
-लिस्ट या अलाउ-लिस्ट से बाहर की प्रॉपर्टी पर `INVALID_ARGUMENT` थ्रो करता है। पेज एक्सेस
-से पहले इसे कॉल करें। `ToolContext.read` के लिए
-[प्रोजेक्ट टूल्स](/tools#read-a-nodes-computed-style) देखें।
 
 #### व्यूपोर्ट इंटरसेक्शन
 
@@ -596,7 +570,6 @@ engine.capabilities.has('location'); // true: the engine implements locate
  */
 export type EngineCapability =
   | 'observation'
-  | 'computed-style'
   | 'viewport-intersection'
   | 'actions'
   | 'location'
@@ -656,12 +629,12 @@ export interface EngineKeyboard {
 | हुक | कब चलता है |
 | --- | --- |
 | [`prepare(info)`](#prepare) | हर टारगेट के लिए एक बार, किसी भी वर्कर से पहले |
-| [`finish(info)`](#finish) | टारगेट के आखिरी वर्कर के जाने के बाद |
+| [`finish(info)`](#dispose) | टारगेट के आखिरी वर्कर के जाने के बाद |
 | [`doctor(info)`](#doctor) | `e2e doctor` में हर टारगेट के लिए एक बार, रन में कभी नहीं |
-| [`init(info)`](#init) | हर वर्कर के लिए एक बार, उसके पहले स्टेप से पहले |
-| [`startAttempt(context)`](#startattempt) | हर अटेम्प्ट से पहले |
-| [`settleAttempt(context)`](#settleattempt) | बॉडी के बाद और टियरडाउन के बाद |
-| [`endAttempt(context)`](#endattempt) | हर अटेम्प्ट के बाद |
+| [`init(info)`](#start) | हर वर्कर के लिए एक बार, उसके पहले स्टेप से पहले |
+| [`startAttempt(context)`](#open) | हर अटेम्प्ट से पहले |
+| [`settleAttempt(context)`](#flush) | बॉडी के बाद और टियरडाउन के बाद |
+| [`endAttempt(context)`](#dispose) | हर अटेम्प्ट के बाद |
 | [`dispose(context)`](#dispose) | वर्कर बंद होते समय |
 
 #### `prepare`
@@ -917,7 +890,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 #### `startAttempt`
 
 हर अटेम्प्ट से पहले चलता है, वह पर-टेस्ट आइसोलेशन सेटअप करने के लिए जिसे
-[`endAttempt`](#endattempt) हटाता है।
+[`endAttempt`](#dispose) हटाता है।
 
 ```ts
 async startAttempt(context) {
@@ -1474,7 +1447,7 @@ export function parseKey(key: string): ParsedKey | undefined;
 टेस्ट हो रहा ऐप टारगेट पर डिक्लेयर होता है (`targets: [{ engine, app }]`,
 [टेस्ट हो रहा ऐप](/reference/config#the-app-under-test) देखें); इंजन सिर्फ़ उसे चलाता
 है। हार्नेस हर फ़ील्ड का शेप चेक करता है। फिर कॉन्फ़िग लोड पर वह डिक्लेरेशन को
-[`validateApp`](#validateapp) को सौंपता है।
+[`validateApp`](#validate) को सौंपता है।
 
 | टारगेट फ़ील्ड | इंजन तक इस रूप में पहुँचता है |
 | --- | --- |
@@ -1807,17 +1780,17 @@ export class InfrastructureError extends E2EError {
 | [`resolveExpression`](#resolveexpression) | `SemanticNode[]` |
 | [`urlMatches`](#urlmatches) | `boolean` |
 | [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
-| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| `isRefusedLinkScheme` | `boolean` |
 | [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
-| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
-| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
+| `checkLaunchArguments` | `ResolvedLaunchArguments \| undefined` |
+| `appleUserDefaults` | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
-| [`obj`](#obj) | `WithoutUndefined<T>` |
+| `obj` | `WithoutUndefined<T>` |
 | [`raceAbort`, `withTimeout`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>` |
 | [`isSecret`](#issecret) | `boolean` |
-| [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
+| `isProviderRecording`, `stopProviderRecording` | `boolean`, `Promise<VideoSegment>` |
 
 #### टेक्स्ट पैटर्न
 
@@ -2388,7 +2361,7 @@ test('prints a receipt', { platforms: ['kiosk'] }, async ({ printer }) => {
 | मेंबर | काम |
 | --- | --- |
 | `targetName` | वह टारगेट जिसे फ़िक्स्चर सर्व करता है। |
-| [`fixture(name, surface, operations)`](#declaring-operations) | डिक्लेयर करता है कि कौन से मेथड रिकॉर्ड होने वाले स्टेप हैं। |
+| [`fixture(name, surface, operations)`](#steps) | डिक्लेयर करता है कि कौन से मेथड रिकॉर्ड होने वाले स्टेप हैं। |
 | `app` | रिज़ॉल्व किया गया ऐप, साथ में `resolveUrl(url)`। |
 | `timeouts` | `test`, `action`, और `assertion` बजट। |
 | `signal` | चल रहे फ़ेज़ का सिग्नल। इसे हर कॉल पर पढ़ें। |
@@ -2568,7 +2541,7 @@ return context.fixture('printer', printer, { print: { kind: 'resource' } });
 `Secret`, `isSecret`, `TextMatch`, `JsonValue`, `JsonValueRules`,
 `ResolveExpressionOptions`, `PollConditionOptions`, `WithoutUndefined`,
 `FixtureOperation`, `EngineIsolation`, `OBSERVED_NAME_LIMIT`, और `OBSERVED_TEXT_LIMIT`
-`e2e/engine` से एक्सपोर्ट होते हैं। [इंजन प्रोटोकॉल](/reference/engine-protocol) के
+`e2e/engine` से एक्सपोर्ट होते हैं। [इंजन प्रोटोकॉल](/reference/engine) के
 `connectEngine`, `serveEngine`, `describeEngine`, `spawnTransport`, `socketTransport`,
 `loopbackTransport`, `ENGINE_METHODS`, `ENGINE_PROTOCOL_VERSION`, और उनके टाइप भी
 एक्सपोर्ट होते हैं।
@@ -2718,7 +2691,7 @@ export type QueryKind = 'role' | 'label' | 'placeholder' | 'text' | 'displayValu
 
 [इंजन](/engines) इन्हें बनाने के तरीकों की तुलना करता है।
 [इंजन लिखना](/writing-an-engine) `defineEngine` के बारे में विस्तार से बताता है, और
-[इंजन सर्वर्स](/reference/engine-protocol) किसी दूसरे प्रोसेस, मशीन, या भाषा में इंजन चलाता है।
+[इंजन सर्वर्स](/reference/engine) किसी दूसरे प्रोसेस, मशीन, या भाषा में इंजन चलाता है।
 `@e2e-dev/web` ([रेफ़रेंस](/reference/web)) और `@e2e-dev/mobile`
 ([रेफ़रेंस](/reference/mobile)) इसी पब्लिक `defineEngine` के साथ इस कॉन्ट्रैक्ट को लागू
 करते हैं।

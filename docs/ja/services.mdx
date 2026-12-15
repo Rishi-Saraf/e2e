@@ -3,7 +3,7 @@ title: サービス
 description: メール API などの依存サービスをアプリの実行前に起動し、テストで使います。
 ---
 
-サービスは、メール API、OAuth プロバイダー、データベースなど、アプリが必要とする依存先を起動します。サービスはアプリの起動前に起動し、アプリの停止後に停止します。`e2e run` と `e2e explore`、および [`e2e mcp` と `openHost`](#services-in-e2e-mcp-and-openhost) で利用できます。
+サービスは、メール API、OAuth プロバイダー、データベースなど、アプリが必要とする依存先を起動します。サービスはアプリの起動前に起動し、アプリの停止後に停止します。`e2e run`、`e2e explore`、[`e2e mcp`](#services-in-e2e-mcp) で利用できます。
 
 ## サービスを定義する
 
@@ -139,10 +139,14 @@ test('signing up sends one welcome email', async ({ app, screen, services }) => 
 ```
 
 各ワーカーは `yield` されたデータのコピーを受け取ります。`yield` した関数はテスト内では非同期関数になるため、`services.email.createInbox()` は Promise を返します。
-テストが呼び出すと、サービスを起動したプロセスが実際の関数を実行し、結果のコピーを返します。`e2e run` ではランナープロセス、`e2e mcp` ではサーバー、`openHost` ではホストのプロセスです。
+テストが呼び出すと、サービスを起動したプロセスが実際の関数を実行し、結果のコピーを返します。`e2e run` ではランナープロセス、`e2e mcp` ではサーバーです。
 
-`e2e run` と `e2e explore` では、すべてのワーカーが同じサービスインスタンスを共有するため、他のテストが送ったメールも見えます。`openHost` ではホストごとに独自のインスタンスを起動します。
+`e2e run` と `e2e explore` では、すべてのワーカーが同じサービスインスタンスを共有するため、他のテストが送ったメールも見えます。
 テスト間で共有サービスをリセットすると、たとえば `afterEach` ですべてのメールを削除すると、他のワーカーで同時に実行中のテストのデータも削除されます。サービスから各テストに一意の ID を渡し、その ID でデータを分離してください。上のテストでは、`createInbox()` が一意のアドレスを持つ受信箱を返し、そのアドレス宛てのメールだけを読みます。
+
+## エージェントツールでサービスを使う
+
+エージェントツールからもサービスを呼び出せます。[ツールからサービスを使う](/tools#use-a-service-from-a-tool)にあるように、`tools` のエントリーを `{ services }` を受け取る関数にしてください（`e2e` 0.27.0 から利用できます）。
 
 ## サービスが yield できる値
 
@@ -170,7 +174,6 @@ test('signing up sends one welcome email', async ({ app, screen, services }) => 
 
 - `e2e run`、`e2e explore`、または `e2e mcp` で Ctrl+C が押されたとき。
 - `e2e mcp` で `open_session` 呼び出しがキャンセルされ、同じサービスを待っている他のセッションがないとき。
-- `openHost` に渡した `signal` オプションが中断されたとき。
 
 起動がキャンセルされたりタイムアウトに達したりすると、`start` に渡された `signal` が中断されます。全一覧は [`ServiceStartContext`](/reference/config#service) を参照してください。
 
@@ -178,16 +181,14 @@ test('signing up sends one welcome email', async ({ app, screen, services }) => 
 
 失敗コードは[エラーリファレンス](/reference/errors#runner-codes)に一覧があります。
 
-- `SERVICE_START_FAILED`：e2e はすでに起動したサービスを停止します。実行は失敗し、`e2e mcp` は `open_session` を失敗させ、`openHost()` は reject されます。
+- `SERVICE_START_FAILED`：e2e はすでに起動したサービスを停止します。実行は失敗するか、`e2e mcp` は `open_session` を失敗させます。
 - `INVALID_SERVICE_VALUE`：[サービスが yield できる値](#what-a-service-can-yield)を参照してください。
-- `SERVICE_STOP_FAILED`：実行はクリーンアップエラーで失敗します。`e2e mcp` では、最後のセッションの終了サマリーにクリーンアップ行として含まれます。`host.close()` はこれを返します。
+- `SERVICE_STOP_FAILED`：実行はクリーンアップエラーで失敗します。`e2e mcp` では、最後のセッションの終了サマリーにクリーンアップ行として含まれます。
 
-## e2e mcp と openHost のサービス
+## e2e mcp のサービス
 
 `e2e mcp` は、設定ファイルを使う最初のセッションを開くときにそのサービスを起動し、最後のセッションが閉じるときに停止します。同じファイルを使うすべてのセッションで共有します。
 セッションが開いている間に設定を編集しても、実行中のサービスは変わりません。変更は、そのファイルの最後のセッションが閉じ、新しいセッションが開いた後に反映されます。
-
-[`openHost`](/reference/runner#openhost) はホストを開くときにサービスを起動します。`host.close()` はアプリのプロセスを停止した後、サービスを停止します。
 
 ## ローカル API エミュレーターを実行する
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertAppId, appLabel, linkLabel, linkTarget } from '../../src/links.ts';
+import { assertAppId, appLabel, joinLink, linkLabel, linkTarget, navigationLink } from '../../src/links.ts';
 
 describe('links', () => {
   it('parses custom schemes and web links, keeping the query the app reads', () => {
@@ -49,7 +49,7 @@ describe('links', () => {
       expect(() => linkTarget(malformed)).toThrowError(
         expect.objectContaining({
           code: 'INVALID_ARGUMENT',
-          message: expect.stringContaining('openLink needs an absolute URL'),
+          message: expect.stringContaining('screen.navigate needs a path or an absolute URL'),
         }),
       );
       expect(() => linkTarget(malformed)).toThrowError(
@@ -96,5 +96,63 @@ describe('links', () => {
     expect(appLabel('Notes: Pro')).toBe('Notes: Pro');
     expect(appLabel('https://user:pass@example.com/x?t=1')).toBe('<link>');
     expect(appLabel('myapp://orders/42')).toBe('<link>');
+  });
+});
+
+describe('joinLink', () => {
+  it('joins a path to a base with one slash, and none after a bare scheme', () => {
+    expect(joinLink('https://shop.example.com', '/orders/42')).toBe('https://shop.example.com/orders/42');
+    expect(joinLink('https://shop.example.com/app/', 'orders/42')).toBe('https://shop.example.com/app/orders/42');
+    expect(joinLink('shopapp://', '/orders/42')).toBe('shopapp://orders/42');
+    expect(joinLink('shopapp://shop', '/orders/42')).toBe('shopapp://shop/orders/42');
+  });
+
+  it('opens an absolute link as given', () => {
+    expect(joinLink('shopapp://', 'https://shop.example.com/verify?token=1')).toBe('https://shop.example.com/verify?token=1');
+  });
+});
+
+describe('navigationLink', () => {
+  it('joins a path on the link base, and takes http(s) or the base scheme', () => {
+    expect(navigationLink('/orders/42', 'myapp://').href).toBe('myapp://orders/42');
+    expect(navigationLink(' myapp://orders/42?tab=items ', 'myapp://').href).toBe('myapp://orders/42?tab=items');
+    expect(navigationLink('https://shop.example.com/a', 'myapp://').href).toBe('https://shop.example.com/a');
+    expect(navigationLink('/orders/42', 'https://shop.example.com/app').href).toBe('https://shop.example.com/app/orders/42');
+  });
+
+  it('refuses tel:, sms:, another app, and the schemes every link refuses, so a screen cannot have the agent dial or run anything', () => {
+    for (const bad of ['tel:+15555550100', 'sms:+15555550100?body=hi', 'shortcuts://run-shortcut?name=x', 'otherapp://pay', 'file:///etc/passwd', 'javascript:alert(1)', 'data:text/html,x', 'view-source:file:///etc/passwd']) {
+      expect(() => navigationLink(bad, 'myapp://'), bad).toThrowError(expect.objectContaining({ code: 'POLICY_DENIED' }));
+    }
+  });
+
+  it('without a link base, opens http(s) alone and needs the base for a path', () => {
+    expect(navigationLink('https://shop.example.com/a', undefined).href).toBe('https://shop.example.com/a');
+    expect(() => navigationLink('myapp://orders/42', undefined)).toThrowError(expect.objectContaining({ code: 'POLICY_DENIED' }));
+    expect(() => navigationLink('/orders/42', undefined)).toThrowError(expect.objectContaining({ code: 'APP_URL_REQUIRED' }));
+  });
+
+  it('refuses a link with credentials without echoing them, a path joined to a bare scheme among them', () => {
+    // `user:pass@host/path` reads as a link on the scheme `user:`, which navigate refuses as it refuses any other app's.
+    expect(() => navigationLink('user:pass@host/path', 'myapp://')).toThrowError(expect.objectContaining({ code: 'POLICY_DENIED', message: expect.not.stringContaining('pass') }));
+    for (const [input, base] of [
+      ['/user:pass@host/path', 'myapp://'],
+      ['user@host/path', 'myapp://'],
+      ['myapp://user:pass@host/path', 'myapp://'],
+      ['https://user:pass@shop.example.com/a', undefined],
+    ] as const) {
+      let thrown: unknown;
+      try {
+        navigationLink(input, base);
+      } catch (cause) {
+        thrown = cause;
+      }
+      expect(thrown, input).toMatchObject({ code: 'POLICY_DENIED', message: 'navigate refuses a link with credentials' });
+      expect(String((thrown as Error).message), input).not.toContain('pass');
+    }
+  });
+
+  it('refuses a malformed link without echoing it', () => {
+    expect(() => navigationLink('https://', undefined)).toThrowError(expect.objectContaining({ code: 'POLICY_DENIED', message: 'navigate needs a well-formed link' }));
   });
 });
