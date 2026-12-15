@@ -213,10 +213,12 @@ const settings = await context.waitForScreen(
   and `screen` stays the first.
 - It takes the first screen that was not open before the trigger ran, and
   keeps waiting after the trigger returned.
-- The timeout counts from the call and includes the trigger's own time.
+- The timeout covers the trigger and the search for a new screen. If the
+  wait times out, the trigger can keep running. Its calls keep their own
+  timeouts.
 - A screen that closes itself right after it opens, such as a print or
   sign-in popup, is missed.
-- A trigger that throws fails with its own error.
+- A trigger that throws before the timeout fails the wait with its own error.
 - It is a recorded step named `context.waitForScreen`.
 
 For a screen the app opens on its own, pass a
@@ -231,7 +233,7 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | The first argument is neither a function nor a matcher with a `title` or a `url`, or an option other than `timeout`. |
-| `ACTION_FAILED` | No new screen, or none that matches, was open in time. For a matcher the message lists the open titles. |
+| `ACTION_FAILED` | The trigger didn't finish in time, or the wait didn't find a new or matching screen in time. For a matcher the message lists the open titles. |
 
 #### `newScreen`
 

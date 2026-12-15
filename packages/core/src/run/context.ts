@@ -7,7 +7,7 @@ import { asEngineError, ConfigurationError, TestError, translateEngineError } fr
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
-import { POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
+import { cancelledError, pollDelay, sleep, withAbort, withScopedBudget } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
 import type { ActionOptions, Agent, App, Keyboard, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
@@ -295,37 +295,51 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
       rejectUnknownOptions('context.waitForScreen', options, ['timeout']);
       return steps.run('screen', 'context.waitForScreen', '', async () => {
         const deadline = engine.deadline(options?.timeout);
+        let last: readonly EngineScreen[] = [];
+        const timedOut = (cause?: unknown) => new TestError(
+          'ACTION_FAILED',
+          match === undefined
+            ? 'context.waitForScreen: no new screen was open in time; the trigger must open a tab or a window, and one that closes itself right after it opens is missed'
+            : `context.waitForScreen: no screen with ${describeMatcher(match)} was open in time; open: ${last.map((each) => JSON.stringify(each.title)).join(', ') || 'none'}`,
+          cause === undefined ? {} : { cause },
+        );
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
-          const before = new Set((await windows.list(engine.operationWithin(deadline))).screens.map((each) => each.id));
-          await what();
+          const initial = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
+            if (deadline.expired()) throw timedOut(error);
+            throw error;
+          });
+          const before = new Set(initial.screens.map((each) => each.id));
+          if (deadline.expired()) throw timedOut();
+          // The trigger can outlive the wait. Release the abort listener even if it never settles.
+          await withScopedBudget(
+            deadline.remaining(),
+            engine.signal,
+            () => new TestError('ACTION_FAILED', 'context.waitForScreen: the trigger did not finish in time'),
+            (signal) => withAbort(what, signal, cancelledError),
+          );
           wanted = (each) => !before.has(each.id);
         } else {
           wanted = (each) => matches(each, what);
         }
-        let last: readonly EngineScreen[] = [];
-        for (;;) {
-          let cut: unknown;
+        const startedMs = Date.now();
+        let cut: unknown;
+        while (!deadline.expired()) {
+          cut = undefined;
           const listed = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
             // A listing that could not be read yet is this call still waiting, and at the deadline its cause: not a failure of its own.
-            if (asEngineError(error)?.retryable !== true && deadline.remaining() > 0) throw error;
+            if (asEngineError(error)?.retryable !== true && !deadline.expired()) throw error;
             cut = error;
             return undefined;
           });
           const found = listed?.screens.find(wanted);
-          if (found !== undefined) return screenOf(found);
           last = listed?.screens ?? last;
-          if (deadline.remaining() <= 0) {
-            throw new TestError(
-              'ACTION_FAILED',
-              match === undefined
-                ? 'context.waitForScreen: no new screen was open in time; the trigger must open a tab or a window, and one that closes itself right after it opens is missed'
-                : `context.waitForScreen: no screen with ${describeMatcher(match)} was open in time; open: ${last.map((each) => JSON.stringify(each.title)).join(', ') || 'none'}`,
-              cut === undefined ? {} : { cause: cut },
-            );
-          }
-          await sleep(Math.min(POLL_INTERVAL_MS, deadline.remaining()), engine.signal);
+          const now = Date.now();
+          if (deadline.expired(now)) break;
+          if (found !== undefined) return screenOf(found);
+          await sleep(Math.min(pollDelay(now - startedMs), deadline.remaining(now)), engine.signal);
         }
+        throw timedOut(cut);
       });
     },
     ...(windows.opens
