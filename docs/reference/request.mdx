@@ -74,12 +74,14 @@ A `GET` or `HEAD` request takes no body.
   `Headers` and entries can repeat a name. Fetch sends its values as one
   header, joined with `, `, or with `; ` for `cookie`. A `Headers` and
   entries are available from `e2e` 0.27.0: earlier releases take an object only.
+  For a `Headers` instance from another implementation, pass `[...headers]`
+  or use the local constructor with `new Headers(headers)`.
 - `params` adds query parameters after the query the URL already has. That
   query is not encoded again. `params` takes an object of string, finite
   number, or boolean values, a `URLSearchParams` when a name repeats, or a
   query string such as `'page=2&q=shoes'`, whose one leading `?` is dropped.
-  `params` encodes an object or a
-  `URLSearchParams` and adds a query string as text. In a query string, `%20`
+  Tabs and line breaks alone add no separator.
+  `params` encodes an object or a `URLSearchParams` and adds a query string as text. In a query string, `%20`
   and `+` stay as they are. A space, a `#`, or a non-ASCII character is still
   percent-encoded. Available from `e2e` 0.27.0.
 - `json` is sent as JSON, with `content-type: application/json` unless
