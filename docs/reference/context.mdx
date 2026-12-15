@@ -191,8 +191,9 @@ const [receipt] = await context.screens({ title: /^Receipt/ });
 - `url` picks them by URL the same way. A desktop window has no URL and
   matches none.
 - The same window returns the same screen object, so you can compare
-  results with `===`. Once the runner closes the window or a screen listing shows it has
-  closed, JavaScript can reclaim the object when you drop your references.
+  screen objects with `===`. After the runner closes a window or a screen
+  listing shows that window has closed, JavaScript can reclaim the screen
+  object once you drop your references.
 
 | Throws | When |
 | --- | --- |

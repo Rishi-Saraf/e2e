@@ -291,6 +291,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     readonly located: Map<string, string>;
   }
   const memories = new Map<string, ScreenMemory>();
+  const pendingListings = new Set<Map<string, ScreenMemory>>();
+  let primary: string | undefined;
   const screenMemory = (key: string): ScreenMemory => {
     let held = memories.get(key);
     if (held === undefined) {
@@ -309,12 +311,27 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     return sessionWindow(screen, identity);
   };
 
+  /** An older listing may be the first to see the closed window. Finish it with the retired identity. */
+  const forget = (id: string): void => {
+    if (pendingListings.size > 0) {
+      const retired = screenMemory(id);
+      for (const before of pendingListings) if (!before.has(id)) before.set(id, retired);
+    }
+    memories.delete(id);
+  };
+
+  /** A successful close, reset or restart ends the lifetime of every window. */
+  const forgetWindows = (): void => {
+    for (const key of memories.keys()) if (key !== ACTIVE_SCREEN) forget(key);
+    primary = undefined;
+  };
+
   /** Drops what is remembered of the screens `listed` no longer holds; the calls that name no screen keep theirs. */
   const forgetClosedScreens = ({ screens: listed, primaryId }: EngineScreenList, before: ReadonlyMap<string, ScreenMemory>): void => {
     const open = new Set(listed.map((screen) => screen.id));
     if (primaryId !== undefined && open.has(primaryId)) open.add(FIRST_SCREEN);
     for (const [key, previous] of before) {
-      if (key !== ACTIVE_SCREEN && !open.has(key) && memories.get(key) === previous) memories.delete(key);
+      if (key !== ACTIVE_SCREEN && !open.has(key) && memories.get(key) === previous) forget(key);
     }
   };
   /** A screen the engine reported, refused when its id is the name of the first screen: a call naming it would go to another screen. */
@@ -473,19 +490,28 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
       if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
       await closeScreenRaw(leftSince(operation, startedMs), { id: checkScreen(screen).id });
-      memories.delete(screen.id);
+      forget(screen.id);
     })();
     // A close that gave up in the queue still holds the next one behind those ahead of it.
     tabCloses = Promise.allSettled([ahead, turn]).then(() => undefined);
     await turn;
   };
 
+  const openApp = guard('opening the app', onHandle, (h) => h.openApp, { bound: true });
+  const closeApp = guard('closing the app', onHandle, (h) => h.closeApp);
+  const resetApp = guard('app state reset', onHandle, (h) => h.reset);
   const app: SessionApp = {
     get hasOpen() {
       return handle?.openApp !== undefined;
     },
-    open: guard('opening the app', onHandle, (h) => h.openApp, { bound: true }),
-    close: guard('closing the app', onHandle, (h) => h.closeApp),
+    async open(operation, openOptions) {
+      await openApp(operation, openOptions);
+      if (typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true) forgetWindows();
+    },
+    async close(operation) {
+      await closeApp(operation);
+      forgetWindows();
+    },
     navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
     back: guard('back navigation', onHandle, (h) => h.back),
     resize: (size, operation) => resizeRaw(operation, size),
@@ -495,7 +521,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await focusScreenRaw(leftSince(operation, startedMs), { id });
     },
     closeTab,
-    reset: guard('app state reset', onHandle, (h) => h.reset),
+    async reset(operation) {
+      await resetApp(operation);
+      forgetWindows();
+    },
   };
 
   let screenshots = 0;
@@ -686,7 +715,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   /** The open screens with the first one at the front, the rest in the engine's order. */
   const listWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
     const before = new Map(memories);
-    const list = await retryListing(listScreensRaw, operation);
+    pendingListings.add(before);
+    let list: EngineScreenList;
+    try {
+      list = await retryListing(listScreensRaw, operation);
+    } finally {
+      pendingListings.delete(before);
+    }
+    primary = list.primaryId;
     const listed = list.screens.map((screen) => windowOf(screen, before));
     forgetClosedScreens(list, before);
     const first = listed.findIndex((screen) => screen.id === list.primaryId);
@@ -873,8 +909,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       list: listWindows,
       focus: (id, operation) => focusScreenRaw(operation, { id }),
       async close(id, operation) {
+        const physical = id === FIRST_SCREEN ? primary : id;
         await closeScreenRaw(operation, { id });
-        memories.delete(id);
+        if (physical !== undefined) forget(physical);
+        if (id === FIRST_SCREEN) forget(FIRST_SCREEN);
       },
       open: async (operation) => windowOf(await openScreenRaw(operation)),
       get hasUrl() {
