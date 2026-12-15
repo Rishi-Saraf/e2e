@@ -4,10 +4,10 @@
  */
 
 import { testPattern } from '@e2e-dev/core/lib/internal/regexp';
-import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { resultId } from '@e2e-dev/core/lib/internal/ids';
 import { compileGlobList, literalPrefix, matchesGlob } from '@e2e-dev/core/lib/internal/globs';
-import { excludingEntry, nearMissPrefixes, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest } from './collect.ts';
+import { excludingEntry, nearMissPrefixes, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type TargetGlobList } from './collect.ts';
 
 /** What of a test's resolved options says whether it can run on a target. */
 interface Runnability {
@@ -175,6 +175,40 @@ export function nameFiles(files: readonly string[]): string {
   return rest > 0 ? `${shown} and ${rest} more` : shown;
 }
 
+/** Explain which globs found no files and suggest a matching file or JavaScript pattern. */
+export function describeUnmatchedGlobs(config: ResolvedConfig, lists: readonly TargetGlobList[], nearMisses: readonly string[]): string {
+  const quoted = (globs: readonly string[]): string => globs.map((glob) => `"${glob}"`).join(', ');
+  // One list is the common case: every target runs the config's globs.
+  const globs =
+    lists.length === 1
+      ? quoted(lists[0]!.tests)
+      : lists.map((list) => `${quoted(list.tests)} (target${list.targets.length === 1 ? '' : 's'} ${list.targets.map((name) => `"${name}"`).join(', ')})`).join('; ');
+  const where = `no test file matched ${globs} under ${config.projectRoot}`;
+  // Where the globs that matched nothing are set: on a target that declares
+  // its own (even the config's globs again), or in the config.
+  const ownGlobs = config.targets.filter((target) => target.ownTests).map((target) => target.name);
+  const onConfig = config.targets.some((target) => !target.ownTests);
+  const setting = [
+    ...(ownGlobs.length === 0 ? [] : [`tests on target${ownGlobs.length === 1 ? '' : 's'} ${ownGlobs.map((name) => `"${name}"`).join(', ')}`]),
+    ...(onConfig ? ['tests in the config'] : []),
+  ].join(' and ');
+  const javascript = ['.e2e.js', '.e2e.mjs'].find((suffix) => nearMisses.length > 0 && nearMisses.every((file) => file.endsWith(suffix)));
+  if (javascript !== undefined) {
+    // Each list keeps its own directories, so targets on different globs are not all pointed at one.
+    const swapped = lists.map((list) => javascriptGlobs(list.tests, nearMisses, javascript));
+    const suggestion =
+      lists.length === 1
+        ? `${setting} to ${swapped[0]!.length === 1 ? 'a glob' : 'globs'} such as ${quoted(swapped[0]!)}`
+        : `the tests globs to ones such as ${swapped.map((list, index) => `${quoted(list)} (target${lists[index]!.targets.length === 1 ? '' : 's'} ${lists[index]!.targets.map((name) => `"${name}"`).join(', ')})`).join('; ')}`;
+    return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: set ${suggestion}`;
+  }
+  if (nearMisses.length > 0) {
+    return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: rename to *.e2e.ts, or set ${setting} to a glob that matches`;
+  }
+  const example = exampleTestFile(lists.map((list) => list.tests));
+  return `${where}; create a test file ${example === undefined ? 'that matches' : `such as ${example}`}, or set ${setting}`;
+}
+
 /**
  * The globs to suggest for one `tests` list when every near miss ends in
  * `suffix`: the list with its `.e2e.ts` endings swapped for `suffix` when that
@@ -182,7 +216,7 @@ export function nameFiles(files: readonly string[]): string {
  * for each directory the scan read, which selects them all. Either list keeps
  * the `!` entries as written, so it takes in no file they leave out.
  */
-export function javascriptGlobs(tests: readonly string[], nearMisses: readonly string[], suffix: string): string[] {
+function javascriptGlobs(tests: readonly string[], nearMisses: readonly string[], suffix: string): string[] {
   const selecting = (globs: readonly string[]): ((file: string) => boolean) => {
     const { include, exclude } = compileGlobList(globs);
     return (file) => include.some((glob) => matchesGlob(glob, file)) && !exclude.some((glob) => matchesGlob(glob, file));
@@ -200,7 +234,7 @@ export function javascriptGlobs(tests: readonly string[], nearMisses: readonly s
  * lists' globs select: the file a glob with no wildcard names, else
  * `example.e2e.ts` in a directory the globs read. Undefined when neither fits.
  */
-export function exampleTestFile(lists: readonly (readonly string[])[]): string | undefined {
+function exampleTestFile(lists: readonly (readonly string[])[]): string | undefined {
   for (const tests of lists) {
     const { include, exclude } = compileGlobList(tests);
     const selects = (file: string): boolean => include.some((glob) => matchesGlob(glob, file)) && !exclude.some((glob) => matchesGlob(glob, file));

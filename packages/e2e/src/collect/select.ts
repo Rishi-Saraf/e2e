@@ -12,7 +12,7 @@ import type { RecordingMode } from '@e2e-dev/core/lib/types';
 import type { TestOptions } from '../types/test.ts';
 import { excludingEntry, targetGlobLists, targetsOfFiles, type Collection, type CollectedTest, type UncollectedFile } from './collect.ts';
 import { assertFixtureUse } from './fixture-use.ts';
-import { describeOffTarget, describeTargetTests, exampleTestFile, grepText, javascriptGlobs, letsOnto, nameFiles, optionKeepingOff, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
+import { describeOffTarget, describeTargetTests, describeUnmatchedGlobs, grepText, letsOnto, nameFiles, optionKeepingOff, runnableOn, takesOwn, testsTargetRuns, withSerialBringers } from './target-tests.ts';
 import { groupChain, type ModuleRegistration } from './registry.ts';
 import { isOffTarget, type SkipInfo } from '@e2e-dev/core/lib/run/records';
 
@@ -506,36 +506,7 @@ function describeNoTests(
     return `no test file matched ${excluded.map((positional) => `${positional}${excludedNote(positional)}`).join(', ')}; ${configGlobs} discovered no file`;
   }
   if (discovered.length === 0) {
-    const quoted = (globs: readonly string[]): string => globs.map((glob) => `"${glob}"`).join(', ');
-    // One list is the common case: every target runs the config's globs.
-    const globs =
-      lists.length === 1
-        ? quoted(lists[0]!.tests)
-        : lists.map((list) => `${quoted(list.tests)} (target${list.targets.length === 1 ? '' : 's'} ${list.targets.map((name) => `"${name}"`).join(', ')})`).join('; ');
-    const where = `no test file matched ${globs} under ${config.projectRoot}`;
-    // Where the globs that matched nothing are set: on a target that declares
-    // its own (even the config's globs again), or in the config.
-    const ownGlobs = config.targets.filter((target) => target.ownTests).map((target) => target.name);
-    const onConfig = config.targets.some((target) => !target.ownTests);
-    const setting = [
-      ...(ownGlobs.length === 0 ? [] : [`tests on target${ownGlobs.length === 1 ? '' : 's'} ${ownGlobs.map((name) => `"${name}"`).join(', ')}`]),
-      ...(onConfig ? ['tests in the config'] : []),
-    ].join(' and ');
-    const javascript = ['.e2e.js', '.e2e.mjs'].find((suffix) => nearMisses.length > 0 && nearMisses.every((file) => file.endsWith(suffix)));
-    if (javascript !== undefined) {
-      // Each list keeps its own directories, so targets on different globs are not all pointed at one.
-      const swapped = lists.map((list) => javascriptGlobs(list.tests, nearMisses, javascript));
-      const suggestion =
-        lists.length === 1
-          ? `${setting} to ${swapped[0]!.length === 1 ? 'a glob' : 'globs'} such as ${quoted(swapped[0]!)}`
-          : `the tests globs to ones such as ${swapped.map((list, index) => `${quoted(list)} (target${lists[index]!.targets.length === 1 ? '' : 's'} ${lists[index]!.targets.map((name) => `"${name}"`).join(', ')})`).join('; ')}`;
-      return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: set ${suggestion}`;
-    }
-    if (nearMisses.length > 0) {
-      return `${where}; found ${nameFiles(nearMisses)}, which the pattern does not match: rename to *.e2e.ts, or set ${setting} to a glob that matches`;
-    }
-    const example = exampleTestFile(lists.map((list) => list.tests));
-    return `${where}; create a test file ${example === undefined ? 'that matches' : `such as ${example}`}, or set ${setting}`;
+    return describeUnmatchedGlobs(config, lists, nearMisses);
   }
   if (!files.some((file) => file.selected) && unmatchedPositionals.length > 0) {
     // A positional may be a whole path or just a file name, so a near miss is looked for as either.
