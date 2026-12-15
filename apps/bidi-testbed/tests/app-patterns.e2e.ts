@@ -6,6 +6,44 @@ test.describe('real-world app patterns', () => {
     await screen.navigate('/app-patterns');
   });
 
+  test('enforces modal <dialog> and stacked modal inertness on background controls', async ({ screen }) => {
+    await screen.getByRole('button', 'Open modal').tap();
+    await expect(screen.getByRole('status', 'Modal status')).toHaveText('primary-open');
+
+    // Background controls behind the open modal are inert: selectOption and fill must not mutate them.
+    await expect(screen.locator('#bg-select').selectOption({ value: 'two' }, { timeout: 400 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('inert'),
+    });
+    await expect(screen.locator('#bg-input').fill('blocked', { timeout: 400 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('inert'),
+    });
+
+    await screen.getByLabel('Modal name').fill('Ada');
+    await screen.getByRole('button', 'Save modal').tap();
+    await expect(screen.getByRole('status', 'Modal status')).toHaveText('saved:Ada');
+
+    // Open stacked confirmation modal: primary modal behind it becomes inert while confirmation stays interactive.
+    await screen.getByRole('button', 'Open confirmation').tap();
+    await expect(screen.getByRole('status', 'Modal status')).toHaveText('stacked-open');
+    await expect(screen.locator('#modal-input').fill('blocked-by-stack', { timeout: 400 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED',
+      message: expect.stringContaining('inert'),
+    });
+    await screen.getByRole('button', 'Confirm yes').tap();
+    await expect(screen.getByRole('status', 'Modal status')).toHaveText('confirmed');
+
+    await screen.getByRole('button', 'Close modal').tap();
+    await expect(screen.getByRole('status', 'Modal status')).toHaveText('closed');
+
+    // Background controls remain unchanged and become interactive again once all modals close.
+    await expect(screen.getByLabel('Background select')).toHaveValue('one');
+    await expect(screen.getByLabel('Background note')).toHaveValue('initial');
+    await screen.getByLabel('Background select').selectOption({ value: 'two' });
+    await expect(screen.getByLabel('Background select')).toHaveValue('two');
+  });
+
   test('handles async skeleton loaders, mid-action DOM re-renders, and optimistic checkboxes', async ({ screen }) => {
     await screen.getByRole('button', 'Load feed').tap();
     await expect(screen.getByRole('button', 'Open feed item')).toBeVisible();

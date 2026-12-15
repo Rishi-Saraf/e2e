@@ -837,20 +837,12 @@
   "documents": [
     [
       {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":37}},
-      {"node":"main \"\"","rect":{"x":8,"y":8,"width":1264,"height":21}},
-      {"node":"button \"Page button\"","rect":{"x":8,"y":8,"width":87.90625,"height":21},"origin":{"x":10,"y":10}},
-      {"node":"dialog \"Shown by script\"","rect":{"x":584.84375,"y":330.5,"width":110.3125,"height":59},"origin":{"x":587.84375,"y":333.5}},
-      {"node":"button \"Next step\"","rect":{"x":603.84375,"y":349.5,"width":72.3125,"height":21},"origin":{"x":605.84375,"y":351.5}},
       {"node":"dialog \"Shown by a command\"","rect":{"x":542.21875,"y":330.5,"width":195.546875,"height":59},"origin":{"x":545.21875,"y":333.5}},
       {"node":"button \"Command dialog button\"","rect":{"x":561.21875,"y":349.5,"width":157.546875,"height":21},"origin":{"x":563.21875,"y":351.5}}
     ]
   ],
   "tree": [
     {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":37}},
-    {"node":"main \"\"","rect":{"x":8,"y":8,"width":1264,"height":21}},
-    {"node":"button \"Page button\"","rect":{"x":8,"y":8,"width":87.90625,"height":21},"origin":{"x":10,"y":10}},
-    {"node":"dialog \"Shown by script\"","rect":{"x":584.84375,"y":330.5,"width":110.3125,"height":59},"origin":{"x":587.84375,"y":333.5}},
-    {"node":"button \"Next step\"","rect":{"x":603.84375,"y":349.5,"width":72.3125,"height":21},"origin":{"x":605.84375,"y":351.5}},
     {"node":"dialog \"Shown by a command\"","rect":{"x":542.21875,"y":330.5,"width":195.546875,"height":59},"origin":{"x":545.21875,"y":333.5}},
     {"node":"button \"Command dialog button\"","rect":{"x":561.21875,"y":349.5,"width":157.546875,"height":21},"origin":{"x":563.21875,"y":351.5}}
   ]

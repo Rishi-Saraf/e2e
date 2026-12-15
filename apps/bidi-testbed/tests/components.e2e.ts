@@ -64,4 +64,53 @@ test.describe('Shadow DOM, slots, and advanced iframe edge cases', () => {
     await cross.getByRole('button', 'Cross submit').tap();
     await expect(cross.getByRole('status', 'Cross-origin status')).toHaveText('cross:replaced-cross');
   });
+
+  test('supports pointer drag on link/image cards, same-point link drag safety, offscreen nested wrapper drag, and iframe HTML5 DnD', async ({ screen }) => {
+    const dropZone = screen.getByLabel('Pointer link drop zone');
+    const status = screen.getByRole('status', 'Pointer link drag status');
+
+    // Pointer-driven wrapper cards holding default-draggable <a> and <img> fall back to pointer drag cleanly.
+    await screen.getByTestId('pointer-link-card').dragTo(dropZone);
+    await expect(status).toHaveText('dropped-pointer-link-card');
+
+    await screen.getByTestId('pointer-img-card').dragTo(dropZone);
+    await expect(status).toHaveText('dropped-pointer-img-card');
+
+    // Direct default-draggable <a> and <img> pointer-driven cards also fall back to pointer drag cleanly.
+    await screen.getByTestId('direct-pointer-link').dragTo(dropZone);
+    await expect(status).toHaveText('dropped-direct-pointer-link');
+
+    await screen.getByTestId('direct-pointer-img').dragTo(dropZone);
+    await expect(status).toHaveText('dropped-direct-pointer-img');
+
+    // Plain <a href> dragged to the same point, 1px away, farther inside the same link, or across to another box must not navigate.
+    const plainLink = screen.getByTestId('plain-nav-link');
+    await plainLink.dragTo(screen.getByTestId('plain-nav-link-target'));
+    await expect(screen).toHaveURL(/\/components$/);
+    await plainLink.dragTo(screen.getByTestId('plain-nav-link-1px'));
+    await expect(screen).toHaveURL(/\/components$/);
+    await plainLink.dragTo(screen.getByTestId('plain-nav-link-far'));
+    await expect(screen).toHaveURL(/\/components$/);
+    await plainLink.dragTo(dropZone);
+    await expect(screen).toHaveURL(/\/components$/);
+
+    // Same-origin and cross-origin iframe HTML5 dragTo run inside their shared frame document.
+    const sameDnd = screen.frameLocator('#iframe-dnd');
+    await sameDnd.getByTestId('frame-drag-card').dragTo(sameDnd.getByLabel('Frame drop zone'));
+    await expect(sameDnd.getByRole('status', 'Frame DnD status')).toHaveText('dropped:frame-item');
+
+    const crossDnd = screen.frameLocator('#cross-iframe-dnd');
+    await crossDnd.getByTestId('frame-drag-card').dragTo(crossDnd.getByLabel('Frame drop zone'));
+    await expect(crossDnd.getByRole('status', 'Frame DnD status')).toHaveText('dropped:frame-item');
+
+    // Wrapper inside an outer draggable card holding an explicit draggable="true" child dragged to an offscreen target:
+    // source capture before target scrolling must drop inner-card, not outer-card.
+    await screen.getByTestId('nested-offscreen-wrap').dragTo(screen.getByTestId('offscreen-html-drop'));
+    await expect(screen.getByRole('status', 'Nested offscreen drag status')).toHaveText('dropped:inner-card');
+
+    // Direct default-draggable <a> pointer card dragged to an offscreen pointer drop zone:
+    // target scrolling during htmlDrag must not leave pointer fallback pressing at stale source coordinates.
+    await screen.getByTestId('direct-pointer-link').dragTo(screen.getByTestId('offscreen-pointer-drop'));
+    await expect(status).toHaveText('dropped-offscreen-direct-pointer-link');
+  });
 });

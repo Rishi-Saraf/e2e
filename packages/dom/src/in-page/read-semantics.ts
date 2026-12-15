@@ -1457,35 +1457,104 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return false;
   };
 
+  /** Probes `(x, y)` through open and closed shadow roots and returns the hit element plus its open modal ancestors (innermost first). */
+  const modalAncestorsAt = (doc: Document, open: ReadonlySet<Element>, x: number, y: number): { readonly hit: Element; readonly ancestors: readonly Element[] } | undefined => {
+    if (typeof doc.elementFromPoint !== 'function') return undefined;
+    let hit = doc.elementFromPoint(x, y);
+    const visited = new Set<Element>();
+    while (hit !== null && !visited.has(hit)) {
+      visited.add(hit);
+      const shadow = shadowRootOf(hit);
+      if (shadow === null || typeof shadow.elementFromPoint !== 'function') break;
+      const inner = shadow.elementFromPoint(x, y);
+      if (inner === null || inner === hit) break;
+      hit = inner;
+    }
+    if (hit === null) return undefined;
+    const ancestors: Element[] = [];
+    for (let current: Element | null = hit; current !== null; current = flatParentOf(current)) {
+      if (open.has(current)) ancestors.push(current);
+    }
+    return ancestors.length > 0 ? { hit, ancestors } : undefined;
+  };
+
   /**
-   * The modal dialog on top of several open ones, the only one left live: the
-   * innermost one holding focus, since `showModal()` moves focus into the
-   * dialog it shows and inert content cannot take focus back, and a modal
-   * nested in another leaves the outer one's own controls inert; else the
-   * one the init script saw shown last (`modalOrder`), for a page that
-   * blurred. Tree order alone is wrong: `showModal()` on a later dialog, then
-   * an earlier one, leaves the earlier one on top. When the record never saw
-   * one of them (opened by a `show-modal` command, or before the script ran),
-   * nothing tells which is on top, and none is picked: a guess can drop the
-   * one dialog that takes input, which is worse than listing the page.
+   * Resolves the topmost modal dialog from native top-layer hit-testing:
+   * `definite` is an unambiguous winner (a hit inside only one open modal, or
+   * a hit on a dialog's own `::backdrop` outside its border box); `nested` is
+   * a consistent innermost nested dialog across all probes, kept as a fallback
+   * after complete `modalOrder` and single-modal focus.
    */
-  const topModalOf = (dialogs: readonly Element[]): Element | undefined => {
+  const hitTopModalIn = (doc: Document, open: ReadonlySet<Element>, dialogs: readonly Element[]): { readonly definite?: Element; readonly nested?: Element } => {
+    const win = doc.defaultView;
+    const vw = win?.innerWidth ?? 0;
+    const vh = win?.innerHeight ?? 0;
+    let nestedCandidate: Element | undefined;
+    let nestedConsistent = true;
+    const probeAt = (x: number, y: number): Element | undefined => {
+      const res = modalAncestorsAt(doc, open, x, y);
+      if (res === undefined) return undefined;
+      if (res.ancestors.length === 1) return res.ancestors[0];
+      const innermost = res.ancestors[0]!;
+      if (res.hit === innermost && typeof innermost.getBoundingClientRect === 'function') {
+        const rect = innermost.getBoundingClientRect();
+        if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) return innermost;
+      }
+      if (nestedCandidate === undefined) nestedCandidate = innermost;
+      else if (nestedCandidate !== innermost) nestedConsistent = false;
+      return undefined;
+    };
+    const fromViewport = probeAt(0, 0) ?? (vw > 0 && vh > 0 ? probeAt(Math.floor(vw / 2), Math.floor(vh / 2)) : undefined);
+    if (fromViewport !== undefined) return { definite: fromViewport };
+    for (const dialog of dialogs) {
+      if (typeof dialog.getBoundingClientRect !== 'function') continue;
+      const rect = dialog.getBoundingClientRect();
+      const left = Math.max(0, rect.left);
+      const topEdge = Math.max(0, rect.top);
+      const right = Math.min(vw, rect.right);
+      const bottom = Math.min(vh, rect.bottom);
+      if (right <= left || bottom <= topEdge) continue;
+      const hit = probeAt(Math.floor((left + right) / 2), Math.floor((topEdge + bottom) / 2)) ?? probeAt(Math.floor(left + 1), Math.floor(topEdge + 1));
+      if (hit !== undefined) return { definite: hit };
+    }
+    return nestedConsistent && nestedCandidate !== undefined ? { nested: nestedCandidate } : {};
+  };
+
+  /**
+   * The modal dialog on top of several open ones, the only one left live:
+   * first an unambiguous native top-layer hit-test (which reflects the
+   * browser's real top-layer order even for `show-modal` invokers or reentrant
+   * `beforetoggle` handlers); else the recorded `showModal()` order when every
+   * open modal has one; else focus when it sits inside a single open modal;
+   * else a consistent innermost nested hit (for full-viewport unrecorded
+   * `show-modal` dialogs after blur).
+   */
+  const topModalOf = (doc: Document, dialogs: readonly Element[]): Element | undefined => {
     if (dialogs.length <= 1) return dialogs[0];
     const open = new Set(dialogs);
-    for (let current = focusedElement; current !== null; current = flatParentOf(current)) {
-      if (open.has(current)) return current;
-    }
+    const hit = hitTopModalIn(doc, open, dialogs);
+    if (hit.definite !== undefined) return hit.definite;
     let top: Element | undefined;
     let topOrder = 0;
+    let complete = true;
     for (const dialog of dialogs) {
       const order = modalOrder?.get(dialog);
-      if (order === undefined) return undefined;
+      if (order === undefined) {
+        complete = false;
+        break;
+      }
       if (order > topOrder) {
         top = dialog;
         topOrder = order;
       }
     }
-    return top;
+    if (complete && top !== undefined) return top;
+    const focusedModals: Element[] = [];
+    for (let current = focusedElement; current !== null; current = flatParentOf(current)) {
+      if (open.has(current)) focusedModals.push(current);
+    }
+    if (focusedModals.length === 1) return focusedModals[0];
+    return hit.nested;
   };
 
   /** What an open modal dialog leaves of the page for the walk (`modalScopeOf`). */
@@ -1510,7 +1579,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * none can be told to be on top (`topModalOf`).
    */
   const modalScopeOf = (doc: Document): ModalScope | undefined => {
-    const dialog = topModalOf(openModalDialogsIn(doc));
+    const dialog = topModalOf(doc, openModalDialogsIn(doc));
     if (dialog === undefined) return undefined;
     const ancestors = new Set<Element>();
     for (let up = parentOrHostOf(dialog); up !== null; up = parentOrHostOf(up)) ancestors.add(up);

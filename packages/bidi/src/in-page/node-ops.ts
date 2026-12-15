@@ -170,24 +170,172 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (control?.matches(':disabled') === true) return true;
     return above(target, '[aria-disabled]')?.getAttribute('aria-disabled')?.toLowerCase() === 'true';
   };
+  const closedRoots = (globalThis as Record<symbol, (WeakMap<Element, ShadowRoot> & { readonly count?: number }) | undefined>)[Symbol.for('e2e.closedShadowRoots')];
+  const modalOrder = (globalThis as Record<symbol, WeakMap<Element, number> | undefined>)[Symbol.for('e2e.modalDialogOrder')];
+  const hasClosedRoots = closedRoots !== undefined && closedRoots.count !== 0;
+  const shadowOf = (el: Element): ShadowRoot | null => el.shadowRoot ?? (hasClosedRoots ? closedRoots.get(el) ?? null : null);
+  /** An element's parent in the flat tree: its slot (open or tracked closed shadow root), parentElement, or shadow host. */
+  const flatParent = (at: Element): Element | null => {
+    if (at.assignedSlot != null) return at.assignedSlot;
+    if (at.parentElement !== null) {
+      const closed = hasClosedRoots ? closedRoots.get(at.parentElement) : undefined;
+      if (closed !== undefined && typeof closed.querySelectorAll === 'function') {
+        const wanted = at.getAttribute('slot') ?? '';
+        for (const slot of closed.querySelectorAll('slot')) {
+          if (!(slot instanceof HTMLSlotElement)) continue;
+          if (closed.slotAssignment === 'manual') {
+            if (slot.assignedElements().includes(at)) return slot;
+          } else if ((slot.getAttribute('name') ?? '') === wanted) {
+            return slot;
+          }
+        }
+      }
+      return at.parentElement;
+    }
+    const root = at.getRootNode();
+    return root instanceof ShadowRoot ? root.host : null;
+  };
+  const openModalDialogsIn = (root: Document | ShadowRoot, found: Element[] = []): Element[] => {
+    if (typeof root.querySelectorAll === 'function') {
+      try {
+        for (const el of root.querySelectorAll('dialog:modal')) {
+          if (el.localName === 'dialog' && el.matches('dialog:modal')) found.push(el);
+        }
+      } catch {
+        // A browser without `:modal` support leaves no modal dialog to block on.
+      }
+    }
+    const elements = typeof (root as Document).getElementsByTagName === 'function' ? (root as Document).getElementsByTagName('*') : typeof root.querySelectorAll === 'function' ? root.querySelectorAll('*') : [];
+    for (let i = 0; i < elements.length; i += 1) {
+      const el = elements[i]!;
+      const shadow = shadowOf(el);
+      if (shadow !== null) openModalDialogsIn(shadow, found);
+    }
+    return found;
+  };
+  const modalAncestorsAt = (doc: Document, open: ReadonlySet<Element>, x: number, y: number): { readonly hit: Element; readonly ancestors: readonly Element[] } | undefined => {
+    if (typeof doc.elementFromPoint !== 'function') return undefined;
+    let hit = doc.elementFromPoint(x, y);
+    const visited = new Set<Element>();
+    while (hit !== null && !visited.has(hit)) {
+      visited.add(hit);
+      const shadow = shadowOf(hit);
+      if (shadow === null || typeof shadow.elementFromPoint !== 'function') break;
+      const inner = shadow.elementFromPoint(x, y);
+      if (inner === null || inner === hit) break;
+      hit = inner;
+    }
+    if (hit === null) return undefined;
+    const ancestors: Element[] = [];
+    for (let at: Element | null = hit; at !== null; at = flatParent(at)) {
+      if (open.has(at)) ancestors.push(at);
+    }
+    return ancestors.length > 0 ? { hit, ancestors } : undefined;
+  };
+  const hitTopModalIn = (doc: Document, open: ReadonlySet<Element>, dialogs: readonly Element[]): { readonly definite?: Element; readonly nested?: Element } => {
+    let nestedCandidate: Element | undefined;
+    let nestedConsistent = true;
+    const probeAt = (x: number, y: number): Element | undefined => {
+      const res = modalAncestorsAt(doc, open, x, y);
+      if (res === undefined) return undefined;
+      // Only one open modal contains the hit: inert lower modals cannot be hit, so this modal is guaranteed topmost.
+      if (res.ancestors.length === 1) return res.ancestors[0];
+      // For nested modals, hitting the inner dialog outside its own border box means we hit its `::backdrop`, which
+      // only the topmost modal receives.
+      const innermost = res.ancestors[0]!;
+      if (res.hit === innermost && typeof innermost.getBoundingClientRect === 'function') {
+        const rect = innermost.getBoundingClientRect();
+        if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) return innermost;
+      }
+      // Track a consistent innermost nested modal as a fallback for full-viewport unrecorded `show-modal` dialogs,
+      // without overriding complete recorded `modalOrder` (an enclosing modal opened last can leave inner hits live).
+      if (nestedCandidate === undefined) nestedCandidate = innermost;
+      else if (nestedCandidate !== innermost) nestedConsistent = false;
+      return undefined;
+    };
+    const fromViewport = probeAt(0, 0) ?? probeAt(Math.floor(innerWidth / 2), Math.floor(innerHeight / 2));
+    if (fromViewport !== undefined) return { definite: fromViewport };
+    for (const dialog of dialogs) {
+      if (typeof dialog.getBoundingClientRect !== 'function') continue;
+      const rect = dialog.getBoundingClientRect();
+      const left = Math.max(0, rect.left);
+      const topEdge = Math.max(0, rect.top);
+      const right = Math.min(innerWidth, rect.right);
+      const bottom = Math.min(innerHeight, rect.bottom);
+      if (right <= left || bottom <= topEdge) continue;
+      const hit = probeAt(Math.floor((left + right) / 2), Math.floor((topEdge + bottom) / 2)) ?? probeAt(Math.floor(left + 1), Math.floor(topEdge + 1));
+      if (hit !== undefined) return { definite: hit };
+    }
+    return nestedConsistent && nestedCandidate !== undefined ? { nested: nestedCandidate } : {};
+  };
+  const topModalIn = (doc: Document, dialogs: readonly Element[]): Element | undefined => {
+    if (dialogs.length <= 1) return dialogs[0];
+    const open = new Set(dialogs);
+    // Prefer an unambiguous native top-layer hit-test first: it reflects completed top-layer insertion even for
+    // `show-modal` invokers or reentrant `beforetoggle` handlers.
+    const hit = hitTopModalIn(doc, open, dialogs);
+    if (hit.definite !== undefined) return hit.definite;
+    // Next, use recorded showModal() order when every open modal has one: a nested dialog opened before its enclosing
+    // dialog can still hold focus or cover the viewport even though the outer dialog is topmost in the top layer.
+    let top: Element | undefined;
+    let topOrder = 0;
+    let complete = true;
+    for (const dialog of dialogs) {
+      const order = modalOrder?.get(dialog);
+      if (order === undefined) {
+        complete = false;
+        break;
+      }
+      if (order > topOrder) {
+        top = dialog;
+        topOrder = order;
+      }
+    }
+    if (complete && top !== undefined) return top;
+    // Fall back to focus only when focus sits inside a single open modal: if multiple nested modals contain focus and
+    // neither an unambiguous hit nor a complete order disambiguated them, fall back to a consistent nested hit.
+    let active = doc.activeElement;
+    while (active !== null) {
+      const inner = shadowOf(active)?.activeElement ?? null;
+      if (inner === null) break;
+      active = inner;
+    }
+    const focusedModals: Element[] = [];
+    for (let at: Element | null = active; at !== null; at = flatParent(at)) {
+      if (open.has(at)) focusedModals.push(at);
+    }
+    if (focusedModals.length === 1) return focusedModals[0];
+    return hit.nested;
+  };
+  // Compute modal state at most once per `nodeOp` invocation so repeated checks inside one op do not re-scan the DOM.
+  let modalState: { readonly doc: Document; readonly hasModals: boolean; readonly topModal: Element | undefined } | undefined;
+  const resolveModalState = (doc: Document): { readonly hasModals: boolean; readonly topModal: Element | undefined } => {
+    if (modalState !== undefined && modalState.doc === doc) return modalState;
+    const modals = openModalDialogsIn(doc);
+    modalState = { doc, hasModals: modals.length > 0, topModal: modals.length > 0 ? topModalIn(doc, modals) : undefined };
+    return modalState;
+  };
   /**
-   * Whether an `inert` element holds the element in the tree as rendered:
-   * through the slot it is assigned to and the shadow host of each root it
-   * sits in. An open modal dialog is in the top layer, out of reach of an
-   * `inert` above it, though not of its own. What a modal dialog makes inert
-   * has no attribute to show it, and only Chromium orders the top layer:
-   * `waitReady` asks it.
+   * Whether an `inert` attribute or an open modal `<dialog>` blocks the
+   * element in the tree as rendered: through the slot it is assigned to and
+   * the shadow host of each root it sits in. The topmost modal dialog is in
+   * the top layer, out of reach of an `inert` above it (though not of its own),
+   * and makes everything outside it - including lower modal dialogs - inert.
    */
   const isInert = (target: Element): boolean => {
-    for (let at: Element | null = target; at !== null; ) {
+    const { hasModals, topModal } = resolveModalState(target.ownerDocument);
+    for (let at: Element | null = target; at !== null; at = flatParent(at)) {
       if (at.hasAttribute('inert')) return true;
-      if (at.matches('dialog:modal')) return false;
-      const root = at.getRootNode();
-      at = at.assignedSlot ?? at.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+      if (hasModals) {
+        // Only the resolved topmost modal stays live; if multiple open modals cannot be ordered by any signal,
+        // conservatively treat them as inert so actions never mutate a lower modal behind an undecided top modal.
+        if (topModal !== undefined && at === topModal) return false;
+      } else if (at.matches('dialog:modal')) {
+        return false;
+      }
     }
-    return false;
+    return hasModals;
   };
-  /** Whether the element holds focus within its own document or shadow root. */
   const holdsFocus = (target: Element): boolean => {
     const root = target.getRootNode();
     return (root instanceof Document || root instanceof ShadowRoot) && root.activeElement === target;
@@ -222,28 +370,6 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const fire = (target: Element): void => {
     target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     target.dispatchEvent(new Event('change', { bubbles: true }));
-  };
-  const closedRoots = (globalThis as Record<symbol, WeakMap<Element, ShadowRoot> | undefined>)[Symbol.for('e2e.closedShadowRoots')];
-  /** An element's parent in the flat tree: its slot (open or tracked closed shadow root), parentElement, or shadow host. */
-  const flatParent = (at: Element): Element | null => {
-    if (at.assignedSlot != null) return at.assignedSlot;
-    if (at.parentElement !== null) {
-      const closed = closedRoots?.get(at.parentElement);
-      if (closed !== undefined && typeof closed.querySelectorAll === 'function') {
-        const wanted = at.getAttribute('slot') ?? '';
-        for (const slot of closed.querySelectorAll('slot')) {
-          if (!(slot instanceof HTMLSlotElement)) continue;
-          if (closed.slotAssignment === 'manual') {
-            if (slot.assignedElements().includes(at)) return slot;
-          } else if ((slot.getAttribute('name') ?? '') === wanted) {
-            return slot;
-          }
-        }
-      }
-      return at.parentElement;
-    }
-    const root = at.getRootNode();
-    return root instanceof ShadowRoot ? root.host : null;
   };
   /** Hit-test `element` at `(x, y)` from the document down through open and closed shadow roots. */
   const hitTestFor = (element: Element, x: number, y: number): Readiness => {
@@ -707,6 +833,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
       if (moving) return { ok: false, reason: 'it is still moving' };
       // Checked again once the box holds still: an app can disable or block the element as it scrolls in or settles.
+      modalState = undefined;
       const settledState = ops.checkEnabled(enabled);
       if (!settledState.ok) return { ok: false, reason: settledState.reason };
       // Clip against the element's own document viewport so oversized or partially scrolled elements inside an iframe hit-test their visible area.

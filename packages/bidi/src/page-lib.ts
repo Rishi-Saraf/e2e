@@ -70,13 +70,22 @@ export interface PageLibrary {
   /** The document's readiness. */
   readyState(): string;
   /**
+   * Resolves and captures the HTML draggable element at `(fromX, fromY)` (or
+   * `sourceId`) before target resolution can scroll it offscreen. Returns a
+   * one-shot token for `htmlDrag`, or `'none'` when no HTML draggable element
+   * owns the press.
+   */
+  prepareHtmlDrag(fromX: number, fromY: number, sourceId?: string): string | 'none';
+  /**
    * An HTML drag from one viewport point to another, as the drag events a
    * person's drag fires (`dragstart` through `dragend`, with one
-   * `DataTransfer`): `none` when nothing draggable is at `from` and
-   * `cancelled` when the app cancelled `dragstart`, so the drag is the
-   * pointer's; `refused` when the element under `to` took no drop.
+   * `DataTransfer`): `none` when nothing draggable is at `from` (or a
+   * default-draggable `<a>`/`<img>` was refused at a different point so
+   * pointer drag can run) and `cancelled` when the app cancelled `dragstart`,
+   * so the drag is the pointer's; `refused` when the element under `to` took
+   * no drop.
    */
-  htmlDrag(fromX: number, fromY: number, toX: number, toY: number): 'none' | 'cancelled' | 'dropped' | 'refused';
+  htmlDrag(fromX: number, fromY: number, toX: number, toY: number, sourceId?: string): 'none' | 'cancelled' | 'dropped' | 'refused';
 }
 
 export interface PageMetrics {

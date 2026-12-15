@@ -29,6 +29,7 @@ import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
 import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
+import { pageCall } from './page-lib.ts';
 import type { NodeHome, Tab } from './tab.ts';
 
 /** How long a long press holds by default. */
@@ -161,9 +162,9 @@ export async function performAtPoint(tab: Tab, point: ViewportPoint, action: Poi
     case 'longPress':
       return longPress(budget, tab, at, action.durationMs);
     case 'dragTo':
-      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)), undefined, true);
+      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)), undefined, tab.context);
     case 'swipeTo':
-      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)), action.durationMs ?? SWIPE_TO_MS, true);
+      return drag(budget, tab, at, () => Promise.resolve(whole(action.target)), action.durationMs ?? SWIPE_TO_MS, tab.context);
     case 'swipe': {
       const metrics = await tab.call('metrics');
       return swipe(budget, tab, at, metrics, action);
@@ -543,7 +544,9 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
         throw cause;
       }),
     undefined,
-    true,
+    step.home.context === target.context ? step.home.context : undefined,
+    step.home.context === target.context ? step.home.pageId : undefined,
+    () => actionablePoint(step, true),
   );
 }
 
@@ -593,21 +596,56 @@ async function longPress(budget: Budget, tab: Tab, at: ViewportPoint, durationMs
 /**
  * Presses at `from` and drags to the point `target` answers once the pointer
  * is down, through a move in between so drag handlers see motion before the
- * drop. With `html`, a drag that starts on a `draggable` element is an HTML
- * drag instead: the page fires its drag events, since the protocol's pointer
- * input starts no HTML drag in Chromium, nor in Firefox for a paced swipe.
- * Those events are not trusted, so an app that checks `isTrusted` on them
- * ignores the drop.
+ * drop. With `htmlContext`, a drag that starts on a `draggable` element in
+ * that browsing context is an HTML drag instead: the page fires its drag
+ * events, since the protocol's pointer input starts no HTML drag in Chromium,
+ * nor in Firefox for a paced swipe or inside an iframe. Those events are not
+ * trusted, so an app that checks `isTrusted` on them ignores the drop.
  */
-async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () => Promise<ViewportPoint>, durationMs?: number, html = false): Promise<void> {
+async function drag(
+  budget: Budget,
+  tab: Tab,
+  from: ViewportPoint,
+  target: () => Promise<ViewportPoint>,
+  durationMs?: number,
+  htmlContext?: string,
+  htmlSourceId?: string,
+  reacquireFrom?: () => Promise<ViewportPoint>,
+): Promise<void> {
   const { mouse } = tab;
-  await budget.send(() => mouse.move(from.x, from.y));
-  if (html) {
-    const to = await target();
-    const dragged = await budget.send(() => tab.call('htmlDrag', from.x, from.y, to.x, to.y));
-    if (dragged === 'dropped' || dragged === 'refused') {
-      await budget.send(() => mouse.move(to.x, to.y));
-      return;
+  let start = from;
+  await budget.send(() => mouse.move(start.x, start.y));
+  if (htmlContext !== undefined) {
+    const fromOffset = htmlContext === tab.context ? { x: 0, y: 0 } : await tab.offsetOf(htmlContext);
+    if (fromOffset === undefined) throw stale('the frame the element is in went away');
+    const localFromX = start.x - fromOffset.x;
+    const localFromY = start.y - fromOffset.y;
+    // Capture the actual draggable source element before `target()` can scroll a located wrapper offscreen.
+    const prepared = await budget.send(() =>
+      htmlSourceId === undefined
+        ? pageCall(tab.connection, htmlContext, 'prepareHtmlDrag', localFromX, localFromY)
+        : pageCall(tab.connection, htmlContext, 'prepareHtmlDrag', localFromX, localFromY, htmlSourceId),
+    );
+    if (prepared !== 'none') {
+      const to = await target();
+      const toOffset = htmlContext === tab.context ? { x: 0, y: 0 } : await tab.offsetOf(htmlContext);
+      if (toOffset === undefined) throw stale('the frame the element is in went away');
+      const dragSource = typeof prepared === 'string' ? prepared : htmlSourceId;
+      const dragged = await budget.send(() =>
+        dragSource === undefined
+          ? pageCall(tab.connection, htmlContext, 'htmlDrag', localFromX, localFromY, to.x - toOffset.x, to.y - toOffset.y)
+          : pageCall(tab.connection, htmlContext, 'htmlDrag', localFromX, localFromY, to.x - toOffset.x, to.y - toOffset.y, dragSource),
+      );
+      if (dragged === 'dropped' || dragged === 'refused') {
+        await budget.send(() => mouse.move(to.x, to.y));
+        return;
+      }
+      // `target()` above may have scrolled an offscreen drop zone into view and moved the source away from `start`.
+      // Reacquire the source point before pressing down for the pointer-drag fallback.
+      if (reacquireFrom !== undefined) {
+        start = await reacquireFrom();
+        await budget.send(() => mouse.move(start.x, start.y));
+      }
     }
     // An app that cancels `dragstart` follows the pointer itself (a sortable list), so the drag is the pointer's. The pointer's own
     // drag fires `dragstart` once more, which the app cancels again.
@@ -618,7 +656,7 @@ async function drag(budget: Budget, tab: Tab, from: ViewportPoint, target: () =>
     const to = await target();
     const steps = durationMs === undefined ? 2 : Math.max(2, Math.round(durationMs / FRAME_MS));
     for (let index = 1; index <= steps; index += 1) {
-      await budget.send(() => mouse.move(from.x + ((to.x - from.x) * index) / steps, from.y + ((to.y - from.y) * index) / steps));
+      await budget.send(() => mouse.move(start.x + ((to.x - start.x) * index) / steps, start.y + ((to.y - start.y) * index) / steps));
       if (durationMs !== undefined) await sleep(durationMs / steps, budget.call.signal);
     }
     await budget.send(() => mouse.move(to.x, to.y));
