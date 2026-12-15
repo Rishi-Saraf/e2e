@@ -241,7 +241,8 @@ function shownUrl(url: URL, base: NormalizedBaseUrl | undefined): string {
 function withParams(url: URL, params: unknown): URL {
   if (params === undefined) return url;
   const query = typeof params === 'string' ? params.replace(/^\?/, '') : encodedParams(params);
-  if (query === '') return url;
+  // URL.search discards tabs and line breaks but encodes spaces. Skip the separator only when nothing survives.
+  if (/^[\t\r\n]*$/.test(query)) return url;
   const sent = new URL(url);
   // The `?` is written out: the `search` setter drops one leading `?`, which would otherwise eat one the params begin with only when the URL had no query.
   // A query that already ends in `&` gets no second one.

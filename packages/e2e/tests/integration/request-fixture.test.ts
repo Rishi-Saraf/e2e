@@ -578,6 +578,9 @@ test('params', async ({ request }) => {
   expect((await asked('/api/raw', 'page=2')).sent).toBe('/api/raw?page=2');
   expect((await asked('/api/raw', '')).sent).toBe('/api/raw');
   expect((await asked('/api/raw', '?')).sent).toBe('/api/raw');
+  expect((await asked('/api/raw?p=1', '?\\t\\r\\n')).sent).toBe('/api/raw?p=1');
+  expect((await asked('/api/raw', '\\n')).sent).toBe('/api/raw');
+  expect((await asked('/api/raw', ' ')).sent).toBe('/api/raw?%20');
   // One leading "?" is dropped, whether or not the URL has a query, so a name that begins with "?" keeps it.
   expect((await asked('/api/raw', '??field=1')).sent).toBe('/api/raw??field=1');
   expect((await asked('/api/raw?p=0', '??field=1')).sent).toBe('/api/raw?p=0&?field=1');
