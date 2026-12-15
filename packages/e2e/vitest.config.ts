@@ -1,4 +1,5 @@
 import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -6,8 +7,15 @@ import { defineConfig } from 'vitest/config';
  * inherit the environment. The telemetry suite opts back in per instance.
  * A blank `E2E_CACHE_DIR` keeps a developer's shared cache out of the
  * fixture projects, which read and write their own `.e2e/cache`.
+ * Git stops at the fixture projects' directory: every run asks git for the
+ * commit and status, and without the ceiling each one reads this checkout.
  */
-const env = { E2E_TELEMETRY_DISABLED: '1', E2E_UPDATE_CHECK_DISABLED: '1', E2E_CACHE_DIR: '' };
+const env = {
+  E2E_TELEMETRY_DISABLED: '1',
+  E2E_UPDATE_CHECK_DISABLED: '1',
+  E2E_CACHE_DIR: '',
+  GIT_CEILING_DIRECTORIES: fileURLToPath(new URL('./tests/tmp-projects', import.meta.url)),
+};
 
 /**
  * Unit tests are pure and run fully in parallel. Integration tests own real
