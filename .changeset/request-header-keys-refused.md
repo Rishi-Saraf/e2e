@@ -1,5 +1,4 @@
 ---
-'@e2e-dev/core': minor
 'e2e': minor
 ---
 
