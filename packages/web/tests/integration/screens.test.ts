@@ -73,6 +73,8 @@ function nodesOf(snapshot: EngineSnapshot): SemanticNode[] {
 describe('screens', () => {
   /** The answers to the requests for `/held`, each sent when it is called. */
   const held: (() => void)[] = [];
+  /** What `/stall` answers a page `stallOnCue` holds, and how often it asked while told to block. */
+  const stalling = { phase: 'idle' as 'idle' | 'block' | 'go', blocked: 0 };
   let server: Server;
   let url: string;
   let projectRoot: string;
@@ -83,6 +85,11 @@ describe('screens', () => {
       if (request.url === '/export') {
         response.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="export.csv"' });
         response.end('a,b\n');
+        return;
+      }
+      if (request.url === '/stall') {
+        if (stalling.phase === 'block') stalling.blocked += 1;
+        response.end(stalling.phase);
         return;
       }
       if (request.url === '/held') {
@@ -152,6 +159,36 @@ describe('screens', () => {
     } finally {
       await handle.dispose({ signal: AbortSignal.timeout(10_000) });
     }
+  }
+
+  /**
+   * Readies the page of `screen` to stop answering on cue: `block` resolves
+   * once its script is stuck on synchronous requests, and `release` lets it
+   * go. A cue in place of a timer keeps a slow machine from blocking the
+   * page before the calls meant to run first, or letting it go too soon.
+   * Its tab shares one thread with its opener, so that blocks the opener too.
+   */
+  async function stallOnCue(screen: Members): Promise<{ block(): Promise<void>; release(): void }> {
+    stalling.phase = 'idle';
+    stalling.blocked = 0;
+    await screen.evaluate(`void (async () => {
+      while ((await (await fetch('/stall')).text()) === 'idle') await new Promise((resolve) => setTimeout(resolve, 10));
+      for (;;) {
+        const request = new XMLHttpRequest();
+        request.open('GET', '/stall', false);
+        request.send();
+        if (request.responseText === 'go') break;
+      }
+    })()`);
+    return {
+      async block() {
+        stalling.phase = 'block';
+        await expect.poll(() => stalling.blocked, { timeout: 10_000 }).toBeGreaterThan(0);
+      },
+      release() {
+        stalling.phase = 'go';
+      },
+    };
   }
 
   const list = (handle: PlaywrightSurface): Promise<readonly EngineScreen[]> => handle.screens.list(at());
@@ -496,11 +533,15 @@ describe('screens', () => {
       const popup = await openPopup(handle);
       await tap(handle, NOTE, popup.id);
       await handle.observe({}, at(popup.id));
-      // The popup's page stops answering for a while, which holds the setup a new viewport asks of it.
-      await members(popup.id).evaluate('setTimeout(() => { for (const end = Date.now() + 1_500; Date.now() < end;); }, 50)');
+      // The popup's page stops answering until the key has failed, which holds the setup a new viewport asks of it.
+      const stall = await stallOnCue(members(popup.id));
       await browser.setViewport({ width: 640, height: 480 });
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await expect(handle.keyboard.press({ key: 'a' }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      await stall.block();
+      try {
+        await expect(handle.keyboard.press({ key: 'a' }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      } finally {
+        stall.release();
+      }
       // The setup ends once the page answers again: the key of the call that failed must not follow it.
       await expect.poll(() => members(popup.id).evaluate('window.innerWidth'), { timeout: 10_000 }).toBe(640);
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -511,10 +552,14 @@ describe('screens', () => {
   it('navigates no background tab whose setup outlasted the call', async () => {
     await withHandle(async ({ handle, browser, members }) => {
       const popup = await openPopup(handle);
-      await members(popup.id).evaluate('setTimeout(() => { for (const end = Date.now() + 1_500; Date.now() < end;); }, 50)');
+      const stall = await stallOnCue(members(popup.id));
       await browser.setViewport({ width: 640, height: 480 });
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await expect(handle.navigate({ url: `${url}/other` }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      await stall.block();
+      try {
+        await expect(handle.navigate({ url: `${url}/other` }, { ...at(popup.id), timeoutMs: 300 })).rejects.toThrow(/timed out/);
+      } finally {
+        stall.release();
+      }
       await expect.poll(() => members(popup.id).evaluate('window.innerWidth'), { timeout: 10_000 }).toBe(640);
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(await members(popup.id).url()).toBe(`${url}/popup`);

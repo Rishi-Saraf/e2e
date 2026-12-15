@@ -6,7 +6,7 @@
  */
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -17,27 +17,36 @@ import { createProject, type FixtureProject } from '../helpers/run-project.ts';
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
 
-/** The app command: writes its pid and serves a page. */
+/** The app command: writes its pid, serves a page at `/`, and one at `/slow` that answers after a while. */
 const APP = `const { writeFileSync } = require('node:fs');
 writeFileSync('app.pid', String(process.pid));
-require('node:http').createServer((_request, response) => {
-  response.end('<!doctype html><title>App</title><button>Go</button>');
+require('node:http').createServer((request, response) => {
+  const page = () => response.end('<!doctype html><title>App</title><button>Go</button>');
+  if (request.url === '/slow') setTimeout(page, 1_500);
+  else page();
 }).listen(Number(process.argv[2]), '127.0.0.1');
 `;
 
-/** The config: the fake engine drives the app, and its navigation to `/slow` answers after a while. */
+/** The config: the fake engine drives the app. */
 const config = (port: number): string => `import type { E2EConfig } from 'e2e';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
-const { engine } = createFakeEngine({
-  async onNavigate(url) {
-    if (new URL(url).pathname === '/slow') await sleep(1_500);
-  },
-});
+const { engine } = createFakeEngine();
 
 export default {
   targets: [{ name: 'fake', engine, app: {
+    url: 'http://127.0.0.1:${port}',
+    command: { executable: process.execPath, args: ['app.cjs', '${port}'] },
+  } }],
+} satisfies E2EConfig;
+`;
+
+/** The config with a real browser, whose process the server must stop too. */
+const webConfig = (port: number): string => `import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{ name: 'web', engine: web(), app: {
     url: 'http://127.0.0.1:${port}',
     command: { executable: process.execPath, args: ['app.cjs', '${port}'] },
   } }],
@@ -62,6 +71,7 @@ function alive(pid: number): boolean {
 describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
   let project: FixtureProject;
   let server: ChildProcessWithoutNullStreams;
+  let port: number;
   let stderr: string;
   /** Responses by request id, each settled when its line arrives or rejected when the server exits first. */
   let responses: Map<number, Deferred>;
@@ -102,7 +112,8 @@ describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
   };
 
   beforeEach(async () => {
-    project = createProject({ 'e2e.config.ts': config(await freePort()), 'app.cjs': APP });
+    port = await freePort();
+    project = createProject({ 'e2e.config.ts': config(port), 'app.cjs': APP });
     stderr = '';
     responses = new Map();
     server = spawn(process.execPath, [CLI, 'mcp'], {
@@ -185,6 +196,7 @@ describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
   });
 
   it('closes the session, stops the app, and exits 0 when the client dies with a call in flight', async () => {
+    writeFileSync(path.join(project.dir, 'e2e.config.ts'), webConfig(port));
     await openSession();
     const pid = appPid();
     expect(pid !== undefined && alive(pid)).toBe(true);

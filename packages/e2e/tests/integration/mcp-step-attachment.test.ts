@@ -844,40 +844,10 @@ export default {
     ].join('\n');
     expect(output).not.toContain(CREDENTIAL_PASSWORD);
   });
-});
-
-describe('MCP attachments to one held test, each test with a client of its own', { timeout: 60_000 }, () => {
-  let dir: string;
-  let held: Awaited<ReturnType<typeof pause>>;
-
-  beforeAll(async () => {
-    dir = project('await screen.pause();');
-    held = await pause(dir);
-  }, 60_000);
-
-  afterEach(closeClients);
-
-  afterAll(stopRuns);
-
-  it('lists held tests and their ids when an attachment id is unknown', async () => {
-    const { client } = await mcp(dir);
-    const unknown = `${held.id.startsWith('a') ? 'b' : 'a'}${held.id.slice(1)}`;
-    const reply = await invoke(client, 'open_session', { attach: unknown });
-    expect(reply.isError).toBe(true);
-    expect(reply.text).toContain('Held tests:');
-    expect(reply.text).toContain(`${held.id}  completes checkout [fake]`);
-  });
-
-  it('leaves the test held and attachable again after close_session', async () => {
-    const { client } = await mcp(dir);
-    const first = await openSession(client, { attach: held.id });
-    expect((await invoke(client, 'close_session', { session: first.session })).isError).toBe(false);
-    const second = await openSession(client, { attach: held.id });
-    expect(second.session).not.toBe(first.session);
-    expect(second.text).toContain('path /checkout');
-  });
 
   it('fills configured secrets only into authorized fields and redacts their values', async () => {
+    const dir = project('await screen.pause();');
+    const held = await pause(dir);
     const { client } = await mcp(dir);
     const opened = await openSession(client, { attach: held.id });
     expect(opened.text).toContain('"buyer" (username "buyer@example.test", password secret "buyer.password")');
@@ -913,6 +883,38 @@ describe('MCP attachments to one held test, each test with a client of its own',
       expect(text).not.toContain(PASSWORD);
       expect(text).not.toContain(CREDENTIAL_PASSWORD);
     }
+  });
+});
+
+describe('MCP attachments to one held test that each test only reads, with a client of its own', { timeout: 60_000 }, () => {
+  let dir: string;
+  let held: Awaited<ReturnType<typeof pause>>;
+
+  beforeAll(async () => {
+    dir = project('await screen.pause();');
+    held = await pause(dir);
+  }, 60_000);
+
+  afterEach(closeClients);
+
+  afterAll(stopRuns);
+
+  it('lists held tests and their ids when an attachment id is unknown', async () => {
+    const { client } = await mcp(dir);
+    const unknown = `${held.id.startsWith('a') ? 'b' : 'a'}${held.id.slice(1)}`;
+    const reply = await invoke(client, 'open_session', { attach: unknown });
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain('Held tests:');
+    expect(reply.text).toContain(`${held.id}  completes checkout [fake]`);
+  });
+
+  it('leaves the test held and attachable again after close_session', async () => {
+    const { client } = await mcp(dir);
+    const first = await openSession(client, { attach: held.id });
+    expect((await invoke(client, 'close_session', { session: first.session })).isError).toBe(false);
+    const second = await openSession(client, { attach: held.id });
+    expect(second.session).not.toBe(first.session);
+    expect(second.text).toContain('path /checkout');
   });
 
   it('saves a masked attached screenshot to the requested project path', async () => {

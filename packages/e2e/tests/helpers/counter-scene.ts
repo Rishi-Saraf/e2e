@@ -9,7 +9,8 @@ import type { E2EConfig } from '../../src/index.ts';
 import { createFakeEngine, FAKE_APP, type FakeEngineBehavior } from './fake-engine.ts';
 import type { ScriptedNode } from './scripted-scene.ts';
 
-type Target = NonNullable<E2EConfig['targets']>[number];
+/** One entry of a config's `targets`. */
+export type Target = NonNullable<E2EConfig['targets']>[number];
 
 /** A target named `name` on a fake engine that shows the counter, starting at 0 in every attempt; `behavior` adds to the engine. */
 export function counterTarget(name: string, behavior: Omit<FakeEngineBehavior, 'scene'> = {}): Target {

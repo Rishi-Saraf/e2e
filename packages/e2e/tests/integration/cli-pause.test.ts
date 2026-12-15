@@ -493,18 +493,9 @@ test('steps past two pauses', async ({ screen }) => {
     expect(last.stdout).toMatch(/The stepped run has ended\.\n$/);
   }, 60_000);
 
-  it("fails a test that doesn't await its pause with STEP_NOT_AWAITED, and an agent step that calls screen.pause() with ACTION_FAILED, without pausing, and lets the next test pass", () => {
-    const { dir } = project(
-      {
-        'tests/agent.e2e.ts': `import { test } from 'e2e';
-
-test('pauses in a step', async ({ agent, screen }) => {
-  await screen.navigate('/');
-  Object.assign(globalThis, { screenToPause: screen });
-  await agent.act('pause');
-});
-`,
-        'tests/pause.e2e.ts': `import { test } from 'e2e';
+  it("fails a test that doesn't await its pause with STEP_NOT_AWAITED, and lets the next test pass", () => {
+    const { dir } = project({
+      'tests/pause.e2e.ts': `import { test } from 'e2e';
 
 test('forgets', async ({ screen }) => {
   await screen.navigate('/');
@@ -513,6 +504,31 @@ test('forgets', async ({ screen }) => {
 
 test('after', async ({ screen }) => {
   await screen.navigate('/');
+});
+`,
+    });
+    const startedAt = Date.now();
+    const ran = e2e(dir, ['run']);
+    // An abandoned pause left visible would take the full 30 s cleanup timeout.
+    expect(Date.now() - startedAt).toBeLessThan(15_000);
+    expect(ran.exitCode, ran.stdout + ran.stderr).toBe(1);
+    expect(ran.stdout).toContain('STEP_NOT_AWAITED: the test body returned before screen.pause() finished');
+    expect(ran.stdout).toContain('tests/pause.e2e.ts:5');
+    expect(ran.stdout).not.toContain('CANCELLED');
+    expect(ran.stdout).not.toContain('Paused (');
+    expect(ran.stdout).toContain('1 failed');
+    expect(ran.stdout).toContain('1 passed');
+  }, 60_000);
+
+  it('fails an agent step that calls screen.pause() with ACTION_FAILED, without pausing', () => {
+    const { dir } = project(
+      {
+        'tests/pause.e2e.ts': `import { test } from 'e2e';
+
+test('pauses in a step', async ({ agent, screen }) => {
+  await screen.navigate('/');
+  Object.assign(globalThis, { screenToPause: screen });
+  await agent.act('pause');
 });
 `,
       },
@@ -533,18 +549,10 @@ test('after', async ({ screen }) => {
   },`,
       ),
     );
-    const startedAt = Date.now();
     const ran = e2e(dir, ['run']);
-    // An abandoned pause left visible would take the full 30 s cleanup timeout.
-    expect(Date.now() - startedAt).toBeLessThan(15_000);
     expect(ran.exitCode, ran.stdout + ran.stderr).toBe(1);
-    expect(ran.stdout).toContain('STEP_NOT_AWAITED: the test body returned before screen.pause() finished');
-    expect(ran.stdout).toContain('tests/pause.e2e.ts:5');
     expect(ran.stdout).toContain('ACTION_FAILED: screen.pause() was called inside another step (an onAction hook or a project tool), an expect.poll read, or a toPass block');
-    expect(ran.stdout).not.toContain('CANCELLED');
     expect(ran.stdout).not.toContain('Paused (');
-    expect(ran.stdout).toContain('2 failed');
-    expect(ran.stdout).toContain('1 passed');
   }, 60_000);
 });
 
@@ -687,6 +695,18 @@ describe('screen.pause() in a terminal', () => {
     }
   }, 60_000);
 
+  it('stops the run on q', async () => {
+    const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
+    const stdin = fakeStdin();
+    const run = terminalRun(dir, stdin);
+    await run.shows(pauseMessage('paused ({id}) in pauses past its timeout [fake]'));
+    await sleep(KEY_GUARD_MS);
+
+    stdin.write('q');
+    expect((await run.outcome).exitCode).toBe(130);
+    expect(run.printed()).toContain('1 interrupted');
+  }, 60_000);
+
   it("doesn't do anything on n or a at a pause in a run without --step, and resumes on Enter", async () => {
     const { dir } = project({ 'tests/pause.e2e.ts': pausing('pauses twice', 2) });
     const stdin = fakeStdin();
@@ -790,7 +810,7 @@ export default {
     expect((await outcome).exitCode).toBe(0);
   }, 60_000);
 
-  it('keeps the keys and prints why when a lock left by a killed run keeps the commands out, and stops the run on q', async () => {
+  it('keeps the keys and prints why when a lock left by a killed run keeps the commands out', async () => {
     const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
     const { lock } = stepAddress(dir);
     writeFileSync(lock, '');
@@ -805,9 +825,8 @@ export default {
       );
       await sleep(KEY_GUARD_MS);
 
-      stdin.write('q');
-      expect((await run.outcome).exitCode).toBe(130);
-      expect(run.printed()).toContain('1 interrupted');
+      stdin.write('\r');
+      expect((await run.outcome).exitCode).toBe(0);
     } finally {
       rmSync(lock, { force: true });
     }

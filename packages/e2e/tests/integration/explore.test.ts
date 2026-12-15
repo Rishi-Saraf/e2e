@@ -15,14 +15,14 @@ import type { ExecutorExtension, StepExecutor } from '@e2e-dev/core/lib/agent/ex
 import { createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
 import { explore, type ExploreOptions, type ExploreOutcome } from '../../src/explore/index.ts';
 import { FINDING_TOOL_NAME } from '../../src/explore/executor.ts';
-import { defineService, type E2EConfig, type RunEvent } from '../../src/index.ts';
+import { defineService, type RunEvent } from '../../src/index.ts';
 import type { ModelInstance } from '@e2e-dev/core/lib/types';
 import { installFakeLoopModel, loopCalls, nodeIdFor, type LoopCall, type LoopToolCall } from '../helpers/fake-loop-model.ts';
 import { extracted, fakeCalls, installFakeModel, type FakeCall } from '../helpers/fake-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { createFakeEngine, FAKE_APP, startWith, stubEngine } from '../helpers/fake-engine.ts';
-import { counterTarget } from '../helpers/counter-scene.ts';
+import { counterTarget, type Target } from '../helpers/counter-scene.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
@@ -38,8 +38,6 @@ const { explore: exploreBuilt } = (await import(builtExploreModule)) as typeof i
 // `e2e/runner` as a caller imports it, from the build.
 const builtRunnerModule = '../../dist/runner.js';
 const { explore: publicExplore, run: publicRun } = (await import(builtRunnerModule)) as typeof import('../../src/runner.ts');
-
-type Target = NonNullable<E2EConfig['targets']>[number];
 
 type PlanAnswer = { decision: 'step'; title: string; instruction: string } | { decision: 'finish' | 'skip'; summary: string };
 
@@ -518,7 +516,7 @@ describe('e2e explore', () => {
     const outcome = await explore({
       cwd: project.dir,
       rawConfig: {
-        targets: [{ engine: counterTarget('web', { platform: 'web' }).engine, app: FAKE_APP }, counterTarget('second')],
+        targets: [{ engine: createFakeEngine({ platform: 'web' }).engine, app: FAKE_APP }, counterTarget('second')],
         agents: { default: { model } },
       },
       goal: 'Look around',

@@ -178,11 +178,17 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
   });
 
   it('opens a file app at a path relative to its file, so the draft names no directory of this machine', async () => {
-    const opened = await client.callTool({ name: 'open_session', arguments: { config: 'file.config.ts' } });
+    const opened = (await client.callTool({ name: 'open_session', arguments: { config: 'file.config.ts' } })) as { content: { text?: string }[]; isError?: boolean };
     expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
-    const { text } = await call('test_lines');
-    await client.callTool({ name: 'close_session', arguments: {} });
-    expect(text).toContain('\nawait screen.navigate("./index.html");');
-    expect(text).not.toContain(project.dir);
+    const session = /^Session (\S+) open/.exec(opened.content[0]?.text ?? '')?.[1];
+    expect(session).toBeDefined();
+    try {
+      const drafted = (await client.callTool({ name: 'call', arguments: { tool: 'test_lines', args: {}, session } })) as { content: { text?: string }[] };
+      const text = drafted.content.map((part) => part.text ?? '').join('\n');
+      expect(text).toContain('\nawait screen.navigate("./index.html");');
+      expect(text).not.toContain(project.dir);
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: { session } });
+    }
   });
 });

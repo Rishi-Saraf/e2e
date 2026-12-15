@@ -57,7 +57,7 @@ function warningsIn(result: { stdout: string; stderr: string }): string[] {
   return `${result.stdout}\n${result.stderr}`.split('\n').filter((line) => line.startsWith('e2e:') && line.includes('NODE_DEBUG'));
 }
 
-/** `args` run by Node in a fresh project, with `NODE_DEBUG` set to `value` or unset, and empty stdin: the warnings it printed. */
+/** `args` run by Node in a fresh project, with `NODE_DEBUG` set to `value` or unset, and empty stdin: the warnings it printed, once it has exited 0. */
 function warningsOf(args: string[], value: string | undefined, extraEnv: NodeJS.ProcessEnv = {}): string[] {
   const project = createProject({ 'tests/none.e2e.ts': '' });
   projects.push(project);
@@ -66,6 +66,7 @@ function warningsOf(args: string[], value: string | undefined, extraEnv: NodeJS.
   if (value !== undefined) env['NODE_DEBUG'] = value;
   const result = spawnSync(process.execPath, args, { cwd: project.dir, env, input: '', encoding: 'utf8', timeout: 60_000, maxBuffer: 256 * 1024 * 1024 });
   expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
   return warningsIn(result);
 }
 
@@ -87,11 +88,11 @@ describe('NODE_DEBUG outside e2e run', () => {
 });
 
 describe('NODE_DEBUG that prints credentials', () => {
-  it('warns once and still runs e2e run on two workers', () => {
-    const { exitCode, warnings } = runWith('child_process');
+  it.each(['child_process', '*'])('warns once and still runs e2e run on two workers with NODE_DEBUG=%s', (value) => {
+    const { exitCode, warnings } = runWith(value);
     expect(exitCode).toBe(0);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('NODE_DEBUG=child_process');
+    expect(warnings[0]).toContain(`NODE_DEBUG=${value}`);
   });
 
   it('says nothing in e2e run on two workers without NODE_DEBUG', () => {
