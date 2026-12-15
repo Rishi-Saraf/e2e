@@ -646,6 +646,25 @@ test('a signal aborted before the call', async ({ request }) => {
   await request.get('/api/never-asked', { signal: controller.signal });
 });
 
+test('a signal aborted while encoding a file', async ({ request }) => {
+  const controller = new AbortController();
+  const file = new File(['x'], 'file.txt');
+  let release: () => void;
+  file.stream = () => new ReadableStream({
+    start(stream) {
+      release = () => stream.close();
+      controller.abort(new Error('${REASON}'));
+    },
+  });
+  const body = new FormData();
+  body.append('file', file);
+  try {
+    await request.post('/api/never-asked', { body, signal: controller.signal, timeout: 1000 });
+  } finally {
+    release!();
+  }
+});
+
 test('a signal aborted while the server holds the response', async ({ request }) => {
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 150);
@@ -714,6 +733,7 @@ test('a signal that is not one', async ({ request }) => {
     const { outcome } = await runFixture({ 'tests/log.ts': LOG_MODULE, 'tests/signal.e2e.ts': file }, { config: onApi({ actionTimeout: 5_000, cleanupTimeout: 1_500 }) });
     const errorOf = (title: string) => resultByTitle(outcome, title).attempts[0]!.error;
     expect(errorOf('a signal aborted before the call')).toMatchObject({ code: 'ACTION_FAILED', message: 'GET /api/never-asked was aborted by its signal' });
+    expect(errorOf('a signal aborted while encoding a file')).toMatchObject({ code: 'ACTION_FAILED', message: 'POST /api/never-asked was aborted by its signal' });
     expect(errorOf('a signal aborted while the server holds the response')).toMatchObject({ code: 'ACTION_FAILED', message: 'GET /api/hang was aborted by its signal' });
     expect(errorOf('a signal aborted while the body arrives')).toMatchObject({ code: 'ACTION_FAILED', message: 'GET /api/stall-body was aborted by its signal' });
     const unaborted = resultByTitle(outcome, 'a signal that never aborts');

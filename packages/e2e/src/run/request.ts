@@ -130,9 +130,10 @@ function requestSignal(signal: unknown): AbortSignal | undefined {
 async function exchange(url: URL, init: RequestInit, label: string, scoped: AbortSignal, caller: AbortSignal | undefined): Promise<WebResponse> {
   try {
     // A call aborted before it starts is refused before a form is encoded for it.
-    caller?.throwIfAborted();
-    const sent = init.body instanceof FormData ? await encodedForm(init, init.body) : init;
-    const response = await fetch(url, { ...sent, signal: caller === undefined ? scoped : AbortSignal.any([scoped, caller]) });
+    const signal = caller === undefined ? scoped : AbortSignal.any([scoped, caller]);
+    signal.throwIfAborted();
+    const sent = init.body instanceof FormData ? await encodedForm(init, init.body, signal) : init;
+    const response = await fetch(url, { ...sent, signal });
     const body = new Uint8Array(await response.arrayBuffer());
     return webResponse(response, body, label);
   } catch (cause) {
@@ -149,12 +150,14 @@ async function exchange(url: URL, init: RequestInit, label: string, scoped: Abor
  * to follow a 307 or 308, with a new boundary under the first one's content
  * type, so the server could not read the parts.
  */
-async function encodedForm(init: RequestInit, form: FormData): Promise<RequestInit> {
+async function encodedForm(init: RequestInit, form: FormData, signal: AbortSignal): Promise<RequestInit> {
   const encoded = new Response(form);
   const headers = new Headers(init.headers);
   const type = encoded.headers.get('content-type');
   if (type !== null) headers.set('content-type', type);
-  return { ...init, headers, body: await encoded.blob() };
+  // blob() alone cannot be interrupted while the encoder waits on a file.
+  const stream = encoded.body!.pipeThrough(new TransformStream(), { signal });
+  return { ...init, headers, body: await new Response(stream).blob() };
 }
 
 /** Why fetch failed: undici's `fetch failed` and its causes, an `AggregateError`'s per-address failures included. */
