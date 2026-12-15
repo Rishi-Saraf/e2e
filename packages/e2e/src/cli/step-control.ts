@@ -22,11 +22,9 @@ import picocolors from 'picocolors';
 import { z } from 'zod';
 import { classifyError, codedMessage, ConfigurationError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { bounded } from '../report/format.ts';
-import { printsAtEnd, stepOutcome } from '../report/list-model.ts';
-import { stepLine, stepPromptText } from '../report/list-steps.ts';
 import type { RunEventSink } from '../run/events.ts';
 import { writeTerminal } from '../run/process-output.ts';
-import { run, type RunOptions, type RunOutcome } from '../run/runner.ts';
+import type { RunOptions, RunOutcome } from '../run/runner.ts';
 import type { OutputStream, RunnerOutput } from '../run/process-output.ts';
 import type { BeforeStep, HeldStep, StepHoldContext, StepPrompt } from '../run/step-hold.ts';
 import {
@@ -37,11 +35,10 @@ import {
   type HeldTestAttachment,
   NO_HELD_TEST,
 } from '../run/step-attachment-wire.ts';
-import { parseLine, readSocketLines, stepAddress, type StepAddress } from '../run/step-socket.ts';
+import { parseLine, readSocketLines, STEP_ACTIONS, stepAddress, type StepAction, type StepAddress } from '../run/step-socket.ts';
 import type { Keyboard } from './keyboard.ts';
 import type { SignalLadder } from './signals.ts';
-import { STEP_ACTIONS, StepGate, type StepAction } from './step.ts';
-import { StepKeyboard } from './step-viewer.ts';
+import type { StepKeyboard } from './step-viewer.ts';
 
 /**
  * What a command sends, and what the background run answers: the text the
@@ -556,6 +553,12 @@ function commandServer(options: CommandServerOptions) {
  * before any command got an answer keeps its log for the starting command.
  */
 export async function serveSteps(options: RunOptions, version: string, signals: SignalLadder, address: StepAddress): Promise<RunOutcome> {
+  const [{ run }, { StepGate }, { printsAtEnd, stepOutcome }, { stepLine, stepPromptText }] = await Promise.all([
+    import('../run/runner.ts'),
+    import('./step.ts'),
+    import('../report/list-model.ts'),
+    import('../report/list-steps.ts'),
+  ]);
   /** The held step no command has printed yet. */
   let unseen: UnseenPrompt | undefined;
   let stopping = false;
@@ -750,6 +753,12 @@ export async function servePauses(
   keys?: Pick<Keyboard<unknown>, 'pause' | 'resume'>,
   { holdSteps: steps = false, interrupt = stop }: PauseKeyboardOptions = {},
 ): Promise<RunOutcome> {
+  const [{ run }, { StepGate }, { StepKeyboard }, { stepPromptText }] = await Promise.all([
+    import('../run/runner.ts'),
+    import('./step.ts'),
+    import('./step-viewer.ts'),
+    import('../report/list-steps.ts'),
+  ]);
   /** The first pause on the prompt currently shown. */
   let shown: HeldStep | undefined;
   /** Waiting commands and the note that precedes each answer. */
