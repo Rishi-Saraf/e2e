@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
+import { initRepo } from '../helpers/git-repo.ts';
 import { credentials } from '../../src/index.ts';
 import {
   createProject,
@@ -52,10 +53,12 @@ describe('run events', () => {
   let project: FixtureProject;
   let outcome: RunOutcome;
   const events: RunEvent[] = [];
+  let commit: string;
 
   beforeAll(async () => {
     app = await startFixtureApp();
     project = createProject({ 'tests/events.e2e.ts': SUITE });
+    commit = initRepo(project.dir);
     outcome = await runExisting(project, {
       appUrl: app.url,
       config: {
@@ -151,6 +154,7 @@ describe('run events', () => {
     const { runner, environment, git } = outcome.report.run;
     expect(started.runner).toEqual(runner);
     expect(started.environment).toEqual({ os: environment.os, arch: environment.arch, runtime: environment.runtime });
+    expect(git?.commit).toBe(commit);
     expect(started.git).toEqual(git);
     expect(started.ci).toEqual(outcome.report.run.ci);
     expect(started).not.toHaveProperty('shard');

@@ -1,4 +1,5 @@
 import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -6,8 +7,15 @@ import { defineConfig } from 'vitest/config';
  * inherit the environment. The telemetry suite opts back in per instance.
  * A blank `E2E_CACHE_DIR` keeps a developer's shared cache out of the
  * fixture projects, which read and write their own `.e2e/cache`.
+ * Git stops at the fixture projects' directory: every run asks git for the
+ * commit and status, and without the ceiling each one reads this checkout.
  */
-const env = { E2E_TELEMETRY_DISABLED: '1', E2E_UPDATE_CHECK_DISABLED: '1', E2E_CACHE_DIR: '' };
+const env = {
+  E2E_TELEMETRY_DISABLED: '1',
+  E2E_UPDATE_CHECK_DISABLED: '1',
+  E2E_CACHE_DIR: '',
+  GIT_CEILING_DIRECTORIES: fileURLToPath(new URL('./tests/tmp-projects', import.meta.url)),
+};
 
 /**
  * Unit tests are pure and run fully in parallel. Integration tests own real
@@ -50,7 +58,9 @@ export default defineConfig({
           // processes, and worker processes, and starving them of CPU produces
           // timeouts indistinguishable from product failures. Vitest 4 requires
           // projects with different maxWorkers to run in separate groups.
-          maxWorkers: process.env['CI'] ? 3 : Math.max(1, Math.min(9, Math.floor(availableParallelism() / 2))),
+          // CI's runners take 3. Locally, all but two cores, up to 16, measured
+          // fastest with no such timeouts on an 18-core machine.
+          maxWorkers: process.env['CI'] ? 3 : Math.max(1, Math.min(16, availableParallelism() - 2)),
           minWorkers: 1,
           sequence: { groupOrder: 1 },
         },

@@ -415,7 +415,7 @@ describe('when the filters run', () => {
   it('calls no filter, asks no git, and says nothing without changedSince, on run and list, recording no change and no filter', async () => {
     const project = createProject(THREE_TESTS);
     projects.push(project);
-    // A .git file naming no repository fails every git call here, where git would otherwise find the package's own checkout.
+    // A .git file naming no repository fails every git call here, even where no git ceiling keeps git out of the package's own checkout.
     writeFileSync(path.join(project.dir, '.git'), 'gitdir: nowhere\n');
     const { filter, calls } = recording(keepOnly('areas', []));
     const notices: string[] = [];

@@ -193,9 +193,11 @@ pnpm check   # lint -> check:dead-code -> typecheck -> docs:check
 pnpm test    # unit + integration
 ```
 
-`pnpm test` builds once, then runs four groups of suites in parallel. The
-runner integration tests use half the available CPUs locally, rounded down,
-with at least one worker and at most nine. To reduce load, build once and
+`pnpm test` builds once, then runs six groups of suites in parallel.
+Runner integration tests use the available CPU count minus two, capped at 16
+workers. Web integration tests use one third of the available CPUs, rounded
+down and capped at six workers. Both use at least one worker locally and
+three in CI. To reduce load, build once and
 run the groups in order with `pnpm run --sequential "/^test:local:/"`.
 Set `VITEST_MAX_WORKERS` to limit workers inside the Vitest suites.
 
