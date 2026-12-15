@@ -51,8 +51,7 @@ matcher passes.
 ## Query parameters, forms, and uploads
 
 `params` adds query parameters to the URL. `body` takes text, a multipart
-form, a form, a `Blob`, or bytes. `params` and a `body` other than text are
-available from `e2e` 0.27.0. Forms set their own content type.
+form, a form, a `Blob`, or bytes. Forms set their own content type.
 Node.js sets the content type for text. Bun 1.4.3 leaves it unset.
 A `Blob` sends its `type`. Bytes have no content type unless you set one in `headers`.
 
