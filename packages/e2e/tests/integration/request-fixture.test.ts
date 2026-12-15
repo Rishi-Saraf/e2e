@@ -588,7 +588,9 @@ test('params', async ({ request }) => {
   // A query that already ends in "&" gets no second one.
   expect((await asked('/api/raw?a=1&', { b: 2 })).sent).toBe('/api/raw?a=1&b=2');
   expect((await asked('/api/raw?a=1&', 'b=2')).sent).toBe('/api/raw?a=1&b=2');
-  expect((await asked('${api.url}/api/raw#top', { token: '${PLACEHOLDER}' })).url).toBe('${api.url}/api/raw?token=${PLACEHOLDER}');
+  const fragment = await asked('${api.url}/api/raw#top', { token: '${PLACEHOLDER}' });
+  expect(fragment.sent).toBe('/api/raw?token=${PLACEHOLDER}');
+  expect(fragment.url).toBe('${api.url}/api/raw?token=${PLACEHOLDER}' + (process.versions.bun ? '#top' : ''));
   expect((await (await request.post('/api/raw', { params: { dry: true }, json: { a: 1 } })).json<Raw>()).url).toBe('/api/raw?dry=true');
 });
 

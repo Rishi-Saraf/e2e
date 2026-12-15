@@ -52,9 +52,9 @@ matcher passes.
 
 `params` adds query parameters to the URL. `body` takes text, a multipart
 form, a form, a `Blob`, or bytes. `params` and a `body` other than text are
-available from `e2e` 0.27.0. Text and a form set their own content type,
-a `Blob` sends its `type`, and bytes are sent with none unless `headers` sets
-one:
+available from `e2e` 0.27.0. Forms set their own content type.
+Node.js sets the content type for text. Bun 1.4.3 leaves it unset.
+A `Blob` sends its `type`. Bytes have no content type unless you set one in `headers`.
 
 ```ts title="tests/reports-api.e2e.ts"
 import { test, expect } from 'e2e';

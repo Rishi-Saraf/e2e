@@ -93,7 +93,7 @@ A `GET` or `HEAD` request takes no body.
 
   | `body` | `content-type` |
   | --- | --- |
-  | A string | `text/plain;charset=UTF-8` |
+  | A string | `text/plain;charset=UTF-8` on Node.js. None on Bun 1.4.3. |
   | `URLSearchParams` | `application/x-www-form-urlencoded;charset=UTF-8` |
   | `FormData` | `multipart/form-data` with its boundary |
   | `Blob` | Its `type`, or none |
@@ -144,7 +144,8 @@ returns the same type.
   available from `e2e` 0.27.0 on `request`, and from `@e2e-dev/web` 0.18.0
   on `route.fetch()` and `browser.waitForResponse`.
 - `url` is the URL after redirects when `redirect` is `'follow'`, or the
-  requested URL when `redirect` is `'manual'`.
+  requested URL when `redirect` is `'manual'`. Node.js strips the fragment from
+  `response.url`, while Bun 1.4.3 keeps it. Neither sends the fragment to the server.
 - `headers` has lower-cased names. Several `set-cookie` values are joined
   with `\n`. `context.waitForResponse` leaves cookie headers out.
 - If the body can't be read, the `request` call itself rejects with
