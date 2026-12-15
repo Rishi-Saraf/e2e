@@ -650,7 +650,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       case 'network': {
         const safe = redacted(event);
         if (traced) {
-          const normalized = normalizeNetworkEvent(event);
+          // Normalize the redacted event so secrets spanning path and query are redacted before the query is stripped,
+          // and no unredacted network event waits before a step recorder attaches.
+          const normalized = normalizeNetworkEvent(safe);
           if (normalized !== undefined) appLog.network(normalized);
         } else {
           // Built from the redacted URL, as the label drops the query and would leave the rest of a secret that runs into it,
