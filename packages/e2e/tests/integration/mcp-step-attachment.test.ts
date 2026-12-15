@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Report1Document } from '../../src/report/build.ts';
 import { AttachHello, AttachRequest, type AttachReply } from '../../src/run/step-attachment-wire.ts';
 import { parseLine, readSocketLines, stepAddress } from '../../src/run/step-socket.ts';
@@ -100,7 +100,7 @@ export default {
 const projects: FixtureProject[] = [];
 const runs = new Map<string, ReturnType<typeof spawn>>();
 const detached = new Set<string>();
-const closeClients: (() => Promise<void>)[] = [];
+const clientClosers: (() => Promise<void>)[] = [];
 
 /** Writes a test that opens its app before the given statements run; `fixtures` are the ones it takes. */
 function project(body: string, config = CONFIG, fixtures = 'screen'): string {
@@ -168,7 +168,7 @@ async function mcpProcess(dir: string) {
   transport.stderr?.on('data', (chunk: Buffer) => {
     log.push(chunk.toString());
   });
-  closeClients.push(() => client.close());
+  clientClosers.push(() => client.close());
   await client.connect(transport);
   return { client, transport, log };
 }
@@ -188,7 +188,7 @@ async function mcp(dir: string) {
     log: (line) => { log.push(line); },
   });
   const client = new Client({ name: 'step-attachment-test', version: '1.0.0' });
-  closeClients.push(async () => {
+  clientClosers.push(async () => {
     await client.close();
     stdin.end();
     await served;
@@ -228,26 +228,41 @@ async function toolNames(client: Client, session: string): Promise<string[]> {
   return [...reply.text.matchAll(/^- ([\w-]+)[ {:]/gm)].flatMap((match) => match[1] ?? []);
 }
 
-afterEach(async () => {
-  await Promise.allSettled(closeClients.splice(0).map((close) => close()));
+/** Closes the MCP clients the test opened. */
+async function closeClients() {
+  await Promise.allSettled(clientClosers.splice(0).map((close) => close()));
+}
+
+/** Stops every run still going, then removes the projects. */
+async function stopRuns() {
   try {
     for (const [dir, run] of runs) {
-      if (run.exitCode === null && run.signalCode === null) e2e(dir, 'run', '--step', 'stop');
+      if (run.exitCode === null && run.signalCode === null) await stop(dir);
     }
-    for (const dir of detached) e2e(dir, 'run', '--step', 'stop');
+    for (const dir of detached) await stop(dir);
   } finally {
     for (const run of runs.values()) run.kill();
     runs.clear();
     detached.clear();
     for (const created of projects.splice(0)) created.cleanup();
   }
-});
+}
+
+/** Stops the run in `dir` the way `e2e run --step stop` does, when one still listens there. */
+async function stop(dir: string) {
+  await sendStep(stepAddress(dir), 'stop').catch(() => undefined);
+}
 
 describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
+  afterEach(async () => {
+    await closeClients();
+    await stopRuns();
+  });
+
   it("reads and drives the paused test's app", async () => {
     const dir = project(`await screen.pause(); ${STEP}`);
     const held = await pause(dir);
-    const { client } = await mcpProcess(dir);
+    const { client } = await mcp(dir);
     const opened = await openSession(client, { attach: held.id });
     expect(opened.text).toMatch(/\nScreen: revision \S+, path \/checkout, \d+ nodes, not listed\..*$/);
     expect(opened.text).not.toContain('button "Submit"');
@@ -321,17 +336,6 @@ describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
     expect(e2e(dir, 'run', '--step', 'rest').status).toBe(0);
   });
 
-  it('lists held tests and their ids when an attachment id is unknown', async () => {
-    const dir = project('await screen.pause();');
-    const held = await pause(dir);
-    const { client } = await mcp(dir);
-    const unknown = `${held.id.startsWith('a') ? 'b' : 'a'}${held.id.slice(1)}`;
-    const reply = await invoke(client, 'open_session', { attach: unknown });
-    expect(reply.isError).toBe(true);
-    expect(reply.text).toContain('Held tests:');
-    expect(reply.text).toContain(`${held.id}  completes checkout [fake]`);
-  });
-
   it('explains how to hold a test when no run listens in this directory', async () => {
     const dir = project(STEP);
     const { client } = await mcp(dir);
@@ -359,17 +363,6 @@ describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
       expect(reply.isError).toBe(true);
       expect(reply.text).toContain(`INVALID_ARGUMENT: open_session: attach cannot be combined with ${field}`);
     }
-  });
-
-  it('leaves the test held and attachable again after close_session', async () => {
-    const dir = project(`await screen.pause(); ${STEP}`);
-    const held = await pause(dir);
-    const { client } = await mcp(dir);
-    const first = await openSession(client, { attach: held.id });
-    expect((await invoke(client, 'close_session', { session: first.session })).isError).toBe(false);
-    const second = await openSession(client, { attach: held.id });
-    expect(second.session).not.toBe(first.session);
-    expect(second.text).toContain('path /checkout');
   });
 
   it('closes the MCP session when the test resumes before detach is acknowledged', async () => {
@@ -724,29 +717,17 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(await held.exited).toBe(0);
   });
 
-  it("gives attached run_code what the engine adds to context, as a standalone session's code has it", async () => {
-    const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  gadget: true,'));
-    const held = await pause(dir);
-    const { client } = await mcp(dir);
-    await openSession(client, { attach: held.id });
-
-    const ran = await invoke(client, 'call', { tool: 'run_code', args: { code: "return await context.gadget.poke('attached');" } });
-    expect(ran.isError, ran.text).toBe(false);
-    expect(ran.text).toContain('Returned: "poked attached"');
-    expect((await invoke(client, 'call', { tool: 'test_lines' })).text).toContain("await context.gadget.poke('attached');");
-
-    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
-    expect(await held.exited).toBe(0);
-    // The code's calls are the session's: the held test's report has none of them.
-    expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain('gadget.poke');
-  });
-
-  it('keeps one set of engine context members for the whole attachment, so what a member holds carries to the next call', async () => {
+  it("gives attached run_code what the engine adds to context, as a standalone session's code has it, and keeps one set of its members for the whole attachment", async () => {
     const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  gadget: true,'));
     const held = await pause(dir);
     const { client } = await mcp(dir);
     await openSession(client, { attach: held.id });
     const run = (code: string) => invoke(client, 'call', { tool: 'run_code', args: { code } });
+
+    const ran = await run("return await context.gadget.poke('attached');");
+    expect(ran.isError, ran.text).toBe(false);
+    expect(ran.text).toContain('Returned: "poked attached"');
+    expect((await invoke(client, 'call', { tool: 'test_lines' })).text).toContain("await context.gadget.poke('attached');");
 
     // A web route lives on the context it was added on: an unroute in the next call reaches it only on the same instance.
     expect((await run("context.gadget.mark = 'set in the first call'; return 'set';")).text).toContain('Returned: "set"');
@@ -756,6 +737,8 @@ ${CONFIG.replace('  video: true,', `  video: true,
 
     expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
+    // The code's calls are the session's: the held test's report has none of them.
+    expect(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8')).not.toContain('gadget.poke');
   });
 
   it("keeps what attached run_code leaves behind out of the held test's verdict", async () => {
@@ -780,44 +763,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(await held.exited).toBe(0);
   });
 
-  it("reads the config's services in attached run_code and calls their functions in the run's process", async () => {
-    const config = `import { appendFileSync } from 'node:fs';
-${CONFIG.replace('export default {', `const inbox = {
-  async *start() {
-    yield {
-      url: 'http://inbox.test',
-      record: (what: string) => {
-        appendFileSync('events.log', 'record ' + what + '\\n');
-
-        return what.length;
-      },
-    };
-  },
-};
-
-export default {
-  services: { inbox },`)}`;
-
-    const dir = project(`await screen.pause(); ${STEP}`, config);
-    const held = await pause(dir);
-    const { client } = await mcp(dir);
-
-    await openSession(client, { attach: held.id });
-
-    const ran = await invoke(client, 'call', {
-      tool: 'run_code',
-      args: { code: "return { url: services.inbox.url, length: await services.inbox.record('attached') };" },
-    });
-
-    expect(ran.isError, ran.text).toBe(false);
-    expect(ran.text).toContain('{"url":"http://inbox.test","length":8}');
-    expect(readFileSync(path.join(dir, 'events.log'), 'utf8')).toBe('record attached\n');
-
-    expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
-    expect(await held.exited).toBe(0);
-  });
-
-  it("calls an agent tool built from the config's services in an attached session, in the run's process", async () => {
+  it("reads the config's services in attached run_code, and calls an agent tool built from them, in the run's process", async () => {
     const config = `import { appendFileSync } from 'node:fs';
 ${CONFIG.replace('export default {', `const inbox = {
   async *start() {
@@ -845,52 +791,21 @@ export default {
     const { client } = await mcp(dir);
     const attached = await openSession(client, { attach: held.id });
 
+    const ran = await invoke(client, 'call', {
+      tool: 'run_code',
+      args: { code: "return { url: services.inbox.url, length: await services.inbox.record('attached') };" },
+    });
+
+    expect(ran.isError, ran.text).toBe(false);
+    expect(ran.text).toContain('{"url":"http://inbox.test","length":8}');
+    expect(readFileSync(path.join(dir, 'events.log'), 'utf8')).toBe('record attached\n');
+
     expect(await toolNames(client, attached.session)).toContain('inbox_record');
     expect(await invoke(client, 'call', { tool: 'inbox_record', args: { what: 'tool' } })).toEqual({ text: 'http://inbox.test 4', isError: false });
-    expect(readFileSync(path.join(dir, 'events.log'), 'utf8')).toBe('record tool\n');
+    expect(readFileSync(path.join(dir, 'events.log'), 'utf8')).toBe('record attached\nrecord tool\n');
 
     expect(await sendStep(stepAddress(dir), 'next')).toBe(0);
     expect(await held.exited).toBe(0);
-  });
-
-  it('fills configured secrets only into authorized fields and redacts their values', async () => {
-    const dir = project('await screen.pause();');
-    const held = await pause(dir);
-    const { client } = await mcp(dir);
-    const opened = await openSession(client, { attach: held.id });
-    expect(opened.text).toContain('"buyer" (username "buyer@example.test", password secret "buyer.password")');
-    expect(opened.text).toContain('Secrets: "password"');
-    const screen = await invoke(client, 'call', { tool: 'observe' });
-    const email = /^[ \t]*#(\S+) textbox "Email"/m.exec(screen.text)?.[1];
-
-    if (email === undefined) {
-      throw new Error(screen.text);
-    }
-
-    const denied = await invoke(client, 'call', { tool: 'type_secret', args: { target: email, name: 'buyer.password' } });
-    expect(denied.isError).toBe(true);
-    expect(denied.text).toContain('POLICY_DENIED');
-
-    const filled = await invoke(client, 'call', { tool: 'type_secret', args: { target: email, name: 'password' } });
-    expect(filled.isError, filled.text).toBe(false);
-    expect(filled.text).toContain('Filled secret "password"');
-    const observed = await invoke(client, 'call', { tool: 'observe' });
-    expect(observed.text).toMatch(/textbox "Email".*<secret:password>/);
-    const password = /^[ \t]*#(\S+) textbox "Password"/m.exec(observed.text)?.[1];
-
-    if (password === undefined) {
-      throw new Error(observed.text);
-    }
-
-    const entered = await invoke(client, 'call', { tool: 'type_secret', args: { target: password, name: 'buyer.password' } });
-    expect(entered.isError, entered.text).toBe(false);
-    const lines = await invoke(client, 'call', { tool: 'test_lines' });
-    expect(lines.text).toContain('credentials.user("buyer").password');
-
-    for (const text of [opened.text, denied.text, filled.text, observed.text, entered.text, lines.text]) {
-      expect(text).not.toContain(PASSWORD);
-      expect(text).not.toContain(CREDENTIAL_PASSWORD);
-    }
   });
 
   it('fills a password through attached run_code and keeps its value out of the output', async () => {
@@ -929,10 +844,78 @@ export default {
     ].join('\n');
     expect(output).not.toContain(CREDENTIAL_PASSWORD);
   });
+});
+
+describe('MCP attachments to one held test, each test with a client of its own', { timeout: 60_000 }, () => {
+  let dir: string;
+  let held: Awaited<ReturnType<typeof pause>>;
+
+  beforeAll(async () => {
+    dir = project('await screen.pause();');
+    held = await pause(dir);
+  }, 60_000);
+
+  afterEach(closeClients);
+
+  afterAll(stopRuns);
+
+  it('lists held tests and their ids when an attachment id is unknown', async () => {
+    const { client } = await mcp(dir);
+    const unknown = `${held.id.startsWith('a') ? 'b' : 'a'}${held.id.slice(1)}`;
+    const reply = await invoke(client, 'open_session', { attach: unknown });
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain('Held tests:');
+    expect(reply.text).toContain(`${held.id}  completes checkout [fake]`);
+  });
+
+  it('leaves the test held and attachable again after close_session', async () => {
+    const { client } = await mcp(dir);
+    const first = await openSession(client, { attach: held.id });
+    expect((await invoke(client, 'close_session', { session: first.session })).isError).toBe(false);
+    const second = await openSession(client, { attach: held.id });
+    expect(second.session).not.toBe(first.session);
+    expect(second.text).toContain('path /checkout');
+  });
+
+  it('fills configured secrets only into authorized fields and redacts their values', async () => {
+    const { client } = await mcp(dir);
+    const opened = await openSession(client, { attach: held.id });
+    expect(opened.text).toContain('"buyer" (username "buyer@example.test", password secret "buyer.password")');
+    expect(opened.text).toContain('Secrets: "password"');
+    const screen = await invoke(client, 'call', { tool: 'observe' });
+    const email = /^[ \t]*#(\S+) textbox "Email"/m.exec(screen.text)?.[1];
+
+    if (email === undefined) {
+      throw new Error(screen.text);
+    }
+
+    const denied = await invoke(client, 'call', { tool: 'type_secret', args: { target: email, name: 'buyer.password' } });
+    expect(denied.isError).toBe(true);
+    expect(denied.text).toContain('POLICY_DENIED');
+
+    const filled = await invoke(client, 'call', { tool: 'type_secret', args: { target: email, name: 'password' } });
+    expect(filled.isError, filled.text).toBe(false);
+    expect(filled.text).toContain('Filled secret "password"');
+    const observed = await invoke(client, 'call', { tool: 'observe' });
+    expect(observed.text).toMatch(/textbox "Email".*<secret:password>/);
+    const password = /^[ \t]*#(\S+) textbox "Password"/m.exec(observed.text)?.[1];
+
+    if (password === undefined) {
+      throw new Error(observed.text);
+    }
+
+    const entered = await invoke(client, 'call', { tool: 'type_secret', args: { target: password, name: 'buyer.password' } });
+    expect(entered.isError, entered.text).toBe(false);
+    const lines = await invoke(client, 'call', { tool: 'test_lines' });
+    expect(lines.text).toContain('credentials.user("buyer").password');
+
+    for (const text of [opened.text, denied.text, filled.text, observed.text, entered.text, lines.text]) {
+      expect(text).not.toContain(PASSWORD);
+      expect(text).not.toContain(CREDENTIAL_PASSWORD);
+    }
+  });
 
   it('saves a masked attached screenshot to the requested project path', async () => {
-    const dir = project('await screen.pause();');
-    const held = await pause(dir);
     const { client } = await mcp(dir);
     await openSession(client, { attach: held.id });
     const screenshot = await invoke(client, 'tools', { tool: 'screenshot' });
@@ -949,9 +932,7 @@ export default {
   });
 
   it('names both e2e versions when attachment protocols differ', async () => {
-    const dir = project('await screen.pause();');
-    await pause(dir);
-    const version = e2e(dir, '--version').stdout.trim();
+    const version = packageVersion(import.meta.url, '../../package.json', '0.0.0');
     const socket = net.connect(stepAddress(dir).socket);
     try {
       const reply = await new Promise<string>((resolve, reject) => {

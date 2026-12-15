@@ -62,17 +62,12 @@ test('passes', async ({ app }) => { await app.open(); });
 }
 
 describe('dot reporter output at the process boundary', () => {
-  it.each(['stdout', 'stderr'] as const)('ends unfinished user %s on its own line', (stream) => {
-    const result = runReporters(['dot'], `process.${stream}.write('tail');`);
+  it('ends unfinished user output on both destinations, after runner output with no list headings', () => {
+    const result = runReporters(['dot'], `process.stdout.write('runner log\\n'); process.stdout.write('stdout tail'); process.stderr.write('stderr tail');`);
     expect(result.stdout).toMatch(/^\.$/mu);
     expect(result.stdout).toMatch(/Tests\s+1 passed/u);
-    if (stream === 'stdout') expect(result.stdout).toContain('\ntail\n');
-    expect(result.stderr).toBe(stream === 'stderr' ? 'tail\n' : '');
-  });
-
-  it('ends unfinished user output on both destinations', () => {
-    const result = runReporters(['dot'], `process.stdout.write('stdout tail'); process.stderr.write('stderr tail');`);
-    expect(result.stdout).toContain('\nstdout tail\n');
+    expect(result.stdout).toContain('\nrunner log\nstdout tail\n');
+    expect(result.stdout).not.toContain('stdout | runner');
     expect(result.stderr).toBe('stderr tail\n');
   });
 
@@ -96,19 +91,8 @@ describe('dot reporter output at the process boundary', () => {
     expect(result.stdout + result.stderr).toMatch(/list.*dot|dot.*list/u);
   });
 
-  it('prints genuine runner output without adding list headings', () => {
-    const result = runReporters(['dot'], `process.stdout.write('runner log\\n');`);
-    const output = result.stdout + result.stderr;
-    expect(output).toContain('\nrunner log\n');
-    expect(output).not.toContain('stdout | runner');
-    expect(output).not.toContain('stderr | runner');
-  });
-
-  it.each([
-    { label: 'dot', reporters: ['dot'] as const },
-    { label: 'dot,json', reporters: ['dot', 'json'] as const },
-  ])('reports failure details and counts with $label', ({ reporters }) => {
-    const result = runReporters(reporters, '', {
+  it('reports failure details and counts on stderr with dot,json', () => {
+    const result = runReporters(['dot', 'json'], '', {
       source: `import { expect, test } from 'e2e';
 test('passes', () => {});
 test.skip('skips', () => {});
@@ -116,16 +100,13 @@ test('compares the wrong number', () => { expect(1).toBe(2); });
 `,
       exitCode: 1,
     });
-    const json = reporters.some((id) => id === 'json');
-    const human = json ? result.stderr : result.stdout;
-    if (json) assertValidReport(JSON.parse(result.stdout));
-    else expect(result.stderr).toBe('');
-    expect(human).toMatch(/^ RUN /mu);
-    expect(human).toContain('Failed Tests');
-    expect(human).toContain('compares the wrong number');
-    expect(human).toContain('expected 1 to be 2');
-    expect(human).toMatch(/tests\/pass\.e2e\.ts:\d+/u);
-    expect(human).toMatch(/Tests\s+1 failed.*1 passed.*1 skipped/u);
+    assertValidReport(JSON.parse(result.stdout));
+    expect(result.stderr).toMatch(/^ RUN /mu);
+    expect(result.stderr).toContain('Failed Tests');
+    expect(result.stderr).toContain('compares the wrong number');
+    expect(result.stderr).toContain('expected 1 to be 2');
+    expect(result.stderr).toMatch(/tests\/pass\.e2e\.ts:\d+/u);
+    expect(result.stderr).toMatch(/Tests\s+1 failed.*1 passed.*1 skipped/u);
   });
 
   it('prints a collection error once with dot and keeps JSON parseable', () => {

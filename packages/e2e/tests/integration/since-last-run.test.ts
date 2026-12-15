@@ -19,7 +19,7 @@ import type { E2EConfig, TestFilter, TestFilterCandidate } from '../../src/run-t
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { runGit } from '../helpers/git-repo.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
-import { createProject, listExisting, runExisting, type FixtureProject } from '../helpers/run-project.ts';
+import { createProject, listExisting, runExisting, runExistingWithConfigFile, type FixtureProject } from '../helpers/run-project.ts';
 
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const runnerModule = new URL('../../dist/runner.js', import.meta.url).href;
@@ -363,28 +363,41 @@ describe('--since-last-run', () => {
     expect(control.outcome.exitCode).toBe(0);
   });
 
-  it('still fails once nothing changed, when the run failed for a rejection no test carries', () => {
+  it('still fails once nothing changed, when the run failed for a rejection no test carries', async () => {
     // The leak is switched by the environment, so turning it on and off changes no file.
     const leaking = "import { test } from 'e2e';\ntest('alpha', async () => {});\ntest.afterAll(() => { if (process.env['SINCE_LAST_RUN_LEAK'] === '1') void Promise.reject(new Error('late')); });\n";
     const project = fixture({ 'tests/a-leaks.e2e.ts': leaking, 'tests/b-next.e2e.ts': testFile('beta'), 'e2e.config.ts': CLI_CONFIG });
-    const flagged = (leak: boolean) => cli(project, ['run', '--since-last-run', '--reporter', 'list'], { SINCE_LAST_RUN_LEAK: leak ? '1' : '0' });
-    for (const again of [flagged(true), flagged(true), flagged(true)]) {
-      expect(again.output).toContain('UNHANDLED_REJECTION');
-      expect(again.exitCode).toBe(1);
+    // A worker process, as the CLI runs it: the rejection must not reach vitest's own handlers.
+    const flagged = async (leak: boolean, sinceLastRun = true) => {
+      const notices: string[] = [];
+      const outcome = await runExistingWithConfigFile(project, {
+        runOptions: {
+          env: { ...LOCAL_ENV, SINCE_LAST_RUN_LEAK: leak ? '1' : '0' },
+          sinceLastRun,
+          onEvent: (event) => {
+            if (event.type === 'notice' && event.target === 'filter') notices.push(event.message);
+          },
+        },
+      });
+      return { outcome, notices };
+    };
+    for (const { outcome } of [await flagged(true), await flagged(true), await flagged(true)]) {
+      expect(outcome.report.run.errors.map((error) => error.code)).toContain('UNHANDLED_REJECTION');
+      expect(outcome.exitCode).toBe(1);
       // Both tests passed, and the error names neither: the run owes both.
-      expect(again.output).toContain('2 passed');
+      expect(outcome.report.run.summary.passed).toBe(2);
     }
     // The control: without the leak both tests settle and are left out.
-    expect(flagged(false).exitCode).toBe(0);
-    const control = flagged(false);
-    expect(control.output).toContain('since-last-run left out all 2 tests');
-    expect(control.exitCode).toBe(0);
+    expect((await flagged(false)).outcome.exitCode).toBe(0);
+    const control = await flagged(false);
+    expect(control.notices).toEqual(['since-last-run left out all 2 tests']);
+    expect(control.outcome.exitCode).toBe(0);
 
     // A run without the flag that fails the same way takes both tests out of the record.
-    expect(cli(project, ['run', '--reporter', 'list'], { SINCE_LAST_RUN_LEAK: '1' }).exitCode).toBe(1);
-    const next = flagged(true);
-    expect(next.output).toContain('2 passed');
-    expect(next.exitCode).toBe(1);
+    expect((await flagged(true, false)).outcome.exitCode).toBe(1);
+    const next = await flagged(true);
+    expect(next.outcome.report.run.summary.passed).toBe(2);
+    expect(next.outcome.exitCode).toBe(1);
   });
 
   it('records the working tree on every run when git ignores the whole output directory', async () => {

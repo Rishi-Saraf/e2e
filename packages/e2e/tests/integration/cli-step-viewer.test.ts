@@ -445,9 +445,16 @@ test('checks out', async ({ agent, screen }) => {
     expect(lines.at(-1)).toContain('press q to go back');
   });
 
-  it('prints a permanent copy of the screen above the live prompt with p', async (context) => {
-    const run = await heldRun(context);
+  it('prints a permanent copy of the screen above the live prompt with p, with the test and target redacted there and in the viewer', async (context) => {
+    const suite = STEPS.replace('checks out', 'checks out order-123');
+    const config = APP
+      .replace("name: 'fake'", "name: 'workspace-456'")
+      .replace('export default {', "export default { secrets: { order: 'order-123', workspace: 'workspace-456' },");
+    const run = await heldRun(context, { suite, config });
+    const labels = 'checks out <secret:order> [<secret:workspace>]';
+    expect(await run.frame('6-11 of 11', run.press('l'))).toContain(`App log · ${labels}`);
     const visible = await run.frame('1-6 of 22', run.press('s'));
+    expect(visible).toContain(`Screen before step 2 · ${labels}`);
     expect(visible).not.toContain('Item 20');
 
     const printed = run.press('p');
@@ -458,7 +465,7 @@ test('checks out', async ({ agent, screen }) => {
     const restored = output.indexOf(RESTORE_SCREEN);
     expect(restored).toBeGreaterThanOrEqual(0);
     const mainScreen = stripVTControlCharacters(output.slice(restored + RESTORE_SCREEN.length));
-    expect(mainScreen).toContain('Screen before step 2 · checks out [fake]');
+    expect(mainScreen).toContain(`Screen before step 2 · ${labels}`);
     expect(mainScreen).toContain('button "Item 20"');
     expect(mainScreen.indexOf('button "Item 20"')).toBeLessThan(mainScreen.search(STEP_PROMPT));
 
@@ -466,21 +473,6 @@ test('checks out', async ({ agent, screen }) => {
     run.press('\r');
     await run.finishes(0);
     expect(run.printed()).toContain('The test reached the receipt.');
-  });
-
-  it('redacts the test and target in the viewer and in the printed copy', async (context) => {
-    const suite = STEPS.replace('checks out', 'checks out order-123');
-    const config = APP
-      .replace("name: 'fake'", "name: 'workspace-456'")
-      .replace('export default {', "export default { secrets: { order: 'order-123', workspace: 'workspace-456' },");
-    const run = await heldRun(context, { suite, config });
-    const labels = 'checks out <secret:order> [<secret:workspace>]';
-    expect(await run.frame('6-11 of 11', run.press('l'))).toContain(`App log · ${labels}`);
-    expect(await run.frame('1-6 of 22', run.press('s'))).toContain(`Screen before step 2 · ${labels}`);
-
-    const printed = run.press('p');
-    await run.shows('button "Item 20"', printed);
-    expect(run.printed(printed)).toContain(`Screen before step 2 · ${labels}`);
   });
 
   it('keeps the step held after Enter in the viewer or a second q right after closing', async (context) => {

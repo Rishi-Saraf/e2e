@@ -17,21 +17,27 @@ import { createProject, type FixtureProject } from '../helpers/run-project.ts';
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
 
-/** The app command: writes its pid, serves a page at `/`, and one at `/slow` that answers after a while. */
+/** The app command: writes its pid and serves a page. */
 const APP = `const { writeFileSync } = require('node:fs');
 writeFileSync('app.pid', String(process.pid));
-require('node:http').createServer((request, response) => {
-  const page = () => response.end('<!doctype html><title>App</title><button>Go</button>');
-  if (request.url === '/slow') setTimeout(page, 1_500);
-  else page();
+require('node:http').createServer((_request, response) => {
+  response.end('<!doctype html><title>App</title><button>Go</button>');
 }).listen(Number(process.argv[2]), '127.0.0.1');
 `;
 
+/** The config: the fake engine drives the app, and its navigation to `/slow` answers after a while. */
 const config = (port: number): string => `import type { E2EConfig } from 'e2e';
-import { web } from '@e2e-dev/web';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
+
+const { engine } = createFakeEngine({
+  async onNavigate(url) {
+    if (new URL(url).pathname === '/slow') await sleep(1_500);
+  },
+});
 
 export default {
-  targets: [{ name: 'web', engine: web(), app: {
+  targets: [{ name: 'fake', engine, app: {
     url: 'http://127.0.0.1:${port}',
     command: { executable: process.execPath, args: ['app.cjs', '${port}'] },
   } }],

@@ -2,8 +2,9 @@
  * The adaptive trace cache end to end: a first run records
  * the step's action trace, the second replays it zero-turn without invoking
  * the executor, a diverged trace hands the step over mid-step with the
- * replayedPrefix notice, and a passing step rewrites its entry. Real
- * Playwright observations and actions throughout.
+ * replayedPrefix notice, and a passing step rewrites its entry. The counter
+ * suites run on the fake engine's counter scene; the suites about what a
+ * page shows use real Playwright observations and actions.
  */
 
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -15,6 +16,7 @@ import { assertValidReport } from '../helpers/report-schema.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createScriptedInstance } from '../helpers/scripted-model.ts';
 import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
+import { counterTarget } from '../helpers/counter-scene.ts';
 import {
   createProject,
   resultByTitle,
@@ -107,19 +109,17 @@ function entryFileState(project: FixtureProject): { bytes: string; mtimeMs: numb
 describe('trace cache: divergence hands the step over mid-step', () => {
   aroundAll(withAcceleratedClock);
 
-  let app: FixtureApp;
   let project: FixtureProject;
   let secondRun: RunOutcome;
   const first: ExecutorRecord = { calls: 0, prefixes: [] };
   const second: ExecutorRecord = { calls: 0, prefixes: [] };
 
   beforeAll(async () => {
-    app = await startFixtureApp();
     project = createProject({ 'tests/act.e2e.ts': SUITE });
     const options = (record: ExecutorRecord) => ({
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { executor: twoTapExecutor(record) } },
         cache: 'read-write' as const,
       },
@@ -135,9 +135,8 @@ describe('trace cache: divergence hands the step over mid-step', () => {
     secondRun = await runExisting(project, options(second));
   }, 240_000);
 
-  afterAll(async () => {
+  afterAll(() => {
     project?.cleanup();
-    await app?.close();
   });
 
   it('hands the executor the replayed prefix and still passes', () => {
@@ -198,9 +197,9 @@ describe('trace cache: unconfirmed traces are withheld and poisoned entries evic
     const record: ExecutorRecord = { calls: 0, prefixes: [] };
     records.push(record);
     return {
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { executor: twoTapExecutor(record) } },
         cache: 'read-write' as const,
       },
@@ -253,7 +252,7 @@ test('checked by a screenshot alone', async ({ app, agent, screen }) => {
     });
     const ignoring = () => {
       const base = options();
-      return { ...base, config: { ...base.config, ignoreSnapshots: true } };
+      return { appUrl: app.url, config: { ...base.config, targets: [webTarget('web', app.url)], ignoreSnapshots: true } };
     };
     expect((await runExisting(project, ignoring())).exitCode).toBe(0);
     expect(readdirSync(cacheDir(project))).toHaveLength(1);
@@ -300,25 +299,19 @@ function stepErrorCode(outcome: RunOutcome, api: string): string | undefined {
 describe('trace cache: a model that never answered implicates nothing', () => {
   aroundAll(withAcceleratedClock);
 
-  let app: FixtureApp;
   let project: FixtureProject;
   const record: ExecutorRecord = { calls: 0, prefixes: [] };
 
-  beforeAll(async () => {
-    app = await startFixtureApp();
-  }, 60_000);
-
-  afterAll(async () => {
+  afterAll(() => {
     project?.cleanup();
-    await app?.close();
   });
 
   const recordEntry = async (): Promise<void> => {
     project = createProject({ 'tests/act.e2e.ts': SUITE });
     await runExisting(project, {
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { executor: twoTapExecutor(record) } },
         cache: 'read-write' as const,
       },
@@ -330,9 +323,9 @@ describe('trace cache: a model that never answered implicates nothing', () => {
     const recorded = entryFileState(project);
     writeFileSync(path.join(project.dir, 'tests', 'act.e2e.ts'), PROVIDER_DOWN_ASSERT_SUITE, 'utf8');
     const outcome = await runExisting(project, {
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { executor: twoTapExecutor(record) }, judge: { model: unreachableModel } },
         cache: 'read-write' as const,
       },
@@ -353,9 +346,9 @@ describe('trace cache: a model that never answered implicates nothing', () => {
     });
     const handedOff = entryFileState(project);
     const outcome = await runExisting(project, {
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { model: unreachableModel } },
         cache: 'read-write' as const,
       },
@@ -371,9 +364,9 @@ describe('trace cache: a model that never answered implicates nothing', () => {
     await recordEntry();
     writeFileSync(path.join(project.dir, 'tests', 'act.e2e.ts'), PROVIDER_DOWN_THEN_WRONG_AFTER_EACH_SUITE, 'utf8');
     const outcome = await runExisting(project, {
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { executor: twoTapExecutor(record) }, judge: { model: unreachableModel } },
         cache: 'read-write' as const,
       },
@@ -513,22 +506,12 @@ describe('trace cache: an engine-independent executor is not gated by the cache'
 describe('trace cache: modes', () => {
   aroundAll(withAcceleratedClock);
 
-  let app: FixtureApp;
-
-  beforeAll(async () => {
-    app = await startFixtureApp();
-  }, 60_000);
-
-  afterAll(async () => {
-    await app?.close();
-  });
-
   it('--no-cache overrides the config: nothing is recorded, and an entry recorded without it is left untouched', async () => {
     const project = createProject({ 'tests/act.e2e.ts': SUITE });
     const options = (record: ExecutorRecord, noCache: boolean) => ({
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { executor: twoTapExecutor(record) } },
         cache: 'read-write' as const,
       },
@@ -561,9 +544,9 @@ describe('trace cache: modes', () => {
   it('caches by default, and CI demotes an unset mode to read-only: it replays the entry and never rewrites it', async () => {
     const project = createProject({ 'tests/act.e2e.ts': SUITE });
     const options = (record: ExecutorRecord, env?: NodeJS.ProcessEnv) => ({
-      appUrl: app.url,
       config: {
         tests: 'tests/**/*.e2e.ts',
+        targets: [counterTarget('counter')],
         agents: { default: { executor: twoTapExecutor(record) } },
       },
       ...(env === undefined ? {} : { runOptions: { env } }),
@@ -579,7 +562,7 @@ describe('trace cache: modes', () => {
       writeFileSync(file, JSON.stringify({ ...entry, payload: { ...entry.payload, recordedFor: { testId, targetId, instructionDigest } } }), 'utf8');
       const legacy = entryFileState(project);
       const inCi: ExecutorRecord = { calls: 0, prefixes: [] };
-      const second = await runExisting(project, options(inCi, { ...process.env, APP_URL: app.url, CI: '1' }));
+      const second = await runExisting(project, options(inCi, { ...process.env, CI: '1' }));
       expect(second.exitCode).toBe(0);
       expect(inCi.calls).toBe(0);
       expect(actStep(second).cache).toEqual({ mode: 'self-finalized', replayedActions: 2, totalActions: 2, entry: expect.stringMatching(/^[0-9a-f]{64}$/u) });
@@ -609,20 +592,10 @@ test('cached step increments twice', async ({ app, agent, screen }) => {
 describe('trace cache: --strict-cache never writes the cache', () => {
   aroundAll(withAcceleratedClock);
 
-  let app: FixtureApp;
-
-  beforeAll(async () => {
-    app = await startFixtureApp();
-  }, 60_000);
-
-  afterAll(async () => {
-    await app?.close();
-  });
-
   const options = (record: ExecutorRecord, strictCache: boolean) => ({
-    appUrl: app.url,
     config: {
       tests: 'tests/**/*.e2e.ts',
+      targets: [counterTarget('counter')],
       agents: { default: { executor: twoTapExecutor(record) } },
       cache: 'read-write' as const,
       retries: 1,

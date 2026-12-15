@@ -182,7 +182,7 @@ test('runs with the worker fixture', async ({ kept }) => {});
       // has not answered after at least 5 s. The error must name the new
       // timeout rather than the test's original 500 ms.
       const raised = 1_750;
-      const file = `import { test } from 'e2e';\ntest('blocks after raising', { timeout: 500 }, async () => { test.setTimeout(${raised}); const end = Date.now() + 60_000; while (Date.now() < end) {} });\n`;
+      const file = `import { test } from 'e2e';\ntest('blocks after raising', { timeout: 500 }, async () => { test.setTimeout(${raised}); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000); });\n`;
       const { outcome, project } = await runProjectWithConfigFile(
         { 'tests/block.e2e.ts': file },
         { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 500,') },

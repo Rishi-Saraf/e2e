@@ -16,6 +16,11 @@ import { createProject, type FixtureProject } from '../helpers/run-project.ts';
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const projects: FixtureProject[] = [];
 
+// Node reads NODE_DEBUG once, as it starts, so each value needs a fresh
+// process; the one e2e run and e2e mcp warn from is enough to show what Node
+// made of it, without the workers and the config a whole run loads.
+const WARN = ['--input-type=module', '-e', `import { warnOfNodeDebug } from ${JSON.stringify(new URL('../../dist/run/node-debug.js', import.meta.url).href)};\nwarnOfNodeDebug();`];
+
 afterEach(() => {
   for (const project of projects.splice(0)) project.cleanup();
 });
@@ -82,17 +87,27 @@ describe('NODE_DEBUG outside e2e run', () => {
 });
 
 describe('NODE_DEBUG that prints credentials', () => {
-  it.each(['child_process', 'net', 'CHILD_PROCESS', 'http,child_process', 'chi*', '*'])('warns once and still runs with NODE_DEBUG=%s', (value) => {
-    const { exitCode, warnings } = runWith(value);
+  it('warns once and still runs e2e run on two workers', () => {
+    const { exitCode, warnings } = runWith('child_process');
     expect(exitCode).toBe(0);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('NODE_DEBUG=child_process');
+  });
+
+  it('says nothing in e2e run on two workers without NODE_DEBUG', () => {
+    const { exitCode, warnings } = runWith(undefined);
+    expect(exitCode).toBe(0);
+    expect(warnings).toEqual([]);
+  });
+
+  it.each(['child_process', 'net', 'CHILD_PROCESS', 'http,child_process', 'chi*', '*'])('warns once with NODE_DEBUG=%s', (value) => {
+    const warnings = warningsOf(WARN, value);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(`NODE_DEBUG=${value}`);
     expect(warnings[0]).toMatch(/environment|credential|key/i);
   });
 
   it.each([undefined, '', 'http', 'fetch,undici', ' child_process', 'child-process', 'n*t2'])('says nothing with NODE_DEBUG=%s', (value) => {
-    const { exitCode, warnings } = runWith(value);
-    expect(exitCode).toBe(0);
-    expect(warnings).toEqual([]);
+    expect(warningsOf(WARN, value)).toEqual([]);
   });
 });

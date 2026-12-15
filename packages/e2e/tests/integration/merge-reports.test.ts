@@ -66,16 +66,21 @@ function shard(fixture: FixtureProject, index: number, env: NodeJS.ProcessEnv = 
   return cli(fixture, ['run', '--shard', `${index}/2`, '--output', `shard-${index}`, '--repeat-each', '2', '--trace', 'on'], env);
 }
 
+/** The environment of a GitLab CI job named `job` in pipeline 991. */
+function gitlab(job: string): NodeJS.ProcessEnv {
+  return { GITHUB_ACTIONS: '', GITLAB_CI: 'true', CI_PIPELINE_ID: '991', CI_JOB_NAME: job, CI_PIPELINE_URL: '', CI_MERGE_REQUEST_IID: '' };
+}
+
 let seed: FixtureProject | undefined;
 
 afterAll(() => seed?.cleanup());
 
-/** Gives each merge-only case its own writable copies of passing shard reports and artifacts. */
+/** Gives each merge-only case its own writable copies of passing shard reports and artifacts, each shard run as a GitLab CI job. */
 function projectWithShards(): FixtureProject {
   if (seed === undefined) {
     seed = project(true);
-    expect(shard(seed, 1).status).toBe(0);
-    expect(shard(seed, 2).status).toBe(0);
+    expect(shard(seed, 1, gitlab('e2e 1/2')).status).toBe(0);
+    expect(shard(seed, 2, gitlab('e2e 2/2')).status).toBe(0);
   }
   const fixture = project();
   for (const name of ['shard-1', 'shard-2']) {
@@ -84,7 +89,7 @@ function projectWithShards(): FixtureProject {
   return fixture;
 }
 
-it('merges real shard runs and uses the merged report for a whole-run rerun', () => {
+it('merges real shard runs, uses the merged report for a whole-run rerun, and prefers a shard’s folded rerun', () => {
   const fixture = project();
   expect(shard(fixture, 1).status).toBe(0);
   expect(shard(fixture, 2, { FAIL_CHECKOUT: '1' }).status).toBe(1);
@@ -112,13 +117,27 @@ it('merges real shard runs and uses the merged report for a whole-run rerun', ()
   });
   expect(run.merge!.shardDurationMs).toBeGreaterThanOrEqual(0);
   expect(history.merge).toEqual(run.merge);
+
+  // A shard's own folded rerun wins over its first run, and the results the other shard owns stay.
+  const failedResult = report(fixture, 'shard-2').results.find((row) => row.selected && row.titlePath.at(-1) === 'checkout')!;
+  const inputTrace = path.join(fixture.dir, 'shard-2/results', resultSegment(failedResult), 'trace.md');
+  expect(existsSync(inputTrace)).toBe(true);
+  expect(cli(fixture, ['run', '--last-failed', '--output', 'shard-2']).status).toBe(0);
+  expect(existsSync(inputTrace)).toBe(false);
+  const folded = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'folded']);
+  expect(folded.status, folded.stderr).toBe(0);
+  const foldedRun = report(fixture, 'folded');
+  expect(foldedRun.results.filter((row) => row.selected && row.kind === 'test').map((row) => [
+    row.titlePath.at(-1), row.repeat, row.status, row.attempts.length,
+  ])).toEqual([['cart', 0, 'passed', 1], ['cart', 1, 'passed', 1], ['checkout', 0, 'flaky', 3]]);
+  const checkout = foldedRun.results.find((row) => row.titlePath.at(-1) === 'checkout')!;
+  const trace = path.join(fixture.dir, 'folded/results', resultSegment(checkout), 'trace.md');
+  expect(existsSync(trace)).toBe(true);
+  expect(readFileSync(trace, 'utf8')).toContain('checkout failed');
 }, 60_000);
 
 it('records the CI run of each shard and of the merging job, which share its run id', () => {
-  const fixture = project();
-  const gitlab = (job: string): NodeJS.ProcessEnv => ({ GITHUB_ACTIONS: '', GITLAB_CI: 'true', CI_PIPELINE_ID: '991', CI_JOB_NAME: job, CI_PIPELINE_URL: '', CI_MERGE_REQUEST_IID: '' });
-  expect(shard(fixture, 1, gitlab('e2e 1/2')).status).toBe(0);
-  expect(shard(fixture, 2, gitlab('e2e 2/2')).status).toBe(0);
+  const fixture = projectWithShards();
   expect(report(fixture, 'shard-1').ci).toEqual({ provider: 'gitlab', runId: '991', job: 'e2e 1/2' });
   // A provider key quoted in the merging job's name stays out of the merged report.
   const key = 'gw-merge-name-key-7c1e4b';
@@ -185,27 +204,6 @@ it('keeps both shared setup executions and links each shard’s local evidence',
   // A rerun plus the merged directory alone must keep the old evidence.
   expect(cli(fixture, ['run', '--last-failed', '--output', 'merged']).status).toBe(0);
   for (const index of [1, 2]) expect(existsSync(path.join(root, `shard-${index}`, artifactPath))).toBe(true);
-}, 60_000);
-
-it('prefers a shard’s folded rerun and preserves results owned by the other shard', () => {
-  const fixture = project();
-  expect(shard(fixture, 1).status).toBe(0);
-  expect(cli(fixture, ['run', '--shard', '2/2', '--output', 'shard-2', '--repeat-each', '2'], { FAIL_CHECKOUT: '1' }).status).toBe(1);
-  const failedResult = report(fixture, 'shard-2').results.find((row) => row.selected && row.titlePath.at(-1) === 'checkout')!;
-  const inputTrace = path.join(fixture.dir, 'shard-2/results', resultSegment(failedResult), 'trace.md');
-  expect(existsSync(inputTrace)).toBe(true);
-  expect(cli(fixture, ['run', '--last-failed', '--output', 'shard-2']).status).toBe(0);
-  expect(existsSync(inputTrace)).toBe(false);
-  const merged = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged']);
-  expect(merged.status, merged.stderr).toBe(0);
-  const run = report(fixture, 'merged');
-  expect(run.results.filter((row) => row.selected && row.kind === 'test').map((row) => [
-    row.titlePath.at(-1), row.repeat, row.status, row.attempts.length,
-  ])).toEqual([['cart', 0, 'passed', 1], ['cart', 1, 'passed', 1], ['checkout', 0, 'flaky', 3]]);
-  const checkout = run.results.find((row) => row.titlePath.at(-1) === 'checkout')!;
-  const trace = path.join(fixture.dir, 'merged/results', resultSegment(checkout), 'trace.md');
-  expect(existsSync(trace)).toBe(true);
-  expect(readFileSync(trace, 'utf8')).toContain('checkout failed');
 }, 60_000);
 
 it('refuses a live-only reporter and refuses artifacts that resolve outside a shard', () => {

@@ -97,7 +97,7 @@ afterEach(() => {
 });
 
 describe('e2e run --step without a terminal', () => {
-  it('pauses in the background, answers each command with the next held step and its screen, and runs the rest', () => {
+  it('pauses in the background, answers each command with the next held step and its screen, runs the rest, and leaves the wait for a command out of the report duration', async () => {
     const { dir } = project();
     const started = e2e(dir, ['run', '--step', '--', 'tests/pages.e2e.ts']);
     expect(started.exitCode).toBe(0);
@@ -112,6 +112,9 @@ describe('e2e run --step without a terminal', () => {
     expect(next.stdout).toContain(`Paused (${id}) before step 3 of opens three pages [fake]:`);
     expect(next.stdout).toContain('screen.navigate "/three"');
 
+    const waitingAt = Date.now();
+    await sleep(200);
+    const waitedMs = Date.now() - waitingAt;
     const last = e2e(dir, ['run', '--step', 'rest']);
     expect(last.exitCode).toBe(0);
     expect(last.stdout).toContain('✓ screen.navigate "/three"');
@@ -121,6 +124,12 @@ describe('e2e run --step without a terminal', () => {
     const gone = e2e(dir, ['run', '--step', 'next']);
     expect(gone.exitCode).toBe(2);
     expect(gone.stderr).toContain('no run in this directory can be controlled with e2e run --step');
+
+    const report: Report = JSON.parse(fs.readFileSync(path.join(dir, '.e2e', 'report.json'), 'utf8'));
+    assertValidReport(report);
+    const { startedAt, finishedAt, durationMs } = report.run;
+    expect(durationMs).toEqual(expect.any(Number));
+    expect(durationMs).toBeLessThanOrEqual(Date.parse(finishedAt) - Date.parse(startedAt) - waitedMs);
   });
 
   it('prints why a run that cannot start ended', () => {
@@ -130,22 +139,6 @@ describe('e2e run --step without a terminal', () => {
     expect(started.stdout).toContain('NO_TESTS');
     expect(started.stdout).not.toContain('was not applied');
     expect(started.stdout).toMatch(/The stepped run has ended\.\n$/);
-  });
-
-  it('excludes time spent waiting for a command from the report duration', async () => {
-    const { dir } = project();
-    expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
-
-    const waitingAt = Date.now();
-    await sleep(200);
-    const waitedMs = Date.now() - waitingAt;
-    expect(e2e(dir, ['run', '--step', 'rest']).exitCode).toBe(0);
-
-    const report: Report = JSON.parse(fs.readFileSync(path.join(dir, '.e2e', 'report.json'), 'utf8'));
-    assertValidReport(report);
-    const { startedAt, finishedAt, durationMs } = report.run;
-    expect(durationMs).toEqual(expect.any(Number));
-    expect(durationMs).toBeLessThanOrEqual(Date.parse(finishedAt) - Date.parse(startedAt) - waitedMs);
   });
 
   it('refuses to start over a claim lock a killed run left, and names it', () => {
@@ -162,24 +155,6 @@ describe('e2e run --step without a terminal', () => {
     } finally {
       fs.rmSync(lock, { force: true });
     }
-  });
-
-  it('refuses a second run and a command with files, and ends the run on stop', () => {
-    const { dir } = project();
-    expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
-
-    const second = e2e(dir, ['run', '--step']);
-    expect(second.exitCode).toBe(2);
-    expect(second.stderr).toContain('RUNNER_BUSY: another run in this directory is already controlled with e2e run --step: continue it with e2e run --step next or rest, or end it with e2e run --step stop');
-
-    const withFiles = e2e(dir, ['run', '--step', 'next', 'tests/pages.e2e.ts']);
-    expect(withFiles.exitCode).toBe(2);
-    expect(withFiles.stderr).toContain('--step next takes no files or other flags');
-
-    const stopped = e2e(dir, ['run', '--step', 'stop']);
-    expect(stopped.exitCode).toBe(130);
-    expect(stopped.stdout).toContain('1 interrupted');
-    expect(e2e(dir, ['run', '--step', 'next']).exitCode).toBe(2);
   });
 
   it('removes the socket file when a third interrupt forces the run to exit', async () => {
@@ -259,7 +234,7 @@ test('waits between pages', async ({ screen }) => {
     expect(last.stdout).toContain('1 passed (1)');
   });
 
-  it('delivers a long answer before a stopped run exits', async () => {
+  it('delivers a long answer before a stopped run exits, and ends the run as interrupted', async () => {
     const { dir } = project(`${WAIT_FOR_RELEASE}
 import { test } from 'e2e';
 
@@ -281,6 +256,7 @@ test('prints a lot while held', async ({ screen }) => {
     const stopped = e2e(dir, ['run', '--step', 'stop']);
     expect(stopped.exitCode).toBe(130);
     expect(stopped.stdout).toContain(`499 ${'x'.repeat(1_000)}`);
+    expect(stopped.stdout).toContain('1 interrupted');
     expect(stopped.stdout).toMatch(/The stepped run has ended\.\n$/);
   });
 
@@ -335,7 +311,7 @@ test('waits after the last page', async ({ screen }) => {
     expect(end.stdout).toMatch(/The stepped run has ended\.\n$/);
   });
 
-  it('prints a failed step\'s message without a raw carriage return', () => {
+  it('shows a secret on a held screen as its placeholder, refuses a second run and a command with files, and prints a failed step\'s message without a raw carriage return', () => {
     const { dir } = project(
       `import { test } from 'e2e';
 
@@ -347,30 +323,20 @@ test('taps', async ({ screen }) => {
       `import type { E2EConfig } from 'e2e';
 import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
 
-const engine = createFakeEngine({ perform: () => { throw new Error('line one\\r\\nline two'); } }).engine;
+const tree = {
+  ref: { id: 'root', revision: '' },
+  role: 'root',
+  name: '',
+  children: [
+    { ref: { id: 'label', revision: '' }, role: 'text', name: 'Token held-token-42' },
+    { ref: { id: 'submit', revision: '' }, role: 'button', name: 'Submit' },
+  ],
+};
+
+const engine = createFakeEngine({ tree, perform: () => { throw new Error('line one\\r\\nline two'); } }).engine;
 
 export default {
   targets: [{ name: 'fake', engine, app: FAKE_APP }],
-  workers: 1,
-} satisfies E2EConfig;
-`,
-    );
-    expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
-    const failed = e2e(dir, ['run', '--step', 'next']);
-    expect(failed.stdout).toContain('  ENGINE_FAILURE: actions failed: line one\uFFFD\n  line two\n');
-    expect(failed.stdout).not.toContain('\r');
-  });
-
-  it('shows a secret on a held screen as its placeholder', () => {
-    const { dir } = project(
-      SUITE,
-      `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
-
-const tree = { ref: { id: 'root', revision: '' }, role: 'root', name: '', children: [{ ref: { id: 'label', revision: '' }, role: 'text', name: 'Token held-token-42' }] };
-
-export default {
-  targets: [{ name: 'fake', engine: createFakeEngine({ tree }).engine, app: FAKE_APP }],
   workers: 1,
   secrets: { apiToken: 'held-token-42' },
 } satisfies E2EConfig;
@@ -380,5 +346,17 @@ export default {
     expect(started.exitCode).toBe(0);
     expect(started.stdout).toContain('Token <secret:apiToken>');
     expect(started.stdout).not.toContain('held-token-42');
+
+    const second = e2e(dir, ['run', '--step']);
+    expect(second.exitCode).toBe(2);
+    expect(second.stderr).toContain('RUNNER_BUSY: another run in this directory is already controlled with e2e run --step: continue it with e2e run --step next or rest, or end it with e2e run --step stop');
+
+    const withFiles = e2e(dir, ['run', '--step', 'next', 'tests/pages.e2e.ts']);
+    expect(withFiles.exitCode).toBe(2);
+    expect(withFiles.stderr).toContain('--step next takes no files or other flags');
+
+    const failed = e2e(dir, ['run', '--step', 'next']);
+    expect(failed.stdout).toContain('  ENGINE_FAILURE: actions failed: line one\uFFFD\n  line two\n');
+    expect(failed.stdout).not.toContain('\r');
   });
 });

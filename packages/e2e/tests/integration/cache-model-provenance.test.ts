@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelInstance } from '@e2e-dev/core/lib/types';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
-import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
+import { counterTarget } from '../helpers/counter-scene.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { contentsUnder, createProject, runExisting, type FixtureProject } from '../helpers/run-project.ts';
 import { onlyActStep, readEntries, readOnlyEntry } from '../helpers/trace-cache.ts';
@@ -35,25 +35,22 @@ function counterModel(modelId: string): ModelInstance {
 }
 
 describe('model attribution on replay', () => {
-  let app: FixtureApp;
   let project: FixtureProject;
   let recording: ReturnType<typeof readOnlyEntry>;
   let original: string;
   const source = { provider: 'fake-loop', model: 'model-A' };
 
   beforeAll(async () => {
-    app = await startFixtureApp();
     project = createProject({ 'tests/provenance.e2e.ts': SUITE });
-    const recorded = await runExisting(project, { appUrl: app.url, config: { agents: { default: { model: counterModel('model-A') } } } });
+    const recorded = await runExisting(project, { config: { targets: [counterTarget('counter')], agents: { default: { model: counterModel('model-A') } } } });
     expect(recorded.exitCode).toBe(0);
     recording = readOnlyEntry(project);
     expect(recording.entry.payload.recordedBy).toEqual(source);
     original = readFileSync(recording.file, 'utf8');
   }, 120_000);
 
-  afterAll(async () => {
+  afterAll(() => {
     project?.cleanup();
-    await app?.close();
   });
 
   it.each(['same', 'different', 'legacy', 'null', 'invalid-model', 'missing-provider', 'blank-model', 'oversized-provider', 'oversized-model'])('reports recording attribution without changing replay, %s', async (mode) => {
@@ -71,8 +68,8 @@ describe('model attribution on replay', () => {
     const lines: string[] = [];
     const list = new ListReporter({ write: (line) => lines.push(line) }, { live: false, colors: false });
     const replayed = await runExisting(project, {
-      appUrl: app.url,
       config: {
+        targets: [counterTarget('counter')],
         agents: { default: { model: counterModel(mode === 'same' ? 'model-A' : 'model-B') } }, cache: { mode: 'read-write', strict: true }, trace: 'on',
         reporters: [{ name: 'capture', onEvent: (event) => list.handle(event) }],
       },
@@ -92,7 +89,6 @@ describe('model attribution on replay', () => {
 });
 
 it.each([true, false])('attributes an executor to its configured model only, configured=%s', async (configured) => {
-  const app = await startFixtureApp();
   const project = createProject({ 'tests/provenance.e2e.ts': SUITE });
   let calls = 0;
   const executor: StepExecutor = {
@@ -111,15 +107,15 @@ it.each([true, false])('attributes an executor to its configured model only, con
   };
   const lines: string[] = [];
   const list = new ListReporter({ write: (line) => lines.push(line) }, { live: false, colors: false });
-  const config = { agents: { default: { executor } }, reporters: [{ name: 'capture', onEvent: (event: Parameters<ListReporter['handle']>[0]) => list.handle(event) }] };
+  const config = { targets: [counterTarget('counter')], agents: { default: { executor } }, reporters: [{ name: 'capture', onEvent: (event: Parameters<ListReporter['handle']>[0]) => list.handle(event) }] };
   try {
-    const recorded = await runExisting(project, { appUrl: app.url, config });
+    const recorded = await runExisting(project, { config });
     expect(recorded.exitCode).toBe(0);
     const [entry] = readEntries(project);
     expect(entry!.entry.payload.recordedBy).toEqual(configured ? { provider: 'fake-loop', model: 'text-model' } : undefined);
     expect(onlyActStep(recorded, TITLE).model).toMatchObject(configured ? { provider: 'decision-provider', model: 'decision-model', calls: 2 } : { provider: 'mixed-model', model: 'mixed-model', calls: 2 });
     lines.length = 0;
-    const replayed = await runExisting(project, { appUrl: app.url, config });
+    const replayed = await runExisting(project, { config });
     expect(replayed.exitCode).toBe(0);
     expect(calls).toBe(1);
     expect(onlyActStep(replayed, TITLE).cache?.recordedBy).toEqual(entry!.entry.payload.recordedBy);
@@ -127,6 +123,5 @@ it.each([true, false])('attributes an executor to its configured model only, con
     assertValidReport(replayed.report);
   } finally {
     project.cleanup();
-    await app.close();
   }
 });
