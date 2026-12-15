@@ -15,11 +15,10 @@ import { asEngineError, classifyError, redactErrorDetails, serializeError, TestE
 import { timestamp } from '../internal/ids.ts';
 import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
-import { navigationLabel } from '../internal/urls.ts';
 import type { PhaseTimeout } from './budget.ts';
 import type { GuestRecord } from './guest-steps.ts';
 import type { AppEvent, AppLogEntry, AppLogSource, AppNetworkEvent } from '../engine/surface.ts';
-import { APP_LOG_LIMITS, isNetworkErrorOrWarning, NETWORK_LOG_LIMITS } from '../engine/session-routes.ts';
+import { APP_LOG_LIMITS, isNetworkErrorOrWarning, NETWORK_LOG_LIMITS, networkUrlLabel } from '../engine/session-routes.ts';
 import { MAX_EVENT_DETAIL_CHARS, type StepEvent, type StepEventNetwork } from './step-event.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';
 import { insidePollRead, pollReadSignal } from '../expect/poll-scope.ts';
@@ -1145,7 +1144,7 @@ export class StepRecorder {
     const current = this.current();
     if (current === undefined) return;
     if (event.network !== undefined) {
-      const safeUrl = navigationLabel(event.network.url).trim();
+      const safeUrl = networkUrlLabel(this.redactText(event.network.url)).trim();
       if (safeUrl === '') return;
       const normalized = safeUrl === event.network.url ? event : { ...event, network: { ...event.network, url: safeUrl } };
       this.push(current, normalized);
@@ -1174,8 +1173,8 @@ export class StepRecorder {
       return;
     }
     if (event.kind === 'network') {
-      // Strip userinfo, query, and fragment from every recorded network URL, matching `appLogEntry` and navigation labels.
-      const safeUrl = navigationLabel(event.network.url).trim();
+      // Redact before stripping query/fragment so secrets spanning path and query never leave their path behind.
+      const safeUrl = networkUrlLabel(this.redactText(event.network.url)).trim();
       if (safeUrl === '') return;
       const network = safeUrl === event.network.url ? event.network : { ...event.network, url: safeUrl };
       // File delayed async network events under the step active when the request started, not when the body read finished.

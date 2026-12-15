@@ -317,7 +317,7 @@ export function appLogEntry(event: Extract<EngineEvent, { type: 'network' | 'sys
       const outcome = [statusPart, errorPart].filter((part) => part !== undefined).join(' ');
       const level = errorPart !== undefined || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
       // A secret redacted in the host leaves a URL no parser takes, which reads up to its query as the label would.
-      const url = navigationLabel(event.url) || event.url.replace(/[?#].*$/s, '');
+      const url = networkUrlLabel(event.url);
       return { source: 'network', level, text: `${event.method} ${url}${outcome === '' ? '' : ` ${outcome}`}` };
     }
   }
@@ -328,10 +328,36 @@ const nonNegInt = (value: unknown): number | undefined => (typeof value === 'num
 /** Matches `report-1`'s `$defs.timestamp` (`YYYY-MM-DDTHH:MM:SS.mmmZ`). */
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+/**
+ * Strips userinfo, query, and fragment from a network URL, falling back when a
+ * redacted secret in the authority (e.g. `<secret:tenant>`) makes `URL.parse`
+ * reject the URL.
+ */
+export function networkUrlLabel(url: unknown): string {
+  if (typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (trimmed === '') return '';
+  const labeled = navigationLabel(trimmed);
+  if (labeled !== '') return labeled;
+  const withoutQuery = trimmed.replace(/[?#].*$/s, '');
+  if (/^\/[^/?#]*:[^/?#]*@/.test(withoutQuery)) return '';
+  const schemeEnd = withoutQuery.indexOf('://');
+  if (schemeEnd !== -1) {
+    const authorityStart = schemeEnd + 3;
+    const pathStart = withoutQuery.indexOf('/', authorityStart);
+    const authorityEnd = pathStart === -1 ? withoutQuery.length : pathStart;
+    const atIndex = withoutQuery.lastIndexOf('@', authorityEnd - 1);
+    if (atIndex >= authorityStart) {
+      return `${withoutQuery.slice(0, authorityStart)}${withoutQuery.slice(atIndex + 1)}`;
+    }
+  }
+  return withoutQuery;
+}
+
 /** Validates one `network` engine event at the session seam; strips URL userinfo/query/fragment and drops 2xx/3xx response bodies. */
 export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'network' }>): AppNetworkEvent | undefined {
   const method = nonEmpty(event.method);
-  const url = nonEmpty(navigationLabel(event.url));
+  const url = nonEmpty(networkUrlLabel(event.url));
   if (method === undefined || url === undefined) return undefined;
   const status = nonNegInt(event.status);
   const error = nonEmpty(event.error);

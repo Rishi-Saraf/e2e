@@ -282,13 +282,13 @@ describe('the session app log route', () => {
       {
         kind: 'network',
         network: {
-          method: 'POST-topsecret',
-          url: '/broken/topsecret',
+          method: 'POST-<secret:k>',
+          url: '/broken/<secret:k>',
           status: 503,
-          resourceType: 'fetch-topsecret',
-          contentType: 'application/vnd.topsecret+json',
+          resourceType: 'fetch-<secret:k>',
+          contentType: 'application/vnd.<secret:k>+json',
           startedAt: '2026-01-01T00:00:00.000Z',
-          responseBody: '{"err":"topsecret"}',
+          responseBody: '{"err":"<secret:k>"}',
         },
       },
       { kind: 'network', network: { method: 'GET', url: '/gone', error: 'net::ERR_FAILED' } },

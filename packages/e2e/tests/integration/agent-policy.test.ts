@@ -627,9 +627,10 @@ describe('tool output sent to the model', () => {
 });
 
 describe('network trace redaction policy', () => {
-  it('redacts registered secrets in hostnames, paths, statusText, and clipped 5xx bodies, strips queries, and drops 2xx bodies at the core seam', async () => {
+  it('redacts registered secrets in hostnames, paths, path-into-query URLs, statusText, and clipped 5xx bodies, strips queries, and drops 2xx bodies at the core seam', async () => {
     const tenant = 'tenantSecretXyZ9876';
     const apiKey = 'netKeyQpZmWxNvLkJhGfDsAyTrEwUiOpMnBvCx';
+    const webhookUrl = 'https://hooks.shop.test/T0/B1?token=x9secretWebhook';
     const cutBody = `${'x'.repeat(980)}${apiKey}`;
     const fake = createFakeEngine({
       platform: 'web',
@@ -649,6 +650,15 @@ describe('network trace redaction policy', () => {
           contentType: 'application/json',
           durationMs: 12,
           responseBody: '{"accessToken":"unregistered-2xx-body"}',
+        });
+        // A secret spanning path and query must redact whole before the query is stripped.
+        fake.emit(index, {
+          type: 'network',
+          method: 'POST',
+          url: webhookUrl,
+          status: 200,
+          resourceType: 'fetch',
+          durationMs: 8,
         });
         fake.emit(index, {
           type: 'network',
@@ -677,7 +687,7 @@ test('redacts network failure secrets', async ({ app, screen }) => {
         appUrl: FAKE_APP_URL,
         config: {
           targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
-          secrets: { tenant, apiKey },
+          secrets: { tenant, apiKey, webhook: webhookUrl },
           actionTimeout: 300,
         },
       },
@@ -689,6 +699,7 @@ test('redacts network failure secrets', async ({ app, screen }) => {
       const netEvents = result.attempts[0]!.steps.flatMap((step) => step.events).filter((event) => event.kind === 'network');
       expect(netEvents.map((event) => event.network?.url)).toEqual([
         'https://<secret:tenant>.example.test/api/session',
+        '<secret:webhook>',
         'https://<secret:tenant>.example.test/api/orders/<secret:apiKey>',
       ]);
       expect(netEvents[0]!.network?.responseBody).toBeUndefined();
@@ -700,9 +711,13 @@ test('redacts network failure secrets', async ({ app, screen }) => {
       for (const output of [reportJson, traceMd]) {
         expect(output).toContain('<secret:tenant>');
         expect(output).toContain('<secret:apiKey>');
+        expect(output).toContain('<secret:webhook>');
         expect(output).not.toContain(tenant);
         expect(output).not.toContain(apiKey);
         expect(output).not.toContain(apiKey.slice(0, 10));
+        expect(output).not.toContain('hooks.shop.test');
+        expect(output).not.toContain('/T0/B1');
+        expect(output).not.toContain('x9secretWebhook');
         expect(output).not.toContain('unregistered-query');
         expect(output).not.toContain('private-frag');
         expect(output).not.toContain('unregistered-2xx-body');
