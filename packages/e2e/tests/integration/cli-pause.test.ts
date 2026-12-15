@@ -1,7 +1,7 @@
 /**
  * Exercises `screen.pause()` through the built CLI on the fake engine.
  * Without a terminal, the pause is printed and the run waits for a command
- * from the same directory.
+ * from the same directory. In CI, the test fails at the pause.
  *
  * Terminal cases run the built `servePauses` in this process with a stand-in
  * for stdin, both directly and through `watchSession`. Keys resume or stop
@@ -400,7 +400,7 @@ test('pauses after a wait', { timeout: 30_000 }, async ({ screen }) => {
     expect(run.stdout()).toContain('3 passed (3)');
   }, 60_000);
 
-  it('fails a pause while another run in the directory is controlled with e2e run --step, leaves that run alone, and pauses the test again once that run has ended', async () => {
+  it('fails a pause while another run in the directory is controlled with e2e run --step, and leaves that run alone', async () => {
     const { dir } = project({
       'tests/pages.e2e.ts': `import { test } from 'e2e';\n\ntest('opens two pages', async ({ screen }) => {\n  await screen.navigate('/one');\n  await screen.navigate('/two');\n});\n`,
       'tests/pause.e2e.ts': `import { existsSync } from 'node:fs';
@@ -930,4 +930,15 @@ export default {
     stdin.write('q');
     await expect(session).resolves.toBe(0);
   }, 60_000);
+});
+
+describe('screen.pause() in CI', () => {
+  it('fails the test at the pause with PAUSE_UNAVAILABLE, without waiting', () => {
+    const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
+    const ran = e2e(dir, ['run'], { ...ENV, CI: '1' });
+    expect(ran.exitCode).toBe(1);
+    expect(ran.stdout).toContain('PAUSE_UNAVAILABLE');
+    expect(ran.stdout).toContain('tests/pause.e2e.ts:5');
+    expect(ran.stdout).not.toContain('Paused (');
+  });
 });

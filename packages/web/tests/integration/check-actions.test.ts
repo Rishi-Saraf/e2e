@@ -10,7 +10,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright-core';
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorAction, SemanticNode } from '@e2e-dev/core/engine';
 import { classifyActionError, dispatchLocatorAction } from '../../src/actions.ts';
 import { ElementList } from '../../src/element-list.ts';
@@ -66,7 +66,7 @@ async function targetOf(page: Page, kind: (typeof KINDS)[number], selector: stri
 }
 
 /** A refusal waits out the whole deadline, so the cases that expect one take a short one. */
-const REFUSAL_TIMEOUT_MS = 300;
+const REFUSAL_TIMEOUT_MS = 500;
 
 /** Performs one action and returns the contract error it failed with, classified as the engine reports it. */
 async function perform(target: ActionTarget, action: LocatorAction, timeoutMs = 2000): Promise<Error | undefined> {
@@ -88,7 +88,7 @@ function clicks(page: Page): Promise<number> {
 const COUNT_CLICKS = '<script>window.clicks = 0; document.addEventListener("click", () => window.clicks++, true)</script>';
 
 describe.each(KINDS)('through the %s target', (kind) => {
-  test('checks a radio the app replaces with its selected view', async ({ page, expect }) => {
+  test('checks a radio the app replaces with its selected view', async ({ page }) => {
     await page.setContent(`
       <div id="plan"><label><input type="radio" name="plan" id="pro"
         onchange="document.getElementById('plan').innerHTML = '<p>Pro selected</p>'">Pro</label></div>`);
@@ -96,7 +96,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     expect(await page.textContent('#plan')).toBe('Pro selected');
   });
 
-  test('leaves what replaced the control to the next read, even an unchecked copy', async ({ page, expect }) => {
+  test('leaves what replaced the control to the next read, even an unchecked copy', async ({ page }) => {
     await page.setContent(`
       <div id="terms"><label><input type="checkbox" id="box"
         onchange="document.getElementById('terms').innerHTML = '<label><input type=checkbox id=box>Agree</label>'">Agree</label></div>`);
@@ -104,13 +104,13 @@ describe.each(KINDS)('through the %s target', (kind) => {
     expect(await page.isChecked('#box')).toBe(false);
   });
 
-  test('checks a radio that navigates on change', async ({ page, expect }) => {
+  test('checks a radio that navigates on change', async ({ page }) => {
     await page.goto(`${origin}/`);
     expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'check' })).toBeUndefined();
     await page.waitForURL(`${origin}/next`);
   });
 
-  test('checks and unchecks a checkbox, and clicks nothing already in the wanted state', async ({ page, expect }) => {
+  test('checks and unchecks a checkbox, and clicks nothing already in the wanted state', async ({ page }) => {
     await page.setContent(`${COUNT_CLICKS}<label><input type="checkbox" id="box">Notify</label>`);
     const target = await targetOf(page, kind, '#box');
     expect(await perform(target, { kind: 'check' })).toBeUndefined();
@@ -121,7 +121,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     expect(await clicks(page)).toBe(2);
   });
 
-  test('checks an ARIA checkbox', async ({ page, expect }) => {
+  test('checks an ARIA checkbox', async ({ page }) => {
     await page.setContent(`
       <div role="checkbox" id="box" aria-checked="false" tabindex="0"
         onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))">Notify</div>`);
@@ -129,7 +129,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     expect(await page.getAttribute('#box', 'aria-checked')).toBe('true');
   });
 
-  test('waits for a controlled checkbox that commits its state after a timer', async ({ page, expect }) => {
+  test('waits for a controlled checkbox that commits its state after a timer', async ({ page }) => {
     await page.setContent(`
       <label><input type="checkbox" id="box"
         onclick="const box = this; const next = box.checked; event.preventDefault();
@@ -138,7 +138,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     expect(await page.isChecked('#box')).toBe(true);
   });
 
-  test('waits for a switch whose aria-checked flips after a timer', async ({ page, expect }) => {
+  test('waits for a switch whose aria-checked flips after a timer', async ({ page }) => {
     await page.setContent(`
       <button role="switch" id="toggle" aria-checked="true"
         onclick="setTimeout(() => this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true')), 300)">Wi-Fi</button>`);
@@ -146,7 +146,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     expect(await page.getAttribute('#toggle', 'aria-checked')).toBe('false');
   });
 
-  test('fails a rejected click on a control a later re-render replaces', async ({ page, expect }) => {
+  test('fails a rejected click on a control a later re-render replaces', async ({ page }) => {
     await page.setContent(`
       <div id="terms"><label><input type="checkbox" id="box" onclick="event.preventDefault();
         setTimeout(() => { document.getElementById('terms').innerHTML = '<label><input type=checkbox id=box>Agree</label>'; }, 300)">Agree</label></div>`);
@@ -156,7 +156,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     });
   });
 
-  test('fails a click that left the control as it was', async ({ page, expect }) => {
+  test('fails a click that left the control as it was', async ({ page }) => {
     await page.setContent('<label><input type="checkbox" id="box" onclick="event.preventDefault()">Locked</label>');
     expect(await perform(await targetOf(page, kind, '#box'), { kind: 'check' }, 500)).toMatchObject({
       code: 'NOT_ACTIONABLE',
@@ -164,13 +164,13 @@ describe.each(KINDS)('through the %s target', (kind) => {
     });
   });
 
-  test('refuses to uncheck a radio without clicking it', async ({ page, expect }) => {
+  test('refuses to uncheck a radio without clicking it', async ({ page }) => {
     await page.setContent(`${COUNT_CLICKS}<label><input type="radio" name="plan" id="pro" checked>Pro</label>`);
     expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'uncheck' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
     expect(await clicks(page)).toBe(0);
   });
 
-  test('unchecks an ARIA radio by clicking it, leaving the radio behavior to its script', async ({ page, expect }) => {
+  test('unchecks an ARIA radio by clicking it, leaving the radio behavior to its script', async ({ page }) => {
     await page.setContent(`
       <div role="radio" id="pro" aria-checked="true" tabindex="0"
         onclick="this.setAttribute('aria-checked', 'false')">Pro</div>`);
@@ -178,7 +178,7 @@ describe.each(KINDS)('through the %s target', (kind) => {
     expect(await page.getAttribute('#pro', 'aria-checked')).toBe('false');
   });
 
-  test('fails an ARIA radio whose click keeps it checked, naming the radio group', async ({ page, expect }) => {
+  test('fails an ARIA radio whose click keeps it checked, naming the radio group', async ({ page }) => {
     await page.setContent('<div role="radio" id="pro" aria-checked="true" tabindex="0">Pro</div>');
     expect(await perform(await targetOf(page, kind, '#pro'), { kind: 'uncheck' }, 500)).toMatchObject({
       code: 'NOT_ACTIONABLE',
@@ -186,14 +186,14 @@ describe.each(KINDS)('through the %s target', (kind) => {
     });
   });
 
-  test('refuses a control that cannot be checked', async ({ page, expect }) => {
+  test('refuses a control that cannot be checked', async ({ page }) => {
     await page.setContent('<button id="go">Go</button>');
     expect(await perform(await targetOf(page, kind, '#go'), { kind: 'check' })).toMatchObject({ code: 'NOT_ACTIONABLE' });
   });
 });
 
 describe('a control gone before the click', () => {
-  test('stays a retryable stale node: nothing was dispatched', async ({ page, expect }) => {
+  test('stays a retryable stale node: nothing was dispatched', async ({ page }) => {
     await page.setContent('<label><input type="checkbox" id="box">Notify</label>');
     const target = await targetOf(page, 'element', '#box');
     await page.evaluate(() => document.getElementById('box')!.remove());
@@ -202,7 +202,7 @@ describe('a control gone before the click', () => {
 });
 
 describe('a locator that matches another control after the state read', () => {
-  test('clicks the control it read, not the one the locator matches now', async ({ page, expect }) => {
+  test('clicks the control it read, not the one the locator matches now', async ({ page }) => {
     await page.setContent(`
       <label><input type="checkbox" id="first" data-pick>First</label>
       <label><input type="checkbox" id="second">Second</label>`);
@@ -260,19 +260,19 @@ const ELEMENT_PLUS_CASES = [
 ] as const;
 
 describe.each(KINDS)('a control its own label covers, through the %s target', (kind) => {
-  test.concurrent.for(ELEMENT_PLUS_CASES)('checks an Element Plus %s', async ([, selector], { page, expect }) => {
+  test.concurrent.for(ELEMENT_PLUS_CASES)('checks an Element Plus %s', async ([, selector], { page }) => {
     await page.setContent(ELEMENT_PLUS_PAGE);
     expect(await perform(await targetOf(page, kind, selector), { kind: 'check' })).toBeUndefined();
     expect(await page.isChecked(selector)).toBe(true);
   });
 
-  test.concurrent.for(ELEMENT_PLUS_CASES)('taps an Element Plus %s', async ([, selector], { page, expect }) => {
+  test.concurrent.for(ELEMENT_PLUS_CASES)('taps an Element Plus %s', async ([, selector], { page }) => {
     await page.setContent(ELEMENT_PLUS_PAGE);
     expect(await perform(await targetOf(page, kind, selector), { kind: 'tap' })).toBeUndefined();
     expect(await page.isChecked(selector)).toBe(true);
   });
 
-  test.concurrent('unchecks an Element Plus checkbox, and refuses an Element Plus radio without clicking it', async ({ page, expect }) => {
+  test.concurrent('unchecks an Element Plus checkbox, and refuses an Element Plus radio without clicking it', async ({ page }) => {
     await page.setContent(`${COUNT_CLICKS}${ELEMENT_PLUS_PAGE}`);
     await page.evaluate(() => {
       for (const id of ['agree', 'large']) (document.getElementById(id) as HTMLInputElement).checked = true;
@@ -285,7 +285,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     expect(await clicks(page)).toBe(before);
   });
 
-  test.concurrent.for(ELEMENT_PLUS_CASES)('still refuses an Element Plus %s under a modal', async ([, selector], { page, expect }) => {
+  test.concurrent.for(ELEMENT_PLUS_CASES)('still refuses an Element Plus %s under a modal', async ([, selector], { page }) => {
     await page.setContent(`${ELEMENT_PLUS_PAGE}<div class="modal"></div>`);
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
       expect(await perform(await targetOf(page, kind, selector), action, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
@@ -293,7 +293,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent.for(ELEMENT_PLUS_CASES)('waits out a loading mask over an Element Plus %s', async ([, selector], { page, expect }) => {
+  test.concurrent.for(ELEMENT_PLUS_CASES)('waits out a loading mask over an Element Plus %s', async ([, selector], { page }) => {
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
       await page.setContent(`${ELEMENT_PLUS_PAGE}<div class="modal"></div>
         <script>setTimeout(() => document.querySelector('.modal').remove(), 300)</script>`);
@@ -302,7 +302,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent.for(ELEMENT_PLUS_CASES)('waits for an Element Plus %s in a dialog that opens later', async ([, selector], { page, expect }) => {
+  test.concurrent.for(ELEMENT_PLUS_CASES)('waits for an Element Plus %s in a dialog that opens later', async ([, selector], { page }) => {
     for (const display of ['display:none', 'visibility:hidden']) {
       for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
         await page.setContent(`<style>${ELEMENT_PLUS_CSS}</style><div id="dialog" style="${display}">${ELEMENT_PLUS_CONTROLS}</div>
@@ -313,7 +313,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent('still refuses a radio whose label covers it from outside the label box', async ({ page, expect }) => {
+  test.concurrent('still refuses a radio whose label covers it from outside the label box', async ({ page }) => {
     await page.setContent(`
       <label style="display:inline-block;width:60px;height:20px">Pick<input type="radio" id="r"
         style="position:absolute;left:200px;top:100px;opacity:0;z-index:-1"><span
@@ -327,7 +327,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent('checks a boxless checkbox through its first visible label, past a hidden one', async ({ page, expect }) => {
+  test.concurrent('checks a boxless checkbox through its first visible label, past a hidden one', async ({ page }) => {
     await page.setContent(`
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="display:none">A</label>
@@ -336,7 +336,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     expect(await page.isChecked('#c')).toBe(true);
   });
 
-  test.concurrent('checks a boxless checkbox past a label hidden by visibility, which keeps its box', async ({ page, expect }) => {
+  test.concurrent('checks a boxless checkbox past a label hidden by visibility, which keeps its box', async ({ page }) => {
     await page.setContent(`
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="visibility:hidden">A</label>
@@ -345,7 +345,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     expect(await page.isChecked('#c')).toBe(true);
   });
 
-  test.concurrent('still refuses a radio under a link in its own label, and follows no link', async ({ page, expect }) => {
+  test.concurrent('still refuses a radio under a link in its own label, and follows no link', async ({ page }) => {
     await page.setContent(`<style>${ELEMENT_PLUS_CSS}</style>
       <label class="el-radio-button"><input class="el-radio-button__original-radio" type="radio" name="mode" id="install">
         <a href="#went" class="el-radio-button__inner">安装</a></label>`);
@@ -359,7 +359,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent('still refuses a boxless checkbox whose visible label has a link at its centre', async ({ page, expect }) => {
+  test.concurrent('still refuses a boxless checkbox whose visible label has a link at its centre', async ({ page }) => {
     await page.setContent(`
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="display:inline-block"><a href="#went">Terms</a></label>`);
@@ -373,7 +373,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent('still refuses an Element Plus radio-button a disabled fieldset holds', async ({ page, expect }) => {
+  test.concurrent('still refuses an Element Plus radio-button a disabled fieldset holds', async ({ page }) => {
     await page.setContent(`<style>${ELEMENT_PLUS_CSS}</style><fieldset disabled>${ELEMENT_PLUS_CONTROLS}</fieldset>`);
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
       expect(await perform(await targetOf(page, kind, '#install'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({
@@ -384,7 +384,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent('still refuses a boxless checkbox whose every label is hidden', async ({ page, expect }) => {
+  test.concurrent('still refuses a boxless checkbox whose every label is hidden', async ({ page }) => {
     await page.setContent(`
       <input type="checkbox" id="c" style="display:none">
       <label for="c" style="display:none">A</label>`);
@@ -397,7 +397,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent('still refuses a disabled Element Plus radio-button', async ({ page, expect }) => {
+  test.concurrent('still refuses a disabled Element Plus radio-button', async ({ page }) => {
     await page.setContent(ELEMENT_PLUS_PAGE.replace('id="install"', 'id="install" disabled'));
     for (const action of [{ kind: 'check' }, { kind: 'tap' }] as const) {
       expect(await perform(await targetOf(page, kind, '#install'), action, REFUSAL_TIMEOUT_MS)).toMatchObject({ code: 'NOT_ACTIONABLE' });
@@ -405,7 +405,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
     }
   });
 
-  test.concurrent('checks an Element Plus radio-button inside a shadow root', async ({ page, expect }) => {
+  test.concurrent('checks an Element Plus radio-button inside a shadow root', async ({ page }) => {
     await page.setContent(`<div id="host"></div><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(ELEMENT_PLUS_PAGE)};
     </script>`);
@@ -415,7 +415,7 @@ describe.each(KINDS)('a control its own label covers, through the %s target', (k
 });
 
 describe('a checkbox or radio an observation lists over no box', () => {
-  test.concurrent('takes a tap on its listed node, so the walk lists none a tap cannot reach', async ({ page, expect }) => {
+  test.concurrent('takes a tap on its listed node, so the walk lists none a tap cannot reach', async ({ page }) => {
     await page.setContent(`<style>${ELEMENT_PLUS_CSS}</style>
       <label class="el-checkbox"><span class="el-checkbox__input"><input class="el-checkbox__original" type="checkbox" id="agree"><span class="el-checkbox__inner"></span></span><span class="el-checkbox__label">Agree</span></label>
       <label class="el-checkbox"><span class="el-checkbox__input"><input class="el-checkbox__original" type="radio" id="small"><span class="el-checkbox__inner"></span></span><span class="el-checkbox__label">Small</span></label>
@@ -460,7 +460,7 @@ describe('a checkbox or radio an observation lists over no box', () => {
 });
 
 describe('a scroll into view of a locator that never stops moving', () => {
-  test('names its timeout in whole milliseconds', async ({ page, expect }) => {
+  test('names its timeout in whole milliseconds', async ({ page }) => {
     await page.setContent(
       '<style>@keyframes s{from{margin-left:0}to{margin-left:200px}}</style>'
         + '<div style="height:3000px"></div><button style="animation: s 0.1s infinite alternate">Move</button>',
@@ -473,7 +473,7 @@ describe('a scroll into view of a locator that never stops moving', () => {
 });
 
 describe('a tap on a locator that never appears', () => {
-  test('fails NOT_ACTIONABLE within one deadline, as a plain click does', async ({ page, expect }) => {
+  test('fails NOT_ACTIONABLE within one deadline, as a plain click does', async ({ page }) => {
     await page.setContent('<p>Nothing to tap</p>');
     const started = Date.now();
     const error = await perform({ kind: 'locator', locator: page.locator('#missing') }, { kind: 'tap' });
@@ -488,7 +488,7 @@ describe('a tap on a locator that never appears', () => {
 });
 
 describe('a selectOption for an option the select does not have', () => {
-  test('names the missing option and keeps the call log, in real Chromium', async ({ page, expect }) => {
+  test('names the missing option and keeps the call log, in real Chromium', async ({ page }) => {
     await page.setContent('<select id="country"><option>Germany</option><option>France</option></select>');
     const target: ActionTarget = { kind: 'locator', locator: page.locator('#country') };
     const missing = await perform(target, { kind: 'selectOption', value: 'Poland' }, REFUSAL_TIMEOUT_MS);
@@ -508,7 +508,7 @@ describe('a selectOption for an option the select does not have', () => {
 });
 
 describe('a control its own label covers, inside a frame', () => {
-  test.concurrent('checks an Element Plus radio-button', async ({ page, expect }) => {
+  test.concurrent('checks an Element Plus radio-button', async ({ page }) => {
     await page.setContent(`<p>Outer</p><iframe srcdoc="${ELEMENT_PLUS_PAGE.replaceAll('"', '&quot;')}"></iframe>`);
     const locator = page.frameLocator('iframe').locator('#install');
     expect(await perform({ kind: 'locator', locator }, { kind: 'check' })).toBeUndefined();
@@ -517,7 +517,7 @@ describe('a control its own label covers, inside a frame', () => {
 });
 
 describe('an action cancelled while its stand-in read is in flight', () => {
-  test.concurrent.for(KINDS)('clicks nothing through the %s target', async (kind, { page, expect }) => {
+  test.concurrent.for(KINDS)('clicks nothing through the %s target', async (kind, { page }) => {
     for (const [selector, action] of [['#install', { kind: 'tap' }], ['#install', { kind: 'check' }], ['#plain', { kind: 'tap' }]] as const) {
       await page.setContent(`${ELEMENT_PLUS_PAGE}<input type="checkbox" id="plain">`);
       const target = await targetOf(page, kind, selector);

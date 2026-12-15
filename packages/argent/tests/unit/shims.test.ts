@@ -51,7 +51,7 @@ test.runIf(process.platform === 'linux')('stops the lease\'s agent-device daemon
       env: { PATH: root, HOME: root, ARGENT_LEASE_DIR: lease, ARGENT_LEASE_OWNER: String(owner), ARGENT_CLOUD_SESSION: 'test' },
     });
     await new Promise((resolve) => watchdog.once('exit', resolve));
-    expect(await Promise.race([daemonExit.then(() => 'stopped'), new Promise((resolve) => setTimeout(resolve, 1000, 'running').unref())])).toBe('stopped');
+    expect(await Promise.race([daemonExit.then(() => 'stopped'), new Promise((resolve) => setTimeout(resolve, 1000, 'running'))])).toBe('stopped');
     expect(existsSync(lease)).toBe(false);
   } finally {
     daemon.kill('SIGKILL');
@@ -252,7 +252,7 @@ test.concurrent('launches the runner once its log stream has started, on another
 
 test.concurrent('fails at once when the runner\'s log stream exits after its banner, not after the runner\'s startup time, and logs its output without the key', async ({ root, onTestFinished }) => {
   const { exited, calls, lease } = await startRunner(root, onTestFinished, { FAKE_STREAM_EXITS: '1', ARGENT_CLOUD_API_KEY: 'sk-sentinel-key' }, false);
-  const code = await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000, 'still waiting').unref())]);
+  const code = await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000, 'still waiting'))]);
   expect(code).toBe(1);
   expect(calls().some((call) => call.startsWith('forward start'))).toBe(false);
   const logged = readFileSync(path.join(lease, '..', 'shims.log'), 'utf8');

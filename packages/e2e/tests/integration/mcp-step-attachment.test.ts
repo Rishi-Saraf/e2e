@@ -98,8 +98,7 @@ export default {
 `;
 
 const projects: FixtureProject[] = [];
-const runs = new Map<string, ReturnType<typeof spawn>>();
-const detached = new Set<string>();
+const runs: ReturnType<typeof spawn>[] = [];
 const clientClosers: (() => Promise<void>)[] = [];
 
 /** Writes a test that opens its app before the given statements run; `fixtures` are the ones it takes. */
@@ -120,7 +119,6 @@ test('completes checkout', async ({ ${fixtures} }) => {
 
 /** Runs one step command from the project directory. */
 function e2e(dir: string, ...args: string[]) {
-  if (args[0] === 'run' && args[1] === '--step' && args.length === 2) detached.add(dir);
   const result = spawnSync(process.execPath, [CLI, ...args], {
     cwd: dir,
     env: ENV,
@@ -138,7 +136,7 @@ async function pause(dir: string, ...flags: string[]) {
     env: ENV,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  runs.set(dir, child);
+  runs.push(child);
   const exited = new Promise<number | null>((resolve) => child.once('close', resolve));
   let output = '';
   for (const stream of [child.stdout, child.stderr]) {
@@ -236,21 +234,11 @@ async function closeClients() {
 /** Stops every run still going, then removes the projects. */
 async function stopRuns() {
   try {
-    for (const [dir, run] of runs) {
-      if (run.exitCode === null && run.signalCode === null) await stop(dir);
-    }
-    for (const dir of detached) await stop(dir);
+    for (const created of projects) await sendStep(stepAddress(created.dir), 'stop').catch(() => undefined);
   } finally {
-    for (const run of runs.values()) run.kill();
-    runs.clear();
-    detached.clear();
+    for (const run of runs.splice(0)) run.kill();
     for (const created of projects.splice(0)) created.cleanup();
   }
-}
-
-/** Stops the run in `dir` the way `e2e run --step stop` does, when one still listens there. */
-async function stop(dir: string) {
-  await sendStep(stepAddress(dir), 'stop').catch(() => undefined);
 }
 
 describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
@@ -717,7 +705,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(await held.exited).toBe(0);
   });
 
-  it("gives attached run_code what the engine adds to context, as a standalone session's code has it, and keeps one set of its members for the whole attachment", async () => {
+  it("gives attached run_code what the engine adds to context, as a standalone session's code has it", async () => {
     const dir = project(`await screen.pause(); ${STEP}`, CONFIG.replace('video: true,', 'video: true,\n  gadget: true,'));
     const held = await pause(dir);
     const { client } = await mcp(dir);
@@ -763,7 +751,7 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(await held.exited).toBe(0);
   });
 
-  it("reads the config's services in attached run_code, and calls an agent tool built from them, in the run's process", async () => {
+  it("reads the config's services in attached run_code and calls their functions in the run's process", async () => {
     const config = `import { appendFileSync } from 'node:fs';
 ${CONFIG.replace('export default {', `const inbox = {
   async *start() {
@@ -808,43 +796,6 @@ export default {
     expect(await held.exited).toBe(0);
   });
 
-  it('fills a password through attached run_code and keeps its value out of the output', async () => {
-    const dir = project('await screen.pause();');
-    const held = await pause(dir, '--trace', 'on');
-    const { client, log } = await mcpProcess(dir);
-    const opened = await openSession(client, { attach: held.id });
-    const allowed = await invoke(client, 'call', {
-      tool: 'run_code',
-      args: { code: 'await screen.getByRole("textbox", "Password").fill(credentials.user("buyer").password);' },
-    });
-    expect(allowed.isError, allowed.text).toBe(false);
-    expect(allowed.text).toContain('Test lines: 1.');
-
-    const observed = await invoke(client, 'call', { tool: 'observe' });
-    expect(observed.text).toMatch(/textbox "Password".*<secret:buyer\.password>/);
-    expect(observed.text).not.toMatch(/textbox "Email".*<secret:buyer\.password>/);
-
-    const lines = await invoke(client, 'call', { tool: 'test_lines' });
-    expect(lines.text).toContain("getByRole('textbox', 'Password').fill(credentials.user('buyer').password)");
-
-    const next = e2e(dir, 'run', '--step', 'next');
-    expect(next.status).toBe(0);
-    expect(await held.exited).toBe(0);
-
-    const output = [
-      opened.text,
-      allowed.text,
-      observed.text,
-      lines.text,
-      held.output(),
-      next.stdout,
-      next.stderr,
-      ...log,
-      ...contentsUnder(path.join(dir, '.e2e')).flat(),
-    ].join('\n');
-    expect(output).not.toContain(CREDENTIAL_PASSWORD);
-  });
-
   it('fills configured secrets only into authorized fields and redacts their values', async () => {
     const dir = project('await screen.pause();');
     const held = await pause(dir);
@@ -884,9 +835,46 @@ export default {
       expect(text).not.toContain(CREDENTIAL_PASSWORD);
     }
   });
+
+  it('fills a password through attached run_code and keeps its value out of the output', async () => {
+    const dir = project('await screen.pause();');
+    const held = await pause(dir, '--trace', 'on');
+    const { client, log } = await mcpProcess(dir);
+    const opened = await openSession(client, { attach: held.id });
+    const allowed = await invoke(client, 'call', {
+      tool: 'run_code',
+      args: { code: 'await screen.getByRole("textbox", "Password").fill(credentials.user("buyer").password);' },
+    });
+    expect(allowed.isError, allowed.text).toBe(false);
+    expect(allowed.text).toContain('Test lines: 1.');
+
+    const observed = await invoke(client, 'call', { tool: 'observe' });
+    expect(observed.text).toMatch(/textbox "Password".*<secret:buyer\.password>/);
+    expect(observed.text).not.toMatch(/textbox "Email".*<secret:buyer\.password>/);
+
+    const lines = await invoke(client, 'call', { tool: 'test_lines' });
+    expect(lines.text).toContain("getByRole('textbox', 'Password').fill(credentials.user('buyer').password)");
+
+    const next = e2e(dir, 'run', '--step', 'next');
+    expect(next.status).toBe(0);
+    expect(await held.exited).toBe(0);
+
+    const output = [
+      opened.text,
+      allowed.text,
+      observed.text,
+      lines.text,
+      held.output(),
+      next.stdout,
+      next.stderr,
+      ...log,
+      ...contentsUnder(path.join(dir, '.e2e')).flat(),
+    ].join('\n');
+    expect(output).not.toContain(CREDENTIAL_PASSWORD);
+  });
 });
 
-describe('MCP attachments to one held test that each test only reads, with a client of its own', { timeout: 60_000 }, () => {
+describe('MCP attachments that leave the held test as it was', { timeout: 60_000 }, () => {
   let dir: string;
   let held: Awaited<ReturnType<typeof pause>>;
 

@@ -7,6 +7,10 @@ import { cleanUp, last, launched, onFakeClock, operation, scratchDir, signal, st
 afterEach(cleanUp);
 
 describe('DesktopSurface: launching', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("passes the target's launch arguments after its own, an object spelled as user defaults", async () => {
     const { fake } = await launched({}, { launchArguments: { AppleLanguages: ['fr'], e2e: true } });
     expect(last<{ arguments: string[] }>(fake, 'launch')?.arguments).toEqual(['-ApplePersistenceIgnoreState', 'YES', '-AppleLanguages', '(fr)', '-e2e', 'YES']);
@@ -135,15 +139,11 @@ describe('DesktopSurface: launching', () => {
     // The answer comes well after the cut-off, which comes well after the launch is sent, even on a loaded machine.
     const { surface } = await startedSurface({ launch: [{ ...failure('TIMEOUT', 'not_delivered', 'the launch was given up before open ran'), sleepMs: 3_000 }] });
     useFakeClock();
-    try {
-      await expect(onFakeClock(() => surface.openApp({ ...operation(), timeoutMs: 1_500 }, true))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
-      const started = Date.now();
-      await onFakeClock(() => surface.close(signal, 5_000));
-      // The quit waits only for the late answer (about 1.5 s after the cut-off), never for the look for a late app.
-      expect(Date.now() - started).toBeLessThan(2_500);
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(onFakeClock(() => surface.openApp({ ...operation(), timeoutMs: 1_500 }, true))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    const started = Date.now();
+    await onFakeClock(() => surface.close(signal, 5_000));
+    // The quit waits only for the late answer (about 1.5 s after the cut-off), never for the look for a late app.
+    expect(Date.now() - started).toBeLessThan(2_500);
   });
 
   it('keeps a launch pending when the quit has no time left to look for its late app, so the next quit still finds it', async () => {
@@ -186,12 +186,9 @@ describe('DesktopSurface: launching', () => {
     const fake = fakeDriver({ launch: [(driver) => ({ ok: true, data: { app: 'SpikeForm', pid: driver.spawn({}), started: 7 }, sleepMs: 3_000 })] });
     const { surface } = await startedSurface(fake);
     useFakeClock();
-    try {
-      await expect(onFakeClock(() => surface.openApp({ ...operation(), timeoutMs: 1_500 }, true))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
-      await expect(onFakeClock(() => surface.close(signal, 5_000))).rejects.toThrow(/no process it started was found/);
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(onFakeClock(() => surface.openApp({ ...operation(), timeoutMs: 1_500 }, true))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(onFakeClock(() => surface.close(signal, 5_000))).rejects.toThrow(/no process it started was found/);
+    vi.useRealTimers();
     expect(await gone(fake.pid, 300)).toBe(false);
   });
 
@@ -201,11 +198,8 @@ describe('DesktopSurface: launching', () => {
     await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     // A budget the whole look for a late app fits in: one cut short proves nothing and keeps the launch pending.
     useFakeClock();
-    try {
-      await expect(onFakeClock(() => surface.close(signal, 5_000))).rejects.toThrow(/no process it started was found/);
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(onFakeClock(() => surface.close(signal, 5_000))).rejects.toThrow(/no process it started was found/);
+    vi.useRealTimers();
     expect(await gone(theirs, 300)).toBe(false);
   });
 
@@ -247,11 +241,8 @@ describe('DesktopSurface: launching', () => {
     const { surface, fake } = await startedSurface({ launch: [failure('TIMEOUT', 'delivered_unverified'), spawnApp()] });
     await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     useFakeClock();
-    try {
-      await onFakeClock(() => surface.openApp(operation(), true));
-    } finally {
-      vi.useRealTimers();
-    }
+    await onFakeClock(() => surface.openApp(operation(), true));
+    vi.useRealTimers();
     expect(fake.spawned).toHaveLength(1);
   });
 

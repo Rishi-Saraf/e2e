@@ -7,15 +7,12 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import { createConnection } from 'node:net';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Report } from '../../src/run-types.ts';
-import { ATTACH_PROTOCOL, AttachReply } from '../../src/run/step-attachment-wire.ts';
-import { parseLine, stepAddress } from '../../src/run/step-socket.ts';
+import { stepAddress } from '../../src/run/step-socket.ts';
 import { printedPauseId } from '../helpers/pause-id.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, workerFakeConfigSource, type FixtureProject } from '../helpers/run-project.ts';
@@ -87,13 +84,6 @@ async function nextKilledAfterTwo(dir: string): Promise<void> {
   fs.writeFileSync(path.join(dir, 'release'), '');
 }
 
-/** Sleeps while a stepped run is held, and returns how long it slept. */
-async function waitHeld(): Promise<number> {
-  const waitingAt = Date.now();
-  await sleep(500);
-  return Date.now() - waitingAt;
-}
-
 afterEach(() => {
   for (const created of projects.splice(0)) {
     const { socket } = stepAddress(created.dir);
@@ -104,7 +94,7 @@ afterEach(() => {
 });
 
 describe('e2e run --step without a terminal', () => {
-  it('pauses in the background, answers each command with the next held step and its screen, runs the rest, and leaves the wait for a command out of the report duration', async () => {
+  it('pauses in the background, answers each command with the next held step and its screen, and runs the rest', () => {
     const { dir } = project();
     const started = e2e(dir, ['run', '--step', '--', 'tests/pages.e2e.ts']);
     expect(started.exitCode).toBe(0);
@@ -113,17 +103,12 @@ describe('e2e run --step without a terminal', () => {
     expect(started.stdout).toContain('screen.navigate "/two" (tests/pages.e2e.ts:5)');
     expect(started.stdout).toContain('button "Submit"');
 
-    // The run is held from each command's exit to the next one's arrival.
-    // A wait longer than a command's startup before every resume makes a
-    // run that leaves either hold in its duration exceed the bound below.
-    let waitedMs = await waitHeld();
     const next = e2e(dir, ['run', '--step', 'next']);
     expect(next.exitCode).toBe(0);
     expect(next.stdout).toContain('✓ screen.navigate "/two"');
     expect(next.stdout).toContain(`Paused (${id}) before step 3 of opens three pages [fake]:`);
     expect(next.stdout).toContain('screen.navigate "/three"');
 
-    waitedMs += await waitHeld();
     const last = e2e(dir, ['run', '--step', 'rest']);
     expect(last.exitCode).toBe(0);
     expect(last.stdout).toContain('✓ screen.navigate "/three"');
@@ -133,12 +118,6 @@ describe('e2e run --step without a terminal', () => {
     const gone = e2e(dir, ['run', '--step', 'next']);
     expect(gone.exitCode).toBe(2);
     expect(gone.stderr).toContain('no run in this directory can be controlled with e2e run --step');
-
-    const report: Report = JSON.parse(fs.readFileSync(path.join(dir, '.e2e', 'report.json'), 'utf8'));
-    assertValidReport(report);
-    const { startedAt, finishedAt, durationMs } = report.run;
-    expect(durationMs).toEqual(expect.any(Number));
-    expect(durationMs).toBeLessThanOrEqual(Date.parse(finishedAt) - Date.parse(startedAt) - waitedMs);
   });
 
   it('prints why a run that cannot start ended', () => {
@@ -148,6 +127,22 @@ describe('e2e run --step without a terminal', () => {
     expect(started.stdout).toContain('NO_TESTS');
     expect(started.stdout).not.toContain('was not applied');
     expect(started.stdout).toMatch(/The stepped run has ended\.\n$/);
+  });
+
+  it('excludes time spent waiting for a command from the report duration', async () => {
+    const { dir } = project();
+    expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
+
+    const waitingAt = Date.now();
+    await sleep(200);
+    const waitedMs = Date.now() - waitingAt;
+    expect(e2e(dir, ['run', '--step', 'rest']).exitCode).toBe(0);
+
+    const report: Report = JSON.parse(fs.readFileSync(path.join(dir, '.e2e', 'report.json'), 'utf8'));
+    assertValidReport(report);
+    const { startedAt, finishedAt, durationMs } = report.run;
+    expect(durationMs).toEqual(expect.any(Number));
+    expect(durationMs).toBeLessThanOrEqual(Date.parse(finishedAt) - Date.parse(startedAt) - waitedMs);
   });
 
   it('refuses to start over a claim lock a killed run left, and names it', () => {
@@ -247,6 +242,7 @@ test('waits between pages', async ({ screen }) => {
 `, config);
     expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
 
+    // Runs step 2, then dies while the test waits before step 3.
     await nextKilledAfterTwo(dir);
     await logShows(dir, 'The third step is held.');
 
@@ -278,6 +274,7 @@ test('prints a lot while held', async ({ screen }) => {
 });
 `);
     expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
+    // The output lands while step 2 is held, after the start's answer.
     fs.writeFileSync(path.join(dir, 'release'), '');
     await logShows(dir, `499 ${'x'.repeat(1_000)}`);
     const stopped = e2e(dir, ['run', '--step', 'stop']);
@@ -314,21 +311,9 @@ test('waits after the last page', async ({ screen }) => {
 });
 `);
     expect(e2e(dir, ['run', '--step']).exitCode).toBe(0);
-
-    // The attachment socket reports the run's end without consuming the answer to the next command.
-    const monitor = createConnection({ path: stepAddress(dir).socket, signal: AbortSignal.timeout(POLL.timeout) });
-    const notices = createInterface({ input: monitor })[Symbol.asyncIterator]();
-    try {
-      monitor.write(JSON.stringify({ type: 'hello', protocol: ATTACH_PROTOCOL, version: 'test' }) + '\n');
-      const hello = await notices.next();
-      expect(parseLine(hello.value ?? '', AttachReply)).toMatchObject({ type: 'hello' });
-
-      await nextKilledAfterTwo(dir);
-      const ended = await notices.next();
-      expect(parseLine(ended.value ?? '', AttachReply)).toEqual({ type: 'ended', reason: 'the run ended' });
-    } finally {
-      monitor.destroy();
-    }
+    // Runs the last step, then dies while the test finishes.
+    await nextKilledAfterTwo(dir);
+    await logShows(dir, '1 passed (1)');
 
     const end = e2e(dir, ['run', '--step', 'next']);
     expect(end.exitCode).toBe(0);

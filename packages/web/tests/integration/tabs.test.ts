@@ -114,6 +114,7 @@ describe('tabs', () => {
     }
   }
 
+  /** Waits for the slow page's request, runs `whileLoading` while it hangs, then answers it. */
   async function finishLoadingTab(whileLoading: () => Promise<void>): Promise<void> {
     await expect.poll(() => loading.size, { timeout: 10_000 }).toBe(1);
     for (const response of loading) {
@@ -127,6 +128,7 @@ describe('tabs', () => {
     }
   }
 
+  /** Like `finishLoadingTab`, for a popup the slow page opens: resolves with the popup once its page has loaded. */
   async function finishLoadingPopup(popup: Promise<BrowserTab>, whileLoading: () => Promise<void>): Promise<BrowserTab> {
     const loadingTab = finishLoadingTab(whileLoading);
     try {

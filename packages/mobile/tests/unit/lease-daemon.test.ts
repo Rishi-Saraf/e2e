@@ -209,7 +209,7 @@ async function withRealMockLease(
   }
 }
 
-it.concurrent('stops the real daemon process within a 5 s budget when DELETE takes 1.5 s (passing on POSIX, unconfirmed-stop on Windows)', async () => {
+it('stops the real daemon process within a 5 s budget when DELETE takes 1.5 s (passing on POSIX, unconfirmed-stop on Windows)', async () => {
   const timers: ReturnType<typeof setTimeout>[] = [];
   try {
     await withRealMockLease(
@@ -235,7 +235,7 @@ it.concurrent('stops the real daemon process within a 5 s budget when DELETE tak
   }
 });
 
-it.concurrent('releases a slow 4 s DELETE 200 via RPC under a 30 s budget and stops the real daemon cleanly', async () => {
+it('releases a slow 4 s DELETE 200 via RPC under a 30 s budget and stops the real daemon cleanly', async () => {
   const timers: ReturnType<typeof setTimeout>[] = [];
   try {
     await withRealMockLease(
@@ -255,7 +255,7 @@ it.concurrent('releases a slow 4 s DELETE 200 via RPC under a 30 s budget and st
   }
 }, 40_000);
 
-it.concurrent('caps the RPC after 12 s and stops the real daemon process under a 30 s budget when DELETE /session hangs', async () => {
+it('caps the RPC after 12 s and stops the real daemon process under a 30 s budget when DELETE /session hangs', async () => {
   await withRealMockLease(
     'hung-30s',
     () => {
@@ -268,7 +268,7 @@ it.concurrent('caps the RPC after 12 s and stops the real daemon process under a
   );
 }, 40_000);
 
-it.concurrent('fails release and stops the real daemon when DELETE /session returns HTTP 500', async () => {
+it('fails release and stops the real daemon when DELETE /session returns HTTP 500', async () => {
   await withRealMockLease(
     'rpc-500',
     (reply) => reply(500, { value: { error: 'unknown error', message: 'provider failed' } }),

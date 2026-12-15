@@ -89,7 +89,7 @@ function projectWithShards(): FixtureProject {
   return fixture;
 }
 
-it('merges real shard runs, uses the merged report for a whole-run rerun, and prefers a shard’s folded rerun', () => {
+it('merges real shard runs and uses the merged report for a whole-run rerun', () => {
   const fixture = project();
   expect(shard(fixture, 1).status).toBe(0);
   expect(shard(fixture, 2, { FAIL_CHECKOUT: '1' }).status).toBe(1);

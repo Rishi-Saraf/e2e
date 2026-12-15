@@ -1,15 +1,17 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { vi } from 'vitest';
 
-const realDelay = delay;
-
-/** Speeds up fixture waits by advancing virtual time in small steps between real I/O. */
+/**
+ * Runs `run` with `Date` and timeouts faked, advancing them 200ms every 20ms
+ * of real time: the runner's settle and poll waits pass ten times faster,
+ * while the real 20ms between ticks lets sockets and child processes answer.
+ */
 export async function withAcceleratedClock<T>(run: () => Promise<T>): Promise<T> {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   let running = true;
   const advance = async (): Promise<void> => {
     for (;;) {
-      await realDelay(20);
+      await delay(20);
       if (!running) return;
       await vi.advanceTimersByTimeAsync(200);
     }

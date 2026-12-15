@@ -161,7 +161,7 @@ describe('e2e run redacts what user code prints outside a test', () => {
     expect(lines.indexOf('test body: <secret:apiToken>')).toBeLessThan(lines.indexOf(saw));
   });
 
-  it('keeps stdout for the json report, and still prints output itself, on stderr, when no interactive reporter shows it, whoever else records it', () => {
+  it('still prints output itself, on stderr, when no interactive reporter shows it, whoever else records it', () => {
     const mirrored = CONFIG.replace("import { defineEngine }", "import { appendFileSync } from 'node:fs';\nimport { defineEngine }").replace(
       "reporters: ['list', {",
       `reporters: ['list', {
@@ -228,7 +228,7 @@ describe('e2e run redacts what user code prints outside a test', () => {
     expect(cli.stdout).toBe('TAP version 14\n# <secret:apiToken>\n');
   });
 
-  it('keeps stdout for one json report however often the config names it, whatever another reporter prints there, live or from onSummary', () => {
+  it('keeps stdout for the json report whatever another reporter prints there, live or from onSummary', () => {
     const view = `{
     name: 'view',
     interactive: true,

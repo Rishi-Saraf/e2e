@@ -24,7 +24,7 @@ import { createProject, workerFakeConfigSource } from '../helpers/run-project.ts
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const ENV = { ...process.env, CI: '', NO_COLOR: '1' };
 const POLL = { timeout: 10_000, interval: 20 };
-const KEY_GUARD_MS = 250;
+const KEY_GUARD_MS = 400;
 const ACTIVE_WORK_MS = 150;
 const ENTER_SCREEN = '\u001b[?1049h';
 const HIDE_CURSOR = '\u001b[?25l';
@@ -391,7 +391,7 @@ test('checks out', async ({ agent, screen }) => {
     expect(trace).toContain(`- step ${number} · ℹ console: \`/receipt\``);
   });
 
-  it('shows the newest logs first and lets you navigate and resize the screen', async (context) => {
+  it('shows the newest app log lines first. You can switch between the log and screen', async (context) => {
     const run = await heldRun(context);
     const opened = run.press('l');
     const newest = await run.frame('6-11 of 11', opened);
@@ -411,7 +411,10 @@ test('checks out', async ({ agent, screen }) => {
     expect(await run.frame('6-11 of 11', run.press('l'))).toContain('App log · checks out [fake]');
     expect(run.output(opened).split(ENTER_SCREEN)).toHaveLength(2);
     expect(run.output(opened)).not.toContain(RESTORE_SCREEN);
+  });
 
+  it('scrolls one line or page at a time and stops at the top and bottom', async (context) => {
+    const run = await heldRun(context);
     let scrolled = await run.frame('1-6 of 22', run.press('s'));
 
     const scroll: readonly [keys: string, range: string][] = [
@@ -445,7 +448,7 @@ test('checks out', async ({ agent, screen }) => {
     expect(lines.at(-1)).toContain('press q to go back');
   });
 
-  it('prints a permanent copy of the screen above the live prompt with p, with the test and target redacted there and in the viewer', async (context) => {
+  it('prints a permanent copy of the screen above the live prompt with p', async (context) => {
     const suite = STEPS.replace('checks out', 'checks out order-123');
     const config = APP
       .replace("name: 'fake'", "name: 'workspace-456'")

@@ -22,11 +22,10 @@ import { extracted, fakeCalls, installFakeModel, type FakeCall } from '../helper
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { createFakeEngine, FAKE_APP, startWith, stubEngine } from '../helpers/fake-engine.ts';
-import { counterTarget, type Target } from '../helpers/counter-scene.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
-import { createProject, webTarget, type FixtureProject } from '../helpers/run-project.ts';
+import { counterTarget, createProject, webTarget, type FixtureProject, type Target } from '../helpers/run-project.ts';
 import { web } from '@e2e-dev/web';
 import { z } from 'zod';
 

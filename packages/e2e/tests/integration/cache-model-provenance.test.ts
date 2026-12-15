@@ -4,10 +4,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelInstance } from '@e2e-dev/core/lib/types';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
-import { counterTarget } from '../helpers/counter-scene.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
-import { contentsUnder, createProject, runExisting, type FixtureProject } from '../helpers/run-project.ts';
-import { onlyActStep, readEntries, readOnlyEntry } from '../helpers/trace-cache.ts';
+import { contentsUnder, counterTarget, createProject, runExisting, type FixtureProject } from '../helpers/run-project.ts';
+import { onlyActStep, readEntries } from '../helpers/trace-cache.ts';
 import { ListReporter } from '../../src/report/list.ts';
 
 const TITLE = 'model provenance';
@@ -36,7 +35,7 @@ function counterModel(modelId: string): ModelInstance {
 
 describe('model attribution on replay', () => {
   let project: FixtureProject;
-  let recording: ReturnType<typeof readOnlyEntry>;
+  let recording: ReturnType<typeof readEntries>[number];
   let original: string;
   const source = { provider: 'fake-loop', model: 'model-A' };
 
@@ -44,8 +43,9 @@ describe('model attribution on replay', () => {
     project = createProject({ 'tests/provenance.e2e.ts': SUITE });
     const recorded = await runExisting(project, { config: { targets: [counterTarget('counter')], agents: { default: { model: counterModel('model-A') } } } });
     expect(recorded.exitCode).toBe(0);
-    recording = readOnlyEntry(project);
-    expect(recording.entry.payload.recordedBy).toEqual(source);
+    const [entry] = readEntries(project);
+    expect(entry!.entry.payload.recordedBy).toEqual(source);
+    recording = entry!;
     original = readFileSync(recording.file, 'utf8');
   }, 120_000);
 

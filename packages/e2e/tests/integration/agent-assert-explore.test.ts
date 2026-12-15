@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
-import { counterTarget } from '../helpers/counter-scene.ts';
 import { LOCATOR_ACTION_KINDS } from '../helpers/engine-runtime.ts';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { resultByTitle, runProject } from '../helpers/run-project.ts';
+import { counterTarget, resultByTitle, runProject } from '../helpers/run-project.ts';
 
 let app: FixtureApp;
 beforeAll(async () => {

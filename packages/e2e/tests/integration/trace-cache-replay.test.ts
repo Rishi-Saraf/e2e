@@ -20,8 +20,7 @@ import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { loopCalls } from '../helpers/fake-loop-model.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { counterTarget } from '../helpers/counter-scene.ts';
-import { createProject, runExisting, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
+import { counterTarget, createProject, runExisting, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 import {
   actSteps,
   cacheConfig,

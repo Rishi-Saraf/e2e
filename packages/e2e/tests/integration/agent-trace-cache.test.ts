@@ -16,8 +16,8 @@ import { assertValidReport } from '../helpers/report-schema.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createScriptedInstance } from '../helpers/scripted-model.ts';
 import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
-import { counterTarget } from '../helpers/counter-scene.ts';
 import {
+  counterTarget,
   createProject,
   resultByTitle,
   runExisting,

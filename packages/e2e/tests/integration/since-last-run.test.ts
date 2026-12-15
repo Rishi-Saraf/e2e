@@ -17,7 +17,7 @@ import type { Report1Document } from '../../src/report/build.ts';
 import type { RunOptions } from '../../src/run/runner.ts';
 import type { E2EConfig, TestFilter, TestFilterCandidate } from '../../src/run-types.ts';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
-import { runGit } from '../helpers/git-repo.ts';
+import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, listExisting, runExisting, runExistingWithConfigFile, type FixtureProject } from '../helpers/run-project.ts';
 
@@ -45,11 +45,10 @@ const THREE_TESTS = {
 
 /** A fixture project removed after the test, made a git repository with `files` and `src/app.ts` committed; what a run writes under `.e2e` stays untracked and not ignored. */
 function fixture(files: Readonly<Record<string, string>> = THREE_TESTS): FixtureProject {
-  const created = createProject({ 'file.txt': 'one\n', ...files, 'src/app.ts': 'export const version = 1;\n' });
+  const created = createProject(files);
   projects.push(created);
-  runGit(created.dir, 'init', '--quiet');
-  runGit(created.dir, 'add', '--all');
-  runGit(created.dir, 'commit', '--quiet', '-m', 'base');
+  initRepo(created.dir);
+  commitFiles(created.dir, { 'src/app.ts': 'export const version = 1;\n' }, 'base');
   return created;
 }
 

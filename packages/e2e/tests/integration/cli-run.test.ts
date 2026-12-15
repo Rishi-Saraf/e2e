@@ -365,7 +365,7 @@ test('fails once', async ({ app }) => {
     expect(result?.attempts.map((attempt) => attempt.status)).toEqual(['failed', 'passed']);
   });
 
-  it('ends run and list with their exit codes, and prints the whole json report, when the config and a test file leave a timer open', () => {
+  it('ends run and list with their exit codes when the config and a test file leave a timer open', () => {
     const titles = Array.from({ length: 400 }, (_, index) => `test number ${index}`);
     const project = fixture({
       'e2e.config.ts': fakeConfig() + openTimer,
