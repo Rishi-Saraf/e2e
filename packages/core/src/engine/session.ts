@@ -26,6 +26,7 @@ import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
 import { pollDelay, sleep, withAbort } from '../internal/time.ts';
 import { pixelsProvenMasked, registerProviderKeys } from '../run/secrecy.ts';
+import { sessionWindow } from './window-identity.ts';
 import { screenPixels } from './screen-pixels.ts';
 import type {
   Engine,
@@ -59,8 +60,6 @@ import {
   type SessionArtifacts,
   type SessionVideoSegment,
   type SessionCall,
-  type SessionWindow,
-  type SessionWindows,
   type TargetSession,
 } from './surface.ts';
 
@@ -304,10 +303,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const memory = (operation: EngineCall): ScreenMemory => screenMemory(operation.screenId ?? ACTIVE_SCREEN);
 
   /** A late listing must neither forget a newly opened window nor bring a closed one back. */
-  const windowOf = (screen: EngineScreen, before?: ReadonlyMap<string, ScreenMemory>): SessionWindow => {
-    const { id, title, location } = checkScreen(screen);
+  const windowOf = (screen: EngineScreen, before?: ReadonlyMap<string, ScreenMemory>): EngineScreen => {
+    const { id } = checkScreen(screen);
     const { identity } = before?.get(id) ?? screenMemory(id);
-    return location === undefined ? { id, title, identity } : { id, title, location, identity };
+    return sessionWindow(screen, identity);
   };
 
   /** Drops what is remembered of the screens `listed` no longer holds; the calls that name no screen keep theirs. */
@@ -685,14 +684,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** The open screens with the first one at the front, the rest in the engine's order. */
-  const listWindows: SessionWindows['list'] = async (operation) => {
+  const listWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
     const before = new Map(memories);
     const list = await retryListing(listScreensRaw, operation);
     const listed = list.screens.map((screen) => windowOf(screen, before));
     forgetClosedScreens(list, before);
     const first = listed.findIndex((screen) => screen.id === list.primaryId);
     if (first > 0) listed.unshift(...listed.splice(first, 1));
-    return { screens: listed, primaryId: list.primaryId, activeId: list.activeId };
+    return { ...list, screens: listed };
   };
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);

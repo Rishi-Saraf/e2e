@@ -2,7 +2,8 @@
 
 import { isRegExp } from 'node:util/types';
 import { FIRST_SCREEN } from '../engine/contract.ts';
-import type { EngineScreen, SessionWindow } from '../engine/surface.ts';
+import { windowIdentity } from '../engine/window-identity.ts';
+import type { EngineScreen } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
@@ -268,12 +269,13 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
 
   // The session releases the identity on close, including tabs closed by the agent.
   const held = new WeakMap<object, WindowScreen>();
-  const screenOf = (listed: SessionWindow): WindowScreen => {
-    let screen = held.get(listed.identity);
+  const screenOf = (listed: EngineScreen): WindowScreen => {
+    const identity = windowIdentity(listed);
+    let screen = held.get(identity);
     if (screen === undefined) {
       const screenContext: ScreenContext = { ...base, engine: engine.onScreen(listed.id) };
       screen = buildScreen<WindowScreen>(screenContext, parts.screenExtension, parts.lifecycle, windowMembers(screenContext, listed.id));
-      held.set(listed.identity, screen);
+      held.set(identity, screen);
     }
     return screen;
   };
