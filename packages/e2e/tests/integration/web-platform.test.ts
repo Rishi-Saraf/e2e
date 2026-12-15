@@ -583,7 +583,7 @@ describe('web platform integration', () => {
       },
       {
         appUrl: app.url,
-        configSource: workerConfigSource(1, "\n  cache: 'off',\n  actionTimeout: 5_000,\n  assertionTimeout: 4_000,\n  timeout: 30_000,"),
+        configSource: workerConfigSource(3, "\n  cache: 'off',\n  actionTimeout: 2_000,\n  assertionTimeout: 4_000,\n  timeout: 30_000,"),
       },
     ));
   }, 240_000);
@@ -887,7 +887,7 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
     expect(result.status).toBe('failed');
     expect(result.attempts[0]!.error?.code).toBe('LOCATOR_NOT_FOUND');
     expect(result.attempts[0]!.error?.message).toContain('Never card');
-    expect(result.attempts[0]!.durationMs).toBeGreaterThanOrEqual(5_000);
+    expect(result.attempts[0]!.durationMs).toBeGreaterThanOrEqual(2_000);
   });
 
   it('fails a class assertion on an ambiguous locator with LOCATOR_AMBIGUOUS before the deadline', () => {

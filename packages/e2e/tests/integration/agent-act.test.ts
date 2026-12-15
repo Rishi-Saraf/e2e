@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { installFakeLoopModel, loopCalls, nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { resultByTitle, runProject, type FixtureProject } from '../helpers/run-project.ts';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import type { RunOutcome } from '../helpers/run-project.ts';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 
@@ -497,7 +498,7 @@ describe('agent.act engine operations are bounded by actionTimeout', () => {
         return { status: 'failed' as const, summary: 'the hanging page unexpectedly loaded' };
       },
     };
-    const { outcome, project } = await runProject(
+    const { outcome, project } = await withAcceleratedClock(() => runProject(
       { 'tests/hang.e2e.ts': HANGING_PAGE_SUITE },
       {
         appUrl: app.url,
@@ -507,7 +508,7 @@ describe('agent.act engine operations are bounded by actionTimeout', () => {
           actionTimeout: 1_000,
         },
       },
-    );
+    ));
     try {
       const result = resultByTitle(outcome, 'a page that never settles costs one action timeout');
       expect(result.status).toBe('failed');
@@ -860,10 +861,10 @@ describe('the default agent reads action results after their effect', () => {
         },
       ];
     });
-    const { outcome, project } = await runProject(
+    const { outcome, project } = await withAcceleratedClock(() => runProject(
       { 'tests/dead-end.e2e.ts': DEAD_END_SUITE },
       { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model } } } },
-    );
+    ));
     try {
       expect(resultByTitle(outcome, 'default agent taps a control with no effect').status).toBe('passed');
       expect(loopCalls[1]!.lastToolResult).toContain('No listed node changed within the wait after this action');

@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, aroundAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { TraceEntry } from '@e2e-dev/core/lib/cache/trace';
 import { main } from '../../src/cli/index.ts';
 import type { E2EConfig } from '../../src/index.ts';
@@ -48,6 +48,8 @@ function counterEntryFile(project: FixtureProject): { bytes: string; mtimeMs: nu
 
 /** One entry per act step every flow makes. */
 const ENTRY_COUNT = FLOWS.reduce((total, flow) => total + flow.actions.length, 0);
+
+aroundAll(withAcceleratedClock);
 
 describe('trace cache: every flow records on the first run and replays without a model on the second', () => {
   let app: FixtureApp;
@@ -203,9 +205,9 @@ describe('trace cache: a changed screen hands the step to the agent, which re-re
     writeFileSync(path.join(project.dir, FLOWS_FILE), flowsSuite(DIVERGENCE, 'replay'), 'utf8');
     app.setVariant('renamed');
     // A strict run first: it keeps the stale entries it failed on, so the lenient run after it meets the same recordings.
-    strict = await withAcceleratedClock(() => runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()), runOptions: { strictCache: true } }));
+    strict = await runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()), runOptions: { strictCache: true } });
     strictModelCalls = loopCalls.length;
-    replayed = await withAcceleratedClock(() => runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()) }));
+    replayed = await runExisting(project, { appUrl: app.url, config: cacheConfig(flowsModel()) });
   }, 240_000);
 
   afterAll(async () => {

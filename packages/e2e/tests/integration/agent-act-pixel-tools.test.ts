@@ -10,7 +10,7 @@
  * secret was filled.
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, aroundAll, beforeAll, describe, expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { defineEngine, type LocatorAction, type NodeRef } from '@e2e-dev/core/lib/engine/index';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -18,6 +18,7 @@ import { installFakeLoopModel, loopCalls, type LoopCall } from '../helpers/fake-
 import { resultByTitle, runProject, type FixtureProject } from '../helpers/run-project.ts';
 import type { RunOutcome } from '../helpers/run-project.ts';
 import { startWith } from '../helpers/fake-engine.ts';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 
 const SUITE = `import { test, credentials, expect } from 'e2e';
 
@@ -232,6 +233,8 @@ function actModel(call: LoopCall) {
 }
 
 const POINT_VERBS = ['screenshot', 'tap_at', 'drag_at', 'type_at', 'press_at', 'select_at'];
+
+aroundAll(withAcceleratedClock);
 
 describe('agent.act pixel verbs', () => {
   let app: FixtureApp;
