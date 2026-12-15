@@ -120,30 +120,28 @@ export function secretValueProblem(value: unknown): string {
     : 'must be a non-empty string or a provider function';
 }
 
-/**
- * Every static value long enough to redact that the declarations or their
- * override variables hold, a credential's `username` aside, whether or not the declaration around it is
- * valid, each under a name of its own that quotes nothing of the config:
- * what an error about an invalid declaration is redacted with, since the
- * values the declarations resolve to are not there to read.
- */
+/** Collect every redactable declaration and override, even if the config is invalid. */
 export function declaredSecrets(
   raw: { readonly credentials?: unknown; readonly secrets?: unknown },
   env: NodeJS.ProcessEnv,
-  passwords: readonly { readonly password: string }[],
-): ReadonlyMap<string, { readonly name: string; readonly purpose: SecretPurpose; readonly value: string }> {
-  const values: unknown[] = passwords.map(({ password }) => password);
+  passwords: readonly (string | undefined)[],
+): ReadonlySet<string> {
+  const values = new Set<string>();
+  const add = (value: unknown): void => {
+    if (typeof value === 'string' && isSecretValue(value)) values.add(value);
+  };
+  for (const password of passwords) add(password);
   for (const [name, credential] of entriesOf(raw.credentials)) {
-    // A username is no secret, and redacting one that repeats the credential's name hides which credential to fix.
-    const fields = entriesOf(credential).filter(([key]) => key !== 'username');
-    values.push(env[`${envName('E2E_USER', name)}_PASSWORD`], credential, ...fields.map(([, value]) => value));
+    add(env[`${envName('E2E_USER', name)}_PASSWORD`]);
+    add(credential);
+    // A username can repeat the credential's name, which the diagnostic needs to identify.
+    for (const [key, value] of entriesOf(credential)) if (key !== 'username') add(value);
   }
-  for (const [name, entry] of entriesOf(raw.secrets)) values.push(env[envName('E2E_SECRET', name)], entry);
-  const secrets = [...new Set(values.filter((value): value is string => typeof value === 'string' && isSecretValue(value)))];
-  return new Map(secrets.map((value, index) => {
-    const name = `declared-secret-${index + 1}`;
-    return [name, { name, purpose: 'generic-secret', value }] as const;
-  }));
+  for (const [name, entry] of entriesOf(raw.secrets)) {
+    add(env[envName('E2E_SECRET', name)]);
+    add(entry);
+  }
+  return values;
 }
 
 /** Read even malformed declarations without enumerating primitive values. */

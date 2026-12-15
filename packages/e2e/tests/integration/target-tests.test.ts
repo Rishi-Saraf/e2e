@@ -68,8 +68,8 @@ function cleanEnv(): NodeJS.ProcessEnv {
 }
 
 /** `e2e <args>` through the built CLI in `dir`, in the clean environment. */
-function cli(dir: string, args: readonly string[]) {
-  return spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: cleanEnv(), encoding: 'utf8' });
+function cli(dir: string, args: readonly string[], overrides: NodeJS.ProcessEnv = {}) {
+  return spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env: { ...cleanEnv(), ...overrides }, encoding: 'utf8' });
 }
 
 /** A run of the project's own config in the clean environment. */
@@ -251,6 +251,46 @@ describe('a target with its own tests', () => {
     expect(terminal.stdout + terminal.stderr).toContain('nowhere-<secret:tok>');
     expect(terminal.stdout + terminal.stderr).not.toContain(value);
     expect(contentsUnder(path.join(created.dir, '.e2e')).filter(([, text]) => text.includes(value)).map(([file]) => file)).toEqual([]);
+  });
+
+  it('redacts declared and overriding values together in config errors', () => {
+    const values = ['fake-token-live-base', 'fake-token-live', 'fake-pass-base', 'fake-pass-live', 'fake-other'];
+    const created = project({
+      'e2e.config.ts': configSource([fakeTarget('api', `, tests: ['!${values.join('/')}/**']`)], `
+  secrets: { token: 'fake-token-live-base', 'declared-secret-1': 'fake-other' },
+  credentials: { login: { username: 'member', password: 'fake-pass-base' } },`),
+    });
+    const result = cli(created.dir, ['list'], { E2E_SECRET_TOKEN: 'fake-token-live', E2E_USER_LOGIN_PASSWORD: 'fake-pass-live' });
+    const output = result.stdout + result.stderr;
+    expect(result.status).toBe(2);
+    expect(output).toContain('target "api" tests');
+    expect(output).toContain('<secret:token>');
+    expect(output).toContain('<secret:login.password>');
+    expect(output).toContain('<secret:declared-secret-1>');
+    expect(output).not.toContain('<secret:token>-base');
+    for (const value of values) expect(output).not.toContain(value);
+  });
+
+  it('keeps the duplicate target error when each target declares a basic-auth password (guard: as on main)', () => {
+    const target = "{ engine: createFakeEngine().engine, app: { ...FAKE_APP, basicAuth: { username: 'member', password: 'fake-pass' } } }";
+    const created = project({ 'e2e.config.ts': configSource([target, target]) });
+    const result = cli(created.dir, ['list']);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('duplicate target name');
+    expect(result.stderr).not.toContain('fake-pass');
+  });
+
+  it('redacts a basic-auth password even when its target has no name or engine', () => {
+    const created = project({
+      'e2e.config.ts': configSource([
+        fakeTarget('api', ", tests: ['!fake-pass/**']"),
+        "{ app: { ...FAKE_APP, basicAuth: { username: 'member', password: 'fake-pass' } } }",
+      ]),
+    });
+    const result = cli(created.dir, ['list']);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('target "api" tests');
+    expect(result.stdout + result.stderr).not.toContain('fake-pass');
   });
 
   it('redacts a configured secret from every config error that quotes a glob, a directory, or the output', () => {
@@ -692,6 +732,7 @@ test.describe('flow', { serial: true }, () => {
     // api's grep takes only step a, which its platforms keep off api, so nothing brings step b there any more.
     writeFileSync(path.join(created.dir, 'e2e.config.ts'), configSource([fakeTarget('api', ', grep: /step a/'), fakeTarget('ui')]));
     const rerun = await runIt(created, { lastFailed: true });
+    expect(rerun.results.filter((result) => result.target.name === 'ui').map((result) => result.status)).toContain('failed');
     expect(rerun.report.run.carried?.results.map((result) => result.targetId) ?? []).toEqual([]);
     expect(rerun.results.filter((result) => result.target.name === 'api' && result.selected !== false).map((result) => result.status)).toEqual([]);
   });

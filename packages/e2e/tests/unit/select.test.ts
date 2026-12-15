@@ -739,7 +739,7 @@ describe('select', () => {
     );
   });
 
-  it('runs a test with targets and platforms only where both match, and reports platforms when both keep it off', async () => {
+  it('runs a test with targets and platforms only where both match, and reports platforms when both keep it off (guard: as on main)', async () => {
     const col = await collection(() => {
       test('both', { targets: ['web', 'phone'], platforms: ['ios'] }, noop);
     });

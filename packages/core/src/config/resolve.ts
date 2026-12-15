@@ -18,7 +18,7 @@ import { boundedInt, describeType, describeValue, optionalBoolean, timerMs } fro
 import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig } from '../types.ts';
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
-import { basicAuthPasswords, checkBasicAuthSecrets, declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
+import { basicAuthPasswords, checkBasicAuthSecrets, declaredBasicAuthPassword, declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
 import { credentialSecretName, declaredSecrets, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 import { registerProviderKeys, staticOutputLedger } from '../run/secrecy.ts';
 import { normalizeTests, titlePatterns } from './test-globs.ts';
@@ -257,25 +257,38 @@ export function resolveProjectConfig(raw: ProjectConfig, options: ConfigOptions)
 function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.ProcessEnv): unknown {
   // A config that is not an object declares no secrets, and its error quotes nothing of it.
   if (!(cause instanceof ConfigurationError) || !isRecord(raw)) return cause;
-  let secrets: ResolvedConfig['allSecrets'];
   try {
-    secrets = resolveAvailableSecrets(raw, env);
+    // Target names may be missing or duplicated. Registering basic auth by name here can mask the original error.
+    const { values, invalid } = collectSecrets(withProjectSecrets(raw, env), env, []);
+    if (invalid !== undefined) throw invalid.cause;
+    return redacted(cause, raw, env, values.allSecrets);
   } catch (secretError) {
-    // Without the secrets nothing says which text is safe: report the declaration to fix first, which comes redacted.
-    return secretError instanceof ConfigurationError
-      ? secretError
-      : new ConfigurationError(cause.code, UNREADABLE_SECRETS);
+    if (secretError instanceof ConfigurationError) return redacted(secretError, raw, env);
+    return new ConfigurationError(cause.code, UNREADABLE_SECRETS);
   }
-  return redacted(cause, secrets, env);
 }
 
-/** The error about an invalid declaration, with every secret value and password the declarations hold taken out (a username stays readable): its names and keys are config text a secret may have been written as. */
-function redactedDeclarationError(cause: unknown, raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: readonly BasicAuthPassword[]): unknown {
-  return cause instanceof ConfigurationError ? redacted(cause, declaredSecrets(raw, env, passwords), env) : cause;
-}
-
-/** `error` with the static values of `secrets` and the provider keys of the process and of `env` taken out of its message. */
-function redacted(error: ConfigurationError, secrets: ResolvedConfig['allSecrets'], env: NodeJS.ProcessEnv): ConfigurationError {
+/** Keep named markers for resolved secrets and mask declarations hidden by an override or an invalid target. */
+function redacted(
+  error: ConfigurationError,
+  raw: SecretConfig & { readonly targets?: unknown },
+  env: NodeJS.ProcessEnv,
+  resolved?: ResolvedConfig['allSecrets'],
+): ConfigurationError {
+  const secrets = new Map(resolved);
+  try {
+    const passwords = Array.isArray(raw.targets) ? raw.targets.map(declaredBasicAuthPassword) : [];
+    const known = new Set([...secrets.values()].map(({ value }) => value));
+    let index = 0;
+    for (const value of declaredSecrets(raw, env, passwords)) {
+      if (known.has(value)) continue;
+      let name: string;
+      do { name = `declared-secret-${++index}`; } while (secrets.has(name));
+      secrets.set(name, { name, purpose: 'generic-secret', value });
+    }
+  } catch {
+    return new ConfigurationError(error.code, UNREADABLE_SECRETS);
+  }
   // A key only the supplied environment holds, as a host's own `env` does: the ledger redacts the keys the process knows.
   registerProviderKeys(env);
   const message = staticOutputLedger(secrets).redact(error.message);
@@ -830,7 +843,10 @@ function resolveSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: re
 export function resolveAvailableSecrets(raw: SecretConfig & { readonly targets?: unknown }, env: NodeJS.ProcessEnv): ResolvedSecrets['allSecrets'] {
   const passwords = declaredBasicAuthPasswords(raw.targets);
   const { values, invalid } = collectSecrets(withProjectSecrets(raw, env), env, passwords);
-  if (invalid !== undefined) throw redactedDeclarationError(invalid.cause, raw, env, passwords);
+  if (invalid !== undefined) {
+    if (invalid.cause instanceof ConfigurationError) throw redacted(invalid.cause, raw, env);
+    throw invalid.cause;
+  }
   return values.allSecrets;
 }
 

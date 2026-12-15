@@ -27,6 +27,14 @@ export function basicAuthPasswords(targets: readonly ResolvedTarget[]): readonly
   return targets.flatMap(({ name, app }) => (typeof app.basicAuth?.password === 'string' ? [{ target: name, password: app.basicAuth.password }] : []));
 }
 
+/** A raw password can need redaction even when the target has no usable name or engine. */
+export function declaredBasicAuthPassword(target: unknown): string | undefined {
+  if (!isRecord(target) || !isRecord(target['app'])) return undefined;
+  const basicAuth = target['app']['basicAuth'];
+  const password = isRecord(basicAuth) ? basicAuth['password'] : undefined;
+  return typeof password === 'string' ? password : undefined;
+}
+
 /**
  * The plain-string basic-auth passwords of targets not resolved, read
  * leniently: what a publisher redacts without checking the config. A target
@@ -35,13 +43,12 @@ export function basicAuthPasswords(targets: readonly ResolvedTarget[]): readonly
 export function declaredBasicAuthPasswords(targets: unknown): readonly BasicAuthPassword[] {
   if (!Array.isArray(targets)) return [];
   return targets.flatMap((target: unknown) => {
-    if (!isRecord(target) || !isRecord(target['app'])) return [];
-    const basicAuth = target['app']['basicAuth'];
-    const password = isRecord(basicAuth) ? basicAuth['password'] : undefined;
+    const password = declaredBasicAuthPassword(target);
+    if (password === undefined || !isRecord(target)) return [];
     const engine = target['engine'];
     const platform = isRecord(engine) && typeof engine['platform'] === 'string' ? engine['platform'] : undefined;
     const name = platform === undefined ? target['name'] : targetName(target, platform);
-    return typeof name === 'string' && typeof password === 'string' ? [{ target: name, password }] : [];
+    return typeof name === 'string' ? [{ target: name, password }] : [];
   });
 }
 
