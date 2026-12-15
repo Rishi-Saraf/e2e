@@ -8,6 +8,7 @@ import { locatorInternals } from '@e2e-dev/core/lib/locator/screen';
 import type { ScreenshotContext } from '../../src/run/screenshots.ts';
 import { expect as check } from '../../src/expect/index.ts';
 import { parseScreenshotCall } from '../../src/expect/screenshot-call.ts';
+import { gate } from '../helpers/gate.ts';
 import { ATTEMPT_TARGET, attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { engineFailure } from '../helpers/engine-runtime.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
@@ -388,10 +389,10 @@ describe('context.waitForScreen', () => {
     const fake = createFakeEngine({ screens: {} });
     const { fixtures } = await attemptFixtures(fake.engine, { signal: controller.signal });
     const context = fixtures.context as WindowContext;
-    const started = Promise.withResolvers<void>();
-    const blocked = Promise.withResolvers<void>();
+    const started = gate();
+    const blocked = gate();
     const result = failure(() => context.waitForScreen(() => {
-      started.resolve();
+      started.open();
       return blocked.promise;
     }, { timeout: 10_000 }));
     await started.promise;
@@ -399,7 +400,7 @@ describe('context.waitForScreen', () => {
       controller.abort();
       expect(await result).toMatchObject({ code: 'CANCELLED' });
     } finally {
-      blocked.resolve();
+      blocked.open();
     }
   });
 
