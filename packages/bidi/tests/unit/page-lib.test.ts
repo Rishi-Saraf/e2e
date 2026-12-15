@@ -1,6 +1,5 @@
 import vm from 'node:vm';
-import { sleep } from '@e2e-dev/core/engine';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLOSED_SHADOW_ROOTS_KEY, encodeJsonTransfer, READER_INIT_SCRIPTS, REGISTRY_KEY, SECURE_FIELD_SELECTOR, type RawObservedNode } from '@e2e-dev/dom';
 import { createPageLibrary } from '../../src/in-page/library.ts';
 import { focusedFrame, installPreloadScripts, LIBRARY_CALL, pageCall, pageRead, type ReadOptions } from '../../src/page-lib.ts';
@@ -166,6 +165,9 @@ function browserWithDocuments(install?: (context: string) => unknown, holdInstal
 }
 
 describe('the library kept in each document', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('sends the library once per document and calls it by its handle after that', async () => {
     const { connection, commands } = browserWithDocuments();
     await expect(pageCall(connection, 'top', 'readyState')).resolves.toBe('top#0');
@@ -257,9 +259,11 @@ describe('the library kept in each document', () => {
     const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 20, origin: 'test' }, 'locator.dragTo');
     const drag = budget.run(() => budget.send(() => pageCall(connection, 'top', 'htmlDrag', 0, 0, 10, 10)));
     // Nothing reached the page: the step is a plain timeout, which the harness may retry.
-    await expect(drag).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    const rejected = expect(drag).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(20);
+    await rejected;
     release();
-    await sleep(10);
+    await vi.advanceTimersByTimeAsync(0);
     expect(commands.map((command) => (command.args.length === 0 ? 'install' : command.args[0]))).toEqual(['install']);
   });
 
@@ -274,7 +278,10 @@ describe('the library kept in each document', () => {
     const held = new Promise<void>(() => undefined);
     const { connection } = browserWithDocuments(undefined, undefined, held);
     const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 20, origin: 'test' }, 'locator.dragTo');
-    await expect(budget.run(() => budget.send(() => pageCall(connection, 'top', 'htmlDrag', 0, 0, 10, 10)))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    const drag = budget.run(() => budget.send(() => pageCall(connection, 'top', 'htmlDrag', 0, 0, 10, 10)));
+    const rejected = expect(drag).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await vi.advanceTimersByTimeAsync(20);
+    await rejected;
   });
 
   it('keeps an earlier input of the operation counted when a later one waits for an install', async () => {
@@ -288,7 +295,9 @@ describe('the library kept in each document', () => {
       await budget.send(async () => undefined);
       return await budget.send(() => pageCall(connection, 'top', 'htmlDrag', 0, 0, 10, 10));
     });
-    await expect(drag).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    const rejected = expect(drag).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await vi.advanceTimersByTimeAsync(20);
+    await rejected;
     release();
   });
 });

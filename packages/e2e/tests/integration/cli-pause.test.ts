@@ -46,7 +46,7 @@ const inProcess: { readonly stop: () => void; readonly done: Promise<unknown> }[
 
 const TIMEOUT_MS = 1_500;
 /** A delay long enough to pass `StepGate`'s 150 ms key guard on a busy machine. */
-const KEY_GUARD_MS = 250;
+const KEY_GUARD_MS = 400;
 
 const PAUSE_SUITE = `import { test } from 'e2e';
 

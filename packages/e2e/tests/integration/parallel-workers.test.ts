@@ -318,6 +318,479 @@ test('runs after the timeout', async ({ app }) => {
   );
 
   it(
+    'fails the serial member a worker crash interrupts, not only the ones after it',
+    async () => {
+      const file = `import { test } from 'e2e';
+
+test.describe('wizard', { serial: true }, () => {
+  test('step 1 passes', async ({ app }) => {
+    await app.open();
+  });
+  test('step 2 crashes the worker', async ({ app }) => {
+    await app.open();
+    process.exit(7);
+  });
+  test('step 3 never starts', async () => {});
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/serial-crash.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const group = outcome.report.run.serialGroups[0]!;
+      expect(group.status).toBe('failed');
+      expect(group.attempts[0]!.members.map((member) => [member.status, member.error?.code])).toEqual([
+        ['passed', undefined],
+        ['failed', 'WORKER_CRASH'],
+        ['skipped', undefined],
+      ]);
+      expect(resultByTitle(outcome, 'step 1 passes').status).toBe('passed');
+      const crashed = resultByTitle(outcome, 'step 2 crashes the worker');
+      expect(crashed.status).toBe('failed');
+      expect(crashed.serialGroupId).toBe(group.id);
+      const unreached = resultByTitle(outcome, 'step 3 never starts');
+      expect(unreached.status).toBe('skipped');
+      expect(unreached.skip?.cause).toBe('serial-predecessor-failed');
+      expect(outcome.exitCode).toBe(3);
+      expect(outcome.report.run.summary.failed).toBe(1);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'keeps the failed attempt before a retry that crashed the worker',
+    async () => {
+      const marker = path.join(mkdtempSync(path.join(tmpdir(), 'e2e-retry-crash-')), 'failed-once');
+      const file = `import { existsSync, writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test('fails, then crashes on retry', { retries: 1 }, async () => {
+  if (!existsSync(${JSON.stringify(marker)})) {
+    writeFileSync(${JSON.stringify(marker)}, '');
+    throw new Error('first attempt fails');
+  }
+  process.exit(7);
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/retry-crash.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const result = resultByTitle(outcome, 'fails, then crashes on retry');
+      expect(result.status).toBe('failed');
+      expect(result.attempts.map((attempt) => [attempt.index, attempt.status, attempt.error?.message])).toEqual([
+        [0, 'failed', 'first attempt fails'],
+        [1, 'failed', 'worker process exited during this test'],
+      ]);
+      expect(result.attempts[1]!.error?.code).toBe('WORKER_CRASH');
+      expect(outcome.exitCode).toBe(3);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'keeps the failed group attempt before a serial retry that crashed the worker',
+    async () => {
+      const marker = path.join(mkdtempSync(path.join(tmpdir(), 'e2e-serial-retry-crash-')), 'failed-once');
+      const file = `import { existsSync, writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test.describe('wizard', { serial: true, retries: 1 }, () => {
+  test('step 1 passes', async () => {});
+  test('step 2 fails, then crashes on retry', async () => {
+    if (!existsSync(${JSON.stringify(marker)})) {
+      writeFileSync(${JSON.stringify(marker)}, '');
+      throw new Error('first attempt fails');
+    }
+    process.exit(7);
+  });
+  test('step 3 never passes', async () => {});
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/serial-retry-crash.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const group = outcome.report.run.serialGroups[0]!;
+      expect(group.status).toBe('failed');
+      expect(
+        group.attempts.map((attempt) => [attempt.index, attempt.members.map((member) => [member.status, member.error?.code])]),
+      ).toEqual([
+        [0, [['passed', undefined], ['failed', 'ERROR'], ['skipped', undefined]]],
+        [1, [['passed', undefined], ['failed', 'WORKER_CRASH'], ['skipped', undefined]]],
+      ]);
+      expect(group.attempts[0]!.members[1]!.error?.message).toBe('first attempt fails');
+      expect(group.attempts[1]!.error?.code).toBe('WORKER_CRASH');
+      expect(resultByTitle(outcome, 'step 1 passes').status).toBe('passed');
+      const crashed = resultByTitle(outcome, 'step 2 fails, then crashes on retry');
+      expect(crashed.status).toBe('failed');
+      expect(crashed.serialGroupId).toBe(group.id);
+      expect(resultByTitle(outcome, 'step 3 never passes').skip?.cause).toBe('serial-predecessor-failed');
+      expect(outcome.exitCode).toBe(3);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'records a crash in afterAll after a failed attempt on that attempt, not as a retry',
+    async () => {
+      const file = `import { test } from 'e2e';
+
+test.afterAll(() => {
+  process.exit(7);
+});
+
+test('always fails', { retries: 1 }, async () => {
+  throw new Error('fails every time');
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/teardown-crash.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const result = resultByTitle(outcome, 'always fails');
+      expect(result.status).toBe('failed');
+      expect(result.attempts.map((attempt) => [attempt.index, attempt.error?.message, attempt.cleanup])).toEqual([
+        [0, 'fails every time', 'forced'],
+      ]);
+      expect(result.attempts[0]!.secondaryErrors.map((error) => error.code)).toEqual(['WORKER_CRASH']);
+      expect(outcome.exitCode).toBe(3);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'keeps a passed setup attempt when afterAll crashes the worker, and skips its dependents',
+    async () => {
+      const setupFile = `import { test } from 'e2e';
+
+test.afterAll(() => {
+  process.exit(7);
+});
+
+test.setup('seed storage', { sessions: ['seeded'] }, async ({ screen, session }) => {
+  await screen.navigate('/storage');
+  await session.save('seeded');
+});
+`;
+      const consumerFile = `import { test } from 'e2e';
+
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/auth.setup.e2e.ts': setupFile, 'tests/consumer.e2e.ts': consumerFile },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const setup = resultByTitle(outcome, 'seed storage');
+      expect(setup.status).toBe('passed');
+      expect(setup.attempts.map((attempt) => [attempt.index, attempt.status, attempt.cleanup])).toEqual([
+        [0, 'passed', 'forced'],
+      ]);
+      expect(setup.attempts[0]!.secondaryErrors.map((error) => error.code)).toEqual(['WORKER_CRASH']);
+      expect(resultByTitle(outcome, 'starts with the seeded state').skip?.cause).toBe('setup-failed');
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'keeps the SESSION_CONTRACT failure of a setup attempt when afterAll crashes the worker',
+    async () => {
+      const setupFile = `import { test } from 'e2e';
+
+test.afterAll(() => {
+  process.exit(7);
+});
+
+test.setup('never saves', { sessions: ['seeded'] }, async ({ screen }) => {
+  await screen.navigate('/storage');
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        {
+          'tests/auth.setup.e2e.ts': setupFile,
+          'tests/consumer.e2e.ts': `import { test } from 'e2e';
+
+test('starts with the seeded state', { session: 'seeded' }, async ({ screen }) => {
+  await screen.navigate('/storage');
+});
+`,
+        },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const setup = resultByTitle(outcome, 'never saves');
+      expect(setup.status).toBe('failed');
+      expect(setup.attempts.map((attempt) => [attempt.index, attempt.error?.code, attempt.cleanup])).toEqual([
+        [0, 'SESSION_CONTRACT', 'forced'],
+      ]);
+      expect(setup.attempts[0]!.secondaryErrors.map((error) => error.code)).toEqual(['WORKER_CRASH']);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'charges a crash in a retry beforeAll to the retry, not to the attempt before it',
+    async () => {
+      const marker = path.join(mkdtempSync(path.join(tmpdir(), 'e2e-retry-hook-crash-')), 'failed-once');
+      const file = `import { existsSync, writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test.beforeAll(() => {
+  if (existsSync(${JSON.stringify(marker)})) process.exit(7);
+});
+
+test('fails once', { retries: 1 }, async () => {
+  writeFileSync(${JSON.stringify(marker)}, '');
+  throw new Error('first attempt fails');
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/retry-hook-crash.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const result = resultByTitle(outcome, 'fails once');
+      expect(result.status).toBe('failed');
+      expect(result.attempts.map((attempt) => [attempt.index, attempt.error?.code, attempt.secondaryErrors.length])).toEqual([
+        [0, 'ERROR', 0],
+        [1, 'WORKER_CRASH', 0],
+      ]);
+      expect(outcome.exitCode).toBe(3);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'fails the first member when a serial retry crashes the worker before any member runs',
+    async () => {
+      const marker = path.join(mkdtempSync(path.join(tmpdir(), 'e2e-serial-retry-hook-crash-')), 'failed-once');
+      const file = `import { existsSync, writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test.describe('wizard', { serial: true, retries: 1 }, () => {
+  test.beforeAll(() => {
+    if (existsSync(${JSON.stringify(marker)})) process.exit(7);
+  });
+  test('step 1 passes', async () => {});
+  test('step 2 fails once', async () => {
+    writeFileSync(${JSON.stringify(marker)}, '');
+    throw new Error('first attempt fails');
+  });
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/serial-retry-hook-crash.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const group = outcome.report.run.serialGroups[0]!;
+      expect(group.status).toBe('failed');
+      expect(
+        group.attempts.map((attempt) => [attempt.index, attempt.error?.code, attempt.members.map((member) => [member.status, member.error?.code])]),
+      ).toEqual([
+        [0, 'ERROR', [['passed', undefined], ['failed', 'ERROR']]],
+        [1, 'WORKER_CRASH', [['failed', 'WORKER_CRASH'], ['skipped', undefined]]],
+      ]);
+      // The retry never reached its members, so they keep attempt 0's verdicts.
+      expect(resultByTitle(outcome, 'step 1 passes').status).toBe('passed');
+      expect(resultByTitle(outcome, 'step 2 fails once').status).toBe('failed');
+      expect(outcome.exitCode).toBe(3);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'charges a crash after the last serial member to the group attempt, not to a member',
+    async () => {
+      const file = `import { test } from 'e2e';
+
+test.describe('wizard', { serial: true }, () => {
+  test.afterAll(() => {
+    process.exit(7);
+  });
+  test('step 1 passes', async () => {});
+  test('step 2 passes', async () => {});
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/serial-teardown-crash.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const group = outcome.report.run.serialGroups[0]!;
+      expect(group.status).toBe('failed');
+      expect(group.attempts).toHaveLength(1);
+      expect(group.attempts[0]!.error?.code).toBe('WORKER_CRASH');
+      expect(group.attempts[0]!.members.map((member) => member.status)).toEqual(['passed', 'passed']);
+      expect(resultByTitle(outcome, 'step 1 passes').status).toBe('passed');
+      expect(resultByTitle(outcome, 'step 2 passes').status).toBe('passed');
+      expect(outcome.exitCode).toBe(3);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'times out a test that blocks its worker, kills the worker, and runs the rest of the file on a fresh one',
+    async () => {
+      const file = `import { test } from 'e2e';
+
+test('blocks the event loop at once', { timeout: 1000 }, () => {
+  while (true) {}
+});
+
+test('blocks the event loop after a step', { timeout: 1000 }, async ({ app }) => {
+  await app.open();
+  while (true) {}
+});
+
+test('runs after the blocked tests', async ({ app }) => {
+  await app.open();
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/busy.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
+      );
+      for (const title of ['blocks the event loop at once', 'blocks the event loop after a step']) {
+        const blocked = resultByTitle(outcome, title);
+        expect(blocked.status).toBe('timed-out');
+        expect(blocked.attempts).toHaveLength(1);
+        expect(blocked.attempts[0]?.status).toBe('timed-out');
+        expect(blocked.attempts[0]?.error?.code).toBe('TEST_TIMEOUT');
+      }
+      expect(resultByTitle(outcome, 'runs after the blocked tests').status).toBe('passed');
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.report.run.errors).toEqual([]);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    60_000,
+  );
+
+  it(
+    'keeps the failed attempt before a retry that blocked its worker, and runs the next test',
+    async () => {
+      const marker = path.join(mkdtempSync(path.join(tmpdir(), 'e2e-retry-hang-')), 'failed-once');
+      const file = `import { existsSync, writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test('fails, then blocks on retry', { retries: 1, timeout: 1000 }, () => {
+  if (!existsSync(${JSON.stringify(marker)})) {
+    writeFileSync(${JSON.stringify(marker)}, '');
+    throw new Error('first attempt fails');
+  }
+  while (true) {}
+});
+
+test('runs after the blocked retry', async () => {});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/retry-hang.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
+      );
+      const result = resultByTitle(outcome, 'fails, then blocks on retry');
+      expect(result.status).toBe('timed-out');
+      expect(result.attempts.map((attempt) => [attempt.index, attempt.status, attempt.error?.code])).toEqual([
+        [0, 'failed', 'ERROR'],
+        [1, 'timed-out', 'TEST_TIMEOUT'],
+      ]);
+      expect(result.attempts[0]!.error?.message).toBe('first attempt fails');
+      expect(resultByTitle(outcome, 'runs after the blocked retry').status).toBe('passed');
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.report.run.errors).toEqual([]);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    60_000,
+  );
+
+  it(
+    'leaves a worker that still answers alone while a timed-out test tears down past the watchdog window',
+    async () => {
+      // Seven teardowns of 900 ms each keep the attempt going about 6 s past
+      // its timeout, longer than the 5 s the worker gets to answer a ping.
+      const file = `import { test } from 'e2e';
+
+for (let hook = 0; hook < 7; hook += 1) {
+  test.afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+  });
+}
+
+test('times out and tears down slowly', { timeout: 1000 }, async ({ app }) => {
+  await app.open();
+  await new Promise((resolve) => setTimeout(resolve, 5_000));
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/slow-teardown.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
+      );
+      const result = resultByTitle(outcome, 'times out and tears down slowly');
+      expect(result.status).toBe('timed-out');
+      const attempt = result.attempts[0]!;
+      expect(attempt.error?.message).toBe('test timed out after 1000 ms in phase body');
+      expect(attempt.cleanup).toBe('complete');
+      expect(attempt.steps.map((step) => step.api)).toContain('app.open');
+      expect(attempt.durationMs).toBeGreaterThan(6_000);
+      project.cleanup();
+    },
+    60_000,
+  );
+
+  it(
+    'times out a serial member that blocks its worker right after the member before it, skipping the rest of its group',
+    async () => {
+      const file = `import { test } from 'e2e';
+
+test.describe('group', { serial: true }, () => {
+  test('first member', async () => {});
+  test('second member blocks', { timeout: 1000 }, () => {
+    while (true) {}
+  });
+  test('third member', async () => {});
+});
+
+test('outside the group', async () => {});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/serial-busy.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
+      );
+      const group = outcome.report.run.serialGroups[0]!;
+      expect(group.status).toBe('timed-out');
+      expect(
+        group.attempts.map((attempt) => [attempt.status, attempt.members.map((member) => [member.status, member.error?.code])]),
+      ).toEqual([['timed-out', [['passed', undefined], ['timed-out', 'TEST_TIMEOUT'], ['skipped', undefined]]]]);
+      expect(resultByTitle(outcome, 'first member').status).toBe('passed');
+      expect(resultByTitle(outcome, 'second member blocks').status).toBe('timed-out');
+      expect(resultByTitle(outcome, 'third member').skip?.cause).toBe('serial-predecessor-failed');
+      expect(resultByTitle(outcome, 'outside the group').status).toBe('passed');
+      expect(outcome.report.run.errors).toEqual([]);
+      expect(outcome.exitCode).toBe(1);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    60_000,
+  );
+
+  it(
     'interrupts workers, reports 130, and lists the file the one worker never reached',
     async () => {
       const slowFile = `import { test } from 'e2e';
@@ -497,6 +970,233 @@ test('${name} never runs', async ({ app }) => {
         expect(result.skip?.cause).toBe('infrastructure-unavailable');
       }
       expect(outcome.exitCode).not.toBe(0);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'fails the test that rejected a promise it never awaited, and runs the rest of its file',
+    async () => {
+      const strayFile = `import { test } from 'e2e';
+
+test('leaves a rejection behind', async ({ app }) => {
+  await app.open();
+  void Promise.reject(new Error('boom'));
+});
+
+test('runs after the rejection', async ({ app }) => {
+  await app.open();
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/stray.e2e.ts': strayFile },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const stray = resultByTitle(outcome, 'leaves a rejection behind');
+      expect(stray.status).toBe('failed');
+      expect(stray.attempts[0]?.error?.message).toBe('boom');
+      expect(resultByTitle(outcome, 'runs after the rejection').status).toBe('passed');
+      expect(outcome.exitCode).toBe(1);
+
+      const run = outcome.report['run'] as unknown as Record<string, unknown>;
+      const errors = run['errors'] as Record<string, unknown>[];
+      expect(errors).toEqual([]);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'charges a rejection that surfaces late to the test running at the time',
+    async () => {
+      const leakingFile = `import { existsSync } from 'node:fs';
+import { test } from 'e2e';
+
+test('leaves a timer behind', async ({ app }) => {
+  await app.open();
+  const marker = new URL('./running', import.meta.url);
+  const timer = setInterval(() => {
+    if (!existsSync(marker)) return;
+    clearInterval(timer);
+    void Promise.reject(new Error('late'));
+  }, 20);
+});
+`;
+      const sleepingFile = `import { writeFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test('is running when it surfaces', async ({ app }) => {
+  await app.open();
+  writeFileSync(new URL('./running', import.meta.url), '');
+  await new Promise(() => {});
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/a-leaks.e2e.ts': leakingFile, 'tests/b-sleeps.e2e.ts': sleepingFile },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      expect(resultByTitle(outcome, 'leaves a timer behind').status).toBe('passed');
+      const charged = resultByTitle(outcome, 'is running when it surfaces');
+      expect(charged.status).toBe('failed');
+      expect(charged.attempts[0]?.error?.message).toBe('late');
+      expect(outcome.exitCode).toBe(1);
+
+      const run = outcome.report['run'] as unknown as Record<string, unknown>;
+      expect(run['errors']).toEqual([]);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'records a rejection between tests as a run error naming the last test that finished',
+    async () => {
+      const leakingFile = `import { test } from 'e2e';
+
+test('finishes before the leak', async ({ app }) => {
+  await app.open();
+});
+
+test.afterAll(() => {
+  void Promise.reject(new Error('late'));
+});
+`;
+      const nextFile = `import { test } from 'e2e';
+
+test('runs on the same worker afterwards', async ({ app }) => {
+  await app.open();
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/a-leaks.e2e.ts': leakingFile, 'tests/b-next.e2e.ts': nextFile },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const finished = resultByTitle(outcome, 'finishes before the leak');
+      expect(finished.status).toBe('passed');
+      expect(resultByTitle(outcome, 'runs on the same worker afterwards').status).toBe('passed');
+      expect(outcome.exitCode).toBe(1);
+
+      const run = outcome.report['run'] as unknown as Record<string, unknown>;
+      const errors = run['errors'] as Record<string, unknown>[];
+      expect(errors.map((error) => error['code'])).toEqual(['UNHANDLED_REJECTION']);
+      expect(errors[0]?.['message']).toContain(`"${finished.test.id}"`);
+      expect(errors[0]?.['message']).toContain('late');
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'keeps the body failure as the verdict when a rejection surfaces after it',
+    async () => {
+      const file = `import { test } from 'e2e';
+
+test('fails twice', async ({ app }) => {
+  await app.open();
+  void Promise.reject(new Error('second'));
+  throw new Error('first');
+});
+
+test('runs after both', async ({ app }) => {
+  await app.open();
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/twice.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const attempt = resultByTitle(outcome, 'fails twice').attempts[0]!;
+      expect(attempt.status).toBe('failed');
+      expect(attempt.error).toMatchObject({ message: 'first', phase: 'body' });
+      expect(attempt.secondaryErrors.map((error) => [error.message, error.phase])).toEqual([['second', 'body']]);
+      expect(resultByTitle(outcome, 'runs after both').status).toBe('passed');
+      expect(outcome.exitCode).toBe(1);
+
+      const run = outcome.report['run'] as unknown as Record<string, unknown>;
+      expect(run['errors']).toEqual([]);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'records a worker fatal once, without a WORKER_EXIT for the kill it asked for',
+    async () => {
+      const file = `import { test } from 'e2e';
+
+test('throws off the stack', async ({ app }) => {
+  await app.open();
+  setTimeout(() => {
+    throw new Error('boom-uncaught');
+  });
+  await new Promise(() => {});
+});
+
+test('never starts', async ({ app }) => {
+  await app.open();
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/fatal.e2e.ts': file },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const run = outcome.report['run'] as unknown as Record<string, unknown>;
+      const errors = run['errors'] as Record<string, unknown>[];
+      expect(errors.filter((error) => String(error['message']).includes('boom-uncaught'))).toHaveLength(1);
+      expect(errors.map((error) => error['code'])).not.toContain('WORKER_EXIT');
+      const crashed = resultByTitle(outcome, 'throws off the stack');
+      expect(crashed.status).toBe('failed');
+      expect(crashed.attempts[0]?.error?.code).toBe('WORKER_CRASH');
+      const skipped = resultByTitle(outcome, 'never starts');
+      expect(skipped.status).toBe('skipped');
+      expect(skipped.skip?.cause).toBe('infrastructure-unavailable');
+      expect(outcome.exitCode).toBe(3);
+      project.cleanup();
+    },
+    120_000,
+  );
+
+  it(
+    'ends the worker on a rejection before any test has finished in it',
+    async () => {
+      const earlyFile = `import { test } from 'e2e';
+
+test.beforeAll(async () => {
+  void Promise.reject(new Error('early'));
+  await new Promise(() => {});
+});
+
+test('is on its way when it surfaces', async ({ app }) => {
+  await app.open();
+});
+
+test('follows in the same file', async ({ app }) => {
+  await app.open();
+});
+`;
+      const nextFile = `import { test } from 'e2e';
+
+test('runs on the next worker', async ({ app }) => {
+  await app.open();
+});
+`;
+      const { outcome, project } = await runProjectWithConfigFile(
+        { 'tests/a-early.e2e.ts': earlyFile, 'tests/b-next.e2e.ts': nextFile },
+        { configSource: workerFakeConfigSource(1) },
+      );
+      const run = outcome.report['run'] as unknown as Record<string, unknown>;
+      const errors = run['errors'] as Record<string, unknown>[];
+      expect(errors.map((error) => [error['code'], error['message']])).toEqual([['ERROR', 'early']]);
+      // A beforeAll runs on the way to the file's first test, which is the pair in flight.
+      const crashed = resultByTitle(outcome, 'is on its way when it surfaces');
+      expect(crashed.status).toBe('failed');
+      expect(crashed.attempts[0]?.error?.code).toBe('WORKER_CRASH');
+      const skipped = resultByTitle(outcome, 'follows in the same file');
+      expect(skipped.status).toBe('skipped');
+      expect(skipped.skip?.cause).toBe('infrastructure-unavailable');
+      expect(resultByTitle(outcome, 'runs on the next worker').status).toBe('passed');
+      expect(outcome.exitCode).toBe(3);
       project.cleanup();
     },
     120_000,

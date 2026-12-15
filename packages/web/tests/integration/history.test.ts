@@ -284,7 +284,7 @@ describe.concurrent.each(browsers)('history moves in $name', ({ name, installed 
         // document commits, on main too, so the title is polled. This test
         // is about the call not failing.
         await browser.back();
-        await assert.poll(() => browser.title()).toBe('Slow form');
+        await assert.poll(() => browser.title(), { timeout: 5_000 }).toBe('Slow form');
         assert(await browser.url()).toBe(`${app.url}/form`);
       });
     });

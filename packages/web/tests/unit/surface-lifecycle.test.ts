@@ -81,8 +81,16 @@ it('keeps the close in turn through video finalization even when the caller time
   let resolveHeld!: (value: void) => void;
   const held = new Promise<void>((resolve) => { resolveHeld = resolve; });
   using closing = vi.spyOn(VideoRecorder.prototype, 'pageClosing').mockReturnValueOnce(held);
-  await expect(surface.closeApp(call({ timeoutMs: 10 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
-  expect(closing).toHaveBeenCalledOnce();
+  vi.useFakeTimers();
+  try {
+    const closed = expect(surface.closeApp(call({ timeoutMs: 10 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closing).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(10);
+    await closed;
+  } finally {
+    vi.useRealTimers();
+  }
   expect(surface.tabs()).toEqual([]);
   const reopened = surface.openApp(undefined, operation());
   await new Promise<void>((resolve) => setImmediate(resolve));

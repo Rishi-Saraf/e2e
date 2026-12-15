@@ -7,8 +7,6 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { engineConfig } from '../helpers/fixture-config.ts';
-import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, resultByTitle, runExisting, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 import { writeFileSync } from 'node:fs';
@@ -312,10 +310,9 @@ test('captures point geometry', async ({ agent, screen }) => {
   }, 120_000);
 
   it('runs after a mutating project tool', async () => {
-    const fake = createFakeEngine({ artifacts: true });
     const { outcome, project } = await runProject(
       { 'tests/tool.e2e.ts': TOOL_SUITE },
-      { config: engineConfig(fake.engine, { agents: { default: { executor: toolExecutor } } }) },
+      { appUrl: app.url, config: { tests: 'tests/**/*.e2e.ts', agents: { default: { executor: toolExecutor } } } },
     );
     try {
       expect(screenshotLabels(outcome, 'a mutating tool reaches the hook')).toEqual(['1 tool:seed: ran seed']);
