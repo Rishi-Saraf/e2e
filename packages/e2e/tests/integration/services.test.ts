@@ -1948,10 +1948,7 @@ for (const source of ['inbox', 'profile', 'note']) {
     expect(reads).toEqual({ inbox: 3, profile: 2, note: 2 });
   });
 
-  it.each([
-    ['a tool output', false],
-    ['a replayed action summary', true],
-  ])('never hands the model %s that holds a secret the cached run resolved later', async (_label, typesNote) => {
+  it('never hands the model a tool output or a replayed action summary that holds a secret the cached run resolved later', async () => {
     const pin = 'pin-4829107';
     let run = 1;
     const seen: string[] = [];
@@ -1966,7 +1963,7 @@ for (const source of ['inbox', 'profile', 'note']) {
       }
       const turns = [
         { toolName: 'read_pin', input: {} },
-        ...(typesNote ? [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Note"/), value: pin } }] : []),
+        { toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Note"/), value: pin } },
         { toolName: 'type_secret', input: { target: nodeIdFor(screen, /textbox "PIN"/), name: 'pin' } },
         { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Go"/) } },
       ];
@@ -2009,7 +2006,7 @@ test('enters the PIN', async ({ agent, screen }) => {
     const replayed = await runExisting(project, { config });
 
     expect(resultByTitle(replayed, 'enters the PIN').status).toBe('passed');
-    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', replayedActions: typesNote ? 3 : 2 });
+    expect(actStep(replayed)?.cache).toMatchObject({ mode: 'agent-concluded', replayedActions: 3 });
     expect(seen.join('\n')).toContain('1. tool read_pin');
     expect(seen.join('\n')).not.toContain(pin);
   });

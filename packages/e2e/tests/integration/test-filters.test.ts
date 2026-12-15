@@ -23,7 +23,7 @@ import type { RunEvent } from '../../src/run/events.ts';
 import type { E2EConfig, TestFilter, TestFilterCandidate, TestFilterContext } from '../../src/run-types.ts';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { freePort } from '../helpers/free-port.ts';
-import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
+import { commitFiles, runGit } from '../helpers/git-repo.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, listExisting as listProjectAs, runExisting as runProjectAs, type FixtureProject, type RunProjectOptions } from '../helpers/run-project.ts';
 import { STARTUP_SCRIPTS } from '../helpers/startup-scripts.ts';
@@ -49,10 +49,11 @@ const LOCAL_ENV: NodeJS.ProcessEnv = { ...process.env, CI: '', GITHUB_ACTIONS: '
  * the runs write later are ignored, so the change stays what was committed.
  */
 function fixture(files: Readonly<Record<string, string>>, change: Readonly<Record<string, string>> = { 'src/app.ts': 'export const version = 2;\n' }): FixtureProject {
-  const created = createProject(files);
+  const created = createProject({ ...files, 'src/app.ts': 'export const version = 1;\n' });
   projects.push(created);
-  initRepo(created.dir);
-  commitFiles(created.dir, { 'src/app.ts': 'export const version = 1;\n' }, 'base');
+  runGit(created.dir, 'init', '--quiet');
+  runGit(created.dir, 'add', '--all');
+  runGit(created.dir, 'commit', '--quiet', '-m', 'base');
   runGit(created.dir, 'checkout', '--quiet', '-b', 'feature');
   commitFiles(created.dir, change, 'feature');
   writeFileSync(path.join(created.dir, '.git', 'info', 'exclude'), '*\n');

@@ -302,11 +302,11 @@ test('expects a heading that is not there', async ({ app, screen }) => {
 });
 test('taps with its own timeout', async ({ app, screen }) => {
   await app.open();
-  await screen.getByRole('button', { name: 'Submit now' }).tap({ timeout: 1_500 });
+  await screen.getByRole('button', { name: 'Submit now' }).tap({ timeout: 600 });
 });
 `,
       },
-      ['run', '--action-timeout', '400', '--assertion-timeout', '300'],
+      ['run', '--action-timeout', '200', '--assertion-timeout', '200'],
     );
     expect(exitCode).toBe(1);
     const results = reportOf(project).run.results;
@@ -320,15 +320,15 @@ test('taps with its own timeout', async ({ app, screen }) => {
     // The worker is a child process that resolves the config again: the flags reach it, or these wait 30 s.
     const tap = failed('taps a button that is not there');
     expect(tap.error?.code).toBe('LOCATOR_NOT_FOUND');
-    expect(tap.error?.details?.waitedMs).toBeGreaterThanOrEqual(400);
+    expect(tap.error?.details?.waitedMs).toBeGreaterThanOrEqual(200);
     expect(tap.step.durationMs).toBeLessThan(5_000);
     const assertion = failed('expects a heading that is not there');
     expect(assertion.error?.code).toBe('ASSERTION_FAILED');
-    expect(assertion.step.durationMs).toBeGreaterThanOrEqual(300);
+    expect(assertion.step.durationMs).toBeGreaterThanOrEqual(200);
     expect(assertion.step.durationMs).toBeLessThan(5_000);
     const own = failed('taps with its own timeout');
     expect(own.error?.code).toBe('LOCATOR_NOT_FOUND');
-    expect(own.error?.details?.waitedMs).toBeGreaterThanOrEqual(1_500);
+    expect(own.error?.details?.waitedMs).toBeGreaterThanOrEqual(600);
     expect(own.step.durationMs).toBeLessThan(5_000);
   });
 
@@ -365,18 +365,23 @@ test('fails once', async ({ app }) => {
     expect(result?.attempts.map((attempt) => attempt.status)).toEqual(['failed', 'passed']);
   });
 
-  it('ends run and list with their exit codes when the config and a test file leave a timer open', () => {
+  it('ends run and list with their exit codes, and prints the whole json report, when the config and a test file leave a timer open', () => {
+    const titles = Array.from({ length: 400 }, (_, index) => `test number ${index}`);
     const project = fixture({
       'e2e.config.ts': fakeConfig() + openTimer,
-      'tests/pass.e2e.ts': test('passes') + openTimer,
+      'tests/pass.e2e.ts': `import { test } from 'e2e';\n${openTimer}for (const title of ${JSON.stringify(titles)}) test(title, async () => {});\n`,
       'tests/fail.e2e.ts': test('fails', "throw new Error('expected failure');") + openTimer,
     });
-    expect(rerun(project, ['run', 'tests/pass.e2e.ts']).exitCode).toBe(0);
-    expect(reportOf(project).run.exitCode).toBe(0);
+    const passed = rerun(project, ['run', 'tests/pass.e2e.ts', '--reporter', 'json']);
+    expect(passed.exitCode).toBe(0);
+    const report = JSON.parse(passed.stdout) as Report1Document;
+    assertValidReport(report);
+    expect(report.run.exitCode).toBe(0);
+    expect(report.run.results.filter((result) => result.selected)).toHaveLength(titles.length);
     expect(rerun(project, ['run', 'tests/fail.e2e.ts']).exitCode).toBe(1);
     const listed = rerun(project, ['list']);
     expect(listed.exitCode, listed.output).toBe(0);
-    expect(listed.output).toContain('passes');
+    expect(listed.output).toContain('test number 0');
   });
 
   it('exits 3 when a passed test failed its cleanup and the config leaves a timer open', () => {
@@ -388,21 +393,6 @@ test('fails once', async ({ app }) => {
       ['run'],
     );
     expect(exitCode).toBe(3);
-  });
-
-  it('exits 0 with the whole json report on stdout when a test file leaves a timer open', () => {
-    const titles = Array.from({ length: 400 }, (_, index) => `test number ${index}`);
-    const { exitCode, stdout } = cli(
-      {
-        'e2e.config.ts': fakeConfig(),
-        'tests/many.e2e.ts': `import { test } from 'e2e';\n${openTimer}for (const title of ${JSON.stringify(titles)}) test(title, async () => {});\n`,
-      },
-      ['run', '--reporter', 'json'],
-    );
-    expect(exitCode).toBe(0);
-    const report = JSON.parse(stdout) as Report1Document;
-    assertValidReport(report);
-    expect(report.run.results).toHaveLength(titles.length);
   });
 
   it('prints dot verdicts, failure diagnostics, and counts with one mark per selected result', () => {

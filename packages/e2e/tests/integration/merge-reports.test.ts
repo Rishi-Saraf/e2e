@@ -298,8 +298,7 @@ it('rejects an input missing a field required by the published report schema', (
 }, 60_000);
 
 it('rejects fresh shards with different repeat counts', () => {
-  const fixture = project();
-  expect(shard(fixture, 1).status).toBe(0);
+  const fixture = projectWithShards();
   expect(cli(fixture, ['run', '--shard', '2/2', '--output', 'shard-2']).status).toBe(0);
   const merged = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged']);
   expect(merged.status).toBe(2);
@@ -435,8 +434,7 @@ test('delta', async () => {});
 }, 60_000);
 
 it('identifies missing and duplicate shards before writing any report', () => {
-  const fixture = project();
-  expect(shard(fixture, 1).status).toBe(0);
+  const fixture = projectWithShards();
   const missing = cli(fixture, ['merge-reports', 'shard-1', '--output', 'merged']);
   expect(missing.status, missing.stderr).toBe(2);
   expect(missing.stderr).toContain('missing shard 2');
@@ -509,10 +507,9 @@ it('merges shards when one report could not record the commit and retains the kn
 }, 60_000);
 
 it('rejects an explicitly selected live-only command-line reporter', () => {
-  const fixture = project();
-  expect(cli(fixture, ['run', '--shard', '1/1', '--output', 'shard-1']).status).toBe(0);
+  const fixture = projectWithShards();
   for (const id of ['list', 'dot', 'line']) {
-    const merged = cli(fixture, ['merge-reports', 'shard-1', '--output', 'merged', '--reporter', id]);
+    const merged = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged', '--reporter', id]);
     expect(merged.status, id).toBe(2);
     expect(merged.stderr, id).toContain('expected json, junit, markdown, ctrf');
     expect(existsSync(path.join(fixture.dir, 'merged')), id).toBe(false);
@@ -520,9 +517,8 @@ it('rejects an explicitly selected live-only command-line reporter', () => {
 }, 60_000);
 
 it('accepts on the command line every built-in that reports a finished run', () => {
-  const fixture = project();
-  expect(cli(fixture, ['run', '--shard', '1/1', '--output', 'shard-1']).status).toBe(0);
-  const merged = cli(fixture, ['merge-reports', 'shard-1', '--output', 'merged', '--reporter', 'junit,markdown,ctrf']);
+  const fixture = projectWithShards();
+  const merged = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged', '--reporter', 'junit,markdown,ctrf']);
   expect(merged.status, merged.stderr).toBe(0);
   for (const file of ['junit.xml', 'summary.md', 'ctrf.json']) {
     expect(existsSync(path.join(fixture.dir, 'merged', file)), file).toBe(true);
