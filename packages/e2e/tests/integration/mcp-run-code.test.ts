@@ -518,6 +518,13 @@ return { array: Array.isArray(items), texts: await Promise.all(items.map((item) 
     expect(declared.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('lets code name a local request without hiding the fixture from later calls', async () => {
+    const local = await runCode("const request = 'local'; return request;");
+    expect(local.text).toContain('Returned: "local"');
+    const fixture = await runCode("return (await request.get('/api/flags')).status;");
+    expect(fixture.text).toContain('Returned: 200');
+  });
+
   it('sends HTTP calls with request, drafts each as a line that names its response, and counts the response reads as reads', async () => {
     const result = await runCode(`const created = await request.post('/api/todos', { body: 'from run_code' });
 expect(created).toBeOK();
