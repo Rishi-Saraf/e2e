@@ -1,6 +1,5 @@
+import { Session } from 'node:inspector/promises';
 import { setImmediate } from 'node:timers/promises';
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
 import { expect, it } from 'vitest';
 import type { WindowScreen } from '@e2e-dev/core/lib/types';
 import type { TestWindowContext } from '../../src/types/context.ts';
@@ -37,8 +36,13 @@ it('releases discarded screens without changing the identity of a screen the cal
 
   // WeakRef keeps its target alive until the end of the current job.
   await setImmediate();
-  setFlagsFromString('--expose-gc');
-  (runInNewContext('gc') as () => void)();
+  const session = new Session();
+  session.connect();
+  try {
+    await session.post('HeapProfiler.collectGarbage');
+  } finally {
+    session.disconnect();
+  }
 
   expect(await mainSerial()).toBe(serial);
   windows.add('Other');

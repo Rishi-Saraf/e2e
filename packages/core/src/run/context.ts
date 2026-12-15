@@ -263,11 +263,10 @@ function withEngineMembers<Built extends object>(context: Built, parts: ContextP
   return parts.members === undefined ? context : addMembers(context, parts.members(), 'context', [...CORE_CONTEXT_MEMBERS, Symbol.asyncDispose]);
 }
 
-/** The members a context has where the engine addresses screens: `screens()`, `waitForScreen()`, and `newScreen()` where it opens them; none elsewhere. */
-function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen>> & { newScreen?: (url?: string) => Promise<WindowScreen> } {
-  if (!parts.screen.windowed) return {};
+/** One screen wrapper per window, retained while the window is open. */
+function trackedWindows(parts: ContextParts) {
   const { base } = parts;
-  const { engine, steps } = base;
+  const { engine } = base;
   const { windows } = engine.session;
 
   // Build engine extensions once per open screen, even if the caller drops its reference.
@@ -306,10 +305,20 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
     return screen;
   };
 
+  return { list, screenOf };
+}
+
+/** The members a context has where the engine addresses screens: `screens()`, `waitForScreen()`, and `newScreen()` where it opens them; none elsewhere. */
+function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen>> & { newScreen?: (url?: string) => Promise<WindowScreen> } {
+  if (!parts.screen.windowed) return {};
+  const { engine, steps } = parts.base;
+  const windows = trackedWindows(parts);
+  const { screenOf } = windows;
+
   return {
     async screens(match?: ScreenMatcher): Promise<readonly WindowScreen[]> {
       checkMatcher('context.screens', match);
-      return (await list(engine.operation())).screens.filter((each) => matches(each, match)).map(screenOf);
+      return (await windows.list(engine.operation())).screens.filter((each) => matches(each, match)).map(screenOf);
     },
     waitForScreen(what: (() => Promise<void>) | ScreenMatcher, options?: ActionOptions): Promise<WindowScreen> {
       const match = typeof what === 'function' ? undefined : what;
@@ -325,7 +334,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         const deadline = engine.deadline(options?.timeout);
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
-          const before = new Set((await list(engine.operationWithin(deadline))).screens.map((each) => each.id));
+          const before = new Set((await windows.list(engine.operationWithin(deadline))).screens.map((each) => each.id));
           await what();
           wanted = (each) => !before.has(each.id);
         } else {
@@ -334,7 +343,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         let last: readonly EngineScreen[] = [];
         for (;;) {
           let cut: unknown;
-          const listed = await list(engine.operationWithin(deadline)).catch((error: unknown) => {
+          const listed = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
             // A listing that could not be read yet is this call still waiting, and at the deadline its cause: not a failure of its own.
             if (asEngineError(error)?.retryable !== true && deadline.remaining() > 0) throw error;
             cut = error;
@@ -356,11 +365,11 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         }
       });
     },
-    ...(windows.opens
+    ...(engine.session.windows.opens
       ? {
           newScreen: async (url?: string): Promise<WindowScreen> => {
             if (url !== undefined && typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.newScreen takes the URL to open, as a string, or nothing for a blank screen');
-            const opened = await steps.run('screen', 'context.newScreen', '', async () => screenOf(await windows.open(engine.operation())));
+            const opened = await steps.run('screen', 'context.newScreen', '', async () => screenOf(await engine.session.windows.open(engine.operation())));
             if (url === undefined) return opened;
             try {
               await opened.navigate(url);
