@@ -5,6 +5,7 @@ import type { ObservationPixels, EngineCall, ScreenshotScale } from '@e2e-dev/co
 import { CaptureScope } from './capture-scope.ts';
 import { CLOSED_SHADOW_SELECTOR_ENGINE } from './closed-shadow.ts';
 import { readableFrames } from './frame-document.ts';
+import { readThroughNavigation } from './navigation-reads.ts';
 import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
 import { withHiddenCaret } from './screenshot-caret.ts';
 
@@ -85,12 +86,15 @@ export async function capturePixels(
     deviceScaleFactor,
   }: { readonly fullPage?: boolean; readonly scale?: ScreenshotScale; readonly deviceScaleFactor?: number | undefined } = {},
 ): Promise<PixelCapture> {
-  const deadline = Date.now() + operation.timeoutMs;
+  return readThroughNavigation(page, operation, 'screenshot', (deadline) =>
+    captureOnce(page, operation, deadline.endsAt, fullPage), { requireStableFrames: true });
+}
+
+/** Each attempt owns its probes and counts, but all share the observation deadline. */
+function captureOnce(page: Page, operation: EngineCall, deadline: number, fullPage: boolean): Promise<PixelCapture> {
   const scope = new CaptureScope(deadline, operation.signal);
   return scope.run(async () => {
     const masks = await scope.read(() => secureFieldMasks(page));
-    // A frame that detaches mid-sweep contributes nothing to the count, which can
-    // only push the observation toward withholding the image.
     const counts = await scope.read(() => Promise.allSettled(masks.map((mask) => mask.count())));
     // Prefer the engine's configured deviceScaleFactor so page JS cannot spoof mask/crop density.
     const fullPageState = !fullPage

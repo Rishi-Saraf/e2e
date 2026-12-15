@@ -1992,7 +1992,9 @@ When the semantic reader times out, agent observations can recover with a
 fresh viewport screenshot.
 
 - The screenshot masks secure fields in every reachable frame, open and
-  closed shadow roots included.
+  closed shadow roots included. If a frame appears, disappears, or navigates
+  during capture, e2e discards the image and retries within the same deadline.
+  This also applies to saved screenshots.
 - The observation reports unavailable semantics and clears earlier node
   references.
 - Recovery requires time left in the operation budget. `act` permits it;

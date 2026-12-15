@@ -39,20 +39,24 @@ export async function throughNavigation<T>(page: Page, operation: EngineCall, wo
  * frame commits, while the old document still reports itself loaded. A read
  * that ends before the navigation commits reads the old document. A
  * classified failure is the page's answer and is thrown unchanged.
+ * With `requireStableFrames`, even a successful read is discarded if a frame
+ * attached, detached or navigated, including a reload at the same URL.
  */
 export async function readThroughNavigation<T>(
   page: Page,
   operation: EngineCall,
   label: string,
   read: (deadline: Deadline) => Promise<T>,
-  options: { readonly waitForMainFrameLoad?: boolean } = {},
+  options: { readonly waitForMainFrameLoad?: boolean; readonly requireStableFrames?: boolean } = {},
 ): Promise<T> {
   const deadline = new Deadline(operation.timeoutMs);
-  const frames = options.waitForMainFrameLoad === true ? 'main' : 'every';
+  const frames = options.requireStableFrames === true ? 'tree' : options.waitForMainFrameLoad === true ? 'main' : 'every';
   for (;;) {
     const documents = watchDocuments(page, frames);
     try {
-      return await read(deadline);
+      const result = await read(deadline);
+      if (frames === 'tree' && documents.replaced()) throw new Error(`${label}: frames changed during capture`);
+      return result;
     } catch (cause) {
       if (!(await replacedUnder(documents, cause, operation, deadline))) throw cause;
       const load = options.waitForMainFrameLoad === true ? await untilLoaded(page, deadline) : undefined;

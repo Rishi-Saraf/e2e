@@ -14,9 +14,10 @@ export const NAVIGATION_EVENT_GRACE_MS = 250;
  * of which can replace a document a capture is reading. A same-document
  * navigation counts too: the page does not tell the two apart here. With
  * `frames: 'main'`, only the main frame's navigation counts, for a read of
- * the main frame's document alone.
+ * the main frame's document alone. With `'tree'`, a new frame also invalidates
+ * the set of documents a screenshot has masks for.
  */
-export function watchDocuments(page: Page, frames: 'main' | 'every' = 'every'): {
+export function watchDocuments(page: Page, frames: 'main' | 'every' | 'tree' = 'every'): {
   readonly replaced: () => boolean;
   readonly stop: () => void;
   /** Resolves when a document has been replaced, or after `timeoutMs` if none was. */
@@ -29,6 +30,7 @@ export function watchDocuments(page: Page, frames: 'main' | 'every' = 'every'): 
     replaced = true;
     notify?.();
   };
+  if (frames === 'tree') page.on('frameattached', mark);
   page.on('framenavigated', mark);
   page.on('framedetached', mark);
   return {
@@ -46,6 +48,7 @@ export function watchDocuments(page: Page, frames: 'main' | 'every' = 'every'): 
       });
     },
     stop: () => {
+      if (frames === 'tree') page.off('frameattached', mark);
       page.off('framenavigated', mark);
       page.off('framedetached', mark);
     },

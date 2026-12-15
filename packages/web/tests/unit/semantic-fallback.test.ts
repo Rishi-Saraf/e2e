@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Browser, JSHandle, Page } from 'playwright-core';
 import { EngineError, TestError, type EngineCall } from '@e2e-dev/core/engine';
@@ -22,22 +23,24 @@ async function setup() {
     { count: vi.fn(async () => 0) },
   ];
   const screenshot = vi.fn(async (_options: unknown) => Buffer.from([1, 2, 3]));
-  const page = {
-    // The tab listeners the session installs on every page it shows.
-    on: () => undefined,
-    once: () => undefined,
+  const main = {
+    url: () => 'https://app.test/current',
+    parentFrame: () => null,
+    locator: (selector: string) => selector.startsWith('e2e-closed') ? masks[1] : masks[0],
+    evaluateHandle: async () => ({ evaluate: async () => undefined, dispose: async () => undefined }),
+  };
+  const child = { ...main, name: () => 'child', parentFrame: () => main };
+  const frames: (typeof main | typeof child)[] = [main];
+  const events = new EventEmitter();
+  const page = Object.assign(events, {
     isClosed: () => false,
     waitForLoadState: async () => undefined,
     viewportSize: () => ({ width: 100, height: 80 }),
-    url: () => 'https://app.test/current',
-    frames: () => [{
-      url: () => 'https://app.test/current',
-      parentFrame: () => null,
-      locator: (selector: string) => selector.startsWith('e2e-closed') ? masks[1] : masks[0],
-      evaluateHandle: () => ({ evaluate: async () => undefined, dispose: async () => undefined }),
-    }],
+    url: main.url,
+    mainFrame: () => main,
+    frames: () => [...frames],
     screenshot,
-  } as unknown as Page;
+  }) as unknown as Page;
   const browser = {
     isConnected: () => true,
     newContext: async () => ({
@@ -55,7 +58,16 @@ async function setup() {
   const { handle: surface } = await openHandle(worker);
   await playwrightOf(surface).ensurePage();
   vi.mocked(captureDocument).mockRejectedValue(TIMEOUT);
-  return { surface, masks, screenshot };
+  /** A reload keeps the same frame and URL, so only the navigation event reveals it. */
+  function changeFrameDuringScreenshot(event: 'frameattached' | 'framenavigated'): void {
+    if (event === 'framenavigated') frames.push(child);
+    screenshot.mockImplementationOnce(async () => {
+      if (event === 'frameattached') frames.push(child);
+      events.emit(event, child);
+      return Buffer.from([99]);
+    });
+  }
+  return { surface, masks, screenshot, changeFrameDuringScreenshot };
 }
 
 afterEach(async () => {
@@ -63,6 +75,26 @@ afterEach(async () => {
   await Promise.all([...workers].map((worker) => worker.dispose({ signal: AbortSignal.timeout(1_000) })));
   workers.clear();
   vi.restoreAllMocks();
+});
+
+describe.each(['frameattached', 'framenavigated'] as const)('screenshot masking during %s', (event) => {
+  it('discards the raced observation and counts masks again', async () => {
+    const { surface, screenshot, changeFrameDuringScreenshot } = await setup();
+    changeFrameDuringScreenshot(event);
+    const result = await surface.observe({ pixelFallback: true }, operation());
+    expect(result.pixels?.data).toEqual(new Uint8Array([1, 2, 3]));
+    expect(result.maskedRegionCount).toBe(2);
+    expect(screenshot).toHaveBeenCalledTimes(2);
+  });
+
+  it('discards the raced artifact and masks both frames on retry', async () => {
+    const { surface, screenshot, changeFrameDuringScreenshot } = await setup();
+    changeFrameDuringScreenshot(event);
+    const result = await surface.artifacts.screenshot({}, operation());
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+    expect(screenshot).toHaveBeenCalledTimes(2);
+    expect(screenshot.mock.calls[1]?.[0]).toHaveProperty('mask.length', 4);
+  });
 });
 
 describe('semantic capture fallback', () => {
