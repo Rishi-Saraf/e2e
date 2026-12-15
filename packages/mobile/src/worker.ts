@@ -66,7 +66,7 @@ async function startOnFreeDevice(
     const skip = new Set([...excluded, ...reserved]);
     const binding = await runtime.pool.acquire(start.session, skip, signal, notice, { primary: start.primary, device: start.device, ...(reserve === undefined ? {} : { reserve }) });
     if (binding === undefined) return undefined;
-    const surface = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings);
+    const surface = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings, start.primary);
     try {
       await surface.start({ app: start.app, projectRoot: start.projectRoot, resource: { binding, session: start.session, runId: start.runId, targetName: start.targetName }, signal });
       return surface;
@@ -243,7 +243,8 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
         await surface.open(options);
         if (this.disposed) throw disposedWorker();
       } catch (cause) {
-        await surface.dispose({ signal: AbortSignal.timeout(CLEANUP_MS), timeoutMs: CLEANUP_MS }).catch(() => undefined);
+        this.extra.add(surface);
+        await this.disposeExtra(surface, { signal: AbortSignal.timeout(CLEANUP_MS), timeoutMs: CLEANUP_MS }).catch(() => undefined);
         throw cause;
       }
       this.extra.add(surface);
@@ -255,14 +256,22 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     return sessionHandle(
       revocableHandle(surface, async ({ signal }) => {
         this.runtime.open.delete(surface);
-        this.extra.delete(surface);
         try {
           await surface.close(signal);
         } finally {
-          await surface.dispose({ signal });
+          await this.disposeExtra(surface, { signal });
         }
       }, 'mobile handle'),
     );
+  }
+
+  /** Keep the device reserved until the daemon confirms its session is gone. */
+  private async disposeExtra(surface: AgentDeviceSurface, options: EngineDisposeOptions): Promise<void> {
+    try {
+      await surface.dispose(options);
+    } finally {
+      if (surface.drives === undefined) this.extra.delete(surface);
+    }
   }
 
   /**
@@ -288,14 +297,15 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     this.disposed = true;
     this.closing.abort(disposedWorker());
     const extra = [...this.extra];
-    this.extra.clear();
     for (const surface of [this.primary, ...extra]) this.runtime.open.delete(surface);
     const budget = options.timeoutMs === undefined ? options.signal : AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)]);
-    await Promise.all([
+    const results = await Promise.allSettled([
       raceAbort(Promise.allSettled(this.pending), budget, 'stopping an open under way').catch(() => undefined),
-      ...extra.map((surface) => surface.dispose({ signal: options.signal, ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) }).catch(() => undefined)),
+      ...extra.map((surface) => this.disposeExtra(surface, options)),
       this.primary.dispose(options),
     ]);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure !== undefined) throw failure.reason;
   }
 }
 

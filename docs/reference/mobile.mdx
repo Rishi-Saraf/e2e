@@ -173,6 +173,10 @@ across targets, even during worker restarts. Each launch checks which
 devices dedicated clients still hold. A same-target launch with no
 free device or on a leased pool fails with `UNSUPPORTED_CAPABILITY`.
 
+If `buyer.dispose()` can't close the extra device's session, it reports the
+error. The worker keeps the device reserved and retries at teardown. If the
+session is already gone, disposal succeeds.
+
 #### `session`
 
 ```ts

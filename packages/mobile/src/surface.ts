@@ -48,7 +48,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
-import { appNotInstalled, isAppNotRunning, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
+import { appNotInstalled, isAppNotRunning, isNoSession, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr, translateError } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
 import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
@@ -532,6 +532,10 @@ export interface SurfaceStart {
 
 export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform> {
   private client: AgentDeviceClient | undefined;
+  /** A disposed handle cannot use this client, but the worker still owes its session a close. */
+  private pendingClose: AgentDeviceClient | undefined;
+  /** Handle and worker disposal can overlap while the daemon is answering. */
+  private closingSession: Promise<void> | undefined;
   /** The handle open on this surface; undefined between handles. */
   private handle: OpenHandle | undefined;
   private readonly appOperations = new OperationQueue();
@@ -607,6 +611,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     /** The target's devices; the worker's surface records through its provider. */
     readonly pool: DevicePool,
     settings: SurfaceSettings = surfaceSettings(options),
+    private readonly primary = true,
   ) {
     this.settleOptions = settings.settleOptions;
     this.transitionMs = settings.transitionMs;
@@ -1047,13 +1052,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         restoreFailure = { cause };
       });
     }
-    const client = this.client;
+    const client = this.pendingClose ?? this.client;
     const recording = this.recording;
     const handle = this.handle;
     const keepSession = restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
     this.client = undefined;
     this.bound = undefined;
-    this.driving = undefined;
+    if (this.primary) this.driving = undefined;
+    else this.pendingClose = client;
     this.handle = undefined;
     this.generation = new Map();
     this.located.clear();
@@ -1063,11 +1069,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // A restore that failed above is thrown below; the next start may bind another device.
     this.localeToRestore = undefined;
     let closing: Promise<void> | undefined;
+    let closeFailure: Error | undefined;
     const close = (): void => {
       if (client === undefined) return;
-      closing ??= client.sessions.close().then(() => {
-        if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
-      }).catch(() => undefined);
+      this.closingSession ??= this.closeSession(client, recording);
+      closing ??= this.closingSession.catch((cause: unknown) => {
+        // Extra sessions have no provision cleanup to fall back on.
+        if (!this.primary) closeFailure = translateError(cause, `close ${this.where}`);
+      });
     };
     if (keepSession) reuseSignal.addEventListener('abort', close, { once: true });
     else close();
@@ -1079,8 +1088,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (closing !== undefined) await untilAborted(closing, signal);
     } finally {
       reuseSignal?.removeEventListener('abort', close);
+      this.closingSession = undefined;
     }
+    if (closeFailure !== undefined) throw closeFailure;
     if (restoreFailure !== undefined) throw restoreFailure.cause;
+  }
+
+  /** A missing session also confirms that the device is free. */
+  private async closeSession(client: AgentDeviceClient, recording: Recording | undefined): Promise<void> {
+    try {
+      await client.sessions.close();
+    } catch (cause) {
+      if (!isNoSession(cause)) throw cause;
+    }
+    this.pendingClose = undefined;
+    this.driving = undefined;
+    if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
   }
 
   /**

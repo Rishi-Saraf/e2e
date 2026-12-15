@@ -3,10 +3,10 @@
 import { AppError } from 'agent-device';
 import { EngineError } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
+import { createFakeClient, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { cleanup, contextOn, harness, openHandle, operation, testCall, IOS_TARGET, OWNER, HOST_TAG } from '../helpers/harness.ts';
 import { surfaceOf } from '../../src/handle.ts';
-import { observed, screenRootOf } from '../helpers/engine.ts';
+import { deferred, observed, screenRootOf } from '../helpers/engine.ts';
 
 // The harness's project root, `/project`, is not on disk: a build under it
 // counts as present, so `installApp` reaches the fake client.
@@ -222,6 +222,70 @@ describe('lifecycle', () => {
     });
     await leased.open();
     await expect(leased.worker.launch({ signal: new AbortController().signal })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+
+  /** Give the extra session its own client so pool probes and primary cleanup cannot count as retries. */
+  async function secondDevice(close: () => Promise<unknown>) {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await openHandle(h);
+    const extra = createFakeClient({ 'sessions.close': close });
+    vi.spyOn(h.runtime, 'createClient').mockReturnValueOnce(extra.client);
+    const second = await h.open();
+    return { h, second, surface: h.surface };
+  }
+
+  it('keeps a second device reserved after a failed close and retries at worker teardown', async () => {
+    const close = vi.fn().mockRejectedValueOnce(new Error('daemon disconnected')).mockResolvedValue({});
+    const { h, second, surface } = await secondDevice(close);
+    await expect(second.dispose(cleanup())).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('daemon disconnected'),
+    });
+    expect(h.runtime.open.has(surface)).toBe(false);
+    await expect(h.open()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(close).toHaveBeenCalledTimes(1);
+
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(surface.drives).toBeUndefined();
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares an extra session close already in progress when the worker stops', async () => {
+    const started = deferred();
+    const closed = deferred();
+    const close = vi.fn(() => {
+      started.resolve();
+      return closed.promise;
+    });
+    const { h, second } = await secondDevice(close);
+    const disposing = second.dispose(cleanup());
+    await started.promise;
+    const stopping = h.worker.dispose(cleanup());
+    closed.resolve();
+    await Promise.all([disposing, stopping]);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a failed worker teardown and retries the unclosed device', async () => {
+    const close = vi.fn().mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'close refused')).mockResolvedValue({});
+    const { h, surface } = await secondDevice(close);
+    await expect(h.worker.dispose(cleanup())).rejects.toThrow('close refused');
+    expect(surface.drives).toBeDefined();
+    await h.worker.dispose(cleanup());
+    expect(surface.drives).toBeUndefined();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases a second device when its session is already gone', async () => {
+    const close = vi.fn().mockRejectedValueOnce(new AppError('SESSION_NOT_FOUND', 'already closed'));
+    const { h, second } = await secondDevice(close);
+    await second.dispose(cleanup());
+    const replacement = await h.open();
+    await replacement.dispose(cleanup());
+    await h.worker.dispose(cleanup());
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it('never hands two contexts opened at once the same free device', async () => {
