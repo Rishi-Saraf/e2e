@@ -348,20 +348,19 @@ const HEAD_LINES = 3;
 /**
  * The code as an async function of its scope. Strict, so an assignment to a
  * name it never declared throws and leaves nothing on the server's globals.
- * `names` are declared where the code runs; `outer` (request and the
- * deprecated fixtures the engine keeps) a block outside it, so the code may declare
- * one, as `const browser = context`, without a clash.
+ * Keep request outside the snippet's function so even a hoisted var can shadow it.
  */
 function compile(code: string, names: readonly string[]): (scope: Record<string, unknown>) => Promise<unknown> {
-  const head = `'use strict'; { const { ${names.join(', ')} } = __scope;`;
-  const body = `${head}\n${code}\n}`;
+  const inner = names.filter((name) => name !== 'request');
+  const head = `'use strict'; const { request } = __scope; return (async (__scope) => { const { ${inner.join(', ')} } = __scope;`;
+  const body = `${head}\n${code}\n})(__scope);`;
   try {
     return new AsyncFunction('__scope', body);
   } catch (cause) {
     if (!(cause instanceof SyntaxError)) throw cause;
-    // The scope's names are declared where the code runs, so the code cannot declare one again.
+    // Only the names declared inside the snippet's function prevent a local declaration.
     const declared = /^Identifier '(.+)' has already been declared$/.exec(cause.message)?.[1];
-    const hint = declared !== undefined && names.includes(declared) ? `; ${declared} is in scope already, so pick another name` : '';
+    const hint = declared !== undefined && inner.includes(declared) ? `; ${declared} is in scope already, so pick another name` : '';
     throw new TestError('INVALID_ARGUMENT', `run_code: the code does not parse${syntaxLine(`async (__scope) => { ${body}\n}`)}: ${cause.message}${hint}`);
   }
 }

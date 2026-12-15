@@ -519,8 +519,12 @@ return { array: Array.isArray(items), texts: await Promise.all(items.map((item) 
   });
 
   it('lets code name a local request without hiding the fixture from later calls', async () => {
-    const local = await runCode("const request = 'local'; return request;");
-    expect(local.text).toContain('Returned: "local"');
+    for (const keyword of ['const', 'var']) {
+      const local = await runCode(`${keyword} request = 'local'; return request;`);
+      expect(local.text).toContain('Returned: "local"');
+    }
+    const hoisted = await runCode('var request; return typeof request;');
+    expect(hoisted.text).toContain('Returned: "undefined"');
     const fixture = await runCode("return (await request.get('/api/flags')).status;");
     expect(fixture.text).toContain('Returned: 200');
   });
