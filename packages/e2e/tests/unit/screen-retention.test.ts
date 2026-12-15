@@ -1,6 +1,7 @@
 import { Session } from 'node:inspector/promises';
 import { setImmediate } from 'node:timers/promises';
 import { expect, it } from 'vitest';
+import { FIRST_SCREEN } from '@e2e-dev/core/lib/engine/index';
 import type { WindowScreen } from '@e2e-dev/core/lib/types';
 import type { TestWindowContext } from '../../src/types/context.ts';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
@@ -92,20 +93,21 @@ it('releases discarded screens without changing the identity of a screen the cal
   expect(discarded.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
 });
 
-it.each(['first', 'restart', 'reset'])('releases windows on %s without waiting for another listing', async (route) => {
-  const fake = createFakeEngine({ screens: { open: true }, navigation: true });
+it.each(['primary close', 'restart', 'reset', 'storage'])('releases windows on %s without waiting for another listing', async (route) => {
+  const fake = createFakeEngine({ screens: { open: true }, navigation: true, storage: true });
   const { fixtures, session } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
   const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
   const operation = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' as const };
   /** Do not let the last tab stay alive through a local variable while checking its lifetime. */
   const release = async () => {
-    if (route === 'first') {
+    if (route === 'primary close') {
       const first = (await context.screens())[0]!;
       await context.screen.close();
       return new WeakRef(first);
     }
     const other = await context.newScreen();
     if (route === 'restart') await session.app.open(operation, { restart: true });
+    else if (route === 'storage') await context.storage.set(await context.storage.get());
     else await session.app.reset(operation);
     return new WeakRef(other);
   };
@@ -115,8 +117,8 @@ it.each(['first', 'restart', 'reset'])('releases windows on %s without waiting f
   expect(context.screen).toBe(fixtures.screen);
 });
 
-it('does not resurrect a popup closed during the first listing that saw it', async () => {
-  const fake = createFakeEngine({ screens: { open: true } });
+it.each(['close', 'restore'])('does not resurrect a popup during a delayed first listing across %s', async (route) => {
+  const fake = createFakeEngine({ screens: { open: true }, storage: true });
   const windows = fake.screens!;
   const hooksFor = windows.hooksFor;
   const started = gate();
@@ -144,6 +146,14 @@ it('does not resurrect a popup closed during the first listing that saw it', asy
   const race = async () => {
     const pending = context.screens();
     await started.promise;
+    if (route === 'restore') {
+      try {
+        await context.storage.set(await context.storage.get());
+      } finally {
+        resume.open();
+      }
+      return { ref: new WeakRef((await pending)[1]!), opened: undefined };
+    }
     const popup = (await context.screens())[1]!;
     const opened = await context.newScreen();
     try {
@@ -157,7 +167,7 @@ it('does not resurrect a popup closed during the first listing that saw it', asy
   const { ref, opened } = await race();
   await collect();
   expect(ref.deref()).toBeUndefined();
-  expect((await context.screens())[1]).toBe(opened);
+  if (opened !== undefined) expect((await context.screens())[1]).toBe(opened);
   expect(context.screen).toBe(fixtures.screen);
 });
 
@@ -172,4 +182,71 @@ it('keeps a window the caller holds across an unreadable desktop listing', async
   expect(await context.screens()).toHaveLength(1);
   windows.relist((open) => open);
   expect((await context.screens())[1]).toBe(document);
+});
+
+it('keeps the open screen and its extension when storage restoration fails', async () => {
+  let builds = 0;
+  const fake = createFakeEngine({
+    screens: {},
+    storage: true,
+    onRestore() { throw new Error('restore failed'); },
+    extend: () => () => ({ screen: () => ({ serial: ++builds }) }),
+  });
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext;
+  const serial = async () => ((await context.screens())[0] as WindowScreen & { serial: number }).serial;
+  const first = await serial();
+  const saved = await context.storage.get();
+  await expect(context.storage.set(saved)).rejects.toThrow('restore failed');
+  await collect();
+  expect(await serial()).toBe(first);
+});
+
+it.each(['tab', 'restore'])('releases a screen closed by %s while newScreen is still resolving', async (route) => {
+  const fake = createFakeEngine({ screens: { open: true }, storage: true });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  const started = gate();
+  const resume = gate();
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async open(call) {
+        const opened = await hooks.open!(call);
+        started.open();
+        await resume.promise;
+        return opened;
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  /** Drop the promise as well as its result before collecting. */
+  const race = async () => {
+    const pending = context.newScreen();
+    await started.promise;
+    try {
+      if (route === 'restore') await context.storage.set(await context.storage.get());
+      else await (await context.screens())[1]!.close();
+    } finally {
+      resume.open();
+    }
+    return new WeakRef(await pending);
+  };
+  const ref = await race();
+  await collect();
+  expect(ref.deref()).toBeUndefined();
+  expect(context.screen).toBe(fixtures.screen);
+});
+
+it('reuses the pinned viewport root after a restart', async () => {
+  let observations = 0;
+  const fake = createFakeEngine({ screens: {}, navigation: true, observe: () => { observations++; } });
+  const { session } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const call = { screenId: FIRST_SCREEN, signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' as const };
+  const root = await session.rootRef(call);
+  await session.app.open(call, { restart: true });
+  expect(await session.rootRef(call)).toEqual(root);
+  expect(observations).toBe(1);
 });

@@ -193,7 +193,9 @@ const [receipt] = await context.screens({ title: /^Receipt/ });
 - The same window returns the same screen object, so you can compare
   screen objects with `===`. After the runner closes a window or a screen
   listing shows that window has closed, JavaScript can reclaim the screen
-  object once you drop your references.
+  object once you drop your references. On desktop, keep a reference if you
+  need to preserve extension state while a window is temporarily unreadable
+  and absent from the listing.
 
 | Throws | When |
 | --- | --- |
