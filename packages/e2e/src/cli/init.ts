@@ -372,8 +372,8 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
     return done('invalid-project', 2);
   }
 
-  // A new config's web target starts an app init recognizes, such as Next.js or Vite, with the project's own scripts.
-  const framework = existingConfig === undefined && engines.includes('web')
+  // A new config's web or bidi target starts an app init recognizes, such as Next.js or Vite, with the project's own scripts.
+  const framework = existingConfig === undefined && (engines.includes('web') || engines.includes('bidi'))
     ? detectFramework({ manifest: pkg.manifest, readFile: (name) => readProjectFile(cwd, name) })
     : undefined;
   const app = framework?.kind === 'app' ? framework : undefined;

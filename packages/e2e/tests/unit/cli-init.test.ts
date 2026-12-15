@@ -711,11 +711,21 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 
     const both = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-web-bidi-'));
     try {
-      expect(await init(both, { yes: true, engines: ['web', 'bidi'], gateway: 'none', skills: [], mcp: [], ci: 'none' })).toMatchObject({ exitCode: 0, engine: 'web,bidi' });
-      expect(readFileSync(path.join(both, 'tests/web.e2e.ts'), 'utf8')).toContain("{ targets: ['web'] }");
-      expect(readFileSync(path.join(both, 'tests/bidi.e2e.ts'), 'utf8')).toContain("{ targets: ['bidi'] }");
+      writeFileSync(path.join(both, 'package.json'), JSON.stringify({ name: 'vite-app', scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^6.0.0' } }));
+      expect(await init(both, { yes: true, engines: ['web', 'bidi', 'desktop'], gateway: 'none', skills: [], mcp: [], ci: 'none' })).toMatchObject({ exitCode: 0, engine: 'web,bidi,desktop' });
+      expect(readFileSync(path.join(both, 'tests/web.e2e.ts'), 'utf8')).toContain("{ platforms: ['web'], targets: ['web'] }");
+      expect(readFileSync(path.join(both, 'tests/bidi.e2e.ts'), 'utf8')).toContain("{ platforms: ['web'], targets: ['bidi'] }");
     } finally {
       rmSync(both, { recursive: true, force: true });
+    }
+
+    const viteBidi = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-vite-bidi-'));
+    try {
+      writeFileSync(path.join(viteBidi, 'package.json'), JSON.stringify({ name: 'vite-app', scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^6.0.0' } }));
+      expect(await init(viteBidi, { yes: true, engines: ['bidi'], gateway: 'none', skills: [], mcp: [], ci: 'none' })).toMatchObject({ exitCode: 0, engine: 'bidi' });
+      expect(readFileSync(path.join(viteBidi, 'e2e.config.ts'), 'utf8')).toContain('http://localhost:5173');
+    } finally {
+      rmSync(viteBidi, { recursive: true, force: true });
     }
   });
 

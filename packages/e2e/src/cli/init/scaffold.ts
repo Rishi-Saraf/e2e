@@ -129,7 +129,7 @@ import { test } from './${TEST_FIXTURE_NAME}.js';
     const scope = engines.length === 1
       ? ''
       : (platformCount.get(preset.platform) ?? 0) > 1
-        ? `{ targets: ['${preset.id === 'bidi' ? 'bidi' : preset.platform}'] }, `
+        ? `{ platforms: ['${preset.platform}'], targets: ['${preset.id === 'bidi' ? 'bidi' : preset.platform}'] }, `
         : `{ platforms: ['${preset.platform}'] }, `;
     return {
       name: engines.length === 1 ? 'example' : preset.file,
