@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import {
@@ -663,9 +664,8 @@ test('runs after the blocked tests', async ({ app }) => {
   await app.open();
 });
 `;
-      const { outcome, project } = await runProjectWithConfigFile(
-        { 'tests/busy.e2e.ts': file },
-        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
+      const { outcome, project } = await withAcceleratedClock(() =>
+        runProjectWithConfigFile({ 'tests/busy.e2e.ts': file }, { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') }),
       );
       for (const title of ['blocks the event loop at once', 'blocks the event loop after a step']) {
         const blocked = resultByTitle(outcome, title);
@@ -700,9 +700,8 @@ test('fails, then blocks on retry', { retries: 1, timeout: 1000 }, () => {
 
 test('runs after the blocked retry', async () => {});
 `;
-      const { outcome, project } = await runProjectWithConfigFile(
-        { 'tests/retry-hang.e2e.ts': file },
-        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
+      const { outcome, project } = await withAcceleratedClock(() =>
+        runProjectWithConfigFile({ 'tests/retry-hang.e2e.ts': file }, { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') }),
       );
       const result = resultByTitle(outcome, 'fails, then blocks on retry');
       expect(result.status).toBe('timed-out');
@@ -769,9 +768,8 @@ test.describe('group', { serial: true }, () => {
 
 test('outside the group', async () => {});
 `;
-      const { outcome, project } = await runProjectWithConfigFile(
-        { 'tests/serial-busy.e2e.ts': file },
-        { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') },
+      const { outcome, project } = await withAcceleratedClock(() =>
+        runProjectWithConfigFile({ 'tests/serial-busy.e2e.ts': file }, { configSource: workerFakeConfigSource(1, '\n  cleanupTimeout: 1000,') }),
       );
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('timed-out');

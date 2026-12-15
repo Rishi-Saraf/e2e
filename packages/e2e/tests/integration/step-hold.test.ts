@@ -690,7 +690,7 @@ describe('holding steps and the run limits', () => {
     const timeout = 700;
     const { beforeStep } = holder(hold);
     const { outcome, project } = await runProjectWithConfigFile(
-      { 'tests/block.e2e.ts': `import { test } from 'e2e';\ntest('blocks after a hold', async ({ screen }) => { await screen.navigate('/slow'); const end = Date.now() + 60_000; while (Date.now() < end) {} });\n` },
+      { 'tests/block.e2e.ts': `import { test } from 'e2e';\ntest('blocks after a hold', async ({ screen }) => { await screen.navigate('/slow'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000); });\n` },
       { configSource: workerFakeConfigSource(1, `\n  timeout: ${timeout},\n  cleanupTimeout: 500,`), runOptions: { hold: { ask: beforeStep, steps: true } } },
     );
     project.cleanup();

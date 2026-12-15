@@ -22,7 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { E2EConfig } from '../../src/index.ts';
 import { loopCalls } from '../helpers/fake-loop-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -121,7 +121,7 @@ test('outlives its timeout', { timeout: 1_000 }, async ({ screen }) => {
 test('lowers its timeout', { timeout: 30_000 }, async ({ screen }) => {
   await screen.navigate('/');
   test.setTimeout(500);
-  await new Promise((resolve) => setTimeout(resolve, 5_000));
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
 });
 
 test('raises its timeout', { timeout: 300 }, async ({ screen }) => {
@@ -357,8 +357,9 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       const early = await invoke('open_session', { test: `tests/sloppy.e2e.ts:${lineOf(SLOPPY, "test('leaves a promise for after the close'")}` });
       expect(early.text).toMatch(/^Test "leaves a promise for after the close" .* passed/);
       await invoke('close_session');
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
-      expect(stderr).toContain('e2e mcp: [warning] a promise rejected after its session closed, most likely left by test "leaves a promise for after the close": later failure');
+      await vi.waitFor(() => {
+        expect(stderr).toContain('e2e mcp: [warning] a promise rejected after its session closed, most likely left by test "leaves a promise for after the close": later failure');
+      }, { timeout: 10_000, interval: 50 });
 
       const after = await invoke('open_session', { test: `tests/counter.e2e.ts:${PASSING}` });
       expect(after.text).toMatch(/^Test "counts to one" .* passed/);
