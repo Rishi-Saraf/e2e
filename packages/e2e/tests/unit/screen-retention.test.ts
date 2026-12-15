@@ -175,6 +175,50 @@ it.each(['close', 'restore', 'self-close'])('does not resurrect a popup during a
   expect(context.screen).toBe(fixtures.screen);
 });
 
+it('retires a popup discovered by an earlier listing while a newer listing is pending', async () => {
+  const fake = createFakeEngine({ screens: { open: true } });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  const started = [gate(), gate()] as const;
+  const resume = [gate(), gate()] as const;
+  let calls = 0;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    return {
+      ...hooks,
+      async list(call) {
+        const index = calls++;
+        const listing = await hooks.list(call);
+        started[index]?.open();
+        await resume[index]?.promise;
+        return listing;
+      },
+    };
+  };
+  const { fixtures } = await attemptFixtures(fake.engine);
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  windows.add('Popup');
+  /** Neither call knows the popup when it starts. Only the older result includes it. */
+  const race = async () => {
+    const earlier = context.screens();
+    await started[0].promise;
+    windows.relist((open) => open.filter((screen) => screen.title !== 'Popup'));
+    const newer = context.screens();
+    await started[1].promise;
+    const opened = await context.newScreen();
+    resume[0].open();
+    const popup = (await earlier)[1]!;
+    resume[1].open();
+    expect(await newer).toHaveLength(1);
+    return { retired: new WeakRef(popup), live: new WeakRef(opened) };
+  };
+  const { retired, live } = await race();
+  await collect();
+  expect(retired.deref()).toBeUndefined();
+  expect(live.deref()).toBeDefined();
+  expect((await context.screens())[1]).toBe(live.deref());
+});
+
 it('keeps a window the caller holds across an unreadable desktop listing', async () => {
   const fake = createFakeEngine({ screens: {} });
   const { fixtures } = await attemptFixtures(fake.engine);
