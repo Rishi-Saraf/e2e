@@ -18,7 +18,7 @@ import { boundedInt, describeType, describeValue, optionalBoolean, timerMs } fro
 import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig } from '../types.ts';
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
-import { basicAuthPasswords, checkBasicAuthSecrets, declaredBasicAuthPassword, declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
+import { basicAuthPasswords, checkBasicAuthPassword, checkBasicAuthSecrets, declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
 import { credentialSecretName, declaredSecrets, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 import { registerProviderKeys, staticOutputLedger } from '../run/secrecy.ts';
 import { normalizeTests, titlePatterns } from './test-globs.ts';
@@ -261,7 +261,9 @@ function redactedConfigError(cause: unknown, raw: ProjectConfig, env: NodeJS.Pro
     // Target names may be missing or duplicated. Registering basic auth by name here can mask the original error.
     const { values, invalid } = collectSecrets(withProjectSecrets(raw, env), env, []);
     if (invalid !== undefined) throw invalid.cause;
-    return redacted(cause, raw, env, values.allSecrets);
+    const passwords = declaredBasicAuthPasswords(raw.targets);
+    for (const entry of passwords) checkBasicAuthPassword(entry);
+    return redacted(cause, raw, env, values.allSecrets, passwords);
   } catch (secretError) {
     if (secretError instanceof ConfigurationError) return redacted(secretError, raw, env);
     return new ConfigurationError(cause.code, UNREADABLE_SECRETS);
@@ -274,16 +276,18 @@ function redacted(
   raw: SecretConfig & { readonly targets?: unknown },
   env: NodeJS.ProcessEnv,
   resolved?: ResolvedConfig['allSecrets'],
+  declared?: readonly { readonly password: string }[],
 ): ConfigurationError {
   const secrets = new Map(resolved);
   try {
-    const passwords = Array.isArray(raw.targets) ? raw.targets.map(declaredBasicAuthPassword) : [];
+    const passwords = declared ?? declaredBasicAuthPasswords(raw.targets);
     const known = new Set([...secrets.values()].map(({ value }) => value));
-    let index = 0;
-    for (const value of declaredSecrets(raw, env, passwords)) {
-      if (known.has(value)) continue;
-      let name: string;
-      do { name = `declared-secret-${++index}`; } while (secrets.has(name));
+    const unnamed = [...declaredSecrets(raw, env, passwords)].filter((value) => !known.has(value));
+    // A user can name a secret "declared-secret-1". Never overwrite an existing marker.
+    for (let index = 1; unnamed.length > 0; index++) {
+      const name = `declared-secret-${index}`;
+      if (secrets.has(name)) continue;
+      const value = unnamed.pop()!;
       secrets.set(name, { name, purpose: 'generic-secret', value });
     }
   } catch {
@@ -841,7 +845,7 @@ function resolveSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: re
 
 /** Publisher jobs can redact each available value, including passwords without usernames. */
 export function resolveAvailableSecrets(raw: SecretConfig & { readonly targets?: unknown }, env: NodeJS.ProcessEnv): ResolvedSecrets['allSecrets'] {
-  const passwords = declaredBasicAuthPasswords(raw.targets);
+  const passwords = declaredBasicAuthPasswords(raw.targets).filter((entry): entry is BasicAuthPassword => entry.target !== undefined);
   const { values, invalid } = collectSecrets(withProjectSecrets(raw, env), env, passwords);
   if (invalid !== undefined) {
     if (invalid.cause instanceof ConfigurationError) throw redacted(invalid.cause, raw, env);

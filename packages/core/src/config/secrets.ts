@@ -124,13 +124,13 @@ export function secretValueProblem(value: unknown): string {
 export function declaredSecrets(
   raw: { readonly credentials?: unknown; readonly secrets?: unknown },
   env: NodeJS.ProcessEnv,
-  passwords: readonly (string | undefined)[],
+  passwords: readonly { readonly password: string }[],
 ): ReadonlySet<string> {
   const values = new Set<string>();
   const add = (value: unknown): void => {
     if (typeof value === 'string' && isSecretValue(value)) values.add(value);
   };
-  for (const password of passwords) add(password);
+  for (const { password } of passwords) add(password);
   for (const [name, credential] of entriesOf(raw.credentials)) {
     add(env[`${envName('E2E_USER', name)}_PASSWORD`]);
     add(credential);

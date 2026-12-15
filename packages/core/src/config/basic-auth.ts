@@ -27,29 +27,32 @@ export function basicAuthPasswords(targets: readonly ResolvedTarget[]): readonly
   return targets.flatMap(({ name, app }) => (typeof app.basicAuth?.password === 'string' ? [{ target: name, password: app.basicAuth.password }] : []));
 }
 
-/** A raw password can need redaction even when the target has no usable name or engine. */
-export function declaredBasicAuthPassword(target: unknown): string | undefined {
-  if (!isRecord(target) || !isRecord(target['app'])) return undefined;
-  const basicAuth = target['app']['basicAuth'];
-  const password = isRecord(basicAuth) ? basicAuth['password'] : undefined;
-  return typeof password === 'string' ? password : undefined;
+/** An invalid target can still declare a password that a diagnostic must not quote. */
+interface DeclaredPassword {
+  readonly target: string | undefined;
+  readonly password: string;
 }
 
-/**
- * The plain-string basic-auth passwords of targets not resolved, read
- * leniently: what a publisher redacts without checking the config. A target
- * without a name takes its engine's platform, as resolution names it.
- */
-export function declaredBasicAuthPasswords(targets: unknown): readonly BasicAuthPassword[] {
+/** Read passwords before resolving targets, including those whose names cannot be determined. */
+export function declaredBasicAuthPasswords(targets: unknown): readonly DeclaredPassword[] {
   if (!Array.isArray(targets)) return [];
   return targets.flatMap((target: unknown) => {
-    const password = declaredBasicAuthPassword(target);
-    if (password === undefined || !isRecord(target)) return [];
+    if (!isRecord(target) || !isRecord(target['app'])) return [];
+    const basicAuth = target['app']['basicAuth'];
+    const password = isRecord(basicAuth) ? basicAuth['password'] : undefined;
+    if (typeof password !== 'string') return [];
     const engine = target['engine'];
     const platform = isRecord(engine) && typeof engine['platform'] === 'string' ? engine['platform'] : undefined;
     const name = platform === undefined ? target['name'] : targetName(target, platform);
-    return typeof name === 'string' ? [{ target: name, password }] : [];
+    return [{ target: typeof name === 'string' ? name : undefined, password }];
   });
+}
+
+/** A password too short for the ledger must be reported before a diagnostic can quote it. */
+export function checkBasicAuthPassword({ target, password }: DeclaredPassword): void {
+  if (isSecretValue(password)) return;
+  const where = target === undefined ? 'app' : `target "${target}" app`;
+  throw new ConfigurationError('INVALID_CONFIG', `${where}.basicAuth.password ${secretValueProblem(password)}; or use secrets.get(name)`);
 }
 
 /**
@@ -62,11 +65,10 @@ export function registerBasicAuthPasswords(
   allSecrets: Map<string, ResolvedSecret>,
   passwords: readonly BasicAuthPassword[],
 ): void {
-  for (const { target, password } of passwords) {
+  for (const entry of passwords) {
+    checkBasicAuthPassword(entry);
+    const { target, password } = entry;
     const name = basicAuthSecretName(target);
-    if (!isSecretValue(password)) {
-      throw new ConfigurationError('INVALID_CONFIG', `target "${target}" app.basicAuth.password ${secretValueProblem(password)}; or use secrets.get(name)`);
-    }
     if (allSecrets.has(name)) {
       throw new ConfigurationError('INVALID_CONFIG', `target "${target}" app.basicAuth.password is redacted as ${JSON.stringify(name)}, which another secret is named; rename that secret`);
     }

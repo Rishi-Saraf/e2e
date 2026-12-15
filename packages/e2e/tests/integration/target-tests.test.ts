@@ -271,6 +271,15 @@ describe('a target with its own tests', () => {
     for (const value of values) expect(output).not.toContain(value);
   });
 
+  it('reports a short basic-auth password before quoting it in a root glob (guard: as on main)', () => {
+    const target = "{ name: 'api', engine: createFakeEngine().engine, app: { ...FAKE_APP, basicAuth: { username: 'member', password: '12345' } } }";
+    const created = project({ 'e2e.config.ts': configSource([target]).replace("tests: 'tests/**/*.e2e.ts'", "tests: ['!12345/**']") });
+    const result = cli(created.dir, ['list']);
+    expect(result.status).toBe(2);
+    expect(result.stdout + result.stderr).not.toContain('12345');
+    expect(result.stderr).toContain('app.basicAuth.password must be at least 6 characters');
+  });
+
   it('keeps the duplicate target error when each target declares a basic-auth password (guard: as on main)', () => {
     const target = "{ engine: createFakeEngine().engine, app: { ...FAKE_APP, basicAuth: { username: 'member', password: 'fake-pass' } } }";
     const created = project({ 'e2e.config.ts': configSource([target, target]) });
