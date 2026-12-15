@@ -285,6 +285,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   // its own, and so do the calls that name none: a ref never crosses screens.
   interface ScreenMemory {
     readonly identity: object;
+    /** The call that first found this window can finish during a restart of the app. */
+    readonly started: number;
     /** A listing can rule out windows known when it began or discovered by an earlier listing. */
     readonly firstListing: number;
     /** The root ref of the newest observation, the address of a viewport swipe; unset until the first observation. */
@@ -293,15 +295,15 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     readonly located: Map<string, string>;
   }
   const memories = new Map<string, ScreenMemory>();
-  const pendingWindows = new Set<Set<string>>();
-  let issuedListing = 0;
+  const pendingWindows = new Map<Set<string>, number>();
+  let issuedWindowCall = 0;
   let latestListing = 0;
   let primary: string | undefined;
   /** The session holds a stable identity for each open screen. */
-  const screenMemory = (key: string, firstListing = issuedListing + 1): ScreenMemory => {
+  const screenMemory = (key: string, firstListing = issuedWindowCall + 1, started = issuedWindowCall): ScreenMemory => {
     let held = memories.get(key);
     if (held === undefined) {
-      held = { identity: {}, firstListing, root: undefined, located: new Map() };
+      held = { identity: {}, started, firstListing, root: undefined, located: new Map() };
       memories.set(key, held);
     }
     return held;
@@ -312,23 +314,26 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   /** A delayed open or listing may return a window that closed while it was in flight. */
   const windowOf = (screen: EngineScreen, closed: Set<string>, current = true, sequence?: number): EngineScreen => {
     const { id } = checkScreen(screen);
-    const live = current && pendingWindows.has(closed) && !closed.has(id);
-    return sessionWindow(screen, live ? screenMemory(id, sequence).identity : memories.get(id)?.identity ?? {});
+    const started = pendingWindows.get(closed);
+    const live = current && started !== undefined && !closed.has(id);
+    return sessionWindow(screen, live ? screenMemory(id, sequence, started).identity : memories.get(id)?.identity ?? {});
   };
 
   /** Remember closed ids only until the calls that might still return them finish. */
   const forget = (id: string): void => {
-    for (const closed of pendingWindows) closed.add(id);
+    for (const closed of pendingWindows.keys()) closed.add(id);
     memories.delete(id);
   };
 
-  /** A restart can expose new windows before navigation completes. Retire only the previous app. */
-  const forgetWindows = (previous?: { ids: Set<string>; pending: Set<string>[] }): void => {
-    for (const call of previous?.pending ?? pendingWindows) pendingWindows.delete(call);
-    for (const key of previous?.ids ?? memories.keys()) {
-      if (key !== ACTIVE_SCREEN && key !== FIRST_SCREEN) forget(key);
+  /** A restart can expose new windows before navigation completes. Only retire calls from the previous app. */
+  const forgetWindows = (through = issuedWindowCall): void => {
+    for (const [call, started] of pendingWindows) {
+      if (started <= through) pendingWindows.delete(call);
     }
-    if (primary !== undefined && (previous === undefined || previous.ids.has(primary))) primary = undefined;
+    for (const [key, remembered] of memories) {
+      if (remembered.started <= through && key !== ACTIVE_SCREEN && key !== FIRST_SCREEN) forget(key);
+    }
+    if (primary !== undefined && !memories.has(primary)) primary = undefined;
   };
 
   /** Drops what is remembered of the screens `listed` no longer holds; the calls that name no screen keep theirs. */
@@ -511,7 +516,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     async open(operation, openOptions) {
       const previous = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true
-        ? { ids: new Set(memories.keys()), pending: [...pendingWindows] }
+        ? issuedWindowCall
         : undefined;
       await openApp(operation, openOptions);
       if (previous !== undefined) forgetWindows(previous);
@@ -723,9 +728,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   /** The open screens with the first one at the front, the rest in the engine's order. */
   const listWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
     // A listing cannot tell us about a window that opened after the call began.
-    const sequence = ++issuedListing;
+    const sequence = ++issuedWindowCall;
     const closed = new Set<string>();
-    pendingWindows.add(closed);
+    pendingWindows.set(closed, sequence);
     try {
       const list = await retryListing(listScreensRaw, operation);
       // Return stale results to their caller without replacing a newer view of the open windows.
@@ -933,7 +938,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       },
       async open(operation) {
         const closed = new Set<string>();
-        pendingWindows.add(closed);
+        pendingWindows.set(closed, ++issuedWindowCall);
         try {
           return windowOf(await openScreenRaw(operation), closed);
         } finally {

@@ -299,6 +299,53 @@ it('reuses the pinned viewport root after a restart', async () => {
   expect(observations).toBe(1);
 });
 
+it.each(['listing', 'open'])('retires a pre-restart %s that returns during replacement navigation', async (route) => {
+  const captured = gate();
+  const release = gate();
+  const navigating = gate();
+  const resume = gate();
+  const fake = createFakeEngine({
+    screens: { open: true },
+    navigation: true,
+    async onNavigate() {
+      navigating.open();
+      await resume.promise;
+    },
+  });
+  const windows = fake.screens!;
+  const hooksFor = windows.hooksFor;
+  windows.hooksFor = (handle) => {
+    const hooks = hooksFor(handle);
+    /** Capture the previous app's windows, but deliver them after replacement begins. */
+    const delay = async <T>(work: Promise<T>): Promise<T> => {
+      const value = await work;
+      captured.open();
+      await release.promise;
+      return value;
+    };
+    return { ...hooks, list: (call) => delay(hooks.list(call)), open: (call) => delay(hooks.open!(call)) };
+  };
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext & { newScreen(): Promise<WindowScreen> };
+  const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' as const };
+  /** Drop the caller's reference before checking for collection. */
+  const race = async () => {
+    if (route === 'listing') windows.add('Popup');
+    const pending = route === 'listing' ? context.screens().then((screens) => screens[1]!) : context.newScreen();
+    await captured.promise;
+    const restart = session.app.open(operation, { restart: true });
+    await navigating.promise;
+    release.open();
+    const old = await pending;
+    resume.open();
+    await restart;
+    return new WeakRef(old);
+  };
+  const old = await race();
+  await collect();
+  expect(old.deref()).toBeUndefined();
+});
+
 it('keeps a replacement screen listed while a restart finishes navigating', async () => {
   const navigating = gate();
   const resume = gate();
