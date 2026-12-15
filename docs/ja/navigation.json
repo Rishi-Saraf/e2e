@@ -18,11 +18,9 @@
     "Migrate": "移行",
     "Test API": "テスト API",
     "Project": "プロジェクト",
-    "Browsers": "ブラウザ",
-    "Devices": "デバイス",
     "Browsers and devices": "ブラウザとデバイス",
     "Email": "メール",
-    "API emulators": "API エミュレーター",
+    "Digital twins": "デジタルツイン",
     "Ecosystem": "エコシステム"
   }
 }

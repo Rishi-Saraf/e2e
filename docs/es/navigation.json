@@ -18,11 +18,9 @@
     "Migrate": "Migrar",
     "Test API": "API de pruebas",
     "Project": "Proyecto",
-    "Browsers": "Navegadores",
-    "Devices": "Dispositivos",
     "Browsers and devices": "Navegadores y dispositivos",
     "Email": "Correo electrónico",
-    "API emulators": "Emuladores de API",
+    "Digital twins": "Gemelos digitales",
     "Ecosystem": "Ecosistema"
   }
 }

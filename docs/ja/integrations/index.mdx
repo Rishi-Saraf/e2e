@@ -45,7 +45,30 @@ description: ホスト型ブラウザ・デバイスサービスとの公式連�
     `@e2e-dev/e2b`：モバイル用の Android 16 サンドボックスと、Web 用の Chromium サンドボックス。
   </Card>
   <Card title="Revyl" icon="/images/integrations/revyl.svg" href="/integrations/revyl">
+<<<<<<< HEAD
     `@e2e-dev/revyl`：モバイルターゲット用のホスト型 iOS シミュレーターと Android エミュレーター。アプリは `https` の URL からインストールします。
+=======
+    `@e2e-dev/revyl`：モバイルターゲット用のホスト型 iOS シミュレーターと Android エミュレーター（`https` URL からアプリをインストール）および Web ターゲット用のホスト型 Chrome。
+  </Card>
+</CardGroup>
+
+## メール
+
+<CardGroup cols={2}>
+  <Card title="AgentMail" icon="/images/integrations/agentmail.svg" href="/integrations/agentmail">
+    `agentmail`：テストごとに一時的な AgentMail 受信トレイを用意し、アプリが送信するメールを読み取ります。
+  </Card>
+  <Card title="Resend" icon="/images/integrations/resend.svg" href="/integrations/resend">
+    `resend`：アプリが Resend 経由で送信するメールをテストから読み取ります。
+  </Card>
+</CardGroup>
+
+## デジタルツイン
+
+<CardGroup cols={2}>
+  <Card title="emulate" icon="/images/integrations/emulate.svg" href="/integrations/emulate">
+    `emulate`：GitHub、Stripe、Resend などの API 用ローカルエミュレーターを e2e サービスとして起動します。API キーもネットワークも不要です。
+>>>>>>> deed5568f (docs: split the Integrations sidebar into top-level groups (ENG-1709) (#2739))
   </Card>
 </CardGroup>
 
