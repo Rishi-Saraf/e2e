@@ -80,7 +80,7 @@ export function addMembers<T extends object>(core: T, members: object, what: str
  * The window members of the screen `id` names over `context`, whose engine
  * addresses screens. `id` is an engine id, or `FIRST_SCREEN` for the pinned one.
  */
-function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, keyof Screen> {
+function windowMembers(context: ScreenContext, id: string, onClosed?: () => void): Omit<WindowScreen, keyof Screen> {
   const { engine, steps } = context;
   const { windows } = engine.session;
   const status = async (): Promise<'active' | 'background' | 'closed'> => {
@@ -88,7 +88,10 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
     const { screenId: _screen, ...operation } = engine.operation();
     const { screens, primaryId, activeId } = await windows.list(operation);
     const target = id === FIRST_SCREEN ? primaryId : id;
-    if (!screens.some((screen) => screen.id === target)) return 'closed';
+    if (!screens.some((screen) => screen.id === target)) {
+      onClosed?.();
+      return 'closed';
+    }
     return target === activeId ? 'active' : 'background';
   };
   const read = async (key: 'url' | 'title'): Promise<string> => {
@@ -115,6 +118,7 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
         if ((await status()) === 'closed') return;
         try {
           await windows.close(id, engine.operation());
+          onClosed?.();
         } catch (error) {
           // It closed between the listing and the call, by itself or through a second close().
           if ((await status()) !== 'closed') throw error;
@@ -266,22 +270,46 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
   const { engine, steps } = base;
   const { windows } = engine.session;
 
-  // One object per screen for the whole attempt, so a test can compare the screens two calls gave.
-  const held = new Map<string, WindowScreen>();
-  const screenOf = (listed: EngineScreen): WindowScreen => {
-    let screen = held.get(listed.id);
-    if (screen === undefined) {
-      const screenContext: ScreenContext = { ...base, engine: engine.onScreen(listed.id) };
-      screen = buildScreen<WindowScreen>(screenContext, parts.screenExtension, parts.lifecycle, windowMembers(screenContext, listed.id));
-      held.set(listed.id, screen);
-    }
+  // Build engine extensions once per open screen, even if the caller drops its reference.
+  const open = new Map<string, WindowScreen>();
+
+  // A late listing can still name a closed screen. Return the caller's object without keeping it alive again.
+  const retired = new Map<string, WeakRef<WindowScreen>>();
+  const collected = new FinalizationRegistry<string>((id) => {
+    if (retired.get(id)?.deref() === undefined) retired.delete(id);
+  });
+  /** Preserve identity only while a caller can still compare the screen. */
+  const retire = (id: string): void => {
+    const screen = open.get(id);
+    if (screen === undefined) return;
+    open.delete(id);
+    retired.set(id, new WeakRef(screen));
+    collected.register(screen, id);
+  };
+
+  /** Only retire screens known before the listing started. A new tab can open while it is pending. */
+  const list: typeof windows.list = async (operation) => {
+    const missing = new Set(open.keys());
+    const listed = await windows.list(operation);
+    for (const screen of listed.screens) missing.delete(screen.id);
+    for (const id of missing) retire(id);
+    return listed;
+  };
+
+  const screenOf = ({ id }: EngineScreen): WindowScreen => {
+    const known = open.get(id) ?? retired.get(id)?.deref();
+    if (known !== undefined) return known;
+    const screenContext: ScreenContext = { ...base, engine: engine.onScreen(id) };
+    const members = windowMembers(screenContext, id, () => retire(id));
+    const screen = buildScreen<WindowScreen>(screenContext, parts.screenExtension, parts.lifecycle, members);
+    open.set(id, screen);
     return screen;
   };
 
   return {
     async screens(match?: ScreenMatcher): Promise<readonly WindowScreen[]> {
       checkMatcher('context.screens', match);
-      return (await windows.list(engine.operation())).screens.filter((each) => matches(each, match)).map(screenOf);
+      return (await list(engine.operation())).screens.filter((each) => matches(each, match)).map(screenOf);
     },
     waitForScreen(what: (() => Promise<void>) | ScreenMatcher, options?: ActionOptions): Promise<WindowScreen> {
       const match = typeof what === 'function' ? undefined : what;
@@ -297,7 +325,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         const deadline = engine.deadline(options?.timeout);
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
-          const before = new Set((await windows.list(engine.operationWithin(deadline))).screens.map((each) => each.id));
+          const before = new Set((await list(engine.operationWithin(deadline))).screens.map((each) => each.id));
           await what();
           wanted = (each) => !before.has(each.id);
         } else {
@@ -306,7 +334,7 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
         let last: readonly EngineScreen[] = [];
         for (;;) {
           let cut: unknown;
-          const listed = await windows.list(engine.operationWithin(deadline)).catch((error: unknown) => {
+          const listed = await list(engine.operationWithin(deadline)).catch((error: unknown) => {
             // A listing that could not be read yet is this call still waiting, and at the deadline its cause: not a failure of its own.
             if (asEngineError(error)?.retryable !== true && deadline.remaining() > 0) throw error;
             cut = error;

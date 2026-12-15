@@ -190,8 +190,9 @@ const [receipt] = await context.screens({ title: /^Receipt/ });
   `RegExp` is tested against it.
 - `url` picks them by URL the same way. A desktop window has no URL and
   matches none.
-- The same screen is the same object for the whole test, so `===` compares
-  two results.
+- The same window returns the same screen object, so you can compare
+  results with `===`. After a window closes, JavaScript can reclaim its
+  screen object once you drop your references, even if the context stays open.
 
 | Throws | When |
 | --- | --- |
