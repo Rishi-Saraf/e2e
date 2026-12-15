@@ -201,7 +201,7 @@ export class Recorder {
 
   private call(method: object, receiver: object | undefined, text: string, args: unknown[]): unknown {
     if (this.turn === 'cut') return PARKED;
-    const spelled = (line: boolean): string => `${text}(${args.map((arg) => this.spell(arg, 0, line)).join(', ')})`;
+    const spelled = (line: boolean): string => `${text}(${args.map((arg, index) => this.spell(arg, 0, line, index === 1 && text.startsWith('request.'))).join(', ')})`;
     const called = spelled(false);
     const recording = this.turn === 'running' && insideFunction.getStore() === undefined;
     // Asked before the call runs: a line the call itself makes, as a poll's read is, does not run alongside it.
@@ -329,7 +329,7 @@ export class Recorder {
   }
 
   /** An argument as a test would write it. */
-  private spell(value: unknown, depth: number, byName = false): string {
+  private spell(value: unknown, depth: number, byName = false, requestOptions = false): string {
     if (typeof value === 'string' && byName) {
       const named = this.named(value);
       if (named !== undefined) return named;
@@ -360,7 +360,17 @@ export class Recorder {
     const entries = Object.entries(value).filter(([, item]) => item !== undefined);
     // `__proto__: x`, quoted or not, sets the prototype of a literal; only a computed key makes it an own property.
     const keyOf = (key: string): string => (key === '__proto__' ? "['__proto__']" : IDENTIFIER.test(key) ? key : JSON.stringify(key));
-    return `{ ${entries.map(([key, item]) => `${keyOf(key)}: ${this.spell(item, depth + 1, byName)}`).join(', ')} }`;
+    const fields = entries.map(([key, item]) => {
+      // Only request options give pairs this meaning. A JSON payload can have its own headers array.
+      if (requestOptions && key === 'headers' && Array.isArray(item)) {
+        const pairs = item.map((entry: unknown) => Array.isArray(entry) && entry.length === 2
+          ? `[${this.spell(entry[0], depth + 3)}, ${this.spell(entry[1], depth + 3, byName)}]`
+          : this.spell(entry, depth + 2, byName));
+        return `headers: [${pairs.join(', ')}]`;
+      }
+      return `${keyOf(key)}: ${this.spell(item, depth + 1, byName)}`;
+    });
+    return `{ ${fields.join(', ')} }`;
   }
 }
 

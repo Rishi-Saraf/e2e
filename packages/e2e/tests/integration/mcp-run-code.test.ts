@@ -534,6 +534,11 @@ return { status: created.status, ok: created.ok, statusText: created.statusText,
     const named = await runCode("await request.get('/api/flags', { params: new URLSearchParams({ admin: 'admin' }), headers: new Headers({ admin: 'admin' }) });");
     expect(named.text).toMatch(/\{ params: new URLSearchParams\(\[\['admin', credentials\.user\('admin'\)\.username\]\]\), headers: new Headers\(\[\['admin', credentials\.user\('admin'\)\.username\]\]\) \}\);\n/);
 
+    const entries = await runCode("await request.post('/api/flags', { headers: [['admin', 'admin']], json: { headers: [['admin', 'admin']] } });");
+    expect(entries.isError, entries.text).toBe(false);
+    const username = "credentials.user('admin').username";
+    expect(entries.text).toContain(`headers: [['admin', ${username}]], json: { headers: [[${username}, ${username}]] }`);
+
     // A read of the response by itself shows its value, and stays out of the draft.
     const read = await runCode("const found = await request.get('/api/flags');\nawait found.json();");
     expect(read.text).toMatch(/2\. await get\d+\.json\(\); -> \{"betaBoard":false\}\n/);
