@@ -430,7 +430,7 @@ describe('HandleSession pending error events', () => {
       }),
     });
     fail = opened.fail;
-    await expect(opened.session.app.reset({ ...OP, signal: caller.signal })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(opened.session.app.reset({ ...OP, signal: caller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
     await expect(opened.session.settle(OP)).rejects.toBe(broke);
     const abandoned: EngineCall = { ...OP, signal: AbortSignal.abort() };
     const steps: EngineStepFactory = (_options, run) => (...args) => run(abandoned, ...args);

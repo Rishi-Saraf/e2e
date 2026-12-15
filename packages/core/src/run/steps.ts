@@ -10,7 +10,7 @@ import { readRecordedModel } from '../cache/trace-fields.ts';
 import { bound } from '../internal/text.ts';
 import { markAbandonedRejection, relocateStack } from '../internal/abandoned.ts';
 import { withAiTraceStep } from '../internal/ai-trace.ts';
-import { asEngineError, classifyError, redactErrorDetails, serializeError, TestError, withHint, type SerializedError } from '../internal/errors.ts';
+import { asEngineError, classifyError, redactErrorDetails, serializeError, TestError, TestTimeoutError, withHint, type SerializedError } from '../internal/errors.ts';
 import { timestamp } from '../internal/ids.ts';
 import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
@@ -999,7 +999,8 @@ export class StepRecorder {
       record.durationMs = Date.now() - startedMs;
       const failed = classifyError(cause);
       // A step that fails as its phase's deadline arrives lost to the deadline: it is cut, as the timeout cuts a step still running.
-      const cut = failed.code !== 'CANCELLED' && this.phaseTimeout?.timeOutIfDue() === true ? cancelledError(failure ?? cause) : undefined;
+      const timedOut = failed.code !== 'CANCELLED' && this.phaseTimeout?.timeOutIfDue() === true;
+      const cut = timedOut ? (signal?.reason instanceof TestTimeoutError ? signal.reason : cancelledError(failure ?? cause)) : undefined;
       const error = cut ?? failed;
       record.status = failedStatus(error, cause);
       record.error = serializeError(error, { projectRoot: this.projectRoot, redact: this.redact });

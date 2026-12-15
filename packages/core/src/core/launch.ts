@@ -102,6 +102,8 @@ export interface PreparedEngine<E extends LaunchEngine> extends AsyncDisposable 
 export function prepare<E extends LaunchEngine>(engine: E, options: PrepareOptions = {}): PreparedEngine<E> {
   checkEngine(engine, 'prepare');
   rejectUnknownOptions('prepare', options, RUNTIME_KEYS);
+  const settings = { ...options };
+  const resolved = resolveLaunchConfig(engine, settings);
   const startup = new AbortController();
   const startupCleanup: ClosingFailure[] = [];
   const opening = new Map<Promise<Context>, AbortController>();
@@ -111,13 +113,27 @@ export function prepare<E extends LaunchEngine>(engine: E, options: PrepareOptio
 
   const open = async (client: ContextOptions): Promise<Context> => {
     if (closing !== undefined) throw cancelledError();
-    const { signal } = client;
+    const { signal, overrides } = client;
+    const { target } = resolved;
+    try {
+      checkLaunchName(client.name);
+      if (client.storage !== undefined) restorableStorage('launch()', client.storage, target);
+      // Only the shared declaration determines the runtime's app identity.
+      if (overrides !== undefined) checkTargetApp(target.name, engine, target.app.declared, overrides);
+    } catch (cause) {
+      throw redactOpeningError(cause);
+    }
     if (started === undefined) {
-      const resolved = resolveLaunchConfig(engine, options, client);
-      started = startFamily(options, resolved, { signal: startup.signal, errors: startupCleanup }).then((family) => {
-        running = family;
-        return family;
-      });
+      started = startFamily(settings, resolved, { signal: startup.signal, errors: startupCleanup }).then(
+        (family) => {
+          running = family;
+          return family;
+        },
+        (cause: unknown) => {
+          if (isE2EError(cause) && cause.retryable) started = undefined;
+          throw cause;
+        },
+      );
     }
     const startupSignal = signal ? AbortSignal.any([signal, startup.signal]) : startup.signal;
     const family = await withAbort(started, startupSignal, cancelledError);
@@ -139,11 +155,14 @@ export function prepare<E extends LaunchEngine>(engine: E, options: PrepareOptio
       if (!running) startup.abort();
       for (const controller of opening.values()) controller.abort(contextDisposed());
       const family = await started?.catch(() => undefined);
-      if (!family) return throwClosingErrors(startupCleanup, 'closing the prepared engine');
+      if (!family) {
+        resolved.withdrawSecrets();
+        return throwClosingErrors(startupCleanup, 'closing the prepared engine');
+      }
       await Promise.allSettled(opening.keys());
       const results = await Promise.allSettled([...family.open].map((own) => closeContext(family, own)));
       const errors: ClosingFailure[] = results.flatMap((result) => result.status === 'rejected' ? classifyErrors(result.reason) : []);
-      errors.push(...await disposeFamily(family));
+      errors.push(...startupCleanup, ...await disposeFamily(family));
       throwClosingErrors(errors, 'closing the prepared engine');
     });
     return closing;
@@ -224,8 +243,13 @@ interface ContextLifetime {
 
 type LaunchConfig = { target: ResolvedTarget; config: ResolvedConfig; withdrawSecrets: () => void };
 
-/** Validate storage before memoizing startup or provisioning anything. */
-function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { storage, overrides }: ContextOptions): LaunchConfig {
+/** Check again after startup in case a sibling learned a secret while this client waited. */
+function checkLaunchName(name: string | undefined): void {
+  if (name && processSecrets.redact(name) !== name) throw new TestError('INVALID_ARGUMENT', 'launch() name must not contain a secret');
+}
+
+/** Only a dedicated runtime takes its client's overrides into account. */
+function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, client?: ContextOptions): LaunchConfig {
   if (options.app !== undefined) checkLaunchApp(options.app);
   const { timeout } = options;
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout <= 0 || timeout > MAX_TIMER_MS)) {
@@ -247,7 +271,7 @@ function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { st
     const auth = resolveSecrets(secrets === undefined ? {} : { secrets }, env, passwords);
     // Validation can echo a value from the app or the client overrides.
     withdrawSecrets = shareLaunchSecrets(auth.allSecrets);
-    const declaredApp = checkTargetApp(platform, engine, { ...structuredClone(app), basicAuth }, overrides);
+    const declaredApp = checkTargetApp(platform, engine, { ...structuredClone(app), basicAuth }, client?.overrides);
     const target = { name: platform, platform, engine, app: resolveApp(declaredApp) };
     if (target.app.portRequest) throw new ConfigurationError('INVALID_CONFIG', 'launch requires an app URL with a fixed port');
     checkBasicAuthSecrets([target], auth.secrets, auth.credentials);
@@ -257,7 +281,8 @@ function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { st
     }
     const ci = isCiMode(env);
     const { cache } = resolveCacheConfig(options.cache ?? 'off', ci, projectRoot, {}, env);
-    if (storage !== undefined) restorableStorage('launch()', storage, target);
+    checkLaunchName(client?.name);
+    if (client?.storage !== undefined) restorableStorage('launch()', client.storage, target);
     return {
       target, withdrawSecrets,
       config: {
@@ -298,10 +323,12 @@ async function startFamily(
     return { host, hostId, output, withdrawSecrets, recordings, timeout, open: new Set(), lostCleanups: [] };
   } catch (cause) {
     await output?.remove();
-    withdrawSecrets();
-    if ('client' in owner && cleanup.length > 0) {
-      const errors = cleanup.map(({ category, code, message }) => new E2EError(category, code, message));
-      throw launchFailure(cause, errors);
+    if ('client' in owner) {
+      withdrawSecrets();
+      if (cleanup.length > 0) {
+        const errors = cleanup.map(({ category, code, message }) => new E2EError(category, code, message));
+        throw launchFailure(cause, errors);
+      }
     }
     throw cause;
   }
@@ -363,7 +390,7 @@ function contextDisposed(): E2EError {
 async function openSession(family: Family, own: ContextLifetime, options: ContextOptions): Promise<Context> {
   const { config, target } = family.host;
   const { storage, signal = NEVER_ABORTS } = options;
-  if (options.name && processSecrets.redact(options.name) !== options.name) throw new TestError('INVALID_ARGUMENT', 'launch() name must not contain a secret');
+  checkLaunchName(options.name);
   const dispose = (): Promise<void> => closeContext(family, own);
   // Preparation can take long enough for a Blob to expire. Check again here and once more as it restores.
   const restored = storage === undefined ? undefined : restoredStorage('launch()', storage, target);

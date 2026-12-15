@@ -1345,8 +1345,10 @@ validate(app, { fileApp }) {
   it. The password reaches [`launch`](#lifecycle).
 - `@e2e-dev/web` requires `url`; `@e2e-dev/mobile` requires `bundleId` or
   `appPath` and refuses `url`.
-- Standalone launch passes the first client's `options.overrides` here
-  before startup. Validate them without changing shared runtime defaults.
+- `prepare()` validates the app without overrides and uses that result for
+  the shared app identity. Each standalone `launch()` passes its own
+  `options.overrides` here when supplied. Validate them without changing
+  shared runtime defaults.
 - `options.fileApp` is set when the app's `url` names a file on the
   runner's disk. Core allows one by default and checks every file navigation
   against that disk, so refuse it here on a surface that cannot read that

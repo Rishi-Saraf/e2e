@@ -59,8 +59,8 @@ export function engineCall(operation: EngineCall): { readonly call: EngineCall; 
   let timer: ReturnType<typeof setTimeout> | undefined;
   if (operation.timeoutMs <= 0) timeout.abort(callTimeoutReason(operation.timeoutMs));
   else if (operation.timeoutMs <= MAX_TIMER_MS) {
+    // A standalone program awaiting a hung engine may have no other active handles.
     timer = setTimeout(() => timeout.abort(callTimeoutReason(operation.timeoutMs)), operation.timeoutMs);
-    timer.unref?.();
   }
   const call: EngineCall = {
     signal: AbortSignal.any([operation.signal, timeout.signal]),

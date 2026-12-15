@@ -164,6 +164,8 @@ The default timeout of one operation, in milliseconds. Without it:
 | An agent step | 120000, or the call's own `timeout` |
 
 `timeout` sets the first three rows. Pass an integer from 1 to 2,147,483,647 milliseconds. There is no context deadline.
+Core stops waiting at the operation timeout even if the engine ignores cancellation.
+An action already sent to the app can still take effect.
 
 <a id="onevent" />
 
@@ -202,10 +204,12 @@ await using context = await launch(web(), {
 
 #### `prepare`
 
-`prepare(engine, options?)` synchronously returns a `PreparedEngine`. The first
-`launch()` starts the engine. If startup fails, close the prepared engine and
-call `prepare()` again. By default, local `web()` contexts share a
-browser process and have separate cookies and local storage.
+`prepare(engine, options?)` checks the shared settings and synchronously
+returns a `PreparedEngine`. The first `launch()` starts the engine. If startup
+fails with `error.retryable === true`, call `launch()` again on the same
+prepared engine. For other startup failures, close it and call `prepare()`
+again. Local `web()` contexts share a browser process by default and have
+separate cookies and local storage.
 
 ```ts
 import { launch, prepare } from '@e2e-dev/core';
@@ -220,8 +224,8 @@ await using bob = await launch(browser, { name: 'bob', overrides: { locale: 'de-
 `launch(browser, client)` accepts only `name`, `storage`, `signal` and
 `overrides` (`ContextOptions`). Pass all other [launch options](#launch),
 including `app`, `agents` and `headed`, once to `prepare()` (`PrepareOptions`).
-The first launch resolves those settings for every client. To change
-them, prepare another engine.
+Each launch checks its own `overrides`. To change shared settings, prepare
+another engine.
 
 A prepared engine stays open between launches, even after all its contexts
 close. `await browser.dispose()` closes any remaining contexts and releases
@@ -230,7 +234,8 @@ several parallel launches fails.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | The first argument isn't an engine, or the settings include a client or unknown option. |
+| `INVALID_ARGUMENT` | The first argument isn't an engine, the timeout is invalid, or the settings include a client or unknown option. |
+| `INVALID_CONFIG` | The app or another shared setting is invalid. |
 | `AggregateError` | `dispose()` encounters cleanup failures, including any left by a failed launch. |
 
 <a id="secret" />

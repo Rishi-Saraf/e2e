@@ -361,7 +361,7 @@ export interface EngineAppDeclaration {
 
 /** Handed to `validate` beside the declaration. */
 export interface EngineValidateOptions {
-  /** Check the first standalone client's input before a shared runtime acquires resources. */
+  /** Check each standalone client's overrides before opening its handle. */
   readonly overrides?: object | undefined;
   /**
    * The `url` names a file on the runner's disk. Refuse it if this surface

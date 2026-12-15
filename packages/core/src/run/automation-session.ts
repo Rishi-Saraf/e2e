@@ -184,11 +184,18 @@ export async function launchSession(
     recordFailure(timeout, 'body');
     end.abort(timeout);
   };
-  // An engine that ignores its operation's timeout, or a model call, must not
-  // outlive a bounded session's deadline. One tick after it, so an operation
-  // that honors the deadline reports its own failure first. A session with no
-  // deadline sets no timer.
-  const remaining = deadline.remaining() + 1;
+  // A call capped by the session can hit its own timer first. Both clocks
+  // count whole milliseconds, so the timer can fire one millisecond early.
+  if (options.timeoutMs !== undefined) {
+    steps.timedBy({
+      timeOutIfDue() {
+        if (deadline.remaining() > 1 || attemptSignal.aborted) return false;
+        expire();
+        return true;
+      },
+    });
+  }
+  const remaining = deadline.remaining();
   const expiry = remaining <= MAX_TIMER_MS ? setTimeout(expire, remaining) : undefined;
   expiry?.unref();
   let cancelled = false;

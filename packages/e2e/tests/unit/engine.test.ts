@@ -268,6 +268,22 @@ describe('createHandleSession', () => {
     ]);
   });
 
+  it('times out engine calls that ignore their signal', async () => {
+    const hang = () => new Promise<never>(() => undefined);
+    const session = await sessionOver({
+      actions: { kinds: ['tap'] }, perform: hang, observe: hang, locate: hang, navigate: hang,
+      keyboard: { type: hang, press: hang },
+    });
+    const operation = { ...OP, timeoutMs: 20 };
+    await Promise.all([
+      session.perform({ id: 'n1', revision: 'b1' }, { kind: 'tap' }, operation),
+      session.observe(operation),
+      session.locateNodes(ROWS, operation),
+      session.app.navigate('/example', operation),
+      session.keyboard.press('Enter', operation),
+    ].map((call) => expect(call).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false })));
+  });
+
   it('closes tabs one at a time, so two closes at once leave one tab open', async () => {
     const open = [{ id: 's1', title: 'One' }, { id: 's2', title: 'Two' }];
     const closed: string[] = [];
@@ -466,15 +482,13 @@ describe('createHandleSession', () => {
 
 describe("a handle's facts", () => {
   afterEach(() => {
-    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it('give up on a handle whose info() ignores its budget, and the open still succeeds', async () => {
-    const budget = new AbortController();
-    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => (ms === 5000 ? budget.signal : new AbortController().signal));
+    vi.useFakeTimers();
     const opening = sessionOver({ info: () => new Promise<never>(() => undefined) });
-    await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(5000));
-    budget.abort();
+    await vi.advanceTimersByTimeAsync(5_000);
     const session = await opening;
     expect(session.environment.read((text) => text)).toBeUndefined();
     await session.close(OP);

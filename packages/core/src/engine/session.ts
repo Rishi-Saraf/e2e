@@ -343,7 +343,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       what: string,
       receiver: (current: EngineSessionHandle) => Owner | undefined,
       member: (owner: Owner) => ((...args: [...A, EngineCall]) => Promise<R>) | undefined,
-      { steps = true, read, bound = false }: { steps?: boolean; bound?: boolean; read?: (result: R) => Promise<R> } = {},
+      { steps = true, read }: { steps?: boolean; read?: (result: R) => Promise<R> } = {},
     ) =>
     async (operation: SessionCall, ...args: A): Promise<R> => {
       const owner = receiver(requireHandle());
@@ -355,7 +355,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const { call, done } = engineCall(operation);
       try {
         const run = () => Reflect.apply(invoke, owner, [...args, call]);
-        const result = await (bound ? raceAbort(run, call.signal, what) : run());
+        const result = await raceAbort(run, call.signal, what);
         return read === undefined ? result : await read(result);
       } catch (cause) {
         if (step) pending.throwOver(cause, operation.signal);
@@ -395,11 +395,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const onHandle = (current: EngineSessionHandle) => current;
-  const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list, { bound: true });
+  const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list);
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
   const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
-  const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title, { bound: true });
+  const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title);
   const locateRaw = guard('locators (screen)', onHandle, (h) => h.locate);
   const observeRaw = guard('observation', onHandle, (h) => h.observe);
   const viewportIntersectionRaw = guard('viewport geometry (toBeInViewport)', onHandle, (h) => h.measureViewportIntersection);
@@ -427,8 +427,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    */
   const readFacts = async (signal: AbortSignal): Promise<void> => {
     if (handle?.info === undefined || ended) return;
-    const bounded = AbortSignal.any([signal, AbortSignal.timeout(INFO_BUDGET_MS)]);
-    const facts = await raceAbort(() => infoRaw({ signal: bounded, timeoutMs: INFO_BUDGET_MS, origin: 'test' }), bounded, 'reading handle facts').catch(() => undefined);
+    const facts = await infoRaw({ signal, timeoutMs: INFO_BUDGET_MS, origin: 'test' }).catch(() => undefined);
     if (facts !== undefined) environment.push(facts);
   };
 
@@ -474,7 +473,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     get hasOpen() {
       return handle?.openApp !== undefined;
     },
-    open: guard('opening the app', onHandle, (h) => h.openApp, { bound: true }),
+    open: guard('opening the app', onHandle, (h) => h.openApp),
     close: guard('closing the app', onHandle, (h) => h.closeApp),
     navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
     back: guard('back navigation', onHandle, (h) => h.back),
@@ -869,7 +868,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       get hasUrl() {
         return handle?.screens?.url !== undefined;
       },
-      url: guard('screen URL', (h) => h.screens, (screens) => screens.url, { bound: true }),
+      url: guard('screen URL', (h) => h.screens, (screens) => screens.url),
       async title(operation) {
         if (handle?.screens?.title !== undefined) return screenTitle(operation);
         const listed = await listWindows(operation);

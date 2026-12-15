@@ -626,6 +626,7 @@ export class LocatorEngine {
     try {
       root = await this.session.rootRef(this.operationWithin(deadline));
     } catch (cause) {
+      if (asEngineError(cause)?.code === 'OPERATION_TIMEOUT') return fail(this.lateAction(action.kind, 'the screen'));
       return fail(translateLocatorError(cause));
     }
     if (deadline.expired()) return fail(this.lateAction(action.kind, 'the screen'));
