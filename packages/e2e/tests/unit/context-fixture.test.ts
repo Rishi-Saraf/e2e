@@ -325,6 +325,20 @@ describe('context.waitForScreen', () => {
     expect(await Promise.race([result, 'pending'])).toBe('Just in time');
   });
 
+  it('reports the last in-time titles when the final listing runs out of time reading them', async () => {
+    const { context, windows } = await timedWindow();
+    windows.add('Receipt');
+    let reads = 0;
+    windows.relist((open) => {
+      if (++reads === 1) return open;
+      vi.setSystemTime(Date.now() + 40);
+      return open.map((each) => ({ ...each, title: '' }));
+    });
+    const result = failure(() => context.waitForScreen({ title: 'Refund' }, { timeout: 60 }));
+    await vi.advanceTimersByTimeAsync(60);
+    expect(await result).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('open: "Main", "Receipt"') });
+  });
+
   it('does not start the trigger when the first listing used up the timeout', async () => {
     const { context, windows } = await timedWindow();
     windows.relist((open) => {

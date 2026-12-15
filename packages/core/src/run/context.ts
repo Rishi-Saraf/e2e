@@ -332,10 +332,11 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
             cut = error;
             return undefined;
           });
-          const found = listed?.screens.find(wanted);
-          last = listed?.screens ?? last;
           const now = Date.now();
+          // An out-of-time listing can have blank titles. Keep the last completed listing for the error.
           if (deadline.expired(now)) break;
+          last = listed?.screens ?? last;
+          const found = listed?.screens.find(wanted);
           if (found !== undefined) return screenOf(found);
           await sleep(pollDelay(now - startedMs, deadline.remaining(now)), engine.signal);
         }

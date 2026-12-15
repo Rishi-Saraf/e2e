@@ -141,7 +141,7 @@ export function pollDelay(elapsedMs: number, remainingMs = Infinity): number {
   // A strict deadline leaves no time to read at expiry. Reserve one poll gap for the last read.
   const delay = Math.min(next - elapsedMs, POLL_INTERVAL_MS);
   if (remainingMs >= 2 * MIN_POLL_GAP_MS) return Math.min(delay, remainingMs - MIN_POLL_GAP_MS);
-  return Math.min(delay, remainingMs);
+  return remainingMs;
 }
 
 /**
