@@ -31,6 +31,18 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
     await expect(screen.getByLabel('Terminal font')).toHaveCount(0);
   });
 
+  test('matches overlapping label references independently in either order', async ({ screen }) => {
+    await screen.navigate(content(`
+      <div id="whole" aria-label="Group">First <span id="part">Second</span></div>
+      <input id="forward" aria-labelledby="whole part">
+      <input id="reverse" aria-labelledby="part whole">
+    `));
+    await expect(screen.getByLabel('Second')).toHaveCount(2);
+    await expect(screen.getByLabel('First Second')).toHaveCount(2);
+    await expect(screen.getByRole('textbox', 'Group Second')).toHaveAttribute('id', 'forward');
+    await expect(screen.getByRole('textbox', 'Second Group')).toHaveAttribute('id', 'reverse');
+  });
+
   test('preserves native labels and distinguishes missing references from empty targets', async ({ screen }) => {
     await screen.navigate(content(`
       <span id="empty"></span><span id="title">Title</span>

@@ -675,7 +675,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         contentNameOf(target, styleOf(target), {
           inReference: true,
           hiddenAllowed: isReferenceHidden(target),
-          visited: walk.visited,
+          // A role has one name, but overlapping label targets must each supply their full text.
+          visited: walk.accessible ? walk.visited : new Set(walk.visited),
           accessible: walk.accessible,
           fromContent: false,
         }),
