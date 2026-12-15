@@ -292,6 +292,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   }
   const memories = new Map<string, ScreenMemory>();
   const pendingWindows = new Set<Set<string>>();
+  let issuedListing = 0;
+  let latestListing = 0;
   let primary: string | undefined;
   /** The session holds a stable identity for each open screen. */
   const screenMemory = (key: string): ScreenMemory => {
@@ -306,10 +308,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const memory = (operation: EngineCall): ScreenMemory => screenMemory(operation.screenId ?? ACTIVE_SCREEN);
 
   /** A delayed open or listing may return a window that closed while it was in flight. */
-  const windowOf = (screen: EngineScreen, closed: Set<string>): EngineScreen => {
+  const windowOf = (screen: EngineScreen, closed: Set<string>, current = true): EngineScreen => {
     const { id } = checkScreen(screen);
-    const live = pendingWindows.has(closed) && !closed.has(id);
-    return sessionWindow(screen, live ? screenMemory(id).identity : {});
+    const live = current && pendingWindows.has(closed) && !closed.has(id);
+    return sessionWindow(screen, live ? screenMemory(id).identity : memories.get(id)?.identity ?? {});
   };
 
   /** Remember closed ids only until the calls that might still return them finish. */
@@ -318,11 +320,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     memories.delete(id);
   };
 
-  /** A successful close, reset, restart or storage restore ends the lifetime of every window. */
-  const forgetWindows = (): void => {
-    pendingWindows.clear();
-    for (const key of memories.keys()) if (key !== ACTIVE_SCREEN && key !== FIRST_SCREEN) forget(key);
-    primary = undefined;
+  /** A restart can expose new windows before navigation completes. Retire only the previous app. */
+  const forgetWindows = (previous?: { ids: Set<string>; pending: Set<string>[] }): void => {
+    for (const call of previous?.pending ?? pendingWindows) pendingWindows.delete(call);
+    for (const key of previous?.ids ?? memories.keys()) {
+      if (key !== ACTIVE_SCREEN && key !== FIRST_SCREEN) forget(key);
+    }
+    if (primary !== undefined && (previous === undefined || previous.ids.has(primary))) primary = undefined;
   };
 
   /** Drops what is remembered of the screens `listed` no longer holds; the calls that name no screen keep theirs. */
@@ -504,8 +508,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.openApp !== undefined;
     },
     async open(operation, openOptions) {
+      const previous = typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true
+        ? { ids: new Set(memories.keys()), pending: [...pendingWindows] }
+        : undefined;
       await openApp(operation, openOptions);
-      if (typeof openOptions === 'object' && openOptions !== null && 'restart' in openOptions && openOptions.restart === true) forgetWindows();
+      if (previous !== undefined) forgetWindows(previous);
     },
     async close(operation) {
       await closeApp(operation);
@@ -714,13 +721,17 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   /** The open screens with the first one at the front, the rest in the engine's order. */
   const listWindows = async (operation: SessionCall): Promise<EngineScreenList> => {
     // A listing cannot tell us about a window that opened after the call began.
+    const sequence = ++issuedListing;
     const before = [...memories.keys()];
     const closed = new Set<string>();
     pendingWindows.add(closed);
     try {
       const list = await retryListing(listScreensRaw, operation);
-      const listed = list.screens.map((screen) => windowOf(screen, closed));
-      if (pendingWindows.has(closed)) {
+      // Return stale results to their caller without replacing a newer view of the open windows.
+      const current = sequence > latestListing && pendingWindows.has(closed);
+      const listed = list.screens.map((screen) => windowOf(screen, closed, current));
+      if (current) {
+        latestListing = sequence;
         primary = list.primaryId;
         forgetClosedScreens(list, before, closed);
       }

@@ -117,7 +117,7 @@ it.each(['primary close', 'restart', 'reset', 'storage'])('releases windows on %
   expect(context.screen).toBe(fixtures.screen);
 });
 
-it.each(['close', 'restore'])('does not resurrect a popup during a delayed first listing across %s', async (route) => {
+it.each(['close', 'restore', 'self-close'])('does not resurrect a popup during a delayed first listing across %s', async (route) => {
   const fake = createFakeEngine({ screens: { open: true }, storage: true });
   const windows = fake.screens!;
   const hooksFor = windows.hooksFor;
@@ -146,9 +146,13 @@ it.each(['close', 'restore'])('does not resurrect a popup during a delayed first
   const race = async () => {
     const pending = context.screens();
     await started.promise;
-    if (route === 'restore') {
+    if (route !== 'close') {
       try {
-        await context.storage.set(await context.storage.get());
+        if (route === 'restore') await context.storage.set(await context.storage.get());
+        else {
+          windows.relist((open) => open.filter((screen) => screen.title !== 'Popup'));
+          await context.screens();
+        }
       } finally {
         resume.open();
       }
@@ -249,4 +253,28 @@ it('reuses the pinned viewport root after a restart', async () => {
   await session.app.open(call, { restart: true });
   expect(await session.rootRef(call)).toEqual(root);
   expect(observations).toBe(1);
+});
+
+it('keeps a replacement screen listed while a restart finishes navigating', async () => {
+  const navigating = gate();
+  const resume = gate();
+  const fake = createFakeEngine({
+    screens: {},
+    navigation: true,
+    async onNavigate() {
+      navigating.open();
+      await resume.promise;
+    },
+  });
+  const { session, fixtures } = await attemptFixtures(fake.engine, { app: { url: 'https://example.test' } });
+  const context = fixtures.context as TestWindowContext;
+  const operation = { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' as const };
+  const restart = session.app.open(operation, { restart: true });
+  await navigating.promise;
+  fake.screens!.add('Replacement');
+  const [ref] = (await context.screens({ title: 'Replacement' })).map((screen) => new WeakRef(screen));
+  resume.open();
+  await restart;
+  await collect();
+  expect(ref!.deref()).toBe((await context.screens({ title: 'Replacement' }))[0]);
 });
