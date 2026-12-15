@@ -58,9 +58,11 @@ export default defineConfig({
           // processes, and worker processes, and starving them of CPU produces
           // timeouts indistinguishable from product failures. Vitest 4 requires
           // projects with different maxWorkers to run in separate groups.
-          // CI's runners take 3. Locally, all but two cores, up to 16, measured
-          // fastest with no such timeouts on an 18-core machine.
-          maxWorkers: process.env['CI'] ? 3 : Math.max(1, Math.min(16, availableParallelism() - 2)),
+          // CI's runners take 3. Locally, six test groups share the cores, so machines
+          // below 12 cores get half of them, rising to 16 workers on 18 cores.
+          maxWorkers: process.env['CI']
+            ? 3
+            : Math.min(16, Math.max(1, Math.floor(availableParallelism() / 2), availableParallelism() * 2 - 20)),
           minWorkers: 1,
           sequence: { groupOrder: 1 },
         },
