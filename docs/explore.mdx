@@ -207,6 +207,44 @@ Without `--target`, explore uses the first target.
 An agent that runs on [your coding agent](/subscriptions#use-your-coding-agent)
 explores on it and needs no model.
 
+## Leave out findings you already reviewed
+
+A run doesn't know which findings an earlier run reported. List the ones your
+team dismissed in the [`context`](/reference/config#context) of an agent, and
+explore as that agent with `--agent explorer`:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'The catalog lists books. A backorder is a book sold before it is in stock.';
+
+const reviewed = `
+Already reviewed by the team. Do not report these again unless the app now
+behaves clearly differently or worse, and then say what changed:
+- /catalog: a book shows a negative stock count (intended: backorders)
+- /checkout: "Recieve" is misspelled on the newsletter label (already filed)
+`;
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    explorer: { model: gateway('openai/gpt-6-luna-fast'), context: `${vocabulary}\n${reviewed}` },
+  },
+} satisfies E2EConfig;
+```
+
+- Agents don't inherit from `default`, so `explorer` repeats the shared
+  vocabulary before the list.
+- Name the screen and the reason. An entry that is too broad hides real bugs.
+- The list guides the model and filters nothing, so a finding can still
+  return.
+- For a long list, raise
+  [`maxContextBytes`](/reference/config#maxcontextbytes) and
+  [`maxInputTokens`](/reference/config#maxinputtokens) together.
+
 ## Explore from code
 
 To start an exploration from your own code, with a config value,
