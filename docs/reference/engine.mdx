@@ -1756,9 +1756,10 @@ async locate(expression) {
   `true` for: one out of the accessibility tree that still renders, as under
   `aria-hidden` on the web. Other query kinds and `visible` still keep it.
 - With `labels`, a `label` query matches the strings the callback returns for
-  a node instead of its `name`. On the web, that includes `aria-label`, each
-  `aria-labelledby` target, and each associated `<label>`, so a button named
-  by its own text doesn't match. It also keeps every match instead of only the
+  a node instead of its `name`. On the web, exact queries match each associated
+  `<label>` and the text of each resolved `aria-labelledby` target. If no
+  target resolves, `aria-label` also counts. A button named by its own text
+  doesn't match. The query keeps every match instead of only the
   innermost one. Without `labels`, a `label` query matches `name`, which on a
   device or desktop app is the accessibility label.
 - An engine whose tree is the whole truth (a device, a desktop app) calls

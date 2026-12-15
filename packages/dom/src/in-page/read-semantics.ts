@@ -801,7 +801,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const embedded = walk.accessible ? embeddedControlNameOf(el, walk) : null;
     if (embedded !== null) return embedded;
     // A reference supplies text to getByLabel, even when the target has its own accessible name.
-    if (walk.inReference && !walk.accessible) {
+    const readingLabelText = walk.inReference && !walk.accessible;
+    if (readingLabelText) {
       if (el instanceof HTMLInputElement && (el.type === 'button' || el.type === 'submit' || el.type === 'reset')) return el.value;
     } else {
       const ariaLabel = el.getAttribute('aria-label');
@@ -812,7 +813,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (NAME_OPAQUE_TAGS.has(el.tagName)) return '';
     if (walk.fromContent && !addsContentToName(el)) return excludedDescendantNameOf(el, walk);
     const content = childrenNameOf(el, walk);
-    if (content !== '') return content;
+    // A tooltip can supply an accessible name, but it is never referenced label text.
+    if (readingLabelText || content !== '') return content;
     const title = el.getAttribute('title');
     return title === null ? '' : title.trim();
   };

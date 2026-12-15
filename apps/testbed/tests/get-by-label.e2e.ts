@@ -31,6 +31,23 @@ test.describe('getByLabel', { platforms: ['web'] }, () => {
     await expect(screen.getByLabel('Terminal font')).toHaveCount(0);
   });
 
+  test('ignores tooltips in referenced label text but keeps accessible names', async ({ screen }) => {
+    await screen.navigate(content(`
+      <button id="b" aria-label="Open options" title="Help"></button>
+      <input id="options" aria-labelledby="b">
+      <span id="hint" title="Hint"></span>
+      <input id="field" aria-labelledby="hint">
+      <span id="text">Search<span title="Extra"></span></span>
+      <input id="search" aria-labelledby="text">
+    `));
+    await expect(screen.getByLabel('Help')).toHaveCount(0);
+    await expect(screen.getByLabel('Hint')).toHaveCount(0);
+    await expect(screen.getByLabel('Open options')).toHaveAttribute('id', 'b');
+    await expect(screen.getByLabel('Search')).toHaveAttribute('id', 'search');
+    await expect(screen.getByRole('textbox', 'Open options')).toHaveAttribute('id', 'options');
+    await expect(screen.getByRole('textbox', 'Hint')).toHaveAttribute('id', 'field');
+  });
+
   test('matches overlapping label references independently in either order', async ({ screen }) => {
     await screen.navigate(content(`
       <div id="whole" aria-label="Group">First <span id="part">Second</span></div>
