@@ -1,7 +1,7 @@
 /** Which shared libraries a Linux browser build needs that the host's loader cannot resolve, and how `--with-deps` installs them. */
 
 import { spawn } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { BrowserName } from './install/index.ts';
 
@@ -68,14 +68,15 @@ function unresolvedLibraries(lddOutput: string): string[] {
  */
 export async function missingHostLibraries(executable: string, env: Readonly<Record<string, string | undefined>>, probe: HostLibraryProbe = {}): Promise<string[]> {
   if ((probe.platform ?? process.platform) !== 'linux') return [];
-  const directory = path.dirname(executable);
+  const resolved = await realpath(executable).catch(() => executable);
+  const directory = path.dirname(resolved);
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
   const bundled = entries.filter((entry) => entry.isFile() && /\.so(\.|$)/.test(entry.name)).map((entry) => path.join(directory, entry.name));
   // A bundled library links against its siblings, which the browser loads from its own directory.
   // The loader expands `$ORIGIN` to that directory; its literal path would split at a `:` in it.
   const searchPath = [env['LD_LIBRARY_PATH'], '$ORIGIN'].filter((part) => part !== undefined && part !== '').join(':');
   const ldd = probe.ldd ?? ((file: string, lddEnv: NodeJS.ProcessEnv) => runLdd(file, lddEnv, probe.timeoutMs ?? LDD_TIMEOUT_MS, probe.signal));
-  const listings = await Promise.all([...new Set([executable, ...bundled])].map((file) => ldd(file, { ...env, LD_LIBRARY_PATH: searchPath })));
+  const listings = await Promise.all([...new Set([resolved, ...bundled])].map((file) => ldd(file, { ...env, LD_LIBRARY_PATH: searchPath })));
   return [...new Set(listings.flatMap((listing) => (listing === undefined ? [] : unresolvedLibraries(listing))))];
 }
 
@@ -100,6 +101,7 @@ const APT_PACKAGES: Readonly<Record<BrowserName, readonly string[]>> = {
     'libdrm2',
     'libgbm1',
     'libglib2.0-0',
+    'libgtk-3-0',
     'libnspr4',
     'libnss3',
     'libpango-1.0-0',
@@ -155,6 +157,7 @@ const DNF_PACKAGES: Readonly<Record<BrowserName, readonly string[]>> = {
     'cups-libs',
     'dbus-libs',
     'glib2',
+    'gtk3',
     'libdrm',
     'libX11',
     'libxcb',

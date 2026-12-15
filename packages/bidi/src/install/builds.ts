@@ -390,15 +390,20 @@ async function unpackSevenZipSfx(archive: string, staging: string, what: string,
     throw installFailed(`the installer from ${build.url} is not a 7-Zip archive; install Firefox and set executablePath to its firefox.exe`);
   }
   const payload = `${archive}.7z`;
-  writeFileSync(payload, bytes.subarray(offset));
   try {
+    writeFileSync(payload, bytes.subarray(offset));
     await run('tar', ['-xf', payload, '-C', staging], what, build, signal);
   } catch (tarError) {
     if (signal.aborted) throw tarError;
     try {
       await run('7z', ['x', '-y', `-o${staging}`, archive], what, build, signal);
-    } catch {
-      throw tarError;
+    } catch (sevenZipError) {
+      if (signal.aborted) throw sevenZipError;
+      const tarDetail = tarError instanceof Error ? tarError.message : String(tarError);
+      const sevenZipDetail = sevenZipError instanceof Error ? sevenZipError.message : String(sevenZipError);
+      throw installFailed(
+        `could not extract ${what} from ${build.url}: tar failed (${tarDetail}) and 7z failed (${sevenZipDetail}); install 7-Zip on PATH or install Firefox and set executablePath to its firefox.exe`,
+      );
     }
   } finally {
     rmSync(payload, { force: true });
