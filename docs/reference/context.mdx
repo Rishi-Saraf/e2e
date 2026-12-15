@@ -215,7 +215,9 @@ const settings = await context.waitForScreen(
   keeps waiting after the trigger returned.
 - The timeout covers the trigger and the search for a new screen. If the
   wait times out, the trigger can keep running. Its calls keep their own
-  timeouts.
+  timeouts. To see an action's own error first, give it a shorter timeout
+  than the wait. For example, use `pay.tap({ timeout: 3_000 })` inside a
+  wait with `timeout: 5_000`.
 - A screen that closes itself right after it opens, such as a print or
   sign-in popup, is missed.
 - A trigger that throws before the timeout fails the wait with its own error.
