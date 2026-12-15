@@ -121,15 +121,16 @@ export class HeldTestTools {
             return await this.run(requestId, attachment, async (signal) => {
               const result = await invokeTool(request.name, this.tool(catalog, request.name), request.args, { signal });
               const output = GRAMMAR_TOOL_NAMES.has(request.name) ? actionResult(request.name, result) : result;
-              const errorCode = heldTestToolCallScope.getStore()?.errorCode;
+              const failure = heldTestToolCallScope.getStore()?.failure;
 
-              return { kind: 'call', result: redactResult(output, redact), errorCode };
+              return { kind: 'call', result: redactResult(output, redact), failure };
             });
           } catch (cause) {
+            const { code, category } = classifyError(cause);
             return {
               kind: 'call',
               result: redactResult(errorResult(cause), redact),
-              errorCode: redact(classifyError(cause).code),
+              failure: { code: redact(code), category },
             };
           }
         }
@@ -300,7 +301,7 @@ export class HeldTestTools {
         const call = {
           signal,
           running: true,
-          errorCode: undefined,
+          failure: undefined,
         };
         attachment.running = true;
 
@@ -441,14 +442,15 @@ export class HeldTestTools {
         const call = heldTestToolCallScope.getStore();
 
         if (call !== undefined) {
-          call.errorCode = redact(classifyError(cause).code);
+          const { code, category } = classifyError(cause);
+          call.failure = { code: redact(code), category };
         }
       },
-      onRunCodeFailed: (code) => {
+      onRunCodeFailed: (code, category) => {
         const call = heldTestToolCallScope.getStore();
 
         if (call !== undefined) {
-          call.errorCode = redact(code);
+          call.failure = { code: redact(code), category };
         }
       },
       runCode: {

@@ -8,6 +8,10 @@ const BROWSER_ARGS = `[${BROWSER_NAMES.join('|')} ...] [--with-deps]`;
 const USAGE = `Usage: npx @e2e-dev/web install ${BROWSER_ARGS}
        bunx @e2e-dev/web install ${BROWSER_ARGS}
        pnpm exec e2e-web install ${BROWSER_ARGS}
+       pnpm exec e2e-web session [options] <command> [args]
+
+Run e2e-web session --help for Playwright CLI browser commands. These
+use Playwright profiles and permissions independently of e2e projects.
 
 Installs browsers for the Playwright version @e2e-dev/web runs. Installs
 chromium when no browser is named. --with-deps also installs the system

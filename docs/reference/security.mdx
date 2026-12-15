@@ -57,8 +57,8 @@ larger budget. [How agent steps work](/agent-steps) explains a step in full.
   on a built-in tool that declares fields, never runs. The model reads the refusal
   as the call's result and tries again.
 - The runner never evaluates model text as code, selectors, shell commands,
-  or config. The one exception is the MCP server's
-  [`run_code`](/reference/mcp#run_code): it runs a coding agent's JavaScript
+  or config. The session tool [`run_code`](/reference/mcp#run_code), available
+  through MCP and `e2e session`, runs a coding agent's JavaScript
   in the server's Node process, unconfined, with the authority of a test
   file. What `run_code` returns has the exact value of each configured
   secret redacted. That is not a boundary: the code can read every
@@ -514,6 +514,16 @@ plugins, and app can make more connections.
 </Note>
 
 ### MCP and explore
+
+Treat access to `e2e session` as permission to run a test. Commands from
+the same OS account can control the live app, including through `run-code`
+and `call run_code`. The first open sets the host's environment until all
+sessions close. Call `type_secret` by name to keep secret values out of
+shell history. Screenshots mask secure fields only.
+
+`e2e-web session` runs Playwright commands with the user's permissions,
+outside e2e's navigation, file, and secret policies. Protect the browser
+profile, saved state, and output files.
 
 | Command | Rule |
 | --- | --- |

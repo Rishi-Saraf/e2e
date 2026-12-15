@@ -12,7 +12,7 @@ const WORKSPACE = readWorkspace(ROOT);
 const plan = (...files: string[]): Plan => planPullRequest(files, WORKSPACE);
 
 const RUNNER = ['runner 1/4', 'runner 2/4', 'runner 3/4', 'runner 4/4'];
-const NOTHING = { testbed: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
+const NOTHING = { sessions: false, testbed: false, bun: false, install: false, crates: false, native: false, nativeWindows: false, electron: false };
 
 /** The plan's jobs, without the packages it reached. */
 function jobs(planned: Plan): Omit<Plan, 'affected'> {
@@ -126,6 +126,20 @@ test("runs the web engine's legs, the testbed, and the packages built on it for 
   });
 });
 
+test('runs the extra session platforms for either command, the shared host and their tests', () => {
+  for (const file of [
+    'packages/e2e/src/cli/session.ts', 'packages/e2e/src/cli/session-client.ts', 'packages/e2e/src/mcp/session.ts',
+    'packages/e2e/src/internal/local-socket.ts', 'packages/web/src/bin.ts', 'packages/web/package.json',
+    'packages/e2e/tests/unit/cli-session.test.ts', 'packages/web/tests/integration/cli-session.test.ts',
+  ]) {
+    const planned = plan(file);
+    assert.equal(planned.sessions, true, file);
+    assert.equal(planned.full, undefined, file);
+    assert.ok(planned.suites.includes('runner 1/4'), file);
+  }
+  assert.equal(plan('packages/web/src/locator.ts').sessions, false);
+});
+
 test('runs the DOM package and every runner job when the DOM matchers change', () => {
   const runner = jobs(plan('packages/e2e/src/run/runner.ts'));
   assert.ok(runner.packages !== 'all');
@@ -198,6 +212,7 @@ test('runs everything but the Rust and native jobs for the runner', () => {
     native: false,
     nativeWindows: true,
     electron: true,
+    sessions: false,
   });
 });
 
@@ -212,6 +227,7 @@ test('runs everything but the Rust-only job for core', () => {
     native: true,
     nativeWindows: true,
     electron: true,
+    sessions: false,
   });
 });
 

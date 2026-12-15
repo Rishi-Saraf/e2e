@@ -13,11 +13,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { readSkillOverview } from '../cli/skill.ts';
 import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import { loadEngineConfig, loadProjectConfig, locateProjectConfig } from './config.ts';
-import { userEnginesDir } from './default-engine.ts';
 import type { McpOutput } from './output.ts';
-import { READ_WRITING_GUIDE, SessionHost } from './session.ts';
-import { connectHeldTest } from './step-attachment.ts';
+import { READ_WRITING_GUIDE } from './session.ts';
+import { projectSessionHost } from './project-host.ts';
 import type { McpSessionSummary } from './usage.ts';
 
 /** The client as it named itself in `initialize`. */
@@ -72,17 +70,9 @@ export async function serveMcp(options: ServeOptions): Promise<number> {
   };
 
   const output = options.output;
-  const host = new SessionHost({
-    connectAttachment: (id, sessionId, signal) =>
-      connectHeldTest(options.cwd, options.version, id, sessionId, signal, (text) => log('info', text)),
-    locateConfig: (configPath) => locateProjectConfig({ cwd: options.cwd, configPath: configPath ?? options.configPath }),
-    loadConfig: (configPath, graph) => loadProjectConfig(configPath, options.env, graph),
-    loadEngineConfig: (session) => loadEngineConfig({ cwd: options.cwd, configPath: options.configPath, env: options.env, enginesDir: userEnginesDir() }, session),
+  const host = projectSessionHost({
+    ...options,
     withholdOutput: output === undefined ? undefined : (load) => output.withholdDuring(load),
-    env: options.env,
-    headed: options.headed,
-    maxSessions: options.maxSessions,
-    defaultTarget: options.target,
     log,
     onSessionEnd: (summary) => {
       const client = server.server.getClientVersion();

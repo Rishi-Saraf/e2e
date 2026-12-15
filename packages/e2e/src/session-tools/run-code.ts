@@ -19,7 +19,7 @@ import type { ToolExecutionOptions, ToolSet } from 'ai';
 import { z } from 'zod';
 import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import { asEngineError, classifyError, codedMessage, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { asEngineError, classifyError, codedMessage, type ErrorCategory, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { contextMembers } from './engine-context.ts';
 import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
@@ -61,7 +61,7 @@ interface RunCodeOptions extends RunCodeSession {
   /** Told the source of every line that passed and is not a read, in the order they ran, for `test_lines`. */
   readonly record?: ((passed: readonly string[]) => void) | undefined;
   /** Told the code a call failed with, for the session's count of failures by code. */
-  readonly onFailed?: ((code: string) => void) | undefined;
+  readonly onFailed?: ((code: string, category: ErrorCategory) => void) | undefined;
 }
 
 interface RunCodeArgs {
@@ -78,7 +78,7 @@ interface RunCodeResult {
 /** How the code ended: what it returned or the error that stopped it, and what it logged. */
 interface Ended {
   readonly value: unknown;
-  readonly error: { readonly code: string | undefined; readonly message: string } | undefined;
+  readonly error: { readonly code: string | undefined; readonly category?: ErrorCategory; readonly message: string } | undefined;
   readonly logs: readonly string[];
   /** What the call itself has to say about how the code ran, apart from what the code logged. */
   readonly notes: readonly string[];
@@ -239,7 +239,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const failure = thrown ?? lost ?? stray[0] ?? (softFailure === undefined ? undefined : { cause: softFailure });
   const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(scope)), logs, notes };
   const { outcomes } = recorder;
-  if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR');
+  if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR', ended.error.category ?? 'test');
   options.record?.(outcomes.flatMap((outcome) => ('error' in outcome || outcome.read ? [] : [outcome.source])));
   let screen: string;
   try {
@@ -362,8 +362,8 @@ function logging(logs: string[], plain: (value: unknown) => unknown): Pick<Conso
 function describe(cause: unknown, names: readonly string[]): NonNullable<Ended['error']> {
   // Node's own errors carry a code too, such as ENOENT, and read better by name and line.
   if (isE2EError(cause) || asEngineError(cause) !== undefined) {
-    const { code, message } = classifyError(cause);
-    return { code, message };
+    const { code, category, message } = classifyError(cause);
+    return { code, category, message };
   }
   if (!(cause instanceof Error)) return { code: undefined, message: typeof cause === 'string' ? cause : show(cause) };
   const frame = /<anonymous>:(\d+):(\d+)/.exec(cause.stack ?? '');

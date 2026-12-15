@@ -22,7 +22,7 @@ export interface WorkspacePackage {
   readonly dev: readonly string[];
 }
 
-type Job = 'crates' | 'native' | 'native-windows' | 'install';
+type Job = 'sessions' | 'crates' | 'native' | 'native-windows' | 'install';
 
 export interface Plan {
   /** The legs of the `test` matrix. */
@@ -36,6 +36,7 @@ export interface Plan {
   readonly native: boolean;
   readonly nativeWindows: boolean;
   readonly electron: boolean;
+  readonly sessions: boolean;
   /** Why every job runs, when one rule decided it for the whole plan. */
   readonly full?: string;
   /** The workspace packages whose own tests the change reaches. */
@@ -137,6 +138,23 @@ const RULES: readonly Rule[] = [
   // read them, every page and skill (init-ci, skill.test.ts) and the example
   // apps (init-examples.test.ts).
   { paths: ['docs/**', 'skills/**', 'examples/**'], runnerUnit: true },
+  // The Linux legs already run these tests. Repeat the session CLI on macOS
+  // and Windows for changes to its entry points, local IPC or engine host.
+  {
+    paths: [
+      'packages/e2e/src/cli/session*.ts', 'packages/e2e/src/cli/index.ts', 'packages/e2e/src/cli/bin.ts',
+      'packages/e2e/src/internal/local-socket.ts', 'packages/e2e/src/cli/step-control.ts',
+      'packages/e2e/src/run/step-socket.ts', 'packages/e2e/src/run/step-attachment-*.ts',
+      'packages/e2e/src/run/worker/held-test-*.ts', 'packages/e2e/src/run/worker/protocol.ts',
+      'packages/e2e/src/mcp/**', 'packages/e2e/src/session-tools/**',
+      'packages/web/src/bin.ts', 'packages/web/src/cli.ts',
+      'packages/e2e/tests/unit/cli-session.test.ts', 'packages/e2e/tests/integration/cli-pause.test.ts',
+      'packages/*/tests/integration/cli-session.test.ts',
+    ],
+    jobs: ['sessions'],
+    owner: true,
+  },
+  { paths: ['packages/e2e/package.json', 'packages/web/package.json'], jobs: ['sessions'], owner: true, runnerUnit: true },
   // The unit test runtime.test.ts reads every package's engines field.
   { paths: ['packages/*/package.json'], owner: true, runnerUnit: true },
   { paths: ['packages/**', 'apps/**'], owner: true },
@@ -192,7 +210,7 @@ export function ruleFor(file: string): Rule | undefined {
   return RULES.find((rule) => rule.paths.some((glob) => PATTERNS.get(glob)!.test(file)));
 }
 
-const ALL_JOBS = { testbed: true, bun: true, install: true, crates: true, native: true, nativeWindows: true, electron: true } as const;
+const ALL_JOBS = { sessions: true, testbed: true, bun: true, install: true, crates: true, native: true, nativeWindows: true, electron: true } as const;
 
 function fullPlan(why: string, workspace: readonly WorkspacePackage[]): Plan {
   return { suites: SUITES, packages: 'all', ...ALL_JOBS, full: why, affected: workspace.map((pkg) => pkg.name).toSorted() };
@@ -297,6 +315,7 @@ export function planPullRequest(files: readonly string[], workspace: readonly Wo
     native,
     // The Windows job also drives the desktop testbed through the built CLI.
     nativeWindows: native || jobs.has('native-windows') || affected.has('@e2e-dev/desktop-testbed'),
+    sessions: jobs.has('sessions'),
     electron: affected.has('@e2e-dev/electron') || affected.has('@e2e-dev/electron-testbed'),
     affected: [...affected].toSorted(),
   };

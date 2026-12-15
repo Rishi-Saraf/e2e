@@ -26,7 +26,7 @@ import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import type { LocatorExpression, SemanticNode, TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, type ErrorCategory } from '@e2e-dev/core/lib/internal/errors';
 import { projectEntry } from '@e2e-dev/core/lib/internal/paths';
 import { artifactFile, requireScreenshot } from '@e2e-dev/core/lib/run/artifacts';
 import { describeExpression, roleQuery, testIdQuery, textQuery } from '@e2e-dev/core/lib/locator/expression';
@@ -87,7 +87,7 @@ export interface CatalogOptions {
   /** Told the cause of every grammar action that failed into a result. */
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
   /** Told the code a `run_code` call failed with: its result is rendered text, which carries no code of its own. */
-  readonly onRunCodeFailed?: ((code: string) => void) | undefined;
+  readonly onRunCodeFailed?: ((code: string, category: ErrorCategory) => void) | undefined;
   /** The attempt's fixtures and what guards them, for `run_code`; without them the catalog has no `run_code`. */
   readonly runCode?: RunCodeSession | undefined;
 }

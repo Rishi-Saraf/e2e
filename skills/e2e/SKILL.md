@@ -1,6 +1,6 @@
 ---
 name: e2e
-description: Writes, migrates, runs, and debugs web, mobile, desktop, and Electron end-to-end tests with e2e (mixing agent.act goals with locator assertions), drives apps live over e2e mcp, and runs e2e explore bug bashes. Use when a project uses e2e or asks for end-to-end, browser, mobile, or agentic UI tests, suite migration to e2e, live app checks, or QA exploration.
+description: Writes, migrates, runs, and debugs web, mobile, desktop, and Electron end-to-end tests with e2e (mixing agent.act goals with locator assertions), drives apps live over e2e mcp or e2e session, and runs e2e explore bug bashes. Use when a project uses e2e or asks for end-to-end, browser, mobile, or agentic UI tests, suite migration to e2e, live app checks, or QA exploration.
 metadata:
   openclaw:
     homepage: https://e2e.com
@@ -46,6 +46,7 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 - **Locators are strict and lazy:** actions and `expect` auto-wait; `count()` and `isVisible()` read immediately; multiple matches fail with `LOCATOR_AMBIGUOUS` (narrow with `.filter({ hasText })` or scope to a container).
 - **Migrating an existing suite:** read `node_modules/e2e/docs/migrate/<runner>.mdx` first, keep the old runner installed and green alongside e2e, port one slice at a time, and prove both suites pass.
 - **Bug bashes (`e2e explore`):** read `node_modules/e2e/docs/explore.mdx`, plan short charters per area/persona, fan out `npx e2e explore`, and confirm each bug with a failing repro test tagged `bugbash`.
+- **Live terminal sessions.** Use `npx e2e session open`, then `snapshot` to read node ids, `click <id>` or `fill <id> <text>` to act, `lines` for reusable steps, and `close` when finished. Run each as `npx e2e session <command>`. Use `tools` for the target's actions and `call type_secret` by name for secrets. `run-code` has test-file access. For Playwright CLI commands, `npx @e2e-dev/web session` uses Playwright's own browser sessions outside e2e policies and masking. See `reference/cli.mdx` and `reference/web.mdx`.
 - **Fast debug loop and MCP:** rerun only the failing test with `npx e2e run tests/<file>.e2e.ts:<line> --action-timeout 5000 --retries 0` (keeping the replay cache on), and read `.e2e/results/<test>/trace.md` first; never edit `.e2e/`. Once green, drop `--action-timeout` and run the full suite (plus once with `--no-cache` for `agent.*`). Over `e2e mcp`, `open_session {engine: "@e2e-dev/web", app: {url}}` works without a config and `open_session {test: "tests/x.e2e.ts:12"}` stops on a failing screen. Report e2e bugs with `npx e2e feedback --type bug -m "<summary>" --repro "<steps>" --dry-run` and drop `--dry-run` only after the user agrees.
 
 ## Example

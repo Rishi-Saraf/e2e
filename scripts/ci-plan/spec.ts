@@ -60,6 +60,7 @@ const outputs: Record<string, string> = {
   native: String(plan.native),
   'native-windows': String(plan.nativeWindows),
   electron: String(plan.electron),
+  sessions: String(plan.sessions),
 };
 
 const yes = (run: boolean): string => (run ? 'runs' : 'skipped');
@@ -78,6 +79,7 @@ const summary = [
   `| crates | ${yes(plan.crates)} |`,
   `| native | ${yes(plan.native)} |`,
   `| native-windows | ${yes(plan.nativeWindows)} |`,
+  `| sessions | ${yes(plan.sessions)} |`,
   `| electron, electron-windows | ${yes(plan.electron)} |`,
   '',
 ].join('\n');

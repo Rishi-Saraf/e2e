@@ -1612,6 +1612,50 @@ bunx @e2e-dev/web install chromium --with-deps
   command.
 - The command exits with the installer's exit code.
 
+## e2e-web session
+
+Run `@playwright/cli` 0.1.26 commands and flags directly from `@e2e-dev/web`.
+Replace `playwright-cli` with `e2e-web session` in any command. You don't need a
+separate CLI install. Help and output use the name `playwright-cli`.
+
+<CodeGroup>
+```bash npm
+npx @e2e-dev/web session open https://example.com
+npx @e2e-dev/web session snapshot
+npx @e2e-dev/web session close
+```
+
+```bash pnpm
+pnpm exec e2e-web session open https://example.com
+pnpm exec e2e-web session snapshot
+pnpm exec e2e-web session close
+```
+
+```bash bun
+bunx @e2e-dev/web session open https://example.com
+bunx @e2e-dev/web session snapshot
+bunx @e2e-dev/web session close
+```
+</CodeGroup>
+
+Run `e2e-web session --help` to list commands and `e2e-web session route --help`
+to inspect a command's flags. Check the CLI compatibility version with
+`session --version`. Install browsers for this command with
+`session install-browser`. The engine's [`install`](#installing-browsers)
+command uses its own Playwright version.
+
+<Warning>
+  This command uses Playwright's sessions, profiles, and permissions, bypassing
+  e2e project policies and secret masking. Only run trusted code, and protect
+  your saved state and artifacts. Pass `-s=checkout` on each command to work in
+  a named session. Running `kill-all` can stop other Playwright sessions on this
+  machine. Run `e2e-web session -s=checkout close` to close only yours.
+</Warning>
+
+Use [`e2e session`](/reference/cli#e2e-session) for configured targets, project
+tools, and e2e test lines. The two commands keep separate session ids and node
+ids.
+
 ## Hosted browsers
 
 A browser provider leases a browser from a service and gives the engine its

@@ -47,6 +47,8 @@ export interface FactoryRef {
 }
 
 export interface EngineLookup {
+  /** Use terminal commands in recovery hints. */
+  readonly terminal?: boolean | undefined;
   /** The project directory; its `node_modules` and its parents' are searched first. */
   readonly cwd: string;
   /** The directory engines are installed into for every project (`userEnginesDir()`), searched last. */
@@ -80,18 +82,18 @@ export async function loadEngine(ref: FactoryRef, lookup: EngineLookup): Promise
 async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option'): Promise<unknown> {
   // A builtin's name resolves to itself, which a file URL would then read as a path in the project.
   if (!PACKAGE.test(ref.package) || isBuiltin(ref.package)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `open_session: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${lookup.terminal ? 'e2e session open' : 'open_session'}: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
   }
   const name = ref.export ?? 'default';
   if (!EXPORT_NAME.test(name)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `open_session: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${lookup.terminal ? 'e2e session open' : 'open_session'}: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
   }
   const { entry, sharedPackage } = resolveEntry(ref.package, lookup, role);
   let exports: Record<string, unknown>;
   try {
     exports = (await import(entry)) as Record<string, unknown>;
   } catch (cause) {
-    const refresh = sharedPackage === undefined ? '' : `\nRefresh the shared installation with \`${installCommand(lookup.enginesDir, sharedPackage)}\`. Then restart e2e mcp and call open_session again.`;
+    const refresh = sharedPackage === undefined ? '' : `\nRefresh the shared installation with \`${installCommand(lookup.enginesDir, sharedPackage)}\`. Then ${lookup.terminal ? 'close all sessions and run e2e session open' : 'restart e2e mcp and call open_session'} again.`;
     throw new ConfigurationError('INVALID_CONFIG', `package ${ref.package} (${entry}) failed to load: ${errorMessage(cause)}${refresh}`, { cause });
   }
   const factory = exports[name];
@@ -176,7 +178,7 @@ function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'opti
   const read = role === 'engine' ? '' : `an option value with only package, export, and options keys is read as a factory call, and `;
   throw new ConfigurationError(
     'ENGINE_NOT_INSTALLED',
-    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with \`${installCommand(lookup.enginesDir, installable)}\`. Then call open_session again. If you cannot run it, for example without network access, ask the user to run it`,
+    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with \`${installCommand(lookup.enginesDir, installable)}\`. Then ${lookup.terminal ? 'run e2e session open' : 'call open_session'} again. If you cannot run it, for example without network access, ask the user to run it`,
   );
 }
 

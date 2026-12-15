@@ -68,6 +68,7 @@ $ npx e2e --version
 | [`e2e login`](#e2e-login) | Signs in to a model subscription |
 | [`e2e logout`](#e2e-logout) | Forgets a stored login |
 | [`e2e models`](#e2e-models) | Lists a stored login's models |
+| [`e2e session`](#e2e-session) | Drives one app across terminal commands |
 | [`e2e mcp`](#e2e-mcp) | Serves live sessions over MCP |
 | [`e2e run`](#e2e-run) | Runs the tests |
 | [`e2e explore`](#e2e-explore) | Explores the app toward a goal |
@@ -628,6 +629,80 @@ Only a call finds out whether a Copilot account can use a listed model.
 | 2 | An unknown provider. |
 
 See [Pick a model](/subscriptions#pick-a-model).
+
+#### `e2e session`
+
+Keep an app open between terminal commands so you can run the target's e2e tools,
+inspect the screen, and collect test lines as you go. Use
+[`e2e-web session`](/reference/web#e2e-web-session) for Playwright CLI commands
+and flags.
+
+<CodeGroup>
+```bash npm
+npx e2e session open
+npx e2e session snapshot
+npx e2e session lines
+npx e2e session close
+```
+
+```bash pnpm
+pnpm exec e2e session open
+pnpm exec e2e session snapshot
+pnpm exec e2e session lines
+pnpm exec e2e session close
+```
+
+```bash bun
+bunx e2e session open
+bunx e2e session snapshot
+bunx e2e session lines
+bunx e2e session close
+```
+</CodeGroup>
+
+Use ids from the latest snapshot to drive the app. If `n3` is an input, try
+`e2e session fill n3 "Buy milk"`. If `n4` is Save, run `e2e session click n4`.
+Run `lines` to print the test steps the session could reproduce.
+
+- `open [path]` loads the nearest config. Pass `--config <path>` on each command
+  to pick another file, and `--target <name>` when your config has multiple
+  targets. Add `--headed` to show the app where supported. Open a page with
+  `--path <path>` or a positional path, or start where a test stops with
+  `--test <file:line>`.
+- Without a config, name the engine directly, as in
+  `e2e session open --engine @e2e-dev/web --url https://example.com`.
+  `--engine` also accepts the [factory JSON](/reference/mcp#without-a-config).
+  Pass `--app-path` for a build, `--bundle-id` for an installed app, or
+  `--app` for a JSON object with engine-specific app options.
+- Attach to a paused test from the directory where it paused with
+  `open --attach <id>` using its pause id. Running `close` detaches and leaves
+  the test paused. Resume it with `e2e run --step next`.
+- Name a session on open or select one later by name or id with `-s` or
+  `--session`. Names take 1 to 32 letters (A-Z, a-z), digits, hyphens, or
+  underscores. When several sessions are open, choose one. Run `list` to see
+  this project's sessions, or `list --all` to include other projects for this
+  user. An id works from any directory. A name works only inside the project.
+- The first open sets the project's environment and `--max-sessions` limit.
+  That limit takes 1 to 16 and defaults to 4 (1 on Bun). Run `close --all` or
+  `close-all` to close this project's sessions. Close all sessions before
+  changing the environment or the limit. Standalone sessions expire after 30
+  minutes idle or 4 hours total.
+- Run `tools [tool]` to inspect the [catalog](/reference/mcp#the-catalog) or
+  view one tool's arguments. Run `call <tool> [json]` to invoke a built-in or
+  project tool, such as
+  `e2e session call locate '{"role":"button","name":"Save"}'`. Repeat
+  `--file field=path` to read UTF-8 arguments from files in your shell's working
+  directory. For secrets, call `type_secret` by name.
+- Run `e2e session --help` to see shortcuts. Pass `--submit` with `fill` or
+  `type` to press Enter afterwards. Tabs count from 1. `screenshot [path]`,
+  `screenshot --filename <path>`, and `call screenshot --out <path>` save inside
+  the project. A bare `screenshot` picks a PNG filename. `run-code` takes
+  JavaScript or `--filename <file>`. Only run trusted code. It has the
+  [same access as a test](/reference/mcp#run_code).
+- Pass `--json` to write a result with `ok` and `text` to stdout. Open results
+  include `sessionId`, list results include `sessions`, and failed requests
+  include `code` and `exitCode`. Without `--json`, failures go to stderr.
+  Argument parsing errors go to stderr and exit with code 2.
 
 #### `e2e mcp`
 

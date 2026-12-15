@@ -21,7 +21,6 @@ export interface NamedSession {
   readonly target: { readonly name: string };
 }
 
-
 type Phase<S> =
   | { readonly phase: 'opening' }
   | { readonly phase: 'live'; readonly session: S }
@@ -49,7 +48,11 @@ export class SessionRegistry<S extends NamedSession> {
   /** Set once the server shuts down: nothing new is admitted, ever. */
   private draining = false;
 
-  constructor(private readonly limit: number) {}
+  constructor(private readonly limit: number, private readonly terminal = false) {}
+
+  private get openHint(): string {
+    return this.terminal ? 'run e2e session open' : 'call open_session';
+  }
 
   /** Whether any session is live. */
   get hasLive(): boolean {
@@ -66,7 +69,7 @@ export class SessionRegistry<S extends NamedSession> {
    * open fails leaves once `open` has settled, after the host tore down what
    * it opened, so its claims hold until then.
    */
-  admit(open: (id: string) => Promise<string>): Promise<string> {
+  admit<T>(open: (id: string) => Promise<T>): Promise<T> {
     if (this.draining) return Promise.reject(new ConfigurationError('SESSION_OPEN', 'the server is shutting down; no session can open'));
     if (this.entries.size >= this.limit) return Promise.reject(this.limitReached());
     const id = uuidv7();
@@ -100,7 +103,7 @@ export class SessionRegistry<S extends NamedSession> {
       const [holderId] = holder;
       throw new ConfigurationError(
         'ENGINE_IN_USE',
-        `target "${target}" gets its engine instance from a package, so every session shares it, and session ${holderId} is driving it; create the engine in the config or a file it imports by path, or close_session ${holderId} first`,
+        `target "${target}" gets its engine instance from a package, so every session shares it, and session ${holderId} is driving it; create the engine in the config or a file it imports by path, or ${this.terminal ? 'run e2e session close -s' : 'close_session'} ${holderId} first`,
       );
     }
     this.require(id).engine = engine;
@@ -123,7 +126,7 @@ export class SessionRegistry<S extends NamedSession> {
       if (phase?.phase === 'live') return phase.session;
       if (phase?.phase === 'closing') throw new ConfigurationError('NO_SESSION', `session "${id}" is closing (${phase.reason})`);
       const ended = this.ended.get(id);
-      if (ended !== undefined) throw new ConfigurationError('NO_SESSION', `session "${id}" ended: ${ended}; call open_session for a new one`);
+      if (ended !== undefined) throw new ConfigurationError('NO_SESSION', `session "${id}" ended: ${ended}; ${this.openHint} for a new one`);
       const live = this.live();
       throw new ConfigurationError('NO_SESSION', `session "${id}" is not open; ${live.length === 0 ? 'no session is open' : `open: ${describe(live)}`}`);
     }
@@ -131,9 +134,9 @@ export class SessionRegistry<S extends NamedSession> {
     const [only] = live;
     if (only === undefined) {
       const previous = [...this.ended.values()].at(-1);
-      throw new ConfigurationError('NO_SESSION', `no session is open; call open_session first${previous === undefined ? '' : ` (the previous session ended: ${previous})`}`);
+      throw new ConfigurationError('NO_SESSION', `no session is open; ${this.openHint} first${previous === undefined ? '' : ` (the previous session ended: ${previous})`}`);
     }
-    if (live.length > 1) throw new ConfigurationError('SESSION_REQUIRED', `${live.length} sessions are open; pass session to name one: ${describe(live)}`);
+    if (live.length > 1) throw new ConfigurationError('SESSION_REQUIRED', `${live.length} sessions are open; pass ${this.terminal ? '--session' : 'session'} to name one: ${describe(live)}`);
     return only;
   }
 
@@ -174,7 +177,7 @@ export class SessionRegistry<S extends NamedSession> {
   }
 
   /** The live sessions, in the order they were admitted. */
-  private live(): S[] {
+  live(): S[] {
     return [...this.entries.values()].flatMap((entry) => (entry.phase.phase === 'live' ? [entry.phase.session] : []));
   }
 
@@ -189,6 +192,9 @@ export class SessionRegistry<S extends NamedSession> {
     const slots = [...this.entries.values()].map((entry) =>
       entry.phase.phase === 'opening' ? 'one opening' : `${describe([entry.phase.session])}${entry.phase.phase === 'closing' ? ' (closing)' : ''}`,
     );
+    if (this.terminal) {
+      return new ConfigurationError('SESSION_OPEN', `no session slot is free (--max-sessions ${this.limit}): ${slots.join(', ')}; run e2e session close -s <id> first`);
+    }
     return new ConfigurationError(
       'SESSION_OPEN',
       `no session slot is free (e2e mcp --max-sessions ${this.limit}): ${slots.join(', ')}; close_session one first`,

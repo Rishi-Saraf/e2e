@@ -69,7 +69,7 @@ sends nothing.
 
 ## What is sent
 
-Each command sends one `e2e_cli_session` event. `run` and `explore` also
+`e2e session` sends no usage events. Other commands send one `e2e_cli_session` event each. `run` and `explore` also
 send `e2e_run_completed`, `init` sends `e2e_init_completed` (and so does
 `explore` when it runs the init wizard first), `upgrade` sends
 `e2e_upgrade_completed`, and `mcp` sends one `e2e_mcp_session` per MCP

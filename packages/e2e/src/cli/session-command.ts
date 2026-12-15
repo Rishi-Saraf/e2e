@@ -1,0 +1,64 @@
+import type { Command } from 'commander';
+import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
+
+/** Define the public grammar without loading the host or any engine on other CLI commands. */
+export function registerSessionCommand(program: Command, parseLimit: (value: string) => number): void {
+  const group = program.command('session')
+    .summary('drive a live app across terminal commands')
+    .description('Open a project target, read its screen with snapshot, then act on the node ids. Each action prints a reusable test line. Use tools for the actions the target supports. Close the session when finished.')
+    .option('-s, --session <name-or-id>', 'name a new session or choose an open one (optional with one session)')
+    .option('--config <path>', 'project config file (default: nearest e2e.config.*)')
+    .option('--json', 'print a structured result, including tool errors')
+    .addHelpText('after', '\nExamples:\n  e2e session open --target web\n  e2e session snapshot\n  e2e session click n3\n  e2e session lines\n  e2e session close\n\nFor the Playwright CLI commands and flags, use e2e-web session --help.');
+
+  /** Let Commander own positional arguments, option parsing and usage errors. */
+  function add(signature: string, summary: string): Command {
+    const command = group.command(signature).description(summary);
+    return command.action(async () => {
+      const { runSession } = await import('./session.ts');
+      process.exitCode = await runSession(command.name(), command.processedArgs, command.optsWithGlobals());
+    });
+  }
+
+  add('open [path]', 'open a target at a path, or an explicit engine at a URL')
+    .option('--target <name>', 'target from the config')
+    .option('--headed', 'show the app when the engine supports it')
+    .option('--path <path>', 'initial path against the target URL or app link base')
+    .option('--test <test>', 'run one test before taking control')
+    .option('--attach <id>', 'drive a paused test by its pause id')
+    .option('--engine <package-or-json>', 'engine package or JSON factory specification when there is no config')
+    .option('--url <url>', 'app URL for --engine')
+    .option('--bundle-id <id>', 'installed app for --engine')
+    .option('--app-path <path>', 'app build for --engine')
+    .option('--app <json>', 'app options for --engine')
+    .option('--max-sessions <n>', `project limit at first open, ${SESSION_BOUNDS.min} through ${SESSION_BOUNDS.max} (default: ${SESSION_BOUNDS.default}, 1 on Bun)`, parseLimit);
+  add('list', 'list open sessions for this project').option('--all', 'include all projects for this user');
+  add('close', 'close one session').option('--all', 'close every session for this project');
+  add('close-all', 'close every session for this project');
+  add('tools [tool]', 'describe the session tools or the arguments of one tool');
+  add('call <tool> [json]', 'run a session tool with a JSON object')
+    .option('--file <field=path>', 'read a UTF-8 argument from a file (repeatable)', (value: string, files: string[] = []) => [...files, value])
+    .option('--out <path>', 'save a screenshot inside the project');
+  add('snapshot', 'show the current screen and its node ids');
+  add('click <target> [button]', 'tap a node or right-click it (left or right)');
+  add('dblclick <target>', 'double-tap a node');
+  add('hover <target>', 'hover over a node');
+  add('drag <from> <to>', 'drag one node onto another');
+  add('fill <target> <text>', 'replace the value of an input').option('--submit', 'press Enter afterwards');
+  add('type <text>', 'type at the caret').option('--submit', 'press Enter afterwards');
+  add('press <key>', 'press a key');
+  add('select <target> <value>', 'select an option');
+  add('check <target>', 'check a box');
+  add('uncheck <target>', 'clear a checkbox');
+  add('upload <target> <files...>', 'set files on an input');
+  add('goto <url>', 'navigate to a URL');
+  add('go-back', 'go back');
+  add('resize <width> <height>', 'set the viewport in pixels');
+  add('tab-select <number>', 'show a tab numbered from 1');
+  add('tab-close <number>', 'close a tab numbered from 1');
+  add('screenshot [path]', 'save a masked screenshot inside the project').option('--filename <path>', 'screenshot path');
+  add('video-start [name]', 'start recording the app');
+  add('video-stop', 'finish recording');
+  add('run-code [code]', 'run trusted JavaScript against the test fixtures').option('--filename <file>', 'read the code from a file');
+  add('lines', 'print the test lines collected so far');
+}

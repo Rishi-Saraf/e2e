@@ -1,0 +1,88 @@
+/** Adapt terminal requests to the same session host as the MCP server. */
+import { ConfigurationError, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
+import { redactError } from '@e2e-dev/core/lib/run/secrecy';
+import type { SessionHost } from '../mcp/session.ts';
+import type { SessionInfo, SessionReply, SessionRequest } from './session-wire.ts';
+
+/** One project host owns the names. A name never replaces a session's identity. */
+export class SessionCommands {
+  private readonly names = new Map<string, string>();
+  private readonly opening = new Set<string>();
+
+  constructor(private readonly host: SessionHost, private readonly limit: number) {}
+
+  /** Prune aliases when the host itself expired a session. */
+  private list(): SessionInfo[] {
+    const live = this.host.list();
+    for (const [name, id] of this.names) {
+      if (!live.some((session) => session.sessionId === id)) this.names.delete(name);
+    }
+    return live.map((session) => {
+      const entry = [...this.names].find(([, id]) => id === session.sessionId);
+      return entry === undefined ? session : { ...session, name: redactError(entry[0]) };
+    });
+  }
+
+  /** Reserve an alias before any asynchronous setup, and release it on failure too. */
+  private async open(request: Extract<SessionRequest, { action: 'open' }>, signal: AbortSignal): Promise<SessionReply> {
+    const { options, maxSessions, session: name } = request;
+    if (maxSessions !== undefined && maxSessions !== this.limit) {
+      throw new ConfigurationError('INVALID_ARGUMENT', `this host uses --max-sessions ${this.limit}; close all sessions before changing it`);
+    }
+    if (name !== undefined) {
+      if (!/^[a-zA-Z0-9_-]{1,32}$/u.test(name)) {
+        throw new ConfigurationError('INVALID_ARGUMENT', 'a session name must contain 1 to 32 letters, digits, underscores or hyphens');
+      }
+      if (this.opening.has(name) || this.names.has(name)) {
+        throw new ConfigurationError('SESSION_OPEN', `session "${name}" already exists; choose another name or close it first`);
+      }
+      this.opening.add(name);
+    }
+    try {
+      const opened = await this.host.openWithInfo(options, signal);
+      if (name !== undefined) this.names.set(name, opened.sessionId);
+      return { ...opened, ok: true, text: redactError(opened.text), ...(name === undefined ? {} : { name: redactError(name) }) };
+    } finally {
+      if (name !== undefined) this.opening.delete(name);
+    }
+  }
+
+  /** Keep classified failures separate from text. The text can contain a re-observation after a failed action. */
+  private async call(session: string | undefined, request: Extract<SessionRequest, { action: 'call' }>, signal: AbortSignal): Promise<SessionReply> {
+    const output: string[] = [];
+    for (const { tool, args } of request.calls) {
+      let status = { code: 'ERROR', exitCode: 1 };
+      const result = await this.host.call(session, tool, args, { signal }, (code, category) => {
+        status = { code: redactError(code), exitCode: exitCodeForCategory(category) };
+      });
+      for (const part of result.content) {
+        if (part.type === 'text') output.push(redactError(part.text));
+      }
+      if (result.isError) return { ok: false, text: output.join('\n'), ...status };
+    }
+    return { ok: true, text: output.join('\n') };
+  }
+
+  /** A project-wide close drains this host, including any opens still provisioning an app. */
+  async dispatch(request: SessionRequest, signal: AbortSignal): Promise<SessionReply> {
+    const sessions = this.list();
+    if (request.action === 'list') return { ok: true, sessions, text: '' };
+    if (request.action === 'open') return this.open(request, signal);
+    // A second call for --submit must never switch to a different session.
+    const session = request.session === undefined
+      ? (sessions.length === 1 ? sessions[0]!.sessionId : undefined)
+      : this.names.get(request.session) ?? request.session;
+    switch (request.action) {
+      case 'tools':
+        return { ok: true, text: redactError(await this.host.catalog(session, request.tool)) };
+      case 'call':
+        return this.call(session, request, signal);
+      case 'close': {
+        const message = request.all
+          ? await this.host.closeAll('closed by the user')
+          : await this.host.close('closed by the user', session);
+        return { ok: true, text: redactError(message ?? 'No sessions open.') };
+      }
+    }
+  }
+}

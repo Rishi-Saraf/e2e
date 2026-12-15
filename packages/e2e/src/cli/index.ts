@@ -29,6 +29,7 @@ import { runsFromCheckout } from '../telemetry/checkout.ts';
 import { initCompletedEvent, runCompletedEvent, upgradeCompletedEvent, USAGE_ERROR_CODE } from '../telemetry/events.ts';
 import { Telemetry } from '../telemetry/telemetry.ts';
 import { CACHE_DIR_DESCRIPTION, registerCacheCommand } from './cache.ts';
+import { registerSessionCommand } from './session-command.ts';
 import { registerMergeReportsCommand } from './merge-reports-command.ts';
 import { docsLine, examples, helpSection, pc } from './help.ts';
 import { EXIT_CODES } from './exit-codes.ts';
@@ -598,6 +599,8 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
       const { runModels } = await import('../oauth/cli.ts');
       process.exitCode = await runModels(provider);
     });
+
+  registerSessionCommand(program, parseBoundedInt(SESSION_BOUNDS));
 
   program
     .command('mcp')
@@ -1224,15 +1227,28 @@ export async function main(argv: readonly string[]): Promise<void> {
   // Working on e2e itself is not usage: the CLI run from the repository sends nothing.
   const checkout = runsFromCheckout(import.meta.url);
   const telemetry = new Telemetry({ version, checkout });
+  // Only the host sees the project's telemetry setting. The session client sends no events.
+  if (argv[2] === 'session') telemetry.applyConfig({ telemetry: false });
   // Any command that loads the project config honors its `telemetry: false`: run, explore, mcp, list, doctor, cache, ...
   const stopFollowingConfigs = telemetry.followConfigs();
   const updateCheck = new UpdateCheck({ version, checkout });
   const program = createProgram(version, telemetry, updateCheck);
+  // Commander can reject argv before it parses --json. Never echo the rejected value in a machine-readable error.
+  const json = argv.indexOf('--json', 3);
+  const separator = argv.indexOf('--', 3);
+  const jsonSession = argv[2] === 'session' && json !== -1 && (separator === -1 || json < separator);
+  if (jsonSession) {
+    for (const command of withSubcommands(program)) command.configureOutput({ writeErr: () => undefined });
+  }
   try {
     await program.parseAsync(argv);
   } catch (cause) {
     if (cause instanceof CommanderError) {
-      // Commander has already written its diagnostic. `--help` and
+      if (jsonSession && cause.exitCode !== 0) {
+        const text = 'INVALID_ARGUMENT: invalid session arguments; see e2e session --help';
+        process.stdout.write(`${JSON.stringify({ ok: false, code: 'INVALID_ARGUMENT', text, exitCode: 2 })}\n`);
+      }
+      // Commander has already written its plain diagnostic. `--help` and
       // `--version` exit 0 and are no session of the command they were asked
       // on; every usage error is a CLI error: exit 2.
       process.exitCode = cause.exitCode === 0 ? 0 : 2;

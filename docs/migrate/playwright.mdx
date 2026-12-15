@@ -34,6 +34,10 @@ at a time. `@e2e-dev/web` brings its own pinned `playwright-core`, so your
 
 For a migration that spans several sessions, install the [`e2e` skill](/migrate#let-an-agent-migrate-the-suite) so your agent keeps porting one slice at a time while the old suite stays green.
 
+Replace `playwright-cli` with [`e2e-web session`](/reference/web#e2e-web-session)
+in existing commands. Use [`e2e session`](/reference/cli#e2e-session) to drive
+your project's targets and collect e2e test lines.
+
 ## Port the config
 
 <Note>Install e2e and configure a model with the [quickstart](/quickstart).</Note>

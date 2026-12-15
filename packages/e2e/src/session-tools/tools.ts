@@ -110,8 +110,9 @@ export function sessionScreen(): ScreenPresenter {
  * What a session's opening says of its first screen: which one it is, that
  * later results are changes against it, and the tool that shows it.
  */
-export function firstScreenLine(screen: Pick<ScreenPresenter, 'unlisted'>, observation: ExecutorObservation): string {
+export function firstScreenLine(screen: Pick<ScreenPresenter, 'unlisted'>, observation: ExecutorObservation, terminal = false): string {
   const named = `Screen: ${screen.unlisted(observation)}`;
+  if (terminal) return observation.treeUnavailable === true ? `${named}. Use e2e session screenshot to see the screen.` : named;
   if (observation.treeUnavailable === true) return `${named}; call {tool: "screenshot"} shows it.`;
   return `${named}, not listed. Action results report changes against it; call {tool: "observe"} lists its nodes.`;
 }

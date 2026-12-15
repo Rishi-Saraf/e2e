@@ -258,6 +258,24 @@ afterEach(async () => {
 });
 
 describe('screen.pause() without a terminal', () => {
+  it('lets a CLI session inspect a held test and detach without resuming it', async () => {
+    const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
+    const run = await pausedRun(dir);
+    const opened = e2e(dir, ['session', 'open', '--attach', printedPauseId(run.stdout()), '--json']);
+    expect(opened.exitCode, opened.stderr + opened.stdout).toBe(0);
+    try {
+      expect(JSON.parse(opened.stdout)).toMatchObject({ ok: true, kind: 'attached' });
+      expect(e2e(dir, ['session', 'snapshot']).stdout).toContain('button "Submit"');
+      const invalid = e2e(dir, ['session', 'call', 'unknown_tool', '--json']);
+      expect(invalid.exitCode, invalid.stdout).toBe(2);
+      expect(JSON.parse(invalid.stdout)).toMatchObject({ ok: false, code: 'UNKNOWN_TOOL', exitCode: 2 });
+    } finally {
+      expect(e2e(dir, ['session', 'close']).exitCode).toBe(0);
+    }
+    expect(e2e(dir, ['run', '--step', 'next']).stdout).toContain('The run has ended.');
+    expect(await run.exited).toBe(0);
+  }, 90_000);
+
   it('pauses the test past its timeout, prints the pause and its screen, and resumes it on e2e run --step next', async () => {
     const { dir } = project({ 'tests/pause.e2e.ts': PAUSE_SUITE });
     const run = start(dir, ['run']);

@@ -141,7 +141,8 @@ class AttachmentClient {
     return {
       content,
       ...(isError === undefined ? {} : { isError }),
-      ...(reply.errorCode === undefined ? {} : { errorCode: reply.errorCode }),
+      // Older protocol-4 runners only supplied the code.
+      ...(reply.errorCode === undefined ? {} : { failure: { code: reply.errorCode, category: reply.errorCategory ?? 'test' } }),
     };
   }
 

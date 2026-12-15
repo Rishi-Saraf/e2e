@@ -31,7 +31,7 @@ const STATUS_TEXT: Record<StandaloneTestOutcome['status'], string> = {
 const STEP_GLYPH: Record<StepRecord['status'], string> = { passed: '✓', failed: '✗', blocked: '✗', 'timed-out': '✗', cancelled: '–' };
 
 /** The opening lines of a session that ran `test`, before its summary and catalog. */
-export function describeTestOutcome(test: StandaloneTest, outcome: StandaloneTestOutcome, projectRoot: string): string {
+export function describeTestOutcome(test: StandaloneTest, outcome: StandaloneTestOutcome, projectRoot: string, terminal = false): string {
   const { steps, failure, expectedFailure } = outcome;
   // A failure the test expected is the story of its pass.
   const error = outcome.error ?? expectedFailure?.error;
@@ -65,7 +65,7 @@ export function describeTestOutcome(test: StandaloneTest, outcome: StandaloneTes
     const nesting = nestingMarks(steps);
     for (const step of shown) lines.push(`  ${stepLine(step, nesting(step))}`);
   }
-  lines.push(nextSteps(test, outcome));
+  lines.push(nextSteps(test, outcome, terminal));
   return lines.join('\n');
 }
 
@@ -78,13 +78,14 @@ function stepLine(step: StepRecord, nesting: string): string {
 }
 
 /** What the session is for now, and how to run the test again. */
-function nextSteps(test: StandaloneTest, outcome: StandaloneTestOutcome): string {
-  const teardown = 'Its afterEach hooks and fixture teardown run at close_session.';
+function nextSteps(test: StandaloneTest, outcome: StandaloneTestOutcome, terminal: boolean): string {
+  const teardown = `Its afterEach hooks and fixture teardown run at ${terminal ? 'e2e session close' : 'close_session'}.`;
   if (outcome.status === 'passed' || outcome.status === 'skipped') {
     return `The session is on the screen the test ended on. ${teardown}`;
   }
   // A file that declares one test names it whatever lines an edit adds above it.
   const alone = test.file.tests.filter((each) => each.kind === 'test').length === 1;
   const rerun = alone ? test.pair.test.file : testLocation(test.pair.test);
+  if (terminal) return `The session is on the screen where the test stopped. ${teardown} To rerun it, close the session and run e2e session open --test ${JSON.stringify(rerun)}.`;
   return `The session is on the screen where the test stopped: observe and locate from here, and act out the test's next lines to check them too, then fix the test file. ${teardown} To run the fixed test from the start, close_session, then open_session {test: "${rerun}"}.`;
 }

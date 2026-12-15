@@ -11,6 +11,7 @@ export const AttachHello = z.object({
 });
 
 const requestId = z.string().min(1);
+const errorCategory = z.enum(['configuration', 'infrastructure', 'test', 'internal', 'interrupted']);
 
 export const AttachRequest = z.discriminatedUnion('type', [
   z.object({
@@ -52,6 +53,7 @@ export const AttachReply = z.discriminatedUnion('type', [
     type: z.literal('result'),
     requestId,
     errorCode: z.string().optional(),
+    errorCategory: errorCategory.optional(),
     result: z.object({
       content: z.array(z.discriminatedUnion('type', [
         z.object({ type: z.literal('text'), text: z.string() }),
@@ -63,7 +65,7 @@ export const AttachReply = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('error'),
     requestId: requestId.optional(),
-    category: z.enum(['configuration', 'infrastructure', 'test', 'internal', 'interrupted']),
+    category: errorCategory,
     code: z.string(),
     message: z.string(),
   }),
@@ -80,8 +82,8 @@ export type AttachReply = z.infer<typeof AttachReply>;
 
 type AttachmentResult = Omit<Extract<AttachReply, { type: 'result' }>['result'], 'isError'> & {
   readonly isError?: boolean;
-  /** The runner code of a failed call, when the worker reported one. */
-  readonly errorCode?: string;
+  /** The runner failure, separate from the text and screen the tool returns. */
+  readonly failure?: { readonly code: string; readonly category: z.infer<typeof errorCategory> };
 };
 
 /** The summary, catalog, and the line naming the first screen for a new attachment. */

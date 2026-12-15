@@ -200,15 +200,10 @@ export class StepAttachmentRelay {
               cancel === undefined ? signal : AbortSignal.any([signal, cancel]),
             );
 
-            return call.errorCode === undefined ? call.result : {
-              ...call.result,
-              errorCode: call.errorCode,
-            };
+            return call.failure === undefined ? call.result : { ...call.result, failure: call.failure };
           } catch (cause) {
-            return {
-              ...errorResult(cause),
-              errorCode: classifyError(cause).code,
-            };
+            const { code, category } = classifyError(cause);
+            return { ...errorResult(cause), failure: { code, category } };
           }
         },
         detach: () => end('the attachment was detached'),

@@ -5,7 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
+import { ensurePrivateDir } from '../internal/local-socket.ts';
 import type { Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,13 +36,7 @@ export function stepAddress(cwd: string): StepAddress {
   const id = createHash('sha256').update(path.resolve(cwd)).digest('hex').slice(0, 16);
   const uid = process.getuid?.();
   const dir = path.join(os.tmpdir(), uid === undefined ? 'e2e-step' : `e2e-step-${uid}`);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (uid !== undefined) {
-    const stat = fs.lstatSync(dir);
-    if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
-      throw new Error(`${dir} must be a directory only you can open; remove it and run again`);
-    }
-  }
+  ensurePrivateDir(dir);
   return {
     socket: process.platform === 'win32' ? String.raw`\\.\pipe\e2e-step-` + id : path.join(dir, `${id}.sock`),
     lock: path.join(dir, `${id}.lock`),

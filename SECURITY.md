@@ -47,9 +47,8 @@ given to `defineTool`. The model reads a refusal as the call's result
 and can try again. A node id that cannot be resolved on the current
 screen fails with `LOCATOR_NOT_FOUND`. Policy refusals, such as a denied
 destination or a forbidden secret fill, fail with `POLICY_DENIED`. Model
-text is never evaluated as code, selectors, shell, or config. The one place
-code from an agent runs is `e2e mcp`'s `run_code`, and that code is
-code-trust: a coding agent's JavaScript runs in the server's Node process,
+text is never evaluated as code, selectors, shell, or config. The `run_code` tool in `e2e mcp` and `e2e session` runs a coding
+agent's JavaScript in the server's Node process,
 unconfined, on the objects a test body gets. A coding agent that can write a
 test file and run it has that authority already, so `run_code` adds none.
 That holds for an agent with a shell of its own; a client that confines the
@@ -84,6 +83,16 @@ expiry (`SESSION_EXPIRED`), and the engine, version, and app that read it
 (`SESSION_MISMATCH`). Copied or reloaded bytes (`blob.slice()`, a file read
 back) carry none of them and restore unchecked; the restoring context needs
 the `secrets` the app shows (`docs/reference/security.mdx`).
+
+Treat access to `e2e session` as permission to run a test. Commands from
+the same OS account can control the live app, including through `run-code`
+and `call run_code`. The first open sets the host's environment until all
+sessions close. Call `type_secret` by name to keep secret values out of
+shell history. Screenshots mask secure fields only.
+
+`e2e-web session` runs Playwright commands with the user's permissions,
+outside e2e's navigation, file, and secret policies. Protect the browser
+profile, saved state, and output files.
 
 ## Navigation and origins
 
@@ -121,7 +130,8 @@ allowed origin is on a default port or an IPv6 host.
 
 ## Telemetry and outbound traffic
 
-The CLI sends anonymous usage telemetry, on by default. One `e2e_cli_session`
+The CLI sends anonymous usage telemetry, on by default.
+`e2e session` sends no usage events. For other commands, one `e2e_cli_session`
 event per command carries the command name, the names of the flags given, the
 exit code and the runner error code that ended the command, the e2e, Node, and
 OS versions, the CPU count and memory class, and whether the shell is a

@@ -58,6 +58,7 @@ jobs:
       native: ${{ steps.plan.outputs.native }}
       native-windows: ${{ steps.plan.outputs.native-windows }}
       electron: ${{ steps.plan.outputs.electron }}
+      sessions: ${{ steps.plan.outputs.sessions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -444,6 +445,17 @@ jobs:
       - name: Windows testbed
         working-directory: apps/desktop-testbed
         run: pnpm build:app:windows && pnpm test:windows
+      - name: Drive the Windows Forms app across terminal commands
+        working-directory: apps/desktop-testbed
+        run: |
+          set -euo pipefail
+          session() { node ../../packages/e2e/dist/cli/bin.js session --config e2e.windows.config.ts -s winforms "$@"; }
+          session open
+          trap 'session close' EXIT
+          session snapshot | grep 'Username'
+          session run-code 'await screen.getByRole("textbox", "Username").fill("Ada")'
+          session run-code 'await expect(screen.getByRole("textbox", "Username")).toHaveValue("Ada")'
+          session lines | grep 'fill('
 
   # The Electron engine on its testbed app. Electron has no headless mode, so
   # the app runs under a virtual display. One job per suite: each takes over
@@ -524,11 +536,43 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: pnpm --filter @e2e-dev/electron-testbed test --shard "${SUITE#testbed }"
 
+  # The Ubuntu runner and web legs exercise these same built commands.
+  sessions:
+    name: sessions (${{ matrix.os }})
+    needs: changes
+    if: ${{ needs.changes.outputs.sessions == 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+          cache: pnpm
+      - uses: ./.github/actions/workspace-install
+        with:
+          agent-device-version: ${{ inputs.agent-device-version }}
+      - name: Build the commands
+        run: pnpm exec turbo run build --filter=e2e --filter=@e2e-dev/web
+      - name: Install Chromium
+        run: node packages/web/dist/bin.js install chromium
+      - name: Drive a configured target and a custom engine
+        run: pnpm --filter e2e exec vitest run tests/unit/cli-session.test.ts tests/integration/cli-session.test.ts
+      - name: Attach to a paused test
+        run: pnpm --filter e2e exec vitest run tests/integration/cli-pause.test.ts -t "lets a CLI session"
+      - name: Check Playwright CLI compatibility
+        run: pnpm --filter @e2e-dev/web exec vitest run tests/integration/cli-session.test.ts
+
   # The one check the ruleset requires from this workflow. A skipped job
   # passes (the change cannot reach it); a failed or cancelled one fails it.
   gate:
     name: spec gate
-    needs: [changes, check, testbed, test, bun, install, crates, native, native-windows, electron, electron-windows]
+    needs: [changes, check, testbed, test, bun, install, crates, native, native-windows, electron, electron-windows, sessions]
     if: ${{ always() }}
     runs-on: ubuntu-slim
     timeout-minutes: 5

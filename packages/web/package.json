@@ -60,7 +60,8 @@
   },
   "dependencies": {
     "@e2e-dev/dom": "workspace:*",
-    "playwright-core": "1.65.2"
+    "playwright-core": "1.65.2",
+    "playwright-session-core": "npm:playwright-core@1.66.0"
   },
   "peerDependencies": {
     "@e2e-dev/core": ">=0.27.0 <1",

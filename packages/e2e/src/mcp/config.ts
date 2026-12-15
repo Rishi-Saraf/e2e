@@ -8,6 +8,8 @@ import type { TargetApp } from '../types/project.ts';
 import { loadEngine, type EngineLookup, type FactoryRef } from './default-engine.ts';
 
 export interface ProjectOptions {
+  /** Use terminal commands in recovery hints. */
+  readonly terminal?: boolean | undefined;
   readonly cwd: string;
   /** An explicit config file, relative to `cwd`; otherwise the nearest config file (`e2e.config.ts`, `.mts`, `.js`, or `.mjs`) from `cwd` upward. */
   readonly configPath?: string | undefined;
@@ -22,7 +24,9 @@ export function locateProjectConfig(options: ProjectOptions): string {
   if (configPath === undefined) {
     throw missingConfigError(
       options.cwd,
-      'pass engine to open_session to open a session without one: {engine: "@e2e-dev/web", app: {url: "<app URL>"}}, or {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "<app>"}}',
+      options.terminal
+        ? 'without a config, run e2e session open --engine <package> with --url, --bundle-id or --app-path'
+        : 'pass engine to open_session to open a session without one: {engine: "@e2e-dev/web", app: {url: "<app URL>"}}, or {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "<app>"}}',
     );
   }
   return configPath;
@@ -52,10 +56,12 @@ export async function loadEngineConfig(
   if (configPath !== undefined) {
     throw new ConfigurationError(
       'INVALID_ARGUMENT',
-      `open_session: engine opens a session where there is no config file, and ${configPath} exists; leave engine out to open one of its targets, and pass path to open on one page of its app`,
+      options.terminal
+        ? `the project already has ${configPath}; omit --engine and run e2e session open --target <name>`
+        : `open_session: engine opens a session where there is no config file, and ${configPath} exists; leave engine out to open one of its targets, and pass path to open on one page of its app`,
     );
   }
-  const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir });
+  const engine = await loadEngine(session, { terminal: options.terminal, cwd: options.cwd, enginesDir: options.enginesDir });
   return resolveConfig(
     { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app as TargetApp }) }] },
     { projectRoot: path.resolve(options.cwd), env: options.env },
