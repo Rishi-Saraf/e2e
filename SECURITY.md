@@ -55,9 +55,11 @@ That holds for an agent with a shell of its own; a client that confines the
 agent's shell and runs MCP servers outside it gives the agent, through
 `run_code`, what the shell withheld. The code can read every configured
 secret and credential, from the config file, the environment, or the app.
-What it returns has the exact value of each one redacted, which prevents
-accidents and is not a boundary: the code can return a secret in a changed
-form. This is the one exception to the rule below, and to the rule that a
+The runner masks exact matches for registered secrets in `run_code` results.
+It registers static values when the config loads. It registers a provider
+value only when the provider returns it. Code that reads a provider value
+earlier or changes a secret can expose it.
+This is the one exception to the rule below, and to the rule that a
 password goes only into a password field. `run_code` is on by default, by
 design: every `e2e mcp` server offers it and no flag turns it off, and a
 client that approves the server's `call` tool approves `run_code` with it.

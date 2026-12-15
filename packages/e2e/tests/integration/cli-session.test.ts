@@ -1,13 +1,15 @@
 /** Separate CLI invocations share an app, never a test-side client or an MCP connection. */
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createProject } from '../helpers/run-project.ts';
+import { beginList } from '../helpers/session-peer.ts';
 
 const CLI = fileURLToPath(new URL('../../dist/cli/bin.js', import.meta.url));
 const CONFIG = `import { web } from '@e2e-dev/web';
@@ -74,6 +76,12 @@ describe('e2e session', { timeout: 120_000 }, () => {
       expect(run('call', 'observe')).toContain('status "Separate processes"');
       expect(run('fill', input, 'A second task', '--submit')).toContain('press(');
       expect(run('snapshot')).toContain('Submitted: A second task');
+      run('fill', input, 'Keyboard');
+      run('type', ' input');
+      run('press', 'Enter');
+      expect(run('snapshot')).toContain('Submitted: Keyboard input');
+      run('type', ' submitted', '--submit');
+      expect(run('snapshot')).toContain('Submitted: Keyboard input submitted');
       expect(run('lines')).toContain('getByRole("button", "Save").tap()');
       expect(run('screenshot', 'result.png')).toContain('result.png');
       expect(readFileSync(path.join(project.dir, 'result.png')).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
@@ -85,6 +93,7 @@ describe('e2e session', { timeout: 120_000 }, () => {
       expect(run('call', 'type_secret', JSON.stringify({ target: input, name: 'seed' }))).toContain('Filled secret');
       expect(run('snapshot')).toContain('Task');
       expect(run('lines')).toContain('seed');
+      expect(run('run-code', 'return ["private", "session", "value"].join("-")')).toContain('<secret:seed>');
       const denied = JSON.parse(command(project.dir, ['screenshot', '.hidden.png', '--json'], 2));
       expect(denied).toMatchObject({ ok: false, code: 'POLICY_DENIED', exitCode: 2 });
       expect(existsSync(path.join(project.dir, '.hidden.png'))).toBe(false);
@@ -125,6 +134,26 @@ test('draft', async ({ screen }) => {
     }
   });
 
+  it('shares one host between simultaneous first opens, including after a crash', async () => {
+    const project = createProject({ 'e2e.config.ts': KIOSK });
+    const { newEndpoint, projectAddress, publish } = await import('../../src/cli/session-endpoint.ts');
+    const address = projectAddress(path.join(project.dir, 'e2e.config.ts'));
+    try {
+      for (const stale of [false, true]) {
+        if (stale) publish(address, newEndpoint(address, 'old'));
+        const results = await Promise.allSettled(['one', 'two'].map((name) =>
+          promisify(execFile)(process.execPath, [CLI, 'session', 'open', '-s', name, '--json'], { cwd: project.dir, timeout: 45_000 }),
+        ));
+        for (const result of results) expect(result).toMatchObject({ status: 'fulfilled' });
+        const listed = JSON.parse(command(project.dir, ['list', '--json']));
+        expect(listed.sessions.map(({ name }: { name: string }) => name).toSorted()).toEqual(['one', 'two']);
+        command(project.dir, ['close-all']);
+      }
+    } finally {
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
+    }
+  });
+
   it('names two custom-engine sessions, refuses ambiguity and keeps control local to the project', () => {
     const project = createProject({ 'e2e.config.ts': KIOSK, 'scripts/query.js': 'return 42;' });
     const other = createProject({ 'e2e.config.ts': KIOSK });
@@ -158,6 +187,30 @@ test('draft', async ({ screen }) => {
     }
   });
 
+  it('keeps project roots separate when both link to one config file', () => {
+    const first = createProject({ 'e2e.config.ts': CONFIG, 'page.html': PAGE });
+    const second = createProject({ 'page.html': PAGE });
+    try {
+      symlinkSync(path.join(first.dir, 'e2e.config.ts'), path.join(second.dir, 'e2e.config.ts'), 'file');
+      const opened = JSON.parse(command(first.dir, ['open', '-s', 'shared', '--json']));
+      expect(command(second.dir, ['list'])).toContain('No sessions open');
+      command(second.dir, ['open', '-s', 'shared']);
+      command(second.dir, ['screenshot', 'screen.png']);
+      expect(existsSync(path.join(second.dir, 'screen.png'))).toBe(true);
+      expect(existsSync(path.join(first.dir, 'screen.png'))).toBe(false);
+      command(second.dir, ['close-all']);
+      expect(command(first.dir, ['list'])).toContain(opened.sessionId);
+    } finally {
+      try {
+        command(second.dir, ['close-all']);
+        command(first.dir, ['close-all']);
+      } finally {
+        second.cleanup();
+        first.cleanup();
+      }
+    }
+  });
+
   it('requires an explicit engine without a config and passes through the declared device app', () => {
     const project = createProject({
       'node_modules/kiosk-engine/package.json': JSON.stringify({ name: 'kiosk-engine', version: '0.0.0', type: 'module', exports: './index.js' }),
@@ -177,10 +230,37 @@ export default () => createFakeEngine({
         .toMatchObject({ bundleId: 'org.example.till', launchArguments: ['--profile', 'a b'] });
       expect(run('tools')).toContain('observe');
       expect(command(project.dir, ['call', 'unknown_tool'], 2)).toContain('UNKNOWN_TOOL');
+      for (const [verb, value] of [['type', 'entry'], ['press', 'Enter']] as const) {
+        const error = command(project.dir, [verb, value], 2);
+        expect(error).toContain(`e2e session tools ${verb}`);
+        expect(error).not.toContain('tools {tool:');
+      }
       expect(JSON.parse(command(project.dir, ['--json', 'call', 'tap', '{"target":42}'], 2))).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT' });
       expect(run('close')).toContain('closed');
     } finally {
       try { run('close', '--all'); } finally { project.cleanup(); }
+    }
+  });
+
+  it('reports shutdown to a client authenticated after the last close', async () => {
+    const project = createProject({ 'e2e.config.ts': KIOSK });
+    const { lookup, projectAddress } = await import('../../src/cli/session-endpoint.ts');
+    const address = projectAddress(path.join(project.dir, 'e2e.config.ts'));
+    try {
+      command(project.dir, ['open']);
+      const { socket, frame } = await beginList(lookup(address)!);
+      try {
+        command(project.dir, ['close']);
+        expect(existsSync(address.file)).toBe(false);
+        socket.write(frame);
+        let reply = Buffer.alloc(0);
+        for await (const chunk of socket) reply = Buffer.concat([reply, chunk]);
+        expect(reply.toString('utf8', 4)).toContain('the session host is closing');
+      } finally {
+        socket.destroy();
+      }
+    } finally {
+      try { command(project.dir, ['close-all']); } finally { project.cleanup(); }
     }
   });
 
@@ -209,6 +289,29 @@ export default () => createFakeEngine({
       if (server.listening) server.close();
       rmSync(address.file, { force: true });
       project.cleanup();
+    }
+  });
+
+  it('ignores a damaged record only when searching for sessions across projects', async () => {
+    const temp = mkdtempSync(path.join(tmpdir(), 's-'));
+    const project = createProject({ 'e2e.config.ts': KIOSK });
+    const other = createProject({ 'e2e.config.ts': KIOSK });
+    vi.stubEnv(process.platform === 'win32' ? 'LOCALAPPDATA' : 'TMPDIR', temp);
+    try {
+      const { projectAddress } = await import('../../src/cli/session-endpoint.ts');
+      const damaged = projectAddress(path.join(other.dir, 'e2e.config.ts'));
+      writeFileSync(damaged.file, '{', { mode: 0o600 });
+      const id = JSON.parse(command(project.dir, ['open', '--json'])).sessionId;
+      expect(command(other.dir, ['list'], 2)).toContain('POLICY_DENIED');
+      expect(command(other.dir, ['list', '--all'])).toContain(id);
+      expect(command(other.dir, ['snapshot', '-s', id])).toContain('Start order');
+    } finally {
+      try { command(project.dir, ['close-all']); } finally {
+        vi.unstubAllEnvs();
+        rmSync(temp, { recursive: true, force: true });
+        project.cleanup();
+        other.cleanup();
+      }
     }
   });
 

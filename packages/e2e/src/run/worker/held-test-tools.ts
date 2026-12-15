@@ -119,7 +119,7 @@ export class HeldTestTools {
 
           try {
             return await this.run(requestId, attachment, async (signal) => {
-              const result = await invokeTool(request.name, this.tool(catalog, request.name), request.args, { signal });
+              const result = await invokeTool(request.name, this.tool(catalog, request.name), request.args, { signal, terminal: request.terminal });
               const output = GRAMMAR_TOOL_NAMES.has(request.name) ? actionResult(request.name, result) : result;
               const failure = heldTestToolCallScope.getStore()?.failure;
 

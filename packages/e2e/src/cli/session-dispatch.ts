@@ -1,6 +1,7 @@
 /** Adapt terminal requests to the same session host as the MCP server. */
 import { ConfigurationError, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
+import { onBun } from '../internal/runtime.ts';
 import type { SessionHost } from '../mcp/session.ts';
 import type { SessionInfo, SessionReply, SessionRequest } from './session-wire.ts';
 
@@ -27,6 +28,7 @@ export class SessionCommands {
   private async open(request: Extract<SessionRequest, { action: 'open' }>, signal: AbortSignal): Promise<SessionReply> {
     const { options, maxSessions, session: name } = request;
     if (maxSessions !== undefined && maxSessions !== this.limit) {
+      if (onBun) throw new ConfigurationError('INVALID_ARGUMENT', 'Bun supports one session per project. Omit --max-sessions or set it to 1.');
       throw new ConfigurationError('INVALID_ARGUMENT', `this host uses --max-sessions ${this.limit}; close all sessions before changing it`);
     }
     if (name !== undefined) {
@@ -39,7 +41,7 @@ export class SessionCommands {
       this.opening.add(name);
     }
     try {
-      const opened = await this.host.openWithInfo(options, signal);
+      const opened = await this.host.openWithInfo(options, signal, request.attachCwd);
       if (name !== undefined) this.names.set(name, opened.sessionId);
       return { ...opened, ok: true, text: redactError(opened.text), ...(name === undefined ? {} : { name: redactError(name) }) };
     } finally {

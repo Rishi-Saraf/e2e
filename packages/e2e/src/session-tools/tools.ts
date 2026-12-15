@@ -42,6 +42,7 @@ export interface McpToolResult {
 /** What a tool body gets from the request. */
 export interface McpToolCallExtra {
   readonly signal: AbortSignal;
+  readonly terminal?: boolean | undefined;
 }
 
 /** What the server registers: the contract and the body of one of its fixed tools. */
@@ -238,7 +239,7 @@ export async function invokeTool(
   if (tool.execute === undefined) {
     throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `tool "${name}" has no execute function`);
   }
-  const input = await validateArgs(name, tool, args);
+  const input = await validateArgs(name, tool, args, extra.terminal);
   if (extra.signal.aborted) throw new InfrastructureError('CANCELLED', 'the tool call was cancelled');
   const options: ToolExecutionOptions<unknown> = {
     toolCallId: `mcp-${Date.now().toString(36)}`,
@@ -249,13 +250,13 @@ export async function invokeTool(
   return resultFromOutput(tool, await resolveOutput(await tool.execute(input, options)), input);
 }
 
-async function validateArgs(name: string, tool: ToolSet[string], args: Record<string, unknown>): Promise<unknown> {
+async function validateArgs(name: string, tool: ToolSet[string], args: Record<string, unknown>, terminal?: boolean): Promise<unknown> {
   const sdk = await loadAiSdkIfInstalled();
   const standard = standardSchemaOf(tool.inputSchema);
   if (sdk === undefined && standard !== undefined) {
     const result = await standard['~standard'].validate(args);
     if (result.issues === undefined) return result.value;
-    throw invalidArgs(name, result.issues.map(describeIssue).join('; '));
+    throw invalidArgs(name, result.issues.map(describeIssue).join('; '), terminal);
   }
   // A schema the SDK built (`jsonSchema()`, a lazy schema) only exists with the SDK installed.
   const { asSchema } = sdk ?? (await loadAiSdk());
@@ -263,11 +264,12 @@ async function validateArgs(name: string, tool: ToolSet[string], args: Record<st
   if (schema.validate === undefined) return args;
   const result = await schema.validate(args);
   if (result.success) return result.value;
-  throw invalidArgs(name, describeValidationError(result.error));
+  throw invalidArgs(name, describeValidationError(result.error), terminal);
 }
 
 /** The failure a `call` with arguments its tool's schema rejects gets. */
-function invalidArgs(name: string, issues: string): ConfigurationError {
+function invalidArgs(name: string, issues: string, terminal?: boolean): ConfigurationError {
+  if (terminal) return new ConfigurationError('INVALID_ARGUMENT', `call ${name}: ${issues}. Run e2e session tools ${name} to see its arguments.`);
   return new ConfigurationError(
     'INVALID_ARGUMENT',
     `call ${name}: ${issues}; tools {tool: ${JSON.stringify(name)}} shows its arguments`,

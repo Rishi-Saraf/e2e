@@ -59,7 +59,10 @@ async function serve(config: string | undefined, limit: number): Promise<void> {
     let admitted = false;
     try {
       const request = await readRequest(socket, endpoint);
-      if (stopping) throw new ConfigurationError('SESSION_OPEN', 'the session host is closing; run e2e session open again');
+      if (stopping) {
+        sendReply(socket, sessionFailure(new ConfigurationError('SESSION_OPEN', 'the session host is closing; run e2e session open again')));
+        return;
+      }
       // EOF while waiting for a tool is a client cancellation.
       socket.resume();
       pending++;

@@ -350,7 +350,7 @@ Test lines: 2, 1 failed.
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
   `while (true) {}`, blocks the server.
-- The result shows `<secret:name>` where a configured secret value is.
+- In the result, `<secret:name>` replaces each secret value the runner already knows.
 
 The code is not confined. It has the authority of a test file: it can
 import modules, read files, and read the values the app shows, a secret
@@ -729,9 +729,9 @@ Sessions enforce what tests enforce:
   for any fill.
 - The single actions fill a secret only through `type_secret`.
   [`run_code`](#run_code) fills one as a test does.
-- Once the config has loaded, its secret values are redacted from every text
-  a tool returns, failures and cleanup lines included, and from the server's
-  own log lines.
+- The server masks registered secrets in tool replies, errors, cleanup
+  messages, and its own logs. It registers static secrets when the config
+  loads. It registers provider values when they resolve.
 - Nothing a session does is recorded as a test result. Only a test the
   session runs reads or writes the replay cache
   ([Running a test](#running-a-test)). Its artifacts land under

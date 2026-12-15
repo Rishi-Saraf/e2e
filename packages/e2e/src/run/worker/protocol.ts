@@ -195,6 +195,7 @@ export type StepAttachmentRequest =
       readonly attachmentId: string;
       readonly name: string;
       readonly args: Record<string, unknown>;
+      readonly terminal?: boolean | undefined;
     }
   | { readonly kind: 'detach'; readonly attachmentId: string };
 

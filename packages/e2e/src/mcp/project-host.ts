@@ -17,8 +17,8 @@ export function projectSessionHost(options: ProjectHostOptions): SessionHost {
   return new SessionHost({
     ...options,
     defaultTarget: options.target,
-    connectAttachment: (id, sessionId, signal) =>
-      connectHeldTest(options.cwd, options.version, id, sessionId, signal, (text) => options.log('info', text)),
+    connectAttachment: (id, sessionId, signal, cwd = options.cwd) =>
+      connectHeldTest(cwd, options.version, id, sessionId, signal, (text) => options.log('info', text)),
     locateConfig: (configPath) => locateProjectConfig({ terminal, cwd: options.cwd, configPath: configPath ?? options.configPath }),
     loadConfig: (configPath, graph) => loadProjectConfig(configPath, options.env, graph),
     loadEngineConfig: (session) => loadEngineConfig({ terminal, cwd: options.cwd, configPath: options.configPath, env: options.env, enginesDir: userEnginesDir() }, session),

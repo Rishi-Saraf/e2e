@@ -683,7 +683,8 @@ Run `lines` to print the test steps the session could reproduce.
   this project's sessions, or `list --all` to include other projects for this
   user. An id works from any directory. A name works only inside the project.
 - The first open sets the project's environment and `--max-sessions` limit.
-  That limit takes 1 to 16 and defaults to 4 (1 on Bun). Run `close --all` or
+  That limit takes 1 to 16 and defaults to 4. Bun supports only one session
+  per project. Run `close --all` or
   `close-all` to close this project's sessions. Close all sessions before
   changing the environment or the limit. Standalone sessions expire after 30
   minutes idle or 4 hours total.
@@ -694,15 +695,20 @@ Run `lines` to print the test steps the session could reproduce.
   `--file field=path` to read UTF-8 arguments from files in your shell's working
   directory. For secrets, call `type_secret` by name.
 - Run `e2e session --help` to see shortcuts. Pass `--submit` with `fill` or
-  `type` to press Enter afterwards. Tabs count from 1. `screenshot [path]`,
+  `type` to press Enter afterwards. The `type` and `press` shortcuts use the
+  keyboard. If your engine needs a node id, use `fill n3 "Buy milk"` or
+  `call press '{"target":"n3","key":"Enter"}'`. Tabs count from 1.
+- `screenshot [path]`,
   `screenshot --filename <path>`, and `call screenshot --out <path>` save inside
   the project. A bare `screenshot` picks a PNG filename. `run-code` takes
   JavaScript or `--filename <file>`. Only run trusted code. It has the
-  [same access as a test](/reference/mcp#run_code).
+  [same access as a test](/reference/mcp#run_code). The runner can mask
+  only secrets it knows. Values from a secret provider can appear in
+  output before the provider returns them.
 - Pass `--json` to write a result with `ok` and `text` to stdout. Open results
   include `sessionId`, list results include `sessions`, and failed requests
   include `code` and `exitCode`. Without `--json`, failures go to stderr.
-  Argument parsing errors go to stderr and exit with code 2.
+  Argument parsing errors exit with code 2.
 
 #### `e2e mcp`
 

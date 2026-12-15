@@ -191,12 +191,12 @@ export class StepAttachmentRelay {
 
           return detail.text;
         },
-        call: async (name, args, cancel) => {
+        call: async (name, args, cancel, terminal) => {
           try {
             const call = await this.requestAttachment(
               worker,
               uuidv7(),
-              { kind: 'call', attachmentId, name, args },
+              { kind: 'call', attachmentId, name, args, terminal },
               cancel === undefined ? signal : AbortSignal.any([signal, cancel]),
             );
 

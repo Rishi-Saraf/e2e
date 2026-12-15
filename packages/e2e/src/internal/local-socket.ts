@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { Deadline, pollCondition } from '@e2e-dev/core/lib/internal/time';
 
 /** A claim lock older than this was left by a process killed mid-claim. */
 const STALE_LOCK_MS = 10_000;
@@ -29,6 +30,19 @@ export function ensurePrivateDir(dir: string): string {
     throw new ConfigurationError('POLICY_DENIED', `${dir} must be a directory only you can open; remove it and run again`);
   }
   return dir;
+}
+
+/** Let the winning process publish its endpoint. Never take over a stale lock. */
+export async function waitForSocketClaim(lock: string, signal: AbortSignal): Promise<void> {
+  const claim = fs.statSync(lock, { throwIfNoEntry: false });
+  if (claim === undefined || Date.now() - claim.mtimeMs >= STALE_LOCK_MS) return;
+  await pollCondition({
+    deadline: new Deadline(STALE_LOCK_MS),
+    signal,
+    negated: true,
+    evaluate: () => Promise.resolve(fs.existsSync(lock)),
+    onTimeout: () => new ConfigurationError('RUNNER_BUSY', `session host startup did not release ${lock}; check that it has stopped before removing the lock`),
+  });
 }
 
 /** Probes whether a process is currently listening on `socket`. */

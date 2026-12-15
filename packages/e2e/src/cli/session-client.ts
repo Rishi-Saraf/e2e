@@ -1,7 +1,7 @@
 /** One CLI invocation talks to one host. Only open may start a host. */
 import { fork } from 'node:child_process';
 import { z } from 'zod';
-import { isSocketListening } from '../internal/local-socket.ts';
+import { isSocketListening, waitForSocketClaim } from '../internal/local-socket.ts';
 import { ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { exchange } from './session-channel.ts';
@@ -27,14 +27,15 @@ async function launch(config: string | undefined, maxSessions: number | undefine
     });
     return SessionReply.parse(reply);
   } finally {
-    child.channel?.unref();
+    child.channel?.unref?.();
     child.unref();
   }
 }
 
 /** Never replay a tool when the previous host may already have acted. */
-async function ask(at: SessionAddress, request: SessionRequest, signal: AbortSignal): Promise<SessionReply | undefined> {
-  const endpoint = lookup(at);
+async function ask(at: SessionAddress, request: SessionRequest, signal: AbortSignal, scanning = false): Promise<SessionReply | undefined> {
+  if (request.action === 'open') await waitForSocketClaim(at.lock, signal);
+  const endpoint = lookup(at, scanning);
   if (endpoint === undefined) return undefined;
   if (endpoint.version !== version && request.action !== 'close' && request.action !== 'list') {
     // A host killed before cleanup can leave a record from an older installation.
@@ -52,10 +53,10 @@ function listing(sessions: SessionInfo[]): SessionReply {
 }
 
 /** List only live sessions. A stale file is replaced under the socket lock on the next open. */
-async function list(addresses: SessionAddress[], signal: AbortSignal): Promise<SessionReply> {
+async function list(config: string | undefined, all: boolean, signal: AbortSignal): Promise<SessionReply> {
   const sessions: SessionInfo[] = [];
-  for (const address of addresses) {
-    const reply = await ask(address, { action: 'list' }, signal);
+  for (const address of all ? allAddresses() : [projectAddress(config)]) {
+    const reply = await ask(address, { action: 'list' }, signal, all);
     if (reply === undefined) continue;
     if (!reply.ok) return reply;
     sessions.push(...reply.sessions ?? []);
@@ -66,7 +67,7 @@ async function list(addresses: SessionAddress[], signal: AbortSignal): Promise<S
 /** ID lookup never guesses from a name in another project. */
 async function findById(id: string, signal: AbortSignal): Promise<SessionAddress | undefined> {
   for (const address of allAddresses()) {
-    const result = await ask(address, { action: 'list' }, signal);
+    const result = await ask(address, { action: 'list' }, signal, true);
     if (result?.ok && result.sessions?.some(({ sessionId }) => sessionId === id)) return address;
   }
   return undefined;
@@ -76,7 +77,7 @@ async function findById(id: string, signal: AbortSignal): Promise<SessionAddress
 export async function executeSession(
   request: SessionRequest, config: string | undefined, all: boolean, signal: AbortSignal,
 ): Promise<SessionReply> {
-  if (request.action === 'list') return list(all ? allAddresses() : [projectAddress(config)], signal);
+  if (request.action === 'list') return list(config, all, signal);
   const address = request.action !== 'open' && config === undefined && request.session !== undefined && z.uuidv7().safeParse(request.session).success
     ? await findById(request.session, signal)
     : projectAddress(config);

@@ -12,6 +12,7 @@ const invocation = z.strictObject({ tool: name, args: z.record(z.string(), z.unk
 export const SessionRequest = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('open'), ...selector, options: OpenSessionSchema.omit({ config: true }),
+    attachCwd: name.optional(),
     maxSessions: z.number().int().min(SESSION_BOUNDS.min).max(SESSION_BOUNDS.max).optional(),
   }),
   z.strictObject({ action: z.literal('list') }),

@@ -313,12 +313,31 @@ process.stdout.write(JSON.stringify(outcomes));
     expect(JSON.parse(stdout)).toEqual(Array.from({ length: 3 }, () => 'NODE_UNSUPPORTED: e2e/runner needs Node.js: on Bun, run tests with the e2e CLI'));
   });
 
-  it('serves e2e mcp, one session at a time', async () => {
+  /** Both transports need an engine with a screen, beyond the loader fixture's stub. */
+  function kioskProject(): void {
     createTypeScriptProject(dir, { type: 'module' }, {
       ...BUN_FILES,
-      // A target with an engine, which a session needs.
       'kiosk.config.ts': `import { createFakeEngine } from ${JSON.stringify(path.join(PACKAGE_ROOT, 'tests', 'helpers', 'fake-engine.ts'))};\n\nexport default { targets: [{ name: 'kiosk', engine: createFakeEngine({ platform: 'kiosk' }).engine }] };\n`,
     });
+  }
+
+  it('drives a terminal session across Bun processes without Node.js', async () => {
+    kioskProject();
+    const session = (...args: string[]) => runBun([CLI, 'session', '--config', 'kiosk.config.ts', ...args]);
+    try {
+      expect((await session('open', '--max-sessions', '2')).stderr).toContain('Bun');
+      const opened = await session('open');
+      expect(opened.code, opened.stdout + opened.stderr).toBe(0);
+      expect((await session('snapshot')).stdout).toContain('button "Submit"');
+      expect((await session('open')).stderr).toContain('no session slot is free');
+    } finally {
+      await session('close-all');
+    }
+    expect((await session('list')).stdout).toContain('No sessions open');
+  }, 60_000);
+
+  it('serves e2e mcp, one session at a time', async () => {
+    kioskProject();
     const transport = new StdioClientTransport({ command: path.join(bin, 'bun'), args: [CLI, 'mcp', '--max-sessions', '3'], cwd: dir, env: env as Record<string, string>, stderr: 'pipe' });
     let stderr = '';
     transport.stderr?.on('data', (chunk: Buffer) => {

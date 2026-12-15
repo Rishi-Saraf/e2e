@@ -25,6 +25,7 @@ export const AttachRequest = z.discriminatedUnion('type', [
     requestId,
     name: z.string(),
     args: z.record(z.string(), z.unknown()),
+    terminal: z.boolean().optional(),
   }),
   z.object({ type: z.literal('cancel'), requestId }),
   z.object({ type: z.literal('detach') }),
@@ -100,7 +101,7 @@ export type HeldTestAttachment = {
   detail(name: string): Promise<string>;
 
   /** Calls one tool and returns a redacted MCP result. */
-  call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<AttachmentResult>;
+  call(name: string, args: Record<string, unknown>, signal?: AbortSignal, terminal?: boolean): Promise<AttachmentResult>;
 
   /** Ends the attachment and reports where its recording was saved. */
   detach(): Promise<string | undefined>;

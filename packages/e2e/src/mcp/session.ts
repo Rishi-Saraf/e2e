@@ -146,8 +146,8 @@ const ENGINE_DEFAULTS = 'engine defaults, with no config file';
 export interface SessionHostOptions {
   /** A terminal command supplies its own short instructions instead of the MCP catalog. */
   readonly terminalOpening?: (info: SessionInfo, screen: string, outcome?: string) => string;
-  /** Supply a connector to enable attachments from the MCP server's working directory. */
-  readonly connectAttachment?: (id: string, sessionId: string, signal: AbortSignal) => Promise<HeldTestAttachment>;
+  /** A paused run listens in the invoking client's directory, which can differ from the host's. */
+  readonly connectAttachment?: (id: string, sessionId: string, signal: AbortSignal, cwd?: string) => Promise<HeldTestAttachment>;
   /** The absolute path of the config a session loads, without evaluating it; `configPath` overrides the server's default. */
   readonly locateConfig: (configPath: string | undefined) => string;
   /**
@@ -233,7 +233,7 @@ export class SessionHost {
   }
 
   /** Return the admitted id alongside the human-readable opening, including for concurrent opens. */
-  openWithInfo(options: OpenSessionOptions, signal?: AbortSignal): Promise<SessionOpening> {
+  openWithInfo(options: OpenSessionOptions, signal?: AbortSignal, attachCwd?: string): Promise<SessionOpening> {
     const { attach, target, config, test, engine, app } = options;
     const headed = attach === undefined ? options.headed ?? this.options.headed : false;
     const usage = new SessionUsage(this.sessions.liveCount, headed, attach !== undefined);
@@ -243,7 +243,7 @@ export class SessionHost {
     const opening = clash === undefined
       ? this.sessions.admit((id) => attach === undefined
         ? this.openSession(id, options, headed, usage, signal)
-        : this.openAttachment(id, attach, usage, signal))
+        : this.openAttachment(id, attach, usage, signal, attachCwd))
       : Promise.reject(new ConfigurationError('INVALID_ARGUMENT', `${this.openCommand}: attach cannot be combined with ${clash}`));
 
     return opening.catch((cause: unknown) => {
@@ -341,7 +341,7 @@ export class SessionHost {
     if (live.kind === 'attached') {
       live.usage.called(name, live.attachment.opening.projectTools.includes(name));
 
-      return live.attachment.call(name, args, extra.signal).then(
+      return live.attachment.call(name, args, extra.signal, this.terminal).then(
         ({ failure, ...result }) => {
           if (result.isError === true || failure !== undefined) {
             live.usage.failed(failure?.code);
@@ -365,7 +365,7 @@ export class SessionHost {
       throw error;
     }
     const redact = live.owner.automation.agentRuntime.redact;
-    const invoke = (): Promise<McpToolResult> => invokeTool(name, tool, args, extra);
+    const invoke = (): Promise<McpToolResult> => invokeTool(name, tool, args, { ...extra, terminal: this.terminal });
     return this.run(live, name, failed === undefined ? invoke : () => callFailure.run(failed, invoke)).then(
       (result) => {
         if (!isGrammarVerb(name)) {
@@ -385,14 +385,14 @@ export class SessionHost {
   }
 
   /** Opens an attachment and returns its summary, catalog, and the line that names its screen. */
-  private async openAttachment(id: string, attach: string, usage: SessionUsage, request?: AbortSignal): Promise<SessionOpening> {
+  private async openAttachment(id: string, attach: string, usage: SessionUsage, request?: AbortSignal, cwd?: string): Promise<SessionOpening> {
     const opening = request === undefined ? this.shutdown.signal : AbortSignal.any([this.shutdown.signal, request]);
     const connect = this.options.connectAttachment;
     if (connect === undefined) {
       throw new ConfigurationError('NO_SESSION', NO_HELD_TEST);
     }
 
-    const attachment = await connect(attach, id, opening);
+    const attachment = await connect(attach, id, opening, cwd);
 
     if (opening.aborted || attachment.signal.aborted) {
       await attachment.detach();

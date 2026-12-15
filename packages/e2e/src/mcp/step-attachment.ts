@@ -50,7 +50,7 @@ export async function connectHeldTest(
       opening,
       signal: client.signal,
       detail: (name) => client.detail(name),
-      call: (name, args, requestSignal) => client.call(name, args, requestSignal),
+      call: (name, args, requestSignal, terminal) => client.call(name, args, requestSignal, terminal),
       detach: () => client.detach(),
     };
   } finally {
@@ -130,8 +130,8 @@ class AttachmentClient {
   }
 
   /** Drives the held test via the runner and returns the worker's MCP result. */
-  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal): ReturnType<HeldTestAttachment['call']> {
-    const reply = await this.request({ type: 'call', requestId: uuidv7(), name, args }, signal);
+  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal, terminal?: boolean): ReturnType<HeldTestAttachment['call']> {
+    const reply = await this.request({ type: 'call', requestId: uuidv7(), name, args, terminal }, signal);
 
     if (reply.type !== 'result') {
       throw new Error('expected a tool call result from the step socket');

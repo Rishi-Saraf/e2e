@@ -147,7 +147,12 @@ function requestFor(command: string, args: string[], flags: Flags): SessionReque
   if (flags.all && command === 'list' && flags.config !== undefined) invalid('list --all cannot be combined with --config');
   let request: unknown;
   switch (command) {
-    case 'open': request = { action: command, session, options: opening(args[0], flags), maxSessions: flags.maxSessions }; break;
+    case 'open':
+      request = {
+        action: command, session, options: opening(args[0], flags), maxSessions: flags.maxSessions,
+        attachCwd: flags.attach === undefined ? undefined : process.cwd(),
+      };
+      break;
     case 'list': request = { action: command }; break;
     case 'tools': request = { action: command, session, tool: args[0] }; break;
     case 'close':

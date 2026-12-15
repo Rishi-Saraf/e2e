@@ -5,7 +5,7 @@ import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 export function registerSessionCommand(program: Command, parseLimit: (value: string) => number): void {
   const group = program.command('session')
     .summary('drive a live app across terminal commands')
-    .description('Open a project target, read its screen with snapshot, then act on the node ids. Each action prints a reusable test line. Use tools for the actions the target supports. Close the session when finished.')
+    .description('Open a project target, read its screen with snapshot, then act on the node ids. Run lines to see the steps you can reuse in a test. Use tools for the actions the target supports. Close the session when finished.')
     .option('-s, --session <name-or-id>', 'name a new session or choose an open one (optional with one session)')
     .option('--config <path>', 'project config file (default: nearest e2e.config.*)')
     .option('--json', 'print a structured result, including tool errors')
@@ -31,7 +31,7 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
     .option('--bundle-id <id>', 'installed app for --engine')
     .option('--app-path <path>', 'app build for --engine')
     .option('--app <json>', 'app options for --engine')
-    .option('--max-sessions <n>', `project limit at first open, ${SESSION_BOUNDS.min} through ${SESSION_BOUNDS.max} (default: ${SESSION_BOUNDS.default}, 1 on Bun)`, parseLimit);
+    .option('--max-sessions <n>', `project limit at first open, ${SESSION_BOUNDS.min} through ${SESSION_BOUNDS.max} (default: ${SESSION_BOUNDS.default}, only 1 on Bun)`, parseLimit);
   add('list', 'list open sessions for this project').option('--all', 'include all projects for this user');
   add('close', 'close one session').option('--all', 'close every session for this project');
   add('close-all', 'close every session for this project');
@@ -45,8 +45,8 @@ export function registerSessionCommand(program: Command, parseLimit: (value: str
   add('hover <target>', 'hover over a node');
   add('drag <from> <to>', 'drag one node onto another');
   add('fill <target> <text>', 'replace the value of an input').option('--submit', 'press Enter afterwards');
-  add('type <text>', 'type at the caret').option('--submit', 'press Enter afterwards');
-  add('press <key>', 'press a key');
+  add('type <text>', 'type at the caret (requires keyboard input, otherwise use fill)').option('--submit', 'press Enter afterwards');
+  add('press <key>', 'press a key (requires keyboard input, otherwise use call press with a target)');
   add('select <target> <value>', 'select an option');
   add('check <target>', 'check a box');
   add('uncheck <target>', 'clear a checkbox');

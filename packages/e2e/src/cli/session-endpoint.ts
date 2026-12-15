@@ -44,9 +44,11 @@ function address(dir: string, id: string): SessionAddress {
 
 /** A subdirectory and its project share the same host, as do symlink aliases. */
 export function projectAddress(config?: string): SessionAddress {
-  const cwd = process.cwd();
-  const scope = fs.realpathSync(discoverConfig(cwd, config).configPath ?? cwd);
-  return address(sessionDirectory(), createHash('sha256').update(scope).digest('hex').slice(0, 24));
+  const { projectRoot, configPath } = discoverConfig(process.cwd(), config);
+  // Two projects can link to the same config but have different file and artifact roots.
+  const scope = createHash('sha256').update(fs.realpathSync(projectRoot));
+  if (configPath !== undefined) scope.update('\0').update(fs.realpathSync(configPath));
+  return address(sessionDirectory(), scope.digest('hex').slice(0, 24));
 }
 
 /** Only enumerate host records in the calling user's private directory. */
@@ -83,7 +85,7 @@ export function publish(at: SessionAddress, { token, nonce, version }: Endpoint)
 }
 
 /** Reject a redirected, exposed or damaged record without printing its contents. */
-export function lookup(at: SessionAddress): Endpoint | undefined {
+export function lookup(at: SessionAddress, scanning = false): Endpoint | undefined {
   try {
     const stat = fs.lstatSync(at.file);
     const uid = process.getuid?.();
@@ -92,8 +94,11 @@ export function lookup(at: SessionAddress): Endpoint | undefined {
       if (parsed.success) return endpoint(at, parsed.data);
     }
   } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || (scanning && (code === 'EACCES' || code === 'EPERM'))) return undefined;
     if (!(cause instanceof SyntaxError)) throw cause;
   }
+  // A bad record must not hide other projects or be used to contact a host.
+  if (scanning) return undefined;
   throw new ConfigurationError('POLICY_DENIED', `invalid or insecure session record ${at.file}; check its owner and permissions`);
 }
