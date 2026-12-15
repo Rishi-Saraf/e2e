@@ -157,18 +157,27 @@ export class ElectronSurface {
     return this.scratchDir;
   }
 
-  /** Quits the app and removes everything the handle wrote. Idempotent. */
-  dispose(_options: EngineDisposeOptions): Promise<void> {
-    this.disposed ??= this.end();
+  /** Quits the app and removes everything the handle wrote, within the dispose's time: an app still running when it runs out is killed. Idempotent. */
+  dispose(options: EngineDisposeOptions): Promise<void> {
+    this.disposed ??= this.end(options);
     return this.disposed;
   }
 
-  private async end(): Promise<void> {
+  private async end({ signal, timeoutMs }: EngineDisposeOptions): Promise<void> {
+    const deadline = new Deadline(timeoutMs ?? Number.POSITIVE_INFINITY);
+    const bounded = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, timeoutMs))]);
     try {
       const uncollected = this.recorder;
       this.recorder = undefined;
-      await uncollected?.abandon().catch(() => undefined);
-      await this.app.lifecycle.run(() => this.app.quit({ timeoutMs: DISCARD_CLOSE_MS }, DISCARD_CLOSE_MS));
+      if (uncollected !== undefined) await raceAbort(uncollected.abandon(), bounded, 'discarding the recording').catch(() => undefined);
+      try {
+        await this.app.lifecycle.run(() => this.app.quit({ timeoutMs: deadline.remaining() }, DISCARD_CLOSE_MS, bounded), bounded);
+      } catch (cause) {
+        if (!bounded.aborted) throw cause;
+      } finally {
+        // A launch or quit that held the queue past the dispose's time leaves its app for this kill.
+        this.app.kill();
+      }
     } finally {
       // Retried: Chromium's helper processes can still be closing their files in it.
       rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

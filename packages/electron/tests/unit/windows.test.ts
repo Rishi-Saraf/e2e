@@ -59,6 +59,33 @@ describe('Windows', () => {
     expect(await closing).toMatchObject({ screens: [{ id: String(next.serial) }], activeId: String(next.serial), primaryId: undefined });
   });
 
+  it('names as shown and first only windows it lists, when the only window is replaced while its title is read', async () => {
+    const windows = new Windows();
+    const main = open(windows);
+    let replacement: ReturnType<typeof open> | undefined;
+    const listing = await windows.screens(async (window) => {
+      if (window.serial === main.serial) {
+        main.page.close();
+        replacement = open(windows);
+      }
+      return `window ${window.serial}`;
+    });
+    const id = String(replacement!.serial);
+    expect(listing).toEqual({ screens: [{ id, title: `window ${id}`, location: 'file:///app/index.html' }], primaryId: id, activeId: id });
+  });
+
+  it('never names a shown or first window it does not list, when windows keep replacing each other', async () => {
+    const windows = new Windows();
+    let current = open(windows);
+    const listing = await windows.screens(async (window) => {
+      current.page.close();
+      current = open(windows);
+      return `window ${window.serial}`;
+    });
+    // Each pass reads only a window that is gone by the end of it: none is listed, so none is named.
+    expect(listing).toEqual({ screens: [], primaryId: undefined, activeId: undefined });
+  });
+
   it('shows the first window the app opened, and one a later window does not take over', () => {
     const windows = new Windows();
     const first = open(windows);

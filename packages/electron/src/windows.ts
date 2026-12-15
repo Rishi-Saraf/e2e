@@ -12,6 +12,9 @@ import type { PageTarget } from './page.ts';
 /** The observation root's id: one surface, one root, whichever window it reads. */
 export const ROOT_ID = 'window';
 
+/** How many times `screens` reads the titles of windows that opened while it waited, before it lists only those it read. */
+const TITLE_PASSES = 3;
+
 /** One open window of the app: its page and the serial its node ids carry. */
 export interface AppWindow {
   readonly page: PageTarget;
@@ -186,17 +189,25 @@ export class Windows {
    * `screens.list`: the open windows in the order they opened, each with the
    * id that names it in an operation. The titles are read at once, so a busy
    * window's, which is waited for, holds no other window's back; a window
-   * that closed during the wait is left out, and which is shown and first is
-   * read after it.
+   * that closed during the wait is left out, and one that opened during it is
+   * read in another pass. The list and which window is shown and first are
+   * taken together after the last pass, so a shown or first window is always
+   * one the list holds.
    */
   async screens(title: (window: AppWindow) => Promise<string>): Promise<EngineScreenList> {
-    const titled = await Promise.all(this.open().map(async (window) => ({ window, title: await title(window) })));
-    const shown = this.current();
-    const first = this.first();
-    const screens = titled
-      .filter(({ window }) => this.includes(window))
-      .map(({ window, title: read }) => ({ id: screenId(window), title: read, location: window.page.url() }));
-    return { screens, primaryId: first && screenId(first), activeId: shown && screenId(shown) };
+    const titles = new Map<AppWindow, string>();
+    for (let pass = 0; pass < TITLE_PASSES; pass++) {
+      const unread = this.open().filter((window) => !titles.has(window));
+      if (unread.length === 0) break;
+      const read = await Promise.all(unread.map(async (window) => [window, await title(window)] as const));
+      for (const [window, text] of read) titles.set(window, text);
+    }
+    const screens = this.open().flatMap((window) => {
+      const read = titles.get(window);
+      return read === undefined ? [] : [{ id: screenId(window), title: read, location: window.page.url() }];
+    });
+    const listed = (window: AppWindow | undefined): string | undefined => (window !== undefined && titles.has(window) ? screenId(window) : undefined);
+    return { screens, primaryId: listed(this.first()), activeId: listed(this.current()) };
   }
 
   /** Where a call goes, by its `EngineCall.screenId`. Never throws: every caller maps `none` and `closed` to its own failure. */

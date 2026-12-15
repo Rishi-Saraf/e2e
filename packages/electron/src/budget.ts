@@ -1,6 +1,6 @@
 /** One operation's budget, as core's `CallBudget` keeps it, with this engine's failure translation. */
 
-import { CallBudget, withTimeout, type EngineCall } from '@e2e-dev/core/engine';
+import { CallBudget, raceAbort, withTimeout, type EngineCall } from '@e2e-dev/core/engine';
 import { translate } from './errors.ts';
 
 export class Budget extends CallBudget {
@@ -27,7 +27,8 @@ export function withBudget<T>(operation: EngineCall, label: string, work: (budge
   return budget.run(() => work(budget));
 }
 
-/** A promise's answer, or undefined when it fails or takes longer than `ms`: for a question the caller can do without. */
-export function answerWithin<T>(pending: Promise<T>, ms: number): Promise<T | undefined> {
-  return withTimeout(pending, Math.max(1, ms), () => new Error('no answer in time')).catch(() => undefined);
+/** A promise's answer, or undefined when it fails, takes longer than `ms`, or `signal` aborts first: for a question the caller can do without. */
+export function answerWithin<T>(pending: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | undefined> {
+  const raced = signal === undefined ? pending : raceAbort(pending, signal, 'waiting for an answer');
+  return withTimeout(raced, Math.max(1, ms), () => new Error('no answer in time')).catch(() => undefined);
 }

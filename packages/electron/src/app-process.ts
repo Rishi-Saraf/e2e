@@ -156,8 +156,10 @@ export interface AppDownload {
 export class AppProcess {
   private app: RunningApp | undefined;
   private exit: string | undefined;
-  /** The exit of an app a failed launch killed, which the next quit waits for. */
+  /** The exit of a killed app not yet seen, which the next quit waits for. */
   private exiting: Promise<unknown> | undefined;
+  /** The app a quit is ending now, which `kill` ends at once. */
+  private stopping: RunningApp | undefined;
   private directory: string | undefined;
   readonly lifecycle = new OperationQueue();
 
@@ -207,21 +209,39 @@ export class AppProcess {
     return invalidState(exit === undefined ? 'the app is not running: open it with app.open()' : `the app quit on its own${exit === '' ? '' : ` ${exit}`}: open it again with app.open()`);
   }
 
-  /** Quits the running app, if any: a graceful quit within `graceMs` and the budget, then its process tree killed. */
-  async quit(budget: { readonly timeoutMs: number }, graceMs: number, exitWaitMs = EXIT_WAIT_MS): Promise<void> {
-    // A failed launch waited only briefly for the app it killed: its files in the user-data directory, removed after
-    // this quit, are let go of first.
+  /**
+   * Quits the running app, if any, within the budget: a graceful quit within
+   * `graceMs`, then its process tree killed and its exit waited for. An
+   * aborted `signal` kills it at once and waits no longer.
+   */
+  async quit(budget: { readonly timeoutMs: number }, graceMs: number, signal?: AbortSignal): Promise<void> {
+    const deadline = new Deadline(budget.timeoutMs);
+    // An app killed earlier first lets go of its files in the user-data directory, which are removed after this quit.
     const exiting = this.exiting;
     this.exiting = undefined;
-    if (exiting !== undefined) await answerWithin(exiting, EXIT_WAIT_MS);
+    if (exiting !== undefined && (await answerWithin(exiting, Math.min(EXIT_WAIT_MS, deadline.remaining()), signal)) === undefined) this.exiting = exiting;
     const app = this.app;
     this.app = undefined;
     this.exit = undefined;
     this.directory = undefined;
     this.windows.clear();
     if (app === undefined) return;
-    await stop(app, Math.min(budget.timeoutMs, graceMs), exitWaitMs);
-    if (app.process.ended === undefined && exitWaitMs < EXIT_WAIT_MS) this.exiting = app.process.exited;
+    this.stopping = app;
+    try {
+      await stop(app, Math.min(deadline.remaining(), graceMs), deadline, signal);
+    } finally {
+      this.stopping = undefined;
+    }
+    if (app.process.ended === undefined) {
+      const earlier = this.exiting;
+      this.exiting = earlier === undefined ? app.process.exited : Promise.all([earlier, app.process.exited]);
+    }
+  }
+
+  /** Kills the running app, and one a quit is ending, at once and outside the lifecycle queue: for a dispose whose time ran out. */
+  kill(): void {
+    this.app?.process.killNow();
+    this.stopping?.process.killNow();
   }
 
   /**
@@ -280,7 +300,7 @@ export class AppProcess {
       const stuck = [...app.pages.values()].filter((page) => !this.windows.has(page)).length;
       // Killed, with no graceful quit and only a moment's wait for its exit: an app that failed to launch has nothing to
       // save, and the time is the report's. The next quit waits for the rest.
-      await this.quit({ timeoutMs: 0 }, 0, FAILURE_ANSWER_MS);
+      await this.quit({ timeoutMs: FAILURE_ANSWER_MS }, 0);
       if (cause instanceof EngineError) throw cause;
       throw launchError(setup, app.process, { exited, ready, stuck, timeout, opened }, cause);
     } finally {
@@ -664,20 +684,21 @@ function quotedLine(line: string): string {
 const NO_INSPECTOR =
   'the app\'s main process opened no inspector, so app.evaluate and context.waitForDownload cannot run in it and windows are known by their document titles only: a packaged app built with the EnableNodeCliInspectArguments fuse off ignores --inspect';
 
-/** Ends an app: a graceful quit within `graceMs`, then its process tree killed and waited for. */
-async function stop(app: RunningApp, graceMs: number, exitWaitMs: number): Promise<void> {
+/** Ends an app: a graceful quit within `graceMs`, then its process tree killed and waited for until `deadline`. An aborted `signal` kills it at once. */
+async function stop(app: RunningApp, graceMs: number, deadline: Deadline, signal: AbortSignal | undefined): Promise<void> {
   const { process } = app;
   if (process.ended !== undefined) return;
-  if (graceMs > 0 && (await quitGracefully(app, graceMs))) return;
+  if (graceMs > 0 && signal?.aborted !== true && (await quitGracefully(app, graceMs, signal))) return;
   process.killNow();
   // Its files in the user-data directory are deleted next: wait, briefly, until it has let go of them.
-  await answerWithin(process.exited, exitWaitMs);
+  await answerWithin(process.exited, Math.min(EXIT_WAIT_MS, deadline.remaining()), signal);
 }
 
-/** Asks the app to quit, and whether it exited within `graceMs`. */
-async function quitGracefully(app: RunningApp, graceMs: number): Promise<boolean> {
+/** Asks the app to quit, and whether it exited within `graceMs`, every wait included. */
+async function quitGracefully(app: RunningApp, graceMs: number, signal: AbortSignal | undefined): Promise<boolean> {
   const { process } = app;
-  const main = await answerWithin(app.main, ANSWER_MS);
+  const grace = new Deadline(graceMs);
+  const main = await answerWithin(app.main, Math.min(ANSWER_MS, grace.remaining()), signal);
   if (main === undefined) {
     void process.browser.root.send('Browser.close').catch(() => undefined);
   } else {
@@ -687,11 +708,12 @@ async function quitGracefully(app: RunningApp, graceMs: number): Promise<boolean
       main.evaluate(({ webContents }) => {
         for (const contents of webContents.getAllWebContents()) contents.on('will-prevent-unload', (event) => event.preventDefault());
       }, undefined),
-      Math.min(graceMs, ANSWER_MS),
+      Math.min(ANSWER_MS, grace.remaining()),
+      signal,
     );
     void main.evaluate(({ app: electronApp }) => electronApp.quit(), undefined).catch(() => undefined);
   }
-  return (await answerWithin(process.exited, graceMs)) !== undefined;
+  return (await answerWithin(process.exited, grace.remaining(), signal)) !== undefined;
 }
 
 /** The first of the app's open windows, in the order they were registered (see `Windows.open`), to have a parsed document: a window is read from then on. */
