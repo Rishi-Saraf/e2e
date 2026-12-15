@@ -975,7 +975,7 @@ export interface APIRequestOptions {
   readonly json?: unknown;
   /**
    * A body sent as is: text, a form (`URLSearchParams`), a multipart form (`FormData`), or
-   * bytes (a `Blob`, an `ArrayBuffer`, or a typed array such as a `Buffer`). Not with `json`.
+   * bytes (a `Blob`, an `ArrayBuffer`, a `DataView`, or a typed array such as a `Buffer`). Not with `json`.
    */
   readonly body?: string | URLSearchParams | FormData | Blob | ArrayBuffer | ArrayBufferView;
   /** Timeout in milliseconds; defaults to `actionTimeout`. 0 sets none of its own, so only the running test's or hook's budget bounds the call. */

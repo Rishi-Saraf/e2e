@@ -410,7 +410,7 @@ function rawBody(raw: unknown, headers: Headers): SentBody {
   } catch {
     throw new TestError('INVALID_ARGUMENT', 'request: body bytes cannot be read; their buffer was detached');
   }
-  throw new TestError('INVALID_ARGUMENT', 'request: body must be a string, a URLSearchParams, a FormData, a Blob, an ArrayBuffer, or a typed array');
+  throw new TestError('INVALID_ARGUMENT', 'request: body must be a string, a URLSearchParams, a FormData, a Blob, an ArrayBuffer, a typed array, or a DataView');
 }
 
 /**
