@@ -6,8 +6,9 @@
  * Each event has its level, its text, where it was logged from (1-based),
  * the parts of an error, and the tab it came from, frames and dedicated
  * workers included. On a persistent browser's first tab, events from
- * before the handle opened are not reported. Firefox and WebKit run where
- * Playwright's builds are installed.
+ * before the handle opened are not reported, and nothing from another
+ * client's tabs is, failed requests and navigations included. Firefox and
+ * WebKit run where Playwright's builds are installed.
  */
 
 import { existsSync } from 'node:fs';
@@ -325,6 +326,38 @@ describe('console messages and uncaught errors', () => {
     await expect.poll(() => texts(entries())).toEqual(['after', 'reconnected']);
     expect(messages(entries())).toEqual([]);
     expect(handle!.requireContext().pages().map((page) => new URL(page.url()).pathname).toSorted()).toEqual(['/', '/console-ticks']);
+  });
+
+  it('reports no failed request or navigation from another client\'s tabs in the persistent browser', async () => {
+    await startPersistent(async (tab) => {
+      const other = await tab.context().newPage();
+      for (const each of [tab, other]) await each.goto(`${app.url}/console-ticks`);
+    });
+    await screen.navigate('/');
+    const host = await chromium.connectOverCDP(remote!.endpoint);
+    try {
+      const context = host.contexts()[0]!;
+      // A tab open before the attempt, one opened during it, and one that one opens.
+      const earlier = context.pages().find((page) => new URL(page.url()).pathname === '/console-ticks')!;
+      const opened = await context.newPage();
+      await opened.goto(`${app.url}/other-opened-missing`);
+      const [popup] = await Promise.all([
+        context.waitForEvent('page'),
+        opened.evaluate((url) => { window.open(url); }, `${app.url}/other-popup-missing`),
+      ]);
+      await popup.waitForLoadState();
+      for (const tab of [earlier, opened, popup]) {
+        await tab.goto(`${app.url}/other-missing`);
+        await tab.evaluate(() => fetch('http://127.0.0.1:1/other-refused').catch(() => null));
+      }
+    } finally {
+      await host.close();
+    }
+    await screen.evaluate(() => fetch('/own-missing').then(() => null));
+
+    const lines = (): string[] => events.flatMap((event) => event.type === 'network' ? [event.url] : event.type === 'navigation' ? [event.line] : []);
+    await expect.poll(lines).toContain(`${app.url}/own-missing`);
+    expect(lines().filter((line) => line.includes('other-'))).toEqual([]);
   });
 
   it('reports nothing from a tab another client opens in the persistent browser during the attempt', async () => {

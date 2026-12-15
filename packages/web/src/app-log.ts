@@ -6,7 +6,7 @@
  * read when a step fails because the app broke rather than the test.
  */
 
-import type { BrowserContext, CDPSession, ConsoleMessage, Frame, Page, Response } from 'playwright-core';
+import type { BrowserContext, CDPSession, ConsoleMessage, Frame, Page, Request, Response } from 'playwright-core';
 import type { EngineEvent, LogLevel, LogLocation } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 
@@ -42,11 +42,12 @@ const HELD_LOG_CHARS = 1_048_576;
 
 /**
  * What a page logs, in the groups `app.logs` and `app.errors` keep apart: an
- * error nothing caught, a console error or warning, and any other console line.
+ * error nothing caught, a console error or warning, and any other console
+ * line; and apart from them, a failed request and a navigation.
  */
-type PageLogKind = 'pageError' | 'errorOrWarning' | 'infoOrDebug';
+type PageLogKind = 'pageError' | 'errorOrWarning' | 'infoOrDebug' | 'network' | 'navigation';
 
-/** Hands on one console message or error with the screen of the tab it came from. */
+/** Hands on one entry a page logged with the screen of the tab it came from. */
 type DeliverLog = (screen: PageScreen | undefined) => void;
 
 /** Documents that are no place the app went: a fresh tab, an inline frame. */
@@ -61,9 +62,9 @@ export interface NavigationLog {
   /** Whether what `page` logs is left out: a tab a persistent browser had open beside its own, or its own tab until the attempt takes it. */
   readonly leftOut: (page: Page) => boolean;
   /**
-   * Hands `deliver` the screen of the tab `page` is or was, which its console
-   * message or error of `kind` names, once known; never for a page that is
-   * no part of the attempt.
+   * Hands `deliver` the screen of the tab `page` is or was, which its entry
+   * of `kind` names, once known; never for a page that is no part of the
+   * attempt.
    */
   readonly withScreen: (page: Page, kind: PageLogKind, chars: number, deliver: DeliverLog) => void;
 }
@@ -244,6 +245,9 @@ function isCancelled(errorText: string): boolean {
 /** How long Chromium's error with no stack, as for a thrown value that is no `Error`, waits for the value's own text before it is reported as it came. */
 const THROWN_VALUE_WAIT_MS = 1_000;
 
+/** Failed loads of a tab's first document that wait at most for the tab to be reported; past it, the oldest is dropped. */
+const MAX_EARLY_LOADS = 100;
+
 /** Errors a Chromium page holds at most while they wait; past it, the oldest is reported as it came. */
 const MAX_HELD_THROWS = 100;
 
@@ -306,7 +310,16 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
       // The harness's sink never fails a page event.
     }
   };
-  const went = (line: string): void => report({ type: 'navigation', line });
+  /** Reports a network or navigation event from `page` once it is known to be part of the attempt; at once with no page, as for a service worker's request. */
+  const reportOf = (page: Page | undefined, event: Extract<EngineEvent, { type: 'network' | 'navigation' }>): void => {
+    if (page === undefined) {
+      report(event);
+      return;
+    }
+    const chars = event.type === 'navigation' ? event.line.length : event.method.length + event.url.length + (event.error?.length ?? 0) + (event.statusText?.length ?? 0);
+    navigation.withScreen(page, event.type, chars, () => { report(event); });
+  };
+  const went = (page: Page, line: string): void => { reportOf(page, { type: 'navigation', line }); };
   /** Reports an event from `page` with its screen's `screenId` and `firstScreen`; none for a service worker's, or a page that never joined the tabs. */
   const reportFrom = (page: Page | null, event: Extract<EngineEvent, { type: 'console' | 'pageError' }>): void => {
     if (page === null) {
@@ -431,24 +444,43 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
       // A page that closed reported what it held as it closed.
     });
   });
+  /** Failed loads of a tab's first document, which Playwright reports before the tab, each waiting for it. */
+  const early: { readonly request: Request; readonly event: Extract<EngineEvent, { type: 'network' }> }[] = [];
+  /** Reports `event` of `request` as its page's, a service worker's at once. */
+  const reportNetwork = (request: Request, event: Extract<EngineEvent, { type: 'network' }>): void => {
+    if (request.serviceWorker() !== null) {
+      report(event);
+      return;
+    }
+    const page = requestPage(request);
+    if (page !== undefined) {
+      reportOf(page, event);
+      return;
+    }
+    // Held rather than reported: the tab may turn out to be another client's, whose loads are none of the attempt's.
+    early.push({ request, event });
+    if (early.length > MAX_EARLY_LOADS) early.shift();
+  };
   context.on('requestfailed', (request) => {
     const failure = request.failure()?.errorText ?? 'failed';
     if (isCancelled(failure)) return;
-    report({ type: 'network', method: request.method(), url: request.url(), error: failure });
+    reportNetwork(request, { type: 'network', method: request.method(), url: request.url(), error: failure });
   });
   context.on('response', (response) => {
     const status = response.status();
     if (status < 400 || isMissingFavicon(response)) return;
     const statusText = response.statusText();
-    report({ type: 'network', method: response.request().method(), url: response.url(), status, ...(statusText === '' ? {} : { statusText }) });
+    const request = response.request();
+    reportNetwork(request, { type: 'network', method: request.method(), url: response.url(), status, ...(statusText === '' ? {} : { statusText }) });
   });
   /** The URL each tab the app opened was told at, which its first navigation commits and need not tell again. */
   const announced = new WeakMap<Page, string>();
   /** Tabs the app opened with no document yet, told once one commits; a download leaves its tab so for good. */
   const unannounced = new WeakSet<Page>();
-  const opened = (url: string): void => {
+  /** Tells that the app opened a tab at `url`, as a line of `page`: the tab's own, or the tab that opened it. */
+  const opened = (page: Page, url: string): void => {
     const at = NO_PLACE.has(url) ? '' : ` at ${url}`;
-    went(`the app opened a new tab${at}`);
+    went(page, `the app opened a new tab${at}`);
   };
   const watch = (page: Page): void => {
     if (browserName === 'chromium') {
@@ -461,7 +493,7 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
       if (frame === page.mainFrame() && unannounced.has(page)) {
         if (page.url() === '') return;
         unannounced.delete(page);
-        opened(page.url());
+        opened(page, page.url());
         return;
       }
       if (frame === page.mainFrame() && announced.has(page)) {
@@ -470,7 +502,7 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
         if (frame.url() === at) return;
       }
       const line = navigationLine(page, frame, page !== navigation.testPage(), navigation);
-      if (line !== undefined) went(line);
+      if (line !== undefined) went(page, line);
     });
     // A tab the app opened (`window.open`, a `target="_blank"` link); the screen stays on its tab.
     page.on('popup', (tab) => {
@@ -480,11 +512,17 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
         return;
       }
       announced.set(tab, url);
-      opened(url);
+      opened(page, url);
     });
   };
   for (const page of context.pages()) watch(page);
-  context.on('page', watch);
+  context.on('page', (page) => {
+    watch(page);
+    for (const each of early.filter(({ request }) => requestPage(request) === page)) {
+      early.splice(early.indexOf(each), 1);
+      reportOf(page, each.event);
+    }
+  });
 }
 
 /**
@@ -501,6 +539,15 @@ function navigationLine(page: Page, frame: Frame, background: boolean, navigatio
   }
   const name = frame.name();
   return `frame${name === '' ? '' : ` "${name}"`} loaded ${url}`;
+}
+
+/** The page `request` was made from, or undefined for a service worker's or a tab's first document before the tab is reported. */
+function requestPage(request: Request): Page | undefined {
+  try {
+    return request.frame().page();
+  } catch {
+    return undefined;
+  }
 }
 
 /** Where a console message was logged from, 1-based, when the browser says. */
